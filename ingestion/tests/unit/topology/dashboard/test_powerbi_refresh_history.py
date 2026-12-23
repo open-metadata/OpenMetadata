@@ -10,25 +10,22 @@
 #  limitations under the License.
 """Power BI refresh history enrichment through the data model ingestion stage."""
 
-import json
 import logging
 from datetime import datetime, timezone
-from unittest.mock import patch
-from urllib.parse import urlsplit
+from functools import partial
 
 import pytest
-from requests import Response
 from requests.exceptions import Timeout
 
-from metadata.generated.schema.metadataIngestion.workflow import OpenMetadataWorkflowConfig
-from metadata.ingestion.ometa.ometa_api import OpenMetadata
-from metadata.ingestion.source.dashboard.powerbi.client import PowerBiApiClient, PowerBiClient
-from metadata.ingestion.source.dashboard.powerbi.metadata import PowerbiSource
-from metadata.ingestion.source.dashboard.powerbi.models import Dataflow, Datamart, Dataset, Group
+from metadata.ingestion.source.dashboard.powerbi.models import Dataflow, Datamart, Dataset
 from metadata.utils.logger import METADATA_LOGGER
 
-WORKSPACE_ID = "sales-workspace"
-DATASET_ID = "revenue-dataset"
+from ._powerbi_http import (  # noqa: TID252
+    DATASET_ID,
+    WORKSPACE_ID,
+    build_powerbi_source,
+    ingest_models,
+)
 
 
 def refresh_path(dataset_id: str) -> str:
@@ -44,88 +41,7 @@ EMPTY_HISTORY = (200, {"value": []})
 
 @pytest.fixture
 def powerbi_over_http(monkeypatch):
-    def build(routes, connection=None, **pipeline_config):
-        config = {
-            "source": {
-                "type": "powerbi",
-                "serviceName": "powerbi_refresh_test",
-                "serviceConnection": {
-                    "config": {
-                        "type": "PowerBI",
-                        "clientId": "client_id",
-                        "clientSecret": "secret",
-                        "tenantId": "tenant_id",
-                        **(connection or {}),
-                    }
-                },
-                "sourceConfig": {"config": {"type": "DashboardMetadata", "includeOwners": False, **pipeline_config}},
-            },
-            "sink": {"type": "metadata-rest", "config": {}},
-            "workflowConfig": {
-                "openMetadataServerConfig": {
-                    "hostPort": "http://localhost:8585/api",
-                    "authProvider": "openmetadata",
-                    "securityConfig": {"jwtToken": "token"},
-                }
-            },
-        }
-        workflow = OpenMetadataWorkflowConfig.model_validate(config)
-        metadata = OpenMetadata(workflow.workflowConfig.openMetadataServerConfig)
-        with (
-            patch("metadata.ingestion.source.dashboard.dashboard_service.DashboardServiceSource.test_connection"),
-            patch("metadata.ingestion.source.dashboard.dashboard_service.create_connection"),
-            patch("metadata.ingestion.source.dashboard.powerbi.client.msal"),
-        ):
-            source = PowerbiSource.create(config["source"], metadata)
-            api_client = PowerBiApiClient(source.service_connection)
-            api_client.msal_client.acquire_token_silent.return_value = {
-                "access_token": "powerbi-test-token",
-                "expires_in": 3600,
-            }
-
-        calls = []
-
-        def request(method, url, params=None, **_):
-            path = urlsplit(str(url)).path
-            calls.append((method, path, params))
-            route = routes[path]
-            if isinstance(route, Exception):
-                raise route
-            status, body = route
-            response = Response()
-            response.status_code = status
-            response.url = str(url)
-            response._content = json.dumps(body).encode()
-            return response
-
-        monkeypatch.setattr(api_client.client._session, "request", request)
-        source.client = PowerBiClient(api_client=api_client, file_client=None)
-        source.context.get().__dict__["dashboard_service"] = "powerbi_refresh_test"
-        return source, calls
-
-    return build
-
-
-def ingest_models(source, *, datasets=None, dataflows=None, datamarts=None):
-    workspace = Group(
-        id=WORKSPACE_ID,
-        name="Sales",
-        datasets=datasets if datasets is not None else [Dataset(id=DATASET_ID, name="Revenue")],
-        dataflows=dataflows or [],
-        datamarts=datamarts or [],
-    )
-    source._prepare_workspace_data = lambda: iter([workspace])
-    models = {}
-    # Source.run() attaches this handler, which counts every warning logged on the ingestion logger in the run summary.
-    source._activate_handler()
-    try:
-        for discovered in source.get_dashboard():
-            for result in source.yield_datamodel(discovered):
-                assert result.left is None
-                models[result.right.name.root] = result.right
-    finally:
-        source._deactivate_handler()
-    return models
+    return partial(build_powerbi_source, monkeypatch)
 
 
 def test_last_successful_refresh_reaches_model_lifecycle(powerbi_over_http):

@@ -57,6 +57,11 @@ export interface CreateDashboardDataModel {
      */
     project?: string;
     /**
+     * Refresh schedules configured at the source. A request that omits them keeps the stored
+     * ones; a list that is sent replaces them.
+     */
+    refreshSchedules?: RefreshSchedule[];
+    /**
      * Link to the data model service where this data model is hosted in.
      */
     service: string;
@@ -827,6 +832,67 @@ export interface AccessDetails {
      * Timestamp of data asset accessed for creation, update, read.
      */
     timestamp: number;
+}
+
+/**
+ * A refresh schedule configured at the source for a data asset, such as the scheduled
+ * refresh of a Power BI semantic model.
+ */
+export interface RefreshSchedule {
+    /**
+     * Days of the week the refresh runs, in `timezone`.
+     */
+    days?: Weekday[];
+    /**
+     * Whether the source runs this schedule. Absent when the source has no on/off switch for it.
+     */
+    enabled?: boolean;
+    /**
+     * Minutes between refreshes, for a source that refreshes every N minutes instead of at set
+     * times.
+     */
+    intervalMinutes?: number;
+    /**
+     * Whether the schedule reloads data or refreshes a query cache.
+     */
+    kind: RefreshScheduleKind;
+    /**
+     * Time zone id exactly as the source reported it, such as a Windows time zone id.
+     */
+    sourceTimezone?: string;
+    /**
+     * Times of day the refresh runs, as HH:mm in `timezone`.
+     */
+    times?: string[];
+    /**
+     * IANA time zone id of `days` and `times`, such as Europe/Berlin or UTC. Absent when the
+     * source's time zone could not be mapped to one.
+     */
+    timezone?: string;
+}
+
+/**
+ * A day of the week.
+ */
+export enum Weekday {
+    Friday = "Friday",
+    Monday = "Monday",
+    Saturday = "Saturday",
+    Sunday = "Sunday",
+    Thursday = "Thursday",
+    Tuesday = "Tuesday",
+    Wednesday = "Wednesday",
+}
+
+/**
+ * Whether the schedule reloads data or refreshes a query cache.
+ *
+ * Whether the schedule reloads the asset's data, or refreshes the cache of an asset that
+ * queries its source directly.
+ */
+export enum RefreshScheduleKind {
+    CacheRefresh = "CacheRefresh",
+    DataRefresh = "DataRefresh",
 }
 
 /**

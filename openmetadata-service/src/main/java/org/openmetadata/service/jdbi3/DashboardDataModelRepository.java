@@ -46,11 +46,13 @@ import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.RefreshScheduleValidator;
 
 @Slf4j
 public class DashboardDataModelRepository extends EntityRepository<DashboardDataModel> {
   private final TableMetadataLoader columnExtensions;
   private static final Set<String> CHANGE_SUMMARY_FIELDS = Set.of("columns.description");
+  private static final String FIELD_REFRESH_SCHEDULES = "refreshSchedules";
   // A column's reference values live outside the row JSON, so a PATCH or PUT baseline needs the
   // columns loaded to carry them, as it does for a table.
   public static final String PATCH_FIELDS = "columns";
@@ -111,6 +113,7 @@ public class DashboardDataModelRepository extends EntityRepository<DashboardData
         (DashboardService) getCachedParentOrLoad(dashboardDataModel.getService(), "", Include.ALL);
     dashboardDataModel.setService(dashboardService.getEntityReference());
     dashboardDataModel.setServiceType(dashboardService.getServiceType());
+    RefreshScheduleValidator.validate(dashboardDataModel.getRefreshSchedules());
   }
 
   @Override
@@ -331,6 +334,23 @@ public class DashboardDataModelRepository extends EntityRepository<DashboardData
                   EntityUtil.objectMatch,
                   false));
       compareAndUpdate("sql", () -> recordChange("sql", original.getSql(), updated.getSql()));
+      compareAndUpdate(FIELD_REFRESH_SCHEDULES, this::updateRefreshSchedules);
+    }
+
+    /**
+     * A connector omits the schedules when it could not read them, so a PUT without them keeps the
+     * stored ones; a list that is sent replaces them whole.
+     * ADR:2026-12-21-data-models-carry-source-refresh-schedules
+     */
+    private void updateRefreshSchedules() {
+      if (operation.isPut() && updated.getRefreshSchedules() == null) {
+        updated.setRefreshSchedules(original.getRefreshSchedules());
+      }
+      recordChange(
+          FIELD_REFRESH_SCHEDULES,
+          original.getRefreshSchedules(),
+          updated.getRefreshSchedules(),
+          true);
     }
   }
 

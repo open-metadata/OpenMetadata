@@ -5575,6 +5575,13 @@ om:references a rdf:Property ;
     rdfs:domain om:Column ;
     rdfs:range om:Column .
 
+om:refreshSchedules a rdf:Property ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "refreshSchedules" ;
+    rdfs:comment "The refresh schedules the data model's source reports: whether each refreshes the model's data or a query cache, its days and times or interval, its time zone, and whether it is on. Set on om:DashboardDataModel. The value is the field's JSON, serialized as a string." ;
+    rdfs:domain om:DashboardDataModel ;
+    rdfs:range xsd:string .
+
 om:region a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "region" ;

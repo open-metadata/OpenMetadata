@@ -20,6 +20,10 @@ import {
   DataModelType,
 } from '../generated/entity/data/dashboardDataModel';
 import { DataType } from '../generated/entity/data/table';
+import {
+  RefreshScheduleKind,
+  Weekday,
+} from '../generated/type/refreshSchedule';
 
 export const DASHBOARD_DATA_MODEL_DUMMY_DATA: DashboardDataModel = {
   id: '3519340b-7a36-45d1-abdf-348a5f1c582c',
@@ -45,6 +49,16 @@ export const DASHBOARD_DATA_MODEL_DUMMY_DATA: DashboardDataModel = {
   },
   serviceType: DashboardServiceType.Looker,
   dataModelType: DataModelType.LookMlExplore,
+  refreshSchedules: [
+    {
+      kind: RefreshScheduleKind.DataRefresh,
+      enabled: true,
+      days: Object.values(Weekday),
+      times: ['02:00'],
+      timezone: 'UTC',
+      sourceTimezone: 'UTC',
+    },
+  ],
   // eslint-disable-next-line max-len
   sql: "SELECT CASE\n           WHEN stage_of_development = 'Pre-clinical' THEN '0. Pre-clinical'\n           WHEN stage_of_development = 'Phase I' THEN '1. Phase I'\n           WHEN stage_of_development = 'Phase I/II'\n                or stage_of_development = 'Phase II' THEN '2. Phase II or Combined I/II'\n           WHEN stage_of_development = 'Phase III' THEN '3. Phase III'\n           WHEN stage_of_development = 'Authorized' THEN '4. Authorized'\n       END AS clinical_stage,\n       COUNT(*) AS count\nFROM covid_vaccines\nGROUP BY CASE\n             WHEN stage_of_development = 'Pre-clinical' THEN '0. Pre-clinical'\n             WHEN stage_of_development = 'Phase I' THEN '1. Phase I'\n             WHEN stage_of_development = 'Phase I/II'\n                  or stage_of_development = 'Phase II' THEN '2. Phase II or Combined I/II'\n             WHEN stage_of_development = 'Phase III' THEN '3. Phase III'\n             WHEN stage_of_development = 'Authorized' THEN '4. Authorized'\n         END\nORDER BY count DESC\nLIMIT 10000\nOFFSET 0;\n",
   columns: [

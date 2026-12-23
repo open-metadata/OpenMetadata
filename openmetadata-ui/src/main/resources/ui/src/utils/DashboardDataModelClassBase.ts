@@ -51,6 +51,7 @@ export interface DashboardDataModelDetailPageTabProps {
 type DashboardDataModelWidgetKeys =
   | DetailPageWidgetKeys.DESCRIPTION
   | DetailPageWidgetKeys.DATA_MODEL
+  | DetailPageWidgetKeys.REFRESH_SCHEDULE
   | DetailPageWidgetKeys.DATA_PRODUCTS
   | DetailPageWidgetKeys.TAGS
   | DetailPageWidgetKeys.GLOSSARY_TERMS
@@ -64,6 +65,7 @@ class DashboardDataModelBase {
     this.defaultWidgetHeight = {
       [DetailPageWidgetKeys.DESCRIPTION]: 2,
       [DetailPageWidgetKeys.DATA_MODEL]: 6,
+      [DetailPageWidgetKeys.REFRESH_SCHEDULE]: 4,
       [DetailPageWidgetKeys.DATA_PRODUCTS]: 2,
       [DetailPageWidgetKeys.TAGS]: 2,
       [DetailPageWidgetKeys.GLOSSARY_TERMS]: 2,
@@ -130,6 +132,14 @@ class DashboardDataModelBase {
         static: true,
       },
       {
+        h: this.defaultWidgetHeight[DetailPageWidgetKeys.REFRESH_SCHEDULE],
+        i: DetailPageWidgetKeys.REFRESH_SCHEDULE,
+        w: 2,
+        x: 6,
+        y: 0,
+        static: false,
+      },
+      {
         h: this.defaultWidgetHeight[DetailPageWidgetKeys.DATA_PRODUCTS],
         i: DetailPageWidgetKeys.DATA_PRODUCTS,
         w: 2,
@@ -186,6 +196,11 @@ class DashboardDataModelBase {
           gridSizes: ['large'] as GridSizes[],
         },
       },
+      {
+        fullyQualifiedName: DetailPageWidgetKeys.REFRESH_SCHEDULE,
+        name: i18n.t('label.refresh-schedule'),
+        data: { gridSizes: ['small'] as GridSizes[] },
+      },
       DATA_PRODUCTS_WIDGET,
       TAGS_WIDGET,
       GLOSSARY_TERMS_WIDGET,
@@ -204,6 +219,8 @@ class DashboardDataModelBase {
         return this.defaultWidgetHeight[DetailPageWidgetKeys.DESCRIPTION];
       case DetailPageWidgetKeys.DATA_MODEL:
         return this.defaultWidgetHeight[DetailPageWidgetKeys.DATA_MODEL];
+      case DetailPageWidgetKeys.REFRESH_SCHEDULE:
+        return this.defaultWidgetHeight[DetailPageWidgetKeys.REFRESH_SCHEDULE];
       case DetailPageWidgetKeys.DATA_PRODUCTS:
         return this.defaultWidgetHeight[DetailPageWidgetKeys.DATA_PRODUCTS];
       case DetailPageWidgetKeys.TAGS:

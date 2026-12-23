@@ -138,6 +138,7 @@
         "openmetadata-ui/src/main/resources/ui/src/components/DataAssetRules/**",
         "openmetadata-ui/src/main/resources/ui/src/components/SearchIndexVersion/**",
         "openmetadata-ui/src/main/resources/ui/src/components/Suggestions/**",
+        "openmetadata-ui/src/main/resources/ui/src/components/discovery/dashboard/**",
         "openmetadata-ui/src/main/resources/ui/src/components/discovery/database/**",
         "openmetadata-ui/src/main/resources/ui/src/components/discovery/entity/**",
         "openmetadata-ui/src/main/resources/ui/src/context/RuleEnforcementProvider/**",

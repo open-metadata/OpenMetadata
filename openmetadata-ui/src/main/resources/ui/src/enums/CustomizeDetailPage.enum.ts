@@ -39,6 +39,7 @@ export enum DetailPageWidgetKeys {
   TABLE_ALIASES = 'KnowledgePanel.TableAliases',
   STORED_PROCEDURE_CODE = 'KnowledgePanel.StoredProcedureCode',
   DATA_MODEL = 'KnowledgePanel.DataModel',
+  REFRESH_SCHEDULE = 'KnowledgePanel.RefreshSchedule',
   CONTAINER_CHILDREN = 'KnowledgePanel.ContainerChildren',
   PIPELINE_TASKS = 'KnowledgePanel.PipelineTasks',
   SEARCH_INDEX_FIELDS = 'KnowledgePanel.SearchIndexFields',

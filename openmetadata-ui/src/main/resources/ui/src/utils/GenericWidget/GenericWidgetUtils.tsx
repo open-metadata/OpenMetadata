@@ -15,6 +15,7 @@ import { lazy, type ComponentType } from 'react';
 import withSuspenseFallback from '../../components/AppRouter/withSuspenseFallback';
 import type { DomainLabelProps } from '../../components/common/DomainLabel/DomainLabel.interface';
 import type { PreviewerProp } from '../../components/common/RichTextEditor/RichTextEditor.interface';
+import { RefreshScheduleCard } from '../../components/discovery/dashboard/RefreshScheduleCard/RefreshScheduleCard';
 import type { EntityUnion } from '../../components/Explore/ExplorePage.interface';
 import {
   ReferenceBadge,
@@ -347,6 +348,7 @@ export const WIDGET_COMPONENTS = {
     <PartitionedKeys renderAsExpandableCard={false} />
   ),
   [DetailPageWidgetKeys.TABLE_SHARDING]: () => <TableShardingWidget />,
+  [DetailPageWidgetKeys.REFRESH_SCHEDULE]: () => <RefreshScheduleCard />,
   [DetailPageWidgetKeys.TABLE_ALIASES]: () => (
     <TableAliases renderAsExpandableCard={false} />
   ),

@@ -1,0 +1,66 @@
+{
+  "$id": "https://open-metadata.org/schema/type/refreshSchedule.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RefreshSchedule",
+  "description": "A refresh schedule configured at the source for a data asset, such as the scheduled refresh of a Power BI semantic model.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.type.RefreshSchedule",
+  "definitions": {
+    "refreshScheduleKind": {
+      "javaType": "org.openmetadata.schema.type.RefreshScheduleKind",
+      "description": "Whether the schedule reloads the asset's data, or refreshes the cache of an asset that queries its source directly.",
+      "type": "string",
+      "enum": ["DataRefresh", "CacheRefresh"]
+    },
+    "weekday": {
+      "javaType": "org.openmetadata.schema.type.Weekday",
+      "description": "A day of the week.",
+      "type": "string",
+      "enum": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    }
+  },
+  "properties": {
+    "kind": {
+      "description": "Whether the schedule reloads data or refreshes a query cache.",
+      "$ref": "#/definitions/refreshScheduleKind"
+    },
+    "enabled": {
+      "description": "Whether the source runs this schedule. Absent when the source has no on/off switch for it.",
+      "type": "boolean"
+    },
+    "days": {
+      "description": "Days of the week the refresh runs, in `timezone`.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/weekday"
+      },
+      "uniqueItems": true,
+      "default": null
+    },
+    "times": {
+      "description": "Times of day the refresh runs, as HH:mm in `timezone`.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+      },
+      "uniqueItems": true,
+      "default": null
+    },
+    "intervalMinutes": {
+      "description": "Minutes between refreshes, for a source that refreshes every N minutes instead of at set times.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "timezone": {
+      "description": "IANA time zone id of `days` and `times`, such as Europe/Berlin or UTC. Absent when the source's time zone could not be mapped to one.",
+      "type": "string"
+    },
+    "sourceTimezone": {
+      "description": "Time zone id exactly as the source reported it, such as a Windows time zone id.",
+      "type": "string"
+    }
+  },
+  "required": ["kind"],
+  "additionalProperties": false
+}

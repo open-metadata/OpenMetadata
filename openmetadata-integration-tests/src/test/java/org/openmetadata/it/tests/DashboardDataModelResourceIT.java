@@ -3,6 +3,7 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -10,9 +11,11 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
@@ -43,8 +46,12 @@ import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.DataModelType;
 import org.openmetadata.schema.type.EntityHistory;
+import org.openmetadata.schema.type.RefreshSchedule;
+import org.openmetadata.schema.type.RefreshScheduleKind;
 import org.openmetadata.schema.type.TagLabel;
+import org.openmetadata.schema.type.Weekday;
 import org.openmetadata.schema.type.api.BulkOperationResult;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.models.ListParams;
@@ -1112,5 +1119,181 @@ public class DashboardDataModelResourceIT
     assertEquals(fqn, updated.getFullyQualifiedName());
     assertEquals(2, columnFqns.size());
     assertTrue(columnFqns.stream().allMatch(f -> f.startsWith(fqn + ".")), columnFqns::toString);
+  }
+
+  // ===================================================================
+  // REFRESH SCHEDULES (ADR:2026-12-21-data-models-carry-source-refresh-schedules)
+  // ===================================================================
+
+  @Test
+  void post_refreshSchedulesAreStoredWithTrimmedZone(TestNamespace ns) {
+    CreateDashboardDataModel request =
+        createRequest(ns.prefix("refresh_post"), ns)
+            .withRefreshSchedules(
+                List.of(
+                    dataRefresh(" Europe/Berlin ", "14:30", "02:00")
+                        .withSourceTimezone("W. Europe Standard Time"),
+                    cacheRefresh(60)));
+
+    DashboardDataModel created = createEntity(request);
+
+    List<RefreshSchedule> stored = getEntity(created.getId().toString()).getRefreshSchedules();
+    assertEquals(2, stored.size());
+    assertEquals("Europe/Berlin", stored.get(0).getTimezone());
+    assertEquals("W. Europe Standard Time", stored.get(0).getSourceTimezone());
+    assertEquals(Set.of(Weekday.MONDAY, Weekday.FRIDAY), stored.get(0).getDays());
+    assertEquals(Set.of("02:00", "14:30"), stored.get(0).getTimes());
+    assertEquals(RefreshScheduleKind.CACHE_REFRESH, stored.get(1).getKind());
+    assertEquals(60, stored.get(1).getIntervalMinutes());
+  }
+
+  @Test
+  void put_omittedRefreshSchedulesKeepStoredListAndVersion(TestNamespace ns) {
+    List<RefreshSchedule> sent = List.of(dataRefresh("UTC", "02:00"));
+    CreateDashboardDataModel request =
+        createRequest(ns.prefix("refresh_put_keep"), ns).withRefreshSchedules(sent);
+    DashboardDataModel created = createEntity(request);
+
+    DashboardDataModel omitted = upsert(request.withRefreshSchedules(null));
+    DashboardDataModel resent =
+        upsert(request.withRefreshSchedules(List.of(dataRefresh("UTC", "02:00"))));
+
+    assertEquals(sent, omitted.getRefreshSchedules());
+    assertEquals(sent, getEntity(created.getId().toString()).getRefreshSchedules());
+    assertEquals(created.getVersion(), omitted.getVersion());
+    assertEquals(created.getVersion(), resent.getVersion());
+  }
+
+  @Test
+  void put_sentRefreshSchedulesReplaceStoredList(TestNamespace ns) {
+    CreateDashboardDataModel request =
+        createRequest(ns.prefix("refresh_put_replace"), ns)
+            .withRefreshSchedules(List.of(dataRefresh("UTC", "02:00"), cacheRefresh(15)));
+    DashboardDataModel created = createEntity(request);
+
+    List<RefreshSchedule> paused = List.of(dataRefresh("UTC", "02:00").withEnabled(false));
+    DashboardDataModel updated = upsert(request.withRefreshSchedules(paused));
+
+    assertEquals(paused, updated.getRefreshSchedules());
+    assertEquals(paused, getEntity(created.getId().toString()).getRefreshSchedules());
+    assertEquals(created.getVersion() + 0.1, updated.getVersion(), 0.001);
+    assertTrue(
+        updated.getChangeDescription().getFieldsUpdated().stream()
+            .anyMatch(change -> "refreshSchedules".equals(change.getName())),
+        updated.getChangeDescription()::toString);
+  }
+
+  @Test
+  void patch_removingRefreshSchedulesClearsThem(TestNamespace ns) {
+    DashboardDataModel created =
+        createEntity(
+            createRequest(ns.prefix("refresh_patch_remove"), ns)
+                .withRefreshSchedules(List.of(dataRefresh("UTC", "02:00"))));
+
+    DashboardDataModel patched =
+        patchRefreshSchedules(created, "[{\"op\":\"remove\",\"path\":\"/refreshSchedules\"}]");
+
+    assertNull(patched.getRefreshSchedules());
+    assertNull(getEntity(created.getId().toString()).getRefreshSchedules());
+  }
+
+  @Test
+  void post_refreshScheduleWithNonIanaZoneIsRejected(TestNamespace ns) {
+    for (String zone : List.of("Mars/Olympus", "+02:00", "W. Europe Standard Time")) {
+      CreateDashboardDataModel request =
+          createRequest(ns.prefix("refresh_bad_zone"), ns)
+              .withRefreshSchedules(List.of(dataRefresh(zone, "02:00")));
+
+      OpenMetadataException error =
+          assertThrows(OpenMetadataException.class, () -> createEntity(request), zone);
+
+      assertEquals(400, error.getStatusCode(), error.getMessage());
+      assertTrue(error.getMessage().contains("Invalid timezone"), error.getMessage());
+    }
+  }
+
+  @Test
+  void patch_refreshScheduleWithMalformedTimeIsRejected(TestNamespace ns) {
+    DashboardDataModel created = createEntity(createRequest(ns.prefix("refresh_bad_time"), ns));
+
+    OpenMetadataException error =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                patchRefreshSchedules(
+                    created,
+                    "[{\"op\":\"add\",\"path\":\"/refreshSchedules\",\"value\":"
+                        + "[{\"kind\":\"DataRefresh\",\"times\":[\"25:00\"],"
+                        + "\"timezone\":\"UTC\"}]}]"));
+
+    assertEquals(400, error.getStatusCode(), error.getMessage());
+    assertTrue(error.getMessage().contains("25:00"), error.getMessage());
+    assertNull(getEntity(created.getId().toString()).getRefreshSchedules());
+  }
+
+  @Test
+  void patch_refreshScheduleWithoutKindOrPositiveIntervalIsRejected(TestNamespace ns) {
+    DashboardDataModel created = createEntity(createRequest(ns.prefix("refresh_bad_kind"), ns));
+
+    for (String schedule :
+        List.of(
+            "{\"times\":[\"02:00\"],\"timezone\":\"UTC\"}",
+            "{\"kind\":\"CacheRefresh\",\"intervalMinutes\":0}")) {
+      OpenMetadataException error =
+          assertThrows(
+              OpenMetadataException.class,
+              () ->
+                  patchRefreshSchedules(
+                      created,
+                      "[{\"op\":\"add\",\"path\":\"/refreshSchedules\",\"value\":["
+                          + schedule
+                          + "]}]"),
+              schedule);
+
+      assertEquals(400, error.getStatusCode(), error.getMessage());
+    }
+    assertNull(getEntity(created.getId().toString()).getRefreshSchedules());
+  }
+
+  @Test
+  void patch_nullRefreshScheduleIsRejected(TestNamespace ns) {
+    DashboardDataModel created = createEntity(createRequest(ns.prefix("refresh_null"), ns));
+
+    OpenMetadataException error =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                patchRefreshSchedules(
+                    created, "[{\"op\":\"add\",\"path\":\"/refreshSchedules\",\"value\":[null]}]"));
+
+    assertEquals(400, error.getStatusCode(), error.getMessage());
+    assertTrue(error.getMessage().contains("cannot be null"), error.getMessage());
+    assertNull(getEntity(created.getId().toString()).getRefreshSchedules());
+  }
+
+  private static RefreshSchedule dataRefresh(String timezone, String... times) {
+    return new RefreshSchedule()
+        .withKind(RefreshScheduleKind.DATA_REFRESH)
+        .withEnabled(true)
+        .withDays(new LinkedHashSet<>(List.of(Weekday.MONDAY, Weekday.FRIDAY)))
+        .withTimes(new LinkedHashSet<>(List.of(times)))
+        .withTimezone(timezone);
+  }
+
+  private static RefreshSchedule cacheRefresh(int intervalMinutes) {
+    return new RefreshSchedule()
+        .withKind(RefreshScheduleKind.CACHE_REFRESH)
+        .withIntervalMinutes(intervalMinutes);
+  }
+
+  private static DashboardDataModel upsert(CreateDashboardDataModel request) {
+    return SdkClients.adminClient().dashboardDataModels().upsert(request);
+  }
+
+  private static DashboardDataModel patchRefreshSchedules(
+      DashboardDataModel dataModel, String jsonPatch) {
+    return SdkClients.adminClient()
+        .dashboardDataModels()
+        .patch(dataModel.getId(), JsonUtils.readTree(jsonPatch));
   }
 }

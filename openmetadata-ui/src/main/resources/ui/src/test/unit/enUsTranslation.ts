@@ -26,6 +26,9 @@ void i18n.init({
   resources: { 'en-US': { translation: enUS } },
 });
 
+/** For pure helpers that take a `t` argument instead of calling the hook. */
+export const enUsT = i18n.t.bind(i18n);
+
 /**
  * Makes `useTranslation` resolve against the shipped en-us.json instead of
  * echoing keys, so a test can see text a user reads and spot keys the locale
