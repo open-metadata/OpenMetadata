@@ -77,6 +77,7 @@ from metadata.utils.entity_reference import require_entity_reference_id
 from metadata.utils.helpers import retry_with_docker_host
 from metadata.utils.logger import ingestion_logger
 from metadata.utils.path_pattern import (
+    MAX_SAMPLE_FILES,
     detect_hive_partitions,
     extract_static_prefix,
     group_files_by_table,
@@ -84,6 +85,7 @@ from metadata.utils.path_pattern import (
     pattern_to_regex,
     pick_sample_keys,
     sample_key_candidates,
+    sample_key_groups,
 )
 from metadata.utils.schema_inference import NO_LIMITS, InferenceLimits, InferenceReport
 from metadata.utils.storage_metadata_config import (
@@ -93,6 +95,19 @@ from metadata.utils.storage_metadata_config import (
 from metadata.utils.storage_utils import DEFAULT_EXCLUDE_SEGMENTS, is_excluded_artifact
 
 logger = ingestion_logger()
+
+
+def _extensionless_samples(keys: list[str]) -> tuple[list[str], list[str]]:
+    """Separate export parts from ambiguous filenames such as 'metadata', even under dotted directories."""
+    parts, other = [], []
+    for key in keys:
+        leaf = key.rsplit(KEY_SEPARATOR, 1)[-1].removesuffix(".gz")
+        if "." not in leaf:
+            if leaf.startswith("part-"):
+                parts.append(key)
+            else:
+                other.append(key)
+    return parts, other
 
 
 def iter_schema_sample_keys(
@@ -107,6 +122,7 @@ def iter_schema_sample_keys(
     continuation = None
     found_samples = False
     seen_format_match = False
+    deferred: list[str] = []
     try:
         for _ in range(max_batches):
             objects, continuation = fetch_batch(continuation)
@@ -122,19 +138,32 @@ def iter_schema_sample_keys(
 
             # Empty exports identify the format even though they cannot supply columns.
             # Once a match exists, a later log must not define the table's schema.
-            matches = sample_key_candidates(eligible, structure_format, allow_fallback=False)
-            if not seen_format_match:
-                seen_format_match = bool(
-                    matches or sample_key_candidates(empty, structure_format, allow_fallback=False)
-                )
-            candidates = matches if seen_format_match else eligible
-            if candidates:
+            exact, compatible = sample_key_groups(eligible, structure_format)
+            seen_format_match = seen_format_match or bool(
+                exact or compatible or sample_key_candidates(empty, structure_format, allow_fallback=False)
+            )
+            if seen_format_match:
+                parts, other = _extensionless_samples(eligible)
+                samples = pick_sample_keys(exact, compatible, parts)
+                # A suffixless sidecar can look like data. Try it only after stronger candidates across batches.
+                if other and len(samples) < MAX_SAMPLE_FILES:
+                    deferred.extend(pick_sample_keys(other)[: MAX_SAMPLE_FILES - len(samples)])
+            else:
+                samples = pick_sample_keys(eligible)
+            if samples:
                 found_samples = True
-                yield from pick_sample_keys(candidates)
+                yield from samples
             if not continuation:
                 break
-        else:
-            source._listing_incomplete = True
+        if deferred:
+            found_samples = True
+            yield from deferred
+        if continuation:
+            # A capped sample can still emit a partition-only container. Check registration at reconciliation.
+            service = getattr(source.context.get(), "objectstore_service")  # noqa: B009
+            source._capped_sample_fqns.update(
+                (fqn._build(service, bucket_name), fqn._build(service, bucket_name, prefix.strip(KEY_SEPARATOR)))
+            )
             source.status.warning(
                 f"{bucket_name}/{prefix.rstrip(KEY_SEPARATOR)}",
                 f"Stopped schema sampling after {max_batches} listing batches while more objects remained.",
@@ -261,6 +290,7 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
 
     topology = StorageServiceTopology()
     container_source_state = PerSourceState(set)
+    _capped_sample_fqns = PerSourceState(set)
 
     global_manifest: ManifestMetadataConfig | None
 
@@ -534,11 +564,13 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
 
     def mark_containers_as_deleted(self) -> Iterable[Either[DeleteEntity]]:
         """Mark containers missing from this run as deleted, unless a listing was incomplete"""
-        if self.source_config.markDeletedContainers and self._listing_incomplete:
-            logger.warning(
-                "Skipping container deletion because a bucket listing failed; the container source state is incomplete."
-            )
-        elif self.source_config.markDeletedContainers:
+        if not self.source_config.markDeletedContainers:
+            return
+        if self._listing_incomplete:
+            logger.warning("Skipping container deletion because a bucket listing failed or stopped early.")
+        elif not self._capped_sample_fqns.issubset(self.container_source_state):
+            logger.warning("Skipping container deletion because a capped schema sample left a container unregistered.")
+        else:
             yield from delete_entity_from_source(
                 metadata=self.metadata,
                 entity_type=Container,

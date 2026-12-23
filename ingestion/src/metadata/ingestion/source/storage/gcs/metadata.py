@@ -357,6 +357,20 @@ class GcsSource(StorageServiceSource):
                 )
         return None
 
+    def _list_discovery_keys(self, bucket: GCSBucketResponse, prefix: str) -> Iterable[str]:
+        """A truncated discovery can hide entire containers, even when every sampled schema succeeds."""
+        client = self.gcs_clients.storage_client.clients[bucket.project_id]
+        response = client.list_blobs(bucket.name, prefix=prefix, max_results=1000)
+        for entry in response:
+            if entry and entry.name:
+                yield entry.name
+        if getattr(response, "next_page_token", None):
+            self._listing_incomplete = True
+            self.status.warning(
+                f"{bucket.name}/{prefix.rstrip(KEY_SEPARATOR)}",
+                "Container discovery stopped with objects remaining. Skipping stale container deletion for this run.",
+            )
+
     def _generate_structured_containers_by_depth(
         self,
         bucket_response: GCSBucketResponse,
@@ -366,18 +380,12 @@ class GcsSource(StorageServiceSource):
         try:
             prefix = self._get_sample_file_prefix(metadata_entry=metadata_entry)
             if prefix:
-                client = self.gcs_clients.storage_client.clients[bucket_response.project_id]
-                response = client.list_blobs(
-                    bucket_response.name,
-                    prefix=prefix,
-                    max_results=1000,
-                )
                 # total depth is depth of prefix + depth of the metadata entry
                 total_depth = metadata_entry.depth + len(prefix[:-1].split("/"))
                 candidate_keys = {
-                    "/".join(entry.name.split("/")[:total_depth]) + "/"
-                    for entry in response
-                    if entry and entry.name and len(entry.name.split("/")) > total_depth
+                    "/".join(key.split("/")[:total_depth]) + "/"
+                    for key in self._list_discovery_keys(bucket_response, prefix)
+                    if len(key.split("/")) > total_depth
                 }
                 for key in candidate_keys:
                     metadata_entry_copy = deepcopy(metadata_entry)
@@ -641,15 +649,9 @@ class GcsSource(StorageServiceSource):
         parent: EntityReference | None = None,
     ):
         bucket_name = bucket_response.name
-        client = self.gcs_clients.storage_client.clients[bucket_response.project_id]
-        response = client.list_blobs(
-            bucket_name,
-            prefix=metadata_entry.dataPath,
-            max_results=1000,
-        )
-        candidate_keys = [entry.name for entry in response if entry and entry.name and not entry.name.endswith("/")]
-        for key in candidate_keys:
-            if self.is_valid_unstructured_file(metadata_entry.unstructuredFormats, key):
+        formats = metadata_entry.unstructuredFormats or []
+        for key in self._list_discovery_keys(bucket_response, metadata_entry.dataPath):
+            if not key.endswith(KEY_SEPARATOR) and self.is_valid_unstructured_file(formats, key):
                 logger.debug(
                     f"Extracting metadata from path {key.strip(KEY_SEPARATOR)} and generating unstructured container"
                 )

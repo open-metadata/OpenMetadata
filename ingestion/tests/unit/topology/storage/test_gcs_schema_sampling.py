@@ -13,6 +13,8 @@
 import gzip
 from io import BytesIO
 from types import SimpleNamespace
+from unittest.mock import Mock
+from uuid import UUID
 
 import pytest
 from google.auth.credentials import AnonymousCredentials
@@ -23,6 +25,7 @@ from metadata.generated.schema.metadataIngestion.storage.containerMetadataConfig
     MetadataEntry,
     PartitionColumn,
 )
+from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.ingestion.api.status import Status
 from metadata.ingestion.ometa.utils import model_str
 from metadata.ingestion.source.storage.gcs.metadata import GCSBucketResponse, GcsSource
@@ -42,7 +45,7 @@ def opened_keys():
 
 
 @pytest.fixture
-def sample_schema(monkeypatch, opened_keys):
+def gcs_listing(monkeypatch, opened_keys):
     client = Client(project=PROJECT, credentials=AnonymousCredentials())
     source = GcsSource.__new__(GcsSource)
     source.gcs_clients = SimpleNamespace(storage_client=SimpleNamespace(clients={PROJECT: client}))
@@ -50,21 +53,23 @@ def sample_schema(monkeypatch, opened_keys):
     source.inference_limits = NO_LIMITS
     source.status = Status()
     source._listing_incomplete = False
-    entry = MetadataEntry(
-        dataPath="orders",
-        structureFormat="json",
-        isPartitioned=True,
-        partitionColumns=[PartitionColumn(name="year", dataType=DataType.INT)],
+    source.context.get().objectstore_service = "synthetic"
+    source.source_config = SimpleNamespace(markDeletedContainers=True)
+    source.metadata = Mock()
+    source.metadata.es_search_from_fqn.return_value = []
+    source.metadata.get_by_id.return_value = SimpleNamespace(
+        fullyQualifiedName=SimpleNamespace(root=f"synthetic.{BUCKET}")
     )
+    source.container_source_state.update({f"synthetic.{BUCKET}", "synthetic.other"})
 
-    def run(objects: dict[str, bytes], page_size: int):
-        keys = sorted(objects)
+    def configure(objects: dict[str, bytes], page_size: int):
         request_offsets = []
 
         def list_objects(*, method, path, query_params, **_):
             assert method == "GET"
             assert path == f"/b/{BUCKET}/o"
-            assert query_params["prefix"] == "orders/"
+            prefix = query_params["prefix"]
+            keys = sorted(key for key in objects if key.startswith(prefix))
             start = int(query_params.get("pageToken", 0))
             request_offsets.append(start)
             count = min(page_size, int(query_params.get("maxResults", page_size)))
@@ -87,10 +92,28 @@ def sample_schema(monkeypatch, opened_keys):
 
         monkeypatch.setattr(client._connection, "api_request", list_objects)
         monkeypatch.setattr("gcsfs.GCSFileSystem", lambda **_: SimpleNamespace(open=open_object))
+        return source, request_offsets
+
+    return configure
+
+
+@pytest.fixture
+def sample_schema(gcs_listing):
+    def run(objects: dict[str, bytes], page_size: int, *, depth=0):
+        source, request_offsets = gcs_listing(objects, page_size)
+        entry = MetadataEntry(
+            dataPath="orders",
+            structureFormat="json",
+            isPartitioned=True,
+            partitionColumns=[PartitionColumn(name="year", dataType=DataType.INT)],
+            depth=depth,
+        )
         (details,) = source._generate_structured_containers(
             GCSBucketResponse(name=BUCKET, project_id=PROJECT),
             [entry],
+            parent=EntityReference(id=UUID(int=1), type="container"),
         )
+        list(source.yield_create_container_requests(details))
         columns = [model_str(column.name) for column in details.data_model.columns]
         return columns, request_offsets, source
 
@@ -146,6 +169,70 @@ def test_gcs_sampling_ignores_json_log_after_empty_matching_exports(sample_schem
     )
 
 
+@pytest.mark.parametrize("markers, expected_offsets", [(0, [0]), (999, [0, 1000])])
+def test_gcs_sampling_reads_extensionless_export_after_zero_byte_match(
+    sample_schema, opened_keys, markers, expected_offsets
+):
+    key = "orders/year=2026.01/part-00000"
+    objects = {
+        **success_markers(markers),
+        "orders/year=2022/empty.json": b"",
+        "orders/year=2023/debug.log": b'{"log_only": true}\n',
+        key: gzip.decompress(POPULATED_EXPORT),
+    }
+
+    columns, offsets, source = sample_schema(objects, 1000)
+
+    assert columns == EXPECTED_COLUMNS
+    # The JSON reader opens the same object for format detection and parsing.
+    assert set(opened_keys) == {key}
+    assert offsets == expected_offsets
+    assert f"synthetic.{BUCKET}.orders" in source.container_source_state
+
+
+@pytest.mark.parametrize(
+    "empty_key, empty_data, full_key, full_data",
+    [
+        ("empty.json.gz", EMPTY_EXPORT, "part-00000", gzip.decompress(POPULATED_EXPORT)),
+        ("empty.json", b"[]", "part.json.gz", POPULATED_EXPORT),
+        ("empty.json", b"", "part-00000.gz", POPULATED_EXPORT),
+        ("empty.json", b"", "part-00000.ndjson", gzip.decompress(POPULATED_EXPORT)),
+        ("empty.json", b"", "export", gzip.decompress(POPULATED_EXPORT)),
+    ],
+    ids=["empty-gzip", "empty-array", "gzip-without-inner-suffix", "newline-delimited-json", "unnamed-format"],
+)
+def test_gcs_sampling_uses_remaining_slots_after_empty_match(
+    sample_schema, opened_keys, empty_key, empty_data, full_key, full_data
+):
+    objects = {
+        f"orders/{empty_key}": empty_data,
+        "orders/debug.log.gz": gzip.compress(b'{"log_only": true}\n'),
+        f"orders/{full_key}": full_data,
+    }
+
+    columns, offsets, source = sample_schema(objects, 1000)
+
+    assert columns == EXPECTED_COLUMNS
+    assert offsets == [0]
+    assert "orders/debug.log.gz" not in opened_keys
+    assert not source.status.warnings
+
+
+def test_gcs_sampling_prefers_later_export_to_ambiguous_sidecar(sample_schema, opened_keys):
+    objects = {
+        **success_markers(998),
+        "orders/year=2022/empty.json": b"",
+        "orders/year=2022/metadata": b'{"meta": true}\n',
+        POPULATED_KEY: POPULATED_EXPORT,
+    }
+
+    columns, offsets, _ = sample_schema(objects, 1000)
+
+    assert columns == EXPECTED_COLUMNS
+    assert offsets == [0, 1000]
+    assert set(opened_keys) == {POPULATED_KEY}
+
+
 def test_gcs_sampling_keeps_fallback_when_no_export_matches(sample_schema):
     objects = {
         **success_markers(999),
@@ -174,6 +261,18 @@ def test_gcs_sampling_healthy_window_does_not_use_continuation(sample_schema, pa
     assert not source._listing_incomplete
 
 
+def test_gcs_success_in_last_window_with_more_objects_allows_cleanup(sample_schema):
+    objects = {**success_markers(1999), POPULATED_KEY: POPULATED_EXPORT, "orders/year=2027/_SUCCESS": b""}
+
+    columns, offsets, source = sample_schema(objects, 1000)
+
+    assert columns == EXPECTED_COLUMNS
+    assert offsets == [0, 1000]
+    assert not source.status.warnings
+    list(source.mark_containers_as_deleted())
+    source.metadata.delete_stale_entities.assert_called_once()
+
+
 def test_gcs_sampling_exhaustion_stops_at_configured_budget(sample_schema):
     objects = {**empty_exports_and_markers(1000), POPULATED_KEY: POPULATED_EXPORT}
 
@@ -181,7 +280,58 @@ def test_gcs_sampling_exhaustion_stops_at_configured_budget(sample_schema):
 
     assert columns == ["year"]
     assert offsets == [0, 1000]
-    assert source._listing_incomplete
+    assert any("Stopped schema sampling" in warning.get(f"{BUCKET}/orders", "") for warning in source.status.warnings)
     assert any(
         "No columns could be inferred" in warning.get(f"{BUCKET}/orders", "") for warning in source.status.warnings
     )
+    list(source.mark_containers_as_deleted())
+    source.metadata.delete_stale_entities.assert_called_once()
+    request = source.metadata.delete_stale_entities.call_args.kwargs
+    assert request["scope_params"] == {"service": "synthetic"}
+    assert request["live_fqns"] == {f"synthetic.{BUCKET}", f"synthetic.{BUCKET}.orders", "synthetic.other"}
+
+
+@pytest.mark.parametrize("missing_fqn", [f"synthetic.{BUCKET}", f"synthetic.{BUCKET}.orders"])
+def test_gcs_sampling_cap_protects_unregistered_bucket_or_container(sample_schema, missing_fqn):
+    objects = {**empty_exports_and_markers(1000), POPULATED_KEY: POPULATED_EXPORT}
+
+    columns, _, source = sample_schema(objects, 1000)
+    source.container_source_state.remove(missing_fqn)
+
+    assert columns == ["year"]
+    assert list(source.mark_containers_as_deleted()) == []
+    source.metadata.delete_stale_entities.assert_not_called()
+
+
+@pytest.mark.parametrize("first_folder_size", [1000, 2001])
+def test_gcs_depth_discovery_does_not_reconcile_unseen_siblings(sample_schema, first_folder_size):
+    objects = {f"orders/a/{i:04d}.json.gz": EMPTY_EXPORT for i in range(first_folder_size)}
+    if first_folder_size > 1000:
+        objects["orders/b/part.json.gz"] = POPULATED_EXPORT
+
+    columns, offsets, source = sample_schema(objects, 1000, depth=1)
+
+    assert columns == ["year"]
+    assert f"synthetic.{BUCKET}.orders/a" in source.container_source_state
+    list(source.mark_containers_as_deleted())
+    if first_folder_size == 1000:
+        assert offsets == [0, 0]
+        source.metadata.delete_stale_entities.assert_called_once()
+    else:
+        assert offsets == [0, 0, 1000]
+        source.metadata.delete_stale_entities.assert_not_called()
+        assert any("discovery" in warning.get(f"{BUCKET}/orders", "") for warning in source.status.warnings)
+
+
+def test_gcs_truncated_unstructured_discovery_protects_unseen_files(gcs_listing):
+    objects = {f"docs/a{i:04d}.txt": b"ignored" for i in range(1000)}
+    objects["docs/b.pdf"] = b"outside the first window"
+    source, offsets = gcs_listing(objects, 1000)
+    entry = MetadataEntry(dataPath="docs/", unstructuredFormats=["pdf"])
+    bucket = GCSBucketResponse(name=BUCKET, project_id=PROJECT)
+
+    assert list(source._generate_unstructured_containers(bucket, [entry])) == []
+
+    assert offsets == [0]
+    assert list(source.mark_containers_as_deleted()) == []
+    source.metadata.delete_stale_entities.assert_not_called()

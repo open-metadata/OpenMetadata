@@ -49,6 +49,8 @@ def _make_s3_source():
     source.source_config = Mock()
     source.source_config.containerFilterPattern = None
     source.context.get.return_value.objectstore_service = "s3_service"
+    source._listing_incomplete = False
+    source._capped_sample_fqns = set()
 
     # Bind real methods to the mock
     source.list_keys = S3Source.list_keys.__get__(source)
@@ -348,6 +350,69 @@ class TestGetSampleFilePath:
 
         assert list(source._get_sample_file_paths("bucket", entry)) == expected
 
+    def test_extensionless_export_survives_zero_byte_match(self):
+        source = _make_s3_source()
+        entry = MetadataEntry(dataPath="data", structureFormat="json")
+        source.s3_client.list_objects_v2.return_value = {
+            "Contents": [
+                {"Key": "data/empty.json", "Size": 0},
+                {"Key": "data/debug.log", "Size": 20},
+                {"Key": "data/part-00000", "Size": 75},
+            ]
+        }
+
+        assert list(source._get_sample_file_paths("bucket", entry)) == ["data/part-00000"]
+
+    def test_truncated_page_without_token_protects_unseen_container(self):
+        source = _make_s3_source()
+        source.status = Status()
+        source.s3_client.list_objects_v2.return_value = {"Contents": [], "IsTruncated": True}
+        entry = MetadataEntry(dataPath="data", structureFormat="json")
+        source.source_config.markDeletedContainers = True
+        source.container_source_state = {"s3_service.bucket"}
+        source.metadata = Mock()
+
+        assert list(source._get_sample_file_paths("bucket", entry)) == []
+
+        assert list(S3Source.mark_containers_as_deleted(source)) == []
+        source.metadata.delete_stale_entities.assert_not_called()
+        assert source.s3_client.list_objects_v2.call_count == 1
+
+    def test_later_registration_cannot_mask_an_unresolved_capped_prefix(self):
+        source = _make_s3_source()
+        source.status = Status()
+        source.source_config.markDeletedContainers = True
+        source.container_source_state = {"s3_service.bucket"}
+        source.metadata = Mock()
+        source.s3_client.list_objects_v2.side_effect = [
+            {
+                "Contents": [{"Key": f"{prefix}/{i}/part.json.gz", "Size": 20}],
+                "IsTruncated": True,
+                "NextContinuationToken": f"{prefix}-{i}",
+            }
+            for prefix in ("first", "second")
+            for i in range(3)
+        ]
+        for name in ("first", "second"):
+            entry = MetadataEntry(dataPath=name, structureFormat="json")
+            assert len(list(source._get_sample_file_paths("bucket", entry))) == 3
+        source.container_source_state.add("s3_service.bucket.second")
+
+        assert list(S3Source.mark_containers_as_deleted(source)) == []
+        source.metadata.delete_stale_entities.assert_not_called()
+
+    def test_ranked_fallback_shares_one_sample_budget(self):
+        source = _make_s3_source()
+        entry = MetadataEntry(dataPath="data", structureFormat="json")
+        keys = ["data/empty.json", "data/empty.json.gz", "data/debug.log", *(f"data/part-{i}" for i in range(10))]
+        source.s3_client.list_objects_v2.return_value = {"Contents": [{"Key": key, "Size": 20} for key in keys]}
+
+        samples = list(source._get_sample_file_paths("bucket", entry))
+
+        assert len(samples) == MAX_SAMPLE_FILES
+        assert samples[:2] == ["data/empty.json", "data/empty.json.gz"]
+        assert samples[-1].startswith("data/part-")
+
 
 class TestGetColumnsFromSamples:
     """StorageServiceSource._get_columns_from_samples — reads the first sample that yields columns."""
@@ -441,7 +506,11 @@ class TestGetColumnsFromSamples:
         assert columns == []
         assert list(status.warnings[0]) == ["bucket/dim_branch"]
         assert source.s3_client.list_objects_v2.call_count == 3
-        assert source._listing_incomplete is True
+        source.source_config.markDeletedContainers = True
+        source.container_source_state = {"s3_service.bucket", "s3_service.other.dim_branch"}
+        source.metadata = Mock()
+        assert list(S3Source.mark_containers_as_deleted(source)) == []
+        source.metadata.delete_stale_entities.assert_not_called()
 
     def test_warns_when_no_sample_yields_columns(self):
         columns, status = self._columns(["dim_branch/a.json", "dim_branch/b.json"], set())

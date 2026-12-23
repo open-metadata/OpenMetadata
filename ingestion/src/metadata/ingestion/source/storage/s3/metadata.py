@@ -789,7 +789,14 @@ class S3Source(StorageServiceSource):
                 for entry in (response.get(S3_CLIENT_ROOT_RESPONSE) or [])
                 if entry
             )
-            return objects, response.get("NextContinuationToken") if response.get("IsTruncated") else None
+            next_token = response.get("NextContinuationToken") if response.get("IsTruncated") else None
+            if response.get("IsTruncated") and not next_token:
+                self._listing_incomplete = True
+                self.status.warning(
+                    f"{bucket_name}/{prefix.rstrip(KEY_SEPARATOR)}",
+                    "S3 returned a truncated listing without a continuation token. Skipping stale container deletion.",
+                )
+            return objects, next_token
 
         yield from iter_schema_sample_keys(
             self, bucket_name, prefix, metadata_entry.structureFormat, fetch_batch, MAX_SCHEMA_SAMPLE_PAGES
