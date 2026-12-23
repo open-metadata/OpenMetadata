@@ -128,7 +128,7 @@ def test_window_includes_only_start_through_last_microsecond(session):
 
 
 def test_jobs_without_affected_rows_are_skipped(session):
-    assert _profiles(session, [_job("quiet", inserted=None, updated=0, deleted=-(2**31) - 1)]) == []
+    assert _profiles(session, [_job("quiet", inserted=None, updated=0, deleted=-(2**31))]) == []
 
 
 def test_only_positive_effects_contribute_at_the_integer_limit(session):
@@ -150,8 +150,8 @@ def test_conflicting_repeated_job_invalidates_the_scan(session, difference):
 
 @pytest.mark.parametrize(
     "counts",
-    [(2**31,), (2**31 - 1, 1)],
-    ids=["single-job-overflow", "operation-total-overflow"],
+    [(-(2**31) - 1,), (-(2**31) - 1, 2**31 - 1, 3), (2**31,), (2**31 - 1, 1)],
+    ids=["single-job-underflow", "underflow-with-offsetting-counts", "single-job-overflow", "operation-total-overflow"],
 )
 def test_counts_outside_the_backend_integer_range_invalidate_the_scan(session, counts):
     jobs = [_job(str(index), deleted=count) for index, count in enumerate(counts)]
@@ -302,6 +302,21 @@ def test_one_scan_keeps_destinations_separate_and_excludes_unrequested_tables(se
     assert [p.rowsAffected for p in _computer(session, OTHER, batch).get_system_metrics()] == [7]
     assert [p.rowsAffected for p in _computer(session, DESTINATION, batch).get_system_metrics()] == [2]
     assert len(statements) == 1
+
+
+def test_merge_underflow_rejects_only_its_table_and_preserves_the_signed_minimum(session, batch):
+    session.execute(
+        text("""
+        INSERT INTO destinations VALUES
+        ('billing-project','invalid',:time,5,NULL,-2147483649,'orders_dataset','orders'),
+        ('billing-project','boundary',:time,7,NULL,-2147483648,'other','orders')
+        """),
+        {"time": START},
+    )
+    with pytest.raises(RuntimeError, match="rowsAffected range"):
+        _computer(session, DESTINATION, batch).get_system_metrics()
+    profiles = _computer(session, OTHER, batch).get_system_metrics()
+    assert [(p.operation, p.rowsAffected) for p in profiles] == [(DmlOperationType.INSERT, 7)]
 
 
 def test_conflict_with_all_null_effects_does_not_poison_another_table(session, batch):

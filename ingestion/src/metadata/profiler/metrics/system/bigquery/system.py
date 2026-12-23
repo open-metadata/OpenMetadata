@@ -49,7 +49,7 @@ class _TableHistory:
         if row.conflict_job:
             self.error = f"Conflicting records for BigQuery job {row.conflict_job}"
         elif row.rows_affected > MAX_ROWS_AFFECTED:
-            self.error = f"BigQuery {row.operation} row total exceeds the rowsAffected range"
+            self.error = f"BigQuery {row.operation} row count or total is outside the rowsAffected range"
         elif len(self.data) >= MAX_SYSTEM_PROFILE_BINS * _ROW.size:
             self.error = f"More than {MAX_SYSTEM_PROFILE_BINS:,} BigQuery system profile bins match this table"
         else:

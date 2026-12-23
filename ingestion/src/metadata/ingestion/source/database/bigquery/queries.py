@@ -240,6 +240,7 @@ BIGQUERY_GET_TABLE_DDLS_BY_REGION = textwrap.dedent(
 
 
 # The backend deserializes rowsAffected as a signed Java Integer.
+MIN_ROWS_AFFECTED = -(2**31)
 MAX_ROWS_AFFECTED = 2**31 - 1
 
 _PROJECT_ID = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9.-]*:)?[A-Za-z0-9][A-Za-z0-9_-]*")
@@ -290,8 +291,11 @@ class BigQueryQueryResult(BaseModel):
             JOBS.format(jobs_view=_jobs_view(job_project, location.lower()), destinations=" OR ".join(filters))
             for job_project in job_projects
         )
-        # With positive effects only, an oversized input always makes its sum invalid.
-        sql = SYSTEM_METRICS.format(jobs=union, overflow=MAX_ROWS_AFFECTED + 1)
+        # Map either range violation to a positive sentinel so other jobs in the same
+        # millisecond cannot cancel it out. The worker rejects only that destination.
+        sql = SYSTEM_METRICS.format(
+            jobs=union, minimum=MIN_ROWS_AFFECTED, maximum=MAX_ROWS_AFFECTED, invalid_count=MAX_ROWS_AFFECTED + 1
+        )
         statement = text(sql).bindparams(
             *(bindparam(name, type_=String()) for name in names),
             bindparam("creation_lower_bound", type_=TIMESTAMP(timezone=True)),
@@ -358,7 +362,7 @@ SYSTEM_METRICS = """
         GROUP BY dataset_id, table_id, job_project, job_id
     )
     SELECT dataset_id, table_id, UNIX_MILLIS(started) AS timestamp_ms, operation,
-        SUM(LEAST(affected, {overflow})) AS rows_affected,
+        SUM(IF(affected BETWEEN 1 AND {maximum}, affected, {invalid_count})) AS rows_affected,
         MIN(IF(operation = 'CONFLICT', CONCAT(job_project, ':', job_id), NULL)) AS conflict_job
     FROM unique_jobs
     UNPIVOT (
@@ -369,6 +373,6 @@ SYSTEM_METRICS = """
             conflict_marker AS 'CONFLICT'
         )
     )
-    WHERE affected > 0
+    WHERE affected > 0 OR affected < {minimum}
     GROUP BY dataset_id, table_id, timestamp_ms, operation
 """
