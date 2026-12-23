@@ -1,10 +1,10 @@
 # Unity Catalog lineage is a LineageSource and reads the system tables one catalog at a time
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-02 (initial) · v2 2026-12-16 (each catalog's read is fetched in full before any lookup)
+- **Revisions:** v1 2026-12-02 (initial) · v2 2026-12-16 (each catalog's read is fetched in full before any lookup) · v3 2026-12-23 (no query history or statement text is read)
 - **Deciders:** Ingestion maintainers
 - **Guard:** `TestViewLineage` and `TestNativeLineageIsReadPerCatalog` in `ingestion/tests/unit/topology/database/test_unity_catalog_lineage.py`
-- **Related:** #39541, #39975, #18558, ADR:2026-10-19-unity-catalog-lineage-resolves-only-upstreams-across-services
+- **Related:** #39541, #39975, #18558, #41182, ADR:2026-10-19-unity-catalog-lineage-resolves-only-upstreams-across-services, ADR:2026-12-21-databricks-usage-is-counted-from-table-lineage-without-query-text
 
 ## Context
 #18558 moved view lineage from the metadata workflow into `LineageSource`. The Unity Catalog
@@ -63,3 +63,9 @@ are held at once. Measured on the test workspace, a 500k-row read peaked at 2.0 
 whole-window spool stays rejected, because only one catalog is held at a time and excluded
 catalogs are never read. If a catalog outgrows the ingestion container's memory, page its read by
 target-name range, at the price of one more scan of the lookback window per page.
+
+**v3 2026-12-23 — native lineage reads no query history and holds no statement text (#41182).**
+ADR:2026-12-21-databricks-usage-is-counted-from-table-lineage-without-query-text replaces two
+statements above. Each catalog's read scans the lookback window of `table_lineage` and
+`column_lineage` only, never `system.query.history`. The rows held in memory carry `column_pairs`
+but no `statement_text`; the v2 memory figures predate this and were not measured again.
