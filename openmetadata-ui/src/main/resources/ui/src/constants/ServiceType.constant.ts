@@ -175,7 +175,6 @@ export const BETA_SERVICES = [
   DashboardServiceType.Omni,
   DatabaseServiceType.SapSuccessFactors,
   DatabaseServiceType.Dremio,
-  MetadataServiceType.Collibra,
   MetadataServiceType.Purview,
   PipelineServiceType.Mulesoft,
   DatabaseServiceType.BurstIQ,
