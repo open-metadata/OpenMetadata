@@ -891,7 +891,7 @@ function computeLayoutContext(
 
 // Reads positions from the graph's own node data, so it reflects both the
 // grid layout and any term the user has since dragged.
-function computeRelationsEdgeRoutes(graph: Graph): Map<string, EdgeRoute> {
+function routingInput(graph: Graph) {
   const nodes = graph.getNodeData().flatMap((node) => {
     const x = Number(node.style?.x);
     const y = Number(node.style?.y);
@@ -924,7 +924,16 @@ function computeRelationsEdgeRoutes(graph: Graph): Map<string, EdgeRoute> {
     };
   });
 
-  return routeRelationsGraphEdges(nodes, edges);
+  return { nodes, edges };
+}
+
+// A search or tab change can unmount the graph in the same React commit as a data patch.
+function scheduleRedraw(graph: Graph) {
+  queueMicrotask(() => {
+    if (!graph.destroyed) {
+      void graph.draw().catch(() => undefined);
+    }
+  });
 }
 
 function attemptInPlacePatch(
@@ -939,9 +948,7 @@ function attemptInPlacePatch(
     }
     graph.updateNodeData(nodesToUpdate);
     graph.updateEdgeData(graphData.edges ?? []);
-    graph.draw().catch(() => {
-      // fire-and-forget paint; graph may be destroyed if tab was changed
-    });
+    scheduleRedraw(graph);
 
     return true;
   } catch {
@@ -966,9 +973,19 @@ interface AdditiveUpdateContext {
   addedNodes: NodeData[];
 }
 
+function onlyAddsEdges(graph: Graph, graphData: GraphData) {
+  const current = graph.getEdgeData();
+  const next = new Set((graphData.edges ?? []).map((edge) => edge.id));
+
+  return (
+    current.length < next.size && current.every((edge) => next.has(edge.id))
+  );
+}
+
 function computeAdditiveUpdateContext(
   graph: Graph,
-  graphData: GraphData
+  graphData: GraphData,
+  allowEdgeAppend: boolean
 ): AdditiveUpdateContext {
   const currentNodeIds = new Set(graph.getNodeData().map((n) => String(n.id)));
   const newNodeIdSet = new Set(
@@ -976,7 +993,9 @@ function computeAdditiveUpdateContext(
   );
   const noneRemoved = [...currentNodeIds].every((id) => newNodeIdSet.has(id));
   const isAdditiveOnly =
-    noneRemoved && (graphData.nodes?.length ?? 0) > currentNodeIds.size;
+    noneRemoved &&
+    (newNodeIdSet.size > currentNodeIds.size ||
+      (allowEdgeAppend && onlyAddsEdges(graph, graphData)));
 
   if (!isAdditiveOnly) {
     return {
@@ -1148,13 +1167,19 @@ function applyAdditiveUpdate(
   if (existingNodesToUpdate.length > 0) {
     graph.updateNodeData(existingNodesToUpdate);
   }
-  graph.addNodeData(newNodesToAdd);
+  const comboIds = new Set(graph.getComboData().map((combo) => combo.id));
+  const newCombos = (graphData.combos ?? []).filter(
+    (combo) => !comboIds.has(combo.id)
+  );
+  if (newCombos.length) {
+    graph.addComboData(newCombos);
+  }
+  if (newNodesToAdd.length) {
+    graph.addNodeData(newNodesToAdd);
+  }
   if (newEdges.length > 0) {
     graph.addEdgeData(newEdges);
   }
-  graph.draw().catch(() => {
-    // fire-and-forget paint; graph may be destroyed if tab was changed
-  });
 }
 
 // Nodes that size to their label can be wider than NODE_WIDTH (up to
@@ -1200,6 +1225,53 @@ export function useOntologyGraph({
   const nodePositionsRef = useRef(nodePositions);
   nodePositionsRef.current = nodePositions;
   const relationsEdgeRoutesRef = useRef<Map<string, EdgeRoute>>(new Map());
+  const routingWorker = useRef<Worker>();
+  const routeGeneration = useRef(0);
+  const cancelRouting = useCallback(() => {
+    routeGeneration.current++;
+    routingWorker.current?.terminate();
+    routingWorker.current = undefined;
+  }, []);
+  const routeEdges = useCallback(
+    (graph: Graph) => {
+      cancelRouting();
+      const generation = routeGeneration.current;
+      const { nodes, edges } = routingInput(graph);
+      if (edges.length < 100 || typeof Worker === 'undefined') {
+        relationsEdgeRoutesRef.current = routeRelationsGraphEdges(nodes, edges);
+
+        return;
+      }
+      const publish = (routes: Map<string, EdgeRoute>) => {
+        if (generation !== routeGeneration.current || graph.destroyed) {
+          return;
+        }
+        cancelRouting();
+        relationsEdgeRoutesRef.current = routes;
+        graph.updateEdgeData(graph.getEdgeData().map(({ id }) => ({ id })));
+        scheduleRedraw(graph);
+      };
+      const fallback = () => {
+        if (generation === routeGeneration.current && !graph.destroyed) {
+          publish(routeRelationsGraphEdges(nodes, edges));
+        }
+      };
+      void import('../utils/relationsGraphRouting.worker?worker')
+        .then(({ default: RoutingWorker }) => {
+          if (generation !== routeGeneration.current || graph.destroyed) {
+            return;
+          }
+          const worker = new RoutingWorker();
+          routingWorker.current = worker;
+          worker.onmessage = ({ data }: MessageEvent<Map<string, EdgeRoute>>) =>
+            publish(data);
+          worker.onerror = fallback;
+          worker.postMessage({ nodes, edges });
+        })
+        .catch(fallback);
+    },
+    [cancelRouting]
+  );
 
   settingsRef.current = settings;
 
@@ -1407,123 +1479,128 @@ export function useOntologyGraph({
    * across the canvas. No layout algorithm is needed, so there is no risk of
    * antv-dagre placing combos on top of each other.
    */
-  const positionModelModeNodes = useCallback((graph: Graph) => {
-    const combos = graph.getComboData();
-    if (combos.length === 0) {
-      return;
-    }
-
-    const NODE_H_SEP = 200;
-    const NODE_V_SEP = 80;
-    const COMBO_H_GAP = 160;
-    const COMBO_V_GAP = 180;
-    const GRID_COLS = Math.ceil(Math.sqrt(combos.length));
-
-    const nodesByCombo = new Map<string, NodeData[]>();
-    graph.getNodeData().forEach((node) => {
-      const comboId =
-        typeof node.combo === 'string' ? node.combo : String(node.combo ?? '');
-      if (!comboId) {
+  const positionModelModeNodes = useCallback(
+    (graph: Graph) => {
+      const combos = graph.getComboData();
+      if (combos.length === 0) {
         return;
       }
-      let comboNodes = nodesByCombo.get(comboId);
-      if (!comboNodes) {
-        comboNodes = [];
-        nodesByCombo.set(comboId, comboNodes);
-      }
-      comboNodes.push(node);
-    });
 
-    const updates: NodeData[] = [];
-    let curX = 0;
-    let curY = 0;
-    let rowMaxH = 0;
+      const NODE_H_SEP = 200;
+      const NODE_V_SEP = 80;
+      const COMBO_H_GAP = 160;
+      const COMBO_V_GAP = 180;
+      const GRID_COLS = Math.ceil(Math.sqrt(combos.length));
 
-    combos.forEach((combo, idx) => {
-      const col = idx % GRID_COLS;
-      if (col === 0 && idx > 0) {
-        curX = 0;
-        curY += rowMaxH + COMBO_V_GAP;
-        rowMaxH = 0;
-      }
-
-      const nodes = nodesByCombo.get(String(combo.id)) ?? [];
-      const k = Math.max(1, nodes.length);
-      const innerCols = Math.ceil(Math.sqrt(k));
-
-      // Use the widest node's actual rendered width so long-label nodes
-      // (up to MODEL_NODE_MAX_WIDTH) don't overlap neighbours and hide edges.
-      const maxNodeW = getMaxNodeWidth(nodes);
-
-      nodes.forEach((node, i) => {
-        const nc = i % innerCols;
-        const nr = Math.floor(i / innerCols);
-        updates.push({
-          id: node.id,
-          style: {
-            ...(node.style ?? {}),
-            x:
-              curX +
-              COMBO_INTERIOR_PADDING_SIDES +
-              nc * (maxNodeW + NODE_H_SEP) +
-              maxNodeW / 2,
-            y:
-              curY +
-              COMBO_INTERIOR_PADDING_TOP +
-              nr * (NODE_HEIGHT + NODE_V_SEP) +
-              NODE_HEIGHT / 2,
-          },
-        });
+      const nodesByCombo = new Map<string, NodeData[]>();
+      graph.getNodeData().forEach((node) => {
+        const comboId =
+          typeof node.combo === 'string'
+            ? node.combo
+            : String(node.combo ?? '');
+        if (!comboId) {
+          return;
+        }
+        let comboNodes = nodesByCombo.get(comboId);
+        if (!comboNodes) {
+          comboNodes = [];
+          nodesByCombo.set(comboId, comboNodes);
+        }
+        comboNodes.push(node);
       });
 
-      const innerRows = Math.ceil(k / innerCols);
-      const comboW =
-        innerCols * maxNodeW +
-        (innerCols - 1) * NODE_H_SEP +
-        COMBO_INTERIOR_PADDING_SIDES * 2;
-      const comboH =
-        innerRows * NODE_HEIGHT +
-        (innerRows - 1) * NODE_V_SEP +
-        COMBO_INTERIOR_PADDING_TOP +
-        COMBO_INTERIOR_PADDING_SIDES;
+      const updates: NodeData[] = [];
+      let curX = 0;
+      let curY = 0;
+      let rowMaxH = 0;
 
-      curX += comboW + COMBO_H_GAP;
-      rowMaxH = Math.max(rowMaxH, comboH);
-    });
+      combos.forEach((combo, idx) => {
+        const col = idx % GRID_COLS;
+        if (col === 0 && idx > 0) {
+          curX = 0;
+          curY += rowMaxH + COMBO_V_GAP;
+          rowMaxH = 0;
+        }
 
-    // Position orphan nodes (e.g. metric nodes) that have no combo.
-    // Without this they stack at the origin, causing overlap.
-    const orphanNodes = graph.getNodeData().filter((n) => !n.combo);
-    if (orphanNodes.length > 0) {
-      const bottomY = curY + rowMaxH;
-      const orphanCols = Math.ceil(Math.sqrt(orphanNodes.length));
-      const orphanW = getMaxNodeWidth(orphanNodes);
-      orphanNodes.forEach((node, i) => {
-        const col = i % orphanCols;
-        const row = Math.floor(i / orphanCols);
-        updates.push({
-          id: node.id,
-          style: {
-            ...(node.style ?? {}),
-            x:
-              COMBO_INTERIOR_PADDING_SIDES +
-              col * (orphanW + NODE_H_SEP) +
-              orphanW / 2,
-            y:
-              bottomY +
-              COMBO_V_GAP +
-              row * (NODE_HEIGHT + NODE_V_SEP) +
-              NODE_HEIGHT / 2,
-          },
+        const nodes = nodesByCombo.get(String(combo.id)) ?? [];
+        const k = Math.max(1, nodes.length);
+        const innerCols = Math.ceil(Math.sqrt(k));
+
+        // Use the widest node's actual rendered width so long-label nodes
+        // (up to MODEL_NODE_MAX_WIDTH) don't overlap neighbours and hide edges.
+        const maxNodeW = getMaxNodeWidth(nodes);
+
+        nodes.forEach((node, i) => {
+          const nc = i % innerCols;
+          const nr = Math.floor(i / innerCols);
+          updates.push({
+            id: node.id,
+            style: {
+              ...(node.style ?? {}),
+              x:
+                curX +
+                COMBO_INTERIOR_PADDING_SIDES +
+                nc * (maxNodeW + NODE_H_SEP) +
+                maxNodeW / 2,
+              y:
+                curY +
+                COMBO_INTERIOR_PADDING_TOP +
+                nr * (NODE_HEIGHT + NODE_V_SEP) +
+                NODE_HEIGHT / 2,
+            },
+          });
         });
-      });
-    }
 
-    if (updates.length > 0) {
-      graph.updateNodeData(updates);
-    }
-    relationsEdgeRoutesRef.current = computeRelationsEdgeRoutes(graph);
-  }, []);
+        const innerRows = Math.ceil(k / innerCols);
+        const comboW =
+          innerCols * maxNodeW +
+          (innerCols - 1) * NODE_H_SEP +
+          COMBO_INTERIOR_PADDING_SIDES * 2;
+        const comboH =
+          innerRows * NODE_HEIGHT +
+          (innerRows - 1) * NODE_V_SEP +
+          COMBO_INTERIOR_PADDING_TOP +
+          COMBO_INTERIOR_PADDING_SIDES;
+
+        curX += comboW + COMBO_H_GAP;
+        rowMaxH = Math.max(rowMaxH, comboH);
+      });
+
+      // Position orphan nodes (e.g. metric nodes) that have no combo.
+      // Without this they stack at the origin, causing overlap.
+      const orphanNodes = graph.getNodeData().filter((n) => !n.combo);
+      if (orphanNodes.length > 0) {
+        const bottomY = curY + rowMaxH;
+        const orphanCols = Math.ceil(Math.sqrt(orphanNodes.length));
+        const orphanW = getMaxNodeWidth(orphanNodes);
+        orphanNodes.forEach((node, i) => {
+          const col = i % orphanCols;
+          const row = Math.floor(i / orphanCols);
+          updates.push({
+            id: node.id,
+            style: {
+              ...(node.style ?? {}),
+              x:
+                COMBO_INTERIOR_PADDING_SIDES +
+                col * (orphanW + NODE_H_SEP) +
+                orphanW / 2,
+              y:
+                bottomY +
+                COMBO_V_GAP +
+                row * (NODE_HEIGHT + NODE_V_SEP) +
+                NODE_HEIGHT / 2,
+            },
+          });
+        });
+      }
+
+      if (updates.length > 0) {
+        graph.updateNodeData(updates);
+      }
+      routeEdges(graph);
+    },
+    [routeEdges]
+  );
 
   const positionStudioNodes = useCallback(
     async (graph: Graph) => {
@@ -1732,6 +1809,7 @@ export function useOntologyGraph({
   );
   // Only a caller that adds classes to the live graph in place skips the
   // rebuild; other studio callers need the hierarchy layout for new nodes.
+  const allowEdgeAppend = keepCanvasOnAdd && !studioMode;
   const graphInstanceKey = keepCanvasOnAdd
     ? Math.min(termNodeCount, 1)
     : termNodeCount;
@@ -1985,13 +2063,11 @@ export function useOntologyGraph({
       if (studioMode || isDataMode || !useComboGridLayout) {
         return;
       }
-      relationsEdgeRoutesRef.current = computeRelationsEdgeRoutes(graph);
+      routeEdges(graph);
       graph.updateEdgeData(
         graph.getEdgeData().map((edge) => ({ id: edge.id }))
       );
-      graph.draw().catch(() => {
-        // the graph may already be destroyed if the tab changed mid-drag
-      });
+      scheduleRedraw(graph);
     };
     const writeGraphSnapshot = () => {
       // A viewport animation started before a rebuild can finish after the
@@ -2271,7 +2347,12 @@ export function useOntologyGraph({
       }
     };
 
-    runRender();
+    // StrictMode can dispose the first graph before G6 finishes its asynchronous prepare().
+    queueMicrotask(() => {
+      if (!renderCancelled) {
+        void runRender();
+      }
+    });
 
     let previousSize = containerViewportSize(container);
     const resizeObserver = new ResizeObserver(() => {
@@ -2345,10 +2426,14 @@ export function useOntologyGraph({
       graph.off(GraphEvent.AFTER_TRANSFORM, cancelEditGesture);
       graph.off(GraphEvent.AFTER_TRANSFORM, writeGraphSnapshot);
       graph.destroy();
+      cancelRouting();
       graphRef.current = null;
     };
   }, [
     applyBakedPositions,
+    cancelRouting,
+    routeEdges,
+    positionModelModeNodes,
     graphInstanceKey,
     explorationMode,
     hasBakedPositions,
@@ -2357,6 +2442,28 @@ export function useOntologyGraph({
     positionStudioNodes,
     recomputeGraphBounds,
   ]);
+
+  const rerouteAddedRelations = useCallback(
+    (graph: Graph) => {
+      const isDataMode = explorationMode === 'data';
+      if (
+        !studioMode &&
+        !isDataMode &&
+        computeLayoutContext(
+          graphData,
+          layoutType,
+          inputNodes,
+          explorationMode,
+          isDataMode
+        ).useComboGridLayout
+      ) {
+        routeEdges(graph);
+        graph.updateEdgeData(graph.getEdgeData().map(({ id }) => ({ id })));
+      }
+      scheduleRedraw(graph);
+    },
+    [studioMode, graphData, layoutType, inputNodes, explorationMode, routeEdges]
+  );
 
   useEffect(() => {
     const graph = graphRef.current;
@@ -2411,7 +2518,11 @@ export function useOntologyGraph({
     // new nodes in a grid below the existing graph.  This prevents Dagre from
     // re-running on thousands of nodes on every scroll-append, which would time
     // out and leave the graph blank.
-    const additiveContext = computeAdditiveUpdateContext(graph, graphData);
+    const additiveContext = computeAdditiveUpdateContext(
+      graph,
+      graphData,
+      allowEdgeAppend
+    );
 
     if (additiveContext.isAdditiveOnly) {
       applyAdditiveUpdate(
@@ -2422,6 +2533,7 @@ export function useOntologyGraph({
         assetToTermMapRef.current,
         nodePositionsRef.current
       );
+      rerouteAddedRelations(graph);
       commitTermFingerprintIfChanged(
         termFingerprintRef,
         fp.termFingerprintChanged,
@@ -2626,6 +2738,8 @@ export function useOntologyGraph({
     applyBakedPositions,
     hasBakedPositions,
     positionAssetNodes,
+    allowEdgeAppend,
+    rerouteAddedRelations,
     positionModelModeNodes,
     positionCircularNodes,
     positionStudioNodes,

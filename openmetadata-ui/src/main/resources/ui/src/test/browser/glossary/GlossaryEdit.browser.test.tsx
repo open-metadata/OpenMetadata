@@ -15,7 +15,7 @@
  * Editing a glossary and a term in place: description, owners, reviewers,
  * tags, synonyms, references and related terms each send a PATCH and show
  * the result. That the server applies the patches is GlossaryResourceIT's and
- * GlossaryTermResourceIT's job.
+ * the GlossaryTerm*IT classes' job.
  */
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';

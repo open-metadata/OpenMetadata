@@ -311,6 +311,8 @@ public class JenaFusekiStorage implements RdfStorageInterface {
    */
   static final Duration CAPABILITIES_REFRESH_INTERVAL = Duration.ofMinutes(5);
 
+  private static final long INTERACTIVE_CAPABILITY_PROBE_TIMEOUT_MS = 3000;
+
   /**
    * A Fuseki that still advertises version 2 can keep refusing the leaf, for a header still over
    * its size limit; after one re-probe, further refusals re-probe at most this often instead of on
@@ -326,6 +328,7 @@ public class JenaFusekiStorage implements RdfStorageInterface {
   private final AtomicReference<ProbedCapabilities> writeCapabilities = new AtomicReference<>();
 
   private final ReentrantLock reprobeLock = new ReentrantLock();
+
   private volatile LongSupplier nanoClock = System::nanoTime;
 
   /** When a refused leaf last re-probed; read and written holding {@code reprobeLock}. */
@@ -339,6 +342,46 @@ public class JenaFusekiStorage implements RdfStorageInterface {
 
   private ProbedCapabilities probed(final FusekiWriteCapabilities capabilities) {
     return new ProbedCapabilities(capabilities, nanoClock.getAsLong());
+  }
+
+  /** Whether the serving dataset advertises the policy filter, as of the last probe. */
+  boolean supportsPolicyAst() {
+    boolean supported;
+    try {
+      supported = writeCapabilities().policyAstSupported();
+    } catch (RdfStorageUnsupportedException withoutTheExtension) {
+      supported = false;
+    }
+    return supported;
+  }
+
+  /**
+   * Probes the serving dataset now, through the same re-probe lock and capabilities as every read,
+   * so a Fuseki upgraded since the last probe is seen before enforcement is switched on.
+   */
+  @Override
+  public boolean refreshPolicyAstSupport() {
+    if (!reprobeLock.tryLock()) {
+      throw new IllegalStateException("Fuseki capability probe already in progress");
+    }
+    try {
+      final ProbedCapabilities current = writeCapabilities.get();
+      boolean supported;
+      try {
+        final ProbedCapabilities refreshed =
+            probed(
+                probeDataset(
+                    endpoint, Math.min(requestTimeoutMs, INTERACTIVE_CAPABILITY_PROBE_TIMEOUT_MS)));
+        storeIfUnchanged(current, refreshed);
+        supported = refreshed.capabilities().policyAstSupported();
+      } catch (RdfStorageUnsupportedException withoutTheExtension) {
+        writeCapabilities.compareAndSet(current, null);
+        supported = false;
+      }
+      return supported;
+    } finally {
+      reprobeLock.unlock();
+    }
   }
 
   private FusekiWriteCapabilities writeCapabilities() {
@@ -404,6 +447,10 @@ public class JenaFusekiStorage implements RdfStorageInterface {
   }
 
   private FusekiWriteCapabilities probeDataset(final String datasetEndpoint) {
+    return probeDataset(datasetEndpoint, requestTimeoutMs);
+  }
+
+  private FusekiWriteCapabilities probeDataset(final String datasetEndpoint, long timeoutMs) {
     try {
       final DatasetEndpoint info = requireDatasetEndpoint(datasetEndpoint);
       final HttpRequest.Builder request =
@@ -411,7 +458,7 @@ public class JenaFusekiStorage implements RdfStorageInterface {
               .uri(
                   URI.create(
                       info.serverBaseUrl() + "/" + encodePathSegment(info.datasetName()) + "/data"))
-              .timeout(Duration.ofMillis(requestTimeoutMs))
+              .timeout(Duration.ofMillis(timeoutMs))
               .method("OPTIONS", HttpRequest.BodyPublishers.noBody());
       addBasicAuth(request, username, password, info.userInfo());
       final HttpResponse<Void> response =
@@ -1736,11 +1783,8 @@ public class JenaFusekiStorage implements RdfStorageInterface {
   private String resolvePolicyAstHeader(AccessScope scope) {
     String header = null;
     if (KnowledgeGraphAccess.filtersFor(scope)) {
-      if (!writeCapabilities().policyAstSupported()) {
-        throw new RdfStorageUnsupportedException(
-            "Fuseki dataset does not advertise "
-                + FusekiWriteCapabilities.POLICY_AST
-                + "; non-admin SPARQL queries require openmetadata/fuseki with Policy AST support");
+      if (!supportsPolicyAst()) {
+        throw new RdfPolicyFilterUnavailableException();
       }
       PushdownPlan<String> plan =
           ListAccess.forFuseki(

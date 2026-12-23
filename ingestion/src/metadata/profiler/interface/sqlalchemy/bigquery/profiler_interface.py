@@ -17,7 +17,6 @@ supporting sqlalchemy abstraction layer
 from __future__ import annotations
 
 from copy import deepcopy
-from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, cast
 
 from google.cloud.bigquery.dataset import DatasetReference
@@ -36,13 +35,14 @@ from metadata.utils.logger import profiler_interface_registry_logger
 from metadata.utils.ssl_manager import get_ssl_connection
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Iterable
 
     from sqlalchemy.orm import Session
     from sqlalchemy.sql.type_api import TypeEngine
 
     from metadata.generated.schema.entity.services.connections.database.bigQueryConnection import BigQueryConnection
-    from metadata.profiler.metrics.system.system import System, SystemMetricsComputer
+    from metadata.profiler.metrics.system.bigquery.system import BigQuerySystemMetricsComputer
+    from metadata.profiler.metrics.system.system import System
     from metadata.profiler.processor.runner import QueryRunner
 
 logger = profiler_interface_registry_logger()
@@ -50,8 +50,6 @@ logger = profiler_interface_registry_logger()
 
 class BigQueryProfilerInterface(SQAProfilerInterface):
     """BigQuery profiler interface"""
-
-    run_started_at: datetime | None = None
 
     def create_session(self):
         connection_config = deepcopy(self.service_connection_config)
@@ -83,13 +81,11 @@ class BigQueryProfilerInterface(SQAProfilerInterface):
         destination = TableReference(
             DatasetReference(model_str(project.name), model_str(dataset.name)), runner.table_name
         )
-        computer = cast(
-            "Callable[[Session, TableReference, BigQueryConnection, datetime], SystemMetricsComputer]",
-            self.system_metrics_class,
-        )
+        computer = cast("type[BigQuerySystemMetricsComputer]", self.system_metrics_class)
         connection = cast("BigQueryConnection", self.service_connection_config)
-        run_started_at = self.run_started_at or datetime.now(timezone.utc)
-        return computer(session, destination, connection, run_started_at).get_system_metrics()
+        return computer(
+            session, destination, connection, self.system_metrics_window, self.source_config.systemMetricsJobProjectIds
+        ).get_system_metrics()
 
     def _get_struct_columns(
         self,

@@ -12,6 +12,9 @@
  */
 import type { Edge, Node } from 'reactflow';
 import { EntityLineageNodeType, EntityType } from '../../../enums/entity.enum';
+import { LineageLayer } from '../../../generated/settings/settings';
+import { useApplicationStore } from '../../../hooks/useApplicationStore';
+import { useLineageStore } from '../../../hooks/useLineageStore';
 import type { LineageNodeType } from '../../../interface/lineage.interface';
 import { createNodes } from '../../EntityLineageNodeUtils';
 import { getELKLayoutedElements } from './ElkLayoutUtils';
@@ -32,6 +35,21 @@ const loadMore = (parent: string): LineageNodeType =>
     fullyQualifiedName: `load_more_${parent}`,
     entityType: 'load_more',
   } as LineageNodeType);
+
+const tableNode = (fqn: string, isRootNode = false): Node => ({
+  id: fqn,
+  type: EntityLineageNodeType.DEFAULT,
+  position: { x: 0, y: 0 },
+  data: {
+    isRootNode,
+    node: {
+      id: fqn,
+      name: fqn.split('.').pop(),
+      fullyQualifiedName: fqn,
+      entityType: EntityType.TABLE,
+    },
+  },
+});
 
 const edge = (source: string, target: string): Edge => ({
   id: `${source}->${target}`,
@@ -197,6 +215,133 @@ describe('createNodes + getELKLayoutedElements ordering', () => {
       expect(
         columnOrder(layouted, new Set(parents.flatMap(childrenOf)))
       ).toEqual(parents.flatMap(childrenOf));
+    },
+    ELK_LAYOUT_TIMEOUT_MS
+  );
+});
+
+// #40236 part 2: "Group by layer" gives each architecture layer its own column.
+describe('getELKLayoutedElements grouped by architecture layer', () => {
+  const layers = [
+    { name: 'bronze', fqnPatterns: ['*.raw_*'] },
+    { name: 'silver', fqnPatterns: ['*.stg_*'] },
+    { name: 'gold', fqnPatterns: ['*.mart_*'] },
+  ];
+  // gold -> silver goes backwards: by depth alone silver is drawn right of gold.
+  const nodes = [
+    tableNode('svc.db.raw_orders', true),
+    tableNode('svc.db.mart_orders'),
+    tableNode('svc.db.stg_orders'),
+  ];
+  const edges = [
+    edge('svc.db.raw_orders', 'svc.db.mart_orders'),
+    edge('svc.db.mart_orders', 'svc.db.stg_orders'),
+  ];
+  const xOf = (laidOut: Node[], id: string) =>
+    laidOut.find((node) => node.id === id)?.position.x ?? Number.NaN;
+
+  const originalPreferences = useApplicationStore.getState().appPreferences;
+
+  beforeAll(() => {
+    jest.useRealTimers();
+    useApplicationStore.setState({
+      appPreferences: {
+        ...useApplicationStore.getState().appPreferences,
+        lineageConfig: { architectureLayers: layers },
+      },
+    } as never);
+  });
+
+  afterAll(() => {
+    jest.useFakeTimers();
+    useLineageStore.getState().reset();
+    useApplicationStore.setState({ appPreferences: originalPreferences });
+  });
+
+  it(
+    'keeps the depth layout while the toggle is off',
+    async () => {
+      useLineageStore.setState({
+        activeLayer: [LineageLayer.ArchitectureLayer],
+        isGroupedByArchitectureLayer: false,
+      });
+      const { nodes: laidOut } = await getELKLayoutedElements(nodes, edges);
+
+      expect(xOf(laidOut, 'svc.db.stg_orders')).toBeGreaterThan(
+        xOf(laidOut, 'svc.db.mart_orders')
+      );
+      expect(useLineageStore.getState().architectureLayerPartitions.size).toBe(
+        0
+      );
+    },
+    ELK_LAYOUT_TIMEOUT_MS
+  );
+
+  it(
+    'puts the layers left to right in layer order while grouped',
+    async () => {
+      useLineageStore.setState({
+        activeLayer: [LineageLayer.ArchitectureLayer],
+        isGroupedByArchitectureLayer: true,
+      });
+      const { nodes: laidOut } = await getELKLayoutedElements(nodes, edges);
+      const bronze = xOf(laidOut, 'svc.db.raw_orders');
+      const silver = xOf(laidOut, 'svc.db.stg_orders');
+      const gold = xOf(laidOut, 'svc.db.mart_orders');
+
+      expect(bronze).toBeLessThan(silver);
+      expect(silver).toBeLessThan(gold);
+      expect(
+        Object.fromEntries(
+          useLineageStore.getState().architectureLayerPartitions
+        )
+      ).toEqual({
+        'svc.db.raw_orders': 0,
+        'svc.db.stg_orders': 1,
+        'svc.db.mart_orders': 2,
+      });
+    },
+    ELK_LAYOUT_TIMEOUT_MS
+  );
+
+  it(
+    'does not group while the Architecture Layer overlay is off',
+    async () => {
+      useLineageStore.setState({
+        activeLayer: [],
+        isGroupedByArchitectureLayer: true,
+      });
+      const { nodes: laidOut } = await getELKLayoutedElements(nodes, edges);
+
+      expect(xOf(laidOut, 'svc.db.stg_orders')).toBeGreaterThan(
+        xOf(laidOut, 'svc.db.mart_orders')
+      );
+    },
+    ELK_LAYOUT_TIMEOUT_MS
+  );
+
+  it(
+    'clears the columns when the layout fails',
+    async () => {
+      useLineageStore.setState({
+        activeLayer: [LineageLayer.ArchitectureLayer],
+        isGroupedByArchitectureLayer: true,
+        architectureLayerPartitions: new Map([['svc.db.raw_orders', 0]]),
+      });
+      const consoleError = jest
+        .spyOn(console, 'error')
+        .mockImplementation(() => undefined);
+      // ELK throws on an edge to a node that is not in the graph.
+      const { nodes: laidOut } = await getELKLayoutedElements(nodes, [
+        edge('svc.db.raw_orders', 'svc.db.missing'),
+      ]);
+
+      expect(laidOut).toEqual([]);
+      expect(useLineageStore.getState().architectureLayerPartitions.size).toBe(
+        0
+      );
+
+      consoleError.mockRestore();
     },
     ELK_LAYOUT_TIMEOUT_MS
   );

@@ -19,14 +19,11 @@ import datetime
 
 from sqlalchemy.sql.sqltypes import TIME, TypeDecorator
 
-from metadata.utils.logger import profiler_logger
-
-logger = profiler_logger()
-
 
 class CustomTime(TypeDecorator):
-    """
-    Convert int time to timedelta object
+    """Convert datetime.timedelta values or integer seconds to datetime.time.
+
+    Return None for SQL NULL.
     """
 
     __visit_name__ = "TIME"

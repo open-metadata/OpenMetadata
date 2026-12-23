@@ -133,6 +133,13 @@ def _deduplicate_columns(columns: list[dict], table_name: str) -> list[dict]:
     return deduplicated_columns
 
 
+def _partition_keys_last(columns: list[dict]) -> list[dict]:
+    """Athena lists partition keys after the data columns (DESCRIBE, SELECT *); keep that order."""
+    return [c for c in columns if not c["dialect_options"]["awsathena_partition"]] + [
+        c for c in columns if c["dialect_options"]["awsathena_partition"]
+    ]
+
+
 # pylint: disable=too-many-locals
 @reflection.cache
 def get_columns(self, connection, table_name, schema=None, **kw):
@@ -213,7 +220,7 @@ def get_columns(self, connection, table_name, schema=None, **kw):
                     )
 
             columns += current_columns
-            return _deduplicate_columns(columns, table_name)
+            return _partition_keys_last(_deduplicate_columns(columns, table_name))
 
         except Exception as e:
             # If we can't get Glue metadata, fall back to the original method
@@ -242,7 +249,7 @@ def get_columns(self, connection, table_name, schema=None, **kw):
         for c in metadata.columns
     ]
 
-    return _deduplicate_columns(columns, table_name)
+    return _partition_keys_last(_deduplicate_columns(columns, table_name))
 
 
 @reflection.cache

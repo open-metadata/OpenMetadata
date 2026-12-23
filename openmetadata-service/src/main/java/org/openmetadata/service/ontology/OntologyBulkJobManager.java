@@ -33,8 +33,10 @@ import org.openmetadata.schema.utils.EntityInterfaceUtil;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.csv.CsvAsyncJobManager;
 import org.openmetadata.service.jobs.BackgroundJobTypes;
+import org.openmetadata.service.jobs.GenericBackgroundWorker;
 import org.openmetadata.service.jobs.JobDAO;
 import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.PostCommitActionQueue;
 
 public final class OntologyBulkJobManager implements OntologyBulkExecutionService.JobScheduler {
   public static final String HANDLER_NAME = "OntologyBulkJobHandler";
@@ -65,7 +67,9 @@ public final class OntologyBulkJobManager implements OntologyBulkExecutionServic
             .withRequest(request)
             .withGlossary(glossary.getEntityReference());
     final long id = insert(arguments, totalRows, user);
-    return get(id);
+    final OntologyBulkJob job = get(id);
+    PostCommitActionQueue.runOrDefer(GenericBackgroundWorker::notifyJobEnqueued);
+    return job;
   }
 
   public OntologyBulkJob get(final long id) {

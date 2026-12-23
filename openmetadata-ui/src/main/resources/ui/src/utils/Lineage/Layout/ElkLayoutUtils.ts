@@ -11,11 +11,19 @@
  *  limitations under the License.
  */
 
-import type { ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk.bundled.js';
+import type {
+  ElkExtendedEdge,
+  ElkNode,
+  LayoutOptions,
+} from 'elkjs/lib/elk.bundled.js';
 import type { Edge, Node } from 'reactflow';
 import { NODE_WIDTH } from '../../../constants/Lineage.constants';
+import { LineageLayer } from '../../../generated/settings/settings';
+import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useLineageStore } from '../../../hooks/useLineageStore';
 import { getNodeHeight } from '../../CanvasUtils';
+import { getArchitectureLayerMatcher } from '../architectureLayer.utils';
+import { getArchitectureLayerPartitions } from '../architectureLayerLayout.utils';
 
 /**
  * Lazy boundary for the ELK engine.
@@ -94,6 +102,48 @@ const getLayoutRanks = (nodes: Node[], edges: Edge[]) => {
   return ranks;
 };
 
+const NO_PARTITIONS = new Map<string, number>();
+
+/**
+ * Each node's column when the canvas is grouped by architecture layer, or
+ * `undefined` when it is not: grouping needs the toggle, the Architecture
+ * Layer overlay and at least one configured layer.
+ */
+const getGroupingPartitions = (nodes: Node[], edges: Edge[]) => {
+  const { isGroupedByArchitectureLayer, activeLayer } =
+    useLineageStore.getState();
+  const layers =
+    useApplicationStore.getState().appPreferences?.lineageConfig
+      ?.architectureLayers ?? [];
+
+  if (
+    !isGroupedByArchitectureLayer ||
+    !activeLayer.includes(LineageLayer.ArchitectureLayer) ||
+    layers.length === 0
+  ) {
+    return undefined;
+  }
+
+  return getArchitectureLayerPartitions(
+    nodes,
+    edges,
+    getArchitectureLayerMatcher(layers)
+  );
+};
+
+// ELK options for a grouped layout: partitions run left to right.
+// Partitions make ELK's default network-simplex layering and its crossing
+// minimization much slower: on a 500-node lineage graph the grouped layout
+// took about 7 times as long as the plain one. Longest-path layering and a
+// lower thoroughness bring it to about 2 times; partitions still keep the
+// layers in order. Measurements:
+// ADR:2026-12-20-lineage-layered-layout-places-each-architecture-layer-in-its-own-elk-partition
+const GROUPED_LAYOUT_OPTIONS: LayoutOptions = {
+  'elk.partitioning.activate': 'true',
+  'elk.layered.layering.strategy': 'LONGEST_PATH',
+  'elk.layered.thoroughness': '2',
+};
+
 export const getELKLayoutedElements = async (
   nodes: Node[],
   edges: Edge[],
@@ -101,6 +151,7 @@ export const getELKLayoutedElements = async (
 ) => {
   const { nodeFilterState, isColumnLevelLineage } = useLineageStore.getState();
   const ranks = getLayoutRanks(nodes, edges);
+  const partitions = getGroupingPartitions(nodes, edges);
   const elkNodes: ElkNode[] = nodes.map((node) => {
     const isColumnOnlyFilterActive =
       (isColumnLevelLineage || nodeFilterState.get(node.id)) ?? false;
@@ -112,9 +163,14 @@ export const getELKLayoutedElements = async (
       id: node.id,
       width: NODE_WIDTH,
       height: nodeHeight,
-      // semiInteractive crossing minimisation keeps each layer in this order
-      // (ADR:2026-12-15-lineage-children-page-and-draw-in-name-then-fqnhash-order).
-      layoutOptions: { 'elk.position': `(0, ${ranks.get(node.id) ?? 0})` },
+      layoutOptions: {
+        // semiInteractive crossing minimisation keeps each layer in this order
+        // (ADR:2026-12-15-lineage-children-page-and-draw-in-name-then-fqnhash-order).
+        'elk.position': `(0, ${ranks.get(node.id) ?? 0})`,
+        ...(partitions && {
+          'elk.partitioning.partition': String(partitions.get(node.id) ?? 0),
+        }),
+      },
     };
   });
 
@@ -126,7 +182,14 @@ export const getELKLayoutedElements = async (
 
   try {
     const ELKLayout = await loadElkLayout();
-    const layoutedGraph = await ELKLayout.layoutGraph(elkNodes, elkEdges);
+    const layoutedGraph = await ELKLayout.layoutGraph(
+      elkNodes,
+      elkEdges,
+      partitions ? GROUPED_LAYOUT_OPTIONS : undefined
+    );
+    useLineageStore
+      .getState()
+      .setArchitectureLayerPartitions(partitions ?? NO_PARTITIONS);
     const layoutedMap = new Map(
       (layoutedGraph?.children ?? []).map((n) => [n.id, n])
     );
@@ -145,6 +208,8 @@ export const getELKLayoutedElements = async (
   } catch (error) {
     // eslint-disable-next-line no-console
     console.error('Error occurred while layouting graph:', error);
+    // Nothing is drawn, so no layer columns either.
+    useLineageStore.getState().setArchitectureLayerPartitions(NO_PARTITIONS);
 
     return { nodes: [], edges: [] };
   }

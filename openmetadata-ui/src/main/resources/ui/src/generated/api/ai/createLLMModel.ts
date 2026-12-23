@@ -108,6 +108,10 @@ export interface CreateLLMModel {
      */
     remediationActions?: RemediationAction[];
     /**
+     * Users or teams responsible for reviewing this asset.
+     */
+    reviewers?: EntityReference[];
+    /**
      * Link to the LLM service where this model is hosted
      */
     service: string;
@@ -303,6 +307,7 @@ export enum ComplianceFramework {
     ISOIEC42001 = "ISO_IEC_42001",
     NISTAIRmf = "NIST_AI_RMF",
     SingaporeModelAIGovernance = "Singapore_Model_AI_Governance",
+    Soc2_AI = "SOC_2_AI",
     UKAIRegulation = "UK_AI_Regulation",
     USAIBillOfRights = "US_AI_Bill_of_Rights",
 }

@@ -36,6 +36,10 @@ export interface AIPlatformConfiguration {
      */
     knowledgeBase?: KnowledgeBaseConfiguration;
     /**
+     * Triage of failed ingestion pipeline runs.
+     */
+    pipelineTriage?: PipelineTriageConfiguration;
+    /**
      * Port for the AI Platform server
      */
     port: number;
@@ -107,6 +111,18 @@ export interface GrpcConfiguration {
 export interface KnowledgeBaseConfiguration {
     /**
      * Allow the product support worker and knowledge-base reads.
+     */
+    enabled?: boolean;
+}
+
+/**
+ * Triage of failed ingestion pipeline runs.
+ *
+ * Triage of failed ingestion pipeline runs inside this deployment.
+ */
+export interface PipelineTriageConfiguration {
+    /**
+     * Triage failed pipeline runs with the AI Platform soon after they fail.
      */
     enabled?: boolean;
 }

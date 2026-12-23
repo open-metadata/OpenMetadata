@@ -2587,7 +2587,7 @@ public class TableRepository extends EntityRepository<Table> {
       throw new EntitySpecViolationException("Table not found: " + toParent);
     }
     try {
-      validateColumn(toTable, getColumnName(column));
+      validateColumn(toTable, FullyQualifiedName.unquoteName(getColumnName(column)));
     } catch (IllegalArgumentException e) {
       throw new IllegalArgumentException(e.getMessage() + " in table " + toParent, e);
     }
@@ -2834,7 +2834,7 @@ public class TableRepository extends EntityRepository<Table> {
           .filter(
               fqn -> updated.getFullyQualifiedName().equals(FullyQualifiedName.getParentFQN(fqn)))
           .map(FullyQualifiedName::getColumnName)
-          .filter(name -> !remaining.contains(name.toLowerCase()))
+          .filter(name -> !remaining.contains(FullyQualifiedName.unquoteName(name).toLowerCase()))
           .collect(Collectors.toSet());
     }
 
@@ -3848,8 +3848,7 @@ public class TableRepository extends EntityRepository<Table> {
     return matchesQuery && matchesTags && matchesDescription;
   }
 
-  // Blank counts as missing, as in the hasDescription check of
-  // ColumnMetadataGrouper.calculateGroupStatus: a description of only whitespace documents nothing.
+  // Blank counts as missing: a description of only whitespace documents nothing.
   // ADR:2026-12-10-column-search-filters-on-the-description-with-a-three-way-hasdescription
   private static boolean hasDescription(Column column) {
     return !nullOrEmpty(column.getDescription()) && !column.getDescription().isBlank();

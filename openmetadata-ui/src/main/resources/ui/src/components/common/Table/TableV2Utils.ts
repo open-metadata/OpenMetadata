@@ -239,10 +239,16 @@ export function getTableWidthStyle(
     : undefined;
 }
 
+// Controlled whenever the caller passes the `selectedRowKeys` key, even while its
+// value is still undefined: react-aria treats an undefined selectedKeys as
+// uncontrolled, so keys arriving after mount would flip the table to controlled.
+// A rowSelection without the key stays uncontrolled, as in AntD.
 export function getSelectedKeysSet(
-  selectedRowKeys: React.Key[] | undefined
+  rowSelection: { selectedRowKeys?: React.Key[] } | undefined
 ): Set<string> | undefined {
-  return selectedRowKeys ? new Set(selectedRowKeys.map(String)) : undefined;
+  return rowSelection && 'selectedRowKeys' in rowSelection
+    ? new Set((rowSelection.selectedRowKeys ?? []).map(String))
+    : undefined;
 }
 
 export function getSortDescriptorProp(effectiveSort: {
