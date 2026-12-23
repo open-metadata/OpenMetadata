@@ -28,7 +28,6 @@ from metadata.profiler.constants import BINARY_DATA_TYPES, PROFILER_DATA_TYPE_KE
 from metadata.profiler.metrics.core import (
     ComposedMetric,
     HybridMetric,
-    QueryMetric,
     StaticMetric,
     SystemMetric,
     TMetric,
@@ -83,15 +82,6 @@ class MetricFilter:
             List[Type[ComposedMetric]]:
         """
         return self.filter_by_type(ComposedMetric)
-
-    @property
-    def query_metrics(self) -> list[type[QueryMetric]]:
-        """Get query metrics. Query metrics are computed from a query.
-
-        Returns:
-            List[Type[QueryMetric]]: _description_
-        """
-        return self.filter_by_type(QueryMetric)
 
     @property
     def system_metrics(self) -> list[type[SystemMetric]]:

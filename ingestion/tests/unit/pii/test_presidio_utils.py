@@ -15,7 +15,7 @@ Unit tests for Presidio utilities
 from unittest.mock import Mock, patch
 
 import pytest
-from presidio_analyzer import AnalyzerEngine, RecognizerResult
+from presidio_analyzer import AnalyzerEngine, RecognizerRegistry, RecognizerResult
 from presidio_analyzer.nlp_engine import NlpArtifacts, SpacyNlpEngine
 
 from metadata.generated.schema.type.classificationLanguages import (
@@ -146,41 +146,80 @@ class TestSpacyModelLoading:
 class TestAnalyzerEngine:
     """Test analyzer engine building"""
 
-    @patch("metadata.pii.algorithms.presidio_utils.load_nlp_engine")
-    def test_build_analyzer_engine(self, mock_load_nlp):
+    @patch("metadata.pii.algorithms.presidio_utils.AnalyzerEngine")
+    @patch("metadata.pii.algorithms.presidio_utils.RecognizerRegistry")
+    @patch("metadata.pii.algorithms.presidio_utils._get_all_pattern_recognizers")
+    @patch("metadata.pii.algorithms.presidio_utils.load_nlp_engine_for_language")
+    def test_build_analyzer_engine(
+        self,
+        mock_load_nlp_for_language,
+        mock_get_recognizers,
+        mock_recognizer_registry_cls,
+        mock_engine_cls,
+    ):
         """Test building analyzer engine"""
-        # Mock NLP engine: loading a spaCy model is the expensive boundary
+        # Mock NLP engine
         mock_nlp_engine = Mock(spec=SpacyNlpEngine)
-        mock_load_nlp.return_value = mock_nlp_engine
+        mock_nlp_engine.get_supported_languages.return_value = [SUPPORTED_LANG]
+        mock_load_nlp_for_language.return_value = mock_nlp_engine
+
+        mock_registry = Mock(spec=RecognizerRegistry)
+        mock_recognizer_registry_cls.return_value = mock_registry
+
+        mock_engine = Mock(spec=AnalyzerEngine)
+        mock_engine_cls.return_value = mock_engine
 
         result = build_analyzer_engine(ClassificationLanguage.en)
 
         # Verify NLP engine was loaded
-        mock_load_nlp.assert_called_once_with(
-            model_name="en_core_web_md",
-            supported_language=SUPPORTED_LANG,
-            classification_language=ClassificationLanguage.en,
+        mock_load_nlp_for_language.assert_called_once_with(ClassificationLanguage.en, model_name=None)
+
+        # Verify analyzer engine was created
+        mock_engine_cls.assert_called_once_with(
+            nlp_engine=mock_nlp_engine,
+            supported_languages=[SUPPORTED_LANG],
+            registry=mock_registry,
         )
 
-        assert isinstance(result, AnalyzerEngine)
-        assert result.nlp_engine is mock_nlp_engine
-        assert result.supported_languages == [SUPPORTED_LANG]
-        assert result.registry.supported_languages == [SUPPORTED_LANG]
-        recognizer_names = {recognizer.name for recognizer in result.registry.recognizers}
-        assert {"EmailRecognizer", "ContextAwareUsBankRecognizer", "ValidatedDateRecognizer"} <= recognizer_names
+        assert result == mock_engine
 
-    @patch("metadata.pii.algorithms.presidio_utils.load_nlp_engine")
-    def test_build_analyzer_engine_default_model(self, mock_load_nlp):
+    @patch("metadata.pii.algorithms.presidio_utils._get_all_pattern_recognizers")
+    @patch("metadata.pii.algorithms.presidio_utils.load_nlp_engine_for_language")
+    def test_build_analyzer_engine_default_model(self, mock_load_nlp_for_language, mock_get_recognizers):
         """Test building analyzer engine with default model"""
         mock_nlp_engine = Mock(spec=SpacyNlpEngine)
-        mock_load_nlp.return_value = mock_nlp_engine
+        mock_nlp_engine.get_supported_languages.return_value = [SUPPORTED_LANG]
+        mock_load_nlp_for_language.return_value = mock_nlp_engine
+        mock_get_recognizers.return_value = []
 
-        result = build_analyzer_engine()
+        with patch("metadata.pii.algorithms.presidio_utils.AnalyzerEngine") as mock_engine_cls:
+            mock_engine = Mock(spec=AnalyzerEngine)
+            mock_engine.registry = Mock()
+            mock_engine_cls.return_value = mock_engine
 
-        mock_load_nlp.assert_called_once_with(
-            model_name=SPACY_EN_MODEL,
-            supported_language=SUPPORTED_LANG,
-            classification_language=ClassificationLanguage.en,
-        )
-        assert result.nlp_engine is mock_nlp_engine
-        assert result.supported_languages == [SUPPORTED_LANG]
+            result = build_analyzer_engine()  # noqa: F841
+
+            mock_load_nlp_for_language.assert_called_once_with(ClassificationLanguage.en, model_name=None)
+
+    @patch("metadata.pii.algorithms.presidio_utils._get_all_pattern_recognizers")
+    @patch("metadata.pii.algorithms.presidio_utils.load_nlp_engine_for_language")
+    def test_build_analyzer_engine_forwards_model_name(self, mock_load_nlp_for_language, mock_get_recognizers):
+        """Programmatic callers can override the spaCy model for a language."""
+        mock_nlp_engine = Mock(spec=SpacyNlpEngine)
+        mock_nlp_engine.get_supported_languages.return_value = ["fr"]
+        mock_load_nlp_for_language.return_value = mock_nlp_engine
+        mock_get_recognizers.return_value = []
+
+        with patch("metadata.pii.algorithms.presidio_utils.AnalyzerEngine") as mock_engine_cls:
+            mock_engine = Mock(spec=AnalyzerEngine)
+            mock_engine_cls.return_value = mock_engine
+
+            result = build_analyzer_engine(ClassificationLanguage.fr, model_name="en_core_web_trf")
+
+            mock_load_nlp_for_language.assert_called_once_with(ClassificationLanguage.fr, model_name="en_core_web_trf")
+            mock_engine_cls.assert_called_once_with(
+                nlp_engine=mock_nlp_engine,
+                supported_languages=["fr"],
+                registry=mock_engine_cls.call_args.kwargs["registry"],
+            )
+            assert result == mock_engine

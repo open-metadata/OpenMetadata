@@ -187,9 +187,14 @@ describe('tier', () => {
     expect(tier?.tagFQN).toBe('Tier.Tier1');
   });
 
-  it('shows the tier as a pill, and no pill without one', () => {
+  it('shows the tier as a pill naming its tag, and no pill without one', () => {
     expect(getTierPills(tags, t)).toEqual([
-      { id: 'tier', label: 'label.tier', value: 'Tier1' },
+      {
+        id: 'tier',
+        label: 'label.tier',
+        value: 'Tier1',
+        linksTo: { type: EntityType.TAG, fqn: 'Tier.Tier1' },
+      },
     ]);
     expect(
       getTierPills([tag('PII.Sensitive', TagSource.Classification)], t)
@@ -216,6 +221,7 @@ describe('tier', () => {
       id: 'tier',
       label: 'label.tier',
       value: 'Tier2',
+      linksTo: { type: EntityType.TAG, fqn: 'Tier.Tier2' },
     });
     expect(
       tagsRow?.kind === 'tags' && tagsRow.tags.map((item) => item.tagFQN)
@@ -517,6 +523,23 @@ describe('applyHoverCardFacts', () => {
       { id: 'own', label: 'Own', value: 1 },
       { id: 'rows', label: 'Rows', isLoading: true },
     ]);
+  });
+
+  it('keeps the card’s own pill when a fact has a pill with the same id', () => {
+    const ownFact: HoverCardLiveFact = {
+      id: 'own',
+      pills: () => [{ id: 'own', label: 'Own' }],
+      load: () => null,
+    };
+
+    const view = applyHoverCardFacts(
+      base,
+      [ownFact],
+      [{ state: 'loading' }],
+      t
+    );
+
+    expect(view.pills).toEqual([{ id: 'own', label: 'Own', value: 1 }]);
   });
 
   it('shows a failed fact as unavailable with its reason', () => {

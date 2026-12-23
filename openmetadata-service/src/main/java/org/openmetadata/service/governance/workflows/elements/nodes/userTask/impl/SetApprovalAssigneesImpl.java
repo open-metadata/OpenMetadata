@@ -1,6 +1,5 @@
 package org.openmetadata.service.governance.workflows.elements.nodes.userTask.impl;
 
-import static org.openmetadata.schema.governance.workflows.elements.nodes.userTask.Assignees__1.EmptyAssigneeStrategy.ASSIGN_ADMINS;
 import static org.openmetadata.schema.governance.workflows.elements.nodes.userTask.Assignees__1.EmptyAssigneeStrategy.NONE;
 import static org.openmetadata.service.governance.workflows.Workflow.EXCEPTION_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAMESPACE;
@@ -27,6 +26,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.governance.workflows.AIAssetApprovalWorkflow;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
 import org.openmetadata.service.jdbi3.TaskRepository;
@@ -101,12 +101,13 @@ public class SetApprovalAssigneesImpl implements JavaDelegate {
       // could act on it. An emptied list goes to the empty-assignee strategy below instead.
       // ADR:2026-11-25-an-approval-never-goes-to-its-requester
       final EmptyAssigneeStrategy emptyAssigneeStrategy = rule.emptyStrategy();
-      final boolean assignAdmins = emptyAssigneeStrategy == ASSIGN_ADMINS;
+      final boolean assignAdmins = rule.fallsBackToAdmins();
       assigneeList.removeAll(requesterEntityLinks);
 
       // Empty-assignee strategy: when nothing resolved (no reviewers/owners, or the only
       // assignee was the requester and was stripped above), apply the node's configured
-      // fallback. ASSIGN_ADMINS routes to all platform admins, excluding the requester so
+      // fallback. ASSIGN_ADMINS, and SERVICE_AND_DOMAIN_OWNERS once the service and domain owners
+      // resolved no one, route to all platform admins, excluding the requester so
       // self-approval can never happen. NONE leaves the list empty, so the approval node approves
       // automatically.
       if (assigneeList.isEmpty() && assignAdmins) {
@@ -131,7 +132,10 @@ public class SetApprovalAssigneesImpl implements JavaDelegate {
       // An explicit admin fallback must never turn into implicit approval when no eligible
       // admin remains (for example, the requester is the sole admin). Keep an open task.
       boolean hasAssignees =
-          workflowManagedTask || emptyAssigneeStrategy != NONE || !assigneeList.isEmpty();
+          workflowManagedTask
+              || emptyAssigneeStrategy != NONE
+              || !assigneeList.isEmpty()
+              || AIAssetApprovalWorkflow.requiresSkillReview(execution, entityLink.getEntityType());
       execution.setVariable("hasAssignees", hasAssignees);
 
       LOG.debug(

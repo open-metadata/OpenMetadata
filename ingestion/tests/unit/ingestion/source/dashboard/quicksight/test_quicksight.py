@@ -19,6 +19,7 @@ from unittest import TestCase
 from unittest.mock import MagicMock, patch
 
 import pytest
+from botocore.exceptions import ClientError
 
 from metadata.generated.schema.api.data.createChart import CreateChartRequest
 from metadata.generated.schema.api.data.createDashboard import CreateDashboardRequest
@@ -40,6 +41,7 @@ from metadata.generated.schema.metadataIngestion.workflow import (
 )
 from metadata.generated.schema.type.basic import FullyQualifiedEntityName, Uuid
 from metadata.generated.schema.type.entityReference import EntityReference
+from metadata.generated.schema.type.filterPattern import FilterPattern
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.source.dashboard.quicksight.metadata import QuicksightSource
 from metadata.ingestion.source.dashboard.quicksight.models import (
@@ -214,7 +216,6 @@ class QuickSightUnitTest(TestCase):
             mock_quicksight_config["source"],
             self.config.workflowConfig.openMetadataServerConfig,
         )
-        self.quicksight.dashboard_url = "https://us-east-2.quicksight.aws.amazon.com/sn/dashboards/552315335"
         self.quicksight.context.get().__dict__["dashboard"] = MOCK_DASHBOARD.fullyQualifiedName.root
         self.quicksight.context.get().__dict__["dashboard_service"] = MOCK_DASHBOARD_SERVICE.fullyQualifiedName.root
 
@@ -419,6 +420,64 @@ class QuickSightUnitTest(TestCase):
 
         col_names_b = {col.name.root for col in dm_b.columns}
         assert col_names_b == {"email", "created_at"}
+
+    def test_dashboard_url_is_its_own_when_every_sheet_is_filtered(self):
+        """The URL must not come from the chart loop: with every sheet filtered out the dashboard
+        processed first had none (and was dropped), and a later one reused the previous dashboard's."""
+        self.quicksight.source_config.chartFilterPattern = FilterPattern(excludes=["^Hidden$"])
+        url = "https://us-east-2.quicksight.aws.amazon.com/sn/dashboards/{}"
+        for dashboard_id in ("all-filtered", "next-all-filtered"):
+            details = DashboardDetail(
+                DashboardId=dashboard_id,
+                Name=dashboard_id,
+                Version={"Sheets": [{"SheetId": f"{dashboard_id}-sheet", "Name": "Hidden"}]},
+            )
+            assert list(self.quicksight.yield_dashboard_chart(details)) == []
+            dashboards = [r.right for r in self.quicksight.yield_dashboard(details) if r.right]
+            assert [d.sourceUrl.root for d in dashboards] == [url.format(dashboard_id)]
+
+    def test_dashboard_deleted_after_listing_is_skipped(self):
+        """A dashboard removed between list_dashboards and describe_dashboard must not fail the read."""
+        client = MagicMock()
+        client.list_dashboards.return_value = {
+            "DashboardSummaryList": [{"DashboardId": "gone"}, {"DashboardId": "kept"}]
+        }
+        missing = ClientError({"Error": {"Code": "ResourceNotFoundException"}}, "DescribeDashboard")
+
+        def describe(**kwargs):
+            if kwargs["DashboardId"] == "gone":
+                raise missing
+            return {"Dashboard": {"DashboardId": "kept", "Name": "Kept"}}
+
+        client.describe_dashboard.side_effect = describe
+        self.quicksight.client = client
+        assert [d.DashboardId for d in self.quicksight.get_dashboards_list()] == ["kept"]
+
+    def test_dashboard_read_still_fails_on_other_errors(self):
+        client = MagicMock()
+        client.list_dashboards.return_value = {"DashboardSummaryList": [{"DashboardId": "denied"}]}
+        client.describe_dashboard.side_effect = ClientError(
+            {"Error": {"Code": "AccessDeniedException"}}, "DescribeDashboard"
+        )
+        self.quicksight.client = client
+        with pytest.raises(ClientError):
+            self.quicksight.get_dashboards_list()
+
+    def test_yield_datamodel_honours_include_data_models(self):
+        """With includeDataModels off no data model is ingested, and lineage gets no stale models."""
+        self.quicksight.source_config.includeDataModels = False
+        self.quicksight.data_models = ["left over from the previous dashboard"]
+        self.quicksight.client = MagicMock()
+        self.quicksight.client.list_data_sets.return_value = {"DataSetSummaries": []}
+        details = DashboardDetail(
+            DashboardId="dash-001",
+            Name="Test Dashboard",
+            Version={"DataSetArns": ["arn:aws:quicksight:us-east-2:123456789:dataset/dataset-A"], "Sheets": []},
+        )
+
+        assert list(self.quicksight.yield_datamodel(details)) == []
+        assert self.quicksight.data_models == []
+        assert self.quicksight.client.method_calls == []
 
     def test_chart_source_state_populated(self):
         """Verify register_record_chart populates chart_source_state after yield_dashboard_chart."""

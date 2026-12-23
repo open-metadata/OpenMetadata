@@ -11,16 +11,19 @@
  *  limitations under the License.
  */
 import { Box, Divider } from '@openmetadata/ui-core-components';
-import { useMemo } from 'react';
+import { lazy, useMemo } from 'react';
 import { ExploreQuickFilterField } from '../../../../interface/quickFilter.interface';
-import CustomPropertyQuickFilter from '../../../discovery/explore/CustomPropertyQuickFilter/CustomPropertyQuickFilter';
-import { AdvanceSearchProvider } from '../../../Explore/AdvanceSearchProvider/AdvanceSearchProvider.component';
+import withSuspenseFallback from '../../../AppRouter/withSuspenseFallback';
 import ExploreQuickFilters from '../../../Explore/ExploreQuickFilters';
 import {
   GlobalSearchCategory,
   GlobalSearchFacetSelection,
 } from './GlobalSearch.types';
 import { getCategoryFilterConfig } from './GlobalSearchFilterBar.utils';
+
+const GlobalSearchCustomPropertyFilter = withSuspenseFallback(
+  lazy(() => import('./GlobalSearchCustomPropertyFilter'))
+);
 
 export interface GlobalSearchFilterBarProps {
   /** The active tab; nothing renders for "all" or types without filters. */
@@ -69,17 +72,10 @@ const GlobalSearchFilterBar = ({
           immediateApply
           singleLine
           additionalActions={
-            // The modal sits outside Explore's provider; this one only supplies the custom property fields.
-            <AdvanceSearchProvider
-              isExplorePage={false}
-              loadingFallback={null}
-              updateURL={false}>
-              <CustomPropertyQuickFilter
-                placement="bottom end"
-                value={customPropertyFilter}
-                onApply={onCustomPropertyFilterChange}
-              />
-            </AdvanceSearchProvider>
+            <GlobalSearchCustomPropertyFilter
+              value={customPropertyFilter}
+              onApply={onCustomPropertyFilterChange}
+            />
           }
           fields={fields}
           index={config.index}

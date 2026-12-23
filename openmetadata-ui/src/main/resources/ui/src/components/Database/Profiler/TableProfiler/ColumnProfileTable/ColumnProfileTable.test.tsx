@@ -214,6 +214,16 @@ describe('Test ColumnProfileTable component', () => {
     cleanup();
   });
 
+  afterEach(() => {
+    const { useFqn } = jest.requireMock('../../../../../hooks/useFqn');
+    const { getTableColumnsByFQN } = jest.requireMock(
+      '../../../../../rest/tableAPI'
+    );
+    useFqn.mockReturnValue({ fqn: '' });
+    getTableColumnsByFQN.mockReset();
+    getTableColumnsByFQN.mockResolvedValue({ data: [], paging: { total: 0 } });
+  });
+
   it('should render without crashing', async () => {
     await act(async () => {
       render(<ColumnProfileTable />, { wrapper: MemoryRouter });
@@ -421,6 +431,96 @@ describe('Test ColumnProfileTable component', () => {
       offset: 0,
       fields: expect.any(String),
     });
+  });
+
+  it('should sort every column on the server and return to page 1', async () => {
+    const { getTableColumnsByFQN } = jest.requireMock(
+      '../../../../../rest/tableAPI'
+    );
+    const { Table } = jest.requireMock('@openmetadata/ui-core-components');
+    const NextPrevious = jest.requireMock(
+      '../../../../common/NextPrevious/NextPrevious'
+    );
+    const { useFqn } = jest.requireMock('../../../../../hooks/useFqn');
+    useFqn.mockReturnValue({ fqn: 'test.table' });
+    getTableColumnsByFQN.mockResolvedValue({
+      data: [{ name: 'c01', fullyQualifiedName: 'test.table.c01' }],
+      paging: { total: 60 },
+    });
+
+    await act(async () => {
+      render(<ColumnProfileTable />, { wrapper: MemoryRouter });
+    });
+
+    await act(async () => {
+      NextPrevious.mock.calls.at(-1)[0].pagingHandler({ currentPage: 2 });
+    });
+
+    expect(getTableColumnsByFQN).toHaveBeenLastCalledWith(
+      'test.table',
+      expect.objectContaining({ offset: 15 })
+    );
+
+    await act(async () => {
+      Table.mock.calls.at(-1)[0].onSortChange({
+        column: 'nullProportion',
+        direction: 'descending',
+      });
+    });
+
+    expect(getTableColumnsByFQN).toHaveBeenLastCalledWith('test.table', {
+      limit: 15,
+      offset: 0,
+      fields: expect.any(String),
+      sortBy: 'nullProportion',
+      sortOrder: 'desc',
+    });
+  });
+
+  it('should ignore a superseded response that arrives after a newer one', async () => {
+    const { getTableColumnsByFQN } = jest.requireMock(
+      '../../../../../rest/tableAPI'
+    );
+    const { Table } = jest.requireMock('@openmetadata/ui-core-components');
+    const { useFqn } = jest.requireMock('../../../../../hooks/useFqn');
+    useFqn.mockReturnValue({ fqn: 'test.table' });
+    let resolveAscending: (value: unknown) => void = jest.fn();
+    getTableColumnsByFQN
+      .mockResolvedValueOnce({ data: [], paging: { total: 0 } })
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveAscending = resolve;
+        })
+      )
+      .mockResolvedValueOnce({
+        data: [{ name: 'newest', fullyQualifiedName: 'test.table.newest' }],
+        paging: { total: 1 },
+      });
+
+    await act(async () => {
+      render(<ColumnProfileTable />, { wrapper: MemoryRouter });
+    });
+    await act(async () => {
+      Table.mock.calls.at(-1)[0].onSortChange({
+        column: 'nullProportion',
+        direction: 'ascending',
+      });
+    });
+    await act(async () => {
+      Table.mock.calls.at(-1)[0].onSortChange({
+        column: 'nullProportion',
+        direction: 'descending',
+      });
+    });
+    await act(async () => {
+      resolveAscending({
+        data: [{ name: 'stale', fullyQualifiedName: 'test.table.stale' }],
+        paging: { total: 1 },
+      });
+    });
+
+    expect(await screen.findByText('newest')).toBeInTheDocument();
+    expect(screen.queryByText('stale')).not.toBeInTheDocument();
   });
 });
 

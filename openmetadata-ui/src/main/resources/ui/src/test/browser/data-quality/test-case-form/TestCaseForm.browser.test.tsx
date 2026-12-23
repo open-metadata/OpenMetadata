@@ -27,6 +27,7 @@ import {
   TestCase,
   TestCaseParameterValue,
 } from '../../../../generated/tests/testCase';
+import { TestDefinition } from '../../../../generated/tests/testDefinition';
 import { replaceEditorText } from '../../entity-matrix/entityMatrix';
 import {
   makeTestCase,
@@ -53,7 +54,7 @@ import {
 } from '../../fixtures/testDefinitions';
 import { EMPTY_LIST, worker } from '../../msw';
 import { networkIdle } from '../../network';
-import { currentUrl, renderApp } from '../../renderWithApp';
+import { currentUrl, renderAiApp, renderApp } from '../../renderWithApp';
 import { scaled, suiteTimeout } from '../../timeouts';
 import {
   byId,
@@ -931,6 +932,43 @@ describe(
       }
     });
 
+    test('a min above a max of 0 is refused inline and never sent', async () => {
+      const { server, tableSearches } = await openDataQualityPageForm();
+      await selectTable(tableSearches);
+      await userEvent.fill(
+        byTestId('test-case-name').getByRole('textbox'),
+        'tableRowCountToBeBetween_test_case'
+      );
+      await userEvent.fill(
+        byId('root/testType'),
+        'Table Row Count To Be Between'
+      );
+      await userEvent.click(option('Table Row Count To Be Between'));
+      await fillParams({ minValue: '10', maxValue: '0' });
+      await userEvent.click(byTestId('create-btn'));
+
+      const form = byTestId('test-case-form-v1');
+
+      await expect
+        .element(
+          form.getByText(
+            'The minimum value should be smaller than the maximum value.'
+          )
+        )
+        .toBeVisible();
+      await expect
+        .element(
+          form.getByText(
+            'The maximum value should be greater than the minimum value.'
+          )
+        )
+        .toBeVisible();
+
+      await networkIdle();
+
+      expect(server.created).toEqual([]);
+    });
+
     test('a table test with the pipeline switched off creates no pipeline', async () => {
       const name = 'tableRowCountToEqual_test_case';
       const { server, pipelines, tableSearches } =
@@ -1038,5 +1076,96 @@ describe(
         expect(server.created).toEqual([]);
       }
     );
+  }
+);
+
+const MAX_IN_COLUMN = SEEDED_TEST_DEFINITIONS.find(
+  ({ name }) => name === 'columnValueMaxToBeBetween'
+) as TestDefinition;
+const AI_TABLE = makeTable();
+const AI_COLUMN = AI_TABLE.columns[2].name;
+const COLUMN_TEST_CASE = makeTestCase(1, {
+  column: AI_COLUMN,
+  testDefinition: {
+    id: MAX_IN_COLUMN.id ?? '',
+    type: 'testDefinition',
+    name: MAX_IN_COLUMN.name,
+    fullyQualifiedName: MAX_IN_COLUMN.fullyQualifiedName,
+  },
+  parameterValues: [
+    { name: 'minValueForMaxInCol', value: '50' },
+    { name: 'maxValueForMaxInCol', value: '100' },
+  ],
+});
+
+/**
+ * The AI test case page opens the drawer without a `table` prop, so the
+ * table's columns and the definition list arrive after the form mounts.
+ */
+const openAiTestCasePage = async () => {
+  servePersona(ADMIN);
+  serveTestCasePage(COLUMN_TEST_CASE, { testDefinition: MAX_IN_COLUMN });
+  serveSearch('tag', []);
+  serveSearch('table', [AI_TABLE]);
+  worker.use(
+    http.get(`/api/v1/tables/${AI_TABLE.id}/tableProfilerConfig`, () =>
+      HttpResponse.json(AI_TABLE)
+    )
+  );
+  await renderAiApp(
+    `/observability/test-case/${COLUMN_TEST_CASE.fullyQualifiedName}/test-case-results`
+  );
+
+  await expect
+    .element(byTestId('test-case-detail-page'), { timeout: scaled(60_000) })
+    .toBeVisible();
+};
+
+const openAiEditDrawer = async () => {
+  await userEvent.click(byTestId('manage-button'));
+  await userEvent.click(byTestId('profiler-setting-button'));
+};
+
+describe(
+  'Test case edit drawer on the AI test case page',
+  suiteTimeout(120_000),
+  () => {
+    test('prefills the column and the parameters of a column-level test case', async () => {
+      await openAiTestCasePage();
+      await openAiEditDrawer();
+
+      // The column Select gets its key before its options load.
+      await expect
+        .element(byTestId('selectedColumn').getByRole('button'))
+        .toHaveTextContent(AI_COLUMN);
+      await expect.element(param('minValueForMaxInCol')).toHaveValue(50);
+      await expect.element(param('maxValueForMaxInCol')).toHaveValue(100);
+    });
+
+    test('renders the parameters while the test definition list is still loading', async () => {
+      await openAiTestCasePage();
+      let release = () => undefined as void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const listRequests: URL[] = [];
+      // Holds the list, then falls through to serveTestCasePage's answer; the
+      // definition by id the edit form reads stays immediate.
+      worker.use(
+        http.get('/api/v1/dataQuality/testDefinitions', async ({ request }) => {
+          listRequests.push(new URL(request.url));
+          await held;
+        })
+      );
+
+      try {
+        await openAiEditDrawer();
+
+        await expect.poll(() => listRequests.length).toBeGreaterThan(0);
+        await expect.element(param('maxValueForMaxInCol')).toHaveValue(100);
+      } finally {
+        release();
+      }
+    });
   }
 );

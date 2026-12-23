@@ -9,6 +9,8 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 
+from datetime import datetime, timezone
+
 from sqlalchemy import text
 
 from ingestion.tests.integration.ingestion.source.database.exasol.base import (
@@ -23,6 +25,7 @@ from metadata.ingestion.source.database.exasol.queries import (
     EXASOL_SYSTEM_METRICS_QUERY,
     EXASOL_TEST_GET_QUERIES,
 )
+from metadata.profiler.metrics.system.system import SystemMetricsWindow
 
 
 class TestExasolQueries(ExasolTestBase):
@@ -108,7 +111,10 @@ class TestExasolQueries(ExasolTestBase):
             for statement in dml_statements:
                 connection.execute(text(statement))
 
+        window = SystemMetricsWindow.for_run(datetime.now(timezone.utc), 2)
         target_params = {
+            "window_start": window.start.replace(tzinfo=None),
+            "window_end": window.end.replace(tzinfo=None),
             "database_name": "default",
             "schema": SCHEMA_NAME,
             "table": TABLE_NAME,

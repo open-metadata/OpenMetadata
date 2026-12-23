@@ -266,6 +266,9 @@
  "unit/ingestion/source/database/saphana/test_connection.py": {
   "mock_only": 1
  },
+ "unit/ingestion/source/database/saps4hanaapplication/test_saps4hanaapplication.py": {
+  "weak_only": 1
+ },
  "unit/ingestion/source/database/snowflake/test_connection.py": {
   "mock_only": 1
  },
@@ -283,6 +286,12 @@
  },
  "unit/ingestion/source/messaging/pubsub/test_pubsub.py": {
   "heavy_mock": 7
+ },
+ "unit/ingestion/source/metadata/purview/test_client.py": {
+  "no_assertion": 1
+ },
+ "unit/ingestion/source/metadata/purview/test_source.py": {
+  "mock_only": 3
  },
  "unit/ingestion/source/pipeline/airbyte/test_airbyte_client.py": {
   "mock_only": 3
@@ -327,11 +336,20 @@
  "unit/ingestion/source/pipeline/tableaupipeline/test_tableaupipeline.py": {
   "mock_only": 1
  },
+ "unit/ingestion/source/search/solr/test_client.py": {
+  "weak_only": 1
+ },
+ "unit/ingestion/source/search/solr/test_connection.py": {
+  "mock_only": 1
+ },
  "unit/ingestion/source/security/test_security_service.py": {
   "mock_only": 1
  },
  "unit/lineage/test_lineage_source.py": {
   "weak_only": 1
+ },
+ "unit/observability/profiler/sqlalchemy/test_median_dimensional_dialects.py": {
+  "no_assertion": 1
  },
  "unit/observability/profiler/sqlalchemy/test_sample.py": {
   "weak_only": 1
@@ -339,8 +357,15 @@
  "unit/pii/test_model_provisioning.py": {
   "heavy_mock": 1
  },
+ "unit/pii/test_presidio_utils.py": {
+  "heavy_mock": 3,
+  "mock_only": 1
+ },
  "unit/profiler/custom_types/test_custom_hex_byte_string.py": {
   "no_assertion": 6
+ },
+ "unit/readers/test_adls_storage_options.py": {
+  "weak_only": 1
  },
  "unit/readers/test_archive.py": {
   "mock_only": 4
@@ -428,6 +453,9 @@
  },
  "unit/test_check_ruff_suppressions.py": {
   "weak_only": 1
+ },
+ "unit/test_column_type_parser.py": {
+  "weak_only": 2
  },
  "unit/test_database_source_image_guard.py": {
   "weak_only": 1

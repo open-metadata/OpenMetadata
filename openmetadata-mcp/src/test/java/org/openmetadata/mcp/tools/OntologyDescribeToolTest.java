@@ -79,6 +79,7 @@ class OntologyDescribeToolTest {
     assertEquals("full-ontology", result.scope());
     assertEquals("turtle", result.format());
     assertFalse(result.body().isBlank());
+    ToolOutputSchemas.assertMatchesOutputSchema("ontology_describe", result);
   }
 
   @Test

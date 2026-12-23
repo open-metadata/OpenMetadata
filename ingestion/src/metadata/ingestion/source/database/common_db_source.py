@@ -15,6 +15,7 @@ Generic source to build SQL connectors.
 import copy
 import traceback
 from abc import ABC
+from collections import OrderedDict
 from collections.abc import Iterable
 from copy import deepcopy
 from typing import Any, cast
@@ -60,9 +61,11 @@ from metadata.generated.schema.type.basic import (
 )
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.connections.session import create_and_bind_thread_safe_session
+from metadata.ingestion.models.custom_basemodel_validation import replace_separators
 from metadata.ingestion.models.ometa_classification import OMetaTagAndClassification
 from metadata.ingestion.models.patch_request import PatchedEntity, PatchRequest
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
+from metadata.ingestion.ometa.utils import model_str
 from metadata.ingestion.source.connections import (
     close_on_failure,
     create_connection,
@@ -73,13 +76,53 @@ from metadata.ingestion.source.database.sql_column_handler import SqlColumnHandl
 from metadata.ingestion.source.database.sqlalchemy_source import SqlAlchemySource
 from metadata.ingestion.source.database.stored_procedures_mixin import QueryByProcedure
 from metadata.utils import fqn
-from metadata.utils.constraints import get_relationship_type, resolve_column_names
+from metadata.utils.constraints import (
+    get_relationship_type,
+    resolve_column_names,
+    resolve_name,
+)
 from metadata.utils.filters import filter_by_table
 from metadata.utils.helpers import retry_with_docker_host
 from metadata.utils.logger import ingestion_logger
 from metadata.utils.ssl_manager import SSLManager, check_ssl_and_init
 
 logger = ingestion_logger()
+
+_SCHEMA_TABLE_CACHE_MAX_SIZE = 256
+
+
+def _resolve_referred_table_by_case(
+    metadata: OpenMetadata,
+    schema_fqn: str,
+    referred_table_name: str,
+    schema_table_cache: OrderedDict[str, list[tuple[str, str]]] | None = None,
+) -> tuple[Table | None, str | None]:
+    """
+    Resolve a referred table case-insensitively within `schema_fqn` when an exact FQN
+    lookup misses (e.g. SQLite `REFERENCES country(id)` targeting table `Country`).
+    """
+    if schema_table_cache is not None and schema_fqn in schema_table_cache:
+        schema_table_cache.move_to_end(schema_fqn)
+        entries = schema_table_cache[schema_fqn]
+    else:
+        entries = [
+            (
+                model_str(table.name),
+                model_str(table.fullyQualifiedName) or f"{schema_fqn}.{model_str(table.name)}",
+            )
+            for table in metadata.list_all_entities(entity=Table, params={"databaseSchema": schema_fqn})
+            if table.name
+        ]
+        if schema_table_cache is not None:
+            schema_table_cache[schema_fqn] = entries
+            if len(schema_table_cache) > _SCHEMA_TABLE_CACHE_MAX_SIZE:
+                schema_table_cache.popitem(last=False)
+
+    matched_name = resolve_name(referred_table_name, (name for name, _ in entries))
+    if not matched_name or matched_name == referred_table_name:
+        return None, None
+    matched_fqn = next(table_fqn for name, table_fqn in entries if name == matched_name)
+    return metadata.get_by_name(entity=Table, fqn=matched_fqn), matched_fqn
 
 
 class ColumnAndReferredColumn(BaseModel):
@@ -662,6 +705,7 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
         db_name: str,
         columns: list[Column],
         add_to_global: bool = True,
+        schema_table_cache: OrderedDict[str, list[tuple[str, str]]] | None = None,
     ):
         """
         Method to prepare the foreign constraints
@@ -669,10 +713,25 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
         database_name = (column.get("referred_database") if supports_database else None) or self.context.get().database  # pyright: ignore[reportAttributeAccessIssue]
 
         referred_schema = column.get("referred_schema") or schema_name
-        referred_table_fqn = (
-            f"{self.context.get().database_service}.{database_name}.{referred_schema}.{column.get('referred_table')}"
+        referred_table_name = column.get("referred_table")
+        # Quote each part so a name with a dot (e.g. table "my.parent") matches its catalog FQN.
+        schema_fqn = ".".join(
+            fqn.quote_name(str(part))
+            for part in (self.context.get().database_service, database_name, referred_schema)  # pyright: ignore[reportAttributeAccessIssue]
         )
+        catalog_table_name = replace_separators(str(referred_table_name))
+        referred_table_fqn = f"{schema_fqn}.{fqn.quote_name(catalog_table_name)}"
         referred_table = self.metadata.get_by_name(entity=Table, fqn=referred_table_fqn)
+        if referred_table is None and not add_to_global and referred_table_name:
+            resolved_table, resolved_fqn = _resolve_referred_table_by_case(
+                self.metadata,
+                schema_fqn,
+                referred_table_name,
+                schema_table_cache=schema_table_cache,
+            )
+            if resolved_table is not None and resolved_fqn is not None:
+                referred_table = resolved_table
+                referred_table_fqn = resolved_fqn
         referred_columns = (
             resolve_column_names(column["referred_columns"], referred_table.columns) if referred_table else None
         )
@@ -695,14 +754,19 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
                     column["referred_columns"],
                     referred_table_fqn,
                 )
+            else:
+                logger.warning(
+                    "Skipping foreign key of [%s.%s]: referred table [%s] doesn't match a unique table in [%s]",
+                    schema_name,
+                    table_name,
+                    referred_table_name,
+                    schema_fqn,
+                )
             return None
         referred_column_fqns = []
         for referred_column in referred_columns:
-            col_fqn = fqn._build(  # pylint: disable=protected-access
-                referred_table_fqn, referred_column, quote=False
-            )
-            if col_fqn:
-                referred_column_fqns.append(FullyQualifiedEntityName(col_fqn))
+            column_segment = fqn.quote_name(replace_separators(referred_column))
+            referred_column_fqns.append(FullyQualifiedEntityName(f"{referred_table_fqn}.{column_segment}"))
         relationship_type = get_relationship_type(
             {**column, "referred_columns": referred_columns},
             referred_table.columns,  # referred table columns
@@ -850,6 +914,7 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
                 continue
             grouped.setdefault(table_fqn, []).append(foreign_table)
 
+        schema_table_cache: OrderedDict[str, list[tuple[str, str]]] = OrderedDict()
         for table_fqn, foreign_table_list in grouped.items():
             try:
                 # tableConstraints is not a default field: without it the table comes back with
@@ -869,6 +934,7 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
                         foreign_table.db_name,  # pyright: ignore[reportArgumentType]
                         table.columns,
                         False,
+                        schema_table_cache=schema_table_cache,
                     )
                     if foreign_constraint:
                         foreign_constraints.append(foreign_constraint)

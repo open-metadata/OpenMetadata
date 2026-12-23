@@ -30,6 +30,7 @@ export enum Code {
     FederationNotAllowed = "FEDERATION_NOT_ALLOWED",
     GraphSelectionNotAllowed = "GRAPH_SELECTION_NOT_ALLOWED",
     ImpersonationNotAllowed = "IMPERSONATION_NOT_ALLOWED",
+    PolicyFilterUnavailable = "POLICY_FILTER_UNAVAILABLE",
     ProjectionNotReady = "PROJECTION_NOT_READY",
     QueryFormNotAllowed = "QUERY_FORM_NOT_ALLOWED",
     QueryInvalid = "QUERY_INVALID",

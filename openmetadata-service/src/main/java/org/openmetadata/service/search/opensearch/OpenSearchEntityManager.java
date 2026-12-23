@@ -62,6 +62,8 @@ import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.UpdateByQueryOutcome;
 import org.openmetadata.service.search.UpdateByQueryReconciler;
 import org.openmetadata.service.search.security.ContextMemorySearchVisibility;
+import org.openmetadata.service.search.security.RBACConditionEvaluator;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.workflows.searchIndex.ReindexingUtil;
 import os.org.opensearch.client.json.JsonData;
 import os.org.opensearch.client.opensearch.OpenSearchAsyncClient;
@@ -93,6 +95,7 @@ import os.org.opensearch.client.opensearch.core.UpdateRequest;
 import os.org.opensearch.client.opensearch.core.bulk.BulkOperation;
 import os.org.opensearch.client.opensearch.core.search.Hit;
 import os.org.opensearch.client.opensearch.tasks.GetTasksResponse;
+import os.org.opensearch.client.opensearch.tasks.TaskResponse;
 
 /**
  * OpenSearch implementation of entity management operations.
@@ -109,6 +112,7 @@ public class OpenSearchEntityManager implements EntityManagementClient {
   private final OpenSearchAsyncClient asyncClient;
   private final boolean isAsyncClientAvailable;
   private final ObjectMapper objectMapper = new ObjectMapper();
+  private final RBACConditionEvaluator rbacConditionEvaluator;
 
   // Cap on how long a realtime bulk write blocks the (post-commit, request-thread) caller so a
   // stalled search backend can't hold the thread indefinitely; the async result is still handled.
@@ -116,11 +120,21 @@ public class OpenSearchEntityManager implements EntityManagementClient {
   private static final int MAX_DELETE_ATTEMPTS = 3;
 
   public OpenSearchEntityManager(OpenSearchClient client) {
+    this(client, null);
+  }
+
+  /**
+   * {@code rbacConditionEvaluator} renders a caller's policies into the reads that take an
+   * {@link AccessScope}; without one, a caller whose policies Search enforces reads nothing.
+   */
+  public OpenSearchEntityManager(
+      OpenSearchClient client, RBACConditionEvaluator rbacConditionEvaluator) {
     this.client = client;
     this.isClientAvailable = client != null;
     this.asyncClient =
         this.isClientAvailable ? new OpenSearchAsyncClient(client._transport()) : null;
     this.isAsyncClientAvailable = this.asyncClient != null;
+    this.rbacConditionEvaluator = rbacConditionEvaluator;
   }
 
   @Override
@@ -314,7 +328,13 @@ public class OpenSearchEntityManager implements EntityManagementClient {
 
   private static DeleteByQueryRequest deleteRequest(List<String> indexNames, Query query) {
     return DeleteByQueryRequest.of(
-        d -> d.index(indexNames).query(query).conflicts(Conflicts.Proceed).refresh(Refresh.True));
+        d ->
+            d.index(indexNames)
+                .query(query)
+                // A staged index in the targets can be dropped just before this runs.
+                .ignoreUnavailable(true)
+                .conflicts(Conflicts.Proceed)
+                .refresh(Refresh.True));
   }
 
   /**
@@ -325,7 +345,7 @@ public class OpenSearchEntityManager implements EntityManagementClient {
   private void deleteWithRetry(DeleteByQueryRequest request) throws IOException {
     for (int attempt = 1; attempt <= MAX_DELETE_ATTEMPTS; attempt++) {
       if (attempt > 1) {
-        client.indices().refresh(r -> r.index(request.index()));
+        client.indices().refresh(r -> r.index(request.index()).ignoreUnavailable(true));
       }
       DeleteByQueryResponse response = client.deleteByQuery(request);
       LOG.info(
@@ -558,8 +578,9 @@ public class OpenSearchEntityManager implements EntityManagementClient {
     return childUpdateStatusOf(client.tasks().get(g -> g.taskId(taskId)));
   }
 
-  // A task that ran to the end can still have failed: the engine reports a refused scroll as the
-  // task's error, and per-document failures in its response.
+  // A task that ran to the end can still have left children behind: the engine reports a refused
+  // scroll as the task's error, and per-document failures, a timeout, the documents it skipped on
+  // version conflicts and a cancellation in its response.
   static ChildUpdateStatus childUpdateStatusOf(GetTasksResponse task) {
     ChildUpdateStatus status = ChildUpdateStatus.running();
     if (task.completed()) {
@@ -568,10 +589,7 @@ public class OpenSearchEntityManager implements EntityManagementClient {
         failures.add(describe(task.error()));
       }
       if (task.response() != null) {
-        task.response().failures().forEach(failure -> failures.add(failure.toString()));
-        if (task.response().timedOut()) {
-          failures.add("timed out");
-        }
+        failures.addAll(incompleteResponseReasons(task.response()));
       }
       status =
           failures.isEmpty()
@@ -579,6 +597,21 @@ public class OpenSearchEntityManager implements EntityManagementClient {
               : ChildUpdateStatus.failedWith(String.join("; ", failures), errorTypes(task.error()));
     }
     return status;
+  }
+
+  private static List<String> incompleteResponseReasons(TaskResponse response) {
+    List<String> reasons = new ArrayList<>();
+    response.failures().forEach(failure -> reasons.add(failure.toString()));
+    if (response.timedOut()) {
+      reasons.add("timed out");
+    }
+    if (response.versionConflicts() > 0) {
+      reasons.add(ChildUpdateStatus.skippedOnVersionConflicts(response.versionConflicts()));
+    }
+    if (response.canceled() != null) {
+      reasons.add(ChildUpdateStatus.cancelled(response.canceled()));
+    }
+    return reasons;
   }
 
   private static Set<String> errorTypes(ErrorCause error) {
@@ -629,6 +662,9 @@ public class OpenSearchEntityManager implements EntityManagementClient {
         u ->
             u.index(indexNames)
                 .query(exactFieldQuery(fieldAndValue))
+                // A staged index in the targets can be dropped just before this runs; skip it
+                // rather than fail the update for the live indexes.
+                .ignoreUnavailable(true)
                 .conflicts(Conflicts.Proceed)
                 .waitForCompletion(false)
                 .slices(s -> s.calculation(SlicesCalculation.Auto))
@@ -1218,6 +1254,7 @@ public class OpenSearchEntityManager implements EntityManagementClient {
         client.search(
             s ->
                 s.index(indexNames)
+                    .ignoreUnavailable(true)
                     .size(0)
                     .query(query)
                     .aggregations(
@@ -1780,7 +1817,8 @@ public class OpenSearchEntityManager implements EntityManagementClient {
       int limit,
       int from,
       int size,
-      boolean deleted)
+      boolean deleted,
+      AccessScope scope)
       throws IOException {
     SearchSchemaEntityRelationshipResult result = new SearchSchemaEntityRelationshipResult();
     result.setData(
@@ -1794,7 +1832,15 @@ public class OpenSearchEntityManager implements EntityManagementClient {
         Entity.getSearchRepository().getIndexOrAliasName(SearchClient.TABLE_SEARCH_INDEX);
     SearchResponse<JsonData> searchResponse =
         OsUtils.searchEntitiesWithLimitOffset(
-            client, tableIndex, finalQueryFilter, offset, limit, deleted);
+            client,
+            tableIndex,
+            finalQueryFilter,
+            offset,
+            limit,
+            deleted,
+            query ->
+                OpenSearchRbacQueries.withAccessPolicies(
+                    query, scope.subjectOrNull(), rbacConditionEvaluator));
     int total = 0;
     if (searchResponse == null
         || searchResponse.hits() == null

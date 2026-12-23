@@ -137,6 +137,11 @@ $$section
 Wenn aktiviert, erfasst der Workflow alle Datenbanken im Cluster. Wenn nicht aktiviert, erfasst der Workflow nur Tabellen aus der oben angegebenen Datenbank.
 $$
 
+$$section
+### Query History Table $(id="queryHistoryTable")
+Tabelle oder Ansicht, aus der der Abfrageverlauf für Lineage und Verwendung gelesen wird, statt aus dem Query Store oder den Plan-Cache-DMVs. Sie muss die Spalten `database_name`, `query_text`, `start_time`, `end_time`, `duration`, `schema_name`, `query_type`, `user_name` und `aborted` bereitstellen.
+$$
+
 
 $$section
 ### Connection Options $(id="connectionOptions")

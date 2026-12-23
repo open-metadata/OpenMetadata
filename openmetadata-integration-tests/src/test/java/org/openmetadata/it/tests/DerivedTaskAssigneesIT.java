@@ -15,17 +15,29 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
@@ -37,6 +49,7 @@ import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.DatabaseTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
+import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -66,10 +79,17 @@ import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.ConflictException;
+import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.inheritance.InheritedFields;
+import org.openmetadata.service.jdbi3.TaskRepository;
+import org.openmetadata.service.resources.databases.DatasourceConfig;
+import org.openmetadata.service.tasks.DatabaseTaskLocks;
+import org.openmetadata.service.tasks.TaskLocks;
+import org.openmetadata.service.tasks.TaskResolutionScope;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
@@ -81,8 +101,11 @@ import org.openmetadata.service.util.FullyQualifiedName;
 @Execution(ExecutionMode.CONCURRENT)
 public class DerivedTaskAssigneesIT {
   private static final Duration TIMEOUT = Duration.ofMinutes(3);
-  private static final Duration POLL = Duration.ofSeconds(2);
-  private static final Duration HOLD = Duration.ofSeconds(15);
+  private static final Duration POLL = Duration.ofMillis(250);
+  // GenericBackgroundWorker wakes on enqueue instead of sleeping 10s, so 5s is ample to observe
+  // any unintended refresh while HOLD_AT_MOST preserves the full 10s of slack for slow CI polls.
+  private static final Duration HOLD = Duration.ofSeconds(5);
+  private static final Duration HOLD_AT_MOST = HOLD.plus(Duration.ofSeconds(10));
   private static final ObjectMapper MAPPER = new ObjectMapper();
   private static final String REVIEWERS_RULE =
       "{\"addReviewers\": true, \"addOwners\": false, \"candidates\": []}";
@@ -141,6 +164,151 @@ public class DerivedTaskAssigneesIT {
   }
 
   @Test
+  void glossaryReviewerChange_leavesAnApprovalBeingResolvedToItsReviewer(TestNamespace ns)
+      throws Exception {
+    requireEmbeddedServer();
+    Glossary glossary = createGlossary(ns, shared().USER1);
+    GlossaryTerm held = createTerm(glossary, null, "being_resolved", List.of(), List.of());
+    GlossaryTerm control = createTerm(glossary, null, "restarted", List.of(), List.of());
+    Set<UUID> firstReviewer = Set.of(shared().USER1.getId());
+    Task approval = awaitOpenTask(held.getFullyQualifiedName(), firstReviewer);
+    Task controlApproval = awaitOpenTask(control.getFullyQualifiedName(), firstReviewer);
+    Set<UUID> bothReviewers = Set.of(shared().USER1.getId(), shared().USER2.getId());
+
+    // The server runs in this JVM, so holding the scope stands for the reviewer's resolve still in
+    // progress when the parent's change restarts the term's approval.
+    try (TaskResolutionScope ignored = TaskResolutionScope.open(approval.getId())) {
+      replaceReviewers(Entity.GLOSSARY, glossary.getId(), List.of(shared().USER1, shared().USER2));
+
+      Task restarted = awaitOpenTask(control.getFullyQualifiedName(), bothReviewers);
+      assertNotEquals(controlApproval.getId(), restarted.getId());
+      holdOnlyReviewTask(
+          held.getFullyQualifiedName(), approval.getWorkflowDefinitionId(), approval.getId());
+    }
+
+    ChangeRequestITSupport.resolveAs(
+        SdkClients.user1Client(), approval, "approve", TaskResolutionType.Approved, null);
+    awaitTermStatus(held, EntityStatus.APPROVED);
+    assertEquals(TaskEntityStatus.Approved, readTask(approval.getId()).getStatus());
+    holdNoReviewTask(held.getFullyQualifiedName(), approval.getWorkflowDefinitionId());
+  }
+
+  @Test
+  void termEdit_supersedesAnApprovalOnlyAfterTheResolutionInProgressEnds(TestNamespace ns)
+      throws Exception {
+    requireEmbeddedServer();
+    // The server runs in this JVM, so holding the scope stands for a reviewer's resolve still in
+    // progress on this server when the edit starts the term's approval again.
+    editSupersedesTheApprovalOnlyOnceItsResolutionEnds(
+        ns, "edited_while_resolving", approval -> TaskResolutionScope.open(approval.getId()));
+  }
+
+  @Test
+  void termEdit_supersedesAnApprovalAnotherServerResolvesOnlyAfterThatResolutionEnds(
+      TestNamespace ns) throws Exception {
+    requireEmbeddedServer();
+    editSupersedesTheApprovalOnlyOnceItsResolutionEnds(
+        ns, "edited_while_resolving_elsewhere", DerivedTaskAssigneesIT::anotherServerHolds);
+  }
+
+  @Test
+  void resolve_waitsForAnotherServerSupersedingTheApprovalAndIsRefusedOnceItIsCancelled(
+      TestNamespace ns) throws Exception {
+    requireEmbeddedServer();
+    Glossary glossary = createGlossary(ns, shared().USER1);
+    GlossaryTerm term = createTerm(glossary, null, "superseded_elsewhere", List.of(), List.of());
+    Task approval = awaitOpenTask(term.getFullyQualifiedName(), Set.of(shared().USER1.getId()));
+    TaskRepository tasks = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
+
+    CompletableFuture<Void> resolve;
+    try (AutoCloseable ignored = anotherServerHolds(approval)) {
+      resolve =
+          CompletableFuture.runAsync(
+              () ->
+                  ChangeRequestITSupport.resolveAs(
+                      SdkClients.user1Client(),
+                      approval,
+                      "approve",
+                      TaskResolutionType.Approved,
+                      null));
+      Awaitility.await("the resolve waits for the other server's supersede")
+          .during(Duration.ofSeconds(5))
+          .atMost(Duration.ofSeconds(10))
+          .pollInterval(Duration.ofMillis(500))
+          .until(() -> !resolve.isDone());
+      // What the other server's supersede does while it holds the lock: close the task, end its
+      // run.
+      tasks.closeTask(tasks.findCommittedTask(approval.getId()), "admin", "Superseded");
+      WorkflowHandler.getInstance().terminateTaskProcessInstance(approval.getId(), "Superseded");
+    }
+
+    // Refused either way: 409 once it held the lock and read the task again, 400 if the request
+    // only read the task after the other server cancelled it.
+    ExecutionException refused =
+        assertThrows(ExecutionException.class, () -> resolve.get(1, TimeUnit.MINUTES));
+    OpenMetadataException error = assertInstanceOf(OpenMetadataException.class, refused.getCause());
+    assertTrue(Set.of(400, 409).contains(error.getStatusCode()), error.getMessage());
+    assertEquals(TaskEntityStatus.Cancelled, readTask(approval.getId()).getStatus());
+    assertNotEquals(EntityStatus.APPROVED, termStatus(term.getId()));
+  }
+
+  @Test
+  void close_waitsForAReviewerResolvingTheTaskAndIsRefusedOnceTheyApprove(TestNamespace ns)
+      throws Exception {
+    requireEmbeddedServer();
+    Glossary glossary = createGlossary(ns, shared().USER1);
+    GlossaryTerm term = createTerm(glossary, null, "closed_while_approved", List.of(), List.of());
+    Task approval = awaitOpenTask(term.getFullyQualifiedName(), Set.of(shared().USER1.getId()));
+
+    CompletableFuture<Task> close;
+    // The reviewer's approve joins this resolution, so the close waits for both to end.
+    try (TaskResolutionScope ignored = TaskResolutionScope.open(approval.getId())) {
+      close =
+          CompletableFuture.supplyAsync(
+              () -> SdkClients.adminClient().tasks().close(approval.getId().toString()));
+      Awaitility.await("the close waits for the resolution in progress")
+          .during(Duration.ofSeconds(3))
+          .atMost(Duration.ofSeconds(10))
+          .pollInterval(Duration.ofMillis(500))
+          .until(() -> !close.isDone());
+      ChangeRequestITSupport.resolveAs(
+          SdkClients.user1Client(), approval, "approve", TaskResolutionType.Approved, null);
+    }
+
+    ExecutionException refused =
+        assertThrows(ExecutionException.class, () -> close.get(1, TimeUnit.MINUTES));
+    OpenMetadataException error = assertInstanceOf(OpenMetadataException.class, refused.getCause());
+    assertEquals(409, error.getStatusCode(), error.getMessage());
+    assertEquals(TaskEntityStatus.Approved, readTask(approval.getId()).getStatus());
+    awaitTermStatus(term, EntityStatus.APPROVED);
+  }
+
+  @Test
+  void terminate_isRefusedWhileAnotherServerResolvesTheRunsApprovalAndEndsItOnceThatEnds(
+      TestNamespace ns) throws Exception {
+    requireEmbeddedServer();
+    Glossary glossary = createGlossary(ns, shared().USER1);
+    GlossaryTerm term = createTerm(glossary, null, "terminated_in_review", List.of(), List.of());
+    Task approval = awaitOpenTask(term.getFullyQualifiedName(), Set.of(shared().USER1.getId()));
+    Awaitility.await("Flowable user task links to %s".formatted(approval.getId()))
+        .atMost(TIMEOUT)
+        .pollInterval(POLL)
+        .ignoreExceptions()
+        .until(() -> WorkflowHandler.getInstance().getTaskNode(approval.getId()) != null);
+    String workflowInstanceId = approval.getWorkflowInstanceId().toString();
+
+    try (AutoCloseable ignored = anotherServerHolds(approval)) {
+      HttpResponse<String> refused = terminate(workflowInstanceId);
+      assertEquals(409, refused.statusCode(), refused.body());
+    }
+    assertEquals(TaskEntityStatus.Open, readTask(approval.getId()).getStatus());
+
+    HttpResponse<String> terminated = terminate(workflowInstanceId);
+    assertEquals(200, terminated.statusCode(), terminated.body());
+    assertEquals(TaskEntityStatus.Cancelled, readTask(approval.getId()).getStatus());
+  }
+
+  @Test
   void glossaryReviewerChanges_leaveApprovedAndRejectedTermsAsTheyWere(TestNamespace ns)
       throws Exception {
     User first = shared().USER1;
@@ -188,7 +356,7 @@ public class DerivedTaskAssigneesIT {
   private void holdTermStatuses(GlossaryTerm approved, GlossaryTerm rejected) {
     Awaitility.await("decided terms keep their status")
         .during(HOLD)
-        .atMost(HOLD.plus(POLL.multipliedBy(5)))
+        .atMost(HOLD_AT_MOST)
         .pollInterval(POLL)
         .until(
             () ->
@@ -258,11 +426,7 @@ public class DerivedTaskAssigneesIT {
     replaceReviewers(Entity.GLOSSARY, glossary.getId(), List.of(shared().USER1, shared().USER2));
     GlossaryTerm term = createTerm(glossary, null, "two_again", List.of(), List.of());
     WorkflowDefinition review = deployTwoApprovalReview(ns, term.getFullyQualifiedName());
-    patch(
-        SdkClients.adminClient(),
-        Entity.GLOSSARY_TERM,
-        term.getId(),
-        "[{\"op\":\"add\",\"path\":\"/description\",\"value\":\"held until two approve\"}]");
+    submitDescriptionEdit(term, "held until two approve");
     Task task =
         awaitReviewTask(
             term.getFullyQualifiedName(),
@@ -304,11 +468,7 @@ public class DerivedTaskAssigneesIT {
     replaceReviewers(Entity.GLOSSARY, glossary.getId(), List.of(shared().USER1, shared().USER2));
     GlossaryTerm term = createTerm(glossary, null, "rejected_once", List.of(), List.of());
     WorkflowDefinition review = deployTwoApprovalReview(ns, term.getFullyQualifiedName());
-    patch(
-        SdkClients.adminClient(),
-        Entity.GLOSSARY_TERM,
-        term.getId(),
-        "[{\"op\":\"add\",\"path\":\"/description\",\"value\":\"held after a rejection\"}]");
+    submitDescriptionEdit(term, "held after a rejection");
     Task task =
         awaitReviewTask(
             term.getFullyQualifiedName(),
@@ -327,7 +487,7 @@ public class DerivedTaskAssigneesIT {
 
     Awaitility.await("one approval after a rejection does not publish the edit")
         .during(HOLD)
-        .atMost(HOLD.plus(POLL.multipliedBy(5)))
+        .atMost(HOLD_AT_MOST)
         .pollInterval(POLL)
         .until(
             () ->
@@ -347,11 +507,7 @@ public class DerivedTaskAssigneesIT {
     replaceReviewers(Entity.GLOSSARY, glossary.getId(), List.of(shared().USER1, shared().USER2));
     GlossaryTerm term = createTerm(glossary, null, "two_approvals", List.of(), List.of());
     WorkflowDefinition review = deployTwoApprovalReview(ns, term.getFullyQualifiedName());
-    patch(
-        SdkClients.adminClient(),
-        Entity.GLOSSARY_TERM,
-        term.getId(),
-        "[{\"op\":\"add\",\"path\":\"/description\",\"value\":\"held for two approvals\"}]");
+    submitDescriptionEdit(term, "held for two approvals");
     Task task =
         awaitReviewTask(
             term.getFullyQualifiedName(),
@@ -405,8 +561,15 @@ public class DerivedTaskAssigneesIT {
     Task second =
         awaitOpenTask(
             term.getFullyQualifiedName(), Set.of(shared().USER1.getId(), shared().USER2.getId()));
-    Task superseded = readTask(first.getId());
     assertTrue(!second.getId().equals(first.getId()), "the workflow run must open a new task");
+    Task superseded =
+        Awaitility.await("superseded approval task %s is cancelled".formatted(first.getId()))
+            .atMost(TIMEOUT)
+            .pollInterval(POLL)
+            .ignoreExceptions()
+            .until(
+                () -> readTask(first.getId()),
+                task -> task.getStatus() == TaskEntityStatus.Cancelled);
     assertEquals(TaskEntityStatus.Cancelled, superseded.getStatus());
     assertEquals(Set.of(shared().USER1.getId()), ids(superseded.getAssignees()));
   }
@@ -420,6 +583,47 @@ public class DerivedTaskAssigneesIT {
     replaceReviewers(Entity.GLOSSARY, glossary.getId(), List.of());
 
     assertEquals(edit.task().getId(), awaitHeld(edit, Set.of(shared().USER3.getId())).getId());
+  }
+
+  /**
+   * Deciding a term's status closes its status approval, never the review of an edit held back by
+   * an Enforce workflow: that review is a separate decision about one pending change. The status
+   * approval is removed first, so the held edit's review is the only open approval when the status
+   * changes.
+   */
+  @Test
+  void termStatusDecided_leavesAHeldEditsReviewOpen(TestNamespace ns) throws Exception {
+    Glossary glossary = createGlossary(ns, shared().USER1);
+    GlossaryTerm term = createTerm(glossary, null, "decided", List.of(), List.of(shared().USER3));
+    awaitTermStatus(term, EntityStatus.IN_REVIEW);
+    Task statusApproval =
+        awaitOpenTask(term.getFullyQualifiedName(), Set.of(shared().USER1.getId()));
+    HeldEdit edit = holdTermEdit(ns, term, Set.of(shared().USER1.getId()));
+    SdkClients.adminClient()
+        .tasks()
+        .delete(statusApproval.getId().toString(), Map.of("hardDelete", "true"));
+
+    // A reviewer's own edit approves the term through the seeded approval workflow.
+    Awaitility.await("the reviewer renames %s".formatted(term.getName()))
+        .atMost(TIMEOUT)
+        .pollInterval(POLL)
+        .ignoreExceptionsInstanceOf(ConflictException.class)
+        .until(
+            () -> {
+              patch(
+                  SdkClients.user1Client(),
+                  Entity.GLOSSARY_TERM,
+                  term.getId(),
+                  "[{\"op\":\"add\",\"path\":\"/displayName\",\"value\":\"Decided\"}]");
+              return true;
+            });
+    awaitTermStatus(term, EntityStatus.APPROVED);
+
+    Awaitility.await("the held edit's review stays open after the term is approved")
+        .during(HOLD)
+        .atMost(HOLD_AT_MOST)
+        .pollInterval(POLL)
+        .until(() -> readTask(edit.task().getId()).getStatus(), TaskEntityStatus.Open::equals);
   }
 
   @Test
@@ -860,7 +1064,7 @@ public class DerivedTaskAssigneesIT {
             "about");
     Awaitility.await("only review %s on %s".formatted(expectedTaskId, aboutFqn))
         .during(HOLD)
-        .atMost(HOLD.plus(POLL.multipliedBy(5)))
+        .atMost(HOLD_AT_MOST)
         .pollInterval(POLL)
         .until(
             () ->
@@ -884,7 +1088,7 @@ public class DerivedTaskAssigneesIT {
             "about");
     Awaitility.await("no review on %s".formatted(aboutFqn))
         .during(HOLD)
-        .atMost(HOLD.plus(POLL.multipliedBy(5)))
+        .atMost(HOLD_AT_MOST)
         .pollInterval(POLL)
         .until(
             () ->
@@ -1051,7 +1255,12 @@ public class DerivedTaskAssigneesIT {
     String fqn = term.getFullyQualifiedName();
     WorkflowDefinition review = deployReview(ns, Entity.GLOSSARY_TERM, fqn, REVIEWERS_RULE, 1);
     String description = "held edit of " + term.getName();
-    // The seeded approval may still be writing the new term's status; its 409 asks to retry.
+    submitDescriptionEdit(term, description);
+    return new HeldEdit(review, awaitReviewTask(fqn, review.getId(), expected), fqn, description);
+  }
+
+  // The seeded approval may still be writing the new term's status; its 409 asks to retry.
+  private void submitDescriptionEdit(GlossaryTerm term, String description) {
     Awaitility.await("the description edit of %s is submitted".formatted(term.getName()))
         .atMost(TIMEOUT)
         .pollInterval(POLL)
@@ -1066,7 +1275,6 @@ public class DerivedTaskAssigneesIT {
                       .formatted(description));
               return true;
             });
-    return new HeldEdit(review, awaitReviewTask(fqn, review.getId(), expected), fqn, description);
   }
 
   private void awaitDescription(GlossaryTerm term, String description) {
@@ -1207,6 +1415,96 @@ public class DerivedTaskAssigneesIT {
             task -> task != null && expectedAssignees.equals(ids(task.getAssignees())));
   }
 
+  // The edit starts the term's approval again while a reviewer resolves the open one: the newer
+  // run opens its task at once and supersedes the approval only once the resolution ends.
+  private void editSupersedesTheApprovalOnlyOnceItsResolutionEnds(
+      TestNamespace ns, String termName, Function<Task, AutoCloseable> resolutionInProgress)
+      throws Exception {
+    Glossary glossary = createGlossary(ns, shared().USER1);
+    GlossaryTerm term = createTerm(glossary, null, termName, List.of(), List.of());
+    Task approval = awaitOpenTask(term.getFullyQualifiedName(), Set.of(shared().USER1.getId()));
+
+    Task restarted;
+    try (AutoCloseable ignored = resolutionInProgress.apply(approval)) {
+      patch(
+          SdkClients.adminClient(),
+          Entity.GLOSSARY_TERM,
+          term.getId(),
+          "[{\"op\":\"add\",\"path\":\"/description\",\"value\":\"edited while resolving\"}]");
+      restarted = awaitNewerOpenTask(term.getFullyQualifiedName(), approval.getId());
+      Awaitility.await("the approval being resolved stays open")
+          .during(Duration.ofSeconds(5))
+          .atMost(Duration.ofSeconds(10))
+          .pollInterval(Duration.ofSeconds(1))
+          .until(() -> readTask(approval.getId()).getStatus() == TaskEntityStatus.Open);
+    }
+
+    Awaitility.await("the newer run supersedes the approval once its resolution ends")
+        .atMost(TIMEOUT)
+        .pollInterval(POLL)
+        .until(() -> readTask(approval.getId()).getStatus() == TaskEntityStatus.Cancelled);
+    assertEquals(TaskEntityStatus.Open, readTask(restarted.getId()).getStatus());
+  }
+
+  // Another server resolving or superseding a task holds the task's lock on a database connection
+  // of its own. The database is all the servers share, so the lock taken here on a second
+  // connection is all this server can see of that other one.
+  /** Calls terminate directly, since the SDK client does not expose a 2xx status code. */
+  private static HttpResponse<String> terminate(String workflowInstanceId)
+      throws IOException, InterruptedException {
+    HttpRequest request =
+        HttpRequest.newBuilder()
+            .uri(
+                URI.create(
+                    "%s/v1/governance/workflowInstances/%s/terminate"
+                        .formatted(SdkClients.baseUrl(), workflowInstanceId)))
+            .header("Authorization", "Bearer %s".formatted(SdkClients.getAdminToken()))
+            .POST(HttpRequest.BodyPublishers.noBody())
+            .build();
+    try (HttpClient http = HttpClient.newHttpClient()) {
+      return http.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+  }
+
+  // These tests hold a task the way the server's own resolution does, so they need its JVM.
+  private static void requireEmbeddedServer() {
+    assumeFalse(OssTestServer.isExternalMode(), "Holds a task inside the embedded server's JVM");
+  }
+
+  private static AutoCloseable anotherServerHolds(Task task) {
+    TaskLocks.Held held =
+        new DatabaseTaskLocks(
+                Entity.getJdbi(), Boolean.TRUE.equals(DatasourceConfig.getInstance().isMySQL()))
+            .acquire(task.getId(), Duration.ZERO)
+            .orElseThrow();
+    return held::release;
+  }
+
+  private Task awaitNewerOpenTask(String aboutFqn, UUID olderTaskId) {
+    Map<String, String> filters =
+        Map.of(
+            "limit",
+            "100",
+            "status",
+            TaskEntityStatus.Open.value(),
+            "aboutEntity",
+            aboutFqn,
+            "fields",
+            "about");
+    return Awaitility.await("an open task on %s newer than %s".formatted(aboutFqn, olderTaskId))
+        .atMost(TIMEOUT)
+        .pollInterval(POLL)
+        .ignoreExceptions()
+        .until(
+            () ->
+                SdkClients.adminClient().tasks().listWithFilters(filters).getData().stream()
+                    .filter(task -> aboutFqn.equals(task.getAbout().getFullyQualifiedName()))
+                    .filter(task -> !olderTaskId.equals(task.getId()))
+                    .findFirst()
+                    .orElse(null),
+            task -> task != null);
+  }
+
   private Task openTaskAbout(Map<String, String> filters, String aboutFqn) {
     return SdkClients.adminClient().tasks().listWithFilters(filters).getData().stream()
         .filter(task -> aboutFqn.equals(task.getAbout().getFullyQualifiedName()))
@@ -1227,7 +1525,7 @@ public class DerivedTaskAssigneesIT {
   private void holdAssignees(UUID taskId, Set<UUID> expected) {
     Awaitility.await("task %s keeps %s".formatted(taskId, expected))
         .during(HOLD)
-        .atMost(HOLD.plus(POLL.multipliedBy(5)))
+        .atMost(HOLD_AT_MOST)
         .pollInterval(POLL)
         .until(() -> ids(readTask(taskId).getAssignees()), expected::equals);
   }

@@ -23,8 +23,8 @@ import {
 import { TestConnectionStep } from '../../../generated/entity/services/connections/testConnectionDefinition';
 // Registers the `getByCSS` locator.
 import '../entity-matrix/entityMatrix';
-import { worker } from '../msw';
-import { renderApp } from '../renderWithApp';
+import { EMPTY_LIST, worker } from '../msw';
+import { currentUrl, renderApp } from '../renderWithApp';
 import { scaled } from '../timeouts';
 
 export const WORKFLOW_ID = '7a1f6c2e-0000-4000-8000-000000000001';
@@ -119,9 +119,9 @@ export const serveNoServiceNamed = (category = 'databaseServices') =>
     )
   );
 
-/** Opens Add Database Service and picks `connector`; resolves once its form shows. */
-export const openAddDatabaseService = async (connector: string) => {
-  await renderApp('/databaseServices/add-service');
+/** Opens Add Service for `category` and picks `connector`; resolves once its form shows. */
+export const openAddService = async (category: string, connector: string) => {
+  await renderApp(`/${category}/add-service`);
   await expect
     .element(page.getByTestId(connector), { timeout: scaled(60_000) })
     .toBeVisible();
@@ -133,6 +133,10 @@ export const openAddDatabaseService = async (connector: string) => {
     .toBeVisible();
 };
 
+/** Opens Add Database Service and picks `connector`; resolves once its form shows. */
+export const openAddDatabaseService = (connector: string) =>
+  openAddService('databaseServices', connector);
+
 /** An RJSF field by its id, e.g. `root/hostPort`. */
 export const field = (id: string) => page.getByCSS(`[id="${id}"]`);
 
@@ -143,3 +147,54 @@ export const connectionDialog = () =>
 /** Waits for a react-aria overlay to finish its entry animation. */
 export const overlaySettled = () =>
   expect.poll(() => document.querySelector('[data-entering]')).toBeNull();
+
+/**
+ * What the service page loads once Save lands on it: no children, no
+ * insight charts, no search hits.
+ */
+export const serveServicePage = (children: readonly string[]) =>
+  worker.use(
+    ...children.map((list) =>
+      http.get(`/api/v1/${list}`, () => HttpResponse.json(EMPTY_LIST))
+    ),
+    http.get('/api/v1/analytics/dataInsights/system/charts/listChartData', () =>
+      HttpResponse.json({})
+    ),
+    http.get('/api/v1/search/query', () =>
+      HttpResponse.json({
+        hits: { total: { value: 0 }, hits: [] },
+        aggregations: {},
+      })
+    )
+  );
+
+export const openEditConnection = async (
+  category: string,
+  name: string,
+  children: readonly string[]
+) => {
+  serveServicePage(children);
+  await renderApp(`/service/${category}/${name}/connection/edit-connection`);
+
+  await expect
+    .element(page.getByTestId('next-button'), { timeout: scaled(60_000) })
+    .toBeVisible();
+};
+
+/** Next on the connection step, then Save on the filters step; lands on the service page. */
+export const save = async (category: string, name: string) => {
+  await userEvent.click(page.getByTestId('next-button'));
+
+  // The filters step loads lazily; Save before it mounts submits nothing.
+  await expect
+    .element(page.getByTestId('filters-config-form'), {
+      timeout: scaled(30_000),
+    })
+    .toBeVisible();
+
+  await userEvent.click(page.getByRole('button', { name: 'Save' }));
+
+  await expect
+    .poll(currentUrl, { timeout: scaled(30_000) })
+    .toMatch(new RegExp(`^/service/${category}/${name}(/|$)`));
+};

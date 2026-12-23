@@ -222,6 +222,9 @@ const serveMetrics = (
         paging: { offset: 0, limit: 25, total: hits.length },
       });
     }),
+    http.get('/api/v1/metrics/observability/summary', () =>
+      HttpResponse.json([])
+    ),
     http.get('/api/v1/metrics/:id/observability', () => HttpResponse.json({})),
     http.get('/api/v1/users/name/:name', ({ params }) => {
       const user = USERS.find((item) => item.name === params.name);

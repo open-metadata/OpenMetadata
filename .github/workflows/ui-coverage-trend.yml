@@ -98,17 +98,17 @@ jobs:
           retention-days: 90
 
       - name: Slack payload
-        if: github.event_name == 'schedule' && steps.trend.outputs.weekly == 'true'
+        if: github.event_name == 'workflow_dispatch' || steps.trend.outputs.weekly == 'true'
         run: |
-          jq -n --rawfile text "$RUNNER_TEMP/slack.txt" '{channel: "C03DGRKFH1D", text: $text}' > "$RUNNER_TEMP/payload.json"
+          jq -n --rawfile text "$RUNNER_TEMP/slack.txt" '{channel: "C0BC8D6U1GA", text: $text}' > "$RUNNER_TEMP/payload.json"
 
       - name: Weekly figure to Slack
-        if: github.event_name == 'schedule' && steps.trend.outputs.weekly == 'true'
+        if: github.event_name == 'workflow_dispatch' || steps.trend.outputs.weekly == 'true'
         continue-on-error: true
         uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
         with:
           method: chat.postMessage
-          token: ${{ secrets.SLACK_BOT_TOKEN }}
+          token: ${{ secrets.COLLATE_BOT_SLACK_TOKEN }}
           errors: true
           payload-file-path: ${{ runner.temp }}/payload.json
 

@@ -50,6 +50,7 @@ class AirflowApiDagRun(BaseModel):
     dag_run_id: str
     state: str | None = None
     execution_date: datetime | None = None
+    queued_at: datetime | None = None
     start_date: datetime | None = None
     end_date: datetime | None = None
 

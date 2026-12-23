@@ -26,6 +26,8 @@ import requests
 from testcontainers.core.container import DockerContainer
 from testcontainers.core.docker_client import DockerClient
 
+from ingestion.tests.utils.python_tooling import UV_VERSION
+
 AIRFLOW_BASE_IMAGE = "apache/airflow:3.3.1-python3.10"
 AIRFLOW_TEST_IMAGE = "om-airflow-lineage-test:local"
 
@@ -96,6 +98,7 @@ def airflow_image():
         path=str(_ingestion_root()),
         dockerfile=_DOCKERFILE,
         tag=AIRFLOW_TEST_IMAGE,
+        buildargs={"UV_VERSION": UV_VERSION},
         rm=True,
     )
     return AIRFLOW_TEST_IMAGE

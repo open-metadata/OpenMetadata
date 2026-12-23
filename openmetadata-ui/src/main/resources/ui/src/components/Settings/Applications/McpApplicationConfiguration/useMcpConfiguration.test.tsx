@@ -59,6 +59,7 @@ const storedConfig = {
   baseUrl: 'https://om.example.com',
   allowedOrigins: ['http://localhost:3000'],
   maxResponseChars: 100000,
+  toolCallsPerMinute: 60,
   readOnly: true,
   connectionTimeoutSecs: 30,
   extensions: { distribution: { enabled: true } },
@@ -104,6 +105,7 @@ describe('useMcpConfiguration', () => {
       baseUrl: 'https://om.example.com',
       allowedOrigins: ['http://localhost:3000'],
       maxResponseChars: 100000,
+      toolCallsPerMinute: 60,
       readOnly: true,
     });
     expect(result.current.isEveryFieldManaged).toBe(false);
@@ -235,6 +237,7 @@ describe('useMcpConfiguration', () => {
           '/baseUrl',
           '/allowedOrigins',
           '/maxResponseChars',
+          '/toolCallsPerMinute',
           '/readOnly',
           '/disabledTools',
           '/offeredTools',

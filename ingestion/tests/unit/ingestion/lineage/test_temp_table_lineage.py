@@ -13,10 +13,9 @@
 Tests for temporary table lineage graph processing functionality.
 
 These tests cover the graph-based lineage processing used when
-`enableTempTableLineage` is enabled, specifically:
-- _get_paths_from_subtree: Path extraction with timeout handling
-- _process_sequence: Sequence processing for lineage generation
-- get_lineage_by_graph: Full graph processing workflow
+`enableTempTableLineage` is enabled: get_lineage_by_graph joins lineage
+through tables that are not in OpenMetadata, and the helpers that build
+each stitched edge.
 """
 
 from unittest.mock import MagicMock, patch
@@ -24,222 +23,17 @@ from uuid import uuid4
 
 import networkx as nx
 
-from metadata.generated.schema.entity.data.table import Table
 from metadata.generated.schema.type.basic import Uuid
 from metadata.generated.schema.type.entityLineage import Source as LineageSource
 from metadata.generated.schema.type.entityLineage import TempLineageTable
 from metadata.ingestion.lineage.sql_lineage import (
-    CUTOFF_NODES,
-    NODE_PROCESSING_TIMEOUT,
     _build_table_lineage,
     _build_temp_table_lineage,
-    _collect_temp_lineage_hops,
     _get_lineage_for_path,
-    _get_paths_from_subtree,
-    _process_sequence,
+    _stitchable_targets,
     get_lineage_by_graph,
     get_lineage_by_procedure_graph,
 )
-
-
-class TestGetPathsFromSubtree:
-    """Tests for _get_paths_from_subtree function"""
-
-    def test_simple_linear_graph(self):
-        """Test linear graph: A -> B -> C returns single path [A, B, C]"""
-        graph = nx.DiGraph()
-        graph.add_edges_from([("A", "B"), ("B", "C")])
-
-        paths = _get_paths_from_subtree(graph)
-
-        assert len(paths) == 1
-        assert paths[0] == ["A", "B", "C"]
-
-    def test_diamond_graph(self):
-        r"""
-        Test diamond graph:
-            A
-           / \
-          B   C
-           \ /
-            D
-        Should return 2 paths: [A, B, D] and [A, C, D]
-        """
-        graph = nx.DiGraph()
-        graph.add_edges_from([("A", "B"), ("A", "C"), ("B", "D"), ("C", "D")])
-
-        paths = _get_paths_from_subtree(graph)
-
-        assert len(paths) == 2
-        # Check both paths exist (order may vary)
-        path_sets = [tuple(p) for p in paths]
-        assert ("A", "B", "D") in path_sets
-        assert ("A", "C", "D") in path_sets
-
-    def test_multiple_roots_single_leaf(self):
-        r"""
-        Test graph with multiple root nodes converging to single leaf:
-            A   B
-             \ /
-              C
-        Should return 2 paths: [A, C] and [B, C]
-        """
-        graph = nx.DiGraph()
-        graph.add_edges_from([("A", "C"), ("B", "C")])
-
-        paths = _get_paths_from_subtree(graph)
-
-        assert len(paths) == 2
-        path_sets = [tuple(p) for p in paths]
-        assert ("A", "C") in path_sets
-        assert ("B", "C") in path_sets
-
-    def test_single_root_multiple_leaves(self):
-        """
-        Test graph with single root branching to multiple leaves:
-            A
-           / \
-          B   C
-        Should return 2 paths: [A, B] and [A, C]
-        """
-        graph = nx.DiGraph()
-        graph.add_edges_from([("A", "B"), ("A", "C")])
-
-        paths = _get_paths_from_subtree(graph)
-
-        assert len(paths) == 2
-        path_sets = [tuple(p) for p in paths]
-        assert ("A", "B") in path_sets
-        assert ("A", "C") in path_sets
-
-    def test_empty_graph(self):
-        """Test empty graph returns empty paths list"""
-        graph = nx.DiGraph()
-
-        paths = _get_paths_from_subtree(graph)
-
-        assert paths == []
-
-    def test_single_node_graph(self):
-        """Test single node graph (both root and leaf) returns single path"""
-        graph = nx.DiGraph()
-        graph.add_node("A")
-
-        paths = _get_paths_from_subtree(graph)
-
-        assert len(paths) == 1
-        assert paths[0] == ["A"]
-
-    def test_complex_dag(self):
-        r"""
-        Test complex DAG with multiple paths:
-            A
-           /|\
-          B C D
-          |/| |
-          E F |
-           \|/
-            G
-        """
-        graph = nx.DiGraph()
-        graph.add_edges_from(
-            [
-                ("A", "B"),
-                ("A", "C"),
-                ("A", "D"),
-                ("B", "E"),
-                ("C", "E"),
-                ("C", "F"),
-                ("D", "G"),
-                ("E", "G"),
-                ("F", "G"),
-            ]
-        )
-
-        paths = _get_paths_from_subtree(graph)
-
-        # All paths should start with A and end with G
-        for path in paths:
-            assert path[0] == "A"
-            assert path[-1] == "G"
-
-        # Verify path count: A->B->E->G, A->C->E->G, A->C->F->G, A->D->G = 4 paths
-        assert len(paths) == 4
-
-    def test_cutoff_respected(self):
-        """Test that CUTOFF_NODES limit is respected for long paths"""
-        # Create a long chain that exceeds CUTOFF_NODES
-        graph = nx.DiGraph()
-        nodes = [f"node_{i}" for i in range(CUTOFF_NODES + 10)]
-        for i in range(len(nodes) - 1):
-            graph.add_edge(nodes[i], nodes[i + 1])
-
-        paths = _get_paths_from_subtree(graph)
-
-        # Path length should be limited by CUTOFF_NODES
-        if paths:
-            for path in paths:
-                assert len(path) <= CUTOFF_NODES + 1  # +1 because cutoff is on edges
-
-    def test_table_names_with_schema_prefix(self):
-        """Test graph with table names containing schema prefixes"""
-        graph = nx.DiGraph()
-        graph.add_edges_from(
-            [
-                ("<default>.temp_table_1", "<default>.temp_table_2"),
-                ("<default>.temp_table_2", "schema.target_table"),
-            ]
-        )
-
-        paths = _get_paths_from_subtree(graph)
-
-        assert len(paths) == 1
-        assert paths[0] == [
-            "<default>.temp_table_1",
-            "<default>.temp_table_2",
-            "schema.target_table",
-        ]
-
-
-class TestProcessSequence:
-    """Tests for _process_sequence function"""
-
-    def test_process_sequence_with_fqns(self):
-        """Test processing a sequence where nodes have FQNs"""
-        graph = nx.DiGraph()
-        graph.add_node("source_table", fqns=["service.db.schema.source_table"])
-        graph.add_node("temp_table", fqns=[])  # temp table has no FQN
-        graph.add_node("target_table", fqns=["service.db.schema.target_table"])
-        graph.add_edges_from([("source_table", "temp_table"), ("temp_table", "target_table")])
-
-        sequence = ["source_table", "temp_table", "target_table"]
-        mock_metadata = MagicMock()
-        mock_metadata.es_search_from_fqn.return_value = []
-
-        results = list(_process_sequence(sequence, graph, mock_metadata))
-
-        # Since es_search returns empty, no lineage should be generated
-        assert len(results) == 0
-
-    def test_process_sequence_empty(self):
-        """Test processing empty sequence"""
-        graph = nx.DiGraph()
-        mock_metadata = MagicMock()
-
-        results = list(_process_sequence([], graph, mock_metadata))
-
-        assert results == []
-
-    def test_process_sequence_single_node(self):
-        """Test processing single node sequence"""
-        graph = nx.DiGraph()
-        graph.add_node("single_table", fqns=["service.db.schema.single_table"])
-
-        mock_metadata = MagicMock()
-        results = list(_process_sequence(["single_table"], graph, mock_metadata))
-
-        # Single node cannot produce lineage (needs from and to)
-        assert len(results) == 0
 
 
 class TestGetLineageByGraph:
@@ -285,6 +79,228 @@ class TestGetLineageByGraph:
         assert len(results) == 0
 
 
+def _layered_untracked_dag(graph: nx.DiGraph, root: str, layers: int, width: int) -> None:
+    """Tables never found in OpenMetadata, each reading three tables of the layer above."""
+    previous = [root]
+    for layer in range(layers):
+        current = [f"untracked.l{layer}_{i}" for i in range(width)]
+        for i, node in enumerate(current):
+            graph.add_node(node, fqns=[])
+            for parent in {previous[(i + k) % len(previous)] for k in range(3)}:
+                graph.add_edge(parent, node)
+        previous = current
+
+
+def _resolving_metadata(graph: nx.DiGraph) -> MagicMock:
+    """An OpenMetadata client whose search finds every FQN the graph carries."""
+    entities = {}
+    for _, fqns in graph.nodes(data="fqns"):
+        for fqn in fqns or []:
+            entity = MagicMock()
+            entity.id = Uuid(uuid4())
+            entity.fullyQualifiedName.root = fqn
+            entity.columns = []
+            entities[fqn] = entity
+    metadata = MagicMock()
+    metadata.es_search_from_fqn.side_effect = lambda entity_type, fqn_search_string, **_: (
+        [entities[fqn_search_string]] if fqn_search_string in entities else None
+    )
+    return metadata
+
+
+def _stitched(graph: nx.DiGraph) -> dict[tuple[str, str], list[tuple[str, str]]]:
+    return {
+        (r.right.from_entity_fqn, r.right.to_entity_fqn): [
+            (h.fromEntity, h.toEntity) for h in r.right.lineage_details.tempLineageTables
+        ]
+        for r in get_lineage_by_graph(graph, _resolving_metadata(graph))
+    }
+
+
+def _graph(resolved, edges) -> nx.DiGraph:
+    graph = nx.DiGraph()
+    for node in {n for edge in edges for n in edge}:
+        graph.add_node(node, fqns=[f"svc.db.s.{node}"] if node in resolved else [])
+    graph.add_edges_from(edges)
+    return graph
+
+
+class TestGetLineageByGraphWalk:
+    """get_lineage_by_graph walks from each table in OpenMetadata to the next ones."""
+
+    def test_chain_of_temp_tables(self):
+        graph = _graph({"source", "target"}, [("source", "temp1"), ("temp1", "temp2"), ("temp2", "target")])
+
+        assert _stitched(graph) == {
+            ("svc.db.s.source", "svc.db.s.target"): [
+                ("svc.db.s.source", "temp1"),
+                ("temp1", "temp2"),
+                ("temp2", "svc.db.s.target"),
+            ]
+        }
+
+    def test_temp_tables_converging_from_two_sources(self):
+        graph = _graph(
+            {"source1", "source2", "target"},
+            [("source1", "temp1"), ("source2", "temp2"), ("temp1", "target"), ("temp2", "target")],
+        )
+
+        assert set(_stitched(graph)) == {
+            ("svc.db.s.source1", "svc.db.s.target"),
+            ("svc.db.s.source2", "svc.db.s.target"),
+        }
+
+    def test_temp_table_branching_to_two_targets(self):
+        graph = _graph({"source", "target1", "target2"}, [("source", "temp"), ("temp", "target1"), ("temp", "target2")])
+
+        assert set(_stitched(graph)) == {
+            ("svc.db.s.source", "svc.db.s.target1"),
+            ("svc.db.s.source", "svc.db.s.target2"),
+        }
+
+    def test_walk_stops_at_the_next_table_in_openmetadata(self):
+        """A -> T1 -> B -> T2 -> C yields A -> B and B -> C, never A -> C."""
+        graph = _graph({"A", "B", "C"}, [("A", "T1"), ("T1", "B"), ("B", "T2"), ("T2", "C")])
+
+        assert set(_stitched(graph)) == {("svc.db.s.A", "svc.db.s.B"), ("svc.db.s.B", "svc.db.s.C")}
+
+    def test_load_that_reads_its_own_target(self):
+        """
+        dbt incremental on a temp table with `where ts > (select max(ts) from {{ this }})`:
+        SRC -> TMP, TARGET -> TMP, TMP -> TARGET. The cycle has no leaf, which left the
+        old root-to-leaf walk with no paths.
+        """
+        graph = _graph({"SRC", "TARGET"}, [("SRC", "TMP"), ("TARGET", "TMP"), ("TMP", "TARGET")])
+
+        assert _stitched(graph) == {
+            ("svc.db.s.SRC", "svc.db.s.TARGET"): [("svc.db.s.SRC", "TMP"), ("TMP", "svc.db.s.TARGET")]
+        }
+
+    def test_load_that_reads_its_own_target_with_a_downstream_export(self):
+        """The same cycle plus TARGET -> EXPORT (not in OpenMetadata) still yields SRC -> TARGET."""
+        graph = _graph(
+            {"SRC", "TARGET"},
+            [("SRC", "TMP"), ("TARGET", "TMP"), ("TMP", "TARGET"), ("TARGET", "EXPORT")],
+        )
+
+        assert set(_stitched(graph)) == {("svc.db.s.SRC", "svc.db.s.TARGET")}
+
+    def test_load_that_reads_its_own_target_under_another_name_emits_no_self_edge(self):
+        """The cycle again, with the target read as `TARGET` and written as `db.s.TARGET`."""
+        graph = nx.DiGraph()
+        for node in ("SRC", "TARGET", "db.s.TARGET"):
+            graph.add_node(node, fqns=[f"svc.db.s.{node.rsplit('.', 1)[-1]}"])
+        graph.add_edges_from([("SRC", "TMP"), ("TARGET", "TMP"), ("TMP", "db.s.TARGET")])
+
+        assert set(_stitched(graph)) == {("svc.db.s.SRC", "svc.db.s.TARGET")}
+
+    def test_self_loop_on_a_temp_table(self):
+        graph = _graph({"A", "B"}, [("A", "T"), ("T", "T"), ("T", "B")])
+
+        assert set(_stitched(graph)) == {("svc.db.s.A", "svc.db.s.B")}
+
+    def test_untracked_tables_emit_nothing(self):
+        graph = _graph(set(), [("X", "Y"), ("Y", "Z")])
+
+        assert _stitched(graph) == {}
+
+    def test_default_schema_prefix_is_dropped_from_hops(self):
+        graph = _graph({"source", "target"}, [("source", "<default>.temp"), ("<default>.temp", "target")])
+
+        assert _stitched(graph)[("svc.db.s.source", "svc.db.s.target")] == [
+            ("svc.db.s.source", "temp"),
+            ("temp", "svc.db.s.target"),
+        ]
+
+    def test_unicode_and_special_characters_in_table_names(self):
+        graph = _graph(
+            {"表格_源", "table.with.dots"},
+            [("表格_源", "tmp-with-dashes"), ("tmp-with-dashes", "table.with.dots")],
+        )
+
+        assert set(_stitched(graph)) == {("svc.db.s.表格_源", "svc.db.s.table.with.dots")}
+
+    def test_large_untracked_branch_does_not_cost_the_stitched_edge(self):
+        """
+        A -> TMP -> B with TMP also feeding a large DAG of tables never found in
+        OpenMetadata. The old walk enumerated every path into that DAG, the root
+        timed out, and A -> B was lost.
+        """
+        graph = _graph({"A", "B"}, [("A", "TMP"), ("TMP", "B")])
+        _layered_untracked_dag(graph, "TMP", layers=12, width=30)
+
+        assert set(_stitched(graph)) == {("svc.db.s.A", "svc.db.s.B")}
+
+    def test_many_resolved_tables_chained_through_temp_tables(self):
+        """
+        dbt-style project: 300 models, each reading up to three earlier models through
+        its own temp table. Enumerating every root-to-leaf path through the models took
+        minutes and timed roots out; the walk stops at each model.
+        """
+        edges = []
+        expected = 0
+        for i in range(1, 300):
+            parents = {max(i - k, 0) for k in (1, 2, 3)}
+            expected += len(parents)
+            edges.extend((f"M{parent}", f"M{i}__TMP") for parent in parents)
+            edges.append((f"M{i}__TMP", f"M{i}"))
+        graph = _graph({f"M{i}" for i in range(300)}, edges)
+
+        stitched = _stitched(graph)
+
+        assert len(stitched) == expected
+        assert stitched[("svc.db.s.M0", "svc.db.s.M1")] == [("svc.db.s.M0", "M1__TMP"), ("M1__TMP", "svc.db.s.M1")]
+
+    def test_routes_from_differently_named_nodes_of_one_table_are_merged(self):
+        """Two queries name the same table `A` and `db.s.A`; both temp routes to B are kept."""
+        graph = nx.DiGraph()
+        graph.add_node("A", fqns=["svc.db.s.A"])
+        graph.add_node("db.s.A", fqns=["svc.db.s.A"])
+        graph.add_node("B", fqns=["svc.db.s.B"])
+        graph.add_edges_from([("A", "T1"), ("T1", "B"), ("db.s.A", "T2"), ("T2", "B")])
+
+        assert _stitched(graph) == {
+            ("svc.db.s.A", "svc.db.s.B"): [
+                ("svc.db.s.A", "T1"),
+                ("T1", "svc.db.s.B"),
+                ("svc.db.s.A", "T2"),
+                ("T2", "svc.db.s.B"),
+            ]
+        }
+
+    def test_a_source_tables_edges_are_emitted_before_the_next_source_is_walked(self):
+        """Routes are held per source table, not for the whole graph, so memory stays bounded."""
+        graph = nx.DiGraph()
+        for node in ("A", "T1", "B", "C", "T2"):
+            graph.add_node(node, fqns=[f"svc.db.s.{node}"] if node in {"A", "B", "C"} else [])
+        graph.add_edges_from([("A", "T1"), ("T1", "B"), ("C", "T2"), ("T2", "B")])
+        walked = []
+        real = _stitchable_targets
+
+        def _spy(graph, source):
+            walked.append(source)
+            return real(graph, source)
+
+        with patch("metadata.ingestion.lineage.sql_lineage._stitchable_targets", side_effect=_spy):
+            lineage = get_lineage_by_graph(graph, _resolving_metadata(graph))
+            first = next(lineage)
+            assert (first.right.from_entity_fqn, first.right.to_entity_fqn) == ("svc.db.s.A", "svc.db.s.B")
+            assert walked == ["A"]
+            assert [(r.right.from_entity_fqn, r.right.to_entity_fqn) for r in lineage] == [("svc.db.s.C", "svc.db.s.B")]
+
+    def test_one_failing_edge_does_not_stop_the_rest(self):
+        graph = _graph({"A", "B", "C"}, [("A", "T1"), ("T1", "B"), ("C", "T2"), ("T2", "B")])
+        real = _get_lineage_for_path
+
+        def _fail_for_a(**kwargs):
+            if kwargs["from_fqn"] == "svc.db.s.A":
+                raise RuntimeError("boom")
+            return real(**kwargs)
+
+        with patch("metadata.ingestion.lineage.sql_lineage._get_lineage_for_path", side_effect=_fail_for_a):
+            assert set(_stitched(graph)) == {("svc.db.s.C", "svc.db.s.B")}
+
+
 class TestGetLineageByProcedureGraph:
     """Tests for get_lineage_by_procedure_graph function"""
 
@@ -303,199 +319,6 @@ class TestGetLineageByProcedureGraph:
         results = list(get_lineage_by_procedure_graph({}, mock_metadata))
 
         assert results == []
-
-
-class TestTimeoutBehavior:
-    """Tests for timeout behavior in graph processing"""
-
-    def test_timeout_on_large_graph(self):
-        """
-        Test that a highly connected 5x5 grid graph completes and yields
-        exactly the 70 root-to-leaf paths it contains.
-        """
-        # Create a highly connected graph that could cause slow processing
-        graph = nx.DiGraph()
-        # Create a grid-like structure that generates many paths
-        size = 5
-        for i in range(size):
-            for j in range(size):
-                node = f"node_{i}_{j}"
-                graph.add_node(node, fqns=[])
-                if i > 0:
-                    graph.add_edge(f"node_{i - 1}_{j}", node)
-                if j > 0:
-                    graph.add_edge(f"node_{i}_{j - 1}", node)
-
-        # Should complete without hanging
-        paths = _get_paths_from_subtree(graph)
-
-        assert isinstance(paths, list)
-        # Every monotone route through the 5x5 grid: C(8, 4) paths from the one root to the one leaf
-        assert len(paths) == 70
-        assert {(path[0], path[-1]) for path in paths} == {("node_0_0", "node_4_4")}
-
-    @patch("metadata.ingestion.lineage.sql_lineage.NODE_PROCESSING_TIMEOUT", 1)
-    def test_timeout_logs_warning(self):
-        """Test that timeout condition logs appropriate warning"""
-        # This test verifies the timeout mechanism exists
-        # Actual timeout testing requires manipulating execution time
-        assert NODE_PROCESSING_TIMEOUT == 30  # Default value
-
-
-class TestIntegrationScenarios:
-    """Integration tests for temp table lineage scenarios"""
-
-    def test_stored_procedure_temp_table_chain(self):
-        """
-        Test scenario: Stored procedure creates temp tables in chain
-        source_table -> temp1 -> temp2 -> target_table
-        Only source_table and target_table exist in metadata
-        """
-        graph = nx.DiGraph()
-        graph.add_node("source_table", fqns=["service.db.schema.source_table"])
-        graph.add_node("temp1", fqns=[])  # Temp table - no FQN
-        graph.add_node("temp2", fqns=[])  # Temp table - no FQN
-        graph.add_node("target_table", fqns=["service.db.schema.target_table"])
-
-        graph.add_edges_from(
-            [
-                ("source_table", "temp1"),
-                ("temp1", "temp2"),
-                ("temp2", "target_table"),
-            ]
-        )
-
-        tables = {
-            fqn: [Table(id=uuid4(), name=fqn.rsplit(".", 1)[1], fullyQualifiedName=fqn, columns=[])]
-            for fqn in ("service.db.schema.source_table", "service.db.schema.target_table")
-        }
-        mock_metadata = MagicMock()
-        mock_metadata.es_search_from_fqn.side_effect = lambda entity_type, fqn_search_string: tables.get(
-            fqn_search_string
-        )
-
-        # Process the graph
-        results = list(get_lineage_by_graph(graph, mock_metadata))
-
-        assert isinstance(results, list)
-        # The temp tables collapse into one edge between the two catalogued tables
-        assert [(r.right.from_entity_fqn, r.right.to_entity_fqn) for r in results] == [
-            ("service.db.schema.source_table", "service.db.schema.target_table")
-        ]
-        assert results[0].right.lineage_details.tempLineageTables == [
-            TempLineageTable(fromEntity="service.db.schema.source_table", toEntity="temp1"),
-            TempLineageTable(fromEntity="temp1", toEntity="temp2"),
-            TempLineageTable(fromEntity="temp2", toEntity="service.db.schema.target_table"),
-        ]
-
-    def test_multiple_temp_tables_converging(self):
-        """
-        Test scenario: Multiple temp tables converge to target
-        source1 -> temp1 \
-                          -> target
-        source2 -> temp2 /
-        """
-        graph = nx.DiGraph()
-        graph.add_node("source1", fqns=["service.db.schema.source1"])
-        graph.add_node("source2", fqns=["service.db.schema.source2"])
-        graph.add_node("temp1", fqns=[])
-        graph.add_node("temp2", fqns=[])
-        graph.add_node("target", fqns=["service.db.schema.target"])
-
-        graph.add_edges_from(
-            [
-                ("source1", "temp1"),
-                ("source2", "temp2"),
-                ("temp1", "target"),
-                ("temp2", "target"),
-            ]
-        )
-
-        paths = _get_paths_from_subtree(graph)
-
-        # Should have 2 paths
-        assert len(paths) == 2
-
-    def test_branching_temp_table_lineage(self):
-        r"""
-        Test scenario: Source splits into multiple targets via temp tables
-        source -> temp -> target1
-                      \-> target2
-        """
-        graph = nx.DiGraph()
-        graph.add_node("source", fqns=["service.db.schema.source"])
-        graph.add_node("temp", fqns=[])
-        graph.add_node("target1", fqns=["service.db.schema.target1"])
-        graph.add_node("target2", fqns=["service.db.schema.target2"])
-
-        graph.add_edges_from(
-            [
-                ("source", "temp"),
-                ("temp", "target1"),
-                ("temp", "target2"),
-            ]
-        )
-
-        paths = _get_paths_from_subtree(graph)
-
-        assert len(paths) == 2
-        path_ends = [p[-1] for p in paths]
-        assert "target1" in path_ends
-        assert "target2" in path_ends
-
-
-class TestEdgeCases:
-    """Edge case tests for graph processing"""
-
-    def test_self_loop_handling(self):
-        """Test that self-loops don't cause infinite loops"""
-        graph = nx.DiGraph()
-        graph.add_edge("A", "A")  # Self-loop
-        graph.add_edge("A", "B")
-
-        # Should not hang
-        paths = _get_paths_from_subtree(graph)
-        assert isinstance(paths, list)
-        # The self-loop gives A an incoming edge, so the component has no root to walk from
-        assert paths == []
-
-    def test_unicode_table_names(self):
-        """Test handling of unicode characters in table names"""
-        graph = nx.DiGraph()
-        graph.add_edge("表格_源", "表格_目标")
-        graph.add_node("表格_源", fqns=["service.db.schema.表格_源"])
-        graph.add_node("表格_目标", fqns=["service.db.schema.表格_目标"])
-
-        paths = _get_paths_from_subtree(graph)
-
-        assert len(paths) == 1
-        assert paths[0] == ["表格_源", "表格_目标"]
-
-    def test_special_characters_in_table_names(self):
-        """Test handling of special characters in table names"""
-        graph = nx.DiGraph()
-        graph.add_edge("table-with-dashes", "table_with_underscores")
-        graph.add_edge("table_with_underscores", "table.with.dots")
-
-        paths = _get_paths_from_subtree(graph)
-
-        assert len(paths) == 1
-        assert paths[0] == [
-            "table-with-dashes",
-            "table_with_underscores",
-            "table.with.dots",
-        ]
-
-    def test_very_long_table_names(self):
-        """Test handling of very long table names"""
-        long_name = "a" * 500
-        graph = nx.DiGraph()
-        graph.add_edge(long_name, "target")
-
-        paths = _get_paths_from_subtree(graph)
-
-        assert len(paths) == 1
-        assert paths[0][0] == long_name
 
 
 class TestBuildTempTableLineage:
@@ -755,167 +578,6 @@ class TestGetLineageForPathTempLineage:
         )
 
         assert result is None
-
-
-class TestCollectTempLineageHops:
-    """Tests for _collect_temp_lineage_hops merging logic"""
-
-    def test_single_path_single_pair(self):
-        """Single path produces one entry in hops_map"""
-        graph = nx.DiGraph()
-        graph.add_node("source", fqns=["svc.db.sch.source"])
-        graph.add_node("temp1", fqns=[])
-        graph.add_node("target", fqns=["svc.db.sch.target"])
-        graph.add_edges_from([("source", "temp1"), ("temp1", "target")])
-
-        paths = [["source", "temp1", "target"]]
-        hops_map = _collect_temp_lineage_hops(paths, graph)
-
-        assert ("svc.db.sch.source", "svc.db.sch.target") in hops_map
-        hops = hops_map[("svc.db.sch.source", "svc.db.sch.target")]
-        assert hops == [
-            TempLineageTable(fromEntity="svc.db.sch.source", toEntity="temp1"),
-            TempLineageTable(fromEntity="temp1", toEntity="svc.db.sch.target"),
-        ]
-
-    def test_converging_paths_merged(self):
-        """
-        Two paths through different temp tables to the same target
-        are merged into a single hops_map entry.
-        source -> t1 -> target
-        source -> t2 -> target
-        """
-        graph = nx.DiGraph()
-        graph.add_node("source", fqns=["svc.db.sch.source"])
-        graph.add_node("t1", fqns=[])
-        graph.add_node("t2", fqns=[])
-        graph.add_node("target", fqns=["svc.db.sch.target"])
-        graph.add_edges_from([("source", "t1"), ("source", "t2"), ("t1", "target"), ("t2", "target")])
-
-        paths = [
-            ["source", "t1", "target"],
-            ["source", "t2", "target"],
-        ]
-        hops_map = _collect_temp_lineage_hops(paths, graph)
-
-        key = ("svc.db.sch.source", "svc.db.sch.target")
-        assert key in hops_map
-        hops = hops_map[key]
-        assert len(hops) == 4
-        assert TempLineageTable(fromEntity="svc.db.sch.source", toEntity="t1") in hops
-        assert TempLineageTable(fromEntity="t1", toEntity="svc.db.sch.target") in hops
-        assert TempLineageTable(fromEntity="svc.db.sch.source", toEntity="t2") in hops
-        assert TempLineageTable(fromEntity="t2", toEntity="svc.db.sch.target") in hops
-
-    def test_different_pairs_stay_separate(self):
-        """
-        Paths to different targets produce separate hops_map entries.
-        source -> t1 -> target1
-        source -> t2 -> target2
-        """
-        graph = nx.DiGraph()
-        graph.add_node("source", fqns=["svc.db.sch.source"])
-        graph.add_node("t1", fqns=[])
-        graph.add_node("t2", fqns=[])
-        graph.add_node("target1", fqns=["svc.db.sch.target1"])
-        graph.add_node("target2", fqns=["svc.db.sch.target2"])
-        graph.add_edges_from([("source", "t1"), ("source", "t2"), ("t1", "target1"), ("t2", "target2")])
-
-        paths = [
-            ["source", "t1", "target1"],
-            ["source", "t2", "target2"],
-        ]
-        hops_map = _collect_temp_lineage_hops(paths, graph)
-
-        assert len(hops_map) == 2
-        assert ("svc.db.sch.source", "svc.db.sch.target1") in hops_map
-        assert ("svc.db.sch.source", "svc.db.sch.target2") in hops_map
-
-    def test_empty_paths(self):
-        """Empty paths list produces empty hops_map"""
-        graph = nx.DiGraph()
-        hops_map = _collect_temp_lineage_hops([], graph)
-        assert hops_map == {}
-
-    def test_three_converging_temp_tables(self):
-        """
-        Three paths through different temp tables to the same target.
-        source -> t1 -> target
-        source -> t2 -> target
-        source -> t3 -> target
-        """
-        graph = nx.DiGraph()
-        graph.add_node("source", fqns=["svc.db.sch.source"])
-        graph.add_node("t1", fqns=[])
-        graph.add_node("t2", fqns=[])
-        graph.add_node("t3", fqns=[])
-        graph.add_node("target", fqns=["svc.db.sch.target"])
-        graph.add_edges_from(
-            [
-                ("source", "t1"),
-                ("source", "t2"),
-                ("source", "t3"),
-                ("t1", "target"),
-                ("t2", "target"),
-                ("t3", "target"),
-            ]
-        )
-
-        paths = [
-            ["source", "t1", "target"],
-            ["source", "t2", "target"],
-            ["source", "t3", "target"],
-        ]
-        hops_map = _collect_temp_lineage_hops(paths, graph)
-
-        key = ("svc.db.sch.source", "svc.db.sch.target")
-        hops = hops_map[key]
-        # 3 paths x 2 hops each = 6 total
-        assert len(hops) == 6
-
-    def test_multi_real_entity_chain_resets_table_chain(self):
-        """
-        Path with 3 real entities: realA -> tmp1 -> realB -> tmp2 -> realC
-        The chain must reset at each real entity so that the (realB, realC) pair
-        only contains hops from realB onward, not the full accumulated chain.
-        """
-        graph = nx.DiGraph()
-        graph.add_node("realA", fqns=["svc.db.sch.realA"])
-        graph.add_node("tmp1", fqns=[])
-        graph.add_node("realB", fqns=["svc.db.sch.realB"])
-        graph.add_node("tmp2", fqns=[])
-        graph.add_node("realC", fqns=["svc.db.sch.realC"])
-        graph.add_edges_from(
-            [
-                ("realA", "tmp1"),
-                ("tmp1", "realB"),
-                ("realB", "tmp2"),
-                ("tmp2", "realC"),
-            ]
-        )
-
-        paths = [["realA", "tmp1", "realB", "tmp2", "realC"]]
-        hops_map = _collect_temp_lineage_hops(paths, graph)
-
-        # Should have two separate pairs
-        assert len(hops_map) == 2
-
-        # (realA, realB) should have hops: realA -> tmp1, tmp1 -> realB
-        key_ab = ("svc.db.sch.realA", "svc.db.sch.realB")
-        assert key_ab in hops_map
-        hops_ab = hops_map[key_ab]
-        assert len(hops_ab) == 2
-        assert TempLineageTable(fromEntity="svc.db.sch.realA", toEntity="tmp1") in hops_ab
-        assert TempLineageTable(fromEntity="tmp1", toEntity="svc.db.sch.realB") in hops_ab
-
-        # (realB, realC) should have hops: realB -> tmp2, tmp2 -> realC
-        # NOT the full chain from realA
-        key_bc = ("svc.db.sch.realB", "svc.db.sch.realC")
-        assert key_bc in hops_map
-        hops_bc = hops_map[key_bc]
-        assert len(hops_bc) == 2
-        assert TempLineageTable(fromEntity="svc.db.sch.realB", toEntity="tmp2") in hops_bc
-        assert TempLineageTable(fromEntity="tmp2", toEntity="svc.db.sch.realC") in hops_bc
 
 
 class TestMergedLineageByGraph:

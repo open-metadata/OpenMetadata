@@ -37,6 +37,20 @@ still probe every registered entity table when it treats one the database report
 empty — see `EntityFqnHolders` and
 ADR:2026-11-17-a-migration-entity-lookup-treats-only-a-missing-table-as-empty.
 
+## Test result search index rebuilds
+
+When an upgrade changes the test result domain mapping, `migrate` builds a replacement search
+index from the retained results in the database. Allow time for the full history to be read and
+its search fields refreshed before the index is promoted.
+
+Stop older server instances and pause result ingestion during the inline rebuild. Those
+instances can continue writing to the live index while the replacement is being built, so a
+result written during that window can be missing from search after the alias swap. The database
+retains the result. Pause domain edits until the upgraded background workers are running across
+the deployment. If ingestion continued during a rolling upgrade, run **Search Indexing**
+with **Recreate Indexes** for test case results after all servers have been upgraded to restore
+any missing search documents.
+
 ## Migration Tracking Tables
 
 ### SERVER_CHANGE_LOG
@@ -166,6 +180,53 @@ If migrations fail:
 2. Review `SERVER_MIGRATION_SQL_LOGS` for failed SQL statements
 3. Fix underlying issues and restart migration process
 4. Use `--force` flag only if absolutely necessary
+
+### Roll back an early OSS AI registry skill table rename
+
+Early OSS registry builds stored skills in `ai_skill_entity` with a unique `fqnHash`.
+Collate Studio uses that table name with a unique `nameHash`. The 2.2.0 registry
+migration moves the OSS table to `ai_registry_skill_entity`. On Collate it creates
+the registry table alongside Studio.
+
+1. Stop all application instances and other writers. Take a restorable catalog
+   database backup. Check the columns in the application's schema. Use
+   `DATABASE()` for MySQL or replace it with `current_schema()` for PostgreSQL.
+
+   ```sql
+   SELECT table_name,
+          MAX(CASE WHEN LOWER(column_name) = 'fqnhash' THEN 1 ELSE 0 END) AS has_fqn_hash,
+          MAX(CASE WHEN LOWER(column_name) = 'namehash' THEN 1 ELSE 0 END) AS has_name_hash
+   FROM information_schema.columns
+   WHERE table_schema = DATABASE()
+     AND table_name IN ('ai_skill_entity', 'ai_registry_skill_entity')
+   GROUP BY table_name
+   ORDER BY table_name;
+   ```
+
+2. If you are returning to the early OSS registry binary, confirm from the backup
+   that `ai_skill_entity` previously held registry skills. Proceed only if the
+   query returns one row for `ai_registry_skill_entity` with `has_fqn_hash = 1`
+   and `has_name_hash = 0`. Record the registry row count before the rename
+   and verify it under the old name.
+
+   ```sql
+   ALTER TABLE ai_registry_skill_entity RENAME TO ai_skill_entity;
+   ```
+
+3. Before upgrading that OSS catalog again, stop writers and rename the table
+   forward. This preserves writes made during rollback. The migration runner
+   skips a rename it has already recorded.
+
+   ```sql
+   ALTER TABLE ai_skill_entity RENAME TO ai_registry_skill_entity;
+   ```
+
+If `ai_skill_entity` has a name hash, keep both tables in place. A Collate
+binary that sends registry operations to Studio's table is incompatible with
+this layout. For a full downgrade, restore the matching pre-upgrade database
+and application together. If both tables have an FQN hash or either table has
+an unexpected layout, stop the rollout and reconcile the copies from backup
+before restarting writers. Preserve the migration history throughout recovery.
 
 ## Configuration
 

@@ -102,7 +102,7 @@ class ElasticSearchDataInsightChartPolicyTest {
   }
 
   @Test
-  void aFilteredChartWithFailedShardsIsRefused() throws IOException {
+  void aFilteredChartWithFailedShardsIsTemporarilyUnavailable() throws IOException {
     ElasticsearchClient client = mock(ElasticsearchClient.class);
     SearchResponse<JsonData> response = responseWithFailedShards(1);
     when(client.search(any(SearchRequest.class), eq(JsonData.class))).thenReturn(response);
@@ -114,11 +114,11 @@ class ElasticSearchDataInsightChartPolicyTest {
             SearchException.class,
             () -> manager.executeBuildDIChart(snapshotChart(), restrictedPolicy()));
 
-    assertEquals(403, error.getResponse().getStatus());
+    assertEquals(503, error.getResponse().getStatus());
   }
 
   @Test
-  void aFilteredChartThatTimedOutIsRefused() throws IOException {
+  void aFilteredChartThatTimedOutIsTemporarilyUnavailable() throws IOException {
     ElasticsearchClient client = mock(ElasticsearchClient.class);
     SearchResponse<JsonData> response = responseWithFailedShards(0);
     when(response.timedOut()).thenReturn(true);
@@ -131,7 +131,7 @@ class ElasticSearchDataInsightChartPolicyTest {
             SearchException.class,
             () -> manager.executeBuildDIChart(snapshotChart(), restrictedPolicy()));
 
-    assertEquals(403, error.getResponse().getStatus());
+    assertEquals(503, error.getResponse().getStatus());
   }
 
   @Test

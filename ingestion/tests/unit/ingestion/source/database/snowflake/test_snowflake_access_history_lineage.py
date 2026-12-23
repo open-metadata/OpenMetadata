@@ -24,6 +24,9 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
+
+import networkx as nx
 
 from metadata.generated.schema.api.lineage.addLineage import AddLineageRequest
 from metadata.generated.schema.entity.data.container import Container
@@ -32,6 +35,7 @@ from metadata.generated.schema.type.basic import EntityName, FullyQualifiedEntit
 from metadata.generated.schema.type.entityLineage import Source as LineageEdgeSource
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.ingestion.api.models import Either
+from metadata.ingestion.lineage.sql_lineage import get_lineage_by_graph
 from metadata.ingestion.ometa.mixins.es_mixin import ESMixin
 from metadata.ingestion.source.database.lineage_source import LineageSource
 from metadata.ingestion.source.database.snowflake.lineage import (
@@ -87,6 +91,7 @@ def _make_lineage_source(
     service_name="test_service",
     account_usage="SNOWFLAKE.ACCOUNT_USAGE",
     chunk_days=DEFAULT_ACCESS_HISTORY_CHUNK_DAYS,
+    temp_lineage=False,
 ) -> SnowflakeLineageSource:
     """
     Instantiate SnowflakeLineageSource bypassing the heavy parent __init__.
@@ -109,6 +114,7 @@ def _make_lineage_source(
     src._table_cache = {}
     src._access_history_chunk_days = chunk_days
     src._use_access_history = False
+    src.graph = nx.DiGraph() if temp_lineage else None
     return src
 
 
@@ -1148,3 +1154,150 @@ def test_access_history_flag_off_falls_through_to_super():
     with patch.object(LineageSource, "yield_query_lineage", return_value=iter([legacy_lineage])) as mocked:
         assert list(src.yield_query_lineage()) == [legacy_lineage]
         mocked.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# Temp-table lineage (enableTempTableLineage)
+# ---------------------------------------------------------------------------
+
+
+def _temp_lineage_metadata(*tables):
+    entities = {f"test_service.{t}": _make_table_entity(str(uuid4()), *t.split(".")) for t in tables}
+    metadata = MagicMock()
+    metadata.get_by_name = MagicMock(side_effect=lambda entity, fqn: entities.get(fqn))
+    metadata.es_search_from_fqn = MagicMock(
+        side_effect=lambda entity_type, fqn_search_string, **_: (
+            [entities[fqn_search_string]] if fqn_search_string in entities else None
+        )
+    )
+    return metadata
+
+
+def test_temp_lineage_stitches_through_temp_tables():
+    """SRC -> TMP_TBL -> TARGET, with TMP_TBL never ingested, becomes SRC -> TARGET."""
+    metadata = _temp_lineage_metadata("DB.S.SRC", "DB.S.TARGET")
+    src = _make_lineage_source(
+        metadata=metadata,
+        rows_by_sql={
+            "ACCESS_HISTORY": [
+                _Row(upstream_table="DB.S.SRC", downstream_table="DB.S.TMP_TBL"),
+                _Row(upstream_table="DB.S.TMP_TBL", downstream_table="DB.S.TARGET"),
+            ]
+        },
+        temp_lineage=True,
+    )
+
+    with patch("metadata.ingestion.source.database.snowflake.lineage.logger") as mock_logger:
+        assert list(src._yield_combined_access_history()) == []
+    summary = mock_logger.info.call_args.args
+    assert "kept for temp-table stitching" in summary[0]
+    assert summary[4] == 2
+
+    stitched = [either.right for either in get_lineage_by_graph(graph=src.graph, metadata=metadata)]
+    assert [(r.from_entity_fqn, r.to_entity_fqn) for r in stitched] == [
+        ("test_service.DB.S.SRC", "test_service.DB.S.TARGET")
+    ]
+    assert [(h.fromEntity, h.toEntity) for h in stitched[0].lineage_details.tempLineageTables] == [
+        ("test_service.DB.S.SRC", "DB.S.TMP_TBL"),
+        ("DB.S.TMP_TBL", "test_service.DB.S.TARGET"),
+    ]
+
+
+def test_temp_lineage_stitches_through_a_chain_of_temp_tables():
+    """Edges with neither end in OpenMetadata are kept, so SRC -> TMP1 -> TMP2 -> TARGET stitches."""
+    metadata = _temp_lineage_metadata("DB.S.SRC", "DB.S.TARGET")
+    src = _make_lineage_source(
+        metadata=metadata,
+        rows_by_sql={
+            "ACCESS_HISTORY": [
+                _Row(upstream_table="DB.S.SRC", downstream_table="DB.S.TMP1"),
+                _Row(upstream_table="DB.S.TMP1", downstream_table="DB.S.TMP2"),
+                _Row(upstream_table="DB.S.TMP2", downstream_table="DB.S.TARGET"),
+            ]
+        },
+        temp_lineage=True,
+    )
+    list(src._yield_combined_access_history())
+
+    stitched = [either.right for either in get_lineage_by_graph(graph=src.graph, metadata=metadata)]
+
+    assert [(r.from_entity_fqn, r.to_entity_fqn) for r in stitched] == [
+        ("test_service.DB.S.SRC", "test_service.DB.S.TARGET")
+    ]
+    assert [(h.fromEntity, h.toEntity) for h in stitched[0].lineage_details.tempLineageTables] == [
+        ("test_service.DB.S.SRC", "DB.S.TMP1"),
+        ("DB.S.TMP1", "DB.S.TMP2"),
+        ("DB.S.TMP2", "test_service.DB.S.TARGET"),
+    ]
+
+
+def test_temp_lineage_skips_rows_whose_table_lookup_failed():
+    """A lookup that fails (5xx, timeout) is not a table missing from OpenMetadata: REAL must not
+    become a pass-through that stitches SRC -> TARGET."""
+    entities = {
+        f"test_service.{t}": _make_table_entity(str(uuid4()), *t.split("."))
+        for t in ("DB.S.SRC", "DB.S.REAL", "DB.S.TARGET")
+    }
+
+    def _get_by_name(entity, fqn):
+        if fqn == "test_service.DB.S.REAL":
+            raise RuntimeError("503 Service Unavailable")
+        return entities.get(fqn)
+
+    metadata = MagicMock()
+    metadata.get_by_name = MagicMock(side_effect=_get_by_name)
+    src = _make_lineage_source(
+        metadata=metadata,
+        rows_by_sql={
+            "ACCESS_HISTORY": [
+                _Row(upstream_table="DB.S.SRC", downstream_table="DB.S.REAL"),
+                _Row(upstream_table="DB.S.REAL", downstream_table="DB.S.TARGET"),
+            ]
+        },
+        temp_lineage=True,
+    )
+
+    with patch("metadata.ingestion.source.database.snowflake.lineage.logger") as mock_logger:
+        assert list(src._yield_combined_access_history()) == []
+
+    assert src.graph.number_of_edges() == 0
+    assert mock_logger.info.call_args.args[-1] == 2
+
+
+def test_temp_lineage_skips_rows_whose_table_name_does_not_parse():
+    """A name that does not split into DB.SCHEMA.TABLE was never looked up, so it is not
+    known to be missing from OpenMetadata and must not become a pass-through."""
+    metadata = _temp_lineage_metadata("DB.S.SRC", "DB.S.TARGET")
+    src = _make_lineage_source(
+        metadata=metadata,
+        rows_by_sql={
+            "ACCESS_HISTORY": [
+                _Row(upstream_table="DB.S.SRC", downstream_table="NOT_QUALIFIED"),
+                _Row(upstream_table="NOT_QUALIFIED", downstream_table="DB.S.TARGET"),
+            ]
+        },
+        temp_lineage=True,
+    )
+
+    assert list(src._yield_combined_access_history()) == []
+    assert src.graph.number_of_edges() == 0
+
+
+def test_temp_lineage_still_emits_resolved_edges_directly():
+    """An edge with both ends in OpenMetadata keeps its SQL and column lineage and never enters the graph."""
+    metadata = _temp_lineage_metadata("DB.S.SRC", "DB.S.TARGET")
+    src = _make_lineage_source(
+        metadata=metadata,
+        rows_by_sql={
+            "ACCESS_HISTORY": [
+                _Row(upstream_table="DB.S.SRC", downstream_table="DB.S.TARGET", query_text="INSERT INTO TARGET ..."),
+            ]
+        },
+        temp_lineage=True,
+    )
+
+    edges = list(src._yield_combined_access_history())
+
+    assert len(edges) == 1
+    assert str(edges[0].right.edge.lineageDetails.sqlQuery.root) == "INSERT INTO TARGET ..."
+    assert src.graph.number_of_edges() == 0

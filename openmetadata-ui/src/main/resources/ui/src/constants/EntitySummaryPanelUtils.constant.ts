@@ -34,3 +34,6 @@ export const SUMMARY_SECTION_CLASS_NAME =
   'tw:border-b-[0.6px] tw:border-utility-gray-blue-100 tw:pb-4 tw:dark:border-subtle';
 export const SUMMARY_SECTION_HEADER_CLASS_NAME =
   'tw:mb-3 tw:flex tw:items-center tw:gap-2 tw:px-3.5';
+export const OWNERS_SECTION_CLASS_NAME = `owners-section ${SUMMARY_SECTION_CLASS_NAME}`;
+export const OWNERS_HEADER_CLASS_NAME = `owners-header ${SUMMARY_SECTION_HEADER_CLASS_NAME}`;
+export const OWNERS_CONTENT_CLASS_NAME = 'owners-content tw:px-3.5';

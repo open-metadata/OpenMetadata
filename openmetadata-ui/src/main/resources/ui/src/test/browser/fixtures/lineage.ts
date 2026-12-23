@@ -22,6 +22,12 @@ import { http, HttpResponse } from 'msw';
 import { AddLineage } from '../../../generated/api/lineage/addLineage';
 import { LineageDirection } from '../../../generated/api/lineage/lineageDirection';
 import { LineagePaginationInfo } from '../../../generated/api/lineage/lineagePaginationInfo';
+import {
+  LineageBand,
+  LineageLevelKind,
+  LineageScene,
+  LineageSceneNode,
+} from '../../../generated/api/lineage/lineageScene';
 import { Table } from '../../../generated/entity/data/table';
 import { EdgeDetails } from '../../../interface/lineage.interface';
 import { EMPTY_LIST, worker } from '../msw';
@@ -36,7 +42,13 @@ export interface LineageDoc {
   fullyQualifiedName: string;
   serviceType?: string;
   service?: { name: string; displayName?: string; type: string };
-  domains?: Array<{ name: string; displayName: string; type: string }>;
+  domains?: Array<{
+    id: string;
+    name: string;
+    fullyQualifiedName: string;
+    displayName: string;
+    type: string;
+  }>;
   ownerDisplayName?: string[];
   tags?: Array<{ tagFQN: string }>;
   tier?: { tagFQN: string };
@@ -479,7 +491,15 @@ export const serveLineage = ({
         : HttpResponse.json({ code: 404 }, { status: 404 });
     }),
     // The CSV export starts a job; its result arrives over the websocket.
-    http.get('/api/v1/lineage/exportAsync', ({ request }) => {
+    http.get('/api/v1/lineage/:exportEndpoint', ({ request, params }) => {
+      if (
+        params.exportEndpoint !== 'exportAsync' &&
+        params.exportEndpoint !== 'exportColumnImpactAsync' &&
+        params.exportEndpoint !== 'exportByEntityCountAsync'
+      ) {
+        return undefined;
+      }
+
       calls.exports.push(new URL(request.url));
 
       return HttpResponse.json({
@@ -604,3 +624,72 @@ export const columnEdge = (
     toColumn: `${to.fullyQualifiedName}.${toCol}`,
   })),
 });
+
+/** A node of the lineage map's scene; `extra` overrides any field. */
+export const sceneNode = (
+  fqn: string,
+  levelKind: LineageLevelKind,
+  band: LineageBand,
+  entityType: string,
+  extra: Partial<LineageSceneNode> = {}
+): LineageSceneNode => ({
+  id: `${levelKind}:${fqn}`,
+  label: fqn.split('.').pop() ?? fqn,
+  displayName: fqn.split('.').pop() ?? fqn,
+  levelKind,
+  band,
+  fullyQualifiedName: fqn,
+  entityType,
+  isExpandable: band === LineageBand.Layer,
+  childrenCount: 1,
+  ...extra,
+});
+
+/** A scene edge from one node to another, in `band`. */
+export const sceneEdge = (
+  from: LineageSceneNode,
+  to: LineageSceneNode,
+  band: LineageBand
+) => ({
+  id: `${from.id}->${to.id}`,
+  from: from.id,
+  to: to.id,
+  band,
+  weight: 1,
+});
+
+/**
+ * Answers /lineage/scene with what `respond` returns for each request's
+ * params. Returns every request's params, the map's adjacent-band prefetch
+ * included, so a check should look for its request rather than at a position.
+ */
+export const serveScenes = (
+  respond: (params: URLSearchParams) => LineageScene | Response
+) => {
+  const scenes: URLSearchParams[] = [];
+  worker.use(
+    http.get('/api/v1/lineage/scene', ({ request }) => {
+      const params = new URL(request.url).searchParams;
+      scenes.push(params);
+      const answer = respond(params);
+
+      return answer instanceof Response ? answer : HttpResponse.json(answer);
+    })
+  );
+
+  return scenes;
+};
+
+const LINEAGE_MAP_ONBOARDING_COOKIE = 'lineageMapsOnboardingSeen';
+
+/**
+ * Marks the lineage map's onboarding dialog as already dismissed. Call it
+ * before rendering, and `resetLineageMapOnboarding` after the test.
+ */
+export const skipLineageMapOnboarding = () => {
+  document.cookie = `${LINEAGE_MAP_ONBOARDING_COOKIE}=true; path=/`;
+};
+
+export const resetLineageMapOnboarding = () => {
+  document.cookie = `${LINEAGE_MAP_ONBOARDING_COOKIE}=; path=/; max-age=0`;
+};

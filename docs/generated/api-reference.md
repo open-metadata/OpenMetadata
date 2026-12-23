@@ -13,7 +13,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 - Source is the annotations, **not** `openapi.yml` (a config stub with no endpoints; the
   full spec is assembled at runtime by Dropwizard).
 
-**2039 endpoints** across 76 resource packages · 2029 carry a summary.
+**2064 endpoints** across 76 resource packages · 2054 carry a summary.
 
 ## (root)
 
@@ -69,6 +69,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `DELETE` | `/v1/aiApplications/{id}/followers/{userId}` | Remove a follower |
 | `GET` | `/v1/aiApplications/{id}/versions` | List AI application versions |
 | `GET` | `/v1/aiApplications/{id}/versions/{version}` | Get a version of the AI application |
+| `PUT` | `/v1/aiApplications/{id}/vote` | Update the caller's vote on this AI application |
 | `GET` | `/v1/aiFrameworkControls` | List controls |
 | `POST` | `/v1/aiFrameworkControls` | Create a control |
 | `PUT` | `/v1/aiFrameworkControls` | Create or update a control |
@@ -84,7 +85,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `POST` | `/v1/aiGovernance/{entityType}/{id}/approve` | Approve a PendingApproval AI asset |
 | `GET` | `/v1/aiGovernance/{entityType}/{id}/policyStatus` | Evaluate AI governance policies attached to an asset |
 | `POST` | `/v1/aiGovernance/{entityType}/{id}/reject` | Reject a PendingApproval AI asset |
-| `POST` | `/v1/aiGovernance/{entityType}/{id}/submitForReview` | Flip an AI asset's registrationStatus to PendingApproval |
+| `POST` | `/v1/aiGovernance/{entityType}/{id}/submitForReview` | Submit a registry asset for review |
 | `GET` | `/v1/aiGovernanceFrameworks` | List frameworks |
 | `POST` | `/v1/aiGovernanceFrameworks` | Create a framework |
 | `PUT` | `/v1/aiGovernanceFrameworks` | Create or update a framework |
@@ -109,6 +110,22 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `DELETE` | `/v1/aiGovernancePolicies/{id}/followers/{userId}` | Remove a follower |
 | `GET` | `/v1/aiGovernancePolicies/{id}/versions` | List AI governance policy versions |
 | `GET` | `/v1/aiGovernancePolicies/{id}/versions/{version}` | Get a version of the AI governance policy |
+| `GET` | `/v1/aiSkills` | List AI skills |
+| `POST` | `/v1/aiSkills` | Create an AI skill |
+| `PUT` | `/v1/aiSkills` | Create or update an AI skill |
+| `DELETE` | `/v1/aiSkills/name/{fqn}` | Delete an AI skill by fully qualified name |
+| `GET` | `/v1/aiSkills/name/{fqn}` | Get an AI skill by fully qualified name |
+| `PATCH` | `/v1/aiSkills/name/{fqn}` | Update an AI skill by fully qualified name |
+| `PUT` | `/v1/aiSkills/restore` | Restore a soft-deleted AI skill |
+| `DELETE` | `/v1/aiSkills/{id}` | Delete an AI skill by ID |
+| `GET` | `/v1/aiSkills/{id}` | Get an AI skill by ID |
+| `PATCH` | `/v1/aiSkills/{id}` | Update an AI skill by ID |
+| `PUT` | `/v1/aiSkills/{id}/followers` | Follow an AI skill |
+| `DELETE` | `/v1/aiSkills/{id}/followers/{userId}` | Unfollow an AI skill |
+| `GET` | `/v1/aiSkills/{id}/published` | Get the last approved skill package |
+| `GET` | `/v1/aiSkills/{id}/versions` | List AI skill versions |
+| `GET` | `/v1/aiSkills/{id}/versions/{version}` | Get an AI skill version |
+| `PUT` | `/v1/aiSkills/{id}/vote` | Update the caller's vote on an AI skill |
 | `GET` | `/v1/auditReports` | List audit reports |
 | `POST` | `/v1/auditReports` | Submit a new audit pack job |
 | `PUT` | `/v1/auditReports` | Create or update an audit report |
@@ -132,6 +149,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `DELETE` | `/v1/llmModels/{id}/followers/{userId}` | Remove a follower |
 | `GET` | `/v1/llmModels/{id}/versions` | List LLM model versions |
 | `GET` | `/v1/llmModels/{id}/versions/{version}` | Get a version of the LLM model |
+| `PUT` | `/v1/llmModels/{id}/vote` | Update the caller's vote on this LLM model |
 | `GET` | `/v1/mcpExecutions` | List MCP executions |
 | `POST` | `/v1/mcpExecutions` | Create an MCP execution |
 | `DELETE` | `/v1/mcpExecutions/{id}` | Delete an MCP execution by Id |
@@ -152,6 +170,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `DELETE` | `/v1/mcpServers/{id}/followers/{userId}` | Remove a follower |
 | `GET` | `/v1/mcpServers/{id}/versions` | List MCP server versions |
 | `GET` | `/v1/mcpServers/{id}/versions/{version}` | Get a version of the MCP server |
+| `PUT` | `/v1/mcpServers/{id}/vote` | Update the caller's vote on this MCP server |
 | `GET` | `/v1/promptTemplates` | List prompt templates |
 | `POST` | `/v1/promptTemplates` | Create a prompt template |
 | `PUT` | `/v1/promptTemplates` | Create or update a prompt template |
@@ -167,6 +186,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `DELETE` | `/v1/promptTemplates/{id}/followers/{userId}` | Remove a follower |
 | `GET` | `/v1/promptTemplates/{id}/versions` | List prompt template versions |
 | `GET` | `/v1/promptTemplates/{id}/versions/{version}` | Get a version of the prompt template |
+| `PUT` | `/v1/promptTemplates/{id}/vote` | Update the caller's vote on this prompt template |
 
 ## analytics
 
@@ -358,15 +378,8 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 
 | Method | Path | Purpose |
 |---|---|---|
-| `POST` | `/v1/columns/bulk-update-async` | Bulk update columns asynchronously |
-| `POST` | `/v1/columns/bulk-update-preview` | Preview bulk column updates (dry-run) |
-| `GET` | `/v1/columns/export` | Export unique column names to CSV |
-| `GET` | `/v1/columns/grid` | Get column grid with metadata grouping |
-| `POST` | `/v1/columns/import` | Import column metadata from CSV (with dry-run) |
-| `POST` | `/v1/columns/import-async` | Import column metadata from CSV asynchronously |
 | `GET` | `/v1/columns/name/{fqn}` | Get a column by fully qualified name |
 | `PUT` | `/v1/columns/name/{fqn}` | Update a column by fully qualified name |
-| `GET` | `/v1/columns/search` | Search and group columns by name |
 
 ## context
 
@@ -853,6 +866,8 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `PUT` | `/v1/contextCenter/drive/files/{id}/move` | Move a drive file to a different folder |
 | `GET` | `/v1/contextCenter/drive/files/{id}/passages` | Search a file's extracted text |
 | `GET` | `/v1/contextCenter/drive/files/{id}/passages/{index}` | Read a file passage by index |
+| `DELETE` | `/v1/contextCenter/drive/files/{id}/relatedEntities` | Unlink data assets from a file |
+| `PUT` | `/v1/contextCenter/drive/files/{id}/relatedEntities` | Link data assets to a file |
 | `GET` | `/v1/contextCenter/drive/folders` | List folders |
 | `POST` | `/v1/contextCenter/drive/folders` | Create a folder |
 | `PUT` | `/v1/contextCenter/drive/folders` | Create or update a folder |
@@ -1105,6 +1120,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/glossaryTerms/ontology/data` | Get a bounded page of ontology data clusters |
 | `GET` | `/v1/glossaryTerms/ontology/summary` | Get the bounded ontology health summary |
 | `GET` | `/v1/glossaryTerms/relationTypes/usage` | Get usage counts for all relation types |
+| `GET` | `/v1/glossaryTerms/relationsGraph` | Page readable glossary terms and their immediate neighbors |
 | `PUT` | `/v1/glossaryTerms/restore` | Restore a soft deleted glossary term |
 | `GET` | `/v1/glossaryTerms/search` | Search glossary terms with pagination |
 | `DELETE` | `/v1/glossaryTerms/{id}` | Delete a glossary term by Id |
@@ -1247,9 +1263,11 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | Method | Path | Purpose |
 |---|---|---|
 | `PUT` | `/v1/lineage` | Add a lineage edge |
+| `POST` | `/v1/lineage/aggregate` | Aggregate a field over an entity's lineage |
 | `GET` | `/v1/lineage/export` | Export lineage |
 | `GET` | `/v1/lineage/exportAsync` | Export lineage |
 | `GET` | `/v1/lineage/exportByEntityCountAsync` | Export lineage by entity count |
+| `GET` | `/v1/lineage/exportColumnImpactAsync` | Export column mappings in one lineage direction |
 | `GET` | `/v1/lineage/getDataQualityLineage` | Search Data Quality lineage |
 | `GET` | `/v1/lineage/getLineage` | Search lineage |
 | `GET` | `/v1/lineage/getLineage/{direction}` | Search lineage with Direction |
@@ -1279,6 +1297,9 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/mcp/clients` | List MCP clients without credentials (admin only) |
 | `DELETE` | `/v1/mcp/clients/{clientId}` | Remove an MCP client and revoke all its grants (admin only) |
 | `DELETE` | `/v1/mcp/clients/{clientId}/tokens` | Revoke a client's tokens and pending grants without removing its registration (admin only) |
+| `GET` | `/v1/mcp/connections` | List who uses MCP and through which client (admin only) |
+| `DELETE` | `/v1/mcp/connections/{userName}` | End all MCP OAuth grants of a user; the user can sign in again (admin only) |
+| `DELETE` | `/v1/mcp/connections/{userName}/clients/{clientId}` | End a user's MCP OAuth grant on one client (admin only) |
 | `GET` | `/v1/mcp/usage/breakdown/tools` | Per-tool call counts with errors + latency |
 | `GET` | `/v1/mcp/usage/breakdown/users` | Per-user call counts with client name |
 | `GET` | `/v1/mcp/usage/history` | Daily MCP usage counts |
@@ -1318,6 +1339,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/metrics/name/{name}/exportAsync` | Export metrics in CSV format asynchronously |
 | `PUT` | `/v1/metrics/name/{name}/import` | Import metrics from CSV to create or update metrics |
 | `PUT` | `/v1/metrics/name/{name}/importAsync` | Import metrics from CSV asynchronously |
+| `GET` | `/v1/metrics/observability/summary` | Get health and score for several metrics |
 | `PUT` | `/v1/metrics/restore` | Restore a soft deleted Metric. |
 | `DELETE` | `/v1/metrics/{id}` | Delete a Metric by id |
 | `GET` | `/v1/metrics/{id}` | Get a metric by Id |
@@ -1571,6 +1593,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `PATCH` | `/v1/policies/name/{fqn}` | Update a policy by name. |
 | `GET` | `/v1/policies/resources` | Get list of policy resources used in authoring a policy |
 | `PUT` | `/v1/policies/restore` | Restore a soft deleted policy |
+| `GET` | `/v1/policies/search` | Search policies |
 | `GET` | `/v1/policies/validation/condition/{expression}` | Validate a given condition |
 | `DELETE` | `/v1/policies/{id}` | Delete a policy by Id |
 | `GET` | `/v1/policies/{id}` | Get a policy by id |
@@ -2359,6 +2382,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/test-support/search/cluster-alias` | The server's configured search cluster alias (index name prefix) |
 | `GET` | `/v1/test-support/search/count` | Document count for an index/alias |
 | `POST` | `/v1/test-support/search/count` | Document count for an index/alias matching a query |
+| `GET` | `/v1/test-support/search/doc` | A document by id, read in real time with its version metadata |
 | `GET` | `/v1/test-support/search/exists` | Whether an index or alias exists |
 | `GET` | `/v1/test-support/search/indices` | Index names matching a pattern (_cat/indices) |
 | `GET` | `/v1/test-support/search/mapping` | Mapping for an index/alias |
@@ -2404,6 +2428,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/metadata/types/fields/workflowTriggerFields` | Get workflow trigger fields |
 | `GET` | `/v1/metadata/types/fields/{entityType}` |  |
 | `GET` | `/v1/metadata/types/lifecycleStages` | Get entity lifecycle stages |
+| `GET` | `/v1/metadata/types/lifecycleStages/{entityType}/{id}/requestableStages` | Get the stages a user can request for an entity |
 | `GET` | `/v1/metadata/types/name/{entityType}/customProperties` | Get custom properties for an entity type |
 | `PATCH` | `/v1/metadata/types/name/{fqn}` | Update a type using name. |
 | `DELETE` | `/v1/metadata/types/name/{name}` | Delete a type by name |

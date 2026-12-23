@@ -17,7 +17,10 @@ import { ContextCard } from './context-card';
 import type { ContextCardFamily, ContextCardTone } from './context-card.types';
 
 export interface ContextHoverCardProps
-  extends Omit<HoverCardProps, 'content' | 'unstyled' | 'arrow' | 'className'> {
+  extends Omit<
+    HoverCardProps,
+    'content' | 'unstyled' | 'arrow' | 'className' | 'isTabbableContent'
+  > {
   family: ContextCardFamily;
   tone?: ContextCardTone;
   /** The card's slots: `ContextCard.Status`, `.Header`, `.Description`, … */
@@ -28,6 +31,8 @@ export interface ContextHoverCardProps
  * An entity hover card: the `HoverCard` overlay (delays, keyboard focus, Esc,
  * non-modal placement) with its own surface dropped, so the `ContextCard`
  * draws the family surface itself. No arrow: its fill could not follow the wash.
+ * Its links are in the Tab order after the trigger
+ * (ADR:2026-12-11-the-entity-hover-card-links-what-it-names).
  */
 export const ContextHoverCard = ({
   family,
@@ -38,6 +43,7 @@ export const ContextHoverCard = ({
 }: ContextHoverCardProps) => (
   <HoverCard
     {...hoverCardProps}
+    isTabbableContent
     unstyled
     content={
       <ContextCard family={family} tone={tone}>

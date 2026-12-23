@@ -12,11 +12,15 @@
  */
 import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { OperationPermission } from '../../context/PermissionProvider/PermissionProvider.interface';
+import { Operation } from '../../generated/entity/policies/policy';
+import { useEntityPermissions } from '../../hooks/useEntityPermissions/useEntityPermissions';
+import { getDerivedPermissionFlags } from '../../utils/PermissionDerivation';
 import EditKPIPage from './EditKPIPage';
 import { KPI_DATA } from './KPIMock.mock';
 
 jest.mock('react-router-dom', () => ({
-  useParams: jest.fn().mockReturnValue({ useParams: 'description-kpi' }),
+  useParams: jest.fn().mockReturnValue({ fqn: 'description-kpi' }),
   useNavigate: jest.fn(),
 }));
 
@@ -43,8 +47,17 @@ jest.mock('../../rest/KpiAPI', () => ({
   patchKPI: jest.fn().mockImplementation(() => Promise.resolve(KPI_DATA)),
 }));
 
-jest.mock('../../hooks/authHooks', () => ({
-  useAuth: jest.fn().mockReturnValue({ isAdminUser: true }),
+const mockKpiPermissions = (permissions: OperationPermission) =>
+  (useEntityPermissions as jest.Mock).mockReturnValue({
+    permissions,
+    isLoading: false,
+    error: null,
+    refresh: jest.fn(),
+    ...getDerivedPermissionFlags(permissions, false),
+  });
+
+jest.mock('../../hooks/useEntityPermissions/useEntityPermissions', () => ({
+  useEntityPermissions: jest.fn(),
 }));
 
 jest.mock('../../utils/DataInsightPureUtils', () => ({
@@ -67,6 +80,10 @@ const mockProps = {
 };
 
 describe('Edit KPI page', () => {
+  beforeEach(() => {
+    mockKpiPermissions({ [Operation.EditAll]: true } as OperationPermission);
+  });
+
   it('Should render all the components', async () => {
     render(<EditKPIPage {...mockProps} />, { wrapper: MemoryRouter });
 
@@ -125,5 +142,21 @@ describe('Edit KPI page', () => {
     expect(within(chart).getByRole('button')).toBeDisabled();
 
     expect(within(metricType).getByRole('button')).toBeDisabled();
+  });
+
+  it('shows Save to a user with EditAll on the KPI, admin or not', async () => {
+    render(<EditKPIPage {...mockProps} />, { wrapper: MemoryRouter });
+
+    expect(await screen.findByTestId('submit-btn')).toBeInTheDocument();
+    expect(useEntityPermissions).toHaveBeenCalledWith('kpi', 'description-kpi');
+  });
+
+  it('hides Save from a user without EditAll on the KPI', async () => {
+    mockKpiPermissions({ [Operation.EditAll]: false } as OperationPermission);
+
+    render(<EditKPIPage {...mockProps} />, { wrapper: MemoryRouter });
+
+    expect(await screen.findByTestId('kpi-form')).toBeInTheDocument();
+    expect(screen.queryByTestId('submit-btn')).not.toBeInTheDocument();
   });
 });

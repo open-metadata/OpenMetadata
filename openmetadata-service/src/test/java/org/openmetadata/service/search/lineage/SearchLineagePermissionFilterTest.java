@@ -14,6 +14,7 @@
 package org.openmetadata.service.search.lineage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -26,6 +27,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import jakarta.ws.rs.core.SecurityContext;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -38,12 +40,14 @@ import org.openmetadata.schema.api.lineage.RelationshipRef;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.lineage.NodeInformation;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.TableRepository;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.EntityUtil.Fields;
 
@@ -62,6 +66,41 @@ class SearchLineagePermissionFilterTest {
 
     assertEquals(Set.of(ROOT), view.getNodes().keySet());
     assertEquals(0, view.getUpstreamEdges().size());
+  }
+
+  @Test
+  void aKeptNodesUpstreamEntryKeepsAPipelineTheCallerCanView() {
+    SubjectContext restricted = mock(SubjectContext.class);
+    when(restricted.isAdmin()).thenReturn(false);
+    UUID rootId = UUID.randomUUID();
+    UUID upstreamId = UUID.randomUUID();
+    UUID viewablePipeline = UUID.randomUUID();
+    UUID hiddenPipeline = UUID.randomUUID();
+    ViewPermissionFilter decisions = mock(ViewPermissionFilter.class);
+    when(decisions.viewableIds(any(), anyList()))
+        .thenReturn(Set.of(rootId, upstreamId, viewablePipeline));
+    Map<String, Object> root =
+        new HashMap<>(
+            Map.of("id", rootId.toString(), "entityType", "table", "fullyQualifiedName", ROOT));
+    root.put(
+        "upstreamLineage",
+        new ArrayList<>(
+            List.of(
+                UpstreamLineageEntriesTest.entry(upstreamId, viewablePipeline),
+                UpstreamLineageEntriesTest.entry(upstreamId, hiddenPipeline))));
+    SearchLineageResult lineage =
+        new SearchLineageResult()
+            .withNodes(new HashMap<>(Map.of(ROOT, new NodeInformation().withEntity(root))))
+            .withUpstreamEdges(new HashMap<>())
+            .withDownstreamEdges(new HashMap<>());
+
+    new SearchLineagePermissionFilter(decisions)
+        .filter(mock(SecurityContext.class), restricted, lineage, ROOT);
+
+    List<?> entries = (List<?>) root.get("upstreamLineage");
+    assertEquals(2, entries.size());
+    assertTrue(((Map<?, ?>) entries.get(0)).containsKey("pipeline"));
+    assertFalse(((Map<?, ?>) entries.get(1)).containsKey("pipeline"));
   }
 
   /**
@@ -89,6 +128,25 @@ class SearchLineagePermissionFilterTest {
     // The root is always kept; at most 1,000 of the 1,501 references are checked on a page.
     assertTrue(page.getNodes().size() <= 1001, "a page request checks at most 1,000 nodes");
     assertEquals(1501, whole.getNodes().size());
+  }
+
+  /** A lineage export covers the whole lineage within its depths, never one page of it. */
+  @Test
+  void aLineageExportChecksUpToTenThousandNodes() {
+    SubjectContext restricted = mock(SubjectContext.class);
+    when(restricted.isAdmin()).thenReturn(false);
+    when(restricted.user()).thenReturn(new User().withName("consumer").withEmail("c@x.org"));
+    Authorizer previous = Entity.getAuthorizer();
+    try {
+      Entity.setAuthorizer(mock(Authorizer.class));
+      SearchLineageResult exported =
+          SearchLineagePermissionFilter.filterLineageFor(
+              restricted, wideGraph(1500), new SearchLineageRequest().withFqn(ROOT));
+
+      assertEquals(1501, exported.getNodes().size());
+    } finally {
+      Entity.setAuthorizer(previous);
+    }
   }
 
   /**
@@ -206,13 +264,20 @@ class SearchLineagePermissionFilterTest {
       edges.put(
           name,
           new EsLineageData()
-              .withFromEntity(new RelationshipRef().withFullyQualifiedName(ends[0]))
-              .withToEntity(new RelationshipRef().withFullyQualifiedName(ends[1])));
+              .withFromEntity(identified(ends[0]))
+              .withToEntity(identified(ends[1])));
     }
     return new SearchLineageResult()
         .withNodes(nodes)
         .withUpstreamEdges(new HashMap<>())
         .withDownstreamEdges(edges);
+  }
+
+  /** An edge end, which names its asset by id as indexed lineage does. */
+  private static RelationshipRef identified(String fqn) {
+    return new RelationshipRef()
+        .withFullyQualifiedName(fqn)
+        .withId(UUID.nameUUIDFromBytes(fqn.getBytes()));
   }
 
   private static SearchLineageRequest filteredPage(String parentFqn) {

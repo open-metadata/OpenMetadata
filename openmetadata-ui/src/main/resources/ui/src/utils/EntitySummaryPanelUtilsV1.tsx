@@ -60,7 +60,7 @@ import {
   getTableList,
   searchTableColumnsByFQN,
 } from '../rest/tableAPI';
-import { getEntityName } from './EntityNameUtils';
+import { getEntityName, getReadableColumnName } from './EntityNameUtils';
 import {
   filterItemsBySearchText,
   filterNestedFields,
@@ -115,6 +115,7 @@ const NestedFieldCard: React.FC<NestedFieldCardProps> = ({
             columnConstraint={column.constraint}
             dataType={column.dataType || 'Unknown'}
             description={column.description}
+            fieldLabel={getReadableColumnName(column.name)}
             fieldName={column.name}
             isHighlighted={isHighlighted}
             tableConstraints={tableConstraints}
