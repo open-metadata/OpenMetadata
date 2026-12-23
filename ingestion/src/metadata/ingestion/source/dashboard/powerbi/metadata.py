@@ -81,13 +81,10 @@ from metadata.ingestion.source.dashboard.powerbi.constants import (
     DEFAULT_REPORTS_PREFIX,
     M_TEXT_LITERAL_OR_COMMENT_PATTERN,
     MAX_PROJECT_FILTER_SIZE,
-    MYSQL_DATABASE_EXPRESSION_KW,
     OWNER_ACCESS_RIGHTS_KEYWORDS,
-    POSTGRESQL_DATABASE_EXPRESSION_KW,
     RDL_REPORT_FORMAT,
     RDL_REPORTS_PREFIX,
     SNOWFLAKE_QUERY_EXPRESSION_KW,
-    SQL_DATABASE_EXPRESSION_KW,
     SQL_LINE_COMMENT_PATTERN,
 )
 from metadata.ingestion.source.dashboard.powerbi.databricks_parser import (
@@ -1765,7 +1762,7 @@ class PowerbiSource(DashboardServiceSource):
                 lambda: self._parse_redshift_source(source_expression),
                 lambda: self._parse_bigquery_source(source_expression, datamodel_entity, table),
                 lambda: self._parse_databricks_source(source_expression, datamodel_entity),
-                # generic Sql.Database / PostgreSQL.Database / MySql.Database source
+                # generic Sql.Database / PostgreSQL.Database / MySQL.Database source
                 # (inline query, native query, catalog access)
                 lambda: self._parse_sql_source(source_expression),
             )
@@ -2255,138 +2252,338 @@ class PowerbiSource(DashboardServiceSource):
                 parameters[param_match.group(1) or param_match.group(2)] = param_match.group(3)
         return parameters
 
-    def _parse_sql_source(self, m_expression: str) -> list[dict] | None:
-        """
-        Parse a Power Query M expression block to extract database table
-        references. Handles Sql.Database (SQL Server / Azure SQL),
-        PostgreSQL.Database and MySql.Database sources:
-        1. <Connector>.Database("server", "db", [Query="SQL"]) - inline SQL query
-        2. Value.NativeQuery(Source, "SQL") - NativeQuery pattern
-        3. <Connector>.Database("server", "db") then
-           Source{[Schema="x", Item="y"]}[Data] - catalog access
+    @staticmethod
+    def _split_m_arguments(arguments: str) -> list[str]:
+        """Split an M argument list on top-level commas, respecting text literals and nesting"""
+        parts, depth, in_text, start, index = [], 0, False, 0, 0
+        while index < len(arguments):
+            char = arguments[index]
+            if in_text:
+                if char == '"':
+                    if arguments[index + 1 : index + 2] == '"':
+                        index += 1
+                    else:
+                        in_text = False
+            elif char == '"':
+                in_text = True
+            elif char in "([{":
+                depth += 1
+            elif char in ")]}":
+                depth -= 1
+            elif char == "," and depth == 0:
+                parts.append(arguments[start:index])
+                start = index + 1
+            index += 1
+        parts.append(arguments[start:])
+        return parts
 
-        Server and database may be parameters instead of literals; the
-        table is then returned without a database.
-        """
-        try:
-            # The earliest connector call owns the block, so its dialect is
-            # the one its SQL is written in. The lookbehind keeps
-            # MySql.Database from being read as Sql.Database.
-            connector_matches = []
-            for expression_kw, connector_pattern, dialect in (
-                (SQL_DATABASE_EXPRESSION_KW, r"Sql\.Database", Dialect.TSQL),
-                (POSTGRESQL_DATABASE_EXPRESSION_KW, r"PostgreSQL\.Database", Dialect.POSTGRES),
-                (MYSQL_DATABASE_EXPRESSION_KW, r"MySql\.Database", Dialect.MYSQL),
-            ):
-                if expression_kw not in m_expression:
-                    continue
-                connector_match = re.search(rf"(?<![\w.]){connector_pattern}\(", m_expression)
-                if connector_match:
-                    connector_matches.append((connector_match.start(), connector_pattern, dialect))
-            if not connector_matches:
-                return None
-            _, connector_pattern, dialect = min(connector_matches, key=lambda match: match[0])
+    @staticmethod
+    def _m_text_literal(argument: str) -> str | None:
+        """The value of an M argument that is exactly one text literal, else None.
 
-            db_match = re.search(
-                rf"(?<![\w.]){connector_pattern}\("
-                rf'\s*(?:"([^"]+)"|#?"[^"]+"|\w+)\s*,\s*(?:"([^"]+)"|#?"[^"]+"|\w+)',
-                m_expression,
-            )
-            server = db_match.group(1) if db_match else None
-            database = db_match.group(2) if db_match else None
+        A parameter or a computed value such as ``"dw" & Suffix`` is not a
+        known name: returning its first literal would send lineage to a
+        database or schema the expression never named.
+        """
+        match = re.fullmatch(r'\s*"((?:[^"]|"")*)"\s*', argument, re.DOTALL)
+        return match.group(1).replace('""', '"') if match else None
+
+    @classmethod
+    def _m_call_arguments(cls, expression: str, open_paren: int) -> tuple[list[str], int] | None:
+        """Top-level arguments of the M call whose ``(`` is at ``open_paren``, and its end offset"""
+        depth, in_text, index = 0, False, open_paren
+        while index < len(expression):
+            char = expression[index]
+            if in_text:
+                if char == '"':
+                    if expression[index + 1 : index + 2] == '"':
+                        index += 1
+                    else:
+                        in_text = False
+            elif char == '"':
+                in_text = True
+            elif char in "([{":
+                depth += 1
+            elif char in ")]}":
+                depth -= 1
+                if depth == 0:
+                    return cls._split_m_arguments(expression[open_paren + 1 : index]), index + 1
+            index += 1
+        return None
+
+    @staticmethod
+    def _m_sql_literal(argument: str) -> str | None:
+        """The SQL text of an M argument, or its leading literal when concatenated.
+
+        ``"SELECT ... " & WhereClause`` is a common shape and the
+        leading literal still names the source tables, unlike a
+        computed server or database where the first literal is only
+        part of a name.
+        """
+        match = re.match(r'\s*"((?:[^"]|"")*)"\s*(?:&.*)?$', argument, re.DOTALL)
+        return match.group(1).replace('""', '"') if match else None
+
+    @classmethod
+    def _m_record_text_field(cls, record: str, field: str) -> str | None:
+        """A record field whose value is exactly one text literal, else None"""
+        match = re.search(rf'(?<![\w"]){field}\s*=\s*("(?:[^"]|"")*")\s*(?=[,\]])', record, re.DOTALL)
+        return cls._m_text_literal(match.group(1)) if match else None
+
+    @classmethod
+    def _m_record_sql_field(cls, record: str, field: str) -> str | None:
+        """A record SQL field, keeping its leading literal when concatenated"""
+        match = re.search(rf'(?<![\w"]){field}\s*=\s*("(?:[^"]|"")*")\s*(?=[,\]&])', record, re.DOTALL)
+        return cls._m_sql_literal(match.group(1)) if match else None
+
+    @classmethod
+    def _find_sql_connector_calls(cls, expression: str) -> list[dict]:
+        """Every Sql/PostgreSQL/MySQL.Database call in an M expression, with its own arguments"""
+        calls = []
+        for match in re.finditer(r"(?<![\w.])(Sql|PostgreSQL|MySQL|MySql)\.Database\(", expression):
+            parsed = cls._m_call_arguments(expression, match.end() - 1)
+            if not parsed:
+                continue
+            arguments, end = parsed
+            dialect = {
+                "Sql": Dialect.TSQL,
+                "PostgreSQL": Dialect.POSTGRES,
+                "MySQL": Dialect.MYSQL,
+                "MySql": Dialect.MYSQL,
+            }[match.group(1)]
+            # Each argument stands on its own: a computed server does not
+            # discard a literal database, and a computed database is
+            # unknown rather than its first literal.
+            server = cls._m_text_literal(arguments[0]) if arguments else None
+            database = cls._m_text_literal(arguments[1]) if len(arguments) > 1 else None
             default_schema = None
             if dialect == Dialect.MYSQL:
                 # A MySQL database is an OpenMetadata schema under a
                 # synthetic database, so matching on it as the database
                 # would never resolve. Keep it as the default schema
                 # for unqualified tables and match on schema.table.
-                default_schema = database
-                database = None
-
-            # Pattern 1: connector with inline Query parameter
-            # e.g. Sql.Database("dwsql", "dw_integration", [Query = "SELECT ..."])
-            inline_query_match = re.search(
-                rf"(?<![\w.]){connector_pattern}\("
-                rf'\s*(?:"([^"]+)"|#?"[^"]+"|\w+)\s*,\s*(?:"([^"]+)"|#?"[^"]+"|\w+)\s*,\s*'
-                rf'\[Query\s*=\s*"((?:[^"]|"")*)"',
-                m_expression,
-                re.DOTALL,
-            )
-            if inline_query_match:
-                # The query runs against its own connector call, which
-                # is not necessarily the first one in the block
-                inline_server = inline_query_match.group(1)
-                inline_database = inline_query_match.group(2)
-                inline_default_schema = None
-                if dialect == Dialect.MYSQL:
-                    inline_default_schema = inline_database
-                    inline_database = None
-                return self._extract_tables_from_sql(
-                    inline_query_match.group(3),
-                    inline_database,
-                    inline_server,
-                    dialect=dialect,
-                    default_schema=inline_default_schema,
-                )
-
-            # Pattern 2: Value.NativeQuery over the connector source, either
-            # through the Source step or with the connector call inline
-            native_query_match = re.search(
-                rf'Value\.NativeQuery\(\s*(?:\w+|#"(?:[^"]|"")*"'
-                rf"|(?P<native_call>(?<![\w.]){connector_pattern}\("
-                # Resolvable server/database literals or parameters,
-                # then any options record...
-                rf'(?:\s*(?:"(?P<native_server>[^"]+)"|#?"[^"]+"|\w+)'
-                rf'\s*,\s*(?:"(?P<native_database>[^"]+)"|#?"[^"]+"|\w+)'
-                rf"(?:\s*,(?:[^()]|\([^()]*\))*)?\s*"
-                # ...or a computed argument, e.g. "pg-" & Environment:
-                # match the whole call and leave the connection
-                # unknown rather than losing the SQL's lineage
-                rf"|(?:[^()]|\([^()]*\))*)"
-                rf"\)))"
-                rf'\s*,\s*"(?P<native_sql>(?:[^"]|"")*)"',
-                m_expression,
-                re.DOTALL,
-            )
-            if native_query_match:
-                native_server, native_database, native_default_schema = server, database, default_schema
-                if native_query_match.group("native_call"):
-                    # The query runs against the connector call inside
-                    # NativeQuery, not the first one in the block
-                    native_server = native_query_match.group("native_server")
-                    native_database = native_query_match.group("native_database")
-                    native_default_schema = None
-                    if dialect == Dialect.MYSQL:
-                        native_default_schema = native_database
-                        native_database = None
-                return self._extract_tables_from_sql(
-                    native_query_match.group("native_sql"),
-                    native_database,
-                    native_server,
-                    dialect=dialect,
-                    default_schema=native_default_schema,
-                )
-
-            # Pattern 3: Catalog access - connector call then
-            # Source{[Schema="dbo", Item="TableName"]}[Data]
-            schema_match = re.search(
-                r'\{?\[Schema\s*=\s*"([^"]+)"\s*,\s*Item\s*=\s*"([^"]+)"\]',
-                m_expression,
-            )
-            if schema_match:
-                table_info = {
+                default_schema, database = database, None
+            query = None
+            for argument in arguments[2:]:
+                if argument.strip().startswith("["):
+                    query = cls._m_record_sql_field(argument, "Query")
+                    if query:
+                        break
+            calls.append(
+                {
+                    "start": match.start(),
+                    "end": end,
+                    "dialect": dialect,
+                    "server": server,
                     "database": database,
-                    "schema": schema_match.group(1),
-                    "table": schema_match.group(2),
+                    "default_schema": default_schema,
+                    "query": query,
                 }
-                if database is None:
-                    # No database to match on (parameterised, or a
-                    # MySQL database held as the schema): only link
-                    # when the schema.table match is unique
+            )
+        return calls
+
+    @staticmethod
+    def _m_step_name(step: str) -> str:
+        return step[2:-1].replace('""', '"') if step.startswith('#"') else step
+
+    @staticmethod
+    def _blank_m_text_literals(expression: str) -> str:
+        """The expression with text-literal contents blanked, offsets preserved.
+
+        Step scans then cannot register ``, total = x`` inside SQL text
+        as a step. Quoted step names (``#"Removed Columns"``) stay.
+        """
+        chars = list(expression)
+        index = 0
+        while index < len(expression):
+            if expression[index] == '"' and (index == 0 or expression[index - 1] != "#"):
+                index += 1
+                while index < len(expression):
+                    if expression[index] == '"':
+                        if expression[index + 1 : index + 2] == '"':
+                            chars[index] = chars[index + 1] = " "
+                            index += 2
+                            continue
+                        break
+                    chars[index] = " "
+                    index += 1
+            index += 1
+        return "".join(chars)
+
+    @classmethod
+    def _m_steps(cls, expression: str) -> list[tuple[str, int, int]]:
+        """Steps of an M let expression as (name, step start, value start), in order"""
+        step_pattern = re.compile(r'(?m)(?:^|(?<=\blet)\s+|[,;]\s*)(#"(?:[^"]|"")*"|[A-Za-z_]\w*)\s*=\s*')
+        return [
+            (cls._m_step_name(match.group(1)), match.start(), match.end())
+            for match in step_pattern.finditer(expression)
+        ]
+
+    @classmethod
+    def _m_reachable_steps(cls, expression: str, steps: list[tuple[str, int, int]]) -> set[str]:
+        """Steps the expression's result reaches, so an unused step cannot claim the lineage"""
+        reachable = set()
+        result_matches = list(re.finditer(r"\bin\b", expression))
+        if not result_matches:
+            return reachable
+        result_match = result_matches[-1]
+        step_values = {}
+        for index, (name, _, value_start) in enumerate(steps):
+            value_end = steps[index + 1][1] if index + 1 < len(steps) else result_match.start()
+            step_values[name] = expression[value_start:value_end]
+        result_expression = expression[result_match.end() :]
+        queue = [
+            name
+            for name in step_values
+            if re.search(rf'(?<![\w"]){re.escape(name)}(?![\w"])', result_expression)
+            or f'#"{name}"' in result_expression
+        ]
+        while queue:
+            name = queue.pop()
+            if name in reachable or name not in step_values:
+                continue
+            reachable.add(name)
+            # A field access such as [OldQ] does not reference a step
+            value = re.sub(r"\[[A-Za-z_]\w*\]", "", step_values[name])
+            queue.extend(
+                referenced
+                for referenced in step_values
+                if referenced not in reachable
+                and (re.search(rf'(?<![\w"]){re.escape(referenced)}(?![\w"])', value) or f'#"{referenced}"' in value)
+            )
+        return reachable
+
+    @classmethod
+    def _sql_source_candidates(cls, expression: str, calls: list[dict], step_calls: dict) -> list[tuple]:
+        """Inline-query, native-query and catalog-navigation candidates, each with its own call"""
+        calls_by_start = {call["start"]: call for call in calls}
+
+        def resolve_step(step: str | None) -> dict | None:
+            if step in step_calls:
+                return step_calls[step]
+            # A step name the block does not assign (for example a
+            # renamed source step) can only be the one connector call
+            # present; with several, it stays unknown rather than
+            # borrowing the first call's database
+            return calls[0] if len(calls) == 1 else None
+
+        candidates = [(0, call["start"], "sql", call, call["query"]) for call in calls if call["query"]]
+        for match in re.finditer(r"(?<![\w.])Value\.NativeQuery\(", expression):
+            parsed = cls._m_call_arguments(expression, match.end() - 1)
+            if not parsed or len(parsed[0]) < 2:
+                continue
+            arguments = parsed[0]
+            sql = cls._m_sql_literal(arguments[1])
+            if not sql:
+                continue
+            source = arguments[0].strip()
+            source_offset = match.end() + (len(arguments[0]) - len(arguments[0].lstrip()))
+            if source_offset in calls_by_start:
+                call = calls_by_start[source_offset]
+            elif re.fullmatch(r'#"(?:[^"]|"")*"|[A-Za-z_]\w*', source):
+                call = resolve_step(cls._m_step_name(source))
+            else:
+                call = resolve_step(None)
+            candidates.append((1, match.start(), "sql", call, sql))
+        navigation_pattern = re.compile(r'(#"(?:[^"]|"")*"|[A-Za-z_]\w*)\s*\{?\s*(\[[^\]]*\])\s*\}?\s*\[Data\]')
+        for match in navigation_pattern.finditer(expression):
+            schema = cls._m_record_text_field(match.group(2), "Schema")
+            table = cls._m_record_text_field(match.group(2), "Item")
+            if schema and table:
+                call = resolve_step(cls._m_step_name(match.group(1)))
+                candidates.append((2, match.start(), "catalog", call, (schema, table)))
+        for match in re.finditer(r"\)\s*\{?\s*(\[[^\]]*\])\s*\}?\s*\[Data\]", expression):
+            schema = cls._m_record_text_field(match.group(1), "Schema")
+            table = cls._m_record_text_field(match.group(1), "Item")
+            call = next((c for c in calls if c["end"] == match.start() + 1), None)
+            if schema and table and call:
+                candidates.append((2, match.start(), "catalog", call, (schema, table)))
+        return candidates
+
+    def _parse_sql_source(self, m_expression: str) -> list[dict] | None:
+        """
+        Parse a Power Query M expression block to extract database table
+        references. Handles Sql.Database (SQL Server / Azure SQL),
+        PostgreSQL.Database and MySQL.Database (also spelled
+        MySql.Database) sources:
+        1. <Connector>.Database("server", "db", [Query="SQL"]) - inline SQL query
+        2. Value.NativeQuery(Source, "SQL") - NativeQuery pattern
+        3. <Connector>.Database("server", "db") then
+           Source{[Schema="x", Item="y"]}[Data] - catalog access
+
+        The connector, dialect and database come from the call the query
+        or navigation step actually uses, never from an earlier or
+        commented-out mention. Server and database may be parameters or
+        computed instead of literals; each is then unknown on its own.
+        """
+        try:
+            # Drop M comments so a commented-out source step is never
+            # parsed as the live one (dataflow documents are already
+            # stripped; data model source expressions are not)
+            expression = re.sub(
+                M_TEXT_LITERAL_OR_COMMENT_PATTERN,
+                lambda match: match.group(1) or "",
+                m_expression,
+                flags=re.DOTALL,
+            )
+            calls = self._find_sql_connector_calls(expression)
+            if not calls:
+                return None
+            calls_by_start = {call["start"]: call for call in calls}
+            steps = self._m_steps(self._blank_m_text_literals(expression))
+            step_calls = {
+                name: calls_by_start[value_start] for name, _, value_start in steps if value_start in calls_by_start
+            }
+            blanked = self._blank_m_text_literals(expression)
+            for index, (name, _, value_start) in enumerate(steps):
+                value_end = steps[index + 1][1] if index + 1 < len(steps) else len(blanked)
+                alias = re.fullmatch(r'\s*(#"(?:[^"]|"")*"|[A-Za-z_]\w*)\s*,?\s*', blanked[value_start:value_end])
+                if alias and self._m_step_name(alias.group(1)) in step_calls:
+                    step_calls[name] = step_calls[self._m_step_name(alias.group(1))]
+            reachable = self._m_reachable_steps(self._blank_m_text_literals(expression), steps)
+
+            def containing_step(position: int) -> str | None:
+                owner = None
+                for name, start, _ in steps:
+                    if start <= position:
+                        owner = name
+                return owner
+
+            # Candidates in the order they were historically preferred:
+            # inline query, native query, catalog navigation. A
+            # candidate in a step the result reaches wins over all.
+            candidates = self._sql_source_candidates(expression, calls, step_calls)
+            if not candidates:
+                return None
+            candidates.sort(
+                key=lambda candidate: (
+                    containing_step(candidate[1]) not in reachable if reachable else False,
+                    candidate[0],
+                    candidate[1],
+                )
+            )
+            _, _, kind, call, payload = candidates[0]
+
+            if kind == "catalog":
+                schema, table = payload
+                table_info = {
+                    "database": call["database"] if call else None,
+                    "schema": schema,
+                    "table": table,
+                }
+                if table_info["database"] is None:
+                    # No database to match on (parameterised, computed,
+                    # unresolved, or a MySQL database held as the
+                    # schema): only link when the schema.table match
+                    # is unique
                     table_info["unique_match"] = True
                 return [table_info]
-
-            return None  # noqa: TRY300
+            return self._extract_tables_from_sql(
+                payload,
+                call["database"] if call else None,
+                call["server"] if call else None,
+                dialect=call["dialect"] if call else Dialect.TSQL,
+                default_schema=call["default_schema"] if call else None,
+            )
         except Exception as exc:
             logger.debug(f"Error parsing SQL source: {exc}")
             logger.debug(traceback.format_exc())
@@ -2403,7 +2600,7 @@ class PowerbiSource(DashboardServiceSource):
         """
         Extract table references from a SQL query found in an M expression
         sourced from a Power Query database connector (Sql.Database for
-        SQL Server / Azure SQL, PostgreSQL.Database, MySql.Database). The
+        SQL Server / Azure SQL, PostgreSQL.Database, MySQL.Database). The
         dialect follows the connector so T-SQL bracket-quoted identifiers
         like [Column Name] and PostgreSQL syntax each parse correctly.
         """
@@ -2447,9 +2644,22 @@ class PowerbiSource(DashboardServiceSource):
                     )
                     if "." in schema_str:
                         parts = schema_str.split(".")
-                        if len(parts) == 2:
-                            if dialect != Dialect.MYSQL:
-                                database_name = parts[0] if parts[0] else database
+                        if len(parts) == 2 and dialect == Dialect.TSQL:
+                            database_name = parts[0] if parts[0] else database
+                            schema_name = parts[1]
+                        elif len(parts) == 2 and dialect == Dialect.POSTGRES and f'"{schema_str}"' not in cleaned_sql:
+                            # catalog.schema.table: PostgreSQL folds
+                            # unquoted names and rejects cross-database
+                            # references, so an unquoted dotted
+                            # qualifier names the catalog and schema.
+                            # A quoted "sales.eu" is one schema and
+                            # stays whole below.
+                            if database is None:
+                                database_name = parts[0]
+                            schema_name = (
+                                parts[1] if database is None or parts[0].lower() == database.lower() else schema_str
+                            )
+                        elif len(parts) == 2 and dialect == Dialect.MYSQL:
                             schema_name = parts[1]
                         else:
                             schema_name = schema_str
@@ -2466,7 +2676,11 @@ class PowerbiSource(DashboardServiceSource):
                         "table": table_name,
                         "sql": cleaned_sql,
                     }
-                    if database_name is None:
+                    if database_name is None or (dialect == Dialect.POSTGRES and schema_name is None):
+                        # An unqualified PostgreSQL table names no
+                        # schema, so the same table can exist in
+                        # several schemas of the database: only link
+                        # when exactly one matches, never the first
                         table_info["unique_match"] = True
                     lineage_tables.append(table_info)
             return lineage_tables if lineage_tables else None  # noqa: TRY300
