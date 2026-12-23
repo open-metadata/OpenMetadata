@@ -289,10 +289,7 @@ test.describe('Search Index Application', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
       const storedApp = await (
         await apiContext.get('/api/v1/apps/name/SearchIndexingApplication')
       ).json();
-      // A zone of Asia/Kolkata at the start is this step's own, left by an
-      // earlier attempt whose restore failed: the app's real zone is then none.
-      const startZone: string | undefined = storedApp.appSchedule?.timezone;
-      const originalZone = startZone === 'Asia/Kolkata' ? undefined : startZone;
+      const originalZone: string | undefined = storedApp.appSchedule?.timezone;
       const originalCron: string = storedApp.appSchedule?.cronExpression;
       const setZone = (zone?: string) =>
         apiContext.patch('/api/v1/apps/name/SearchIndexingApplication', {
