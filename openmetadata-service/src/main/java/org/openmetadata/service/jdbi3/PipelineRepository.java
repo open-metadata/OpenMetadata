@@ -1358,9 +1358,6 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
 
     UUID pipelineId = pipeline.getId();
 
-    // Query entity_extension table for pipeline observability data
-    // The extension key pattern is: table.pipelineObservability.{pipelineFqn}
-    String extensionKey = "table.pipelineObservability." + pipelineFqn;
     Supplier<Double> averageRuntime = Suppliers.memoize(() -> calculateAverageRuntime(pipelineId));
 
     List<TableObservabilityData> tableObservabilityList = new ArrayList<>();
@@ -1369,9 +1366,8 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
       LOG.info(
           "Retrieving pipeline observability data for pipeline: {} ({})", pipelineId, pipelineFqn);
 
-      // Query entity_extension table for all entries that match the extension key
       List<CollectionDAO.ExtensionWithIdAndSchemaObject> records =
-          daoCollection.entityExtensionDAO().getExtensionsByPrefixBatch(extensionKey);
+          getObservabilityRecords(pipelineFqn);
 
       // Group records by table ID
       Map<UUID, List<CollectionDAO.ExtensionWithIdAndSchemaObject>> recordsByTableId =
@@ -1396,59 +1392,57 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
           List<org.openmetadata.schema.type.PipelineObservability> observabilityData =
               new ArrayList<>();
           for (CollectionDAO.ExtensionWithIdAndSchemaObject record : tableRecords) {
-            if (record.getExtension().equals(extensionKey)) {
-              org.openmetadata.schema.type.PipelineObservability observability =
-                  JsonUtils.readValue(
-                      record.getJson(), org.openmetadata.schema.type.PipelineObservability.class);
+            org.openmetadata.schema.type.PipelineObservability observability =
+                JsonUtils.readValue(
+                    record.getJson(), org.openmetadata.schema.type.PipelineObservability.class);
 
-              // Calculate and set average runtime
-              if (observability.getPipeline() != null) {
-                observability.setAverageRunTime(averageRuntime.get());
+            // Calculate and set average runtime
+            if (observability.getPipeline() != null) {
+              observability.setAverageRunTime(averageRuntime.get());
+            }
+
+            // Apply filters
+            boolean matchesFilter = true;
+
+            // Filter by status
+            if (status != null && !status.isEmpty() && observability.getLastRunStatus() != null) {
+              matchesFilter =
+                  observability.getLastRunStatus().value().equalsIgnoreCase(status.trim());
+            }
+
+            // Filter by service type
+            if (matchesFilter
+                && serviceType != null
+                && !serviceType.isEmpty()
+                && observability.getPipeline() != null) {
+              Pipeline relatedPipeline =
+                  findByName(observability.getPipeline().getFullyQualifiedName(), NON_DELETED);
+              if (relatedPipeline != null
+                  && relatedPipeline.getServiceType() != null
+                  && !relatedPipeline
+                      .getServiceType()
+                      .value()
+                      .equalsIgnoreCase(serviceType.trim())) {
+                matchesFilter = false;
               }
+            }
 
-              // Apply filters
-              boolean matchesFilter = true;
-
-              // Filter by status
-              if (status != null && !status.isEmpty() && observability.getLastRunStatus() != null) {
-                matchesFilter =
-                    observability.getLastRunStatus().value().equalsIgnoreCase(status.trim());
+            // Filter by time range (using lastRunTime)
+            if (matchesFilter && observability.getLastRunTime() != null) {
+              if (startTs != null && observability.getLastRunTime() < startTs) {
+                matchesFilter = false;
               }
-
-              // Filter by service type
-              if (matchesFilter
-                  && serviceType != null
-                  && !serviceType.isEmpty()
-                  && observability.getPipeline() != null) {
-                Pipeline relatedPipeline =
-                    findByName(observability.getPipeline().getFullyQualifiedName(), NON_DELETED);
-                if (relatedPipeline != null
-                    && relatedPipeline.getServiceType() != null
-                    && !relatedPipeline
-                        .getServiceType()
-                        .value()
-                        .equalsIgnoreCase(serviceType.trim())) {
-                  matchesFilter = false;
-                }
+              if (endTs != null && observability.getLastRunTime() > endTs) {
+                matchesFilter = false;
               }
+            }
 
-              // Filter by time range (using lastRunTime)
-              if (matchesFilter && observability.getLastRunTime() != null) {
-                if (startTs != null && observability.getLastRunTime() < startTs) {
-                  matchesFilter = false;
-                }
-                if (endTs != null && observability.getLastRunTime() > endTs) {
-                  matchesFilter = false;
-                }
-              }
-
-              // Add if matches all filters
-              if (matchesFilter) {
-                observabilityData.add(observability);
-                // Apply limit per table
-                if (observabilityData.size() >= limit) {
-                  break;
-                }
+            // Add if matches all filters
+            if (matchesFilter) {
+              observabilityData.add(observability);
+              // Apply limit per table
+              if (observabilityData.size() >= limit) {
+                break;
               }
             }
           }
@@ -1792,6 +1786,9 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
       }
     }
 
+    new PipelineImpactLoader(daoCollection.entityExtensionDAO(), daoCollection.tableDAO())
+        .populate(summaries);
+
     // Calculate pagination cursors
     // Note: ResultList constructor handles Base64 encoding, so pass raw offset strings
     String beforeCursor = null;
@@ -1834,10 +1831,6 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
 
     summary.setScheduleInterval(pipeline.getScheduleInterval());
 
-    List<String> impactedAssetsFqns = getImpactedAssetsFqns(pipeline.getFullyQualifiedName());
-    summary.setImpactedAssetsCount(impactedAssetsFqns.size());
-    summary.setImpactedAssets(impactedAssetsFqns);
-
     return summary;
   }
 
@@ -1876,31 +1869,6 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
       LOG.warn(
           "Failed to calculate average runtime for pipeline {}: {}", pipelineId, e.getMessage());
       return null;
-    }
-  }
-
-  private int getImpactedAssetsCount(String pipelineFqn) {
-    if (nullOrEmpty(pipelineFqn)) {
-      return 0;
-    }
-
-    try {
-      String extensionKey = "table.pipelineObservability." + pipelineFqn;
-      List<CollectionDAO.ExtensionWithIdAndSchemaObject> records =
-          daoCollection.entityExtensionDAO().getExtensionsByPrefixBatch(extensionKey);
-
-      // Count unique table IDs
-      Set<String> uniqueTableIds = new HashSet<>();
-      for (CollectionDAO.ExtensionWithIdAndSchemaObject record : records) {
-        uniqueTableIds.add(record.getId());
-      }
-
-      return uniqueTableIds.size();
-
-    } catch (Exception e) {
-      LOG.error(
-          "Failed to get impacted assets count for pipeline '{}': {}", pipelineFqn, e.getMessage());
-      return 0;
     }
   }
 
@@ -2529,43 +2497,18 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
     return "";
   }
 
-  private List<String> getImpactedAssetsFqns(String pipelineFqn) {
-    if (nullOrEmpty(pipelineFqn)) {
-      return Collections.emptyList();
-    }
-
-    try {
-      String extensionKey = "table.pipelineObservability." + pipelineFqn;
-      List<CollectionDAO.ExtensionWithIdAndSchemaObject> records =
-          daoCollection.entityExtensionDAO().getExtensionsByPrefixBatch(extensionKey);
-
-      // Get unique table IDs
-      Set<String> uniqueTableIds = new HashSet<>();
-      for (CollectionDAO.ExtensionWithIdAndSchemaObject record : records) {
-        uniqueTableIds.add(record.getId());
-      }
-
-      // Convert table IDs to FQNs
-      List<String> tableFqns = new ArrayList<>();
-      for (String tableId : uniqueTableIds) {
-        try {
-          EntityReference tableRef =
-              Entity.getEntityReferenceById(Entity.TABLE, UUID.fromString(tableId), NON_DELETED);
-          if (tableRef != null && tableRef.getFullyQualifiedName() != null) {
-            tableFqns.add(tableRef.getFullyQualifiedName());
-          }
-        } catch (Exception e) {
-          LOG.debug(
-              "Skipping table {} for pipeline '{}': {}", tableId, pipelineFqn, e.getMessage());
-        }
-      }
-
-      return tableFqns;
-
-    } catch (Exception e) {
-      LOG.error(
-          "Failed to get impacted assets FQNs for pipeline '{}': {}", pipelineFqn, e.getMessage());
-      return Collections.emptyList();
-    }
+  /**
+   * Tables store one observability record per pipeline under the exact key {@code
+   * table.pipelineObservability.<pipelineFqn>}. An equality match uses the extension index on both
+   * engines; a LIKE prefix match cannot use it on PostgreSQL with a non-C collation and scans the
+   * whole entity_extension table. The column may carry a case-insensitive collation on MySQL, so
+   * the key is compared again here to drop a pipeline whose FQN differs only in case.
+   */
+  private List<CollectionDAO.ExtensionWithIdAndSchemaObject> getObservabilityRecords(
+      final String pipelineFqn) {
+    final String extension = PipelineImpactLoader.observabilityKey(pipelineFqn);
+    return daoCollection.entityExtensionDAO().getAllWithExtension(extension).stream()
+        .filter(record -> extension.equals(record.getExtension()))
+        .toList();
   }
 }

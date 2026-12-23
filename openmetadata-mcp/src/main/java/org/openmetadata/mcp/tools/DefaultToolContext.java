@@ -26,6 +26,7 @@ import org.openmetadata.service.security.auth.CatalogSecurityContext;
 
 @Slf4j
 public class DefaultToolContext {
+  public static final String CREATE_TERM_RELATION = "create_term_relation";
   private static final int STATUS_BAD_REQUEST = 400;
   private static final int STATUS_FORBIDDEN = 403;
   private static final int STATUS_NOT_FOUND = 404;
@@ -110,6 +111,9 @@ public class DefaultToolContext {
           break;
         case "describe_entity_type":
           result = new DescribeEntityTypeTool().execute(authorizer, securityContext, params);
+          break;
+        case CREATE_TERM_RELATION:
+          result = new CreateTermRelationTool().execute(authorizer, securityContext, params);
           break;
         case "patch_entity":
           tool = new PatchEntityTool();

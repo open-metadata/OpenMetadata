@@ -18,7 +18,6 @@ import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
-import static org.openmetadata.service.Entity.FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD;
 import static org.openmetadata.service.search.SearchClient.GLOBAL_SEARCH_ALIAS;
 
 import com.nimbusds.jose.util.Pair;
@@ -32,6 +31,7 @@ import java.io.IOException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -52,7 +52,6 @@ import org.openmetadata.sdk.exception.SearchException;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.search.SearchRepository;
-import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
 import org.openmetadata.service.search.lineage.LineageQueryContext;
 import org.openmetadata.service.search.lineage.MissingLineageEntityException;
 import org.openmetadata.service.util.FullyQualifiedName;
@@ -996,6 +995,9 @@ class ESLineageGraphBuilderTest {
       when(hitA.source()).thenReturn(jsonA);
       when(hitB.source()).thenReturn(jsonB);
       when(hitC.source()).thenReturn(jsonC);
+      Mockito.lenient().when(hitA.id()).thenReturn(docA.get("id").toString());
+      Mockito.lenient().when(hitB.id()).thenReturn(docB.get("id").toString());
+      Mockito.lenient().when(hitC.id()).thenReturn(docC.get("id").toString());
 
       stubEsClientSearch();
       // The walk and the page load both see all three; sorting orders them a, b, c
@@ -1337,17 +1339,13 @@ class ESLineageGraphBuilderTest {
           Mockito.atLeastOnce());
       int pageCall =
           keys.getAllValues()
-              .indexOf(
-                  Map.of(
-                      FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD,
-                      Set.of(
-                          FullyQualifiedName.buildHash(fqnB), FullyQualifiedName.buildHash(fqnC))));
-      assertTrue(pageCall >= 0, "one request loads exactly the page's two documents");
+              .indexOf(Map.of("_id", Set.of(idOf(fqnB).toString(), idOf(fqnC).toString())));
+      assertTrue(pageCall >= 0, "one request loads exactly the page's two documents, by id");
       assertEquals(List.of(), includes.getAllValues().get(pageCall), "with the caller's fields");
       assertEquals(
-          AbstractLineageGraphBuilder.LINEAGE_WALK_FIELDS,
+          List.of("fullyQualifiedName", "id"),
           includes.getAllValues().get(0),
-          "the walk reads only what finds the next level");
+          "a downstream hop's search already matched an edge from the frontier, so it reads names");
       assertTrue(
           ((Map<String, Object>) result.getNodes().get(fqnB).getEntity()).containsKey("columns"),
           "a page node is the whole document, not the walk's");
@@ -1361,6 +1359,7 @@ class ESLineageGraphBuilderTest {
     JsonData json = Mockito.mock(JsonData.class);
     Hit<JsonData> hit = Mockito.mock(Hit.class);
     when(hit.source()).thenReturn(json);
+    Mockito.lenient().when(hit.id()).thenReturn(Objects.toString(doc.get("id"), null));
     docs.put(json, doc);
     return hit;
   }

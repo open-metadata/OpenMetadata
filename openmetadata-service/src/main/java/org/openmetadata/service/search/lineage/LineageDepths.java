@@ -1,0 +1,89 @@
+/*
+ *  Copyright 2026 Collate
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+package org.openmetadata.service.search.lineage;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * The nodes one lineage walk reached from its root, each at the shallowest depth the walk reached
+ * it. A node reached again deeper, through a second path, keeps its first depth, so every count
+ * and page read from these depths holds each node once
+ * (ADR:2026-12-22-impact-analysis-counts-each-asset-once-from-one-cached-walk).
+ *
+ * <p>Nodes are named by FQN, and two entities of different types can share one (a chart and a
+ * dashboard of one name). Each node keeps the id of the entity the walk reached under its FQN, so
+ * a page lists that entity and a node filter judges it, not another entity of the same name.
+ */
+public final class LineageDepths {
+
+  /** Where the walk first reached a node, and which entity it reached there. */
+  record Reached(int depth, String id) {}
+
+  private final Map<String, Reached> reachedByFqn;
+
+  LineageDepths(Map<String, Reached> reachedByFqn) {
+    this.reachedByFqn = Collections.unmodifiableMap(new LinkedHashMap<>(reachedByFqn));
+  }
+
+  public int size() {
+    return reachedByFqn.size();
+  }
+
+  /** The depth of {@code fqn}, or 0 when the walk did not reach it. */
+  public int depthOf(String fqn) {
+    Reached reached = reachedByFqn.get(fqn);
+    return reached == null ? 0 : reached.depth();
+  }
+
+  /** The id of the entity the walk reached under {@code fqn}, or null when it read none. */
+  public String idOf(String fqn) {
+    Reached reached = reachedByFqn.get(fqn);
+    return reached == null ? null : reached.id();
+  }
+
+  /** The nodes reached within {@code maxDepth}. */
+  public List<String> within(int maxDepth) {
+    List<String> fqns = new ArrayList<>();
+    reachedByFqn.forEach(
+        (fqn, reached) -> {
+          if (reached.depth() <= maxDepth) {
+            fqns.add(fqn);
+          }
+        });
+    return fqns;
+  }
+
+  /** How many of {@code fqns} sit at each depth; a depth holding none of them is left out. */
+  public Map<Integer, Integer> countByDepth(Collection<String> fqns) {
+    Map<Integer, Integer> counts = new LinkedHashMap<>();
+    for (String fqn : fqns) {
+      Reached reached = reachedByFqn.get(fqn);
+      if (reached != null) {
+        counts.merge(reached.depth(), 1, Integer::sum);
+      }
+    }
+    return sortedByDepth(counts);
+  }
+
+  private static Map<Integer, Integer> sortedByDepth(Map<Integer, Integer> counts) {
+    Map<Integer, Integer> sorted = new LinkedHashMap<>();
+    counts.keySet().stream().sorted().forEach(depth -> sorted.put(depth, counts.get(depth)));
+    return sorted;
+  }
+}

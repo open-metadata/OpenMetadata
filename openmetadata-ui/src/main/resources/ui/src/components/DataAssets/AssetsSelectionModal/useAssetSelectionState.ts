@@ -17,6 +17,7 @@ import {
   UIEventHandler,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -173,6 +174,12 @@ export const useAssetSelectionState = ({
   const latestFetchIdRef = useRef(0);
 
   const { socket } = useWebSocketConnector();
+
+  // The quick filters count options against this too, so they offer only types the list can show.
+  const assetsFilter = useMemo(
+    () => getCombinedQueryFilterObject(queryFilter, assetsFilterFor(type)),
+    [queryFilter, type]
+  );
 
   const fetchEntities = useCallback(
     async ({
@@ -677,7 +684,8 @@ export const useAssetSelectionState = ({
   }, [socket, handleTerminalActivity]);
 
   return {
-    assetsFilter: assetsFilterFor(type),
+    assetsFilter,
+    activeFilter,
     activeEntity,
     search,
     setSearch,

@@ -469,10 +469,31 @@ class AbstractLineageGraphBuilderTest {
     }
 
     @Override
+    protected List<Map<String, Object>> walkHop(
+        LineageDirection direction,
+        Map<String, Set<String>> terms,
+        String queryFilter,
+        boolean includeDeleted,
+        List<String> fields) {
+      return List.of();
+    }
+
+    @Override
     protected Set<String> searchFqnsByHash(Set<String> hashes, String queryFilter) {
       searchFqnsCalls++;
       lastSearchedHashes = Set.copyOf(hashes);
       return searchFqnsMatches;
+    }
+
+    @Override
+    protected Map<String, Map<String, Object>> documentsById(
+        Set<String> ids, List<String> includeFields, Boolean includeDeleted) {
+      return Map.of();
+    }
+
+    @Override
+    protected Set<String> searchMatchingIds(Set<String> ids, String queryFilter) {
+      return Set.of();
     }
 
     public SearchLineageResult searchFilteredLineageForTest(
