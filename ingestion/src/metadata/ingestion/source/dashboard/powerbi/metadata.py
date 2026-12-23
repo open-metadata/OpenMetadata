@@ -2587,7 +2587,9 @@ class PowerbiSource(DashboardServiceSource):
             # borrowing the first call's database
             return calls[0] if len(calls) == 1 else None
 
-        candidates = [(0, call["start"], "sql", call, call["query"]) for call in calls if call["query"]]
+        candidates: list[tuple[int, int, str, dict | None, str | tuple[str, str]]] = [
+            (0, call["start"], "sql", call, call["query"]) for call in calls if call["query"]
+        ]
         # Scan the literal-blanked expression so a NativeQuery or
         # navigation shape inside a text literal is not a candidate;
         # offsets are preserved and values are read from the original
