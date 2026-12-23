@@ -15,6 +15,7 @@ from sqlalchemy.dialects.mssql import NTEXT, dialect
 
 from metadata.generated.schema.entity.data.table import Column, DataType
 from metadata.generated.schema.entity.services.databaseService import DatabaseServiceType
+from metadata.profiler.metrics.static.distinct_count import DistinctCount
 from metadata.profiler.orm.converter.base import build_orm_col
 from metadata.profiler.orm.functions.length import LenFn
 from metadata.profiler.orm.functions.unique_count import _get_unique_count_expressions
@@ -25,7 +26,7 @@ from metadata.profiler.orm.types.custom_image import CustomImage
 @pytest.mark.parametrize(
     ("column_type", "expected_group", "expected_count"),
     [
-        (NTEXT(), "convert(NVARCHAR(max), value)", "count(cast(value as [nvarchar]))"),
+        (NTEXT(), "convert(NVARCHAR(max), value)", "count(cast(value as NVARCHAR(max)))"),
         (NVARCHAR(256), "value", "count(value)"),
         (TEXT(), "convert(VARCHAR(max), value)", "count(cast(value as [nvarchar]))"),
         (CustomImage(), "convert(VARBINARY(max), value)", "count(cast(value as [varbinary]))"),
@@ -45,5 +46,6 @@ def test_catalog_ntext_is_converted_for_mssql_metrics(service_type):
 
     assert isinstance(col.type, NTEXT)
     assert str(group_expr.compile(dialect=dialect())) == "convert(NVARCHAR(max), value)"
-    assert str(func.count(count_expr).compile(dialect=dialect())) == "count(cast(value as [nvarchar]))"
-    assert str(LenFn(col).compile(dialect=dialect())) == "LEN(CAST(value as [nvarchar]))"
+    assert str(func.count(count_expr).compile(dialect=dialect())) == "count(cast(value as NVARCHAR(max)))"
+    assert str(LenFn(col).compile(dialect=dialect())) == "LEN(CAST(value as NVARCHAR(max)))"
+    assert str(DistinctCount(col).fn().compile(dialect=dialect())) == "count(DISTINCT cast(value as NVARCHAR(max)))"
