@@ -31,7 +31,7 @@ import {
 } from '../fixtures/dataInsight';
 import { uid } from '../fixtures/entities';
 import { serveSearch } from '../fixtures/search';
-import { serveTiers } from '../fixtures/tags';
+import { serveTiers, TIERS } from '../fixtures/tags';
 import { DAY_MS, windowDays } from '../landing-page/landingPage';
 import { worker } from '../msw';
 import { currentUrl } from '../renderWithApp';
@@ -168,6 +168,29 @@ describe('Data Insight page', suiteTimeout(150_000), () => {
       .toBe(true);
   });
 
+  test('Tier search lists every tier again when the text is shortened', async () => {
+    serveDataInsight();
+    await openDataInsight();
+    await userEvent.click(page.getByTestId('search-dropdown-Tier'));
+    const search = menu().getByTestId('search-input');
+    await userEvent.fill(search, 'tier1');
+
+    await expect
+      .element(menu().getByTestId('Tier.Tier2'))
+      .not.toBeInTheDocument();
+    await expect.element(menu().getByTestId('Tier.Tier1')).toBeVisible();
+
+    await userEvent.keyboard('{Backspace}');
+
+    await expect.element(search).toHaveValue('tier');
+
+    for (const tier of TIERS) {
+      await expect
+        .element(menu().getByTestId(tier.fullyQualifiedName ?? tier.name))
+        .toBeVisible();
+    }
+  });
+
   test.each([
     ['description', "descriptionStatus = 'INCOMPLETE'"],
     ['owner', 'ownerDisplayName IS NULL'],
@@ -229,6 +252,54 @@ describe('Data Insight page', suiteTimeout(150_000), () => {
       .toBeVisible();
   });
 
+  test('App analytics: summary cards show 0 and Most Active User shows -- once the picked range has no activity', async () => {
+    serveDataInsight();
+    await openDataInsight('app-analytics');
+    const mostActiveUser = page
+      .getByTestId('summary-item-MostActiveUsers')
+      .getByTestId('summary-card-description');
+    const summaryValues = page
+      .getByTestId('summary-card-content')
+      .getByTestId('app-analytics-summary')
+      .getByTestId('summary-card-description');
+
+    await expect.element(mostActiveUser).toHaveTextContent(MOST_ACTIVE_USER);
+    await expect.element(summaryValues.first()).toHaveTextContent(/^\s*12\s*$/);
+    await expect.element(summaryValues.nth(1)).toHaveTextContent(/^\s*3\s*$/);
+
+    const emptyRange: URL[] = [];
+    worker.use(
+      http.get(
+        '/api/v1/analytics/dataInsights/charts/aggregate',
+        ({ request }) => {
+          const url = new URL(request.url);
+          emptyRange.push(url);
+
+          return HttpResponse.json({
+            chartType: url.searchParams.get('dataInsightChartName'),
+            data: [],
+          });
+        }
+      )
+    );
+    await pickLast60Days();
+
+    await expect
+      .poll(() =>
+        emptyRange.some(
+          (url) =>
+            url.searchParams.get('dataInsightChartName') ===
+              'MostActiveUsers' &&
+            Math.round(windowDays(url, 'startTs', 'endTs')) === 60
+        )
+      )
+      .toBe(true);
+    await expect.element(mostActiveUser).toHaveTextContent(/^\s*--\s*$/);
+    // Page views sum to 0 on their own; the daily-active-users average must not be NaN.
+    await expect.element(summaryValues.first()).toHaveTextContent(/^\s*0\s*$/);
+    await expect.element(summaryValues.nth(1)).toHaveTextContent(/^\s*0\s*$/);
+  });
+
   test('KPIs tab lists one row per KPI', async () => {
     serveDataInsight();
     await openDataInsight();
@@ -246,63 +317,108 @@ describe('Data Insight page', suiteTimeout(150_000), () => {
   test.each([
     [
       'Description KPI',
+      'Description KPI target',
       'percentage_of_data_asset_with_description_kpi',
-      'description-kpi-target-percentage',
+      'description-kpi-target-description-percentage',
     ],
     [
       'Owner KPI',
+      'Owner KPI target',
       'percentage_of_data_asset_with_owner_kpi',
-      'owner-kpi-target-percentage',
+      'owner-kpi-target-owner-percentage',
     ],
-  ])('adds a %s', async (chartLabel, chartName, kpiName) => {
-    const { kpi } = serveDataInsight([]);
-    await openDataInsight('kpi');
-    await userEvent.click(page.getByTestId('add-kpi-btn'));
+    // Unnamed KPIs on different charts must not share a name.
+    [
+      'Description KPI',
+      '',
+      'percentage_of_data_asset_with_description_kpi',
+      'description-percentage',
+    ],
+    [
+      'Owner KPI',
+      '',
+      'percentage_of_data_asset_with_owner_kpi',
+      'owner-percentage',
+    ],
+    // Only spaces is no display name either.
+    [
+      'Description KPI',
+      '   ',
+      'percentage_of_data_asset_with_description_kpi',
+      'description-percentage',
+    ],
+  ])(
+    'adds a %s named "%s" with a past start',
+    async (chartLabel, displayName, chartName, kpiName) => {
+      const { kpi } = serveDataInsight([]);
+      await openDataInsight('kpi');
+      await userEvent.click(page.getByTestId('add-kpi-btn'));
 
-    await expect
-      .element(page.getByTestId('add-kpi-container'), {
-        timeout: scaled(30_000),
-      })
-      .toBeVisible();
+      await expect
+        .element(page.getByTestId('add-kpi-container'), {
+          timeout: scaled(30_000),
+        })
+        .toBeVisible();
 
-    const displayName = `${chartLabel} target`;
-    const start = new Date();
-    const end = new Date(Date.now() + DAY_MS);
-    await userEvent.click(page.getByTestId('chartType').getByRole('button'));
-    await userEvent.click(
-      page.getByRole('option', { name: chartLabel, exact: true })
-    );
-    await userEvent.fill(page.getByTestId('displayName'), displayName);
-    await userEvent.fill(
-      page.getByRole('spinbutton', { name: 'Metric Value' }),
-      '100'
-    );
-    await pickDate(page.getByTestId('start-date').getByRole('button'), start);
-    await pickDate(page.getByTestId('end-date').getByRole('button'), end);
-    await userEvent.click(
-      page.getByCSS('.om-block-editor[contenteditable="true"]')
-    );
-    await userEvent.keyboard('Coverage target');
-    await userEvent.click(page.getByTestId('submit-btn'));
+      const start = new Date(Date.now() - 40 * DAY_MS);
+      const end = new Date(Date.now() + DAY_MS);
+      await userEvent.click(page.getByTestId('chartType').getByRole('button'));
+      await userEvent.click(
+        page.getByRole('option', { name: chartLabel, exact: true })
+      );
+      // An unnamed KPI leaves the optional field untouched, as a user would.
+      if (displayName) {
+        await userEvent.fill(page.getByTestId('displayName'), displayName);
+      }
+      await userEvent.fill(
+        page.getByRole('spinbutton', { name: 'Metric Value' }),
+        '100'
+      );
+      await pickDate(page.getByTestId('start-date').getByRole('button'), start);
+      await pickDate(page.getByTestId('end-date').getByRole('button'), end);
+      await userEvent.click(
+        page.getByCSS('.om-block-editor[contenteditable="true"]')
+      );
+      await userEvent.keyboard('Coverage target');
+      await userEvent.click(page.getByTestId('submit-btn'));
 
-    await expect.poll(() => kpi.posts.length).toBe(1);
+      await expect.poll(() => kpi.posts.length).toBe(1);
 
-    expect(kpi.posts[0]).toEqual({
-      name: kpiName,
-      displayName,
-      dataInsightChart: chartName,
-      metricType: 'PERCENTAGE',
-      targetValue: 100,
-      startDate: new Date(start).setHours(0, 0, 0, 0),
-      endDate: new Date(end).setHours(23, 59, 59, 999),
-      description: expect.stringContaining('Coverage target'),
-    });
+      // A blank display name is left out, not stored as ''.
+      expect(kpi.posts[0]).toEqual({
+        name: kpiName,
+        displayName: displayName.trim() || undefined,
+        dataInsightChart: chartName,
+        metricType: 'PERCENTAGE',
+        targetValue: 100,
+        startDate: new Date(start).setHours(0, 0, 0, 0),
+        endDate: new Date(end).setHours(23, 59, 59, 999),
+        description: expect.stringContaining('Coverage target'),
+      });
 
-    await expect.poll(currentUrl).toBe('/data-insights/kpi');
-    await expect
-      .element(kpiRow(kpi.posts[0].name))
-      .toHaveTextContent(displayName);
-  });
+      await expect.poll(currentUrl).toBe('/data-insights/kpi');
+      await expect
+        .element(kpiRow(kpi.posts[0].name))
+        .toHaveTextContent(displayName.trim() || kpiName);
+    }
+  );
+
+  test.each(['', '   '])(
+    'labels a KPI with the display name "%s" by its name',
+    async (displayName) => {
+      const unnamed = makeKpi(3, 'description', displayName);
+      serveDataInsight([unnamed]);
+      await openDataInsight();
+
+      await expect
+        .element(
+          page
+            .getByTestId('kpi-latest-result-container')
+            .getByTestId(unnamed.name)
+        )
+        .toHaveTextContent(unnamed.name);
+    }
+  );
 
   test('edits a KPI target to 50', async () => {
     const { kpi } = serveDataInsight();
@@ -330,6 +446,69 @@ describe('Data Insight page', suiteTimeout(150_000), () => {
 
     await expect.poll(currentUrl).toBe('/data-insights/kpi');
     await expect.element(kpiRow(OWNER_KPI.name)).toHaveTextContent(/50%/);
+  });
+
+  test("clearing a KPI's display name removes it and lists the KPI by name", async () => {
+    const { kpi } = serveDataInsight();
+    await openDataInsight('kpi');
+    await userEvent.click(
+      page.getByTestId(`edit-action-${OWNER_KPI.displayName}`)
+    );
+
+    const displayName = page.getByTestId('displayName');
+
+    await expect
+      .element(displayName, { timeout: scaled(30_000) })
+      .toHaveValue(OWNER_KPI.displayName);
+
+    await userEvent.fill(displayName, '');
+    await userEvent.click(page.getByTestId('submit-btn'));
+
+    await expect.poll(() => kpi.patches.length).toBe(1);
+
+    expect(kpi.patches[0]).toEqual([{ op: 'remove', path: '/displayName' }]);
+
+    await expect.poll(currentUrl).toBe('/data-insights/kpi');
+    await expect
+      .element(kpiRow(OWNER_KPI.name))
+      .toHaveTextContent(OWNER_KPI.name);
+  });
+
+  test("moves an existing KPI's start and end dates to past days", async () => {
+    const { kpi } = serveDataInsight();
+    await openDataInsight('kpi');
+    await userEvent.click(
+      page.getByTestId(`edit-action-${OWNER_KPI.displayName}`)
+    );
+
+    await expect
+      .element(page.getByRole('spinbutton', { name: 'Metric Value' }), {
+        timeout: scaled(30_000),
+      })
+      .toHaveValue(OWNER_KPI.targetValue);
+
+    const start = new Date(Date.now() - 40 * DAY_MS);
+    const end = new Date(Date.now() - 5 * DAY_MS);
+    await pickDate(page.getByTestId('start-date').getByRole('button'), start);
+    await pickDate(page.getByTestId('end-date').getByRole('button'), end);
+    await userEvent.click(page.getByTestId('submit-btn'));
+
+    await expect.poll(() => kpi.patches.length).toBe(1);
+
+    expect(kpi.patches[0]).toEqual(
+      expect.arrayContaining([
+        {
+          op: 'replace',
+          path: '/startDate',
+          value: new Date(start).setHours(0, 0, 0, 0),
+        },
+        {
+          op: 'replace',
+          path: '/endDate',
+          value: new Date(end).setHours(23, 59, 59, 999),
+        },
+      ])
+    );
   });
 
   test('deletes a KPI after confirming', async () => {

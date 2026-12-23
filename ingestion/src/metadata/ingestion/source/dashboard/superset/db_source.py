@@ -126,6 +126,7 @@ class SupersetDBSource(SupersetSourceMixin):
             dashboard_request = CreateDashboardRequest(
                 name=EntityName(str(dashboard_details.id)),
                 displayName=dashboard_details.dashboard_title,
+                description=(Markdown(dashboard_details.description) if dashboard_details.description else None),
                 sourceUrl=SourceUrl(
                     f"{clean_uri(self.service_connection.hostPort)}/superset/dashboard/{dashboard_details.id}/"
                 ),

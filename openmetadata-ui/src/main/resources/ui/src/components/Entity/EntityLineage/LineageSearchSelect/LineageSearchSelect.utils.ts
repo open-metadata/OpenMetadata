@@ -11,14 +11,51 @@
  *  limitations under the License.
  */
 import { INITIAL_NODE_ITEMS_LENGTH } from '../../../../constants/Lineage.constants';
+import type { LineageSearchMatch } from '../../../../interface/lineage.interface';
+import Fqn from '../../../../utils/Fqn';
 
-/** Options matching `value`, or the first page when nothing is typed. */
-export const getVisibleOptions = <T extends { label: string }>(
+const SUBTITLE_SEPARATOR = ' › ';
+
+/**
+ * Secondary path label shown under a lineage search option so distinct assets
+ * that share a display name (such as Looker views across models or tables in
+ * different schemas) can be told apart.
+ */
+export const getNodeOptionSubtitle = (
+  match: Pick<LineageSearchMatch, 'fullyQualifiedName' | 'name' | 'displayName'>
+): string | undefined => {
+  const fqn = match.fullyQualifiedName ?? '';
+  const parts = fqn ? Fqn.split(fqn).map((part) => Fqn.unquoteName(part)) : [];
+  if (parts.length === 0) {
+    return undefined;
+  }
+  const hasDistinctDisplayName =
+    Boolean(match.displayName) &&
+    Boolean(match.name) &&
+    match.displayName?.toLowerCase() !== match.name?.toLowerCase();
+
+  if (hasDistinctDisplayName) {
+    return parts.join(SUBTITLE_SEPARATOR);
+  }
+
+  return parts.length > 1
+    ? parts.slice(0, -1).join(SUBTITLE_SEPARATOR)
+    : undefined;
+};
+
+/** Options matching `value` by label or FQN, or the first page when nothing is typed. */
+export const getVisibleOptions = <T extends { id?: string; label: string }>(
   options: T[],
   value: string
-): T[] =>
-  value
-    ? options.filter((option) =>
-        option.label.toLowerCase().includes(value.toLowerCase())
-      )
-    : options.slice(0, INITIAL_NODE_ITEMS_LENGTH);
+): T[] => {
+  if (!value) {
+    return options.slice(0, INITIAL_NODE_ITEMS_LENGTH);
+  }
+  const query = value.toLowerCase();
+
+  return options.filter(
+    (option) =>
+      option.label.toLowerCase().includes(query) ||
+      (option.id?.toLowerCase().includes(query) ?? false)
+  );
+};

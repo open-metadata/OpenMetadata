@@ -42,7 +42,7 @@ import org.openmetadata.schema.type.EntityReference;
  *
  * The decision itself is made by the caller, in one batch over {@link #references}.
  */
-final class UpstreamLineageEntries {
+public final class UpstreamLineageEntries {
   static final String FIELD = "upstreamLineage";
   static final String SQL_QUERIES = "lineageSqlQueries";
   private static final String SQL_QUERY_KEY = "sqlQueryKey";
@@ -82,6 +82,19 @@ final class UpstreamLineageEntries {
     return readable;
   }
 
+  /** The assets {@code document}'s entries name, read without changing the document. */
+  public static void addReferencesOf(Map<?, ?> document, Map<UUID, EntityReference> into) {
+    if (document != null && document.get(FIELD) instanceof List<?> entries) {
+      for (Object entry : entries) {
+        if (entry instanceof Map<?, ?> map) {
+          addReference(into, mapRef(map.get(FROM_ENTITY), null));
+          Object type = map.get(PIPELINE_ENTITY_TYPE);
+          addReference(into, mapRef(map.get(PIPELINE), type == null ? null : type.toString()));
+        }
+      }
+    }
+  }
+
   /** The assets {@code entries} name, to be decided in one batch; unidentifiable ones are left out. */
   static void addReferences(List<Map<String, Object>> entries, Map<UUID, EntityReference> into) {
     for (Map<String, Object> entry : entries) {
@@ -91,7 +104,7 @@ final class UpstreamLineageEntries {
   }
 
   /** Applies the rule to {@code document}, given the ids of the assets the caller may view. */
-  static void retainViewable(Map<String, Object> document, Set<UUID> viewable) {
+  public static void retainViewable(Map<String, Object> document, Set<UUID> viewable) {
     List<Map<String, Object>> entries = of(document);
     retainViewable(entries, viewable);
     retainSqlNamedBy(entries, document);

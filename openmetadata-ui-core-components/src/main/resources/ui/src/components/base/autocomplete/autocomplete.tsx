@@ -6,6 +6,7 @@ import {
   type SelectItemType,
   SelectContext,
   SelectEmptyState,
+  SelectLoadingState,
   sizes,
 } from '@/components/base/select/select';
 import { Typography } from '@/components/foundations/typography';
@@ -125,8 +126,15 @@ export interface AutocompleteProps
   popoverHeader?: ReactNode;
   /** Pinned below the dropdown list (e.g. keyboard hints). */
   popoverFooter?: ReactNode;
-  /** Shown when the list is empty, in place of the default "no data" state (e.g. while loading). */
+  /** Shown when the list is empty, in place of the default "no data" state. */
   emptyState?: ReactNode;
+  /** Plural noun for what the list holds (e.g. "owners"); the default empty state reads "No {entityLabel} found". */
+  entityLabel?: string;
+  /**
+   * A new remote search is pending: the list shows only a loading row, hiding earlier results so
+   * none can be picked. Not for paging in more results.
+   */
+  isLoading?: boolean;
   selectedItems: SelectItemType[] | ListData<SelectItemType>;
   icon?: IconComponentType | null;
   children: AriaListBoxProps<SelectItemType>['children'];
@@ -503,6 +511,8 @@ export const AutocompleteBase = ({
   popoverHeader,
   popoverFooter,
   emptyState,
+  entityLabel,
+  isLoading = false,
   renderTag,
   filterOption,
   onFocus,
@@ -777,10 +787,16 @@ export const AutocompleteBase = ({
         isVirtualized && 'tw:max-h-80 tw:overflow-y-auto tw:py-1'
       )}
       ref={listBoxRef}
-      renderEmptyState={() => emptyState ?? <SelectEmptyState />}
+      renderEmptyState={() =>
+        isLoading ? (
+          <SelectLoadingState />
+        ) : (
+          emptyState ?? <SelectEmptyState entityLabel={entityLabel} />
+        )
+      }
       selectionMode="multiple"
       onScroll={isVirtualized ? handleScroll : undefined}>
-      {visibleChildren}
+      {isLoading ? [] : visibleChildren}
     </AriaListBox>
   );
 
@@ -858,7 +874,8 @@ export const AutocompleteBase = ({
           <AriaComboBox
             allowsEmptyCollection
             inputValue={filterText}
-            items={visibleItems}
+            // A pending search hides the previous results, so none can be picked.
+            items={isLoading ? [] : visibleItems}
             menuTrigger={hideDropdown ? 'manual' : 'focus'}
             selectedKey={null}
             onInputChange={onInputChange}

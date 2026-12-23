@@ -11,11 +11,8 @@
  *  limitations under the License.
  */
 
-import { Badge } from '@openmetadata/ui-core-components';
 import classNames from 'classnames';
-import { useCallback, useMemo } from 'react';
-import { MAX_RESULT_HITS } from '../../constants/explore.constants';
-import { pluralize } from '../../utils/StringUtils';
+import { useMemo } from 'react';
 import Loader from '../common/Loader/Loader';
 import ExploreSearchCard from '../ExploreV1/ExploreSearchCard/ExploreSearchCard';
 import { SearchedDataProps } from './SearchedData.interface';
@@ -32,9 +29,7 @@ const SearchedData: React.FC<SearchedDataProps> = ({
   children,
   data,
   isLoading = false,
-  showResultCount = false,
   totalValue,
-  isFilterSelected,
   isSummaryPanelVisible,
   selectedEntityId,
   handleSummaryPanelDisplay,
@@ -88,36 +83,6 @@ const SearchedData: React.FC<SearchedDataProps> = ({
     showRankingDetails,
   ]);
 
-  const ResultCount = useCallback(
-    (total: number) => {
-      if (!showResultCount) {
-        return null;
-      }
-      if (isFilterSelected || filter?.quickFilter) {
-        if (MAX_RESULT_HITS === total) {
-          return (
-            <Badge color="blue" type="color">
-              <span data-testid="search-results-count">{`${total} results`}</span>
-            </Badge>
-          );
-        } else {
-          return (
-            <Badge color="blue" type="color">
-              <span data-testid="search-results-count">
-                {pluralize(total, 'result')}
-              </span>
-            </Badge>
-          );
-        }
-      } else {
-        return null;
-      }
-    },
-    [isFilterSelected, filter, showResultCount]
-  );
-
-  const resultCount = ResultCount(totalValue);
-
   return (
     <>
       {isLoading ? (
@@ -127,7 +92,6 @@ const SearchedData: React.FC<SearchedDataProps> = ({
           {totalValue > 0 ? (
             <>
               {children}
-              {resultCount && <div className="tw:mb-4">{resultCount}</div>}
               <div data-testid="search-results">{searchResultCards}</div>
             </>
           ) : (

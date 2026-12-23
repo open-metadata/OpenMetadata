@@ -282,6 +282,20 @@ class TaskResolutionScopeTest {
   }
 
   @Test
+  void automaticCleanupOnTheResolvingThreadWaitsForItsDecision() {
+    UUID taskId = UUID.randomUUID();
+    AtomicBoolean decided = new AtomicBoolean();
+    List<Boolean> decisionsSeenByCleanup = new CopyOnWriteArrayList<>();
+    try (TaskResolutionScope ignored = TaskResolutionScope.open(taskId)) {
+      assertTrue(
+          TaskResolutionScope.holdOrDefer(taskId, () -> decisionsSeenByCleanup.add(decided.get())));
+      assertTrue(decisionsSeenByCleanup.isEmpty());
+      decided.set(true);
+    }
+    assertEquals(List.of(true), decisionsSeenByCleanup);
+  }
+
+  @Test
   void aCloseAnotherServerKeepsTheTaskFromIsNotDeferred() {
     final UUID taskId = UUID.randomUUID();
     final AtomicInteger closes = new AtomicInteger();

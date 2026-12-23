@@ -26,6 +26,7 @@ import type {
 import {
   Dialog as AriaDialog,
   DialogTrigger as AriaDialogTrigger,
+  Heading as AriaHeading,
   Modal as AriaModal,
   ModalOverlay as AriaModalOverlay,
 } from 'react-aria-components';
@@ -267,7 +268,19 @@ const Content = forwardRef<HTMLDivElement, ComponentPropsWithoutRef<'div'>>(
 );
 Content.displayName = 'SlideoutContent';
 
-interface SlideoutHeaderProps extends ComponentPropsWithRef<'header'> {
+interface SlideoutHeaderProps
+  extends Omit<ComponentPropsWithRef<'header'>, 'title'> {
+  /**
+   * A string renders as the 16/500 one-line heading, which names the dialog when the menu has no
+   * `aria-label`. A node renders as given, for a caller that brings its own heading.
+   */
+  title?: ReactNode;
+  /** One 14/400 line under the title, cut with an ellipsis. */
+  subtitle?: ReactNode;
+  /** Shown before the title, such as a `FeaturedIcon`. */
+  icon?: ReactNode;
+  /** `data-testid` for a string title's heading. */
+  titleTestId?: string;
   onClose?: () => void;
   /** Omit the built-in close control when the caller already supplies one. */
   showCloseButton?: boolean;
@@ -275,9 +288,49 @@ interface SlideoutHeaderProps extends ComponentPropsWithRef<'header'> {
   closeButtonTestId?: string;
 }
 
+// One header type for every drawer: a 16/500 title over a 14/400 subtitle.
+const SlideoutHeading = ({
+  title,
+  subtitle,
+  icon,
+  titleTestId,
+}: Pick<
+  SlideoutHeaderProps,
+  'title' | 'subtitle' | 'icon' | 'titleTestId'
+>) => (
+  <div className="tw:flex tw:min-w-0 tw:flex-1 tw:items-center tw:gap-3">
+    {icon}
+    <div className="tw:flex tw:min-w-0 tw:flex-col">
+      {typeof title === 'string' ? (
+        <AriaHeading
+          // `m-0`: the app's legacy base CSS gives every heading a 0.5em bottom margin.
+          className="tw:m-0 tw:truncate tw:text-md tw:font-medium tw:text-primary"
+          data-testid={titleTestId}
+          level={2}
+          slot="title">
+          {title}
+        </AriaHeading>
+      ) : (
+        // A node is the caller's own heading: wrapping it would nest headings.
+        title
+      )}
+      {subtitle && (
+        // A div, so a rich subtitle (a path, inline badges) stays valid markup.
+        <div className="tw:truncate tw:text-sm tw:text-secondary">
+          {subtitle}
+        </div>
+      )}
+    </div>
+  </div>
+);
+
 const Header = ({
   className,
   children,
+  title,
+  subtitle,
+  icon,
+  titleTestId,
   onClose,
   showCloseButton = true,
   closeButtonTestId,
@@ -297,6 +350,14 @@ const Header = ({
         className
       )}
       data-scrolled={isFloating ? edges.start : undefined}>
+      {(title || subtitle || icon) && (
+        <SlideoutHeading
+          icon={icon}
+          subtitle={subtitle}
+          title={title}
+          titleTestId={titleTestId}
+        />
+      )}
       {children}
       {showCloseButton &&
         (isFloating ? (
@@ -351,7 +412,11 @@ Footer.displayName = 'SlideoutFooter';
  * **Variant:** `variant="floating"` is the side drawer guide's creation drawer (app forms get it
  * through `useFormDrawer`); `default` for detail and history.
  *
- * **In AI mode:** `width` 520–640; header with a 16/600 title and a 14/400 secondary subtitle.
+ * **Header:** pass `title`, `subtitle` and `icon` to `SlideoutMenu.Header` rather than composing your
+ * own: it sets the drawer's 16/500 title and 14/400 secondary subtitle, and the title names the
+ * dialog. Children follow as header actions.
+ *
+ * **In AI mode:** `width` 520–640.
  */
 const SlideoutMenu = Menu as typeof Menu & {
   Trigger: typeof AriaDialogTrigger;
