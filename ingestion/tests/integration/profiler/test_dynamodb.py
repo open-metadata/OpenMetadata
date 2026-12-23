@@ -185,5 +185,5 @@ def test_sampler_projects_selected_columns(
     sample = sampler.fetch_sample_data([SQALikeColumn(name=name, type=DataType.STRING) for name in selected_names])
 
     assert scan_requests == expected_requests
-    assert sample.columns == selected_names
+    assert [column.root for column in sample.columns] == selected_names
     assert sorted(sample.rows) == expected_rows
