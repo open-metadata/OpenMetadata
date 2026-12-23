@@ -33,45 +33,54 @@ describe('ELKLayout with column-level edges', () => {
   });
 
   it(
-    'keeps the configured gap between layers however many columns two tables share',
+    'keeps the gap between layers of one edge per table pair however many columns two tables share',
     async () => {
-      const nodes: ElkNode[] = [{ id: 'root', width: NODE_WIDTH, height: 500 }];
-      const edges: ElkExtendedEdge[] = [];
-      for (let i = 0; i < 10; i++) {
-        nodes.push(
-          { id: `upstream${i}`, width: NODE_WIDTH, height: 500 },
-          { id: `downstream${i}`, width: NODE_WIDTH, height: 500 }
-        );
-        for (let column = 0; column < MAPPED_COLUMNS; column++) {
-          edges.push(
-            {
-              id: `upstream${i}.c${column}->root.c${column}`,
-              sources: [`upstream${i}`],
-              targets: ['root'],
-            },
-            {
-              id: `root.c${column}->downstream${i}.c${column}`,
-              sources: ['root'],
-              targets: [`downstream${i}`],
-            }
+      const layOut = async (mappedColumns: number) => {
+        const nodes: ElkNode[] = [
+          { id: 'root', width: NODE_WIDTH, height: 500 },
+        ];
+        const edges: ElkExtendedEdge[] = [];
+        for (let i = 0; i < 10; i++) {
+          nodes.push(
+            { id: `upstream${i}`, width: NODE_WIDTH, height: 500 },
+            { id: `downstream${i}`, width: NODE_WIDTH, height: 500 }
           );
+          for (let column = 0; column < mappedColumns; column++) {
+            edges.push(
+              {
+                id: `upstream${i}.c${column}->root.c${column}`,
+                sources: [`upstream${i}`],
+                targets: ['root'],
+              },
+              {
+                id: `root.c${column}->downstream${i}.c${column}`,
+                sources: ['root'],
+                targets: [`downstream${i}`],
+              }
+            );
+          }
         }
-      }
+        const graph = await ELKLayout.layoutGraph(nodes, edges);
+        const x = new Map(
+          (graph.children ?? []).map((node) => [node.id, node.x ?? 0])
+        );
 
-      const graph = await ELKLayout.layoutGraph(nodes, edges);
-      const x = new Map(
-        (graph.children ?? []).map((node) => [node.id, node.x ?? 0])
-      );
-      const layerGap = Number(
-        ELKLayout.layoutOptions['elk.layered.spacing.nodeNodeBetweenLayers']
-      );
+        return {
+          laidOut: graph.children?.length,
+          upstreamGap: (x.get('root') ?? 0) - (x.get('upstream0') ?? 0),
+          downstreamGap: (x.get('downstream0') ?? 0) - (x.get('root') ?? 0),
+        };
+      };
 
-      expect(graph.children).toHaveLength(nodes.length);
-      expect((x.get('root') ?? 0) - (x.get('upstream0') ?? 0)).toBe(
-        NODE_WIDTH + layerGap
-      );
-      expect((x.get('downstream0') ?? 0) - (x.get('root') ?? 0)).toBe(
-        NODE_WIDTH + layerGap
+      const oneEdgePerPair = await layOut(1);
+      const manyColumns = await layOut(MAPPED_COLUMNS);
+
+      expect(manyColumns).toEqual(oneEdgePerPair);
+      expect(manyColumns.upstreamGap).toBeGreaterThanOrEqual(
+        NODE_WIDTH +
+          Number(
+            ELKLayout.layoutOptions['elk.layered.spacing.nodeNodeBetweenLayers']
+          )
       );
     },
     ELK_LAYOUT_TIMEOUT_MS

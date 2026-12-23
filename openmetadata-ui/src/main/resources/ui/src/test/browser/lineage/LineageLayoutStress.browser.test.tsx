@@ -22,6 +22,11 @@
 import { http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
+import { LineageLayer } from '../../../generated/settings/settings';
+import { useApplicationStore } from '../../../hooks/useApplicationStore';
+import { usePersistentStorage } from '../../../hooks/currentUserStore/useCurrentUserStore';
+import { useLineageStore } from '../../../hooks/useLineageStore';
+import { clearLayoutCache } from '../../../utils/Lineage/Layout/ElkLayoutUtils';
 import { lineageTable, LINEAGE_ROOT, serveLineage } from '../fixtures/lineage';
 import { startHeartbeat } from '../heartbeat';
 import { worker } from '../msw';
@@ -34,15 +39,53 @@ const HEARTBEAT_MS = 50;
 // up as one gap that long; drawn from the worker, the page never blocks that
 // long.
 const MAX_MAIN_THREAD_GAP_MS = scaled(5_000);
+// Above MAX_LINKS_IN_ONE_PASS links the layers nearest the root are drawn
+// first. That pass lays out a few hundred links at most, about 2 s even with
+// a cold worker.
+const MAX_FIRST_VIEW_MS = scaled(5_000);
 
 /**
- * Counts the ELK layout requests sent to a real Web Worker and that worker's
- * answers. Test files share one page, so the worker may already exist when a
+ * Samples the drawn nodes every frame from `start` on: when the first nodes
+ * other than the root were placed, and how many nodes were shown then.
+ */
+const watchFirstView = () => {
+  const firstView = { ms: -1, shown: 0 };
+  let startedAt = 0;
+  let frame = 0;
+  const sample = () => {
+    const shown = useLineageStore
+      .getState()
+      .nodes.filter(
+        (node) =>
+          !node.hidden && (node.position.x !== 0 || node.position.y !== 0)
+      ).length;
+    if (shown > 1) {
+      firstView.ms = performance.now() - startedAt;
+      firstView.shown = shown;
+    } else {
+      frame = requestAnimationFrame(sample);
+    }
+  };
+
+  return {
+    firstView,
+    start: () => {
+      startedAt = performance.now();
+      frame = requestAnimationFrame(sample);
+    },
+    stop: () => cancelAnimationFrame(frame),
+  };
+};
+
+/**
+ * Counts the ELK layout requests sent to a real Web Worker and the answers to
+ * them. Test files share one page, so the worker may already exist when a
  * test starts; patching the prototype sees it either way. elkjs's in-thread
  * fallback is not a Worker, so it never counts.
  */
 const recordWorkerLayouts = () => {
   const record = { sent: 0, answers: 0, failed: false };
+  const layoutIds = new Set<unknown>();
   const watched = new WeakSet<Worker>();
   const postMessage = Worker.prototype.postMessage;
   vi.spyOn(Worker.prototype, 'postMessage').mockImplementation(function (
@@ -57,10 +100,13 @@ const recordWorkerLayouts = () => {
       message.cmd === 'layout';
     if (isLayout) {
       record.sent += 1;
+      layoutIds.add('id' in message ? message.id : undefined);
       if (!watched.has(this)) {
         watched.add(this);
-        this.addEventListener('message', () => {
-          record.answers += 1;
+        this.addEventListener('message', (event: MessageEvent) => {
+          if (layoutIds.has(event.data?.id)) {
+            record.answers += 1;
+          }
         });
         this.addEventListener('error', () => {
           record.failed = true;
@@ -147,6 +193,8 @@ let stopHeartbeat = () => undefined as void;
 afterEach(() => {
   stopHeartbeat();
   vi.restoreAllMocks();
+  // The tests lay out the same graph; a reused layout would skip the worker.
+  clearLayoutCache();
 });
 
 describe('Lineage graph layout under stress', () => {
@@ -180,9 +228,10 @@ describe('Lineage graph layout under stress', () => {
   );
 
   test(
-    'keeps the page responsive while it lays out 2,041 nodes with shared parents',
+    'draws the root neighbourhood first and keeps the page responsive while it lays out 2,041 nodes with shared parents',
     async () => {
       const lineage = buildSharedParentLineage(ROOT_FQN);
+      const firstViewWatch = watchFirstView();
 
       expect(Object.keys(lineage.nodes)).toHaveLength(2_041);
 
@@ -193,6 +242,7 @@ describe('Lineage graph layout under stress', () => {
         http.get('/api/v1/lineage/getLineage', () => {
           // Measure from the request on: the response's parse, layout and render.
           restart();
+          firstViewWatch.start();
 
           return HttpResponse.json(lineage);
         })
@@ -208,6 +258,12 @@ describe('Lineage graph layout under stress', () => {
         })
         .toHaveLength(Object.keys(lineage.nodes).length);
 
+      firstViewWatch.stop();
+
+      // The first view was the root and its 40 direct upstream tables only.
+      expect(firstViewWatch.firstView.shown).toBe(41);
+      expect(firstViewWatch.firstView.ms).toBeLessThan(MAX_FIRST_VIEW_MS);
+
       // A long block is recorded only at the next heartbeat, so let two
       // seconds of heartbeats run after the graph is drawn before reading the
       // longest gap.
@@ -220,6 +276,79 @@ describe('Lineage graph layout under stress', () => {
         .toBeGreaterThan(2_000 / HEARTBEAT_MS);
 
       expect(heartbeat.longestGapMs).toBeLessThan(MAX_MAIN_THREAD_GAP_MS);
+    },
+    scaled(300_000)
+  );
+
+  test(
+    'replaces a running layout with the newest redraw, and lays out redraws asked for together once',
+    async () => {
+      const lineage = buildSharedParentLineage(ROOT_FQN);
+      const total = Object.keys(lineage.nodes).length;
+      const firstViewWatch = watchFirstView();
+      const workerLayouts = recordWorkerLayouts();
+      serveLineage();
+      worker.use(
+        http.get('/api/v1/lineage/getLineage', () => {
+          firstViewWatch.start();
+
+          return HttpResponse.json(lineage);
+        })
+      );
+      const isSettled = () =>
+        !useLineageStore.getState().isRepositioning &&
+        document.querySelectorAll('.react-flow__minimap-node').length === total;
+      const setShowTempTables = (showLineageTempTables: boolean) =>
+        usePersistentStorage
+          .getState()
+          .setUserPreference(
+            useApplicationStore.getState().currentUser?.name ?? '',
+            { showLineageTempTables }
+          );
+
+      await renderApp(`/table/${encodeURIComponent(ROOT_FQN)}/lineage`);
+
+      // The neighbourhood is drawn and the whole graph is being laid out.
+      await expect
+        .poll(() => firstViewWatch.firstView.shown, { timeout: scaled(60_000) })
+        .toBeGreaterThan(0);
+
+      firstViewWatch.stop();
+      useLineageStore
+        .getState()
+        .setActiveLayer([LineageLayer.ColumnLevelLineage]);
+
+      await expect
+        .poll(() => workerLayouts.sent, { timeout: scaled(60_000) })
+        .toBeGreaterThan(2);
+      await expect
+        .poll(isSettled, { timeout: scaled(180_000), interval: 100 })
+        .toBe(true);
+
+      // Two passes for the first draw and two for the redraw; the whole-graph
+      // pass of the first draw was ended before it answered.
+      expect(workerLayouts.sent).toBe(4);
+      expect(workerLayouts.answers).toBe(3);
+
+      // Two redraws asked for in one task: the temp tables effect and the
+      // column-level effect. They run as one draw: one preview, one layout.
+      const sentBefore = workerLayouts.sent;
+      setShowTempTables(false);
+      try {
+        useLineageStore.getState().setActiveLayer([]);
+
+        await expect
+          .poll(() => workerLayouts.sent, { timeout: scaled(60_000) })
+          .toBeGreaterThan(sentBefore);
+        await expect
+          .poll(isSettled, { timeout: scaled(180_000), interval: 100 })
+          .toBe(true);
+
+        expect(workerLayouts.sent - sentBefore).toBe(2);
+        expect(workerLayouts.answers).toBe(workerLayouts.sent - 1);
+      } finally {
+        setShowTempTables(true);
+      }
     },
     scaled(300_000)
   );

@@ -16,6 +16,7 @@ import type {
   ElkNode,
   LayoutOptions,
 } from 'elkjs/lib/elk.bundled.js';
+import { LRUCache } from 'lru-cache';
 import type { Edge, Node } from 'reactflow';
 import { NODE_WIDTH } from '../../../constants/Lineage.constants';
 import { LineageLayer } from '../../../generated/settings/settings';
@@ -51,7 +52,8 @@ const addLink = <T>(linksByNode: Map<string, T[]>, from: string, to: T) => {
  * on its own: a layer is ordered by the mean rank of its parents, so siblings
  * stay together under their parent, and ties keep the input (`createNodes`)
  * order: name, then "Load more" last. Nodes the walk does not reach follow in
- * input order.
+ * input order. `depths` holds how many layers each reached node is from the
+ * root.
  */
 const getLayoutRanks = (nodes: Node[], edges: Edge[]) => {
   const inputIndex = new Map(nodes.map((node, index) => [node.id, index]));
@@ -63,14 +65,18 @@ const getLayoutRanks = (nodes: Node[], edges: Edge[]) => {
   });
 
   const ranks = new Map<string, number>();
+  const depths = new Map<string, number>();
   const root = nodes.find((node) => node.data?.isRootNode);
   if (root) {
     ranks.set(root.id, 0);
+    depths.set(root.id, 0);
   }
 
   [downstreamChildren, upstreamChildren].forEach((childrenByParent) => {
     let layer = root ? [root.id] : [];
+    let depth = 0;
     while (layer.length > 0) {
+      depth += 1;
       const parentRanks = new Map<string, number[]>();
       layer.forEach((parent) => {
         const parentRank = ranks.get(parent) ?? 0;
@@ -88,7 +94,10 @@ const getLayoutRanks = (nodes: Node[], edges: Edge[]) => {
         }))
         .sort((a, b) => a.parentRank - b.parentRank || a.index - b.index)
         .map(({ id }) => id);
-      layer.forEach((id) => ranks.set(id, ranks.size));
+      layer.forEach((id) => {
+        ranks.set(id, ranks.size);
+        depths.set(id, depth);
+      });
     }
   });
 
@@ -98,8 +107,65 @@ const getLayoutRanks = (nodes: Node[], edges: Edge[]) => {
     }
   });
 
-  return ranks;
+  return { ranks, depths };
 };
+
+/**
+ * ELK's layout time grows with the links between nodes, not the node count: a
+ * fan-in of 2,500 nodes lays out in under 2 s while 800 nodes with 1-3 parents
+ * each take 3-5 s. Up to this many links the whole graph is laid out in one
+ * pass; above it the layers nearest the root are laid out and drawn first.
+ * Measurements: ADR:2026-12-23-large-lineage-draws-the-root-neighbourhood-first-and-reuses-layouts
+ */
+export const MAX_LINKS_IN_ONE_PASS = 800;
+
+/** Unique source/target pairs; parallel column-level edges count once. */
+const getLinks = (edges: Edge[]) => [
+  ...new Set(edges.map(({ source, target }) => `${source}\u0000${target}`)),
+];
+
+/**
+ * The deepest layers around the root, at least the first, whose links stay
+ * within `MAX_LINKS_IN_ONE_PASS`.
+ */
+const getPreviewDepth = (links: string[], depths: Map<string, number>) => {
+  const linksByDepth: number[] = [];
+  links.forEach((link) => {
+    const [source, target] = link.split('\u0000');
+    const depth = Math.max(
+      depths.get(source) ?? Infinity,
+      depths.get(target) ?? Infinity
+    );
+    if (Number.isFinite(depth)) {
+      linksByDepth[depth] = (linksByDepth[depth] ?? 0) + 1;
+    }
+  });
+  let depth = 1;
+  let total = linksByDepth[1] ?? 0;
+  while (
+    depth + 1 < linksByDepth.length &&
+    total + (linksByDepth[depth + 1] ?? 0) <= MAX_LINKS_IN_ONE_PASS
+  ) {
+    depth += 1;
+    total += linksByDepth[depth] ?? 0;
+  }
+
+  return depth;
+};
+
+type LayoutedNode = { x: number; y: number; height?: number };
+
+/**
+ * Recent layouts keyed by everything ELK reads (node ids, heights, order,
+ * partitions, links), so a redraw that leaves those as they were (columns or
+ * temp tables toggled back, a node collapsed and expanded again) skips ELK.
+ */
+const LAYOUT_CACHE_SIZE = 8;
+const layoutCache = new LRUCache<string, Map<string, LayoutedNode>>({
+  max: LAYOUT_CACHE_SIZE,
+});
+
+export const clearLayoutCache = () => layoutCache.clear();
 
 const NO_PARTITIONS = new Map<string, number>();
 
@@ -143,13 +209,32 @@ const GROUPED_LAYOUT_OPTIONS: LayoutOptions = {
   'elk.layered.thoroughness': '2',
 };
 
+type Layout = { nodes: Node[]; edges: Edge[] };
+
+/**
+ * Whether `error` is ELKUtil's `LayoutCancelledError`, checked by name so this
+ * module does not import ELKUtil eagerly.
+ */
+const isLayoutCancelled = (error: unknown) =>
+  error instanceof Error && error.name === 'LayoutCancelledError';
+
+/**
+ * Lays out the lineage graph with ELK. Only the newest call is laid out: a
+ * call still running when a newer one starts rejects with an error
+ * `isLayoutCancelled` accepts. When the graph has more than
+ * `MAX_LINKS_IN_ONE_PASS` links and `onPreview` is given, the layers nearest
+ * the root are laid out first and passed to `onPreview` with every other node
+ * and edge hidden, so a large graph shows its neighbourhood within about 2 s
+ * while the whole graph is still being laid out.
+ */
 export const getELKLayoutedElements = async (
   nodes: Node[],
   edges: Edge[],
-  columnsHavingLineage: Map<string, Set<string>> = new Map()
-) => {
+  columnsHavingLineage: Map<string, Set<string>> = new Map(),
+  onPreview?: (preview: Layout) => void
+): Promise<Layout> => {
   const { nodeFilterState, isColumnLevelLineage } = useLineageStore.getState();
-  const ranks = getLayoutRanks(nodes, edges);
+  const { ranks, depths } = getLayoutRanks(nodes, edges);
   const partitions = getGroupingPartitions(nodes, edges);
   const elkNodes: ElkNode[] = nodes.map((node) => {
     const isColumnOnlyFilterActive =
@@ -172,39 +257,94 @@ export const getELKLayoutedElements = async (
       },
     };
   });
+  const links = getLinks(edges);
+  const cacheKey = [
+    ...elkNodes.map(
+      ({ id, height, layoutOptions }) =>
+        `${id}|${height}|${layoutOptions?.['elk.position']}|${
+          layoutOptions?.['elk.partitioning.partition'] ?? ''
+        }`
+    ),
+    ...links,
+  ].join('\n');
 
-  const elkEdges: ElkExtendedEdge[] = edges.map((edge) => ({
-    id: edge.id,
-    sources: [edge.source],
-    targets: [edge.target],
-  }));
-
-  try {
+  const runElk = async (
+    nodesToLayout: ElkNode[],
+    edgesToLayout: Edge[]
+  ): Promise<Map<string, LayoutedNode>> => {
     const ELKLayout = await loadElkLayout();
-    const layoutedGraph = await ELKLayout.layoutGraph(
-      elkNodes,
-      elkEdges,
+    const layoutedGraph = await ELKLayout.layoutLatestGraph(
+      nodesToLayout,
+      edgesToLayout.map(
+        (edge): ElkExtendedEdge => ({
+          id: edge.id,
+          sources: [edge.source],
+          targets: [edge.target],
+        })
+      ),
       partitions ? GROUPED_LAYOUT_OPTIONS : undefined
     );
-    useLineageStore
-      .getState()
-      .setArchitectureLayerPartitions(partitions ?? NO_PARTITIONS);
-    const layoutedMap = new Map(
-      (layoutedGraph?.children ?? []).map((n) => [n.id, n])
+
+    return new Map(
+      (layoutedGraph?.children ?? []).map((n) => [
+        n.id,
+        { x: n.x ?? 0, y: n.y ?? 0, height: n.height },
+      ])
     );
-    const updatedNodes: Node[] = nodes.map((node) => {
-      const layoutedNode = layoutedMap.get(node.id);
+  };
+
+  const placeNodes = (layouted: Map<string, LayoutedNode>, hideRest: boolean) =>
+    nodes.map((node) => {
+      const layoutedNode = layouted.get(node.id);
 
       return {
         ...node,
         position: { x: layoutedNode?.x ?? 0, y: layoutedNode?.y ?? 0 },
         height: layoutedNode?.height ?? node.height,
-        hidden: false,
+        hidden: hideRest && !layoutedNode,
       };
     });
 
-    return { nodes: updatedNodes, edges: edges ?? [] };
+  try {
+    let layouted = layoutCache.get(cacheKey);
+    if (layouted) {
+      // A worker answers in a later task; callers that unmount and remount
+      // the canvas around a redraw rely on that, so a reused layout does too.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    } else {
+      if (onPreview && links.length > MAX_LINKS_IN_ONE_PASS) {
+        const previewDepth = getPreviewDepth(links, depths);
+        const isInPreview = (id: string) =>
+          (depths.get(id) ?? Infinity) <= previewDepth;
+        const isEdgeInPreview = (edge: Edge) =>
+          isInPreview(edge.source) && isInPreview(edge.target);
+        const preview = await runElk(
+          elkNodes.filter((node) => isInPreview(node.id)),
+          edges.filter(isEdgeInPreview)
+        );
+        useLineageStore
+          .getState()
+          .setArchitectureLayerPartitions(partitions ?? NO_PARTITIONS);
+        onPreview({
+          nodes: placeNodes(preview, true),
+          edges: edges.map((edge) =>
+            isEdgeInPreview(edge) ? edge : { ...edge, hidden: true }
+          ),
+        });
+      }
+      layouted = await runElk(elkNodes, edges);
+      layoutCache.set(cacheKey, layouted);
+    }
+    useLineageStore
+      .getState()
+      .setArchitectureLayerPartitions(partitions ?? NO_PARTITIONS);
+
+    return { nodes: placeNodes(layouted, false), edges: edges ?? [] };
   } catch (error) {
+    // A newer layout replaced this one; its redraw draws the canvas.
+    if (isLayoutCancelled(error)) {
+      throw error;
+    }
     // eslint-disable-next-line no-console
     console.error('Error occurred while layouting graph:', error);
     // Nothing is drawn, so no layer columns either.
@@ -214,12 +354,28 @@ export const getELKLayoutedElements = async (
   }
 };
 
+/**
+ * `getELKLayoutedElements` for the Lineage tab: `undefined` when a newer
+ * layout replaced this one before it finished.
+ */
 export const positionNodesUsingElk = async (
   nodes: Node[],
   edges: Edge[],
-  columnsHavingLineage: Map<string, Set<string>>
-) => {
-  const obj = await getELKLayoutedElements(nodes, edges, columnsHavingLineage);
+  columnsHavingLineage: Map<string, Set<string>>,
+  onPreview?: (preview: Layout) => void
+): Promise<Layout | undefined> => {
+  try {
+    return await getELKLayoutedElements(
+      nodes,
+      edges,
+      columnsHavingLineage,
+      onPreview
+    );
+  } catch (error) {
+    if (isLayoutCancelled(error)) {
+      return undefined;
+    }
 
-  return obj;
+    throw error;
+  }
 };

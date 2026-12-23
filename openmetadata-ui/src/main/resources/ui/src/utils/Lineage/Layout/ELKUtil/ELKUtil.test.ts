@@ -30,6 +30,7 @@ describe('ELKLayout', () => {
     expect(ELKLayout.layoutOptions).toEqual({
       'elk.algorithm': 'layered',
       'elk.direction': 'RIGHT',
+      'elk.edgeRouting': 'POLYLINE',
       'elk.spacing.componentComponent': '180',
       'elk.spacing.edgeEdge': '24',
       'elk.spacing.edgeNode': '48',

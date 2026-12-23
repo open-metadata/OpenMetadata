@@ -17,7 +17,13 @@ import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useLineageStore } from '../../../hooks/useLineageStore';
 import type { LineageNodeType } from '../../../interface/lineage.interface';
 import { createNodes } from '../../EntityLineageNodeUtils';
-import { getELKLayoutedElements } from './ElkLayoutUtils';
+import ELKLayout from './ELKUtil/ELKUtil';
+import {
+  clearLayoutCache,
+  getELKLayoutedElements,
+  MAX_LINKS_IN_ONE_PASS,
+  positionNodesUsingElk,
+} from './ElkLayoutUtils';
 
 const table = (fqn: string): LineageNodeType =>
   ({
@@ -72,6 +78,39 @@ const columnOrder = (nodes: Node[], memberIds: Set<string>) =>
 
 // Real elkjs lays out ~70 nodes; shared CI runners exceed the 5 s default.
 const ELK_LAYOUT_TIMEOUT_MS = 30000;
+
+/** 631 nodes in columns of 30, 150 and 450, each with 1-3 parents. */
+const buildMultiParentGraph = () => {
+  const pad = (index: number) => String(index).padStart(3, '0');
+  const root = 'svc.db.root';
+  const column = (depth: number, size: number) =>
+    Array.from({ length: size }, (_, i) => `svc.db.d${depth}_${pad(i)}`);
+  const columns = [column(1, 30), column(2, 150), column(3, 450)];
+  const parentsOf = new Map<string, string[]>(
+    columns[0].map((id) => [id, [root]])
+  );
+  columns.slice(1).forEach((ids, depth) => {
+    const previous = columns[depth];
+    ids.forEach((id, j) =>
+      parentsOf.set(id, [
+        ...new Set(
+          [j * 7, j * 13 + 3, j * 31 + 11]
+            .slice(0, 1 + (j % 3))
+            .map((k) => previous[k % previous.length])
+        ),
+      ])
+    );
+  });
+  const edges = [...parentsOf].flatMap(([child, parents]) =>
+    parents.map((parent) => edge(parent, child))
+  );
+
+  return { root, columns, parentsOf, edges };
+};
+
+beforeEach(() => {
+  clearLayoutCache();
+});
 
 // #40431: ELK reordered each column freely, so a parent's "Load more" landed
 // anywhere among its children and the children were in no particular order.
@@ -225,29 +264,7 @@ describe('createNodes + getELKLayoutedElements ordering', () => {
   it(
     'lays out 631 nodes with 1-3 parents each in seconds, each column ordered by its parents',
     async () => {
-      const pad = (index: number) => String(index).padStart(3, '0');
-      const root = 'svc.db.root';
-      const column = (depth: number, size: number) =>
-        Array.from({ length: size }, (_, i) => `svc.db.d${depth}_${pad(i)}`);
-      const columns = [column(1, 30), column(2, 150), column(3, 450)];
-      const parentsOf = new Map<string, string[]>(
-        columns[0].map((id) => [id, [root]])
-      );
-      columns.slice(1).forEach((ids, depth) => {
-        const previous = columns[depth];
-        ids.forEach((id, j) =>
-          parentsOf.set(id, [
-            ...new Set(
-              [j * 7, j * 13 + 3, j * 31 + 11]
-                .slice(0, 1 + (j % 3))
-                .map((k) => previous[k % previous.length])
-            ),
-          ])
-        );
-      });
-      const edges = [...parentsOf].flatMap(([child, parents]) =>
-        parents.map((parent) => edge(parent, child))
-      );
+      const { root, columns, parentsOf, edges } = buildMultiParentGraph();
 
       const startedAt = Date.now();
       const { nodes: layouted } = await getELKLayoutedElements(
@@ -283,6 +300,172 @@ describe('createNodes + getELKLayoutedElements ordering', () => {
           [...meanParentIndex].sort((a, b) => a - b)
         );
       });
+    },
+    ELK_LAYOUT_TIMEOUT_MS
+  );
+});
+
+describe('getELKLayoutedElements on a redraw and on a large graph', () => {
+  beforeAll(() => {
+    jest.useRealTimers();
+  });
+
+  afterAll(() => {
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it(
+    'reuses the layout of a graph drawn again unchanged, and lays out a changed one',
+    async () => {
+      const layoutGraph = jest.spyOn(ELKLayout, 'layoutLatestGraph');
+      const root = 'svc.db.root';
+      const children = ['svc.db.a', 'svc.db.b', 'svc.db.c'];
+      const nodes = [
+        tableNode(root, true),
+        ...children.map((c) => tableNode(c)),
+      ];
+      const edges = children.map((child) => edge(root, child));
+
+      const first = await getELKLayoutedElements(nodes, edges);
+      const again = await getELKLayoutedElements(nodes, edges);
+
+      expect(layoutGraph).toHaveBeenCalledTimes(1);
+      expect(again.nodes.map((node) => node.position)).toEqual(
+        first.nodes.map((node) => node.position)
+      );
+
+      await getELKLayoutedElements(
+        [...nodes, tableNode('svc.db.d')],
+        [...edges, edge(root, 'svc.db.d')]
+      );
+
+      expect(layoutGraph).toHaveBeenCalledTimes(2);
+    },
+    ELK_LAYOUT_TIMEOUT_MS
+  );
+
+  it(
+    'draws the layers nearest the root first when the graph has more links than one pass takes',
+    async () => {
+      const { root, columns, edges } = buildMultiParentGraph();
+      const nodes = createNodes(
+        shuffle([root, ...columns.flat()].map(table)),
+        [],
+        root,
+        new Map(),
+        new Map()
+      );
+      const previews: { nodes: Node[]; edges: Edge[] }[] = [];
+
+      expect(new Set(edges.map((e) => e.id)).size).toBeGreaterThan(
+        MAX_LINKS_IN_ONE_PASS
+      );
+
+      const { nodes: layouted } = await getELKLayoutedElements(
+        nodes,
+        edges,
+        new Map(),
+        (preview) => previews.push(preview)
+      );
+
+      expect(previews).toHaveLength(1);
+
+      const [preview] = previews;
+      const shown = new Set(
+        preview.nodes.filter((node) => !node.hidden).map((node) => node.id)
+      );
+      const outerColumn = new Set(columns[2]);
+
+      // The first two columns' 330 links fit in one pass; the third's do not.
+      expect(shown).toEqual(new Set([root, ...columns[0], ...columns[1]]));
+      expect(
+        preview.edges
+          .filter((e) => !e.hidden)
+          .some((e) => outerColumn.has(e.source))
+      ).toBe(false);
+
+      // The full layout keeps the order the preview drew.
+      [columns[0], columns[1]].forEach((ids) =>
+        expect(columnOrder(layouted, new Set(ids))).toEqual(
+          columnOrder(preview.nodes, new Set(ids))
+        )
+      );
+
+      expect(layouted.every((node) => !node.hidden)).toBe(true);
+    },
+    ELK_LAYOUT_TIMEOUT_MS
+  );
+
+  it(
+    'rejects a layout still running when a newer one starts, and the newer one draws',
+    async () => {
+      const errorLog = jest
+        .spyOn(console, 'error')
+        .mockImplementation(() => undefined);
+      const root = 'svc.db.root';
+      const older = getELKLayoutedElements(
+        [tableNode(root, true), tableNode('svc.db.old')],
+        [edge(root, 'svc.db.old')]
+      );
+      const newer = getELKLayoutedElements(
+        [tableNode(root, true), tableNode('svc.db.new')],
+        [edge(root, 'svc.db.new')]
+      );
+
+      await expect(older).rejects.toMatchObject({
+        name: 'LayoutCancelledError',
+      });
+      expect((await newer).nodes.map((node) => node.id)).toEqual([
+        root,
+        'svc.db.new',
+      ]);
+      // Being replaced is not a layout error.
+      expect(errorLog).not.toHaveBeenCalled();
+    },
+    ELK_LAYOUT_TIMEOUT_MS
+  );
+
+  it(
+    'answers no layout to the Lineage tab for a layout a newer one replaced',
+    async () => {
+      const root = 'svc.db.root';
+      const older = positionNodesUsingElk(
+        [tableNode(root, true), tableNode('svc.db.old')],
+        [edge(root, 'svc.db.old')],
+        new Map()
+      );
+      const newer = positionNodesUsingElk(
+        [tableNode(root, true), tableNode('svc.db.new')],
+        [edge(root, 'svc.db.new')],
+        new Map()
+      );
+
+      await expect(older).resolves.toBeUndefined();
+      await expect(newer).resolves.toMatchObject({
+        nodes: [{ id: root }, { id: 'svc.db.new' }],
+      });
+    },
+    ELK_LAYOUT_TIMEOUT_MS
+  );
+
+  it(
+    'lays out a graph within one pass without a preview',
+    async () => {
+      const onPreview = jest.fn();
+      const root = 'svc.db.root';
+
+      await getELKLayoutedElements(
+        [tableNode(root, true), tableNode('svc.db.a')],
+        [edge(root, 'svc.db.a')],
+        new Map(),
+        onPreview
+      );
+
+      expect(onPreview).not.toHaveBeenCalled();
     },
     ELK_LAYOUT_TIMEOUT_MS
   );

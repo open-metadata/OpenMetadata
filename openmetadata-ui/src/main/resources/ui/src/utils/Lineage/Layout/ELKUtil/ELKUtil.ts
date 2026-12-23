@@ -32,11 +32,25 @@ const collapseParallelEdges = (edges: ElkExtendedEdge[]) => {
   });
 };
 
+/** A layout that a newer `layoutLatestGraph` call replaced before it finished. */
+export class LayoutCancelledError extends Error {
+  constructor() {
+    super('ELK layout replaced by a newer one');
+    this.name = 'LayoutCancelledError';
+  }
+}
+
 class ELKLayout {
   static elk: ELK;
+  static latestElk?: ELK;
+  static cancelLatest?: () => void;
   static layoutOptions: LayoutOptions = {
     'elk.algorithm': 'layered',
     'elk.direction': 'RIGHT',
+    // React Flow draws the edges and reads only node positions from ELK.
+    // Orthogonal routing (the default) spends about half of a dense graph's
+    // layout time on edge bends nobody sees.
+    'elk.edgeRouting': 'POLYLINE',
     'elk.spacing.componentComponent': '180',
     'elk.spacing.edgeEdge': '24',
     'elk.spacing.edgeNode': '48',
@@ -78,14 +92,63 @@ class ELKLayout {
     edges: ElkExtendedEdge[],
     layoutOptions?: LayoutOptions
   ) {
-    return ELKLayout.getElk().layout({
+    return ELKLayout.getElk().layout(
+      ELKLayout.toGraph(nodes, edges, layoutOptions)
+    );
+  }
+
+  /**
+   * Like `layoutGraph`, but only the newest call is wanted: a call made while
+   * an older one is still running rejects the older one with
+   * `LayoutCancelledError` and ends its worker, so the newer layout starts at
+   * once instead of queueing behind work nobody will draw. Runs on its own
+   * worker, so it never ends a `layoutGraph` call.
+   */
+  static async layoutLatestGraph(
+    nodes: ElkNode[],
+    edges: ElkExtendedEdge[],
+    layoutOptions?: LayoutOptions
+  ) {
+    if (ELKLayout.cancelLatest) {
+      ELKLayout.cancelLatest();
+      ELKLayout.latestElk?.terminateWorker();
+      ELKLayout.latestElk = undefined;
+    }
+    ELKLayout.latestElk ??= new ELKGraph({ workerFactory: createElkWorker });
+
+    let cancel = () => undefined as void;
+    const cancelled = new Promise<never>((_, reject) => {
+      cancel = () => reject(new LayoutCancelledError());
+    });
+    ELKLayout.cancelLatest = cancel;
+
+    try {
+      return await Promise.race([
+        ELKLayout.latestElk.layout(
+          ELKLayout.toGraph(nodes, edges, layoutOptions)
+        ),
+        cancelled,
+      ]);
+    } finally {
+      if (ELKLayout.cancelLatest === cancel) {
+        ELKLayout.cancelLatest = undefined;
+      }
+    }
+  }
+
+  private static toGraph(
+    nodes: ElkNode[],
+    edges: ElkExtendedEdge[],
+    layoutOptions?: LayoutOptions
+  ): ElkNode {
+    return {
       id: 'root',
       layoutOptions: layoutOptions
-        ? { ...this.layoutOptions, ...layoutOptions }
-        : this.layoutOptions,
+        ? { ...ELKLayout.layoutOptions, ...layoutOptions }
+        : ELKLayout.layoutOptions,
       children: nodes,
       edges: collapseParallelEdges(edges),
-    });
+    };
   }
 }
 

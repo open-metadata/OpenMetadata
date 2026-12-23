@@ -12,7 +12,7 @@
  */
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
-import { isEmpty, isEqual, isUndefined, uniqWith } from 'lodash';
+import { isEmpty, isEqual, isUndefined, uniqBy, uniqWith } from 'lodash';
 import { LoadingState } from 'Models';
 import QueryString from 'qs';
 import {
@@ -304,6 +304,56 @@ const fitLineageIntoView = async (
     maxZoom,
     duration: ZOOM_TRANSITION_DURATION,
   });
+};
+
+// The lineage's nodes and its root entity, each once.
+const getUniqueLineageNodes = (lineage: EntityLineageResponse) =>
+  uniqBy(
+    [...(lineage.nodes ?? []), ...(lineage.entity ? [lineage.entity] : [])],
+    'id'
+  );
+
+// A graph large enough for a preview is far too tall to fit at the minimum
+// zoom, so after a preview the view keeps the zoom the preview fitted and
+// follows the root to where the whole layout placed it.
+const getRecenterAfterLayout = (
+  recenter: string | boolean | undefined,
+  isPreviewDrawn: boolean,
+  layoutedNodes: Node[]
+) => {
+  const rootFqn: string | undefined = layoutedNodes.find(
+    (node) => node.data?.isRootNode
+  )?.data.node.fullyQualifiedName;
+
+  return isPreviewDrawn && recenter === true && rootFqn ? rootFqn : recenter;
+};
+
+type PendingRedraw = {
+  lineageData: EntityLineageResponse;
+  recenter?: string | boolean;
+  isFirstTime: boolean;
+  activeReactFlowInstance?: ReactFlowInstance;
+  done: Promise<void>;
+};
+
+// Centers on the requested node (by fqn), or fits the drawn graph when
+// `recenter` is true. Hidden nodes are not drawn yet, so they are skipped.
+const recenterLineage = async (
+  recenter: string | boolean | undefined,
+  drawnNodes: Node[],
+  activeReactFlowInstance: ReactFlowInstance | undefined,
+  zoomValue: number
+): Promise<void> => {
+  if (typeof recenter === 'string') {
+    focusRecenterNode(
+      recenter,
+      drawnNodes.filter((node) => !node.hidden),
+      activeReactFlowInstance,
+      zoomValue
+    );
+  } else if (recenter === true) {
+    await fitLineageIntoView(activeReactFlowInstance, zoomValue);
+  }
 };
 
 // Only the depth in the requested direction is fetched; the opposite
@@ -809,7 +859,11 @@ export const Lineage = ({
     }
   };
 
-  const redrawLineage = useCallback(
+  // Counts redraws, so a layout that finishes after a newer redraw started is
+  // dropped instead of drawing over the newer graph.
+  const redrawCountRef = useRef(0);
+
+  const drawLineage = useCallback(
     async (
       lineageData: EntityLineageResponse,
       recenter?: string | boolean,
@@ -819,23 +873,15 @@ export const Lineage = ({
       if (!activeReactFlowInstance?.viewportInitialized) {
         return;
       }
+      redrawCountRef.current += 1;
+      const redrawId = redrawCountRef.current;
+      const isLatestRedraw = () => redrawId === redrawCountRef.current;
 
       const lineageToDraw = applyTempTableVisibility(
         pruneTempLineage(lineageData),
         showLineageTempTables
       );
-      const seen = new Set<string>();
-      const allNodes = [
-        ...(lineageToDraw.nodes ?? []),
-        ...(lineageToDraw.entity ? [lineageToDraw.entity] : []),
-      ].filter((n) => {
-        if (seen.has(n.id)) {
-          return false;
-        }
-        seen.add(n.id);
-
-        return true;
-      });
+      const allNodes = getUniqueLineageNodes(lineageToDraw);
 
       const isSameLineageData =
         lineageData === entityLineage &&
@@ -862,13 +908,41 @@ export const Lineage = ({
         await new Promise((resolve) => requestAnimationFrame(resolve));
       }
 
+      // A newer redraw that finished during the frame above owns the canvas
+      // and has already cleared `isRepositioning`.
+      if (!isLatestRedraw()) {
+        return;
+      }
+
       setIsRepositioning(true);
+
+      let isPreviewDrawn = false;
+      const drawPreview = (preview: { nodes: Node[]; edges: Edge[] }) => {
+        if (!isLatestRedraw()) {
+          return;
+        }
+        isPreviewDrawn = true;
+        setNodes(preview.nodes);
+        setEdges(preview.edges);
+        recenterLineage(
+          recenter,
+          preview.nodes,
+          activeReactFlowInstance,
+          zoomValue
+        );
+      };
 
       const positionedNodesEdges = await positionNodesUsingElk(
         initialNodes,
         updatedEdges,
-        columnsLineageSet
+        columnsLineageSet,
+        drawPreview
       );
+
+      // No layout means a newer redraw's layout replaced this one.
+      if (!positionedNodesEdges || !isLatestRedraw()) {
+        return;
+      }
 
       setIsRepositioning(false);
 
@@ -882,22 +956,16 @@ export const Lineage = ({
         ...(isFirstTime && { hidden: undefined }),
       }));
 
-      if (typeof recenter === 'string') {
-        focusRecenterNode(
-          recenter,
-          visibleNodes,
-          activeReactFlowInstance,
-          zoomValue
-        );
-      }
-
       setNodes(visibleNodes);
       setEdges(visibleEdges);
       setColumnsHavingLineage(columnsLineageSet);
 
-      if (recenter === true) {
-        await fitLineageIntoView(activeReactFlowInstance, zoomValue);
-      }
+      await recenterLineage(
+        getRecenterAfterLayout(recenter, isPreviewDrawn, visibleNodes),
+        visibleNodes,
+        activeReactFlowInstance,
+        zoomValue
+      );
     },
     [
       entityLineage,
@@ -912,6 +980,58 @@ export const Lineage = ({
       showLineageTempTables,
       zoomValue,
     ]
+  );
+
+  // Redraws asked for in the same task (the effects of one commit, a handler
+  // and an effect) run once with the newest data, since only the last one is
+  // drawn. Redraws in later tasks cancel the layout still running instead.
+  const drawLineageRef = useRef(drawLineage);
+  drawLineageRef.current = drawLineage;
+  const pendingRedrawRef = useRef<PendingRedraw>();
+
+  const redrawLineage = useCallback(
+    (
+      lineageData: EntityLineageResponse,
+      recenter?: string | boolean,
+      isFirstTime = false,
+      activeReactFlowInstance?: ReactFlowInstance
+    ): Promise<void> => {
+      const pending = pendingRedrawRef.current;
+      if (pending) {
+        pending.lineageData = lineageData;
+        pending.recenter = recenter ?? pending.recenter;
+        pending.isFirstTime ||= isFirstTime;
+        pending.activeReactFlowInstance =
+          activeReactFlowInstance ?? pending.activeReactFlowInstance;
+
+        return pending.done;
+      }
+
+      const next: PendingRedraw = {
+        lineageData,
+        recenter,
+        isFirstTime,
+        activeReactFlowInstance,
+        done: Promise.resolve(),
+      };
+      next.done = new Promise<void>((resolve, reject) =>
+        queueMicrotask(() => {
+          pendingRedrawRef.current = undefined;
+          drawLineageRef
+            .current(
+              next.lineageData,
+              next.recenter,
+              next.isFirstTime,
+              next.activeReactFlowInstance ?? reactFlowInstanceRef.current
+            )
+            .then(resolve, reject);
+        })
+      );
+      pendingRedrawRef.current = next;
+
+      return next.done;
+    },
+    []
   );
 
   // Showing or hiding temp tables redraws what is loaded: no refetch, so
