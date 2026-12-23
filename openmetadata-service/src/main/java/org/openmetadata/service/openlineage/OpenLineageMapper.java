@@ -135,7 +135,8 @@ public class OpenLineageMapper {
             output -> resolveOutput(output, updatedBy, resolvedFqns),
             output -> new OpenLineageName(output.getNamespace(), output.getName()),
             unresolvedDatasets);
-    moveOutputsOffLaterOutputs(outputs, resolvedFqns, updatedBy, unresolvedDatasets);
+    moveOutputsOffLaterOutputs(
+        outputs, resolvedFqns, fqnsByName(inputs), updatedBy, unresolvedDatasets);
     List<UnresolvedEntity> unresolvedJobs = new ArrayList<>();
     EdgeDetails details = edgeDetails(event, resolvePipeline(event, unresolvedJobs));
     return new OpenLineageEventPlan(
@@ -169,11 +170,12 @@ public class OpenLineageMapper {
    * Once every output is resolved, an output that shares its table with a later, differently named
    * output is resolved again with all of the event's tables known, which moves the fallback off
    * that table: the missing output is then created, or reported, instead of the edge being written
-   * twice.
+   * twice. {@code inputFqns} holds the inputs' tables, which stay taken whatever the outputs do.
    */
   private void moveOutputsOffLaterOutputs(
       final Map<OpenLineageOutputDataset, EntityReference> outputs,
       final Map<OpenLineageName, Set<String>> resolvedFqns,
+      final Map<OpenLineageName, Set<String>> inputFqns,
       final String updatedBy,
       final Map<String, UnresolvedEntity> unresolved) {
     final List<OpenLineageOutputDataset> ordered = List.copyOf(outputs.keySet());
@@ -182,6 +184,7 @@ public class OpenLineageMapper {
       final OpenLineageName name = new OpenLineageName(output.getNamespace(), output.getName());
       final String fqn = outputs.get(output).getFullyQualifiedName();
       if (fqn != null && fqnsOfLaterOutputs(ordered, outputs, index, name).contains(fqn)) {
+        releaseFqn(output, name, fqn, outputs, resolvedFqns, inputFqns);
         resolveOutputAgain(output, name, outputs, resolvedFqns, updatedBy, unresolved);
       }
     }
@@ -198,6 +201,34 @@ public class OpenLineageMapper {
           later, new OpenLineageName(output.getNamespace(), output.getName()), outputs.get(output));
     }
     return fqnsOfOtherNames(later, name);
+  }
+
+  /**
+   * Stops counting the table an output is moving off as one of its name's tables, so it is not
+   * taken in that name's stead. An input of that name, or another output of that name that stays
+   * on it, keeps it taken.
+   */
+  private static void releaseFqn(
+      final OpenLineageOutputDataset output,
+      final OpenLineageName name,
+      final String fqn,
+      final Map<OpenLineageOutputDataset, EntityReference> outputs,
+      final Map<OpenLineageName, Set<String>> resolvedFqns,
+      final Map<OpenLineageName, Set<String>> inputFqns) {
+    final boolean heldByAnInput = inputFqns.getOrDefault(name, Set.of()).contains(fqn);
+    final boolean heldByAnotherOutput =
+        outputs.entrySet().stream()
+            .anyMatch(
+                entry ->
+                    !entry.getKey().equals(output)
+                        && name.equals(
+                            new OpenLineageName(
+                                entry.getKey().getNamespace(), entry.getKey().getName()))
+                        && fqn.equals(entry.getValue().getFullyQualifiedName()));
+    final Set<String> own = resolvedFqns.get(name);
+    if (own != null && !heldByAnInput && !heldByAnotherOutput) {
+      own.remove(fqn);
+    }
   }
 
   private void resolveOutputAgain(
