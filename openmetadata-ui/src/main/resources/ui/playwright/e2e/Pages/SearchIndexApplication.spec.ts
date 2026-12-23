@@ -307,14 +307,14 @@ test.describe('Search Index Application', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
           headers: { 'Content-Type': 'application/json-patch+json' },
         });
 
-      const seeded = await setSchedule(seededSchedule);
-
-      expect(seeded.ok()).toBe(true);
-
       // The app is shared by the whole server: put its schedule back however
-      // the step ends.
+      // the step ends, even when the seed itself fails after the server saved it.
       let restoreOk = false;
       try {
+        const seeded = await setSchedule(seededSchedule);
+
+        expect(seeded.ok()).toBe(true);
+
         await page.reload({ waitUntil: 'domcontentloaded' });
         await expect(page.getByTestId('cron-string')).toHaveText(
           /\(UTC\+05:30\)$/
