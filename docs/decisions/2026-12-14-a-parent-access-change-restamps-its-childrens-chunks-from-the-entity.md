@@ -1,6 +1,7 @@
 # A parent's owner, domain or tag change restamps its children's chunks from the entity
 
 - **Status:** Accepted
+- **Guard:** `VectorChunkParentChangeIT` and its companion search behavior tests
 - **Revisions:** v1 2026-12-14 (initial); v2 2026-12-14 (headers read before entities, a
   conflicted header cleared, the move scheduled after commit, the listing's parent match and
   shard check, stops and unexpected failures requeued); v3 2026-12-16 (renames, a column's
@@ -15,15 +16,6 @@
   until its refresh ends and renews it meanwhile; the exclusions of reviewers, a re-created name
   and a sub-domain's rewrite stated)
 - **Deciders:** Search and vector search maintainers
-- **Guard:** `VectorChunkParentChangeIT` (both engine pairs: schema, sub-domains at two levels
-  and their data products, data product move, domain / tag / classification / glossary-term
-  rename, domain / nested-domain / tag / soft-deleted tag / glossary-term delete and a name
-  created again, column tags and suite reviewers of test cases, logical suite membership and
-  delete, multi-chunk children, restricted callers), `ChildChunkAccessRefreshTest`,
-  `ScrolledChildPagesTest`, `ChunkSetBoundTest` (access refresh cases), `VectorDocBuilderTest`
-  (access fields and the name field paths), `OrderedLaneExecutorTest` (shed batches),
-  `SearchRepositoryBehaviorTest` (data product move, rename and delete after commit, the queue
-  keys), `SearchIndexRetryWorkerTest` (a queued delete of an entity that is gone)
 - **Related:** #40459, #36141, ADR:2026-11-03-a-failed-background-propagation-is-replayed
 
 ## Context

@@ -257,6 +257,7 @@ ci-rules:
   - ".github/scripts/select_java_it_shard.py"
   - ".github/scripts/summarize_surefire.py"
   - ".github/scripts/validate_ci_rules.sh"
+  - ".github/scripts/tests/test_pr_auto_assign.py"
   - ".github/scripts/tests/test_pr_workflow_security.py"
   - ".github/scripts/tests/test_java_test_guardrails.py"
   - ".github/scripts/tests/test_prune_ghcr_package.py"
