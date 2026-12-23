@@ -50,7 +50,8 @@ EXASOL_SYSTEM_METRICS_QUERY = textwrap.dedent(
     FROM EXA_STATISTICS.EXA_DBA_AUDIT_SQL s
     WHERE s.command_name = :operation
       AND s.success = TRUE
-      AND s.start_time >= ADD_DAYS(SYSTIMESTAMP, -1)
+      AND s.start_time >= CONVERT_TZ(CAST(:window_start AS TIMESTAMP), 'UTC', DBTIMEZONE)
+      AND s.start_time < CONVERT_TZ(CAST(:window_end AS TIMESTAMP), 'UTC', DBTIMEZONE)
       AND UPPER(s.sql_text) REGEXP_LIKE :table_match_pattern
       AND s.sql_text NOT LIKE '/* {"app": "OpenMetadata", %} */%'
       AND s.sql_text NOT LIKE '/* {"app": "dbt", %} */%'

@@ -58,8 +58,8 @@ const KPIFormFields = ({ form, chartItems, isEditing }: KPIFormFieldsProps) => {
   const { t } = useTranslation();
   const metricType = form.watch('metricType');
   const startLabel = t('label.start-entity', { entity: t('label.date') });
-  const todayValue = toPickerValue(DateTime.now());
 
+  // Past days stay pickable (ADR:2026-12-18-kpi-dates-may-be-in-the-past).
   // A start date counts from the start of its day; an end date before it moves the start back.
   const handleStartDate = (value: DateTime | null) => {
     const startDate = value?.startOf('day') ?? null;
@@ -95,17 +95,21 @@ const KPIFormFields = ({ form, chartItems, isEditing }: KPIFormFieldsProps) => {
         control={form.control}
         name="chartType"
         rules={{
-          required: t('message.field-text-is-required', {
-            fieldText: t('label.data-insight-chart'),
-          }),
+          // On edit the chart is read-only and not saved, and a KPI on a chart
+          // other than the four KPI charts has none to show.
+          required:
+            !isEditing &&
+            t('message.field-text-is-required', {
+              fieldText: t('label.data-insight-chart'),
+            }),
         }}>
         {({ field, fieldState }) => (
           <Select
-            isRequired
             data-testid="chartType"
             hint={fieldState.error?.message}
             isDisabled={isEditing}
             isInvalid={fieldState.invalid}
+            isRequired={!isEditing}
             items={chartItems}
             label={t('label.select-a-chart')}
             placeholder={t('label.select-a-chart')}
@@ -228,7 +232,6 @@ const KPIFormFields = ({ form, chartItems, isEditing }: KPIFormFieldsProps) => {
                   data-testid="start-date"
                   id="startDate"
                   isInvalid={Boolean(fieldState.error)}
-                  minValue={todayValue}
                   triggerVariant="input"
                   {...startPicker}
                 />
@@ -256,7 +259,6 @@ const KPIFormFields = ({ form, chartItems, isEditing }: KPIFormFieldsProps) => {
                   data-testid="end-date"
                   id="endDate"
                   isInvalid={Boolean(fieldState.error)}
-                  minValue={todayValue}
                   triggerVariant="input"
                   {...endPicker}
                 />

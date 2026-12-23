@@ -392,6 +392,7 @@ public class PodManager {
                 .withNodeSelector(podSpec.getNodeSelector())
                 .withTolerations(podSpec.getTolerations())
                 .withSecurityContext(podSpec.getSecurityContext())
+                .withVolumes(podSpec.getVolumes())
                 .withContainers(buildContainer(omJob, podSpec, envOverride))
                 .build())
         .build();
@@ -409,6 +410,7 @@ public class PodManager {
         .withImage(podSpec.getImage())
         .withImagePullPolicy(podSpec.getImagePullPolicy())
         .withCommand(podSpec.getCommand())
+        .withVolumeMounts(podSpec.getVolumeMounts())
         .withEnv(sanitizedEnvVars)
         .withResources(podSpec.getResources())
         .withSecurityContext(buildContainerSecurityContext(podSpec))

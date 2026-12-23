@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import { compare } from 'fast-json-patch';
 import { first, isEmpty, isUndefined, last } from 'lodash';
@@ -51,10 +52,12 @@ import { getEntityFQN } from '../../../../utils/FeedUtilsPure';
 import observabilityRouterClassBase from '../../../../utils/ObservabilityRouterClassBase';
 import { getDerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../../utils/PermissionsUtils';
+import { isLaterUpdate } from '../../../../utils/TaskListPureUtils';
 import { getTaskDisplayId } from '../../../../utils/TaskNavigationUtils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
 import { useRequiredParams } from '../../../../utils/useRequiredParams';
 import { useFeedActions } from '../../../ActivityFeed/ActivityFeedProvider/useFeedActions';
+import { TASK_ABOUT_ENTITY_QUERY_KEY } from '../../../discovery/personal-space/InboxPage/useTaskAboutEntity';
 
 export interface UseTestCaseIncidentHeaderProps {
   fetchTaskCount: () => void;
@@ -140,21 +143,28 @@ export const useTestCaseIncidentHeader = ({
     fqn: string;
     dimensionKey?: string;
   }>();
+  const queryClient = useQueryClient();
   const { fetchUpdatedTask } = useFeedActions();
   const incidentTaskId = incidentTask?.id;
   const incidentStateId = getIncidentStateId(incidentTask ?? undefined);
-  // Read only: the incident tab's task view loads the history.
+  // Read only: the history reaches this cache through addStatuses, from this
+  // hook's own transitions and the incident tab's.
   const { statuses: testCaseResolutionStatus, addStatuses } =
     useIncidentHistory(incidentStateId, false);
 
   const publishIncidentStatus = useCallback(
     (status: TestCaseResolutionStatus) => {
       addStatuses([status]);
+      // The open task panel reads severity and history from this query. A
+      // severity edit leaves the task untouched, so refetching it is not enough.
+      void queryClient.invalidateQueries({
+        queryKey: [TASK_ABOUT_ENTITY_QUERY_KEY],
+      });
       if (incidentTaskId) {
         void fetchUpdatedTask(incidentTaskId);
       }
     },
-    [addStatuses, fetchUpdatedTask, incidentTaskId]
+    [addStatuses, fetchUpdatedTask, incidentTaskId, queryClient]
   );
 
   const { ownerDisplayName, ownerRef } = useMemo(() => {
@@ -324,13 +334,33 @@ export const useTestCaseIncidentHeader = ({
   useEffect(() => {
     const status = last(testCaseResolutionStatus);
 
-    if (status?.stateId === incidentStateId) {
-      setTestCaseStatusData(status);
+    // A migrated incident's newer statuses carry the task id, its older ones the
+    // payload's state id; both belong to this incident.
+    if (
+      status?.stateId &&
+      [incidentStateId, incidentTaskId].includes(status.stateId)
+    ) {
+      // The history is a cache. After a change made elsewhere it can be older
+      // than the status this hook fetched, which then stands. A severity edit
+      // moves only updatedAt.
+      setTestCaseStatusData((current) =>
+        isLaterUpdate(
+          current?.updatedAt ?? current?.timestamp,
+          status.updatedAt ?? status.timestamp
+        )
+          ? current
+          : status
+      );
       // Refresh the open-task count on any transition: resolving closes a task and
       // reopening opens one, so gating on Resolved left the tab badge stale after reopen.
       fetchTaskCount();
     }
-  }, [testCaseResolutionStatus, incidentStateId, fetchTaskCount]);
+  }, [
+    testCaseResolutionStatus,
+    incidentStateId,
+    incidentTaskId,
+    fetchTaskCount,
+  ]);
 
   useEffect(() => {
     const inlineStatus = testCaseData?.incidentStatus;

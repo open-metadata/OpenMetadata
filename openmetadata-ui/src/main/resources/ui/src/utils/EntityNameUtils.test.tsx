@@ -11,7 +11,12 @@
  *  limitations under the License.
  */
 import { DEFAULT_DOMAIN_VALUE } from '../constants/constants';
-import { getDomainDisplayName } from './EntityNameUtils';
+import {
+  getColumnDisplayName,
+  getDomainDisplayName,
+  getReadableColumnName,
+  hasDistinctDisplayName,
+} from './EntityNameUtils';
 
 jest.mock('../constants/constants', () => ({
   DEFAULT_DOMAIN_VALUE: 'All Domains',
@@ -30,6 +35,20 @@ jest.mock('i18next', () => ({
 }));
 
 describe('EntityNameUtils unit tests', () => {
+  describe('hasDistinctDisplayName', () => {
+    it.each([
+      [{ name: 'report_id', displayName: 'Sales Report' }, true],
+      [{ name: 'report_id', displayName: 'report_id' }, false],
+      [{ name: 'report_id', displayName: ' report_id ' }, false],
+      [{ name: 'report_id', displayName: '   ' }, false],
+      [{ name: 'report_id', displayName: '' }, false],
+      [{ name: 'report_id' }, false],
+      [undefined, false],
+    ])('returns the expected result for %o', (entity, expected) => {
+      expect(hasDistinctDisplayName(entity)).toBe(expected);
+    });
+  });
+
   describe('getDomainDisplayName', () => {
     it('should return entity name when activeDomainEntityRef is provided', () => {
       const mockEntityRef = {
@@ -88,5 +107,40 @@ describe('EntityNameUtils unit tests', () => {
 
       expect(result).toBe('Engineering Domain');
     });
+  });
+});
+
+describe('getReadableColumnName', () => {
+  it.each([
+    ['Ship Date __reserved__x0b__Local', 'Ship Date  Local'],
+    ['Order Total__reserved__x0b__USD', 'Order Total USD'],
+    ['a__reserved__carriage_return__b', 'a b'],
+    ['a__reserved__newline__b__reserved__tab__c', 'a b c'],
+    ['dim__reserved__colon____reserved__arrow__address', 'dim::>address'],
+    ['say__reserved__quote__hi__reserved__quote__', 'say"hi"'],
+    ['order_total', 'order_total'],
+    ['a__reserved__unknown__b', 'a__reserved__unknown__b'],
+    ['a__reserved__x2f__b', 'a__reserved__x2f__b'],
+  ])('shows %j as %j', (stored, readable) => {
+    expect(getReadableColumnName(stored)).toBe(readable);
+  });
+
+  it('returns an empty string for a missing name', () => {
+    expect(getReadableColumnName(undefined)).toBe('');
+  });
+});
+
+describe('getColumnDisplayName', () => {
+  it('prefers the displayName', () => {
+    expect(
+      getColumnDisplayName({
+        name: 'a__reserved__x0b__b',
+        displayName: 'Custom',
+      })
+    ).toBe('Custom');
+  });
+
+  it('falls back to the readable name', () => {
+    expect(getColumnDisplayName({ name: 'a__reserved__x0b__b' })).toBe('a b');
   });
 });

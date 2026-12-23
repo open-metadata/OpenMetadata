@@ -92,7 +92,7 @@ export const SummaryCard = ({
           </Typography>
         </Box>
         <Typography
-          as="p"
+          as="div"
           data-testid="summary-card-description"
           size="text-lg"
           weight="medium">

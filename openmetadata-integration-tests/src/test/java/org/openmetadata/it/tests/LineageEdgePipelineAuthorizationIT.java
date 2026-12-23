@@ -162,6 +162,27 @@ public class LineageEdgePipelineAuthorizationIT extends McpTestBase {
     assertEdgeAbsent(edge);
   }
 
+  @Test
+  void mcpCannotLinkTablesTheCallerCannotEdit(TestNamespace ns) throws Exception {
+    EdgeTables edge = createEdgeTables(ns);
+    String label = "mcpnoedit";
+    clientForPrincipalWithRules(ns, label, List.of(denyViewingPipelines(ns)));
+    String userName = (ns.shortPrefix() + label).toLowerCase(Locale.ROOT) + "_u";
+    Map<String, Object> arguments =
+        Map.of(
+            "fromEntity", edge.from().getEntityReference(),
+            "toEntity", edge.to().getEntityReference());
+
+    JsonNode result =
+        executeMcpRequest(
+                McpTestUtils.createToolCallRequest("create_lineage", arguments),
+                "Bearer " + tokenFor(userName))
+            .path("result");
+
+    assertEquals(403, result.path("structuredContent").path("statusCode").asInt());
+    assertEdgeAbsent(edge);
+  }
+
   /**
    * A PUT checks the pipeline it newly links before looking it up, so a caller who may not view
    * pipelines is refused alike for one that exists, one that is soft-deleted and one that was never

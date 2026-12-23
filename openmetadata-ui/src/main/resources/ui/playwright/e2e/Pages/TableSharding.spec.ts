@@ -136,92 +136,91 @@ test.describe('BigQuery sharded table identity', { tag: '@Discovery' }, () => {
 
   for (const enabled of [true, false]) {
     // Saving deploys the pipeline, so these cases need the Airflow-backed lane.
-    test(
-      `persists metadata grouping enabled=${enabled} @ingestion`,
-      BROWSER_TEST,
-      async ({ adminPage, browser }) => {
-        test.slow();
-        const serviceName = service.entity.name;
-        const { apiContext, afterAction } = await performAdminLogin(browser);
-        let pipeline: IngestionPipeline | undefined;
-        try {
-          await adminPage.goto(
-            `/service/databaseServices/${encodeURIComponent(
-              serviceName
-            )}/add-ingestion/metadata`
-          );
+    test(`persists metadata grouping enabled=${enabled} @ingestion`, async ({
+      adminPage,
+      browser,
+    }) => {
+      test.slow();
+      const serviceName = service.entity.name;
+      const { apiContext, afterAction } = await performAdminLogin(browser);
+      let pipeline: IngestionPipeline | undefined;
+      try {
+        await adminPage.goto(
+          `/service/databaseServices/${encodeURIComponent(
+            serviceName
+          )}/add-ingestion/metadata`
+        );
+        await adminPage
+          .getByRole('button', { name: /Scope & Behaviour/ })
+          .click();
+        const grouping = adminPage.getByRole('switch', {
+          name: 'Group Sharded Tables',
+        });
+        await expect(grouping).toBeChecked();
+        if (!enabled) {
           await adminPage
-            .getByRole('button', { name: /Scope & Behaviour/ })
+            .getByText('Group Sharded Tables', { exact: true })
             .click();
-          const grouping = adminPage.getByRole('switch', {
-            name: 'Group Sharded Tables',
-          });
-          await expect(grouping).toBeChecked();
-          if (!enabled) {
-            await adminPage
-              .getByText('Group Sharded Tables', { exact: true })
-              .click();
-            await expect(grouping).not.toBeChecked();
-          }
-          await expect(
-            adminPage.getByRole('combobox', {
-              name: 'Exclude Patterns',
-              exact: true,
-            })
-          ).toHaveCount(0);
-          await clickIgnoringToasts(adminPage.getByTestId('next-button'));
-          await adminPage.getByTestId('schedular-on-demand').click();
-          const savedResponse = adminPage.waitForResponse(
-            (response) =>
-              response.url().endsWith('/api/v1/services/ingestionPipelines') &&
-              response.request().method() === 'POST'
-          );
-          const deployedResponse = adminPage.waitForResponse(
-            (response) =>
-              response.url().includes('/services/ingestionPipelines/deploy/') &&
-              response.request().method() === 'POST'
-          );
-          await clickIgnoringToasts(adminPage.getByTestId('next-button'));
-          pipeline = await okJson<IngestionPipeline>(
-            await savedResponse,
-            'Save BigQuery metadata grouping'
-          );
-          expect((await deployedResponse).ok()).toBeTruthy();
-          const saved = await okJson<IngestionPipeline>(
-            await apiContext.get(
-              `/api/v1/services/ingestionPipelines/${pipeline.id}`
-            ),
-            'Read saved metadata grouping'
-          );
-          expect(saved.sourceConfig.config?.shardedTables).toEqual({
-            enabled,
-          });
-          await adminPage.goto(
-            `/service/databaseServices/${encodeURIComponent(
-              serviceName
-            )}/edit-ingestion/${encodeURIComponent(
-              pipeline.fullyQualifiedName ?? ''
-            )}/metadata`
-          );
-          await adminPage
-            .getByRole('button', { name: /Scope & Behaviour/ })
-            .click();
-          if (enabled) {
-            await expect(grouping).toBeChecked();
-          } else {
-            await expect(grouping).not.toBeChecked();
-          }
-        } finally {
-          if (pipeline?.id) {
-            await deleteFixtureEntity(
-              apiContext,
-              `/api/v1/services/ingestionPipelines/${pipeline.id}?hardDelete=true`
-            );
-          }
-          await afterAction();
+          await expect(grouping).not.toBeChecked();
         }
+        await expect(
+          adminPage.getByRole('combobox', {
+            name: 'Exclude Patterns',
+            exact: true,
+          })
+        ).toHaveCount(0);
+        await clickIgnoringToasts(adminPage.getByTestId('next-button'));
+        await adminPage.getByTestId('schedular-on-demand').click();
+        const savedResponse = adminPage.waitForResponse(
+          (response) =>
+            response.url().endsWith('/api/v1/services/ingestionPipelines') &&
+            response.request().method() === 'POST'
+        );
+        const deployedResponse = adminPage.waitForResponse(
+          (response) =>
+            response.url().includes('/services/ingestionPipelines/deploy/') &&
+            response.request().method() === 'POST'
+        );
+        await clickIgnoringToasts(adminPage.getByTestId('next-button'));
+        pipeline = await okJson<IngestionPipeline>(
+          await savedResponse,
+          'Save BigQuery metadata grouping'
+        );
+        expect((await deployedResponse).ok()).toBeTruthy();
+        const saved = await okJson<IngestionPipeline>(
+          await apiContext.get(
+            `/api/v1/services/ingestionPipelines/${pipeline.id}`
+          ),
+          'Read saved metadata grouping'
+        );
+        expect(saved.sourceConfig.config?.shardedTables).toEqual({
+          enabled,
+        });
+        await adminPage.goto(
+          `/service/databaseServices/${encodeURIComponent(
+            serviceName
+          )}/edit-ingestion/${encodeURIComponent(
+            pipeline.fullyQualifiedName ?? ''
+          )}/metadata`
+        );
+        await adminPage
+          .getByRole('button', { name: /Scope & Behaviour/ })
+          .click();
+        if (enabled) {
+          await expect(grouping).toBeChecked();
+        } else {
+          await expect(grouping).not.toBeChecked();
+        }
+      } finally {
+        if (pipeline?.id) {
+          await deleteFixtureEntity(
+            apiContext,
+            `/api/v1/services/ingestionPipelines/${pipeline.id}?hardDelete=true`
+          );
+        }
+        await afterAction();
       }
-    );
+    });
   }
 
   test(

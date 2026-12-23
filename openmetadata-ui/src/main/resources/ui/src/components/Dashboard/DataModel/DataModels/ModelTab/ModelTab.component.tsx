@@ -15,6 +15,7 @@ import { groupBy, isEmpty, omit, uniqBy } from 'lodash';
 import { EntityTags, TagFilterOptions } from 'Models';
 import { lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { INITIAL_PAGING_VALUE } from '../../../../../constants/constants';
 import {
   COMMON_STATIC_TABLE_VISIBLE_COLUMNS,
   DEFAULT_DASHBOARD_DATA_MODEL_VISIBLE_COLUMNS,
@@ -29,14 +30,19 @@ import { TagLabel, TagSource } from '../../../../../generated/type/tagLabel';
 import { usePaging } from '../../../../../hooks/paging/usePaging';
 import { useFqn } from '../../../../../hooks/useFqn';
 import { useFqnDeepLink } from '../../../../../hooks/useFqnDeepLink';
+import { useNameSort } from '../../../../../hooks/useNameSort';
 import { useTreeTagFilter } from '../../../../../hooks/useTreeTagFilter';
 import {
   getDataModelColumnsByFQN,
   searchDataModelColumnsByFQN,
   updateDataModelColumn,
 } from '../../../../../rest/dataModelsAPI';
-import { getEntityName } from '../../../../../utils/EntityNameUtils';
-import { getColumnSorter } from '../../../../../utils/EntitySortUtils';
+import {
+  getColumnDisplayName,
+  getReadableColumnName,
+  hasDistinctDisplayName,
+} from '../../../../../utils/EntityNameUtils';
+import { DISPLAY_NAME_SORT_BY } from '../../../../../utils/EntitySortUtils';
 import { getDerivedPermissionFlags } from '../../../../../utils/PermissionDerivation';
 import { columnFilterIcon } from '../../../../../utils/TableColumn.util';
 import {
@@ -92,6 +98,17 @@ const ModelTab = () => {
     handlePagingChange,
   } = usePaging();
 
+  const resetToFirstPage = useCallback(
+    () => handlePageChange(INITIAL_PAGING_VALUE),
+    [handlePageChange]
+  );
+  const { nameSort, nameColumnSortOrder, handleNameSortChange } =
+    useNameSort(resetToFirstPage);
+  // Without a Name sort the endpoint keeps the data model's stored column order.
+  const columnSortParams = nameSort
+    ? ({ sortBy: DISPLAY_NAME_SORT_BY, sortOrder: nameSort } as const)
+    : {};
+
   const { data: dataModel, permissions } =
     useGenericContext<DashboardDataModel>();
   const { fullyQualifiedName: entityFqn, deleted: isReadOnly } = dataModel;
@@ -135,11 +152,13 @@ const ModelTab = () => {
               offset,
               fields: TabSpecificField.TAGS,
               q: searchQuery,
+              ...columnSortParams,
             })
           : await getDataModelColumnsByFQN(entityFqn, {
               limit: pageSize,
               offset,
               fields: TabSpecificField.TAGS,
+              ...columnSortParams,
             });
 
         const data = pruneEmptyChildren(response.data) || [];
@@ -155,7 +174,7 @@ const ModelTab = () => {
       }
       setColumnsLoading(false);
     },
-    [entityFqn, pageSize, handlePagingChange]
+    [entityFqn, pageSize, handlePagingChange, nameSort]
   );
 
   const handleColumnsPageChange = useCallback(
@@ -350,7 +369,8 @@ const ModelTab = () => {
         width: 250,
         fixed: 'left',
         className: 'cursor-pointer text-link-color',
-        sorter: getColumnSorter<Column, 'name'>('name'),
+        sorter: true,
+        sortOrder: nameColumnSortOrder,
         onCell: (record: Column) => ({
           onClick: (event: React.MouseEvent) =>
             handleColumnClick(record, event),
@@ -358,15 +378,21 @@ const ModelTab = () => {
         }),
         render: (_, record: Column) => {
           const { displayName } = record;
+          const readableName = getReadableColumnName(record.name);
 
           return (
             <DisplayName
               displayName={displayName}
+              entityName={record.name}
               entityType={EntityType.DASHBOARD_DATA_MODEL}
               hasEditPermission={editDisplayNamePermission}
               id={record.fullyQualifiedName ?? ''}
-              name={record.name}
+              name={readableName}
               parentEntityFqn={entityFqn}
+              showName={hasDistinctDisplayName({
+                displayName,
+                name: readableName,
+              })}
               onEditDisplayName={handleEditColumnData}
             />
           );
@@ -463,6 +489,7 @@ const ModelTab = () => {
       handleColumnClick,
       editDisplayNamePermission,
       handleEditColumnData,
+      nameColumnSortOrder,
     ]
   );
 
@@ -494,7 +521,11 @@ const ModelTab = () => {
         searchProps={searchProps}
         size="small"
         staticVisibleColumns={COMMON_STATIC_TABLE_VISIBLE_COLUMNS}
-        onChange={handleTableChange}
+        onChange={(pagination, filters, sorter, extra) =>
+          extra.action === 'sort'
+            ? handleNameSortChange(pagination, filters, sorter, extra)
+            : handleTableChange(pagination, filters)
+        }
       />
 
       {editColumnDescription && (
@@ -504,7 +535,7 @@ const ModelTab = () => {
           <ModalWithMarkdownEditor
             header={`${t('label.edit-entity', {
               entity: t('label.column'),
-            })}: "${getEntityName(editColumnDescription)}"`}
+            })}: "${getColumnDisplayName(editColumnDescription)}"`}
             placeholder={t('label.enter-field-description', {
               field: t('label.column'),
             })}

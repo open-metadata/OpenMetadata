@@ -1,5 +1,6 @@
 package org.openmetadata.it.tests;
 
+import static java.util.stream.Collectors.toMap;
 import static java.util.stream.Collectors.toSet;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -29,6 +30,8 @@ import java.util.function.Function;
 import java.util.stream.LongStream;
 import java.util.stream.Stream;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
@@ -41,7 +44,9 @@ import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.PipelineServiceTestFactory;
+import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.util.DenyPolicyPrincipals;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreatePipeline;
@@ -75,11 +80,14 @@ import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.PipelineExecutionTrend;
 import org.openmetadata.schema.type.PipelineExecutionTrendList;
 import org.openmetadata.schema.type.PipelineMetrics;
+import org.openmetadata.schema.type.PipelineObservability;
+import org.openmetadata.schema.type.PipelineObservabilityResponse;
 import org.openmetadata.schema.type.PipelineRuntimeTrend;
 import org.openmetadata.schema.type.PipelineRuntimeTrendList;
 import org.openmetadata.schema.type.PipelineSummary;
 import org.openmetadata.schema.type.Status;
 import org.openmetadata.schema.type.StatusType;
+import org.openmetadata.schema.type.TableObservabilityData;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.Task;
 import org.openmetadata.schema.type.api.BulkOperationResult;
@@ -94,6 +102,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.alerting.matching.AlertMatching;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.PipelineRepository;
+import org.openmetadata.service.jdbi3.TableRepository;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.FullyQualifiedName;
@@ -116,6 +125,7 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
   private static final String PIPELINE_METRICS_PATH = "/v1/pipelines/metrics";
   // 2100-01-01: the trend endpoints require a window, and this one covers every recorded run.
   private static final long AGGREGATE_WINDOW_END_TS = 4_102_444_800_000L;
+  private static final Duration CHANGE_EVENTS_TIMEOUT = Duration.ofSeconds(30);
 
   {
     supportsLineage = true;
@@ -128,17 +138,36 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
     supportsDataContract = true;
   }
 
+  private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("PipelineResourceIT");
+  private static volatile PipelineService sharedService;
+
+  @BeforeAll
+  static void createSharedService() {
+    sharedService = PipelineServiceTestFactory.createAirflow(CLASS_NAMESPACE);
+  }
+
+  @AfterAll
+  static void deleteSharedService() {
+    sharedService = null;
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private PipelineService resolveService(TestNamespace ns) {
+    PipelineService service = sharedService;
+    return service != null && ns.belongsTo(PipelineResourceIT.class)
+        ? service
+        : PipelineServiceTestFactory.createAirflow(ns);
+  }
+
   // ===================================================================
   // ABSTRACT METHOD IMPLEMENTATIONS (Required by BaseEntityIT)
   // ===================================================================
 
   @Override
   protected CreatePipeline createMinimalRequest(TestNamespace ns) {
-    PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
-
     CreatePipeline request = new CreatePipeline();
     request.setName(ns.prefix("pipeline"));
-    request.setService(service.getFullyQualifiedName());
+    request.setService(resolveService(ns).getFullyQualifiedName());
     request.setDescription("Test pipeline created by integration test");
 
     return request;
@@ -146,11 +175,9 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
 
   @Override
   protected CreatePipeline createRequest(String name, TestNamespace ns) {
-    PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
-
     CreatePipeline request = new CreatePipeline();
     request.setName(name);
-    request.setService(service.getFullyQualifiedName());
+    request.setService(resolveService(ns).getFullyQualifiedName());
 
     return request;
   }
@@ -2228,12 +2255,17 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
         .pipelines()
         .addPipelineStatus(fqn, airflowRun(becomesFailedKey, StatusType.Failed, laterTaskStart));
 
+    // The server stores change events asynchronously, so the last one may land after its response.
+    List<JsonNode> events =
+        Awaitility.await("four change events for pipeline " + pipeline.getId())
+            .pollInterval(Duration.ofMillis(200))
+            .atMost(CHANGE_EVENTS_TIMEOUT)
+            .until(() -> pipelineUpdateEvents(client, pipeline.getId(), since), e -> e.size() >= 4);
     Map<ChangeEvent, Set<UUID>> written = new LinkedHashMap<>();
-    pipelineUpdateEvents(client, pipeline.getId(), since)
-        .forEach(
-            event ->
-                written.put(
-                    JsonUtils.convertValue(event, ChangeEvent.class), Set.of(UUID.randomUUID())));
+    events.forEach(
+        event ->
+            written.put(
+                JsonUtils.convertValue(event, ChangeEvent.class), Set.of(UUID.randomUUID())));
     assertEquals(4, written.size(), "every write is stored and emits its change event");
 
     List<Long> alerted =
@@ -2655,6 +2687,128 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
     assertNotNull(updatedPipeline.getPipelineStatus());
     assertEquals(StatusType.Successful, updatedPipeline.getPipelineStatus().getExecutionStatus());
     assertEquals(pipelineStatus.getTimestamp(), updatedPipeline.getPipelineStatus().getTimestamp());
+  }
+
+  /**
+   * A table observed by pipeline {@code dag_10} belongs to it alone: not to {@code dag_1}, whose FQN
+   * prefixes it, nor to {@code DAG_10}, which differs only in case. {@code dag_10} also gets nothing
+   * from {@code dagx10}: a {@code LIKE} on its key reads {@code _} as any character and matched it.
+   */
+  @Test
+  void get_pipelineObservability_matchesTheExactPipeline_200_OK(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+    final String baseName = ns.prefix("observed");
+    final Pipeline observed = createPipelineNamed(service, baseName + "_dag_10");
+    final Pipeline prefixNamesake = createPipelineNamed(service, baseName + "_dag_1");
+    final Pipeline caseVariant = createPipelineNamed(service, baseName + "_DAG_10");
+    final Pipeline wildcardNamesake = createPipelineNamed(service, baseName + "_dagx10");
+    final DatabaseSchema schema =
+        DatabaseSchemaTestFactory.createSimple(ns, DatabaseServiceTestFactory.createPostgres(ns));
+    final Table table = TableTestFactory.createSimple(ns, schema.getFullyQualifiedName());
+    final Table wildcardTable =
+        TableTestFactory.createWithName(ns, schema.getFullyQualifiedName(), "wildcard_table");
+    client
+        .tables()
+        .addPipelineObservability(
+            table.getId(),
+            List.of(new PipelineObservability().withPipeline(observed.getEntityReference())));
+    client
+        .tables()
+        .addPipelineObservability(
+            wildcardTable.getId(),
+            List.of(
+                new PipelineObservability().withPipeline(wildcardNamesake.getEntityReference())));
+
+    final Map<String, Integer> impactedAssetsByPipeline =
+        listPipelineSummaries(client, service.getName(), baseName, 10, null).getData().stream()
+            .collect(
+                toMap(PipelineSummary::getPipelineName, PipelineSummary::getImpactedAssetsCount));
+
+    assertAll(
+        () ->
+            assertEquals(
+                Map.of(
+                    observed.getName(), 1,
+                    prefixNamesake.getName(), 0,
+                    caseVariant.getName(), 0,
+                    wildcardNamesake.getName(), 1),
+                impactedAssetsByPipeline),
+        () -> assertEquals(List.of(table.getId()), observedTableIds(client, observed)),
+        () -> assertEquals(List.of(), observedTableIds(client, prefixNamesake)),
+        () -> assertEquals(List.of(), observedTableIds(client, caseVariant)),
+        () ->
+            assertEquals(
+                List.of(wildcardTable.getId()), observedTableIds(client, wildcardNamesake)));
+  }
+
+  @Test
+  void listPipelineSummaries_groupsSharedTablesAcrossExtensionPages(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+    final String baseName = ns.prefix("shared");
+    final Pipeline first = createPipelineNamed(service, baseName + "_a");
+    final Pipeline second = createPipelineNamed(service, baseName + "_b");
+    final DatabaseSchema schema =
+        DatabaseSchemaTestFactory.createSimple(ns, DatabaseServiceTestFactory.createPostgres(ns));
+    final Table shared = TableTestFactory.createSimple(ns, schema.getFullyQualifiedName());
+    final Table other =
+        TableTestFactory.createWithName(ns, schema.getFullyQualifiedName(), "other");
+    final PipelineObservability observation =
+        new PipelineObservability().withPipeline(first.getEntityReference());
+    client
+        .tables()
+        .addPipelineObservability(
+            shared.getId(),
+            List.of(
+                observation,
+                new PipelineObservability().withPipeline(second.getEntityReference())));
+    client.tables().addPipelineObservability(other.getId(), List.of(observation));
+
+    final var summaries =
+        listPipelineSummaries(client, service.getName(), baseName, 10, null).getData().stream()
+            .collect(toMap(PipelineSummary::getPipelineName, PipelineSummary::getImpactedAssets));
+    assertEquals(
+        Set.of(shared.getFullyQualifiedName(), other.getFullyQualifiedName()),
+        Set.copyOf(summaries.get(first.getName())));
+    assertEquals(List.of(shared.getFullyQualifiedName()), summaries.get(second.getName()));
+
+    final var dao = Entity.getCollectionDAO().entityExtensionDAO();
+    final List<String> keys =
+        List.of(first, second).stream()
+            .map(
+                p ->
+                    TableRepository.TABLE_PIPELINE_OBSERVABILITY_EXTENSION
+                        + "."
+                        + p.getFullyQualifiedName())
+            .toList();
+    final var page = dao.listExtensionKeys(keys, "", "", 1);
+    assertEquals(1, page.size());
+    final var cursor = page.getFirst();
+    final var rest = dao.listExtensionKeys(keys, cursor.extension(), cursor.id().toString(), 2);
+    assertEquals(2, rest.size());
+    assertEquals(keys.getFirst(), rest.getFirst().extension());
+    assertEquals(Set.of(shared.getId(), other.getId()), Set.of(cursor.id(), rest.getFirst().id()));
+    assertEquals(keys.getLast(), rest.getLast().extension());
+    assertEquals(shared.getId(), rest.getLast().id());
+  }
+
+  private static List<UUID> observedTableIds(
+      final OpenMetadataClient client, final Pipeline pipeline) {
+    final String response =
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/pipelines/name/"
+                    + URLEncoder.encode(pipeline.getFullyQualifiedName(), StandardCharsets.UTF_8)
+                    + "/observability",
+                null);
+    return JsonUtils.readValue(response, PipelineObservabilityResponse.class)
+        .getTableObservabilityData()
+        .stream()
+        .map(TableObservabilityData::getTableId)
+        .toList();
   }
 
   // ===================================================================

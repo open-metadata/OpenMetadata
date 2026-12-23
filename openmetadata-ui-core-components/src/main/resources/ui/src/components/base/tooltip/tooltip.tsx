@@ -1,13 +1,20 @@
-import type { ReactNode } from 'react';
+import type {
+  ButtonHTMLAttributes,
+  ReactElement,
+  ReactNode,
+  Ref,
+  RefAttributes,
+} from 'react';
 import type { Placement } from 'react-aria';
-import { useFocusable } from 'react-aria';
+import { mergeProps, useFocusable } from 'react-aria';
 import type {
   ButtonProps as AriaButtonProps,
   PressEvent,
   TooltipProps as AriaTooltipProps,
   TooltipTriggerComponentProps as AriaTooltipTriggerComponentProps,
 } from 'react-aria-components';
-import { forwardRef, isValidElement, useRef } from 'react';
+import { mergeRefs } from '@react-aria/utils';
+import { cloneElement, forwardRef, isValidElement, useRef } from 'react';
 import {
   Button as AriaButton,
   OverlayArrow as AriaOverlayArrow,
@@ -21,9 +28,9 @@ import { cx } from '@/utils/cx';
 // a <div> containing a <button>). Tooltip only inspects the top-level element type;
 // wrapping such a container would produce a button-in-button (invalid HTML / a11y).
 // The caller is responsible for ensuring the direct child has no interactive descendants.
-// 'button' is intentionally excluded: react-aria's hover system attaches via
-// cloneElement and does not reliably fire on native buttons. Wrapping in an
-// AriaButton ensures the tooltip trigger uses react-aria's own useHover/usePress.
+// 'button' is excluded: a native button gets the trigger's hover and focus
+// handlers through NativeButtonTrigger instead of a wrapping AriaButton, which
+// would nest one button inside another.
 const NATIVELY_FOCUSABLE_HTML = new Set([
   'a',
   'details',
@@ -160,6 +167,28 @@ const SpanTrigger = ({
   );
 };
 
+// A native <button> child is the trigger itself: useFocusable reads
+// TooltipTrigger's FocusableContext (hover, focus, aria, ref) and the handlers
+// are merged onto the button, chained with its own. Wrapping it in an
+// AriaButton instead would nest a button inside a button.
+type NativeButtonProps = ButtonHTMLAttributes<HTMLButtonElement> &
+  RefAttributes<HTMLButtonElement>;
+
+const NativeButtonTrigger = ({
+  children,
+}: {
+  children: ReactElement<NativeButtonProps>;
+}) => {
+  const ref = useRef<HTMLButtonElement>(null);
+  const { focusableProps } = useFocusable({}, ref);
+  const childRef = (children as { ref?: Ref<HTMLButtonElement> }).ref;
+
+  return cloneElement(children, {
+    ...mergeProps(focusableProps, children.props),
+    ref: mergeRefs(ref, childRef),
+  });
+};
+
 /**
  * **What it is:** a short hint on hover or focus.
  *
@@ -221,14 +250,27 @@ export const Tooltip = ({
     }
     const type = children.type;
 
-    return typeof type === 'string' && !NATIVELY_FOCUSABLE_HTML.has(type);
+    return (
+      typeof type === 'string' &&
+      type !== 'button' &&
+      !NATIVELY_FOCUSABLE_HTML.has(type)
+    );
   })();
+
+  const nativeButtonChild =
+    !shouldWrap &&
+    isValidElement<NativeButtonProps>(children) &&
+    children.type === 'button'
+      ? children
+      : null;
 
   const disabledWrapClassName =
     // No `w-max`: that pinned the wrapper to max-content, so a disabled
     // full-width trigger shrank where the same trigger enabled would not.
     // `triggerClassName` still wins via cx if a consumer needs to set width.
-    'tw:inline-flex tw:cursor-not-allowed tw:*:pointer-events-none';
+    // The wrapper, not the disabled control, takes keyboard focus, so it draws
+    // the design-system ring (else Chromium's default 1px auto outline shows).
+    'tw:inline-flex tw:cursor-not-allowed tw:*:pointer-events-none tw:rounded-lg tw:outline-focus-ring tw:focus-visible:outline-2 tw:focus-visible:outline-offset-2';
 
   const trigger_ = shouldWrap ? (
     isDisabledChild ? (
@@ -266,6 +308,8 @@ export const Tooltip = ({
         {children}
       </AriaButton>
     )
+  ) : nativeButtonChild ? (
+    <NativeButtonTrigger>{nativeButtonChild}</NativeButtonTrigger>
   ) : (
     children
   );

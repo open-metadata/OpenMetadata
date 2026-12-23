@@ -109,14 +109,8 @@ JOBS = {
         JAVA_RUNS,
         frozenset({"integration-test-build"}),
     ),
-    "it-postgres-opensearch": Job(
-        "Java integration tests (PostgreSQL + OpenSearch)",
-        "platform",
-        JAVA_RUNS,
-        frozenset({"integration-test-build"}),
-    ),
-    "it-postgres-elasticsearch-redis": Job(
-        "Java integration tests (PostgreSQL + Elasticsearch + Redis)",
+    "it-postgres-opensearch-redis": Job(
+        "Java integration tests (PostgreSQL + OpenSearch + Redis)",
         "platform",
         JAVA_RUNS,
         frozenset({"integration-test-build"}),

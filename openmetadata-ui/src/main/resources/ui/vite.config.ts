@@ -17,7 +17,6 @@ import path from 'path';
 import { defineConfig, loadEnv, type PluginOption, type Rolldown } from 'vite';
 import viteCompression from 'vite-plugin-compression';
 import { nodePolyfills } from 'vite-plugin-node-polyfills';
-import svgr from 'vite-plugin-svgr';
 import tsconfigPaths from 'vite-tsconfig-paths';
 import { createChunkClassifier, type ModuleGraph } from './vite/chunks';
 import {
@@ -91,7 +90,6 @@ export default defineConfig(async ({ mode }) => {
       serviceIconsAsFiles(),
       tailwindcss(),
       react(),
-      svgr(),
       tsconfigPaths(),
       nodePolyfills({
         include: ['process', 'buffer'],
@@ -126,21 +124,30 @@ export default defineConfig(async ({ mode }) => {
     ].filter(Boolean) as PluginOption[],
 
     resolve: {
-      alias: {
-        lodash: 'lodash-es',
-        process: 'process/browser',
-        Quill: path.resolve(__dirname, 'node_modules/quill'),
-        '@': path.resolve(__dirname, 'src'),
+      alias: [
+        // Only the bare specifier: a dependency's CommonJS `require('lodash/defaultsDeep')`
+        // (json-schema-merge-allof, which RJSF uses to merge `allOf`) needs real lodash,
+        // because lodash-es would hand it a module namespace instead of the function.
+        { find: /^lodash$/, replacement: 'lodash-es' },
+        { find: 'process', replacement: 'process/browser' },
+        {
+          find: 'Quill',
+          replacement: path.resolve(__dirname, 'node_modules/quill'),
+        },
+        { find: '@', replacement: path.resolve(__dirname, 'src') },
         // Luxon ships both an ESM (build/es6/luxon.mjs) and a CJS (build/node/luxon.js)
         // entry. Without this alias, transitive deps that `require('luxon')` (via the
         // CJS path) and our own ESM `import { DateTime } from 'luxon'` end up pulling
         // in BOTH builds — visualizer shows 466 KB of luxon in the bundle. Forcing
         // every resolution through the ESM entry deduplicates.
-        luxon: path.resolve(
-          __dirname,
-          'node_modules/luxon/build/es6/luxon.mjs'
-        ),
-      },
+        {
+          find: 'luxon',
+          replacement: path.resolve(
+            __dirname,
+            'node_modules/luxon/build/es6/luxon.mjs'
+          ),
+        },
+      ],
       extensions: ['.ts', '.tsx', '.js', '.jsx', '.css', '.less', '.svg'],
       // Resolve dependencies through their node_modules-relative path rather
       // than following symlinks out of the project root. Two setups need this:
@@ -378,6 +385,7 @@ export default defineConfig(async ({ mode }) => {
 
     optimizeDeps: {
       include: [
+        '@zip.js/zip.js/lib/zip-core-native.js',
         'antlr4',
         '@azure/msal-browser',
         '@azure/msal-react',
@@ -400,9 +408,6 @@ export default defineConfig(async ({ mode }) => {
         'echarts/renderers',
         'echarts-for-react/esm/core',
       ],
-      esbuildOptions: {
-        target: 'esnext',
-      },
     },
 
     cacheDir: 'node_modules/.vite',

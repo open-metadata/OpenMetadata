@@ -51,7 +51,9 @@ export const GenericTab = ({ type }: GenericTabProps) => {
     return layout?.map((widget: WidgetConfig) => {
       return (
         <div
-          data-grid={widget}
+          // DynamicHeightWidget reports fractional rows, so a widget shorter than one
+          // row has h < 1; the grid's default minH of 1 would reject that height.
+          data-grid={{ minH: 0, ...widget }}
           data-testid={widget.i}
           id={widget.i}
           key={widget.i}>

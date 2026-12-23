@@ -1490,30 +1490,28 @@ export const testTableSorting = async (
     return (await firstCell.textContent())?.trim();
   };
 
-  const initialValue = await getFirstCellValue();
+  // Compare the two sort directions with each other, not with the default order: a server-sorted
+  // Name column orders by display name while the default follows name, so the same row can lead
+  // both. The list refetches after a click, so wait for the header to take the new order first.
+  const initialSort = await header.getAttribute('aria-sort');
+  await header.click();
+  await expect
+    .poll(() => header.getAttribute('aria-sort'))
+    .not.toBe(initialSort);
+  await waitForAllLoadersToDisappear(page);
+  const firstDirectionValue = await getFirstCellValue();
 
   await header.click();
-  await waitForAllLoadersToDisappear(page);
-  await header.click();
-  await waitForAllLoadersToDisappear(page);
 
-  const afterFirstClickValue = await getFirstCellValue();
-
-  expect(afterFirstClickValue).not.toBe(initialValue);
-
-  await header.click();
-  await waitForAllLoadersToDisappear(page);
-
-  const afterSecondClickValue = await getFirstCellValue();
-
-  expect(afterSecondClickValue).not.toBe(afterFirstClickValue);
+  await expect.poll(getFirstCellValue).not.toBe(firstDirectionValue);
 };
 
 export const testTableSearch = async (
   page: Page,
   searchIndex: string,
   searchTerm: string,
-  notVisibleText: string
+  notVisibleText: string,
+  visibleText = searchTerm
 ) => {
   await waitForAllLoadersToDisappear(page);
 
@@ -1528,7 +1526,7 @@ export const testTableSearch = async (
     // The term also appears in the search box, so assert on presence/absence
     // of *visible* matches rather than on a single element.
     await expect(
-      page.getByText(searchTerm).filter({ visible: true })
+      page.getByText(visibleText).filter({ visible: true })
     ).not.toHaveCount(0, { timeout: 5_000 });
     await expect(
       page.getByText(notVisibleText).filter({ visible: true })

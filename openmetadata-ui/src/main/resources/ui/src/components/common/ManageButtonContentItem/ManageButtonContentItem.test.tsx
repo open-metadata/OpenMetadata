@@ -41,6 +41,15 @@ describe('ManageButtonContentItem component', () => {
     ).toBeInTheDocument();
   });
 
+  it('renders a block-level name without nesting it in a paragraph', () => {
+    const { container } = render(
+      <ManageButtonItemLabel {...mockProps} name={<div>block name</div>} />
+    );
+
+    expect(screen.getByText('block name')).toBeInTheDocument();
+    expect(container.querySelector('p div')).toBeNull();
+  });
+
   it('should render as disabled when disabled', async () => {
     render(<ManageButtonItemLabel {...mockProps} disabled />);
 

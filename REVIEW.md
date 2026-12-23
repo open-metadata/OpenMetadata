@@ -138,8 +138,17 @@ self-review. They answer "is the change worth it?", which the per-finding list d
   - MCP tools, change-event payloads and write responses (redact on create, PUT, PATCH, pin, delete);
   - deep-linked UI routes;
   - both halves of a paired operation (follower add **and** remove);
-  - totals: compute `total` after RBAC filtering, or it reveals how many hits were hidden;
+  - totals: compute `total` after RBAC filtering, or it reveals how many hits were hidden. That
+    includes counts a separate query computes, and the entity-count pages those counts describe are
+    cut from the same filtered set, so those pages and their counts agree. A paged search puts the
+    caller's search access in its query (`AccessScope.forUser`, which follows the Search
+    enforcement setting), so the offset, the page and the total count the same rows; a total cut page by page changes between pages and ends paging early;
   - background jobs: `ImpersonationContext` is a thread-local and is not copied into jobs.
+- **Authorizing where a walk starts authorizes only that asset.** Any read that returns an asset's
+  neighbours applies the shared view filter to every neighbour, edge and edge attachment (pipeline,
+  SQL, column mappings) for the effective caller. This covers lineage, impact and root-cause walks
+  and relationship graphs. A domain prune is not a view check. A path with no caller returns no
+  neighbours. Counts come from the filtered set.
 - **A returned document is decided by what it names, not only by whether it may be returned.** A
   search hit, lineage node or other stored document can carry other assets inside it: an
   `upstreamLineage` entry's upstream asset, an embedded pipeline or stored procedure, the column
@@ -148,6 +157,11 @@ self-review. They answer "is the change worth it?", which the per-finding list d
   (`UpstreamLineageEntries` via `SearchLineagePermissionFilter`), in one batch per response, not per
   hit and not in a new copy of the rule
   (ADR:2026-12-11-search-hits-name-only-the-lineage-the-caller-can-view).
+- **Inherited fields in derived records follow their canonical source.** When a search write
+  matches multiple levels of descendants, verify that each field still follows the closest
+  applicable source. Cover assignments, replacements and removals, including descendants behind
+  an intermediate override. Bound descendant lookups and search request payloads independently
+  of catalog size.
 - **Guards fail closed.** A guard rejects, or treats the caller as unprivileged, when its key input
   is absent:
   - an optional `type` parameter;
@@ -561,15 +575,43 @@ These go red on the PR. Update them in the same change:
 
 ## Tests
 
+### Tests in this PR
+
+Read the PR's Test plan first. Then fill this table in the review summary, one row per test the PR
+adds, changes or deletes:
+
+| Test | Kind | Package | Behaviour it proves | Verdict |
+
+Verdict is one of: keep; wrong kind (E2, `.claude/rules/java-tests.md`); wrong package (R8, I9,
+`.claude/rules/java-it.md`); duplicate of <test> (E5); cannot fail (E4); drop (name the rule); a
+changed behaviour with no test (E11).
+
+Severity:
+- 🔴 A changed behaviour with no test; a test that cannot fail; a test whose only assertion is a
+  mock call (E4).
+- 🔴 Production code changed only so a test can reach it (U5): a member widened to protected or
+  public, `@VisibleForTesting` on anything but a package-private member, or a member, parameter,
+  flag or branch that only tests use.
+- 🔴 An IT that changes or asserts on state it did not create (R3, R4; I1, I2), or a new serial
+  class whose subject is not server-wide or whose Javadoc does not say why (I5).
+- 🔴 A test of the wrong kind in the merge-queue lanes (a benchmark, a test that needs no server);
+  a lane or kind tag on a method; an IT taken out of the merge queue because it is slow (R1, I10).
+- 🔴 A new test that matches a playbook pattern P1 to P17 (`openmetadata-integration-tests/IT_PLAYBOOK.md`,
+  section 3), unless an interim rule allows its shape (E3, I5, I10, R2a, R2b, R2c).
+- 🟡 Over-testing (E1, E3, E5): name the test to drop or merge.
+- 🟡 Logic in a test or an unclear failure message (E8), including an unnamed wait (I7); large data
+  without a reason (E10); a parameterized case with no name for its case, or a one-case
+  `@ParameterizedTest` (E12).
+
 ### Which change needs which test
 
 | Change | The test that must exist |
 |---|---|
-| A new or changed endpoint, query param or payload | An IT in `openmetadata-integration-tests/` asserting the exact status and body, including the 403 path and paging |
+| A new or changed endpoint, query param or payload | An IT for each behaviour the change adds or alters, asserting the exact status and body. Create, get, patch, delete, list, paging, fields and 403 come from the conformance check (E3); until it exists, from `BaseEntityIT` |
 | A governance, authorization or write-path fix | A regression IT that fails before the fix (null PATCH, omitted PUT field, bulk, inherited fields) |
 | A security bypass, or a new read path that must mask | A REST and MCP regression for a reader who can view the entity but not the PII |
 | A workflow node or trigger change | An IT that runs the real Flowable process; unit tests cannot prove the call-activity output mapping |
-| A SQL migration, collation or index change | Testcontainers on MySQL **and** Postgres, with legacy rows, version snapshots and a no-op second run |
+| A SQL migration, collation or index change | An IT whose `@World` declares a starting schema, run on the MySQL and Postgres profiles, with legacy rows and a no-op second run. Until `@World` exists: an IT placed and laned as `.claude/rules/java-it.md` I9 and I10 say, on both profiles, with legacy rows and a no-op second run |
 | A search field, mapping or refresh change | An IT on a real engine, including documents written in the old shape |
 | A switch or mapping that gains a value | A case in the existing table-driven test |
 | A page's behaviour, or a fix to the classic page and its AI-mode twin | A browser test (`*.browser.test.tsx`) for each surface, asserting what the user sees and the request the page sent |
@@ -609,12 +651,18 @@ Ask which assertion goes red if the fix is reverted. The shapes seen in this win
 
 - **Shared state.**
   - Mutating a shared `@BeforeAll` fixture that another method asserts on, in a concurrently run IT
-    class.
+    class (I11), or data one parameterized case shares with another (E12).
   - PATCHing the shared `admin` user's roles while other specs run.
   - Deleting fixtures you did not create (KPIs, tags).
   - Comparing counts against totals that other workers change.
-  - An IT that touches process-global state needs `@Isolated` or a shared `@ResourceLock`;
-    `@Execution(SAME_THREAD)` serializes only within the class.
+  - Changing, or asserting on, state the test did not create. An IT creates its own data under its
+    `TestNamespace` and filters every list, search, count and event check to that data. A new
+    `@Isolated`, GLOBAL `@ResourceLock` or `@Tag(TestLane.SERIAL)` makes the whole suite wait. It is
+    a 🔴 finding unless the class's subject is server-wide (`.claude/rules/java-it.md`, I5) and its
+    Javadoc names the shared state and why it cannot be scoped. A resource that a few
+    known classes share takes a named `@ResourceLock` from `SharedResourceLocks`, on every class
+    that writes it (READ_WRITE) or reads it (READ). `@Execution(SAME_THREAD)` serializes only
+    within the class.
 - **Construction and cleanup.** Create entities in `beforeAll`, not at module scope (a 409 on
   retry). Register cleanup before the fallible create, in a `finally`. A `beforeAll` runs once per
   worker group, not once per file.
@@ -626,6 +674,8 @@ Ask which assertion goes red if the fix is reverted. The shapes seen in this win
   - Never re-click a toggle inside a retry; check `aria-expanded` on the real trigger.
   - Sleeps in disguise (`awaitQuietly` on a latch nobody counts down) are still sleeps.
   - An exception inside `Awaitility.untilAsserted` aborts the poll on the first attempt.
+  - A Java wait without an alias, a literal timeout, or a `during(...)` window that does not prove
+    an absence (I7).
 - **Eventual consistency.** Wait for every fixture you assert on to be indexed, not just the last
   one. Filter polls by your own FQN instead of relying on default page limits. A refetch that
   races a 202 background delete reads stale data.
@@ -638,16 +688,8 @@ Ask which assertion goes red if the fix is reverted. The shapes seen in this win
 
 ### A green check must have run the change
 
-<!-- The ITs are out of the merge queue for now. To turn them back on, uncomment this paragraph
-and delete the next one.
 PR CI runs Java unit tests, Jest and the browser tests it selects by impact. The ITs and Playwright
 run in the merge queue, so run them with
-`make java_affected_run` and `make playwright_affected_run`. Also check:
--->
-PR CI runs Java unit tests, Jest and the browser tests it selects by impact. Playwright runs in the
-merge queue; the ITs run nightly and not in the merge queue for now
-(ADR:2026-12-10-java-integration-lanes-are-out-of-the-merge-queue-until-they-fit-their-limit), so
-nothing before merge runs them unless the author does. Run them with
 `make java_affected_run` and `make playwright_affected_run`. Also check:
 
 - that `skip-pr-checks` did not skip the job, nor a fork or Dependabot origin (those PRs skip the jobs that
@@ -770,8 +812,6 @@ Anything below is enforced by CI, or authors rejected it repeatedly in this wind
   (ADR:2026-11-20-a-method-returns-once): a new or changed production method with more than one
   `return`, or a `return` that is not its last statement, is a 🟡 finding. Throws are fine. Size
   rules target production code, not tests or verbatim backports.
-- **`@Isolated` or `@Execution(SAME_THREAD)`** on an IT that touches process-global state. That is a
-  supported group (74 IT files use it), not a breach of the concurrent-IT rule.
 - **Icon imports**, except a net-new import of a glyph that `@openmetadata/ui-core-components/icons`
   already exports. Never flag service logos routed through `ServiceIconUtils.ts`.
 - **Backports byte-identical to `main`.** Review only whether the backport builds and behaves on the

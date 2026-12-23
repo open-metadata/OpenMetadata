@@ -123,6 +123,24 @@ def test_filter_drops_nested_column_test_case_instead_of_crashing():
     assert "nested column" in status.failed.call_args[0][0].error
 
 
+def test_filter_recognizes_nested_column_with_literal_quote_and_dot():
+    table = Table(
+        id=uuid.uuid4(),
+        name="users",
+        columns=[
+            Column(name="address", dataType=DataType.STRUCT, children=[Column(name='a"b.c', dataType=DataType.VARCHAR)])
+        ],
+    )
+    kept, _, status = _filter(
+        _make_test_definition([DataType.VARCHAR]),
+        table=table,
+        column='address."a__reserved__quote__b.c"',
+    )
+
+    assert kept == []
+    assert "targets nested column" in status.failed.call_args[0][0].error
+
+
 def test_filter_fails_a_link_whose_column_is_missing_instead_of_crashing():
     """Resolving a column gone from the table must fail the test case, not the whole runner."""
     kept, _, status = _filter(_make_test_definition([DataType.INT]), table=_make_table(), column="dropped")

@@ -484,3 +484,55 @@ describe('Bundle suite details (Classic mode)', () => {
     scaled(90_000)
   );
 });
+
+describe('Bundle suite details (AI mode)', () => {
+  test(
+    'the rename modal overlay covers the page tabs',
+    async () => {
+      const { suite, server } = serveSuite(1);
+      await renderAiApp(
+        `/observability/test-suites/${suite.fullyQualifiedName}`
+      );
+
+      const tabList = page.getByTestId('tabs-root').getByRole('tablist');
+
+      await expect.element(tabList, { timeout: scaled(60_000) }).toBeVisible();
+
+      // Hit-testing alone cannot see a scrim the tabs paint through (or a transparent one), so
+      // compare the tab strip's rendered pixels before and after the modal opens.
+      const beforeModal = await page.screenshot({
+        element: tabList,
+        save: false,
+      });
+
+      await userEvent.click(page.getByTestId('manage-button'));
+      await userEvent.click(page.getByRole('menuitem', { name: /Rename/ }));
+
+      const dialog = page.getByTestId('entity-name-modal');
+
+      await expect.element(dialog.getByText('Edit Display Name')).toBeVisible();
+
+      const afterModal = await page.screenshot({
+        element: tabList,
+        save: false,
+      });
+
+      expect(afterModal).not.toBe(beforeModal);
+
+      const tabs = tabList.element().getBoundingClientRect();
+      const hit = document.elementFromPoint(
+        tabs.left + tabs.width / 2,
+        tabs.top + tabs.height / 2
+      );
+
+      // The topmost element at the tabs' centre is the overlay holding the dialog.
+      expect(hit?.contains(dialog.element())).toBe(true);
+      // The tabs' z-10 stays scoped to the page shell, under the scrim.
+      await expect
+        .element(page.getByTestId('test-suite-detail-page'))
+        .toHaveStyle({ isolation: 'isolate' });
+      expect(server.patches).toEqual([]);
+    },
+    scaled(90_000)
+  );
+});
