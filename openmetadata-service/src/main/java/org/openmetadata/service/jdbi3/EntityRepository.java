@@ -3858,8 +3858,14 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     entities.forEach(this::storeRelationships);
   }
 
-  protected final void bulkInsertRelationships(
+  /**
+   * Inserts the relationships whose endpoints both exist and returns those it wrote. A restore of
+   * the previous version skips an endpoint deleted since; any other missing endpoint fails the write.
+   */
+  protected final List<CollectionDAO.EntityRelationshipObject> bulkInsertRelationships(
       List<CollectionDAO.EntityRelationshipObject> relationships) {
+    final AtomicReference<List<CollectionDAO.EntityRelationshipObject>> written =
+        new AtomicReference<>(List.of());
     if (!nullOrEmpty(relationships)) {
       // Keep insert order deterministic to reduce deadlock probability under concurrent writes.
       List<CollectionDAO.EntityRelationshipObject> orderedRelationships =
@@ -3892,8 +3898,10 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
             if (!writable.isEmpty()) {
               daoCollection.relationshipDAO().bulkInsertTo(writable);
             }
+            written.set(writable);
           });
     }
+    return written.get();
   }
 
   protected final CollectionDAO.EntityRelationshipObject newRelationship(
@@ -13730,9 +13738,16 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
                     .relation(relationshipType.ordinal())
                     .build());
           }
-          bulkInsertRelationships(optimizedRelationships);
+          // Only the edges written reach RDF: a restore skips endpoints deleted since.
+          final Set<String> linked = new HashSet<>();
+          for (var edge : bulkInsertRelationships(optimizedRelationships)) {
+            linked.add(
+                fromId.toString().equals(edge.getFromId()) ? edge.getToId() : edge.getFromId());
+          }
+          final List<EntityReference> written =
+              added.stream().filter(ref -> linked.contains(ref.getId().toString())).toList();
           RdfUpdater.addRelationships(
-              edgesOf(fromEntityType, fromId, relationshipType, added, true));
+              edgesOf(fromEntityType, fromId, relationshipType, written, true));
         } else {
           // For non-bidirectional relationships, just create forward relationships
           List<UUID> addedIds =
