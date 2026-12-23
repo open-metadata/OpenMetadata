@@ -22,14 +22,16 @@ import type { EntityReference } from '../../../generated/type/entityReference';
 
 export default function RegistryOwner({
   owners,
+  avatarSize = 20,
 }: {
   owners?: EntityReference[];
+  avatarSize?: 20 | 24;
 }) {
   const { t } = useTranslation();
 
   return owners?.length ? (
     <OwnerAvatarStack
-      avatarSize={20}
+      avatarSize={avatarSize}
       owners={toOwnerRefs(owners)}
       variant="subtle"
     />
@@ -38,7 +40,10 @@ export default function RegistryOwner({
       align="center"
       className="tw:min-w-0 tw:text-xs tw:text-tertiary"
       gap={2}>
-      <span className="tw:flex tw:size-5 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-full tw:border tw:border-dashed tw:border-primary tw:bg-secondary">
+      <span
+        className={`${
+          avatarSize === 24 ? 'tw:size-6' : 'tw:size-5'
+        } tw:flex tw:shrink-0 tw:items-center tw:justify-center tw:rounded-full tw:border tw:border-dashed tw:border-primary tw:bg-secondary`}>
         <User01 aria-hidden className="tw:size-3 tw:text-fg-quaternary" />
       </span>
       {t('label.unassigned')}

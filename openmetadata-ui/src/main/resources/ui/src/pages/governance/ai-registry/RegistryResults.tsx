@@ -19,9 +19,7 @@ import {
   ButtonUtility,
   DataProductTag,
   DomainTag,
-  OwnerAvatarStack,
   Table,
-  toOwnerRefs,
 } from '@openmetadata/ui-core-components';
 import { ClipboardCheck } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
@@ -43,6 +41,7 @@ import {
 } from './RegistryBrowse.utils';
 import RegistryBoardView from './RegistryBoardView';
 import RegistryCardView from './RegistryCardView';
+import RegistryOwner from './RegistryOwner';
 import {
   getRegistryPresentation,
   getRegistryStatusColor,
@@ -118,35 +117,6 @@ export default function RegistryResults({ rows, view }: RegistryResultsProps) {
     ) : (
       '—'
     );
-  const renderOwner = (row: RegistryRow) => {
-    if (!row.owners?.length) {
-      const { unassignedAvatar, unassignedLabel } = REGISTRY_TABLE_STYLES;
-
-      return (
-        <Box align="center" gap={2}>
-          <span
-            aria-hidden
-            className={`${unassignedAvatar} tw:shrink-0 tw:rounded-full tw:border tw:border-dashed tw:border-primary`}
-          />
-          <span
-            className={classNames(
-              unassignedLabel,
-              'tw:font-medium tw:text-error-primary'
-            )}>
-            {t('label.unassigned')}
-          </span>
-        </Box>
-      );
-    }
-
-    return (
-      <OwnerAvatarStack
-        avatarSize={24}
-        owners={toOwnerRefs(row.owners)}
-        variant="subtle"
-      />
-    );
-  };
   const requestDetails = (row: RegistryRow) => {
     const task = tasksByAsset.get(row.id);
     if (!task) {
@@ -234,7 +204,13 @@ export default function RegistryResults({ rows, view }: RegistryResultsProps) {
       <span>{t('label.none')}</span>
     );
 
-    return { name, label, domains, products, owner: renderOwner(row) };
+    return {
+      name,
+      label,
+      domains,
+      products,
+      owner: <RegistryOwner avatarSize={24} owners={row.owners} />,
+    };
   };
   if (view === 'board') {
     return <RegistryBoardView reviewAction={reviewLink} rows={rows} />;

@@ -221,8 +221,6 @@ export const REGISTRY_TABLE_STYLES = {
   tile: 'tw:size-7',
   icon: 'tw:size-4',
   name: 'tw:text-[13.5px] tw:leading-4',
-  unassignedAvatar: 'tw:size-6',
-  unassignedLabel: 'tw:text-[13px]',
 };
 
 export const REGISTRY_TABLE_PILL =
