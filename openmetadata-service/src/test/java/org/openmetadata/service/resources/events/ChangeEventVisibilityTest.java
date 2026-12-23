@@ -74,6 +74,8 @@ class ChangeEventVisibilityTest {
     repositories = new HashMap<>();
     registerClass(Entity.TABLE, Table.class);
     registerClass(Entity.DOMAIN, Domain.class);
+    repositories.put(Entity.TABLE, repository(Entity.TABLE));
+    repositories.put(Entity.GLOSSARY_TERM, repository(Entity.GLOSSARY_TERM));
   }
 
   @AfterEach
@@ -140,6 +142,21 @@ class ChangeEventVisibilityTest {
 
     assertEquals(List.of(table), result);
     assertEquals(List.of(Entity.GLOSSARY_TERM), checkedTypes());
+  }
+
+  @Test
+  void eventOfATypeWithoutARepositoryIsDroppedBeforeTheViewCheck() {
+    final ChangeEvent feedback =
+        event(UUID.randomUUID(), RECOGNIZER_FEEDBACK, EventType.ENTITY_CREATED);
+    final ChangeEvent table = event(UUID.randomUUID(), Entity.TABLE, EventType.ENTITY_UPDATED);
+    when(viewPermissionFilter.viewableIds(eq(securityContext), anyList()))
+        .thenReturn(Set.of(table.getEntityId()));
+
+    final List<ChangeEvent> result =
+        visibility(false, type -> true).filter(securityContext, List.of(feedback, table));
+
+    assertEquals(List.of(table), result);
+    assertEquals(List.of(Entity.TABLE), checkedTypes());
   }
 
   @Test

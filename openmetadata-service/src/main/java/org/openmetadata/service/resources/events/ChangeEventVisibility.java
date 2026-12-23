@@ -133,6 +133,8 @@ public class ChangeEventVisibility {
     final List<ChangeEvent> entityChecked =
         wellFormed.stream()
             .filter(event -> !isConversation(event) && mayHide.test(event.getEntityType()))
+            // A type with no repository cannot be checked, so its events are left out unchecked.
+            .filter(event -> checks.repositories().apply(event.getEntityType()) != null)
             .toList();
     final Set<ChangeEvent> readable = readableOfChecked(securityContext, entityChecked);
     return wellFormed.stream()
