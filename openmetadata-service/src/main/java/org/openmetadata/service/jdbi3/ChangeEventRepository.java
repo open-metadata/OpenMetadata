@@ -19,6 +19,7 @@ import static org.openmetadata.schema.type.EventType.ENTITY_RESTORED;
 import static org.openmetadata.schema.type.EventType.ENTITY_SOFT_DELETED;
 import static org.openmetadata.schema.type.EventType.ENTITY_UPDATED;
 
+import com.google.common.annotations.VisibleForTesting;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.IdentityHashMap;
@@ -43,10 +44,11 @@ public class ChangeEventRepository {
   private final CollectionDAO.ChangeEventDAO dao;
 
   public ChangeEventRepository() {
-    this.dao = Entity.getCollectionDAO().changeEventDAO();
+    this(Entity.getCollectionDAO().changeEventDAO());
     Entity.setChangeEventRepository(this);
   }
 
+  @VisibleForTesting
   ChangeEventRepository(CollectionDAO.ChangeEventDAO dao) {
     this.dao = dao;
   }
@@ -91,6 +93,7 @@ public class ChangeEventRepository {
     return list(query, filter, filterBatchSize(query.limit()));
   }
 
+  @VisibleForTesting
   ResultList<ChangeEvent> list(
       Query query, UnaryOperator<List<ChangeEvent>> filter, int batchLimit) {
     ResultList<ChangeEvent> result;
