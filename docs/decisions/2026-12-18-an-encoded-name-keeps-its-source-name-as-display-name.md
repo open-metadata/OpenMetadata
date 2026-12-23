@@ -29,7 +29,6 @@ a readable name.
 - The server keeps a column display name already stored when a bot sends a new one, so a name a
   user edited is never overwritten; the rule only fills empty ones.
 - Tables ingested before this change get their display names on the next ingestion run.
-- On main the table Columns tab leads with `displayName` and shows `name` under it (#40321), and
-  the UI decodes that stored name for display (#41028). Both are outside this change; with them,
-  a re-ingested table shows the same text on both lines, and that view should hide the second line
-  when it equals the display name.
+- On 2.1 the table Columns tab leads with `name` and shows `displayName` under it, and the UI
+  decodes that stored name for display (#41028). A re-ingested table then shows the same text on
+  both lines until that view hides the second line when it equals the readable name (#41386).
