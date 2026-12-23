@@ -46,6 +46,16 @@ public final class LineageRowCopier {
   private static final int PAGE_ROWS = 500;
   private static final int LOG_EVERY_PAGES = 100;
 
+  /**
+   * PostgreSQL gathers statistics on a new table only after a minute or so. Until then it scans the
+   * tables for each page, slower with every page, so they are gathered here as the tables grow.
+   */
+  private static final Set<Integer> STATISTICS_AFTER_PAGES = Set.of(5, 50, 500);
+
+  private static final String GATHER_STATISTICS =
+      "ANALYZE lineage_node, lineage_edge, lineage_edge_detail, lineage_column,"
+          + " lineage_column_edge, lineage_text";
+
   /** Edges the rows state, those that differed and were written, and those no row has any more. */
   public record Result(long edges, long differed, long removed) {
     public boolean agreed() {
@@ -66,6 +76,7 @@ public final class LineageRowCopier {
   private static final Result NOTHING = new Result(0, 0, 0);
 
   private final Handle handle;
+  private final ConnectionType dialect;
   private final Mode mode;
   private final LineageRows rows;
   private final StoredFacts stored;
@@ -73,6 +84,7 @@ public final class LineageRowCopier {
 
   private LineageRowCopier(final Handle handle, final ConnectionType dialect, final Mode mode) {
     this.handle = handle;
+    this.dialect = dialect;
     this.mode = mode;
     this.rows = new LineageRows(handle, dialect);
     this.stored = new StoredFacts(handle);
@@ -99,6 +111,9 @@ public final class LineageRowCopier {
       final List<Row> current = page;
       total = total.plus(handle.inTransaction(transaction -> comparePage(current)));
       pages++;
+      if (dialect == ConnectionType.POSTGRES && STATISTICS_AFTER_PAGES.contains(pages)) {
+        handle.execute(GATHER_STATISTICS);
+      }
       if (pages % LOG_EVERY_PAGES == 0) {
         LOG.info("Lineage tables: {} edges compared so far", total.edges());
       }

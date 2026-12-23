@@ -43,7 +43,7 @@ The 2.2.0 migration fills the tables. Copying, repairing and checking are one op
 ## Consequences
 
 - A changed edge costs about 5 to 9 ms more to write, and an unchanged one under 1 ms.
-- The upgrade copies about 1,500 edges a second on MySQL and 2,800 on PostgreSQL.
+- The upgrade copies about 1,500 edges a second on MySQL and 2,500 on PostgreSQL.
 - An older server that still writes during a rolling upgrade, or `lineage.writeTables: false`, leaves
   the tables behind. Run `check-lineage --repair` afterwards.
 - Code that writes or deletes an `UPSTREAM` row itself must call `LineageStores.writeTables`.
