@@ -302,16 +302,23 @@ class ProfilerTest(TestCase):
         metrics = profiler._prepare_table_metrics()
         self.assertEqual(2, len(metrics))
 
-    def test_value_rank_is_scheduled_as_window_metric(self):
+    def test_internal_value_rank_preserves_column_profile(self):
         profiler = Profiler(
             Metrics.valueRank.value,
+            Metrics.valuesCount.value,
+            Metrics.mean.value,
             profiler_interface=self.sqa_profiler_interface,
-            include_columns=[ColumnProfilerConfig(columnName="age", metrics=["valueRank"])],
+            include_columns=[ColumnProfilerConfig(columnName="age", metrics=["valueRank", "valuesCount", "mean"])],
         )
 
-        jobs = [job for job in profiler._prepare_column_metrics() if job.metrics]
+        assert not any(job.metrics for job in profiler._prepare_column_metrics() if job.metric_type == MetricTypes.Window)
+        profiler.compute_metrics()
+        profile = profiler.get_profile()
+        age_profile = next(col_profile for col_profile in profile.columnProfile if col_profile.name == "age")
 
-        assert [(job.metric_type, job.metrics) for job in jobs] == [(MetricTypes.Window, [Metrics.valueRank.value])]
+        assert age_profile.valuesCount == 2
+        assert age_profile.mean == 30.5
+        assert "valueRank" not in profiler.column_results["age"]
 
     def test_profiler_with_timeout(self):
         """check timeout is properly used"""

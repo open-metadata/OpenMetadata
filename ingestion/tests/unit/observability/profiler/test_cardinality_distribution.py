@@ -23,6 +23,7 @@ from metadata.profiler.metrics.hybrid.cardinality_distribution import (
 )
 from metadata.profiler.metrics.static.count import Count
 from metadata.profiler.metrics.static.distinct_count import DistinctCount
+from metadata.profiler.metrics.window.value_rank import ValueRank
 
 
 class Base(DeclarativeBase):
@@ -73,6 +74,22 @@ def pandas_distribution(values: list[str]) -> dict:
     )
     assert result is not None
     return result
+
+
+def test_value_rank_orders_grouped_values_by_frequency():
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        session.add_all(CategoryRow(category=value) for value in ["20", "20", "30"])
+        session.commit()
+        ranks = (
+            session.query(CategoryRow.category, ValueRank(CategoryRow.category).fn())
+            .group_by(CategoryRow.category)
+            .all()
+        )
+    engine.dispose()
+
+    assert dict(ranks) == {"20": 1, "30": 2}
 
 
 @pytest.mark.parametrize(

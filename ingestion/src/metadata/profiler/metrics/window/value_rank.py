@@ -32,6 +32,15 @@ class ValueRank(StaticMetric):
         return "valueRank"
 
     @classmethod
+    def is_computed_metric(cls) -> bool:
+        """Only usable inside a grouped query, such as CardinalityDistribution.
+
+        The standalone window runner returns a single row, and ColumnProfile
+        has no field for per-value ranks.
+        """
+        return False
+
+    @classmethod
     def is_window_metric(cls):
         return True
 
