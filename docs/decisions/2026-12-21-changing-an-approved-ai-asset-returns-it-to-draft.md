@@ -24,6 +24,6 @@ An MCP server whose ingested tools change needs another review. A PUT that omits
 
 ## Amendment 2026-12-22: an approval applies only to the reviewed definition
 
-Opening a review task records a fingerprint of the definition. Approving the task is refused with 409 when the definition has changed since, for applications, models, MCP servers and prompt templates. Skills already check the submitted version. A change of metadata outside the definition does not matter, and neither does a change that was undone.
+Opening a review task records a fingerprint of the definition: a SHA-256 hash of the reviewed fields with sorted keys, stored under the task as the `registry.reviewedDefinition` extension. Approving the task is refused with 409 when the definition has changed since, for applications, models, MCP servers and prompt templates. Skills already check the submitted version. A change of metadata outside the definition does not matter, and neither does a change that was undone.
 
 Rejecting is always possible. A bot's edit opens no new task, so rejecting and submitting again is the way out. A task opened before this change has no fingerprint and keeps its earlier behavior.

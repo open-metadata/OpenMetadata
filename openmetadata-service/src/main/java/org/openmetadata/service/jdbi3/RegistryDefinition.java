@@ -128,7 +128,24 @@ public final class RegistryDefinition {
 
   /** Identifies the definition a reviewer was asked to decide on, without copying its content. */
   public static String fingerprint(String entityType, EntityInterface<?> asset) {
-    return DigestUtils.sha256Hex(of(entityType, asset).toString());
+    return DigestUtils.sha256Hex(sortedByKey(of(entityType, asset)).toString());
+  }
+
+  /** Comparing two definitions ignores the order of their keys, so their hashes must as well. */
+  private static JsonNode sortedByKey(JsonNode value) {
+    JsonNode result = value;
+    if (value.isObject()) {
+      final ObjectNode fields = JsonNodeFactory.instance.objectNode();
+      value.properties().stream()
+          .sorted(Map.Entry.comparingByKey())
+          .forEach(field -> fields.set(field.getKey(), sortedByKey(field.getValue())));
+      result = fields;
+    } else if (value.isArray()) {
+      final ArrayNode items = JsonNodeFactory.instance.arrayNode();
+      value.forEach(item -> items.add(sortedByKey(item)));
+      result = items;
+    }
+    return result;
   }
 
   /** Whether an edit replaces an approved definition without itself moving the asset's stage. */

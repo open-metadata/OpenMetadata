@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -131,6 +132,24 @@ class RegistryDefinitionTest {
         fingerprint,
         RegistryDefinition.fingerprint(
             Entity.AI_APPLICATION, application().withKnowledgeBases(List.of(first))));
+  }
+
+  @Test
+  void theFingerprintIgnoresTheKeyOrderOfAToolSchema() {
+    final Map<String, Object> field = new LinkedHashMap<>();
+    field.put("type", "string");
+    field.put("title", "Query");
+    final Map<String, Object> reordered = new LinkedHashMap<>();
+    reordered.put("title", "Query");
+    reordered.put("type", "string");
+    assertEquals(fingerprintOf(field), fingerprintOf(reordered));
+    reordered.put("title", "Command");
+    assertNotEquals(fingerprintOf(field), fingerprintOf(reordered));
+  }
+
+  private static String fingerprintOf(Map<String, Object> field) {
+    return RegistryDefinition.fingerprint(
+        Entity.MCP_SERVER, server(Map.of("properties", Map.of("query", field))));
   }
 
   private static McpServer server(Map<String, Object> schema) {
