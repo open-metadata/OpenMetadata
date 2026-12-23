@@ -483,11 +483,9 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
                             time.sleep(backoff)
                             continue
                         logger.error(f"Max retries ({max_retries}) exceeded for disconnection")
-                    if stage_system:
-                        raise
                     error = (
                         f"{metric_func.column if metric_func.column is not None else metric_func.table.__tablename__} "
-                        f"metric_type.value: {exc}"
+                        f"{metric_func.metric_type.value}: {exc}"
                     )
                     logger.error(error)
                     self.status.failed_profiler(error, traceback.format_exc())
@@ -532,6 +530,8 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
 
                 try:
                     profile, column, metric_type = future.result(timeout=self.timeout_seconds)
+                    if metric_type is None:
+                        continue
                     if metric_type != MetricTypes.System.value and not isinstance(profile, dict):
                         profile = dict()  # noqa: C408
                     if metric_type == MetricTypes.Table.value:

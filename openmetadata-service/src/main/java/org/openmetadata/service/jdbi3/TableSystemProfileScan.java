@@ -1,9 +1,10 @@
 package org.openmetadata.service.jdbi3;
 
-import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.UUID;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.type.DmlOperationType;
 import org.openmetadata.schema.type.SystemProfile;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.jdbi3.TimeSeriesDAOs.EntityExtensionTimeSeriesDAO;
@@ -15,10 +16,20 @@ import org.openmetadata.service.util.RestUtil;
  * at a time in the caller's transaction, including removal of the batches and the receipt.
  */
 record TableSystemProfileScan(String tableId, UUID scanId) {
-  private static final long RETENTION_MS = Duration.ofDays(1).toMillis();
   private static final String SCHEMA = "systemProfileScan";
 
-  private record Batch(long timestamp, List<SystemProfile> profiles) {}
+  private record EventKey(long timestamp, DmlOperationType operation) {}
+
+  private record Batch(long timestamp, List<SystemProfile> profiles) {
+    List<SystemProfile> distinctEvents() {
+      // PostgreSQL may rewrite a JDBC batch into one INSERT, which cannot update a key twice.
+      var events = new LinkedHashMap<EventKey, SystemProfile>();
+      for (SystemProfile profile : profiles) {
+        events.put(new EventKey(profile.getTimestamp(), profile.getOperation()), profile);
+      }
+      return List.copyOf(events.values());
+    }
+  }
 
   private record Receipt(long timestamp, int batchCount) {}
 
@@ -29,9 +40,6 @@ record TableSystemProfileScan(String tableId, UUID scanId) {
   void stage(EntityExtensionTimeSeriesDAO store, int index, List<SystemProfile> profiles) {
     profiles.forEach(TableSystemProfileScan::validate);
     long now = System.currentTimeMillis();
-    if (index == 0) {
-      store.expireSystemProfileScans(tableId, now - RETENTION_MS);
-    }
     if (store.getLatestExtension(tableId, extension()) != null) {
       throw new IllegalArgumentException("System profile scan already published: " + scanId);
     }
@@ -56,7 +64,7 @@ record TableSystemProfileScan(String tableId, UUID scanId) {
         dao.profilerDataTimeSeriesDao()
             .upsertSystemProfiles(
                 table.getFullyQualifiedName(),
-                batch.profiles().stream()
+                batch.distinctEvents().stream()
                     .map(profile -> TableRepository.systemEntityProfile(table, profile))
                     .map(JsonUtils::pojoToJson)
                     .toList());

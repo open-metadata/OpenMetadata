@@ -14,6 +14,7 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -101,6 +102,35 @@ public class OrphanedTimeSeriesCleanupIT {
             "/v1/services/mcpServices",
             createService,
             RequestOptions.builder().build());
+  }
+
+  @Test
+  void expiredSystemScansRespectLatestActivityAndReceiptRetention() {
+    var store = Entity.getCollectionDAO().entityExtensionTimeSeriesDao();
+    String table = UUID.randomUUID().toString();
+    String active = "systemProfile.scan." + UUID.randomUUID();
+    String expired = "systemProfile.scan." + UUID.randomUUID();
+    String receipt = "systemProfile.scan." + UUID.randomUUID();
+    String oldReceipt = "systemProfile.scan." + UUID.randomUUID();
+    // The API timestamps batches on arrival, so only seeded rows can span retention windows.
+    try {
+      store.insert(table, active + ".0", "systemProfileScan", "{\"timestamp\":1}");
+      store.insert(table, active + ".1", "systemProfileScan", "{\"timestamp\":4}");
+      store.insert(table, expired + ".0", "systemProfileScan", "{\"timestamp\":2}");
+      store.insert(table, receipt, "systemProfileScan", "{\"timestamp\":2}");
+      store.insert(table, oldReceipt, "systemProfileScan", "{\"timestamp\":1}");
+
+      store.expireSystemProfileScans(3L, 2L, BATCH);
+      assertNull(store.getLatestExtension(table, expired + ".0"));
+      assertNull(store.getLatestExtension(table, oldReceipt));
+      assertNotNull(store.getLatestExtension(table, active + ".0"));
+      assertNotNull(store.getLatestExtension(table, active + ".1"));
+      assertNotNull(store.getLatestExtension(table, receipt));
+    } finally {
+      store.deleteSystemProfileScans(table);
+    }
+    assertNull(store.getLatestExtension(table, active + ".0"));
+    assertNull(store.getLatestExtension(table, receipt));
   }
 
   @Test

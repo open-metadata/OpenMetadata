@@ -965,8 +965,34 @@ public interface TimeSeriesDAOs {
   interface EntityExtensionTimeSeriesDAO extends EntityTimeSeriesDAO {
     @SqlUpdate(
         "DELETE FROM entity_extension_time_series WHERE entityFQNHash = :tableId "
-            + "AND extension LIKE 'systemProfile.scan.%' AND timestamp < :cutoff")
-    void expireSystemProfileScans(@BindFQN("tableId") String tableId, @Bind("cutoff") long cutoff);
+            + "AND extension LIKE 'systemProfile.scan.%'")
+    void deleteSystemProfileScans(@BindFQN("tableId") String tableId);
+
+    // The 19-character prefix plus UUID identifies the scan. A receipt has no batch suffix.
+    // The derived table materializes the limited keys before MySQL deletes from the same table.
+    @SqlUpdate(
+        """
+        DELETE FROM entity_extension_time_series
+        WHERE (entityFQNHash, extension, timestamp) IN (
+          SELECT entityFQNHash, extension, timestamp FROM (
+            SELECT entityFQNHash, extension, timestamp FROM (
+              SELECT entityFQNHash, extension, timestamp,
+                     MAX(timestamp) OVER (
+                       PARTITION BY entityFQNHash, LEFT(extension, 55)
+                     ) AS lastActivity
+              FROM entity_extension_time_series
+              WHERE extension LIKE 'systemProfile.scan.%'
+            ) scans
+            WHERE lastActivity < CASE WHEN LENGTH(extension) = 55
+                                     THEN :receiptCutoff ELSE :batchCutoff END
+            LIMIT :limit
+          ) expired
+        )
+        """)
+    int expireSystemProfileScans(
+        @Bind("batchCutoff") long batchCutoff,
+        @Bind("receiptCutoff") long receiptCutoff,
+        @Bind("limit") int limit);
 
     @Override
     default String getTimeSeriesTableName() {

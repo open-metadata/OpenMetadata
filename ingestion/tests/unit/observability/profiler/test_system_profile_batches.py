@@ -101,7 +101,7 @@ def profile(client, events):
         return processor.status.failures
     sink = MetadataRestSink.create({}, client)
     sink.run(response)
-    return sink.status.failures
+    return processor.status.failures + sink.status.failures
 
 
 def events(count):
@@ -159,25 +159,28 @@ def test_failed_batch_stops_scan_and_replay_starts_at_zero(base_table, response_
     assert "batch failed" in failures[0].error
     assert len(client.batches) == (2 if response_lost else 1)
     assert not client.completed
-    assert not client.table_writes
+    assert len(client.table_writes) == 1
     replay = ProfileClient(base_table)
     assert not profile(replay, events(1003))
     assert [row for batch in replay.batches for row in batch] == list(events(1003))
     assert replay.completed == [3]
 
 
-def test_interrupted_collector_does_not_publish_staged_batches(base_table):
+@pytest.mark.parametrize("collected", [0, 501])
+def test_interrupted_collector_preserves_ordinary_profile(base_table, collected):
     client = ProfileClient(base_table)
 
     def interrupted():
-        yield from events(501)
+        yield from events(collected)
         raise RuntimeError("scan interrupted")
 
     failures = profile(client, interrupted())
     assert "scan interrupted" in failures[0].error
-    assert len(client.batches) == 1
+    assert len(client.batches) == collected // 500
     assert not client.completed
-    assert not client.table_writes
+    assert len(client.table_writes) == 1
+    assert client.table_writes[0]["tableProfile"]["rowCount"] == 1
+    assert not client.table_writes[0].get("systemProfile")
 
 
 def test_lost_publication_acknowledgement_is_reported_by_sink(base_table):

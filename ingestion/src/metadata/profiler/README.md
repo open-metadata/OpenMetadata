@@ -101,7 +101,9 @@ request fails, the complete system scan remains visible.
 After an interruption or a lost response, replay the whole window with a new scan ID. Each event
 replaces the value for its table, operation timestamp and operation. Collectors must supply the
 complete count for that key. Retrying publication with the original ID and batch count is safe.
-Starting a new scan for the table clears abandoned batches and publication receipts older than a day.
+The retention job removes staging data after a day without scan activity and receipts after seven
+days. After receipt expiry, replay with a fresh scan ID. Collection and staging errors are reported
+as metric failures and leave table and column results available for the ordinary profile write.
 
 ### Class Structure
 The profiler is built in a way that makes it flexible enough to suite different engine and asset types. The workflow creates a profiler source which is responsible to 1) instantiate an interface (handles the logic to compute the different metrics) and 2) instantiate a `Profiler` class (responsible to configure the profiler).

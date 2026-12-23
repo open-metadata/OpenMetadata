@@ -1163,16 +1163,24 @@ public class TableRepository extends EntityRepository<Table> {
 
   public void stageSystemProfiles(
       UUID tableId, UUID scanId, int batch, List<SystemProfile> profiles) {
-    find(tableId, NON_DELETED);
     var scan = new TableSystemProfileScan(tableId.toString(), scanId);
     daoCollection.useTransaction(
-        dao -> scan.stage(dao.entityExtensionTimeSeriesDao(), batch, profiles));
+        dao -> {
+          lockProfileTable(dao, tableId);
+          scan.stage(dao.entityExtensionTimeSeriesDao(), batch, profiles);
+        });
   }
 
   public void publishSystemProfiles(UUID tableId, UUID scanId, int batchCount) {
-    Table table = find(tableId, NON_DELETED);
     var scan = new TableSystemProfileScan(tableId.toString(), scanId);
-    daoCollection.useTransaction(dao -> scan.publish(dao, table, batchCount));
+    daoCollection.useTransaction(
+        dao -> scan.publish(dao, lockProfileTable(dao, tableId), batchCount));
+  }
+
+  private static Table lockProfileTable(CollectionDAO dao, UUID tableId) {
+    // Lock before the first consistent read so a waiting retry sees the committed receipt.
+    var tables = dao.tableDAO();
+    return tables.jsonToEntity(tables.findJsonByIdForUpdate(tableId, NON_DELETED), tableId);
   }
 
   private void validateProfilerTimestamps(CreateTableProfile createTableProfile) {
@@ -2067,6 +2075,7 @@ public class TableRepository extends EntityRepository<Table> {
   }
 
   private void cleanupTable(String deletedBy, Table table, Set<UUID> referrersBeingDeleted) {
+    daoCollection.entityExtensionTimeSeriesDao().deleteSystemProfileScans(table.getId().toString());
     deleteResidualTestCases(table, deletedBy);
     deleteResidualExecutableTestSuite(table, deletedBy);
     dropConstraintsReferringToDeletedTable(deletedBy, table, referrersBeingDeleted);
