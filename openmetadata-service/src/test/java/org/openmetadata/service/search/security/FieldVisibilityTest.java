@@ -15,10 +15,17 @@ package org.openmetadata.service.search.security;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import java.io.IOException;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.security.listaccess.AccessScope;
@@ -38,7 +45,7 @@ class FieldVisibilityTest {
   @Test
   void emailIsHiddenFromAPlainUserOnTheGlobalIndexes() {
     assertEquals(
-        Set.of("email", "boundAssets"),
+        Set.of("email", "boundAssets", "usedByAgents", "usedByApplications"),
         hidden(user(false, false), SearchClient.GLOBAL_SEARCH_ALIAS));
     assertEquals(
         Set.of("email"), hidden(user(false, false), "table_search_index,user_search_index"));
@@ -72,7 +79,9 @@ class FieldVisibilityTest {
   void emailIsVisibleToAdminsAndBots() {
     assertTrue(hidden(user(true, false), "user_search_index").isEmpty());
     assertTrue(hidden(user(false, true), "user_search_index").isEmpty());
-    assertEquals(Set.of("boundAssets"), hidden(user(false, true), "all"));
+    assertEquals(
+        Set.of("boundAssets", "usedByAgents", "usedByApplications"),
+        hidden(user(false, true), "all"));
     assertTrue(hidden(user(true, false), "all").isEmpty());
   }
 
@@ -89,6 +98,30 @@ class FieldVisibilityTest {
     assertEquals(Set.of("boundAssets"), hidden(user(false, false), index));
     assertEquals(Set.of("boundAssets"), hidden(user(false, true), index));
     assertTrue(hidden(user(true, false), index).isEmpty());
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "llmModel, usedByAgents",
+    "registry_prompt_template_search_index, usedByAgents",
+    "registry_llm_model_search_index_rebuild_1700000000000, usedByAgents",
+    "remote:registry_mcp_server_search_index, usedByApplications",
+    "llmService, usedByAgents",
+    "dataAsset, usedByApplications",
+    "dataAssetEmbeddings, usedByAgents"
+  })
+  void historicConsumerListsAreHiddenOnRegistryAndSharedAliases(String index, String field)
+      throws IOException {
+    final Map<String, IndexMapping> mappings;
+    try (var input = getClass().getResourceAsStream("/elasticsearch/indexMapping.json")) {
+      mappings = JsonUtils.getObjectMapper().readValue(input, new TypeReference<>() {});
+    }
+    final var registry =
+        new FieldVisibility(FieldVisibility.DEFAULT_RULES, mappings::get, () -> "registry");
+    assertTrue(
+        registry.hiddenFields(AccessScope.forUser(user(false, false)), index).contains(field));
+    assertTrue(
+        registry.hiddenFields(AccessScope.forUser(user(false, true)), index).contains(field));
   }
 
   @Test

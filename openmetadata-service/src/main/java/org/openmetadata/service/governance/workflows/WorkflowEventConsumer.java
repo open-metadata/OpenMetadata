@@ -21,6 +21,7 @@ import java.util.Set;
 import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.tuple.Pair;
+import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.schema.entity.events.SubscriptionDestination;
 import org.openmetadata.schema.entity.teams.User;
@@ -114,6 +115,7 @@ public class WorkflowEventConsumer implements Destination<ChangeEvent> {
           Entity.DATA_CONTRACT,
           Entity.PAGE,
           Entity.AI_APPLICATION,
+          Entity.AI_SKILL,
           Entity.LLM_MODEL,
           Entity.MCP_SERVER,
           Entity.PROMPT_TEMPLATE,
@@ -213,7 +215,7 @@ public class WorkflowEventConsumer implements Destination<ChangeEvent> {
           .ifPresent(
               change -> {
                 refreshDerivedAssignees(change);
-                startInheritedChangeWorkflows(change);
+                startInheritedChangeWorkflows(change, event.getTimestamp());
               });
     } catch (RuntimeException e) {
       // Isolation boundary: reading what the children see must not fail the event, which would
@@ -257,9 +259,9 @@ public class WorkflowEventConsumer implements Destination<ChangeEvent> {
     }
   }
 
-  private static void startInheritedChangeWorkflows(ParentChange change) {
+  private static void startInheritedChangeWorkflows(ParentChange change, Long changedAt) {
     try {
-      InheritedChangeFanOut.startFor(change);
+      InheritedChangeFanOut.startFor(change, changedAt);
     } catch (RuntimeException e) {
       LOG.error(
           "Could not start the workflows of the entities under {} {}",
@@ -363,6 +365,29 @@ public class WorkflowEventConsumer implements Destination<ChangeEvent> {
             .asText(null);
   }
 
+  /**
+   * The variables a run of an entity's workflow starts with when no change event starts it, such as
+   * the lifecycle carrying on after an approved status request moved the entity.
+   */
+  public static Map<String, Object> runVariables(
+      String entityType, EntityInterface<?> entity, String updatedBy) {
+    Map<String, Object> variables = new HashMap<>();
+    variables.put(
+        getNamespacedVariableName(GLOBAL_NAMESPACE, RELATED_ENTITY_VARIABLE),
+        new MessageParser.EntityLink(entityType, entity.getFullyQualifiedName()).getLinkString());
+    variables.put(
+        getNamespacedVariableName(GLOBAL_NAMESPACE, RELATED_ENTITY_ID_VARIABLE),
+        entity.getId().toString());
+    variables.put(getNamespacedVariableName(GLOBAL_NAMESPACE, UPDATED_BY_VARIABLE), updatedBy);
+    variables.put(
+        getNamespacedVariableName(GLOBAL_NAMESPACE, TRIGGERING_VERSION_VARIABLE),
+        entity.getVersion());
+    variables.put(
+        getNamespacedVariableName(GLOBAL_NAMESPACE, TRIGGERING_EVENT_TYPE_VARIABLE),
+        EventType.ENTITY_UPDATED.value());
+    return variables;
+  }
+
   public static Map<String, Object> defaultHandler(ChangeEvent event) {
     // NOTE: We are only consuming ENTITY related events.
     EventType eventType = event.getEventType();
@@ -406,6 +431,7 @@ public class WorkflowEventConsumer implements Destination<ChangeEvent> {
             getNamespacedVariableName(GLOBAL_NAMESPACE, UPDATED_BY_VARIABLE), event.getUserName());
       }
 
+      AIAssetApprovalWorkflow.recordEventStatus(event, variables);
       if (event.getCurrentVersion() != null) {
         variables.put(
             getNamespacedVariableName(GLOBAL_NAMESPACE, TRIGGERING_VERSION_VARIABLE),

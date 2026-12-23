@@ -11,6 +11,8 @@
  *  limitations under the License.
  */
 import type { Meta, StoryObj } from '@storybook/react-vite';
+import { OwnerAvatarStack } from '../components/application/owner/owner-avatar-stack';
+import { toOwnerRefs } from '../components/application/owner/owner-utils';
 import { Owner } from '../components/application/owner/owner';
 
 const meta = {
@@ -90,5 +92,15 @@ export const EmptyPlaceholderVariants: Story = {
         />
       </div>
     </div>
+  ),
+};
+
+export const SubtleAvatars: Story = {
+  parameters: { theme: 'both' },
+  render: () => (
+    <OwnerAvatarStack
+      owners={toOwnerRefs(OWNERS.slice(0, 1))}
+      variant="subtle"
+    />
   ),
 };

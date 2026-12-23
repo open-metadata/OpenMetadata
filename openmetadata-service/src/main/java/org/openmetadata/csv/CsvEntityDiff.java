@@ -59,6 +59,8 @@ public final class CsvEntityDiff {
 
   private static final String CERTIFICATION = "certification";
   private static final String TAG_LABEL = "tagLabel";
+  private static final String EXTENSION = "extension";
+  private static final String DOMAINS_PATH = "/domains";
   private static final JsonNodeFactory NODES = JsonNodeFactory.instance;
 
   private CsvEntityDiff() {}
@@ -67,7 +69,8 @@ public final class CsvEntityDiff {
    * A stored entity's comparable form, captured before an import mutates the entity in place.
    * {@code inheritedReferences} are the stored side's inherited references, keyed by the field
    * they sit in: an export writes them as plain cells, so the same reference coming back in that
-   * field is not an edit, while the same reference added to another field is.
+   * field is not an edit, while the same reference added to another field is. Inherited domains are
+   * left out: an export writes them as a blank cell, so a filled one is always an edit.
    */
   public record Baseline(
       Class<?> entityClass, JsonNode comparable, Set<String> inheritedReferences) {
@@ -184,12 +187,60 @@ public final class CsvEntityDiff {
     final ObjectNode out = NODES.objectNode();
     for (Map.Entry<String, JsonNode> field : node.properties()) {
       final JsonNode value =
-          normalize(field.getValue(), path + "/" + field.getKey(), droppedReferences);
+          EXTENSION.equals(field.getKey())
+              ? normalizeCustomProperties(field.getValue())
+              : normalize(field.getValue(), path + "/" + field.getKey(), droppedReferences);
       if (value != null) {
         out.set(field.getKey(), value);
       }
     }
     return out;
+  }
+
+  /**
+   * Custom property values are user data whose keys can be any name (e.g. a table column called
+   * {@code id} or {@code name}), so they are compared as stored. Only a value that is itself a
+   * reference, or a list of them, is reduced to its key.
+   */
+  private static JsonNode normalizeCustomProperties(final JsonNode extension) {
+    final ObjectNode out = NODES.objectNode();
+    for (Map.Entry<String, JsonNode> property : extension.properties()) {
+      final JsonNode value = property.getValue();
+      final JsonNode normalized =
+          isReference(value) || isReferenceList(value)
+              ? normalize(value, EXTENSION, Set.of())
+              : plainValue(value);
+      if (!isEmpty(normalized)) {
+        out.set(property.getKey(), normalized);
+      }
+    }
+    return out.isEmpty() ? null : out;
+  }
+
+  /**
+   * The same value whichever side wrote it: a row writes a missing table cell as a blank one, and
+   * reads whole numbers as longs.
+   */
+  private static JsonNode plainValue(final JsonNode node) {
+    final JsonNode plain;
+    if (node.isObject()) {
+      final ObjectNode cells = NODES.objectNode();
+      node.properties().stream()
+          .filter(cell -> !isEmpty(cell.getValue()))
+          .forEach(cell -> cells.set(cell.getKey(), plainValue(cell.getValue())));
+      plain = cells;
+    } else if (node.isArray()) {
+      final ArrayNode items = NODES.arrayNode();
+      node.forEach(item -> items.add(plainValue(item)));
+      plain = items;
+    } else {
+      plain = node.isInt() ? NODES.numberNode(node.longValue()) : node;
+    }
+    return plain;
+  }
+
+  private static boolean isReferenceList(final JsonNode node) {
+    return node.isArray() && node.valueStream().allMatch(CsvEntityDiff::isReference);
   }
 
   /**
@@ -221,7 +272,7 @@ public final class CsvEntityDiff {
 
   private static void collectInheritedReferences(
       final JsonNode node, final String path, final Set<String> found) {
-    if (isReference(node) && isInherited(node)) {
+    if (isReference(node) && isInherited(node) && !DOMAINS_PATH.equals(path)) {
       found.add(scopedKey(path, referenceKey(node)));
     } else if (node.isObject()) {
       node.properties()

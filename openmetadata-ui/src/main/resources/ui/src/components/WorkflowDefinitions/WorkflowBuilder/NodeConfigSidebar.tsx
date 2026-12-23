@@ -11,13 +11,10 @@
  *  limitations under the License.
  */
 
-import {
-  Divider,
-  SlideoutMenu,
-  Typography,
-} from '@openmetadata/ui-core-components';
+import { SlideoutMenu } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Node } from 'reactflow';
 import {
   AVAILABLE_OPTIONS,
@@ -53,7 +50,8 @@ import {
   serializeEventBasedFilters,
   serializePeriodicBatchFilters,
 } from '../../../utils/WorkflowSerializationUtils';
-import { FormActionButtons } from './forms/FormActionButtons';
+import { useDrawerFooter } from '../../common/atoms/drawer/useDrawerFooter';
+import { useDrawerHeader } from '../../common/atoms/drawer/useDrawerHeader';
 import { WorkflowConfigFormV1 } from './forms/WorkflowConfigFormV1';
 
 // An unset flag means on, matching the workflow definition's default.
@@ -135,8 +133,10 @@ export const NodeConfigSidebar: React.FC<NodeConfigSidebarProps> = ({
     allowFullStartNodeConfiguration,
     allowStartNodeFilterScheduleAndBatchEdit,
     allowScheduledTrigger,
+    canSave,
     isNoOp,
   } = useWorkflowModeContext();
+  const { t } = useTranslation();
   const isIncidentWorkflow = isIncidentSettingsWorkflow(workflowDefinition);
   const [isUpdating, setIsUpdating] = useState(false);
   const [backendConfig, setBackendConfig] = useState(() =>
@@ -508,6 +508,28 @@ export const NodeConfigSidebar: React.FC<NodeConfigSidebarProps> = ({
     [effectiveConfig, node, isNoOp, isIncidentWorkflow]
   );
 
+  const { drawerHeader } = useDrawerHeader({
+    title: getNodeTitle(node),
+    onClose: handleCancel,
+  });
+
+  const { drawerFooter } = useDrawerFooter({
+    secondaryButton: {
+      label: t('label.cancel'),
+      testId: 'cancel-workflow-button',
+      onClick: handleCancel,
+    },
+    primaryButton: canSave
+      ? {
+          label: t('label.save'),
+          testId: 'save-node-configuration-button',
+          disabled: !isWorkflowConfigValid,
+          loading: isUpdating,
+          onClick: handleSave,
+        }
+      : undefined,
+  });
+
   const renderFormContent = () => {
     if (!node || !isStartNode(node)) {
       return null;
@@ -545,36 +567,20 @@ export const NodeConfigSidebar: React.FC<NodeConfigSidebarProps> = ({
       className="tw:z-9999"
       data-testid="node-config-sidebar"
       isOpen={isOpen}
+      variant="floating"
       width={640}
       onOpenChange={(open) => {
         if (!open) {
           onClose();
         }
       }}>
-      {({ close }) => (
+      {() => (
         <>
-          <SlideoutMenu.Header data-testid="node-config-header" onClose={close}>
-            <Typography
-              as="p"
-              className="tw:m-0 tw:text-sm tw:font-semibold tw:text-primary"
-              data-testid="node-config-title">
-              {getNodeTitle(node)}
-            </Typography>
-          </SlideoutMenu.Header>
+          {drawerHeader}
           <SlideoutMenu.Content data-testid="node-config-content">
-            <Divider orientation="horizontal" />
             {renderFormContent()}
           </SlideoutMenu.Content>
-          <SlideoutMenu.Footer className="tw:shadow-none tw:p-0">
-            <FormActionButtons
-              showSave
-              isDisabled={!isWorkflowConfigValid}
-              isLoading={isUpdating}
-              showDelete={false}
-              onCancel={handleCancel}
-              onSave={handleSave}
-            />
-          </SlideoutMenu.Footer>
+          {drawerFooter}
         </>
       )}
     </SlideoutMenu>

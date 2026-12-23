@@ -81,6 +81,7 @@ import org.openmetadata.schema.services.connections.database.RedshiftConnection;
 import org.openmetadata.schema.services.connections.database.SalesforceConnection;
 import org.openmetadata.schema.services.connections.database.SapErpConnection;
 import org.openmetadata.schema.services.connections.database.SapHanaConnection;
+import org.openmetadata.schema.services.connections.database.SapS4HanaApplicationConnection;
 import org.openmetadata.schema.services.connections.database.SapSuccessFactorsConnection;
 import org.openmetadata.schema.services.connections.database.StarRocksConnection;
 import org.openmetadata.schema.services.connections.database.TimescaleConnection;
@@ -238,8 +239,12 @@ public final class ClassConverterFactory {
               new NestedConfigClassConverter(
                   LobsterConnection.class,
                   Map.of(
-                      "exportConnection",
-                      List.of(S3Connection.class, ADLSConnection.class, String.class)))),
+                      "connection",
+                      List.of(
+                          S3Connection.class,
+                          ADLSConnection.class,
+                          MssqlConnection.class,
+                          String.class)))),
           Map.entry(
               MatillionETLAuth.class,
               new NestedConfigClassConverter(
@@ -337,6 +342,13 @@ public final class ClassConverterFactory {
               new NestedConfigClassConverter(
                   SapErpConnection.class,
                   Map.of("sslConfig", List.of(ValidateSSLClientConfig.class)))),
+          Map.entry(
+              SapS4HanaApplicationConnection.class,
+              new NestedConfigClassConverter(
+                  SapS4HanaApplicationConnection.class,
+                  Map.of(
+                      "authType",
+                      List.of(SapS4HanaBasicAuth.class, SapS4HanaOAuthCredentials.class)))),
           Map.entry(
               SapS4HanaConnection.class,
               new NestedConfigClassConverter(

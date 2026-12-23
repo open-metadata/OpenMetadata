@@ -68,7 +68,9 @@ import org.openmetadata.service.search.InheritedFieldEntitySearch.InheritedField
 import org.openmetadata.service.search.InheritedFieldEntitySearch.InheritedFieldResult;
 import org.openmetadata.service.search.PropagationDescriptor;
 import org.openmetadata.service.search.QueryFilterBuilder;
+import org.openmetadata.service.security.ChangeActor;
 import org.openmetadata.service.security.DefaultAuthorizer;
+import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.PatchRequester;
 import org.openmetadata.service.security.policyevaluator.PolicyConditionUpdater;
 import org.openmetadata.service.security.policyevaluator.SubjectCache;
@@ -679,6 +681,25 @@ public class DomainRepository extends EntityRepository<Domain> {
   }
 
   @Override
+  protected Runnable preparePostDeleteCleanup(List<Domain> domains) {
+    final List<EntityReference> referencers =
+        domains.stream()
+            .flatMap(domain -> domainReferencers(domain.getId()).stream())
+            .map(DomainRepository::toAssetReference)
+            .distinct()
+            .toList();
+    return () -> searchRepository.refreshTestResultScopesAfterDomainChange(referencers);
+  }
+
+  private List<CollectionDAO.EntityRelationshipRecord> domainReferencers(UUID domainId) {
+    return daoCollection.relationshipDAO().findTo(domainId, DOMAIN, Relationship.HAS.ordinal());
+  }
+
+  private static EntityReference toAssetReference(CollectionDAO.EntityRelationshipRecord record) {
+    return new EntityReference().withId(record.getId()).withType(record.getType());
+  }
+
+  @Override
   protected void postDelete(Domain entity, boolean hardDelete) {
     super.postDelete(entity, hardDelete);
     // Domain delete is hard and recursive, so a condition naming this domain or a sub-domain can
@@ -715,8 +736,10 @@ public class DomainRepository extends EntityRepository<Domain> {
   // Cached domains and defaultDomain are matched by FQN, so a same-named domain created later would
   // otherwise grant a former member its assets.
   @Override
-  protected DeleteLifecycle beginDeleteLifecycle(Domain domain, String deletedBy) {
-    DeleteLifecycle usersLifecycle = evictingUsersLifecycle(domain, deletedBy);
+  protected DeleteLifecycle beginDeleteLifecycle(
+      Domain domain, String deletedBy, boolean hardDelete) {
+    ChangeActor actor = ChangeActor.recorded(deletedBy, ImpersonationContext.getImpersonatedBy());
+    DeleteLifecycle usersLifecycle = evictingUsersLifecycle(domain, deletedBy, hardDelete);
     // Closes after the domain's edges are deleted (or the delete failed and will roll back), so
     // the assets captured in entitySpecificCleanup are reconciled against what they now inherit,
     // and the captured entry never outlives this delete.
@@ -725,16 +748,17 @@ public class DomainRepository extends EntityRepository<Domain> {
         List<EntityReference> assets =
             assetsToReconcileByDeletedDomain.get().remove(domain.getId());
         if (assets != null) {
-          dataProductRepository().reconcileAssetsOfDeletedDomain(assets);
+          dataProductRepository().reconcileAssetsOfDeletedDomain(assets, actor);
         }
       }
     };
   }
 
-  private DeleteLifecycle evictingUsersLifecycle(Domain domain, String deletedBy) {
+  private DeleteLifecycle evictingUsersLifecycle(
+      Domain domain, String deletedBy, boolean hardDelete) {
     // A sub-domain deleted through its parent's cascade is covered by the parent's lifecycle
     boolean cascaded = domainHardDeleteSubtree.get() != null;
-    DeleteLifecycle parentLifecycle = super.beginDeleteLifecycle(domain, deletedBy);
+    DeleteLifecycle parentLifecycle = super.beginDeleteLifecycle(domain, deletedBy, hardDelete);
     if (cascaded) {
       return parentLifecycle;
     }
@@ -1079,21 +1103,27 @@ public class DomainRepository extends EntityRepository<Domain> {
       EntityRepository.finishInvalidateCacheForRenameCascade(Entity.DOMAIN, renamedDomains);
       EntityRepository.finishInvalidateCacheForRenameCascade(
           Entity.DATA_PRODUCT, renamedDataProducts);
+      // The domains and data products below this one have new names of their own
+      searchRepository.rewriteChunksOfRenamed(Entity.DOMAIN, idsOf(renamedDomains));
+      searchRepository.rewriteChunksOfRenamed(Entity.DATA_PRODUCT, idsOf(renamedDataProducts));
       // Cached authorization contexts hold the old FQN that hasDomain() matches on
       dropUserContextsNowAndEverywhereAfterCommit();
+    }
+
+    private static List<UUID> idsOf(List<EntityDAO.EntityIdFqnPair> renamed) {
+      return renamed.stream().map(pair -> pair.id).toList();
     }
 
     private void invalidateDomainReferencers(UUID domainId) {
       // Pull the referencer FQN from the relationship record JSON so the by-name cache variant
       // is evicted alongside the by-id one. Without it, GET-by-name for assets that embed this
       // domain would keep returning the stale domain reference until TTL.
-      List<CollectionDAO.EntityRelationshipRecord> referencers =
-          daoCollection
-              .relationshipDAO()
-              .findTo(domainId, Entity.DOMAIN, Relationship.HAS.ordinal());
+      List<CollectionDAO.EntityRelationshipRecord> referencers = domainReferencers(domainId);
       for (CollectionDAO.EntityRelationshipRecord record : referencers) {
         EntityRepository.invalidateCacheForReferencedEntity(record);
       }
+      searchRepository.refreshTestResultScopesAfterDomainChange(
+          referencers.stream().map(DomainRepository::toAssetReference).toList());
     }
 
     private void updateEntityLinks(String oldFqn, String newFqn, Domain updated) {
@@ -1135,6 +1165,10 @@ public class DomainRepository extends EntityRepository<Domain> {
       searchRepository.updateAssetDomainFqnByPrefix(oldFqn, newFqn);
       LOG.info(
           "Bulk updated all asset domain references in search index from {} to {}", oldFqn, newFqn);
+
+      // Vector chunks keep their own copy of the domain names their access filter reads
+      searchRepository.refreshChunkAccessAfterRename(
+          Entity.DOMAIN, updated.getId(), oldFqn, newFqn);
     }
 
     private void updateTagUsage(String oldFqn, String newFqn) {

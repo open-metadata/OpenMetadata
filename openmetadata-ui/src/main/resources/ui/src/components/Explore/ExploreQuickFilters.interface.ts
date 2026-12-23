@@ -57,4 +57,21 @@ export interface ExploreQuickFiltersProps {
   // Where independent filters fetch their options; `/search/aggregate` when
   // unset. The lineage graph sets it to aggregate over its whole lineage.
   postAggregation?: PostAggregation;
+  // Show at most this many filters on the bar; the rest wait under a
+  // "More filters" menu until opened or given a value.
+  maxVisibleFields?: number;
+  // Extra entries for the "More filters" menu, e.g. Custom Properties.
+  moreFilterItems?: MoreFilterItem[];
+}
+
+// Menu-added filters control their open state; bar filters keep their own.
+export interface FilterOpenState {
+  controlProps: { isOpen?: boolean };
+  onOpenChange: (open: boolean) => void;
+}
+
+export interface MoreFilterItem {
+  key: string;
+  label: string;
+  onSelect: () => void;
 }

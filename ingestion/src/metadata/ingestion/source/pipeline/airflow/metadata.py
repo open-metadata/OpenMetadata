@@ -80,6 +80,7 @@ from metadata.ingestion.source.pipeline.airflow.models import (
     AirflowDagDetails,
     AirflowTask,
 )
+from metadata.ingestion.source.pipeline.airflow.tier import DagTierMixin
 from metadata.ingestion.source.pipeline.airflow.utils import (
     get_schedule_interval,
     run_start_time,
@@ -136,7 +137,7 @@ class OMTaskInstance(BaseModel):
 
 
 # pylint: disable=too-many-locals,too-many-nested-blocks,too-many-boolean-expressions
-class AirflowSource(PipelineServiceSource):
+class AirflowSource(DagTierMixin, PipelineServiceSource):
     """
     Implements the necessary methods ot extract
     Pipeline metadata from Airflow's metadata db
@@ -258,10 +259,9 @@ class AirflowSource(PipelineServiceSource):
         return task
 
     def yield_tag(self, pipeline_details: AirflowDagDetails) -> Iterable[Either[OMetaTagAndClassification]]:
-        dag = pipeline_details.data.dag
-        if dag is None:
-            return
-        for tag_name in dag.tags or []:
+        for tag_name in self.dag_tags(pipeline_details):
+            if self.tier_label(tag_name):
+                continue
             yield from self.register_tag(
                 entity_fqn=self.get_pipeline_fqn(pipeline_details),
                 definition=TagDefinition(
@@ -271,6 +271,10 @@ class AirflowSource(PipelineServiceSource):
                     classification_description="Tags associated with airflow entities.",
                 ),
             )
+
+    def dag_tags(self, pipeline_details: AirflowDagDetails) -> list[str]:
+        dag = pipeline_details.data.dag
+        return (dag.tags if dag else None) or []
 
     def get_pipeline_status(self, dag_id: str) -> list[DagRun]:
         """

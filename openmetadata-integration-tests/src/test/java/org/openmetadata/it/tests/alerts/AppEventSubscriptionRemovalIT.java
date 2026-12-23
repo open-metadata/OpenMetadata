@@ -13,7 +13,6 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.function.Executable;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
@@ -48,8 +47,6 @@ import org.openmetadata.service.jdbi3.AppRepository;
  * make a signed-up user the owner of an app and its definition, so whatever the app or its
  * definition holds was theirs to decide.
  */
-// Installs and deletes apps, which walks every app's scheduler job: isolated like AppsResourceIT.
-@Isolated
 @ExtendWith(TestNamespaceExtension.class)
 class AppEventSubscriptionRemovalIT {
 
