@@ -183,7 +183,6 @@ export const BETA_SERVICES = [
   DatabaseServiceType.BurstIQ,
   DatabaseServiceType.StarRocks,
   DriveServiceType.SFTP,
-  DriveServiceType.GoogleDrive,
   DriveServiceType.SharePoint,
   DatabaseServiceType.Informix,
   DatabaseServiceType.MicrosoftAccess,
