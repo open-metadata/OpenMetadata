@@ -22,6 +22,7 @@ import { resetTokenFromBotPage } from '../../utils/bot';
 import { getApiContext, redirectToHomePage } from '../../utils/common';
 import { waitForIncidentToBeIndexed } from '../../utils/dataQuality';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
+import { composerEditor } from '../../utils/inbox';
 import {
   acknowledgeTask,
   addAssigneeFromPopoverWidget,
@@ -31,7 +32,6 @@ import {
   verifyIncidentStatus,
   visitProfilerTab,
 } from '../../utils/incidentManager';
-import { composerEditor } from '../../utils/inbox';
 import { sidebarClick } from '../../utils/sidebar';
 import { waitForTaskResolveResponse } from '../../utils/task';
 import { verifyTestCaseLastRunBanner } from '../../utils/testCases';
