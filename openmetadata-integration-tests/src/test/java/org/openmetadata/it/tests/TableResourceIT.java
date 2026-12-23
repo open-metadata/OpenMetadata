@@ -2738,7 +2738,9 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
             systemEvent(timestamp, DmlOperationType.INSERT, 9));
     List<SystemProfile> last = List.of(systemEvent(timestamp - 1000, DmlOperationType.DELETE, 2));
     var http = client.getHttpClient();
-    http.executeForString(HttpMethod.PUT, path + "/0", first);
+    final String batchZero = path + "/0";
+    assertEquals("0", http.executeForString(HttpMethod.PUT, batchZero, List.of(first.getFirst())));
+    assertEquals("0", http.executeForString(HttpMethod.PUT, batchZero, first));
     http.executeForString(HttpMethod.PUT, path + "/2", last);
 
     OpenMetadataException missing =
@@ -2751,6 +2753,7 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     assertEventRowsAffected(interrupted, timestamp, DmlOperationType.INSERT, 42);
 
     String complete = path + "/complete?batchCount=3";
+    assertEquals("0", http.executeForString(HttpMethod.PUT, batchZero, first));
     http.executeForString(
         HttpMethod.PUT, path + "/1", List.of(systemEvent(timestamp, DmlOperationType.UPDATE, 5)));
     try (var pool = Executors.newFixedThreadPool(2)) {

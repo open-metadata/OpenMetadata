@@ -8,9 +8,9 @@
 #  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
-import time
 from datetime import datetime, timezone
 from json import loads
+from threading import Event, current_thread
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -84,7 +84,7 @@ def profile(client, events, sink_type="metadata-rest", *, thread_count=1, timeou
         _sample_config=None,
     )
     interface = SourceInterface(
-        SQLiteConnection(),
+        SQLiteConnection(databaseMode=":memory:?check_same_thread=False"),
         client,
         client.table,
         None,
@@ -179,17 +179,30 @@ def test_failed_batch_stops_scan_and_replay_starts_at_zero(base_table, response_
 def test_late_batch_is_not_published_and_preserves_ordinary_profile(base_table):
     client = ProfileClient(base_table)
     put = client.put
+    release = Event()
+    worker = None
 
     def slow_batch(path, **kwargs):
+        nonlocal worker
         if path.endswith("/0"):
-            time.sleep(1.25)
+            worker = current_thread()
+            assert release.wait(timeout=15)
         return put(path, **kwargs)
 
     client.put = slow_batch
-    failures = profile(client, list(events(1)), thread_count=2, timeout_seconds=1)
+    source = events(1003)
+    try:
+        failures = profile(client, source, thread_count=1, timeout_seconds=1)
+    finally:
+        release.set()
+        if worker is not None:
+            worker.join(timeout=15)
+
+    assert worker is not None and not worker.is_alive()
     assert "system" in failures[0].error.lower()
     assert "timed out" in failures[0].error
-    assert client.batches == [list(events(1))]
+    assert client.batches == [list(events(500))]
+    assert next(source)["rowsAffected"] == 500
     assert not client.completed
     assert len(client.table_writes) == 1
     assert client.table_writes[0]["tableProfile"]["rowCount"] == 1

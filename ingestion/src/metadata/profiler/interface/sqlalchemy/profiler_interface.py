@@ -19,7 +19,6 @@ import concurrent.futures
 import gc
 import math
 import threading
-import time
 import traceback
 from collections import defaultdict
 from collections.abc import Iterable
@@ -64,7 +63,6 @@ from metadata.profiler.orm.registry import Dialects
 from metadata.profiler.processor.metric_filter import MetricFilter
 from metadata.profiler.processor.runner import QueryRunner
 from metadata.sampler.sampler_interface import SamplerInterface
-from metadata.utils.custom_thread_pool import CustomThreadPoolExecutor
 from metadata.utils.helpers import is_safe_sql_query
 from metadata.utils.logger import profiler_interface_registry_logger
 
@@ -426,6 +424,7 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
     def compute_metrics_in_thread(
         self,
         metric_func: ThreadPoolMetrics,
+        stop: threading.Event | None = None,
     ):
         """Run metrics in processor worker"""
         logger.debug(f"Running profiler for {metric_func.table.__tablename__} on thread {threading.current_thread()}")
@@ -436,8 +435,9 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
         max_backoff = 30
         row = None
         stage_system = metric_func.metric_type == MetricTypes.System and self.stage_system_profiles
+        stop = stop or threading.Event()
 
-        while retry_count < max_retries:
+        while retry_count < max_retries and not stop.is_set():
             with Session() as session:
                 self.set_catalog(session)
                 runner = self._create_thread_safe_runner(session, metric_func.column)
@@ -451,13 +451,14 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
                     )
                     if stage_system and row is not None:
                         # A lazy collector may still be reading from this worker's session.
-                        row = self.ometa_client.stage_system_profiles(self.table_entity, row)
+                        row = self.ometa_client.stage_system_profiles(self.table_entity, row, stop=stop)
                     elif isinstance(row, dict):
                         row = self._validate_nulls(row)
                     elif isinstance(row, list):
                         row = [self._validate_nulls(r) if isinstance(r, dict) else r for r in row]
 
-                    # On success, log the scan and break out of the retry loop
+                    if stop.is_set():
+                        break
                     if metric_func.column is not None:
                         column = metric_func.column.name
                         self.status.scanned(
@@ -470,6 +471,8 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
                     return row, column, metric_func.metric_type.value  # noqa: TRY300
 
                 except Exception as exc:
+                    if stop.is_set():
+                        break
                     dialect = session.get_bind().dialect
                     if dialect.is_disconnect(exc, session.get_bind(), None):
                         retry_count += 1
@@ -480,7 +483,7 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
                                 f"after {backoff:.2f} seconds..."
                             )
                             session.rollback()
-                            time.sleep(backoff)
+                            stop.wait(backoff)
                             continue
                         logger.error(f"Max retries ({max_retries}) exceeded for disconnection")
                     error = (
@@ -515,10 +518,16 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
         thread_count = self._get_effective_thread_count(metric_funcs)
         logger.debug(f"Computing metrics with {thread_count} threads.")
         profile_results = {"table": dict(), "columns": defaultdict(dict)}  # noqa: C408
-        with CustomThreadPoolExecutor(max_workers=thread_count) as pool:
+        metrics = MetricFilter.filter_empty_metrics(metric_funcs)
+        if self.stage_system_profiles:
+            # A blocked upload must not monopolize the only worker ahead of ordinary metrics.
+            metrics.sort(key=lambda metric: metric.metric_type == MetricTypes.System)
+        stop_staging = threading.Event()
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=thread_count)
+        try:
             futures = {
-                pool.submit(self.compute_metrics_in_thread, metric_func): metric_func.metric_type
-                for metric_func in MetricFilter.filter_empty_metrics(metric_funcs)
+                pool.submit(self.compute_metrics_in_thread, metric, stop_staging): metric.metric_type
+                for metric in metrics
             }
             system_failed = False
             for future, requested_type in futures.items():
@@ -550,19 +559,20 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
                         )
                 except concurrent.futures.TimeoutError as exc:
                     if requested_type == MetricTypes.System and self.stage_system_profiles:
+                        stop_staging.set()
+                        future.cancel()
                         system_failed = True
                         self.status.failed_profiler(
                             f"System profile staging timed out after {self.timeout_seconds} seconds",
                             traceback.format_exc(),
                         )
                         continue
-                    pool.shutdown39(wait=True, cancel_futures=True)
                     logger.debug(traceback.format_exc())
                     logger.error(f"Operation was cancelled due to TimeoutError - {exc}")
                     raise
-                except KeyboardInterrupt:
-                    pool.shutdown39(wait=True, cancel_futures=True)
-                    raise
+        finally:
+            # An in-flight PUT cannot be interrupted. Its result cannot reach the sink after timeout.
+            pool.shutdown(wait=not stop_staging.is_set(), cancel_futures=True)
 
         if system_failed:
             profile_results.pop("system", None)

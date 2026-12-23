@@ -24,6 +24,7 @@ import traceback
 import uuid
 from collections.abc import Callable, Iterable
 from itertools import islice
+from threading import Event
 from typing import TypeVar
 
 from pydantic import BaseModel, validate_call
@@ -353,17 +354,26 @@ class OMetaTableMixin:
 
         return None
 
-    def stage_system_profiles(self, table: Table, profiles: Iterable[SystemProfile | dict]) -> SystemProfileScan | None:
+    def stage_system_profiles(
+        self, table: Table, profiles: Iterable[SystemProfile | dict], *, stop: Event | None = None
+    ) -> SystemProfileScan | None:
         """Only return a publishable scan after exhaustion and acknowledgement of every batch."""
+        stop = stop or Event()
         scan_id = uuid.uuid4()
         path = f"{self.get_suffix(Table)}/{table.id.root}/systemProfile/{scan_id}"
         rows = (SystemProfile.model_validate(row).model_dump(mode="json") for row in profiles)
         index = 0
-        while batch := list(islice(rows, SYSTEM_PROFILE_BATCH_SIZE)):
+        while not stop.is_set():
+            batch = list(islice(rows, SYSTEM_PROFILE_BATCH_SIZE))
+            if stop.is_set():
+                break
+            if not batch:
+                return SystemProfileScan(id=scan_id, batch_count=index) if index else None
             if self.client.put(f"{path}/{index}", json=batch) != index:
                 raise RuntimeError(f"Missing acknowledgement for system profile batch {index} of {scan_id}")
+            del batch  # Release the acknowledged payload before allocating the next one.
             index += 1
-        return SystemProfileScan(scan_id, index) if index else None
+        return None
 
     def publish_system_profiles(self, table: Table, scan: SystemProfileScan) -> None:
         path = f"{self.get_suffix(Table)}/{table.id.root}/systemProfile/{scan.id}/complete"
