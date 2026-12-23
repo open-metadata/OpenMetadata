@@ -176,7 +176,9 @@ them.
   your change.
 - Merge queue: the full IT suite on MySQL+ES and PostgreSQL+OS (both required), PostgreSQL+ES+Redis
   (required once #35761 completes the rollout in
-  ADR:2026-10-19-the-redis-cache-lane-gates-the-merge-queue, informational until then), and the Collate ITs.
+  ADR:2026-10-19-the-redis-cache-lane-gates-the-merge-queue, informational until then).
+- Not run at all against your change: the Collate ITs. `openmetadata-collate` runs them in its own merge
+  queue, only when its own backend changes, so a break there shows up after you merge.
 - Full IT suite on a branch before queueing, for a large refactor:
   `gh workflow run "Integration Tests - MySQL + Elasticsearch" --ref <branch>`.
 
