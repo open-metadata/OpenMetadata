@@ -21,8 +21,8 @@ import {
 } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
-import { cloneDeep, groupBy, isEmpty, isUndefined, uniqBy } from 'lodash';
-import { EntityTags, TagFilterOptions } from 'Models';
+import { cloneDeep, isEmpty, isUndefined } from 'lodash';
+import { EntityTags } from 'Models';
 import {
   FC,
   Key,
@@ -87,7 +87,7 @@ import {
   updateFieldDescription,
   updateFieldTags,
 } from '../../../utils/TablePureUtils';
-import { getAllTags } from '../../../utils/TableTags/TableTags.utils';
+import { getTagFilterOptions } from '../../../utils/TableTags/TableTags.utils';
 import { getTableExpandableConfig } from '../../../utils/TableUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
@@ -211,6 +211,14 @@ const TopicSchemaFields: FC<TopicSchemaFieldsProps> = ({
     [isVersionView, messageSchema?.schemaFields, paginatedFields]
   );
 
+  const {
+    tagFilterState,
+    tagFilterParams,
+    hasTagFilter,
+    filteredData: filteredSchemaFields,
+    handleTableChange,
+  } = useTreeTagFilter<Field>(schemaFields);
+
   // Consumer via useGenericContext() (Task 8 rule 2). Ungated: `isReadOnly` above
   // (currentVersionData or topicDetails.deleted) is passed separately to each
   // TableDescription/TableTags render site below, never folded into these edit
@@ -256,6 +264,7 @@ const TopicSchemaFields: FC<TopicSchemaFieldsProps> = ({
               : TabSpecificField.TAGS,
             q: searchQuery,
             sortOrder: nameSortOrder,
+            ...tagFilterParams,
           }
         );
         if (isStale()) {
@@ -282,6 +291,7 @@ const TopicSchemaFields: FC<TopicSchemaFieldsProps> = ({
       handlePagingChange,
       nameSortOrder,
       canViewCustomFields,
+      tagFilterParams,
     ]
   );
 
@@ -325,7 +335,7 @@ const TopicSchemaFields: FC<TopicSchemaFieldsProps> = ({
       currentPage,
       showPagination,
       isLoading: fieldsLoading,
-      isNumberBased: Boolean(searchText),
+      isNumberBased: Boolean(searchText) || hasTagFilter,
       pageSize,
       paging,
       pagingHandler: handleFieldsPageChange,
@@ -336,6 +346,7 @@ const TopicSchemaFields: FC<TopicSchemaFieldsProps> = ({
       showPagination,
       fieldsLoading,
       searchText,
+      hasTagFilter,
       pageSize,
       paging,
       handleFieldsPageChange,
@@ -469,18 +480,18 @@ const TopicSchemaFields: FC<TopicSchemaFieldsProps> = ({
     setExpandedRowKeys(keys as string[]);
   };
 
-  const {
-    tagFilterState,
-    filteredData: filteredSchemaFields,
-    handleTableChange,
-  } = useTreeTagFilter<Field>(schemaFields);
-
   const handleSchemaTableChange = useCallback<
     NonNullable<TableProps<Field>['onChange']>
   >(
     (pagination, filters, sorter, extra) => {
       if (extra.action !== 'sort') {
         handleTableChange(pagination, filters);
+        if (!isVersionView) {
+          handlePageChange(INITIAL_PAGING_VALUE, {
+            cursorType: null,
+            cursorValue: undefined,
+          });
+        }
 
         return;
       }
@@ -494,7 +505,7 @@ const TopicSchemaFields: FC<TopicSchemaFieldsProps> = ({
         fieldSort: order === 'ascend' ? 'asc' : descendingOrder,
       });
     },
-    [handleTableChange, handlePageChange, setFilters]
+    [handleTableChange, handlePageChange, setFilters, isVersionView]
   );
 
   const renderSchemaName = useCallback(
@@ -547,14 +558,14 @@ const TopicSchemaFields: FC<TopicSchemaFieldsProps> = ({
     [isVersionView]
   );
 
-  const tagFilter = useMemo(() => {
-    const tags = getAllTags(schemaFields);
-
-    return groupBy(uniqBy(tags, 'value'), (tag) => tag.source) as Record<
-      TagSource,
-      TagFilterOptions[]
-    >;
-  }, [schemaFields]);
+  const tagFilter = useMemo(
+    () =>
+      getTagFilterOptions([
+        ...(messageSchema?.schemaFields ?? []),
+        ...schemaFields,
+      ]),
+    [messageSchema?.schemaFields, schemaFields]
+  );
 
   const renderDescription = useCallback(
     (_: string, record: Field, index: number) => (
@@ -790,7 +801,7 @@ const TopicSchemaFields: FC<TopicSchemaFieldsProps> = ({
         columns={columns}
         customPaginationProps={isVersionView ? undefined : paginationProps}
         data-testid="topic-schema-fields-table"
-        dataSource={filteredSchemaFields}
+        dataSource={isVersionView ? filteredSchemaFields : schemaFields}
         defaultVisibleColumns={DEFAULT_TOPIC_VISIBLE_COLUMNS}
         expandable={{
           ...getTableExpandableConfig<Field>(false, 'text-link-color'),

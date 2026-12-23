@@ -23,3 +23,16 @@ import { Key } from 'react';
  * signature keeps working unchanged.
  */
 export type FilterValue = (Key | boolean)[];
+
+/** Column orders the Schema tab requests and its deep links mirror. */
+export type ColumnSortBy =
+  | 'name'
+  | 'displayName'
+  | 'ordinalPosition'
+  | 'dataType';
+
+/** Comma-separated tag and glossary term FQNs a child-field search filters by. */
+export interface TagFilterParams {
+  tags?: string;
+  glossaryTerms?: string;
+}

@@ -13,10 +13,10 @@
 
 import { isEmpty } from 'lodash';
 import { TagsData } from 'Models';
-import { useCallback, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { TABLE_COLUMNS_KEYS } from '../constants/TableKeys.constants';
-import { FilterValue } from '../interface/table.interface';
 import { getFilteredTagsData } from '../utils/TableTags/TableTags.utils';
+import { useTagFilterState } from './useTagFilterState';
 
 /**
  * Antd's column filter only prunes top-level rows and leaves nested `children`
@@ -34,16 +34,8 @@ import { getFilteredTagsData } from '../utils/TableTags/TableTags.utils';
  * `onChange={handleTableChange}` to the table.
  */
 export const useTreeTagFilter = <T extends TagsData>(data: T[]) => {
-  const [tagFilterState, setTagFilterState] = useState<
-    Record<string, FilterValue | null>
-  >({});
-
-  const handleTableChange = useCallback(
-    (_pagination: unknown, filters: Record<string, FilterValue | null>) => {
-      setTagFilterState(filters);
-    },
-    []
-  );
+  const tagFilter = useTagFilterState();
+  const { tagFilterState } = tagFilter;
 
   const filteredData = useMemo(() => {
     const classificationTags = tagFilterState[TABLE_COLUMNS_KEYS.TAGS] ?? [];
@@ -64,5 +56,5 @@ export const useTreeTagFilter = <T extends TagsData>(data: T[]) => {
     return result;
   }, [data, tagFilterState]);
 
-  return { tagFilterState, filteredData, handleTableChange };
+  return { ...tagFilter, filteredData };
 };

@@ -12,6 +12,10 @@
  */
 import { act, render, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import {
+  getDataModelColumnsByFQN,
+  searchDataModelColumnsByFQN,
+} from '../../../../../rest/dataModelsAPI';
 import { ColumnsType } from '../../../../common/Table/Table.interface';
 import { useGenericContext } from '../../../../Customization/GenericProvider/GenericContext';
 import ModelTab from './ModelTab.component';
@@ -56,10 +60,15 @@ jest.mock('../../../../../rest/dataModelsAPI', () => ({
 }));
 
 let capturedColumns: ColumnsType<Record<string, unknown>> = [];
+let lastTableProps: {
+  dataSource?: unknown[];
+  searchProps?: { onSearch: (value: string) => void };
+} = {};
 
 jest.mock('../../../../common/Table/TableV2', () =>
   jest.fn().mockImplementation((props: { columns: unknown }) => {
     capturedColumns = props.columns as typeof capturedColumns;
+    lastTableProps = props as typeof lastTableProps;
 
     return <div data-testid="model-tab-table" />;
   })
@@ -227,5 +236,47 @@ describe('ModelTab name column', () => {
 
     expect(nameEl.props.name).toBe('a>b');
     expect(nameEl.props.showName).toBe(false);
+  });
+});
+
+describe('ModelTab column fetches', () => {
+  const listRow = { name: 'listed', fullyQualifiedName: 'dm.listed' };
+  const searchRow = { name: 'found', fullyQualifiedName: 'dm.found' };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    lastTableProps = {};
+    (useGenericContext as jest.Mock).mockReturnValue({
+      data: { fullyQualifiedName: 'test-data-model', columns: [] },
+      permissions: {},
+      openColumnDetailPanel: jest.fn(),
+      selectedColumn: null,
+      setDisplayedColumns: jest.fn(),
+    });
+  });
+
+  it('keeps the latest request rows when an older request resolves last', async () => {
+    let resolveList = jest.fn();
+    (getDataModelColumnsByFQN as jest.Mock).mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveList = jest.fn(resolve);
+      })
+    );
+    (searchDataModelColumnsByFQN as jest.Mock).mockResolvedValueOnce({
+      data: [searchRow],
+      paging: { total: 1 },
+    });
+
+    render(<ModelTab />, { wrapper: MemoryRouter });
+    await waitFor(() => expect(lastTableProps.searchProps).toBeDefined());
+
+    act(() => lastTableProps.searchProps?.onSearch('found'));
+    await waitFor(() => expect(lastTableProps.dataSource).toEqual([searchRow]));
+
+    await act(async () => {
+      resolveList({ data: [listRow], paging: { total: 1 } });
+    });
+
+    expect(lastTableProps.dataSource).toEqual([searchRow]);
   });
 });
