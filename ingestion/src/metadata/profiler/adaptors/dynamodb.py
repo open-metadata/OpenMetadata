@@ -12,7 +12,7 @@
 DyanmoDB adaptor for the NoSQL profiler.
 """
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict
 
 from metadata.generated.schema.entity.data.table import Column, Table
 from metadata.ingestion.ometa.utils import model_str
@@ -22,6 +22,23 @@ if TYPE_CHECKING:
     from mypy_boto3_dynamodb.service_resource import DynamoDBServiceResource
 else:
     DynamoDBServiceResource = None  # pylint: disable=invalid-name
+
+
+# 841 comma-separated numeric aliases fit within DynamoDB's 4 KiB expression limit.
+MAX_PROJECTION_COLUMNS = 841
+
+
+class Projection(TypedDict):
+    ProjectionExpression: str
+    ExpressionAttributeNames: dict[str, str]
+
+
+def _projection(column_names: list[str]) -> Projection:
+    attribute_names = {f"#{index}": name for index, name in enumerate(column_names)}
+    return {
+        "ProjectionExpression": ",".join(attribute_names),
+        "ExpressionAttributeNames": attribute_names,
+    }
 
 
 class DynamoDB(NoSQLAdaptor):
@@ -38,15 +55,28 @@ class DynamoDB(NoSQLAdaptor):
         if not columns:
             return []
 
-        column_names = dict.fromkeys(model_str(column.name) for column in columns)
-        attribute_names = {f"#{index}": name for index, name in enumerate(column_names)}
-        projection = ",".join(attribute_names)
-        if len(projection.encode("utf-8")) > 4096:
-            raise ValueError("DynamoDB projection exceeds the 4096-byte expression limit; select fewer columns")
+        column_names = list(dict.fromkeys(model_str(column.name) for column in columns))
         table = self.client.Table(table.name.root)
-        response = table.scan(
+        if len(column_names) <= MAX_PROJECTION_COLUMNS:
+            return table.scan(Limit=limit, **_projection(column_names))["Items"]
+
+        # Independent scans can return different rows. Read each projection for the same sampled keys.
+        keys = table.scan(
             Limit=limit,
-            ProjectionExpression=projection,
-            ExpressionAttributeNames=attribute_names,
-        )
-        return response["Items"]
+            **_projection([key["AttributeName"] for key in table.key_schema]),
+        )["Items"]
+        projections = [
+            _projection(column_names[start : start + MAX_PROJECTION_COLUMNS])
+            for start in range(0, len(column_names), MAX_PROJECTION_COLUMNS)
+        ]
+        items = []
+        for key in keys:
+            item = {}
+            for projection in projections:
+                response = table.get_item(Key=key, **projection)
+                if "Item" not in response:
+                    break  # The sampled item was deleted before all its attributes could be read.
+                item.update(response["Item"])
+            else:
+                items.append(item)
+        return items

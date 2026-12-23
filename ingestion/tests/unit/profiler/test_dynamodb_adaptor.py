@@ -10,6 +10,7 @@
 #  limitations under the License.
 """Unit tests for the DynamoDB NoSQL profiler adaptor."""
 
+from decimal import Decimal
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
@@ -86,11 +87,55 @@ def test_scan_wide_projection(dynamodb_resource, table, column_count):
         aws.assert_no_pending_responses()
 
 
-def test_scan_rejects_oversized_projection_before_request(dynamodb_resource, table):
-    columns = [Column(name=f"attribute_{index}", dataType=DataType.STRING) for index in range(842)]
-    with Stubber(dynamodb_resource.meta.client):
-        with pytest.raises(ValueError, match="DynamoDB projection exceeds the 4096-byte expression limit"):
-            DynamoDB(dynamodb_resource).scan(table, columns, 2)
+def test_sampler_projects_oversized_column_selection(dynamodb_resource, table):
+    table.columns = [Column(name=f"attribute_{index}", dataType=DataType.STRING) for index in range(842)]
+    with patch("metadata.sampler.nosql.sampler.get_ssl_connection", return_value=dynamodb_resource):
+        sampler = NoSQLSampler(
+            service_connection_config=DynamoDBConnection(awsConfig={"awsRegion": "us-east-1"}),
+            ometa_client=MagicMock(),
+            entity=table,
+            config=DatabaseSamplerConfig(sample_data_count=2),
+        )
+
+    keys = [{"partition": {"S": "shared"}, "sort": {"N": str(index)}} for index in (2, 1)]
+    key_schema = [
+        {"AttributeName": "partition", "KeyType": "HASH"},
+        {"AttributeName": "sort", "KeyType": "RANGE"},
+    ]
+    with Stubber(dynamodb_resource.meta.client) as aws:
+        aws.add_response("describe_table", {"Table": {"ItemCount": 3}}, {"TableName": "events"})
+        aws.add_response("describe_table", {"Table": {"KeySchema": key_schema}}, {"TableName": "events"})
+        aws.add_response(
+            "scan",
+            {"Items": keys},
+            {
+                "TableName": "events",
+                "Limit": 2,
+                "ProjectionExpression": "#0,#1",
+                "ExpressionAttributeNames": {"#0": "partition", "#1": "sort"},
+            },
+        )
+        for key in keys:
+            row_id = key["sort"]["N"]
+            for group in (table.columns[:841], table.columns[841:]):
+                names = {f"#{index}": column.name.root for index, column in enumerate(group)}
+                projection = ",".join(names)
+                assert len(projection.encode("utf-8")) <= 4096
+                aws.add_response(
+                    "get_item",
+                    {"Item": {name: {"S": f"{row_id}:{name}"} for name in names.values()}},
+                    {
+                        "TableName": "events",
+                        "Key": {"partition": "shared", "sort": Decimal(row_id)},
+                        "ProjectionExpression": projection,
+                        "ExpressionAttributeNames": names,
+                    },
+                )
+
+        sample = sampler.fetch_sample_data(sampler.get_columns())
+        assert [column.root for column in sample.columns] == [column.name.root for column in table.columns]
+        assert sample.rows == [[f"{index}:{column.name.root}" for column in table.columns] for index in (2, 1)]
+        aws.assert_no_pending_responses()
 
 
 def test_scan_without_columns_does_not_fetch_items(dynamodb_resource, table):
