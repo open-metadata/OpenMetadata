@@ -403,7 +403,7 @@ plugins: Dict[str, Set[str]] = {  # noqa: UP006
     },
     # >=3.13.0 closes CVE-2026-2635 (default creds) + CVE-2026-8147 (missing authz);
     # retains the CVE-2026-4137 (insecure tmp dir) fix from the prior >=3.11.1 floor.
-    "mlflow": {"mlflow-skinny>=3.13.0,<3.15"},
+    "mlflow": {"mlflow-skinny>=3.18.0,<3.19"},  # 3.18 fixes CVE-2026-150441 and supports Python 3.10.
     "mongo": {VERSIONS["mongo"], VERSIONS["pandas"], VERSIONS["numpy"]},
     "cassandra": {VERSIONS["cassandra"]},
     "couchbase": {"couchbase~=4.1"},
