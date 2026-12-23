@@ -17,6 +17,12 @@ import {
   restoreClearedFields,
   withTypeDiscriminators,
 } from './JSONSchemaFormUtils';
+import {
+  createSchemaUtils,
+  getDiscriminatorFieldFromSchema,
+  RJSFSchema,
+} from '@rjsf/utils';
+import validator from '@rjsf/validator-ajv8';
 
 describe('formatFormDataForSubmit', () => {
   it('drops map rows that were added but never filled in', () => {
@@ -119,7 +125,7 @@ describe('formatAdditionalProperties', () => {
 });
 
 describe('restoreClearedFields', () => {
-  it('puts back a cleared field the submitted data left out, at any depth', () => {
+  it('puts back a cleared field the submitted data left out, through nested objects', () => {
     const state = {
       saslPassword: undefined,
       authType: { password: undefined },
@@ -161,6 +167,44 @@ describe('withTypeDiscriminators', () => {
       { propertyName: 'type' }
     );
     expect(schema.properties.connection).not.toHaveProperty('discriminator');
+  });
+
+  it('still selects an option without a type for data that has none', () => {
+    const connection = withTypeDiscriminators({
+      oneOf: [
+        {
+          title: 'Api',
+          type: 'object',
+          properties: { provider: { type: 'string' } },
+          required: ['provider'],
+        },
+        option('A'),
+        option('B'),
+      ],
+    });
+    const root = { type: 'object', properties: { connection } } as RJSFSchema;
+    const schemaUtils = createSchemaUtils(validator, root);
+    const options = connection.oneOf as RJSFSchema[];
+    const discriminator = getDiscriminatorFieldFromSchema(
+      connection as RJSFSchema
+    );
+
+    expect(
+      schemaUtils.getClosestMatchingOption(
+        { provider: 'db' },
+        options,
+        0,
+        discriminator
+      )
+    ).toBe(0);
+    expect(
+      schemaUtils.getClosestMatchingOption(
+        { type: 'B', provider: 'db' },
+        options,
+        0,
+        discriminator
+      )
+    ).toBe(2);
   });
 
   it('leaves a oneOf alone when fewer than two options name a type', () => {

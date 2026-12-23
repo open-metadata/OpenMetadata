@@ -128,6 +128,10 @@ export function formatFormDataForRender<T extends object>(formData: T): T {
  * callers that spread the stored entity under the submitted data rely on that
  * key to replace the stored value. Without it a cleared secret keeps its stored
  * value. `state` is the form data the form last reported on change.
+ *
+ * Fields are restored through nested objects, not inside arrays: an array is
+ * submitted whole and replaces the stored one, so a field cleared in one of its
+ * items is already absent from what is saved.
  */
 export const restoreClearedFields = <T>(submitted: T, state: unknown): T => {
   if (!isPlainObject(state)) {
