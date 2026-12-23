@@ -58,10 +58,10 @@ const DEFAULT_NAV_KEYS = [
   'home',
   'explore',
   'connections',
+  'context-center',
   'observability',
   'govern',
   'marketplace',
-  'context-center',
   'ai-registry',
   'lineage',
 ];

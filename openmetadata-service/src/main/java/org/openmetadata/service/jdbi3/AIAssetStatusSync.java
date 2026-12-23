@@ -102,6 +102,35 @@ final class AIAssetStatusSync {
     }
   }
 
+  /** Withdraws an approval, so the next one names the reviewer who gives it. */
+  static void returnToDraft(AIApplication app) {
+    app.setEntityStatus(EntityStatus.DRAFT);
+    final GovernanceMetadata governance = app.getGovernanceMetadata();
+    if (governance != null) {
+      governance
+          .withRegistrationStatus(GovernanceMetadata.RegistrationStatus.REGISTERED)
+          .withApprovedBy(null)
+          .withApprovedAt(null);
+    }
+  }
+
+  static void returnToDraft(McpServer server) {
+    server.setEntityStatus(EntityStatus.DRAFT);
+    final McpGovernanceMetadata governance = server.getGovernanceMetadata();
+    if (governance != null) {
+      governance
+          .withRegistrationStatus(McpGovernanceMetadata.RegistrationStatus.REGISTERED)
+          .withApprovedBy(null)
+          .withApprovedAt(null);
+    }
+  }
+
+  /** A model drafted in the registry carries no governance status either. */
+  static void returnToDraft(LLMModel model) {
+    model.setEntityStatus(EntityStatus.DRAFT);
+    model.setGovernanceStatus(null);
+  }
+
   private static boolean isApprovalStatus(EntityStatus status) {
     return status == EntityStatus.IN_REVIEW
         || status == EntityStatus.APPROVED
