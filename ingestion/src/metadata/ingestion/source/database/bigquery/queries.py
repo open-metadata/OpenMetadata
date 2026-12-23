@@ -241,7 +241,6 @@ BIGQUERY_GET_TABLE_DDLS_BY_REGION = textwrap.dedent(
 
 
 # The backend deserializes rowsAffected as a signed Java Integer.
-MIN_ROWS_AFFECTED = -(2**31)
 MAX_ROWS_AFFECTED = 2**31 - 1
 
 _PROJECT_ID = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9.-]*:)?[A-Za-z0-9][A-Za-z0-9_-]*")
@@ -276,7 +275,7 @@ class BigQueryQueryResult(BaseModel):
         union = "\nUNION ALL\n".join(
             JOBS.format(jobs_view=_jobs_view(project, location.lower())) for project in job_projects
         )
-        sql = SYSTEM_METRICS.format(jobs=union, minimum=MIN_ROWS_AFFECTED, maximum=MAX_ROWS_AFFECTED)
+        sql = SYSTEM_METRICS.format(jobs=union, maximum=MAX_ROWS_AFFECTED)
         statement = text(sql).bindparams(
             bindparam("project_id", type_=String()),
             bindparam("dataset_id", type_=String()),
@@ -352,7 +351,7 @@ SYSTEM_METRICS = """
         )
     )
     WHERE IF(
-        affected NOT BETWEEN {minimum} AND {maximum},
+        affected > {maximum},
         ERROR(CONCAT('BigQuery ', operation, ' row count ', CAST(affected AS STRING), ' is outside the rowsAffected range')),
         affected > 0
     )

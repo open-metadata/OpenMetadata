@@ -67,7 +67,7 @@ def session(monkeypatch):
     )
     with Session(engine) as session:
         session.connection().exec_driver_sql("""
-            CREATE MACRO unix_millis(t) AS epoch_ms(t);
+            CREATE MACRO unix_millis(t) AS epoch_ms(date_trunc('milliseconds', t));
             CREATE TABLE jobs (
                 project_id VARCHAR, job_id VARCHAR, start_time TIMESTAMPTZ,
                 inserted BIGINT, updated BIGINT, deleted BIGINT
@@ -127,7 +127,7 @@ def test_window_includes_only_start_through_last_microsecond(session):
 
 
 def test_jobs_without_affected_rows_are_skipped(session):
-    assert _profiles(session, [_job("quiet", inserted=None, updated=0, deleted=-(2**31))]) == []
+    assert _profiles(session, [_job("quiet", inserted=None, updated=0, deleted=-(2**31) - 1)]) == []
 
 
 def test_only_positive_effects_contribute_at_the_integer_limit(session):
@@ -149,8 +149,8 @@ def test_conflicting_repeated_job_invalidates_the_scan(session, difference):
 
 @pytest.mark.parametrize(
     "counts",
-    [(-(2**31) - 1,), (2**31,), (2**31 - 1, 1)],
-    ids=["single-job-underflow", "single-job-overflow", "operation-total-overflow"],
+    [(2**31,), (2**31 - 1, 1)],
+    ids=["single-job-overflow", "operation-total-overflow"],
 )
 def test_counts_outside_the_backend_integer_range_invalidate_the_scan(session, counts):
     jobs = [_job(str(index), deleted=count) for index, count in enumerate(counts)]
