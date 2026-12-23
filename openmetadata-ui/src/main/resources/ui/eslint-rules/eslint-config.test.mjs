@@ -133,13 +133,15 @@ test('requires noopener when window.open opens a new tab', async () => {
   for (const call of [
     "window.open(url, '_blank');",
     "window.open(url, '_blank', 'width=600');",
+    "window.open(url, '_blank', 'noreferrer');",
+    "window.open(url, '_blank', features);",
   ]) {
     assert.deepEqual(await restrictedSyntaxMessages(call), [1], call);
   }
 
   for (const call of [
     "window.open(url, '_blank', 'noopener,noreferrer');",
-    "window.open(url, '_blank', 'noreferrer');",
+    "window.open(url, '_blank', 'noopener');",
     "window.open(url, '_self');",
   ]) {
     assert.deepEqual(await restrictedSyntaxMessages(call), [], call);

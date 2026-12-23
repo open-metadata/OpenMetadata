@@ -256,7 +256,7 @@ export default [
         'error',
         {
           selector:
-            "CallExpression[callee.object.name='window'][callee.property.name='open'][arguments.1.value='_blank']:matches(:not([arguments.2]), [arguments.2.type='Literal'][arguments.2.value!=/noopener|noreferrer/])",
+            "CallExpression[callee.object.name='window'][callee.property.name='open'][arguments.1.value='_blank']:not([arguments.2.value=/noopener/])",
           message:
             "Pass 'noopener,noreferrer' as the third argument when window.open opens a new tab, so the new page gets no window.opener.",
         },
