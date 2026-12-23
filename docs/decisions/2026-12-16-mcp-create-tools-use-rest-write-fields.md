@@ -1,7 +1,7 @@
 # MCP create tools use REST write fields
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-16 (initial)
+- **Revisions:** v1 2026-12-16 (initial) · v2 2026-12-24 (an agent's own lineage is `AILineage`)
 - **Deciders:** @pmbrull
 - **Guard:** `McpSdkUpgradeTest.createTestCaseAdvertisesEveryRestCreateFieldOrItsMcpEquivalent`, `McpSdkUpgradeTest.createLineageAdvertisesCallerOwnedRestLineageDetails`, `McpToolsValidationIT`, `LineageEdgePipelineAuthorizationIT`
 - **Related:** [ADR:2026-12-16-mcp-test-case-creation-accepts-rest-tag-labels](2026-12-16-mcp-test-case-creation-accepts-rest-tag-labels.md), [ADR:2026-10-30-a-test-case-write-is-authorized-as-a-create-or-an-update](2026-10-30-a-test-case-write-is-authorized-as-a-create-or-an-update.md)
@@ -34,3 +34,11 @@ ignoring unknown top-level arguments.
 Callers can write these fields in one call. Schema tests catch new REST test case or lineage
 fields that need to be exposed in MCP. Entity types with dedicated creation flows still use
 their resource endpoints.
+
+## Amendment (2026-12-24)
+
+`create_lineage` stores an edge with no `source`, or with `Manual`, as `AILineage`. `Manual` stands
+for an edge a person drew, and it ranks above what connectors report
+(ADR:2026-12-24-lineage-is-stored-as-edge-facts-beside-the-relationship-row); an edge an agent worked
+out must not. Any other `source` stays the caller's: an agent that read a dbt manifest reports
+`DbtLineage`. Guard: `LineageToolTest.anEdgeNoSystemReported_isStoredAsAnAgents`.

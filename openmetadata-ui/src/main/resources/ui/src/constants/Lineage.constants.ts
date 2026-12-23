@@ -125,6 +125,7 @@ export const LINEAGE_DEFAULT_QUICK_FILTERS = [
 ];
 
 export const LINEAGE_SOURCE: { [key in Source]: string } = {
+  [Source.AILineage]: 'AI Lineage',
   [Source.ChildAssets]: 'Child Assets',
   [Source.DashboardLineage]: 'Dashboard Lineage',
   [Source.DashboardChartLineage]: 'Dashboard Chart Lineage',

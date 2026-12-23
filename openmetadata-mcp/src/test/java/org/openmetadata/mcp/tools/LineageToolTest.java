@@ -1,5 +1,6 @@
 package org.openmetadata.mcp.tools;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -7,6 +8,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.type.LineageDetails;
 
 class LineageToolTest {
 
@@ -59,6 +61,17 @@ class LineageToolTest {
         rejects(Map.of("lineageDetails", Map.of("createdBy", "another_user"))).getMessage();
 
     assertTrue(message.contains("createdBy"), message);
+  }
+
+  @Test
+  void anEdgeNoSystemReported_isStoredAsAnAgents() {
+    assertEquals(LineageDetails.Source.AI_LINEAGE, LineageTool.parseDetails(Map.of()).getSource());
+    assertEquals(LineageDetails.Source.AI_LINEAGE, sourceStoredFor("Manual"));
+    assertEquals(LineageDetails.Source.DBT_LINEAGE, sourceStoredFor("DbtLineage"));
+  }
+
+  private static LineageDetails.Source sourceStoredFor(final String source) {
+    return LineageTool.parseDetails(Map.of("lineageDetails", Map.of("source", source))).getSource();
   }
 
   @Test

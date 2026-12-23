@@ -3,6 +3,7 @@ package org.openmetadata.mcp.tools;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.google.common.annotations.VisibleForTesting;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
@@ -80,7 +81,8 @@ public class LineageTool implements McpTool {
     return request;
   }
 
-  private static LineageDetails parseDetails(final Map<String, Object> params) {
+  @VisibleForTesting
+  static LineageDetails parseDetails(final Map<String, Object> params) {
     final JsonNode fields =
         JsonUtils.readOrConvertValue(params.get(LINEAGE_DETAILS), JsonNode.class);
     if (fields != null && !fields.isNull() && !fields.isObject()) {
@@ -99,6 +101,10 @@ public class LineageTool implements McpTool {
     }
     if (details.getSource() == LineageDetails.Source.CHILD_ASSETS) {
       throw new IllegalArgumentException("Lineage source 'ChildAssets' is reserved for rollups");
+    }
+    // Manual, also what a missing source reads as, stands for an edge a person drew.
+    if (details.getSource() == LineageDetails.Source.MANUAL) {
+      details.setSource(LineageDetails.Source.AI_LINEAGE);
     }
     // The repository retains existing mappings when columnsLineage is null and clears them for [].
     if (fields == null || !fields.has(COLUMNS_LINEAGE)) {
