@@ -17,9 +17,9 @@ definition is deleted.
 
 ## Decision
 A redeploy still ends every running process of the workflow; it is the reset an administrator asks
-for. Before the delete, the runs of those processes are recorded as CANCELLED with the reason
-("Workflow 'X' was redeployed, which ended this run", or "... was deleted ..."), and the ids of the
-tasks they have open are read. The trigger processes are deleted first, so Flowable cascades the
+for. Before the delete, the ids of the tasks those processes have open are read. Once a run has no
+process left, it is recorded as CANCELLED with the reason ("Workflow 'X' was redeployed, which ended
+this run", or "... was deleted ..."). The trigger processes are deleted first, so Flowable cascades the
 delete into their main processes and no trigger carries on. Once the processes are gone, and for a
 redeploy once the new version is deployed (so closing tasks never lengthens the time the workflow
 has no live trigger), the tasks are closed as the governance bot with the same reason, through
@@ -44,7 +44,8 @@ listed the processes again. A run that committed between the two was deleted wit
 closed, and the held edit it reviewed was never handed back.
 
 - The delete reads a run and its tasks right before it deletes that process, one process at a time.
-  A process that ended meanwhile is left as it ended.
+  The run is recorded as CANCELLED only once no process of it is left, so a run whose process could
+  not be deleted stays running with its task open. A process that ended meanwhile is left as it ended.
 - A run that commits after its definition's processes were listed makes the foreign key refuse the
   deployment's delete. The delete then lists and ends the processes again, at most 3 times, 200 ms
   apart. It does the same when another thread was working on a process or a job.

@@ -905,14 +905,7 @@ public class WorkflowHandler {
    * workflow. A run that is there repeats the step and opens a task of its own.
    */
   public void closeTaskOfRolledBackStep(UUID taskId, UUID workflowInstanceId) {
-    boolean runEnded =
-        workflowInstanceId != null
-            && processEngine
-                    .getRuntimeService()
-                    .createProcessInstanceQuery()
-                    .processInstanceBusinessKey(workflowInstanceId.toString())
-                    .count()
-                == 0;
+    boolean runEnded = workflowInstanceId != null && !hasLiveProcess(workflowInstanceId.toString());
     LOG.info("Closing task {} of run {}, whose step rolled back", taskId, workflowInstanceId);
     workflowTaskCloser()
         .closeUndecidedTasks(
@@ -931,9 +924,10 @@ public class WorkflowHandler {
   private record EndedRuns(Map<String, List<UUID>> openTaskIdsByProcess) {}
 
   /**
-   * Deletes {@code processes} one at a time, each right after {@link #endRun} read what it has open.
-   * A process that ended meanwhile is left as it ended. One that cannot be deleted, such as a process
-   * another thread is moving on, does not stop the others. Returns false when one was left.
+   * Deletes {@code processes} one at a time, each right after its open tasks were read, and records
+   * its run as CANCELLED once it is gone. A process that ended meanwhile is left as it ended. One that
+   * cannot be deleted, such as a process another thread is moving on, stays as it is and does not
+   * stop the others. Returns false when one was left.
    */
   private boolean deleteProcessInstances(
       List<ProcessInstance> processes, String reason, EndedRuns endedRuns) {
@@ -941,8 +935,9 @@ public class WorkflowHandler {
     boolean deleted = true;
     for (ProcessInstance process : processes) {
       try {
-        endRun(process, reason, endedRuns);
+        addOpenTasks(process, endedRuns);
         runtimeService.deleteProcessInstance(process.getId(), "Workflow definition deleted");
+        recordRunCancelled(process.getBusinessKey(), reason);
       } catch (FlowableObjectNotFoundException e) {
         LOG.info("Process instance {} ended before it was deleted", process.getId());
       } catch (FlowableException e) {
@@ -954,38 +949,43 @@ public class WorkflowHandler {
   }
 
   /**
-   * Records the run of {@code process}, which is about to be deleted, as CANCELLED and adds its open
-   * tasks to {@code endedRuns}. The tasks are read while the process exists, as the delete removes
-   * what links them, and the run is ended first, so the end the deleted process records keeps
-   * CANCELLED. It is called for the very processes the delete goes through: a run that commits after
-   * an earlier listing would be deleted without its task being closed.
+   * Adds the open tasks of {@code process} to {@code endedRuns}. They are read while the process
+   * exists, as the delete removes what links them, and for the very process deleted next: a run that
+   * commits after an earlier listing would be deleted without its task being closed.
    */
-  private void endRun(ProcessInstance process, String reason, EndedRuns endedRuns) {
+  private void addOpenTasks(ProcessInstance process, EndedRuns endedRuns) {
     // Deleting a trigger deletes the main process it called, which holds the tasks.
-    List<ProcessInstance> deleted =
-        Stream.concat(
-                Stream.of(process),
-                processEngine
-                    .getRuntimeService()
-                    .createProcessInstanceQuery()
-                    .superProcessInstanceId(process.getId())
-                    .list()
-                    .stream())
-            .toList();
     WorkflowTaskCloser taskCloser = workflowTaskCloser();
-    deleted.forEach(
-        ended ->
-            endedRuns
-                .openTaskIdsByProcess()
-                .put(ended.getId(), taskCloser.findTaskIds(List.of(ended.getId()))));
-    deleted.stream()
-        .map(ProcessInstance::getBusinessKey)
-        .filter(Objects::nonNull)
-        .distinct()
+    Stream.concat(
+            Stream.of(process),
+            processEngine
+                .getRuntimeService()
+                .createProcessInstanceQuery()
+                .superProcessInstanceId(process.getId())
+                .list()
+                .stream())
         .forEach(
-            businessKey ->
-                endWorkflowInstanceForBusinessKey(
-                    businessKey, WorkflowInstance.WorkflowStatus.CANCELLED, reason));
+            ended ->
+                endedRuns
+                    .openTaskIdsByProcess()
+                    .put(ended.getId(), taskCloser.findTaskIds(List.of(ended.getId()))));
+  }
+
+  // A trigger and the process it called share the run, which goes on while either is left.
+  private void recordRunCancelled(String businessKey, String reason) {
+    if (businessKey != null && !hasLiveProcess(businessKey)) {
+      endWorkflowInstanceForBusinessKey(
+          businessKey, WorkflowInstance.WorkflowStatus.CANCELLED, reason);
+    }
+  }
+
+  private boolean hasLiveProcess(String businessKey) {
+    return processEngine
+            .getRuntimeService()
+            .createProcessInstanceQuery()
+            .processInstanceBusinessKey(businessKey)
+            .count()
+        > 0;
   }
 
   // Closed only once the processes are gone, so a process a failed delete left running keeps its
