@@ -13,11 +13,14 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
+import org.openmetadata.it.factories.TeamHierarchyTestFactory;
 import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.sdk.client.OpenMetadataClient;
@@ -38,7 +41,7 @@ class OwnerDeleteAndRestoreIT {
   @ValueSource(booleans = {false, true})
   void anAssetStopsShowingAnOwnerWhoIsDeleted(final boolean hardDelete, final TestNamespace ns) {
     final User owner = UserTestFactory.createUser(ns, "deletedOwner");
-    final Table table = ownedTable(ns, owner);
+    final Table table = ownedTable(ns, owner.getEntityReference());
 
     client
         .users()
@@ -50,7 +53,7 @@ class OwnerDeleteAndRestoreIT {
   @Test
   void anAssetReadWhileItsOwnerWasDeletedShowsTheOwnerOnceRestored(final TestNamespace ns) {
     final User owner = UserTestFactory.createUser(ns, "restoredOwner");
-    final Table table = ownedTable(ns, owner);
+    final Table table = ownedTable(ns, owner.getEntityReference());
 
     client.users().delete(owner.getId().toString());
     awaitOwners("while the owner is deleted", table, List.of());
@@ -59,12 +62,29 @@ class OwnerDeleteAndRestoreIT {
     awaitOwners("once the owner is restored", table, List.of(owner.getId()));
   }
 
-  private Table ownedTable(final TestNamespace ns, final User owner) {
+  @Test
+  void anAssetFollowsAnOwningTeamDeletedAndRestoredWithItsParent(final TestNamespace ns) {
+    final Team parent =
+        TeamHierarchyTestFactory.team(
+            new CreateTeam()
+                .withName(ns.prefix("ownerParent"))
+                .withTeamType(CreateTeam.TeamType.DEPARTMENT));
+    final Team owner = TeamHierarchyTestFactory.groupUnder(ns, "ownerChild", parent);
+    final Table table = ownedTable(ns, owner.getEntityReference());
+
+    client.teams().delete(parent.getId().toString(), Map.of("recursive", "true"));
+    awaitOwners("once the parent of the owning team is deleted", table, List.of());
+
+    client.teams().restore(parent.getId().toString());
+    awaitOwners("once the parent is restored", table, List.of(owner.getId()));
+  }
+
+  private Table ownedTable(final TestNamespace ns, final EntityReference owner) {
     final var schema =
         DatabaseSchemaTestFactory.createSimple(ns, DatabaseServiceTestFactory.createPostgres(ns));
     final Table table = TableTestFactory.createSimple(ns, schema.getFullyQualifiedName());
     final Table current = client.tables().get(table.getId().toString(), "owners");
-    current.setOwners(List.of(owner.getEntityReference()));
+    current.setOwners(List.of(owner));
     client.tables().update(table.getId().toString(), current);
     awaitOwners("before the delete", table, List.of(owner.getId()));
     return table;

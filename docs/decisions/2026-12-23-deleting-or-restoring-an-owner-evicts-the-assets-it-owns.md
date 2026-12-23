@@ -1,7 +1,7 @@
 # Deleting or restoring an owner evicts the cached reads of the assets it owns
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-23 (initial)
+- **Revisions:** v1 2026-12-23 (initial), v2 2026-12-23 (teams deleted with their parent)
 - **Deciders:** harshach
 - **Guard:** `OwnerDeleteAndRestoreIT` and `RdfSoftDeleteIT.restoringAnOwnerBringsBackOwnershipOfTheirAssets`
   in the PostgreSQL + OpenSearch + Redis lanes
@@ -17,9 +17,10 @@ cache expired. The RDF replay of a restore read the same stale owners.
 ## Decision
 
 `UserRepository` and `TeamRepository` evict the assets an owner owns (`evictOwnedAssets`) when it is
-soft-deleted, restored or hard-deleted. A hard delete does so before it deletes the ownership rows,
-which name the assets; the eviction itself waits for the commit. The RDF replay reads entities from
-the database, not from the shared cache, since it can run before the eviction.
+soft-deleted, restored or hard-deleted, on its own or with a parent team. A hard delete finds the
+assets before it deletes the ownership rows, which name them, and evicts them after the commit: a
+read in between would cache the owner again. The RDF replay reads entities from the database, not
+from the shared cache, since it can run before the eviction.
 
 ## Consequences
 

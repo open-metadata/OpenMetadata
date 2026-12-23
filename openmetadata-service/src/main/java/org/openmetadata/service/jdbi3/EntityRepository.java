@@ -4392,16 +4392,27 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   /**
    * Evicts the cached reads of the assets {@code ownerId} owns. They hold the owners without the
    * deleted ones, so they go stale when the owner is deleted or restored, although no row of the
-   * asset changes. A hard delete calls this before it deletes the ownership rows, which name the
-   * assets. Without the shared cache, owners are read from the database each time.
+   * asset changes. Without the shared cache, owners are read from the database each time.
    */
   protected final void evictOwnedAssets(UUID ownerId) {
-    if (CacheBundle.getCachedRelationshipDao() != null) {
-      daoCollection
-          .relationshipDAO()
-          .findTo(ownerId, entityType, Relationship.OWNS.ordinal())
-          .forEach(asset -> invalidateCacheForEntity(asset.getType(), asset.getId(), null));
-    }
+    prepareOwnedAssetsEviction(List.of(ownerId)).run();
+  }
+
+  /**
+   * {@link #evictOwnedAssets} for a hard delete: finds the assets now, while the ownership rows
+   * still name them, and evicts them when the returned action runs, once those rows are gone.
+   */
+  protected final Runnable prepareOwnedAssetsEviction(List<UUID> ownerIds) {
+    List<CoreRelationshipDAOs.EntityRelationshipRecord> assets =
+        CacheBundle.getCachedRelationshipDao() == null
+            ? List.of()
+            : ownerIds.stream().flatMap(ownerId -> ownedAssets(ownerId).stream()).toList();
+    return () ->
+        assets.forEach(asset -> invalidateCacheForEntity(asset.getType(), asset.getId(), null));
+  }
+
+  private List<CoreRelationshipDAOs.EntityRelationshipRecord> ownedAssets(UUID ownerId) {
+    return daoCollection.relationshipDAO().findTo(ownerId, entityType, Relationship.OWNS.ordinal());
   }
 
   /**
