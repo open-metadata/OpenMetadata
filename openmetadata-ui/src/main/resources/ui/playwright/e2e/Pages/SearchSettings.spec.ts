@@ -253,6 +253,9 @@ test.describe('Search Settings', () => {
       const scoreModeSelect = page.getByTestId('score-mode-select');
       const boostModeSelect = page.getByTestId('boost-mode-select');
 
+      // The mode selects live inside the Matching Fields accordion.
+      await openMatchingFieldsPanel(page);
+
       // Move away from the shipped table defaults (sum / multiply) so the reset has something to undo.
       await selectSettingOption(page, scoreModeSelect, 'Max');
       await selectSettingOption(page, boostModeSelect, 'Replace');
@@ -277,11 +280,14 @@ test.describe('Search Settings', () => {
 
       await toastNotification(page, /Search Settings restored successfully/);
 
+      await openMatchingFieldsPanel(page);
+
       await expect(scoreModeSelect.getByRole('button')).toHaveText('Sum');
       await expect(boostModeSelect.getByRole('button')).toHaveText('Multiply');
 
       await page.reload({ waitUntil: 'domcontentloaded' });
       await waitForAllLoadersToDisappear(page);
+      await openMatchingFieldsPanel(page);
 
       await expect(scoreModeSelect.getByRole('button')).toHaveText('Sum');
       await expect(boostModeSelect.getByRole('button')).toHaveText('Multiply');

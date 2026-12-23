@@ -62,13 +62,14 @@ test.describe('Explore Assets Discovery', () => {
     page,
   }) => {
     const tableFqn = table1.entityResponseData.fullyQualifiedName;
-    // Each suggestion is a `data-name` link labelled with the entity's FQN;
-    // the popover's "Press Enter to find …" hint also echoes the typed name,
-    // so assert on the suggestion links, not the popover text.
+    // Each suggestion row is test-id'd `<service>-<name>`. Matching the FQN text
+    // would also hit the table's column suggestions, whose FQNs start with it.
     const tableSuggestion = page
       .getByTestId('global-search-popover')
-      .getByTestId('data-name')
-      .filter({ hasText: tableFqn });
+      .getByTestId(
+        `${tableFqn.split('.')[0]}-${table1.entityResponseData.name}`
+      )
+      .getByTestId('data-name');
 
     const searchSuggestions = async () => {
       await redirectToHomePage(page);

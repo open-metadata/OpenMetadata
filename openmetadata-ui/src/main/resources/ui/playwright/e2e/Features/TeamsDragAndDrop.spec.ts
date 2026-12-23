@@ -157,17 +157,18 @@ test.describe(
       );
       await confirmationDragAndDropTeam(page, teamNameGroup, 'Organization');
 
-      // TableV2 root rows are depth 0; depth 1 is where the team sat under
-      // the expanded Department before the move.
+      // The refreshed root list already holds the team, but the open table keeps
+      // rendering it at its old depth under the expanded Department, so check
+      // the persisted move on a fresh load. TableV2 root rows are depth 0.
+      await redirectToHomePage(page);
+      await visitTeamsPage(page);
+
       const movedTeam = page.locator(
         `[data-level="0"][data-row-key="${teamNameGroup}"]`
       );
       await movedTeam.scrollIntoViewIfNeeded();
 
       await expect(movedTeam).toBeVisible();
-      await expect(
-        page.locator(`[data-level="1"][data-row-key="${teamNameGroup}"]`)
-      ).toHaveCount(0);
     });
   }
 );

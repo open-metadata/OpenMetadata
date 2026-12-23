@@ -570,18 +570,13 @@ test.describe('Teams Page', () => {
         .locator('[data-testid="selectable-list"] [data-testid="searchbar"]')
         .fill(user.getUserDisplayName());
 
-      await page
-        .locator('[data-testid="selectable-list"]')
-        .locator('[data-testid="owner-option"]')
-        .filter({ hasText: user.getUserDisplayName() })
-        .click();
+      // SelectableList marks the selected row on the <li>, not on its option button.
+      const userRow = page
+        .locator('[data-testid="selectable-list"] .selectable-list-item')
+        .filter({ hasText: user.getUserDisplayName() });
+      await userRow.getByTestId('owner-option').click();
 
-      await expect(
-        page
-          .locator('[data-testid="selectable-list"]')
-          .locator('[data-testid="owner-option"]')
-          .filter({ hasText: user.getUserDisplayName() })
-      ).toHaveClass(/active/);
+      await expect(userRow).toHaveClass(/active/);
 
       const updateTeamResponse = page.waitForResponse(
         (response) =>

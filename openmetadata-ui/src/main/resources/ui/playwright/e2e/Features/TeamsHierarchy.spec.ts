@@ -47,11 +47,13 @@ test.describe(
     });
 
     // Delete Parent Team removes them all on success; this covers a failure.
+    // Leaf first: a recursive hard delete of a parent whose descendants are
+    // already partly gone returns 404 for the missing child.
     test.afterAll(async ({ browser }) => {
       const { apiContext, afterAction } = await createNewPage(browser);
 
       try {
-        await hardDeleteTeamsByName(apiContext, teamNames);
+        await hardDeleteTeamsByName(apiContext, [...teamNames].reverse());
       } finally {
         await afterAction();
       }
