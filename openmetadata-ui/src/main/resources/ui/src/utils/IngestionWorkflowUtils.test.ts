@@ -26,6 +26,7 @@ import profilerConfigurationClassBase from '../pages/ProfilerConfigurationPage/P
 
 import {
   cleanWorkFlowData,
+  getHiddenSystemMetricsFields,
   getMetadataSchemaByServiceCategory,
   getSchemaByWorkflowType,
   validateOwnerConfigMaps,
@@ -85,6 +86,16 @@ describe('Ingestion Workflow tests', () => {
 
     afterEach(() => {
       jest.restoreAllMocks();
+    });
+
+    it('allows downstream connectors to opt into system metrics lookback', () => {
+      jest
+        .spyOn(profilerConfigurationClassBase, 'getSystemMetricsServices')
+        .mockReturnValue(new Set(['custom']));
+
+      expect(
+        getHiddenSystemMetricsFields(WorkflowType.Profiler, 'custom')
+      ).toEqual(['systemMetricsJobProjectIds']);
     });
 
     it.each(['unsupported', undefined])(

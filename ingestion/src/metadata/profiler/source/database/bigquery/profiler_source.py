@@ -13,15 +13,17 @@
 Bigquery Profiler source
 """
 
-from metadata.generated.schema.entity.data.database import Database
-from metadata.generated.schema.entity.services.connections.database.bigQueryConnection import (
-    BigQueryConnection,
-)
-from metadata.generated.schema.metadataIngestion.workflow import (
-    OpenMetadataWorkflowConfig,
-)
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from metadata.profiler.source.database.base.profiler_source import ProfilerSource
 from metadata.utils.bigquery_utils import copy_service_config
+
+if TYPE_CHECKING:
+    from metadata.generated.schema.entity.data.database import Database
+    from metadata.generated.schema.entity.services.connections.database.bigQueryConnection import BigQueryConnection
+    from metadata.generated.schema.metadataIngestion.workflow import OpenMetadataWorkflowConfig
 
 
 class BigQueryProfilerSource(ProfilerSource):

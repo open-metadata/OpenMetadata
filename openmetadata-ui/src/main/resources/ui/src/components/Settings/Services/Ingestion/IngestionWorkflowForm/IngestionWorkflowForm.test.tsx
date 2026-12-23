@@ -17,6 +17,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
 import { ServiceCategory } from '../../../../../enums/service.enum';
 import { PipelineType } from '../../../../../generated/api/services/ingestionPipelines/createIngestionPipeline';
@@ -87,6 +88,165 @@ describe('IngestionWorkflowForm processing-engine extension', () => {
         onSubmit={onSubmit}
       />
     );
+
+  it.each([
+    DatabaseServiceType.BigQuery,
+    DatabaseServiceType.Snowflake,
+    DatabaseServiceType.Databricks,
+    DatabaseServiceType.UnityCatalog,
+    DatabaseServiceType.Redshift,
+    DatabaseServiceType.Exasol,
+  ])('saves system history scope for %s', async (serviceType) => {
+    const onSubmit = jest.fn();
+    const isBigQuery = serviceType === DatabaseServiceType.BigQuery;
+    const { container } = renderProfilerForm(
+      serviceType,
+      {
+        name: 'history',
+        type: 'Profiler',
+        metrics: ['rowCount'],
+        systemMetricsJobProjectIds: ['project-b'],
+      } as IngestionWorkflowData,
+      onSubmit
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: /label.scope-and-behaviour/ })
+    );
+    const days = await waitFor(() => {
+      const input = container.querySelector<HTMLInputElement>(
+        '[id="root/systemMetricsLookbackDays"]'
+      );
+
+      expect(input).toBeInTheDocument();
+
+      return input;
+    });
+
+    expect(screen.getByTestId('ingestion-section-scope')).toContainElement(
+      days
+    );
+    expect(days).toBeEnabled();
+    expect(days).toHaveValue(2);
+
+    fireEvent.change(days as HTMLInputElement, { target: { value: '14' } });
+    if (isBigQuery) {
+      expect(await screen.findByText('project-b')).toBeInTheDocument();
+      expect(
+        within(
+          screen.getByTestId(
+            'workflow-array-field-root/systemMetricsJobProjectIds'
+          )
+        ).getByRole('combobox')
+      ).toBeEnabled();
+    } else {
+      expect(
+        container.querySelector(
+          '[data-field-name="systemMetricsJobProjectIds"]'
+        )
+      ).toBeNull();
+    }
+    fireEvent.click(screen.getByTestId('submit-btn'));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled());
+
+    expect(onSubmit.mock.lastCall[0].metrics).toEqual(['rowCount']);
+    expect(onSubmit.mock.lastCall[0].systemMetricsLookbackDays).toBe(14);
+
+    if (isBigQuery) {
+      expect(onSubmit.mock.lastCall[0].systemMetricsJobProjectIds).toEqual([
+        'project-b',
+      ]);
+    } else {
+      expect(onSubmit.mock.lastCall[0]).not.toHaveProperty(
+        'systemMetricsJobProjectIds'
+      );
+    }
+  });
+
+  it('omits history settings on unsupported databases', async () => {
+    const serviceType = DatabaseServiceType.Postgres;
+    const onSubmit = jest.fn();
+    const { container } = renderProfilerForm(
+      serviceType,
+      {
+        name: 'history',
+        type: 'Profiler',
+        metrics: ['system'],
+        systemMetricsLookbackDays: 7,
+        systemMetricsJobProjectIds: ['project-b'],
+      } as IngestionWorkflowData,
+      onSubmit
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: /label.scope-and-behaviour/ })
+    );
+
+    expect(
+      container.querySelector('[id="root/systemMetricsLookbackDays"]')
+    ).toBeNull();
+    expect(
+      container.querySelector('[data-field-name="systemMetricsJobProjectIds"]')
+    ).toBeNull();
+
+    fireEvent.click(screen.getByTestId('submit-btn'));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled());
+
+    expect(onSubmit.mock.lastCall[0]).not.toHaveProperty(
+      'systemMetricsLookbackDays'
+    );
+    expect(onSubmit.mock.lastCall[0]).not.toHaveProperty(
+      'systemMetricsJobProjectIds'
+    );
+  });
+
+  it('retains the history settings when system is removed', async () => {
+    const onSubmit = jest.fn();
+    renderProfilerForm(
+      DatabaseServiceType.BigQuery,
+      {
+        name: 'history',
+        type: 'Profiler',
+        metrics: ['rowCount', 'system'],
+        systemMetricsLookbackDays: 7,
+        systemMetricsJobProjectIds: ['project-b'],
+      } as IngestionWorkflowData,
+      onSubmit
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: /label.scope-and-behaviour/ })
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: /label.advanced-config/ })
+    );
+    const metrics = await screen.findByTestId(
+      'workflow-array-field-root/metrics'
+    );
+
+    expect(await screen.findByText('project-b')).toBeInTheDocument();
+
+    const systemChip = within(metrics)
+      .getByText('system')
+      .closest<HTMLElement>('[data-testid="autocomplete-selected-item"]');
+
+    expect(systemChip).toBeInTheDocument();
+
+    fireEvent.click(
+      within(systemChip as HTMLElement).getByRole('button', { name: /remove/i })
+    );
+    await waitFor(() =>
+      expect(within(metrics).queryByText('system')).toBeNull()
+    );
+
+    expect(screen.getByText('project-b')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('submit-btn'));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled());
+
+    expect(onSubmit.mock.lastCall[0]).toMatchObject({
+      metrics: ['rowCount'],
+      systemMetricsLookbackDays: 7,
+      systemMetricsJobProjectIds: ['project-b'],
+    });
+  });
 
   it.each([DatabaseServiceType.BigQuery, DatabaseServiceType.Redshift])(
     'submits Native profiling with no engine panel for %s',

@@ -1403,9 +1403,8 @@ export interface AirflowConnectionObject {
      */
     taxonomyProjectID?: string[];
     /**
-     * Location used to query INFORMATION_SCHEMA.JOBS_BY_PROJECT to fetch usage data. You can
-     * pass multi-regions, such as `us` or `eu`, or you specific region. Australia and Asia
-     * multi-regions are not yet in GA.
+     * BigQuery location used for usage and profiler system metrics. Enter a multi-region such
+     * as `us` or `eu`, or the name of a single region.
      */
     usageLocation?: string;
     /**
@@ -6263,6 +6262,18 @@ export interface Pipeline {
      * Whether to randomize the sample data or not.
      */
     randomizedSample?: boolean;
+    /**
+     * Only the system metric uses this list of additional BigQuery projects that run jobs
+     * against these tables. The billing project (or the table project if unset) is always
+     * included. The profiler needs bigquery.jobs.listAll in each project.
+     */
+    systemMetricsJobProjectIds?: string[];
+    /**
+     * Number of UTC calendar days of activity to collect for the system metric (1–30),
+     * including the day the run starts. The default of 2 covers today and yesterday in UTC.
+     * Available history depends on database retention.
+     */
+    systemMetricsLookbackDays?: number;
     /**
      * Number of threads to use during metric computations
      */

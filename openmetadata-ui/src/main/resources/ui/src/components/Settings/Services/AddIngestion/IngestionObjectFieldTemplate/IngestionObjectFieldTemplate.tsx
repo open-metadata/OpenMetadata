@@ -37,7 +37,11 @@ const FILTER_PROPERTY_SET = new Set([
   'useFqnForFiltering',
 ]);
 
-const CONFIG_PROPERTY_SET = new Set(INGESTION_BOOLEAN_CONFIG_FIELDS);
+const CONFIG_PROPERTY_SET = new Set([
+  ...INGESTION_BOOLEAN_CONFIG_FIELDS,
+  'systemMetricsLookbackDays',
+  'systemMetricsJobProjectIds',
+]);
 const ADVANCED_PROPERTY_SET = new Set(ADVANCED_PROPERTIES);
 
 interface SchemaProperty {
