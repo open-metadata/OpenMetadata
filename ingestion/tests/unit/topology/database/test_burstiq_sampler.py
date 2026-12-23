@@ -26,6 +26,8 @@ from metadata.generated.schema.entity.data.table import Column as EntityColumn
 from metadata.generated.schema.entity.data.table import (
     ColumnName,
     DataType,
+    PartitionIntervalTypes,
+    PartitionProfilerConfig,
     Table,
     TableData,
 )
@@ -91,6 +93,26 @@ def sampler(mock_client):
             entity=TABLE_ENTITY,
         )
     return s  # noqa: RET504
+
+
+@pytest.fixture
+def partitioned_sampler(sampler, mock_client, monkeypatch):
+    monkeypatch.setattr("metadata.sampler.pandas.burstiq.sampler._PAGE_SIZE", 50)
+    sampler.sample_config = SampleConfig(
+        profileSampleConfig=ProfileSampleConfig(config=StaticSamplingConfig(profileSample=50))
+    )
+    sampler.partition_details = PartitionProfilerConfig(
+        enablePartitioning=True,
+        partitionColumnName="score",
+        partitionIntervalType=PartitionIntervalTypes.INTEGER_RANGE,
+        partitionIntegerRangeStart=50,
+        partitionIntegerRangeEnd=99,
+    )
+    mock_client.get_chain_metrics.return_value = {"TestChain": 100}
+    mock_client.get_records_by_tql.side_effect = lambda chain, limit, skip: [
+        {"score": i} for i in range(skip, min(skip + limit, 100))
+    ]
+    return sampler
 
 
 class TestBurstIQSamplerGetClient:
@@ -185,6 +207,38 @@ class TestBurstIQSamplerRawDataset:
 
         assert sum(len(frame) for frame in sampler.get_dataset()()) == 50
         assert sum(len(frame) for frame in sampler.raw_dataset()) == 100
+
+    @pytest.mark.parametrize("profile_sample, expected_rows", [(50, 25), (100, 50)])
+    def test_partition_is_filtered_before_sampling(
+        self, partitioned_sampler, mock_client, profile_sample, expected_rows
+    ):
+        partitioned_sampler.sample_config = SampleConfig(
+            profileSampleConfig=ProfileSampleConfig(config=StaticSamplingConfig(profileSample=profile_sample))
+        )
+        mock_client.get_chain_metrics.return_value = {"TestChain": 50}
+
+        scores = [score for frame in partitioned_sampler.get_dataset()() for score in frame["score"]]
+
+        assert len(scores) == expected_rows
+        assert all(50 <= score <= 99 for score in scores)
+
+    @pytest.mark.parametrize("scan_limit", [99, 100])
+    def test_partition_scan_reports_incomplete_results(self, partitioned_sampler, monkeypatch, scan_limit):
+        monkeypatch.setattr("metadata.sampler.pandas.burstiq.sampler._MAX_PROFILE_ROWS", scan_limit)
+
+        if scan_limit == 99:
+            with pytest.raises(RuntimeError, match="partition scan exceeds the 99-row limit"):
+                partitioned_sampler.get_dataset()
+        else:
+            assert sum(len(frame) for frame in partitioned_sampler.get_dataset()()) == 25
+
+    def test_sample_query_takes_precedence_over_partition(self, partitioned_sampler, monkeypatch):
+        monkeypatch.setattr("metadata.sampler.pandas.burstiq.sampler._MAX_PROFILE_ROWS", 49)
+        partitioned_sampler.sample_query = "score < 50"
+
+        scores = [score for frame in partitioned_sampler.get_dataset()() for score in frame["score"]]
+
+        assert scores == list(range(50))
 
     def test_no_sample_fetches_all_via_pagination(self, sampler, mock_client):
         sampler.sample_config = SampleConfig()
