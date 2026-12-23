@@ -1,4 +1,4 @@
-package org.openmetadata.it.lineage;
+package org.openmetadata.it.platform.migration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -27,7 +27,7 @@ import org.openmetadata.service.util.FullyQualifiedName;
  * owns every row of its scratch database, so the full walk visits this test's edges alone.
  */
 @ExtendWith(TestNamespaceExtension.class)
-class LineageTablesCopyIT {
+class LineageTablesCopyMigrationIT {
 
   private static final String[] TABLES = {
     "entity_relationship",

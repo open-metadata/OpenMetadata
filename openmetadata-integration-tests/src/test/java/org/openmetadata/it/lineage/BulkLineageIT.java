@@ -1,6 +1,7 @@
 package org.openmetadata.it.lineage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.Arrays;
 import java.util.List;
@@ -11,6 +12,7 @@ import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.PipelineServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
+import org.openmetadata.it.util.DenyPolicyPrincipals;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -22,7 +24,10 @@ import org.openmetadata.schema.type.EntitiesEdge;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.schema.type.LineageDetails.Source;
+import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.api.BulkOperationResult;
+import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
 
@@ -109,9 +114,36 @@ class BulkLineageIT {
     assertEquals(names(good, refused), upstreamRows(target));
   }
 
+  @Test
+  void aCallerWhoMayNotEditLineage_storesAndRemovesNothing(final TestNamespace ns) {
+    final String schema = schema(ns);
+    final EntityReference target = table(ns, schema, "target");
+    final EntityReference stored = table(ns, schema, "stored");
+    final EntityReference other = table(ns, schema, "other");
+    write(null, edge(stored, target, Source.VIEW_LINEAGE, null));
+    final OpenMetadataClient denied =
+        DenyPolicyPrincipals.clientDenied(ns, Entity.TABLE, MetadataOperation.EDIT_LINEAGE);
+
+    final BulkOperationResult result =
+        write(denied, null, edge(other, target, Source.VIEW_LINEAGE, null));
+    assertThrows(ForbiddenException.class, () -> write(denied, scope(target, Source.VIEW_LINEAGE)));
+
+    assertEquals(ApiStatus.FAILURE, result.getStatus());
+    assertEquals(403, result.getFailedRequest().getFirst().getStatus());
+    assertEquals(names(stored), upstreamRows(target));
+    assertEquals(names(stored), upstreamFacts(target));
+  }
+
   private static BulkOperationResult write(
       final LineageReplaceScope scope, final EntitiesEdge... edges) {
-    return SdkClients.adminClient()
+    return write(SdkClients.adminClient(), scope, edges);
+  }
+
+  private static BulkOperationResult write(
+      final OpenMetadataClient caller,
+      final LineageReplaceScope scope,
+      final EntitiesEdge... edges) {
+    return caller
         .getHttpClient()
         .execute(
             HttpMethod.PUT,

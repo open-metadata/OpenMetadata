@@ -1277,6 +1277,33 @@ class LineageRepositoryTest {
   }
 
   @Test
+  void deleteBySource_leavesAnEdgeAnotherSourceTookOverBeforeItWasLocked() {
+    final CollectionDAO dao = mock(CollectionDAO.class);
+    final CollectionDAO.EntityRelationshipDAO relationshipDAO =
+        mock(CollectionDAO.EntityRelationshipDAO.class);
+    when(dao.relationshipDAO()).thenReturn(relationshipDAO);
+    mockedEntity.when(Entity::getCollectionDAO).thenReturn(dao);
+    final int upstream = Relationship.UPSTREAM.ordinal();
+    when(relationshipDAO.findLineageBySource(toEntityId, "table", "ViewLineage", upstream))
+        .thenReturn(
+            List.of(
+                CollectionDAO.EntityRelationshipObject.builder()
+                    .fromId(fromEntityId.toString())
+                    .toId(toEntityId.toString())
+                    .fromEntity("table")
+                    .toEntity("table")
+                    .relation(upstream)
+                    .json("{\"source\":\"ViewLineage\"}")
+                    .build()))
+        .thenReturn(List.of());
+
+    new LineageRepository().deleteLineageBySource(toEntityId, "table", "ViewLineage", "test-user");
+
+    org.mockito.Mockito.verify(relationshipDAO, org.mockito.Mockito.never())
+        .delete(fromEntityId, "table", toEntityId, "table", upstream);
+  }
+
+  @Test
   void testGetLineageEdgeEnds_ReturnsTypedEndsOfTheUpstreamRecord() {
     CollectionDAO dao = mock(CollectionDAO.class);
     CollectionDAO.EntityRelationshipDAO relationshipDAO =

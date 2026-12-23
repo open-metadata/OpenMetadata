@@ -20,7 +20,7 @@ import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlUpdate;
  * The SQL of the lineage tables. Each query names the index it uses.
  *
  * <p>Assets, columns and texts are shared by many edges, so two transactions can add the same one.
- * The insert skips a row another added first, and {@code findAdded} then reads the committed row: on
+ * The insert leaves a row another added first as it is, and {@code findAdded} then reads the committed row: on
  * MySQL a plain read could still see the database as it was before the other transaction.
  */
 public interface LineageTableDAOs {
@@ -111,7 +111,9 @@ public interface LineageTableDAOs {
     List<KeyRow> findAdded(@BindList("ids") List<String> ids);
 
     @ConnectionAwareSqlUpdate(
-        value = "INSERT IGNORE INTO lineage_node (entity_id, entity_type) VALUES <nodes>",
+        value =
+            "INSERT INTO lineage_node (entity_id, entity_type) VALUES <nodes>"
+                + " ON DUPLICATE KEY UPDATE node_key = node_key",
         connectionType = MYSQL)
     @ConnectionAwareSqlUpdate(
         value =
@@ -149,7 +151,9 @@ public interface LineageTableDAOs {
     List<KeyRow> findAdded(@BindList("hashes") List<String> hashes);
 
     @ConnectionAwareSqlUpdate(
-        value = "INSERT IGNORE INTO lineage_text (text_hash, body) VALUES <texts>",
+        value =
+            "INSERT INTO lineage_text (text_hash, body) VALUES <texts>"
+                + " ON DUPLICATE KEY UPDATE text_key = text_key",
         connectionType = MYSQL)
     @ConnectionAwareSqlUpdate(
         value = "INSERT INTO lineage_text (text_hash, body) VALUES <texts> ON CONFLICT DO NOTHING",
@@ -185,8 +189,9 @@ public interface LineageTableDAOs {
 
     @ConnectionAwareSqlUpdate(
         value =
-            "INSERT IGNORE INTO lineage_column (node_key, name, whole_name, name_hash, sort_name)"
-                + " VALUES <columns>",
+            "INSERT INTO lineage_column (node_key, name, whole_name, name_hash, sort_name)"
+                + " VALUES <columns>"
+                + " ON DUPLICATE KEY UPDATE column_key = column_key",
         connectionType = MYSQL)
     @ConnectionAwareSqlUpdate(
         value =
@@ -302,9 +307,10 @@ public interface LineageTableDAOs {
 
     @ConnectionAwareSqlUpdate(
         value =
-            "INSERT IGNORE INTO lineage_edge (from_key, to_key, via_key, source, created_at,"
+            "INSERT INTO lineage_edge (from_key, to_key, via_key, source, created_at,"
                 + " last_seen_at)"
-                + " VALUES (:fromKey, :toKey, :viaKey, :source, :createdAt, :lastSeenAt)",
+                + " VALUES (:fromKey, :toKey, :viaKey, :source, :createdAt, :lastSeenAt)"
+                + " ON DUPLICATE KEY UPDATE edge_key = edge_key",
         connectionType = MYSQL)
     @ConnectionAwareSqlUpdate(
         value =
