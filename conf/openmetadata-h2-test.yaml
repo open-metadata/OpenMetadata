@@ -86,8 +86,8 @@ server:
       idleTimeout: ${SERVER_IDLE_TIMEOUT:-60 seconds}
 
       outputBufferSize: ${SERVER_OUTPUT_BUFFER_SIZE:-32KiB}
-      inputBufferSize: ${SERVER_INPUT_BUFFER_SIZE:-8KiB}
-      maxRequestHeaderSize: ${SERVER_MAX_REQUEST_HEADER_SIZE:-8KiB}
+      inputBufferSize: ${SERVER_INPUT_BUFFER_SIZE:-16KiB}
+      maxRequestHeaderSize: ${SERVER_MAX_REQUEST_HEADER_SIZE:-16KiB}
       maxResponseHeaderSize: ${SERVER_MAX_RESPONSE_HEADER_SIZE:-8KiB}
       headerCacheSize: ${SERVER_HEADER_CACHE_SIZE:-512B}
 

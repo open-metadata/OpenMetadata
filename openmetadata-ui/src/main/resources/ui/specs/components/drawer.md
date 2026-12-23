@@ -94,7 +94,7 @@ See ADR:2026-12-04-creation-drawers-are-slideout-menu-guide-variants.
 ```tsx
 import { SlideoutMenu } from '@openmetadata/ui-core-components';
 <SlideoutMenu isOpen={isOpen} width={480} onOpenChange={setIsOpen}>
-  <SlideoutMenu.Header onClose={onClose}>{t('label.detail-plural')}</SlideoutMenu.Header>
+  <SlideoutMenu.Header title={t('label.detail-plural')} onClose={onClose} />
   <SlideoutMenu.Content>{children}</SlideoutMenu.Content>
 </SlideoutMenu>;
 ```

@@ -37,7 +37,11 @@ import {
   searchDataModelColumnsByFQN,
   updateDataModelColumn,
 } from '../../../../../rest/dataModelsAPI';
-import { getEntityName } from '../../../../../utils/EntityNameUtils';
+import {
+  getColumnDisplayName,
+  getReadableColumnName,
+  hasDistinctDisplayName,
+} from '../../../../../utils/EntityNameUtils';
 import { DISPLAY_NAME_SORT_BY } from '../../../../../utils/EntitySortUtils';
 import { getDerivedPermissionFlags } from '../../../../../utils/PermissionDerivation';
 import { columnFilterIcon } from '../../../../../utils/TableColumn.util';
@@ -374,15 +378,21 @@ const ModelTab = () => {
         }),
         render: (_, record: Column) => {
           const { displayName } = record;
+          const readableName = getReadableColumnName(record.name);
 
           return (
             <DisplayName
               displayName={displayName}
+              entityName={record.name}
               entityType={EntityType.DASHBOARD_DATA_MODEL}
               hasEditPermission={editDisplayNamePermission}
               id={record.fullyQualifiedName ?? ''}
-              name={record.name}
+              name={readableName}
               parentEntityFqn={entityFqn}
+              showName={hasDistinctDisplayName({
+                displayName,
+                name: readableName,
+              })}
               onEditDisplayName={handleEditColumnData}
             />
           );
@@ -525,7 +535,7 @@ const ModelTab = () => {
           <ModalWithMarkdownEditor
             header={`${t('label.edit-entity', {
               entity: t('label.column'),
-            })}: "${getEntityName(editColumnDescription)}"`}
+            })}: "${getColumnDisplayName(editColumnDescription)}"`}
             placeholder={t('label.enter-field-description', {
               field: t('label.column'),
             })}

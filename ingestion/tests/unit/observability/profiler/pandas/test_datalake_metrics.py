@@ -83,6 +83,22 @@ def test_sum_logs_unknown_column_when_unset(caplog):
     )
 
 
+@pytest.mark.parametrize(
+    "chunks,expected",
+    [
+        ([["first", [1], {"id": 2}, "last", None]], 4),
+        ([["shared"], [[1], "shared", [1], {"id": 2}], [{"id": 2}, "once"]], 1),
+        ([["[1]", [1]]], 2),
+    ],
+)
+def test_unique_count_mixed_values(chunks, expected):
+    frames = [DataFrame({"value": values}) for values in chunks]
+    runner = PandasRunner(dataset=lambda: iter(frames), raw_dataset=lambda: iter(frames))
+    column = SQALikeColumn(name="value", type=DataType.JSON)
+
+    assert Metrics.uniqueCount.value(column).df_fn(runner) == expected
+
+
 class Base(DeclarativeBase):
     pass
 

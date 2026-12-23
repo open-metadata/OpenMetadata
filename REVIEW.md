@@ -140,8 +140,15 @@ self-review. They answer "is the change worth it?", which the per-finding list d
   - both halves of a paired operation (follower add **and** remove);
   - totals: compute `total` after RBAC filtering, or it reveals how many hits were hidden. That
     includes counts a separate query computes, and the entity-count pages those counts describe are
-    cut from the same filtered set, so those pages and their counts agree;
+    cut from the same filtered set, so those pages and their counts agree. A paged search puts the
+    caller's search access in its query (`AccessScope.forUser`, which follows the Search
+    enforcement setting), so the offset, the page and the total count the same rows; a total cut page by page changes between pages and ends paging early;
   - background jobs: `ImpersonationContext` is a thread-local and is not copied into jobs.
+- **Authorizing where a walk starts authorizes only that asset.** Any read that returns an asset's
+  neighbours applies the shared view filter to every neighbour, edge and edge attachment (pipeline,
+  SQL, column mappings) for the effective caller. This covers lineage, impact and root-cause walks
+  and relationship graphs. A domain prune is not a view check. A path with no caller returns no
+  neighbours. Counts come from the filtered set.
 - **A returned document is decided by what it names, not only by whether it may be returned.** A
   search hit, lineage node or other stored document can carry other assets inside it: an
   `upstreamLineage` entry's upstream asset, an embedded pipeline or stored procedure, the column
@@ -150,6 +157,11 @@ self-review. They answer "is the change worth it?", which the per-finding list d
   (`UpstreamLineageEntries` via `SearchLineagePermissionFilter`), in one batch per response, not per
   hit and not in a new copy of the rule
   (ADR:2026-12-11-search-hits-name-only-the-lineage-the-caller-can-view).
+- **Inherited fields in derived records follow their canonical source.** When a search write
+  matches multiple levels of descendants, verify that each field still follows the closest
+  applicable source. Cover assignments, replacements and removals, including descendants behind
+  an intermediate override. Bound descendant lookups and search request payloads independently
+  of catalog size.
 - **Guards fail closed.** A guard rejects, or treats the caller as unprivileged, when its key input
   is absent:
   - an optional `type` parameter;
@@ -676,16 +688,8 @@ Ask which assertion goes red if the fix is reverted. The shapes seen in this win
 
 ### A green check must have run the change
 
-<!-- The ITs are out of the merge queue for now. To turn them back on, uncomment this paragraph
-and delete the next one.
 PR CI runs Java unit tests, Jest and the browser tests it selects by impact. The ITs and Playwright
 run in the merge queue, so run them with
-`make java_affected_run` and `make playwright_affected_run`. Also check:
--->
-PR CI runs Java unit tests, Jest and the browser tests it selects by impact. Playwright runs in the
-merge queue; the ITs run nightly and not in the merge queue for now
-(ADR:2026-12-10-java-integration-lanes-are-out-of-the-merge-queue-until-they-fit-their-limit), so
-nothing before merge runs them unless the author does. Run them with
 `make java_affected_run` and `make playwright_affected_run`. Also check:
 
 - that `skip-pr-checks` did not skip the job, nor a fork or Dependabot origin (those PRs skip the jobs that

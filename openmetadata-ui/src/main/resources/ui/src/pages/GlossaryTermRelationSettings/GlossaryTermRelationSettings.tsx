@@ -15,7 +15,6 @@ import {
   Button,
   Card,
   Dialog,
-  Divider,
   Modal,
   ModalOverlay,
   PaginationCardWithControls,
@@ -25,6 +24,8 @@ import {
 import { AxiosError } from 'axios';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useDrawerFooter } from '../../components/common/atoms/drawer/useDrawerFooter';
+import { useDrawerHeader } from '../../components/common/atoms/drawer/useDrawerHeader';
 import NoSearchResultsPlaceholder from '../../components/common/EmptyPlaceholder/NoSearchResultsPlaceholder';
 import Searchbar from '../../components/common/SearchBarComponent/SearchBar.component';
 import TitleBreadcrumb from '../../components/common/TitleBreadcrumb/TitleBreadcrumb.component';
@@ -331,6 +332,40 @@ const GlossaryTermRelationSettingsPage = () => {
     }
   }, [deleteSelectedRelationshipType, deleteTarget]);
 
+  const [drawerTitleKey, saveLabelKey, drawerSubtitleKey] =
+    editingRelationshipType
+      ? [
+          'label.edit-entity',
+          'label.update',
+          'message.relation-type-edit-drawer-subtitle',
+        ]
+      : [
+          'label.add-entity',
+          'label.add',
+          'message.relation-type-add-drawer-subtitle',
+        ];
+  const drawerTitle = t(drawerTitleKey, { entity: t('label.relation-type') });
+
+  const { drawerHeader } = useDrawerHeader({
+    title: drawerTitle,
+    subtitle: t(drawerSubtitleKey),
+    onClose: closeForm,
+  });
+
+  const { drawerFooter } = useDrawerFooter({
+    secondaryButton: {
+      label: t('label.cancel'),
+      testId: 'cancel-btn',
+      onClick: closeForm,
+    },
+    primaryButton: {
+      label: t(saveLabelKey),
+      testId: 'save-btn',
+      loading: isSaving,
+      onClick: saveRelationshipType,
+    },
+  });
+
   return (
     <PageLayoutV1 pageTitle={t('label.glossary-term-relation-plural')}>
       <div className="tw:flex tw:w-full tw:min-w-0 tw:flex-col tw:gap-4">
@@ -406,62 +441,24 @@ const GlossaryTermRelationSettingsPage = () => {
         )}
 
         <SlideoutMenu
-          aria-label={t(
-            editingRelationshipType ? 'label.edit-entity' : 'label.add-entity',
-            { entity: t('label.relation-type') }
-          )}
+          aria-label={drawerTitle}
           data-testid="relation-type-drawer"
-          dialogClassName="tw:overflow-hidden!"
           isOpen={isFormOpen}
-          width={500}
+          variant="floating"
           onOpenChange={(open) => !open && closeForm()}>
-          {() => (
-            <>
-              <SlideoutMenu.Header onClose={closeForm}>
-                <Typography as="h4">
-                  {t(
-                    editingRelationshipType
-                      ? 'label.edit-entity'
-                      : 'label.add-entity',
-                    { entity: t('label.relation-type') }
-                  )}
-                </Typography>
-              </SlideoutMenu.Header>
-              <Divider orientation="horizontal" />
-              <SlideoutMenu.Content className="tw:min-h-0 tw:flex-1">
-                <RelationshipTypeForm
-                  errors={formErrors}
-                  isEditing={Boolean(editingRelationshipType)}
-                  values={formValues}
-                  onChange={(values) => {
-                    setFormValues(values);
-                    setFormErrors({});
-                  }}
-                />
-              </SlideoutMenu.Content>
-              <SlideoutMenu.Footer>
-                <div className="tw:flex tw:w-full tw:justify-end tw:gap-2">
-                  <Button
-                    color="secondary"
-                    data-testid="cancel-btn"
-                    size="sm"
-                    onClick={closeForm}>
-                    {t('label.cancel')}
-                  </Button>
-                  <Button
-                    color="primary"
-                    data-testid="save-btn"
-                    isLoading={isSaving}
-                    size="sm"
-                    onClick={saveRelationshipType}>
-                    {editingRelationshipType
-                      ? t('label.update')
-                      : t('label.add')}
-                  </Button>
-                </div>
-              </SlideoutMenu.Footer>
-            </>
-          )}
+          {drawerHeader}
+          <SlideoutMenu.Content>
+            <RelationshipTypeForm
+              errors={formErrors}
+              isEditing={Boolean(editingRelationshipType)}
+              values={formValues}
+              onChange={(values) => {
+                setFormValues(values);
+                setFormErrors({});
+              }}
+            />
+          </SlideoutMenu.Content>
+          {drawerFooter}
         </SlideoutMenu>
 
         <ModalOverlay
