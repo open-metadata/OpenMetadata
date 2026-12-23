@@ -28,6 +28,7 @@ from metadata.ingestion.models.life_cycle import OMetaLifeCycleData
 from metadata.ingestion.models.topology import TopologyContextManager
 from metadata.ingestion.source.database.bigquery.incremental_table_processor import BigQueryIncrementalTableProcessor
 from metadata.ingestion.source.database.bigquery.metadata import BigquerySource
+from metadata.ingestion.source.database.bigquery.sharding import inventory_families
 from metadata.utils.lru_cache import LRUCache
 
 SCHEMA_FQN = "demo_service.demo_project.demo_dataset"
@@ -63,6 +64,7 @@ class Catalog:
         assert entity is Table
         assert params["databaseSchema"] == SCHEMA_FQN
         if params.get("tableRegex"):
+            yield from (table for table in self.tables.values() if table.tableSharding)
             return
         assert "lifeCycle" in fields
         if self.life_cycle_error:
@@ -303,4 +305,20 @@ def test_full_extraction_reads_life_cycle_from_each_table_object_only(cloud_logg
         "orders": WRITTEN,
         "countries": STORED,
     }
+    assert source.client.queries == []
+
+
+def test_a_dataset_leaving_shard_grouping_is_extracted_in_full_and_not_looked_up_again():
+    """With grouping turned off, a cataloged shard family makes the run extract the whole dataset."""
+    [shard] = inventory_families([SimpleNamespace(table_id="events_20260101", table_type="TABLE")]).values()
+    family = catalog_table("events_yyyymmdd", table_type=TableType.Sharded)
+    family.tableSharding = shard.descriptor("demo_project", "demo_dataset")
+    source = build_source(
+        modified={"orders": WRITTEN, "events_20260101": WRITTEN}, cataloged=[family, catalog_table("orders")]
+    )
+
+    extracted, life_cycles = run_dataset(source)
+
+    assert extracted == ["orders", "events_20260101"]
+    assert set(life_cycles) == {"orders", "events_20260101"}
     assert source.client.queries == []
