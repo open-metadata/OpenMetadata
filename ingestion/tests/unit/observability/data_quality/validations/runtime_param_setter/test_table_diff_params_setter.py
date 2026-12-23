@@ -5,7 +5,7 @@ from unittest.mock import Mock, create_autospec
 import pytest
 from dirty_equals import HasAttributes, IsInstance, IsListOrTuple
 from sqlalchemy import Column as SAColumn
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.engine import make_url
 
 from metadata.data_quality.validations.models import (
@@ -486,3 +486,29 @@ class TestPartitionFilterDialect:
         )
 
         assert setter.get_parameters(test_case).whereClause == expected
+
+    @pytest.mark.parametrize(
+        "url,predicate,expected",
+        [
+            (
+                "bigquery://",
+                SAColumn("a%b").in_(["1%", "x%%y"]) & text("2 % 2 = 0"),
+                "`a%b` IN ('1%', 'x%%y') AND 2 % 2 = 0",
+            ),
+            ("bigquery://", SAColumn("a%%b").in_(["1"]), "`a%%b` IN ('1')"),
+            (
+                "mysql+pymysql://",
+                SAColumn("a%b").in_(["1%", "x%%y"]) & text("2 % 2 = 0"),
+                "`a%b` IN ('1%', 'x%%y') AND 2 % 2 = 0",
+            ),
+        ],
+    )
+    def test_partition_filter_keeps_the_percent_signs_of_values_names_and_text(
+        self, setter: TableDiffParamsSetter, sampler: SamplerInterface, url: str, predicate, expected: str
+    ) -> None:
+        """Built with its driver, as create_engine does, the dialect escapes `%` in values, names and text alike."""
+        dialect_cls = make_url(url).get_dialect()
+        sampler.connection = Mock(dialect=dialect_cls(dbapi=dialect_cls.import_dbapi()))
+        sampler.get_partitioned_query.return_value = select(SAColumn("id")).where(predicate)
+
+        assert setter.compile_partition_filter() == expected
