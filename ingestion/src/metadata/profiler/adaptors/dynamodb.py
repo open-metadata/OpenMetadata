@@ -60,23 +60,5 @@ class DynamoDB(NoSQLAdaptor):
         if len(column_names) <= MAX_PROJECTION_COLUMNS:
             return table.scan(Limit=limit, **_projection(column_names))["Items"]
 
-        # Independent scans can return different rows. Read each projection for the same sampled keys.
-        keys = table.scan(
-            Limit=limit,
-            **_projection([key["AttributeName"] for key in table.key_schema]),
-        )["Items"]
-        projections = [
-            _projection(column_names[start : start + MAX_PROJECTION_COLUMNS])
-            for start in range(0, len(column_names), MAX_PROJECTION_COLUMNS)
-        ]
-        items = []
-        for key in keys:
-            item = {}
-            for projection in projections:
-                response = table.get_item(Key=key, **projection)
-                if "Item" not in response:
-                    break  # The sampled item was deleted before all its attributes could be read.
-                item.update(response["Item"])
-            else:
-                items.append(item)
-        return items
+        # The legacy top-level attribute list avoids the expression length limit in a single scan.
+        return table.scan(Limit=limit, AttributesToGet=column_names)["Items"]
