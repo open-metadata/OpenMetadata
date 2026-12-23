@@ -82,11 +82,6 @@
       "count": 1
     }
   },
-  "playwright/e2e/Features/IncidentManager.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 4
-    }
-  },
   "playwright/e2e/Features/IngestionListNameSorting.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 2
