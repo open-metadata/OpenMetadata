@@ -1,5 +1,5 @@
 import copy
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from itertools import groupby
 from typing import final
@@ -51,6 +51,7 @@ _NAMED_ENTITY_TYPES = frozenset({"PERSON", "LOCATION", "NRP"})
 _MIN_DISTINCT_UNCONTEXTUALIZED_NER_MATCHES = 2
 # Keeps the first N parses and evicts none: ADR:2026-11-26-auto-classification-memoizes-the-first-500-spacy-parses-per-column
 NLP_ARTIFACTS_MEMO_MAX_SIZE = 500
+NLP_BATCH_SIZE = 50
 
 
 def _column_fqn_named_by(entity_link: str) -> str | None:
@@ -164,14 +165,21 @@ class TagAnalyzer:
             {} if nlp_artifacts_memo is None else nlp_artifacts_memo
         )
 
-    def _nlp_artifacts(self, value: str, language: str, nlp_engine: NlpEngine) -> NlpArtifacts:
-        key = (language, value)
-        artifacts = self._nlp_artifacts_memo.get(key)
-        if artifacts is None:
-            artifacts = nlp_engine.process_text(value, language)
-            if len(self._nlp_artifacts_memo) < NLP_ARTIFACTS_MEMO_MAX_SIZE:
-                self._nlp_artifacts_memo[key] = artifacts
-        return artifacts
+    def _nlp_artifacts_for_values(
+        self, values: Sequence[str], language: str, nlp_engine: NlpEngine
+    ) -> Iterator[tuple[str, NlpArtifacts]]:
+        memo = self._nlp_artifacts_memo
+        for start in range(0, len(values), NLP_BATCH_SIZE):
+            batch = values[start : start + NLP_BATCH_SIZE]
+            missing = [value for value in dict.fromkeys(batch) if (language, value) not in memo]
+            artifacts = {}
+            if missing:
+                for value, parsed in nlp_engine.process_batch(missing, language, batch_size=NLP_BATCH_SIZE):
+                    artifacts[value] = parsed
+                    if len(memo) < NLP_ARTIFACTS_MEMO_MAX_SIZE:
+                        memo[(language, value)] = parsed
+            for value in batch:
+                yield value, memo.get((language, value)) or artifacts[value]
 
     def should_skip_recognizer(self, exception_list: list[RecognizerException]):
         # Compare FQNs rather than links: splitting the column FQN on every dot to build its link broke
@@ -267,13 +275,13 @@ class TagAnalyzer:
 
         if self._language is not ClassificationLanguage.any:
             analyzer = self.build_analyzer_with(recognizers)
-            for value in values:
+            for value, artifacts in self._nlp_artifacts_for_values(values, self._language.value, self._nlp_engine):
                 value_results = analyzer.analyze(
                     value,
                     language=self._language.value,
                     context=context,
                     return_decision_process=True,
-                    nlp_artifacts=self._nlp_artifacts(value, self._language.value, self._nlp_engine),
+                    nlp_artifacts=artifacts,
                 )
                 patched_results = result_patcher(value_results, value) if result_patcher else value_results
                 evidence.extend(_RecognitionEvidence(value=value, result=result) for result in patched_results)
@@ -290,13 +298,13 @@ class TagAnalyzer:
                 nlp_engine=effective_nlp,
                 effective_language=effective_lang,
             )
-            for value in values:
+            for value, artifacts in self._nlp_artifacts_for_values(values, effective_lang, effective_nlp):
                 value_results = analyzer.analyze(
                     value,
                     language=effective_lang,
                     context=context,
                     return_decision_process=True,
-                    nlp_artifacts=self._nlp_artifacts(value, effective_lang, effective_nlp),
+                    nlp_artifacts=artifacts,
                 )
                 patched_results = result_patcher(value_results, value) if result_patcher else value_results
                 evidence.extend(_RecognitionEvidence(value=value, result=result) for result in patched_results)

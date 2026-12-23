@@ -13,6 +13,7 @@
 import json
 import logging
 from copy import deepcopy
+from threading import Barrier, Event
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
@@ -38,10 +39,12 @@ from metadata.generated.schema.type.classificationLanguages import (
 )
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.api.parser import InvalidWorkflowException, ParsingConfigurationError
-from metadata.ingestion.api.steps import Sink, Source
+from metadata.ingestion.api.step import WorkflowFatalError
+from metadata.ingestion.api.steps import Processor, Sink, Source
 from metadata.pii.base_processor import AutoClassificationProcessor, UnavailableClassificationProcessor
 from metadata.pii.model_loading import ClassificationModelLoadError
 from metadata.sampler.models import SamplerResponse
+from metadata.sampler.processor import SamplerProcessor
 from metadata.workflow.classification import AutoClassificationWorkflow
 from metadata.workflow.profiler import ProfilerWorkflow
 from metadata.workflow.workflow_status_mixin import WorkflowResultStatus
@@ -54,7 +57,10 @@ config = OpenMetadataWorkflowConfig(
     ),
     workflowConfig=WorkflowConfig(
         openMetadataServerConfig=OpenMetadataConnection(
-            hostPort="http://localhost:8585/api", authProvider="openmetadata", securityConfig={"jwtToken": "test-token"}
+            hostPort="http://localhost:8585/api",
+            authProvider="openmetadata",
+            securityConfig={"jwtToken": "test-token"},
+            forceEntityOverwriting=True,
         )
     ),
 )
@@ -117,7 +123,7 @@ class UnavailableWorkflow(AutoClassificationWorkflow):
             self.metadata,
             ClassificationModelLoadError("en_core_web_md", "en", "en", "local_load"),
         )
-        self.steps = (processor, RecordingSink())
+        self.steps = (PrefetchSampler(), processor, RecordingSink())
 
 
 @pytest.mark.parametrize("level", [LogLevels.DEBUG, LogLevels.INFO])
@@ -215,7 +221,7 @@ class WiredWorkflow(AutoClassificationWorkflow):
         return RecordingSink()
 
     def _get_sampler_processor(self):
-        return RecordingSink()
+        return PrefetchSampler()
 
     def _get_pii_processor(self):
         assert self.config.source.sourceConfig.config.enableAutoClassification
@@ -240,8 +246,18 @@ def test_healthy_and_disabled_classification_preserve_service_workflow_wiring(tm
     workflow_config = deepcopy(config)
     workflow_config.source.sourceConfig.config = source_configs[service](enableAutoClassification=enabled)
     workflow = WiredWorkflow(config=workflow_config)
+    sampled_at_write = []
+
+    class ObservingSink(RecordingSink):
+        def _run(self, record):
+            sampled_at_write.append(len(workflow.steps[0].sampled))
+            return super()._run(record)
+
+    workflow.steps = (*workflow.steps[:-1], ObservingSink())
     status_file = tmp_path / "status.json"
     execute_workflow(workflow, {}, status_file)
+    if service != "database" or not enabled:
+        assert sampled_at_write == [1, 2, 3, 4, 5]
     assert len(workflow.steps) == (3 if enabled else 2)
     assert len(workflow.steps[-1].received) == 5
     assert not workflow.get_failures()
@@ -281,3 +297,175 @@ def test_auto_classification_workflow_rejects_any_language_with_spacy_model_befo
             AutoClassificationWorkflow.create(workflow_config.model_dump())
 
         create_client.assert_not_called()
+
+
+class PrefetchSampler(SamplerProcessor):
+    def __init__(self, fail_on=None):
+        Processor.__init__(self)
+        self.metadata = object()
+        self.sampled = []
+        self.clients = []
+        self.fail_on = fail_on
+        self.second_sampled = Event()
+
+    def _run(self, record):
+        self.sampled.append(record.entity.name.root)
+        self.clients.append(self.metadata)
+        if len(self.sampled) == 2:
+            self.second_sampled.set()
+        if record.entity.name.root == self.fail_on:
+            raise WorkflowFatalError("sampling failed")
+        if record.entity.name.root == "skip":
+            return Either(right=None)
+        return Either(right=record)
+
+    def close(self):
+        pass
+
+
+class OrderedSource(SampleSource):
+    def __init__(self, names):
+        super().__init__()
+        self.names = names
+        self.yielded = []
+
+    def _iter(self):
+        for name in self.names:
+            self.yielded.append(name)
+            record = sample_record()
+            record.entity.name = type(record.entity.name)(name)
+            yield Either(right=record)
+
+
+@pytest.fixture
+def prefetch_workflow():
+    workflow = WiredWorkflow(config=deepcopy(config))
+    workflow.source = OrderedSource(["one", "two", "three"])
+    workflow.steps = (PrefetchSampler(), RecordingSink())
+    try:
+        yield workflow
+    finally:
+        workflow.stop()
+
+
+def test_sampling_preserves_order_skips_and_bounded_overlap(prefetch_workflow):
+    workflow = prefetch_workflow
+    sampler = workflow.steps[0]
+    original_client = sampler.metadata
+    observed = []
+    workflow.source = OrderedSource(["one", "skip", "three", "four"])
+
+    class ObservingSink(RecordingSink):
+        def _run(self, record):
+            if record.entity.name.root == "one":
+                overlapping = sampler.second_sampled.wait(2)
+                observed.append((overlapping, sampler.sampled.copy(), workflow.source.yielded.copy()))
+            return super()._run(record)
+
+    workflow.steps = (sampler, ObservingSink())
+    workflow.execute_internal()
+    assert observed == [(True, ["one", "skip"], ["one", "skip"])]
+    assert sampler.sampled == ["one", "skip", "three", "four"]
+    assert [record.entity.name.root for record in workflow.steps[-1].received] == ["one", "three", "four"]
+    assert sampler.clients[0] is not original_client
+    assert all(client is sampler.clients[0] for client in sampler.clients)
+    assert sampler.metadata is original_client
+
+
+def test_single_table_reaches_the_sink(prefetch_workflow):
+    workflow = prefetch_workflow
+    workflow.source = OrderedSource(["one"])
+    workflow.execute_internal()
+    assert workflow.steps[0].sampled == ["one"]
+    assert [record.entity.name.root for record in workflow.steps[-1].received] == ["one"]
+
+
+def test_fatal_sampling_failure_preserves_prior_result(prefetch_workflow):
+    workflow = prefetch_workflow
+    workflow.steps[0].fail_on = "two"
+    with patch("metadata.workflow.classification.create_ometa_client") as create_client:
+        with pytest.raises(WorkflowFatalError, match="sampling failed"):
+            workflow.execute_internal()
+        create_client.return_value.close.assert_called_once()
+    assert [record.entity.name.root for record in workflow.steps[-1].received] == ["one"]
+    assert workflow.steps[0].sampled == ["one", "two"]
+
+
+def test_fatal_write_waits_for_sampling_before_client_cleanup(prefetch_workflow):
+    workflow = prefetch_workflow
+    client = Mock()
+    sampling = Barrier(2, timeout=2)
+    completed = Event()
+    closed_after_completion = []
+
+    class BlockingSampler(PrefetchSampler):
+        def run(self, record):
+            if record.entity.name.root == "two":
+                sampling.wait()
+            try:
+                return super().run(record)
+            finally:
+                if record.entity.name.root == "two":
+                    completed.set()
+
+    class FailingSink(RecordingSink):
+        def _run(self, record):
+            sampling.wait()
+            raise WorkflowFatalError("writing failed")
+
+    workflow.steps = (BlockingSampler(), FailingSink())
+    client.close.side_effect = lambda: closed_after_completion.append(completed.is_set())
+    with (
+        patch("metadata.workflow.classification.create_ometa_client", return_value=client),
+        pytest.raises(WorkflowFatalError, match="writing failed"),
+    ):
+        workflow.execute_internal()
+    client.close.assert_called_once()
+    assert closed_after_completion == [True]
+    assert workflow.steps[0].sampled == ["one", "two"]
+
+
+def test_overlapping_warnings_stay_with_their_own_step(prefetch_workflow):
+    from metadata.utils.logger import ingestion_logger
+
+    workflow = prefetch_workflow
+    overlap = Barrier(2, timeout=2)
+
+    class WarningSampler(PrefetchSampler):
+        def _run(self, record):
+            if record.entity.name.root == "two":
+                overlap.wait()
+                ingestion_logger().warning("sampling warning")
+                overlap.wait()
+            return super()._run(record)
+
+    class WarningSink(RecordingSink):
+        def _run(self, record):
+            if record.entity.name.root == "one":
+                overlap.wait()
+                ingestion_logger().warning("writing warning")
+                overlap.wait()
+            return super()._run(record)
+
+    sampler, sink = WarningSampler(), WarningSink()
+    workflow.steps = (sampler, sink)
+    workflow.execute_internal()
+    assert not sampler.status.failures and not sink.status.failures
+    assert len(sampler.status.warnings) == len(sink.status.warnings) == 1
+    assert "sampling warning" in str(sampler.status.warnings)
+    assert "writing warning" in str(sink.status.warnings)
+
+
+def test_fatal_discovery_error_propagates_before_writing_the_current_sample(prefetch_workflow):
+    workflow = prefetch_workflow
+
+    class FailingSource(OrderedSource):
+        def _iter(self):
+            yield from super()._iter()
+            raise WorkflowFatalError("discovery failed")
+
+    workflow.source = FailingSource(["one"])
+    with pytest.raises(WorkflowFatalError, match="discovery failed"):
+        workflow.execute_internal()
+    assert workflow.steps[0].sampled == ["one"]
+    assert workflow.steps[-1].received == []
