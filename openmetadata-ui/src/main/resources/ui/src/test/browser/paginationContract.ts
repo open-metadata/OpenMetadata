@@ -76,6 +76,8 @@ export interface PaginatedListSpec<T> {
    * page 1 with `sortBy=displayName&sortOrder=…`, and clearing drops both.
    */
   sortsOnServer?: boolean;
+  /** Mounts the app at a URL; defaults to the classic shell (`renderApp`). */
+  mount?: (url: string) => ReturnType<typeof renderApp>;
 }
 
 const urlOf = (route: string, params: Record<string, string>) =>
@@ -103,6 +105,8 @@ export const describePaginatedList = <T>(spec: PaginatedListSpec<T>) => {
       )
     );
 
+  const render = spec.mount ?? ((url: string) => renderApp(url));
+
   const pageTwo = {
     ...base,
     currentPage: '2',
@@ -119,7 +123,7 @@ export const describePaginatedList = <T>(spec: PaginatedListSpec<T>) => {
     // Search hits come back in reverse, so a page still showing the plain
     // list (or the previous page) cannot pass for showing the results.
     const search = spec.search ? serveSearch(spec.search.index, hits) : [];
-    let screen = await renderApp(urlOf(spec.route, params));
+    let screen = await render(urlOf(spec.route, params));
 
     return {
       list,
@@ -128,7 +132,7 @@ export const describePaginatedList = <T>(spec: PaginatedListSpec<T>) => {
       reload: async () => {
         const url = currentUrl() || `${location.pathname}${location.search}`;
         await screen.unmount();
-        screen = await renderApp(url);
+        screen = await render(url);
       },
     };
   };

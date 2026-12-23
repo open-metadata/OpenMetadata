@@ -80,6 +80,11 @@ public class Migration extends MigrationProcessImpl {
     runOnce(
         migrationDAO,
         getVersion(),
+        PersonalDateRecognizerMigration.EMPTY_ENTITIES_STEP_NAME,
+        () -> PersonalDateRecognizerMigration.migrateEmptyEntities(handle, MYSQL));
+    runOnce(
+        migrationDAO,
+        getVersion(),
         MigratedIncidentStateIdMerge.STEP_NAME,
         () -> MigratedIncidentStateIdMerge.migrate(handle, MYSQL));
   }

@@ -12,6 +12,7 @@
  */
 import { APIRequestContext, Locator, Page, Response } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { TableClass } from '../../../support/entity/TableClass';
 import {
   expect,
@@ -518,19 +519,24 @@ test.describe(
 
     // An incident resolves through its own transitions (a root cause and a
     // comment), which a generic approve or reject cannot stand in for.
-    test('offers no approve or reject on an incident', async ({
-      isolatedUserPage: page,
-      queue,
-    }) => {
-      await visitTriage(page);
-      const panel = await openInboxTask(page, queue.tasks.incident);
+    test(
+      'offers no approve or reject on an incident',
+      migratedTo.browser(
+        'src/test/browser/tasks/AiInboxTaskPanel.browser.test.tsx'
+      ),
+      async ({ isolatedUserPage: page, queue }) => {
+        await visitTriage(page);
+        const panel = await openInboxTask(page, queue.tasks.incident);
 
-      await expect(panel.getByTestId('task-type-badge')).toHaveText('Incident');
-      // Its own action has rendered, so the missing ones are truly absent.
-      await expect(panel.getByTestId('task-transition-ack')).toBeVisible();
-      await expect(panel.getByTestId('task-approve')).toHaveCount(0);
-      await expect(panel.getByTestId('task-reject')).toHaveCount(0);
-    });
+        await expect(panel.getByTestId('task-type-badge')).toHaveText(
+          'Incident'
+        );
+        // Its own action has rendered, so the missing ones are truly absent.
+        await expect(panel.getByTestId('task-transition-ack')).toBeVisible();
+        await expect(panel.getByTestId('task-approve')).toHaveCount(0);
+        await expect(panel.getByTestId('task-reject')).toHaveCount(0);
+      }
+    );
 
     test('posts, edits and deletes a task comment', async ({
       isolatedUserPage: page,
@@ -651,274 +657,305 @@ test.describe(
       });
     });
 
-    test('links the task’s asset in the header to its Tasks tab', async ({
-      isolatedUserPage: page,
-      queue,
-    }) => {
-      await visitTriage(page);
-      const panel = await openInboxTask(page, queue.tasks.comment);
+    test(
+      'links the task’s asset in the header to its Tasks tab',
+      migratedTo.browser(
+        'src/test/browser/tasks/AiInboxTaskPanel.browser.test.tsx'
+      ),
+      async ({ isolatedUserPage: page, queue }) => {
+        await visitTriage(page);
+        const panel = await openInboxTask(page, queue.tasks.comment);
 
-      await panel.getByTestId('task-about-link').click();
+        await panel.getByTestId('task-about-link').click();
 
-      await expect(page).toHaveURL(
-        new RegExp(
-          `/table/${queue.assetTable.entityResponseData.fullyQualifiedName}/activity_feed/tasks`
-        )
-      );
-    });
-
-    test('shows the task detail as one pane: asset, events and composer', async ({
-      isolatedUserPage: page,
-      queue,
-    }) => {
-      await visitTriage(page);
-      const panel = await openInboxTask(page, queue.tasks.comment);
-
-      await expect(panel.getByTestId('task-asset-card')).toBeVisible();
-      await expect(panel.getByTestId('task-activity-timeline')).toBeVisible();
-      await expect(panel.getByTestId('inbox-comment-composer')).toBeVisible();
-      // No tab hides half the pane.
-      await expect(panel.getByRole('tab')).toHaveCount(0);
-    });
-
-    test('shows the asset a task concerns with its tier, PII and columns', async ({
-      isolatedUserPage: page,
-      queue,
-    }) => {
-      await visitTriage(page);
-      const card = (await openInboxTask(page, queue.tasks.comment)).getByTestId(
-        'task-asset-card'
-      );
-
-      await expect(card).toContainText(
-        queue.assetTable.entityResponseData.displayName ??
-          queue.assetTable.entityResponseData.name
-      );
-      await expect(card).toContainText(/Tier ?1/);
-      // Exact, so it is the badge and not the column tile's "1 PII".
-      await expect(card.getByText('PII', { exact: true })).toBeVisible();
-      await expect(card).toContainText('Columns · 1 PII');
-    });
-
-    test('cancelling the reject comment leaves the task untouched', async ({
-      isolatedUserPage: page,
-      queue,
-    }) => {
-      let resolved = false;
-      page.on('request', (request) => {
-        if (/\/api\/v1\/tasks\/.+\/resolve/.test(request.url())) {
-          resolved = true;
-        }
-      });
-      await visitTriage(page);
-      const row = await searchInboxTask(page, queue.tasks.cancel);
-      await row.click();
-
-      const reject = page.getByTestId('task-reject');
-      await expect(reject).toBeEnabled();
-      await reject.click();
-      await expect(page.getByTestId('task-action-comment')).toBeVisible();
-      await page.getByTestId('task-action-comment-cancel').click();
-
-      await expect(page.getByTestId('task-action-comment')).toHaveCount(0);
-      await expect(row).toBeVisible();
-      expect(resolved).toBe(false);
-    });
-
-    test('filters the queue across the Open, All and Closed statuses', async ({
-      isolatedUserPage: page,
-      queue,
-    }) => {
-      await visitTriage(page);
-
-      await test.step('Open, the default, lists an open task', async () => {
-        await expect(
-          await searchInboxTask(page, queue.tasks.comment)
-        ).toBeVisible();
-      });
-
-      await test.step('All keeps the open task', async () => {
-        await switchInboxTaskStatus(page, 'All');
-        await expect(
-          page.getByTestId(`inbox-task-${queue.tasks.comment.id}`)
-        ).toBeVisible();
-      });
-
-      await test.step('Closed lists the approved task', async () => {
-        await switchInboxTaskStatus(page, 'Closed');
-        await expect(
-          await searchInboxTask(page, queue.tasks.closed)
-        ).toBeVisible();
-      });
-    });
-
-    test('groups the queue by task type and lists it flat on demand', async ({
-      isolatedUserPage: page,
-      queue,
-    }) => {
-      await visitTriage(page);
-      const groupBy = page.getByTestId('inbox-tasks-group-by');
-
-      await test.step('By default the queue is grouped under type headers', async () => {
-        await expect(groupBy).toContainText('Group: Type');
-        await expect(
-          page
-            .getByTestId('inbox-task-group')
-            .filter({ hasText: 'Description' })
-        ).toBeVisible();
-      });
-
-      await test.step('No grouping drops the headers, keeping the tasks', async () => {
-        await pickMenuItem(page, groupBy, 'None');
-        await expect(groupBy).toContainText('Group: None');
-        await expect(
-          await searchInboxTask(page, queue.tasks.comment)
-        ).toBeVisible();
-        await expect(page.getByTestId('inbox-task-group')).toHaveCount(0);
-      });
-    });
-
-    test('narrows the queue to the chosen task types', async ({
-      isolatedUserPage: page,
-      queue,
-    }) => {
-      await visitTriage(page);
-      const typeFilter = page.getByTestId('inbox-tasks-type-filter');
-      const groups = page.getByTestId('inbox-task-group');
-      const menu = page.getByTestId('drop-down-menu');
-
-      await test.step('Filtering to descriptions leaves only their group', async () => {
-        await typeFilter.click();
-        await menu.getByTestId('label.description').click();
-        await page.keyboard.press('Escape');
-        await expect(menu).toHaveCount(0);
-
-        await expect(groups).toHaveCount(1);
-        await expect(groups).toContainText('Description');
-        // Found in the list as it is, not by a search that would also narrow it.
-        await expect(
-          page.getByTestId(`inbox-task-${queue.tasks.comment.id}`)
-        ).toBeVisible();
-      });
-
-      await test.step('Clearing the filter brings the other types back', async () => {
-        await typeFilter.click();
-        await menu.getByTestId('clear-filter-btn').click();
-        await page.keyboard.press('Escape');
-        await expect(menu).toHaveCount(0);
-
-        await expect(groups.filter({ hasText: 'Description' })).toBeVisible();
-        await expect(groups.filter({ hasText: 'Incident' })).toBeVisible();
-      });
-    });
-
-    test('searches the queue on the server without losing focus', async ({
-      isolatedUserPage: page,
-      queue,
-    }) => {
-      await visitTriage(page);
-      const search = page.getByTestId('inbox-tasks-search');
-      const query = queue.tasks.search.name;
-
-      await test.step('Only matching tasks remain, and typing can continue', async () => {
-        const searched = waitForResponseWithStatus(
-          page,
-          (r) =>
-            r.url().includes('/api/v1/tasks/visible') &&
-            new URL(r.url()).searchParams.get('q') === query,
-          200
+        await expect(page).toHaveURL(
+          new RegExp(
+            `/table/${queue.assetTable.entityResponseData.fullyQualifiedName}/activity_feed/tasks`
+          )
         );
-        await search.fill(query);
-        await searched;
+      }
+    );
 
-        await expect(
-          page.getByTestId(`inbox-task-${queue.tasks.search.id}`)
-        ).toBeVisible();
-        await expect(
-          page.getByTestId(`inbox-task-${queue.tasks.comment.id}`)
-        ).toHaveCount(0);
-        // The detail pane opens the first match with a comment composer; it
-        // must not pull focus out of the search box.
-        await expect(page.getByTestId('task-detail-panel')).toContainText(
-          queue.tasks.search.name
+    test(
+      'shows the task detail as one pane: asset, events and composer',
+      migratedTo.browser(
+        'src/test/browser/tasks/AiInboxTaskPanel.browser.test.tsx'
+      ),
+      async ({ isolatedUserPage: page, queue }) => {
+        await visitTriage(page);
+        const panel = await openInboxTask(page, queue.tasks.comment);
+
+        await expect(panel.getByTestId('task-asset-card')).toBeVisible();
+        await expect(panel.getByTestId('task-activity-timeline')).toBeVisible();
+        await expect(panel.getByTestId('inbox-comment-composer')).toBeVisible();
+        // No tab hides half the pane.
+        await expect(panel.getByRole('tab')).toHaveCount(0);
+      }
+    );
+
+    test(
+      'shows the asset a task concerns with its tier, PII and columns',
+      migratedTo.browser(
+        'src/test/browser/tasks/AiInboxTaskPanel.browser.test.tsx'
+      ),
+      async ({ isolatedUserPage: page, queue }) => {
+        await visitTriage(page);
+        const card = (
+          await openInboxTask(page, queue.tasks.comment)
+        ).getByTestId('task-asset-card');
+
+        await expect(card).toContainText(
+          queue.assetTable.entityResponseData.displayName ??
+            queue.assetTable.entityResponseData.name
         );
-        await expect(search).toBeFocused();
-      });
+        await expect(card).toContainText(/Tier ?1/);
+        // Exact, so it is the badge and not the column tile's "1 PII".
+        await expect(card.getByText('PII', { exact: true })).toBeVisible();
+        await expect(card).toContainText('Columns · 1 PII');
+      }
+    );
 
-      await test.step('Clearing the search restores the full queue', async () => {
-        await search.fill('');
-        await expect(
-          page.getByTestId(`inbox-task-${queue.tasks.comment.id}`)
-        ).toBeVisible();
-      });
-    });
+    test(
+      'cancelling the reject comment leaves the task untouched',
+      migratedTo.browser(
+        'src/test/browser/tasks/AiInboxTaskPanel.browser.test.tsx'
+      ),
+      async ({ isolatedUserPage: page, queue }) => {
+        let resolved = false;
+        page.on('request', (request) => {
+          if (/\/api\/v1\/tasks\/.+\/resolve/.test(request.url())) {
+            resolved = true;
+          }
+        });
+        await visitTriage(page);
+        const row = await searchInboxTask(page, queue.tasks.cancel);
+        await row.click();
 
-    test('scopes a non-admin’s queue to their own tasks', async ({
-      browser,
-      queue,
-    }) => {
-      const { page, afterAction } = await performUserLogin(
-        browser,
-        queue.scopeUser
-      );
+        const reject = page.getByTestId('task-reject');
+        await expect(reject).toBeEnabled();
+        await reject.click();
+        await expect(page.getByTestId('task-action-comment')).toBeVisible();
+        await page.getByTestId('task-action-comment-cancel').click();
 
-      try {
+        await expect(page.getByTestId('task-action-comment')).toHaveCount(0);
+        await expect(row).toBeVisible();
+        expect(resolved).toBe(false);
+      }
+    );
+
+    test(
+      'filters the queue across the Open, All and Closed statuses',
+      migratedTo.browser(
+        'src/test/browser/activity-feed/AiInbox.browser.test.tsx'
+      ),
+      async ({ isolatedUserPage: page, queue }) => {
         await visitTriage(page);
 
-        await test.step('Their own task is listed', async () => {
+        await test.step('Open, the default, lists an open task', async () => {
           await expect(
-            await searchInboxTask(page, queue.tasks.scoped)
+            await searchInboxTask(page, queue.tasks.comment)
           ).toBeVisible();
         });
 
-        await test.step('Someone else’s task is not', async () => {
+        await test.step('All keeps the open task', async () => {
+          await switchInboxTaskStatus(page, 'All');
+          await expect(
+            page.getByTestId(`inbox-task-${queue.tasks.comment.id}`)
+          ).toBeVisible();
+        });
+
+        await test.step('Closed lists the approved task', async () => {
+          await switchInboxTaskStatus(page, 'Closed');
+          await expect(
+            await searchInboxTask(page, queue.tasks.closed)
+          ).toBeVisible();
+        });
+      }
+    );
+
+    test(
+      'groups the queue by task type and lists it flat on demand',
+      migratedTo.browser(
+        'src/test/browser/activity-feed/AiInbox.browser.test.tsx'
+      ),
+      async ({ isolatedUserPage: page, queue }) => {
+        await visitTriage(page);
+        const groupBy = page.getByTestId('inbox-tasks-group-by');
+
+        await test.step('By default the queue is grouped under type headers', async () => {
+          await expect(groupBy).toContainText('Group: Type');
+          await expect(
+            page
+              .getByTestId('inbox-task-group')
+              .filter({ hasText: 'Description' })
+          ).toBeVisible();
+        });
+
+        await test.step('No grouping drops the headers, keeping the tasks', async () => {
+          await pickMenuItem(page, groupBy, 'None');
+          await expect(groupBy).toContainText('Group: None');
+          await expect(
+            await searchInboxTask(page, queue.tasks.comment)
+          ).toBeVisible();
+          await expect(page.getByTestId('inbox-task-group')).toHaveCount(0);
+        });
+      }
+    );
+
+    test(
+      'narrows the queue to the chosen task types',
+      migratedTo.browser(
+        'src/test/browser/activity-feed/AiInbox.browser.test.tsx'
+      ),
+      async ({ isolatedUserPage: page, queue }) => {
+        await visitTriage(page);
+        const typeFilter = page.getByTestId('inbox-tasks-type-filter');
+        const groups = page.getByTestId('inbox-task-group');
+        const menu = page.getByTestId('drop-down-menu');
+
+        await test.step('Filtering to descriptions leaves only their group', async () => {
+          await typeFilter.click();
+          await menu.getByTestId('label.description').click();
+          await page.keyboard.press('Escape');
+          await expect(menu).toHaveCount(0);
+
+          await expect(groups).toHaveCount(1);
+          await expect(groups).toContainText('Description');
+          // Found in the list as it is, not by a search that would also narrow it.
+          await expect(
+            page.getByTestId(`inbox-task-${queue.tasks.comment.id}`)
+          ).toBeVisible();
+        });
+
+        await test.step('Clearing the filter brings the other types back', async () => {
+          await typeFilter.click();
+          await menu.getByTestId('clear-filter-btn').click();
+          await page.keyboard.press('Escape');
+          await expect(menu).toHaveCount(0);
+
+          await expect(groups.filter({ hasText: 'Description' })).toBeVisible();
+          await expect(groups.filter({ hasText: 'Incident' })).toBeVisible();
+        });
+      }
+    );
+
+    test(
+      'searches the queue on the server without losing focus',
+      migratedTo.browser(
+        'src/test/browser/activity-feed/AiInbox.browser.test.tsx'
+      ),
+      async ({ isolatedUserPage: page, queue }) => {
+        await visitTriage(page);
+        const search = page.getByTestId('inbox-tasks-search');
+        const query = queue.tasks.search.name;
+
+        await test.step('Only matching tasks remain, and typing can continue', async () => {
           const searched = waitForResponseWithStatus(
             page,
             (r) =>
               r.url().includes('/api/v1/tasks/visible') &&
-              new URL(r.url()).searchParams.get('q') ===
-                queue.tasks.comment.name,
+              new URL(r.url()).searchParams.get('q') === query,
             200
           );
-          await page
-            .getByTestId('inbox-tasks-search')
-            .fill(queue.tasks.comment.name);
-          const response = await searched;
-          const body = (await response.json()) as { data?: { id: string }[] };
+          await search.fill(query);
+          await searched;
 
-          expect((body.data ?? []).map((task) => task.id)).not.toContain(
-            queue.tasks.comment.id
-          );
+          await expect(
+            page.getByTestId(`inbox-task-${queue.tasks.search.id}`)
+          ).toBeVisible();
           await expect(
             page.getByTestId(`inbox-task-${queue.tasks.comment.id}`)
           ).toHaveCount(0);
+          // The detail pane opens the first match with a comment composer; it
+          // must not pull focus out of the search box.
+          await expect(page.getByTestId('task-detail-panel')).toContainText(
+            queue.tasks.search.name
+          );
+          await expect(search).toBeFocused();
         });
 
-        await test.step('With nothing closed, Closed shows its empty state', async () => {
-          await page.getByTestId('inbox-tasks-search').fill('');
-          await switchInboxTaskStatus(page, 'Closed');
+        await test.step('Clearing the search restores the full queue', async () => {
+          await search.fill('');
           await expect(
-            page.getByTestId('inbox-tasks-closed-empty')
+            page.getByTestId(`inbox-task-${queue.tasks.comment.id}`)
           ).toBeVisible();
         });
-      } finally {
-        await afterAction();
       }
-    });
+    );
 
-    test('shows a clamped title in full in a tooltip', async ({
-      isolatedUserPage: page,
-      queue,
-    }) => {
-      await visitTriage(page);
-      const title = (
-        await openInboxTask(page, queue.tasks.longTitle)
-      ).getByTestId('clamped-text');
-      await expect(title).toBeVisible();
+    test(
+      'scopes a non-admin’s queue to their own tasks',
+      migratedTo.split(
+        'src/test/browser/activity-feed/AiInbox.browser.test.tsx',
+        'TaskResourceIT#testVisibleEndpointAndAllViewCountReturnVisibleTaskUnion'
+      ),
+      async ({ browser, queue }) => {
+        const { page, afterAction } = await performUserLogin(
+          browser,
+          queue.scopeUser
+        );
 
-      await title.hover();
+        try {
+          await visitTriage(page);
 
-      await expect(page.getByRole('tooltip')).toContainText(queue.longTitle);
-    });
+          await test.step('Their own task is listed', async () => {
+            await expect(
+              await searchInboxTask(page, queue.tasks.scoped)
+            ).toBeVisible();
+          });
+
+          await test.step('Someone else’s task is not', async () => {
+            const searched = waitForResponseWithStatus(
+              page,
+              (r) =>
+                r.url().includes('/api/v1/tasks/visible') &&
+                new URL(r.url()).searchParams.get('q') ===
+                  queue.tasks.comment.name,
+              200
+            );
+            await page
+              .getByTestId('inbox-tasks-search')
+              .fill(queue.tasks.comment.name);
+            const response = await searched;
+            const body = (await response.json()) as { data?: { id: string }[] };
+
+            expect((body.data ?? []).map((task) => task.id)).not.toContain(
+              queue.tasks.comment.id
+            );
+            await expect(
+              page.getByTestId(`inbox-task-${queue.tasks.comment.id}`)
+            ).toHaveCount(0);
+          });
+
+          await test.step('With nothing closed, Closed shows its empty state', async () => {
+            await page.getByTestId('inbox-tasks-search').fill('');
+            await switchInboxTaskStatus(page, 'Closed');
+            await expect(
+              page.getByTestId('inbox-tasks-closed-empty')
+            ).toBeVisible();
+          });
+        } finally {
+          await afterAction();
+        }
+      }
+    );
+
+    test(
+      'shows a clamped title in full in a tooltip',
+      migratedTo.browser(
+        'src/test/browser/tasks/AiInboxTaskPanel.browser.test.tsx'
+      ),
+      async ({ isolatedUserPage: page, queue }) => {
+        await visitTriage(page);
+        const title = (
+          await openInboxTask(page, queue.tasks.longTitle)
+        ).getByTestId('clamped-text');
+        await expect(title).toBeVisible();
+
+        await title.hover();
+
+        await expect(page.getByRole('tooltip')).toContainText(queue.longTitle);
+      }
+    );
   }
 );
