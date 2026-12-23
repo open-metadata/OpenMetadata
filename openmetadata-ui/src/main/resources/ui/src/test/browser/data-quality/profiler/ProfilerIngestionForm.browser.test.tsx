@@ -199,9 +199,11 @@ describe(
 
       const sample = sampleConfigOf(await submit(created));
 
+      // RJSF 6 no longer fills an optional array that has no default, so the
+      // untouched config sends no thresholds rather than an empty list.
       expect(sample).toEqual({
         sampleConfigType: 'DYNAMIC',
-        config: { smartSampling: true, thresholds: [] },
+        config: { smartSampling: true },
       });
     });
 
