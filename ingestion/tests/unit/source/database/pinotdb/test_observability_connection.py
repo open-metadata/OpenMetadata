@@ -35,8 +35,12 @@ from metadata.profiler.source.database.pinotdb.profiler_source import PinotProfi
             {"timeout": 30, "use_multistage_engine": False},
             {"timeout": 30, "use_multistage_engine": False},
         ),
+        (
+            {"timeout": 30, "use_multistage_engine": "false"},
+            {"timeout": 30, "use_multistage_engine": "false"},
+        ),
     ],
-    ids=["omitted", "empty", "unrelated-argument", "enabled", "disabled"],
+    ids=["omitted", "empty", "unrelated-argument", "enabled", "disabled", "disabled-string"],
 )
 def pinot_connection(request):
     arguments, expected = request.param
