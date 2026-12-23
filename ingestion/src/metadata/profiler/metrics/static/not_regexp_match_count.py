@@ -15,7 +15,7 @@ Regex Count Metric definition
 # pylint: disable=duplicate-code
 
 import traceback
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Optional, cast
 
 from sqlalchemy import case, column, not_
 
@@ -26,7 +26,7 @@ from metadata.profiler.orm.functions.regexp import RegexpMatchFn
 from metadata.profiler.orm.functions.sum import SumFn
 from metadata.profiler.orm.registry import is_concatenable
 from metadata.utils.logger import profiler_logger
-from metadata.utils.pandas_regex import regex_contains
+from metadata.utils.pandas_regex import RegexBudget, get_regex_budget, regex_contains
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -105,14 +105,20 @@ class NotRegexCount(StaticMetric):
                 "Not Regex Count requires an expression to be set: add_props(expression=...)(Metrics.notRegexCount)"
             )
 
+        budget = get_regex_budget()
+        budget.check()
         return PandasComputation[int, int](
             create_accumulator=lambda: 0,
-            update_accumulator=lambda acc, df: NotRegexCount.update_accumulator(acc, df, self.col, self.expression),
+            update_accumulator=lambda acc, df: NotRegexCount.update_accumulator(
+                acc, df, self.col, self.expression, budget
+            ),
             aggregate_accumulator=lambda acc: acc,
         )
 
     @staticmethod
-    def update_accumulator(running_count: int, df: "pd.DataFrame", column, expression: str) -> int:
+    def update_accumulator(
+        running_count: int, df: "pd.DataFrame", column, expression: str, budget: RegexBudget | None = None
+    ) -> int:
         """Computes one DataFrame chunk and updates the running count
 
         Counts rows that DO match the forbidden regex pattern.
@@ -120,5 +126,5 @@ class NotRegexCount(StaticMetric):
         """
         if not is_concatenable(column.type):
             raise TypeError(f"Don't know how to process type {column.type} when computing Not RegExp Match Count")
-        chunk_count = regex_contains(df[column.name], expression).sum()
+        chunk_count = regex_contains(cast("pd.Series", df[column.name]), expression, budget).sum()
         return running_count + chunk_count

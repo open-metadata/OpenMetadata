@@ -11,6 +11,8 @@
 
 """Regression tests for bounded regex matching in pandas validators."""
 
+from types import SimpleNamespace
+
 import pytest
 from pandas import DataFrame
 
@@ -22,6 +24,7 @@ from metadata.data_quality.validations.column.pandas.columnValuesToNotMatchRegex
 )
 from metadata.generated.schema.tests.basic import TestCaseStatus
 from metadata.profiler.processor.runner import PandasRunner
+from metadata.utils import pandas_regex
 
 
 @pytest.fixture(
@@ -68,3 +71,54 @@ def test_regex_validation_preserves_search_and_backreferences(regex_validator):
     assert result.passedRows == 1
     assert result.failedRows == 1
     assert validator.fetch_failed_rows_sample().rows == [[value] for value in failed_values]
+
+
+@pytest.mark.parametrize(
+    ("budget", "expected_timeouts"),
+    [
+        (0.075, [0.075, 0.025]),
+        (0.175, [0.1, 0.1, 0.075, 0.025]),
+        (0.275, [0.1, 0.1, 0.1, 0.1, 0.075, 0.025]),
+    ],
+    ids=["overall", "first_dimension", "second_dimension"],
+)
+def test_regex_validation_aborts_on_cumulative_timeout(regex_validator, monkeypatch, budget, expected_timeouts):
+    validator_class, test_case, _ = regex_validator
+    test_case.parameterValues[0].value = "a"
+    test_case.dimensionColumns = ["age", "city"]
+    df = DataFrame({"name": ["a", "a"], "age": [1, 2], "city": ["x", "y"]})
+    runner = PandasRunner(dataset=lambda: iter((df.iloc[:1], df.iloc[1:])), raw_dataset=lambda: iter((df,)))
+    validator = validator_class(runner, test_case, 1767225600000)
+    elapsed = 0.0
+    timeouts = []
+
+    class SlowPattern:
+        def search(self, value, *, timeout):
+            nonlocal elapsed
+            timeouts.append(timeout)
+            elapsed += min(timeout, 0.05)
+            if timeout < 0.05:
+                raise TimeoutError("regex timed out")
+            return validator_class is ColumnValuesToNotMatchRegexValidator
+
+    monkeypatch.setattr(pandas_regex, "monotonic", lambda: elapsed)
+    monkeypatch.setattr(pandas_regex, "REGEX_BUDGET_SECONDS", budget)
+    monkeypatch.setattr(
+        pandas_regex, "regex", SimpleNamespace(compile=lambda *args, **kwargs: SlowPattern(), VERSION0=0)
+    )
+
+    result = validator.run_validation()
+
+    assert result.testCaseStatus == TestCaseStatus.Aborted
+    assert "timed out" in result.result
+    assert result.testResultValue[0].value is None
+    assert result.passedRows is None
+    assert result.failedRows is None
+    assert not result.dimensionResults
+    assert timeouts == pytest.approx(expected_timeouts)
+
+    timeouts.clear()
+    monkeypatch.setattr(pandas_regex, "REGEX_BUDGET_SECONDS", 0.075)
+    with pytest.raises(TimeoutError):
+        validator.fetch_failed_rows_sample()
+    assert timeouts == pytest.approx([0.075, 0.025])
