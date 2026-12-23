@@ -77,7 +77,11 @@ in one layer on purpose, like the cross-connector tag stage tests) or `unclassif
 
 A test lives at `tests/<suite>/<owner as path>/`. Its layout inside that directory is free. Fixtures,
 `data/` and `resources/` move with the tests that read them. Per-directory conftests move with their
-directory and never move up.
+directory and never move up. A conftest reaches every test below it, so it imports only connectors
+whose test directory contains it. `python_test_inventory.py --check` fails on a conftest that imports
+another connector, unless `CONFTESTS_IMPORTING_OTHER_CONNECTORS` records why it cannot move. The one
+entry is `integration/auto_classification/containers/conftest.py`, which reads the storage connector's
+manifest template and sits in a mixed-owner suite that stays whole.
 
 Integration suites are end to end, so they move only as whole directories. A directory moves when it
 is named after a connector (`sql_server` counts as `mssql`), a connector type or a layer package, or
@@ -115,6 +119,12 @@ On top of the table, the selector builds an `ast` import graph over `metadata.*`
 `ingestion.tests.*` modules. It adds any test whose imports reach a changed module, at any depth. The
 graph counts module names in string constants (`patch("metadata.…")`, `import_module("metadata.…")`)
 as imports. A deleted module keeps its import edges, so the tests that still import it run.
+
+pytest loads every `conftest.py` from a test's directory up to its suite root, so those conftests'
+imports count as the test's own. This applies to both the import graph and the owning packages.
+
+`unit/test_import_layers.py` runs for every Python change. `lint-imports` checks every module, so a
+subset that skipped it would let a new layer violation through.
 
 Selection only ever adds tests. If a Python change selects nothing, the selector runs everything
 rather than skipping the suite.
@@ -219,6 +229,7 @@ and `standards/testing` skills point at the new paths.
 | Selector, smell guard, `select-tests` input, ADR | Done, #40333 |
 | Fix assertion smells | First pass done, #40367; continues layer by layer |
 | Smell check on every PR, tooling tests nightly | Done, #40332 |
+| Conftest imports count for every test in scope; layer check on every Python change; conftest connector-import check | Done, #40259 (review follow-up) |
 | `ci-pr.yml`: `fetch-depth: 2` and `select-tests: 'true'` for pull requests | **Not done.** Needs a maintainer to edit the workflow and approve the run-everything fallback |
 
 The stack (#40331 → #40332 → #40333 → #40367) merges into `main` through
@@ -226,9 +237,11 @@ The stack (#40331 → #40332 → #40333 → #40367) merges into `main` through
 
 **Blocker before #40259 merges.** Shards 1 and 2 in `reusable-py-integration.yml` still name the old
 directories: `tests/integration/{mysql,postgres,powerbi,sas,superset,alationsink,datalake,sources,sql_server,ssrs}`.
-Those directories no longer exist, so pytest fails on the missing paths. Shard 3 `--ignore`s the same
-missing paths, so it would also run the moved suites a second time. The shard lists need their new
-paths, and shard 3's `--ignore`s must name the same new paths:
+Those directories no longer exist, so shards 1 and 2 fail with "file or directory not found". Shard 3
+`--ignore`s only the old paths, so it collects the moved suites (1,140 tests). The moved suites still
+run once, but in the wrong shard. The shard lists need their new paths, and shard 3's `--ignore`s must
+name the same new paths. With the lists below, the shards collect 103, 216 and 984 tests: 1,303, the
+whole integration suite, with none run twice:
 
 | Old path | New path(s) |
 | --- | --- |

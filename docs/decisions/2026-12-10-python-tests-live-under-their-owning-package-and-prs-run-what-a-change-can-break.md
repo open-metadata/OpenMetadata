@@ -1,7 +1,7 @@
 # Python tests live under their owning package and pull requests run what a change can break
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-10 (initial)
+- **Revisions:** v1 2026-12-10 (initial) · v2 2026-12-23 (conftest imports count for the tests in their scope; the layer check runs on every Python change; a conftest imports only its own connectors)
 - **Deciders:** Mayur Singal
 - **Guard:** `ingestion/tests/tooling/test_python_test_inventory.py` (ownership rules),
   `ingestion/tests/tooling/test_select_python_tests.py` (selection rules)
@@ -24,7 +24,9 @@ respects.
   `tests/unit/ingestion/source/database/mysql/`. Its layout below that directory is free. Tests that
   exercise several packages of one layer on purpose stay where they are and are listed as ambiguous.
   Integration suites move only as whole directories, by connector, connector type or layer name, or by a
-  single shared owner; a suite with mixed owners stays whole.
+  single shared owner; a suite with mixed owners stays whole. A `conftest.py` reaches every test below it,
+  so it imports only connectors whose test directory contains it; `python_test_inventory.py --check` fails
+  otherwise, unless `CONFTESTS_IMPORTING_OTHER_CONNECTORS` records why it cannot move.
 - **Selection.** `ingestion/scripts/select_python_tests.py` (`make python_affected`) selects tests for a
   diff, and only ever adds tests:
   - a connector change runs that connector's tests, the tests of connectors that import it, and the
@@ -33,7 +35,9 @@ respects.
     import each other;
   - a changed test runs that test, and a changed test helper or conftest runs its directory;
   - any test whose imports reach a changed module, through `metadata.*` sources or other test modules,
-    runs too; the import graph is read statically on every run.
+    runs too; the import graph is read statically on every run. The imports of every `conftest.py` from a
+    test's directory up to its suite root count as that test's imports;
+  - `unit/test_import_layers.py` runs for every Python change, because `lint-imports` checks every module.
 - **Assertion smells only shrink.** `ingestion/tests/assertion-smells-baseline.json` records each file's tests
   with no assertion, only mock-call checks, only existence checks, or 3+ internal patches;
   `python_test_inventory.py --check` fails a PR whose file exceeds it.

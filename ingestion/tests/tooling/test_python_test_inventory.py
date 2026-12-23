@@ -494,6 +494,30 @@ def test_smell_check_fails_only_when_a_file_gains_smells(ingestion, tmp_path):
     assert run("--check", str(baseline)).returncode == 0
 
 
+def test_conftest_importing_a_connector_outside_its_directory_fails_the_check(ingestion, tmp_path):
+    write_test(
+        ingestion,
+        "unit/utils/test_fqn.py",
+        "from metadata.utils import fqn\n\ndef test_fqn():\n    assert fqn.x == 1\n",
+    )
+    connector_import = "from metadata.ingestion.source.database.mysql.metadata import MysqlSource\n"
+    write_test(ingestion, "unit/ingestion/source/database/mysql/conftest.py", connector_import)
+    baseline = tmp_path / "baseline.json"
+    script = Path(__file__).resolve().parents[2] / "scripts/python_test_inventory.py"
+
+    def run(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, str(script), "--root", str(ingestion), *args], capture_output=True, text=True, check=False
+        )
+
+    assert run("--write-baseline", str(baseline)).returncode == 0
+    assert run("--check", str(baseline)).returncode == 0
+    write_test(ingestion, "unit/workflow/conftest.py", connector_import)
+    result = run("--check", str(baseline))
+    assert result.returncode == 1
+    assert "unit/workflow/conftest.py: imports ingestion.source.database.mysql" in result.stdout
+
+
 def test_only_functions_pytest_collects_are_counted():
     tree = ast.parse(
         dedent(

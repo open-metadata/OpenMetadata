@@ -23,6 +23,7 @@ connectors loaded by name at runtime.
 import argparse
 import ast
 import configparser
+import functools
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -58,6 +59,8 @@ RUN_ALL_PREFIXES = {
     "ingestion/tests/conftest.py": "suite setup",
     "ingestion/tests/utils/": "suite setup",
 }
+# lint-imports checks every module, so a selected subset must still run it.
+ALWAYS_RUN_TESTS = {"unit/test_import_layers.py": "layer contract check runs on every Python change"}
 UNRELATED_PREFIXES = (
     "openmetadata-ui/",
     "openmetadata-ui-core-components/",
@@ -90,6 +93,11 @@ class Selection:
     def run_all(self, reason: str) -> None:
         self.everything = True
         self.reasons.append(reason)
+
+    def add_always_run(self, tests_root: Path) -> None:
+        for test, reason in ALWAYS_RUN_TESTS.items():
+            if (tests_root / test).is_file():
+                self.tests.setdefault(test, reason)
 
 
 def changed_files(repo: Path, base: str) -> list[str]:
@@ -185,12 +193,28 @@ def module_of(path: Path, src: Path) -> str:
     return ".".join(parts)
 
 
-def packages_of_test(path: Path, row: dict, layers: dict[str, int], sources: list[Path]) -> set[str]:
+def scope_conftests(test: Path, tests_root: Path) -> list[Path]:
+    """The conftest.py files pytest loads for a test, from its directory up to its suite root."""
+    suite_root = tests_root / test.relative_to(tests_root).parts[0]
+    directories = [test.parent, *test.parent.parents]
+    scope = directories[: directories.index(suite_root) + 1]
+    return [directory / "conftest.py" for directory in scope if (directory / "conftest.py").is_file()]
+
+
+@functools.lru_cache(maxsize=1024)
+def modules_imported_by(path: Path) -> frozenset[str]:
+    return frozenset(imported_modules(parse(path)))
+
+
+def packages_of_test(
+    path: Path, row: dict, layers: dict[str, int], sources: list[Path], conftests: list[Path]
+) -> set[str]:
     packages = set(row["owner"].split()) | set(row["also"].split())
-    for module in imported_modules(parse(path)):
-        match = owning_package(module, layers, sources)
-        if match:
-            packages.add(match[2])
+    for source in (path, *conftests):
+        for module in modules_imported_by(source):
+            match = owning_package(module, layers, sources)
+            if match:
+                packages.add(match[2])
     return packages
 
 
@@ -290,6 +314,22 @@ def reason_for_test(
     return next((why for matched, why in reasons if matched), None)
 
 
+def reason_to_run(
+    row: dict, repo: Path, reached: set[str], changes: Changes, layers: dict[str, int], sources: list[Path]
+) -> str | None:
+    tests_root = repo / "ingestion/tests"
+    test = tests_root / row["path"]
+    conftests = scope_conftests(test, tests_root)
+    if row["path"] not in changes.tests:
+        if module_of(test, repo) in reached:
+            return "imports a changed module"
+        if any(module_of(conftest, repo) in reached for conftest in conftests):
+            return "its conftest imports a changed module"
+    packages = packages_of_test(test, row, layers, sources, conftests)
+    ranks = [owning_package(f"metadata.{p}", layers, sources)[0] for p in row["owner"].split()]
+    return reason_for_test(row, packages, min(ranks) if ranks else None, changes, layers[CONNECTORS])
+
+
 def select(repo: Path, changed: list[str] | None = None, base: str | None = None) -> Selection:
     """Return the tests (paths relative to ingestion/tests) the changed files can break."""
     root = repo / "ingestion"
@@ -299,9 +339,11 @@ def select(repo: Path, changed: list[str] | None = None, base: str | None = None
     upward = upward_targets(root)
     selection = Selection()
     changes = Changes()
+    python_changed = False
     for path in changed:
         kind, detail = classify(path, repo, layers, upward)
         changes.relevant |= kind != "skip"
+        python_changed |= kind != "skip" and path.endswith(".py")
         if path.endswith(".py") and path.startswith(("ingestion/src/metadata/", "ingestion/tests/")):
             changes.modules.add(
                 module_of(repo / path, repo / "ingestion/src") if "/src/" in path else module_of(repo / path, repo)
@@ -322,20 +364,15 @@ def select(repo: Path, changed: list[str] | None = None, base: str | None = None
             changes.framework_packages.add(detail)
     if not selection.everything:
         changes.connectors = with_importers(changes.connectors, connector_importers(sources, layers))
-        graph = ImportGraph(repo)
-        reached = graph.affected(changes.modules)
+        reached = ImportGraph(repo).affected(changes.modules)
         for row in inventory(root):
-            test_module = module_of(root / "tests" / row["path"], repo)
-            if test_module in reached and row["path"] not in changes.tests:
-                selection.tests[row["path"]] = "imports a changed module"
-                continue
-            packages = packages_of_test(root / "tests" / row["path"], row, layers, sources)
-            ranks = [owning_package(f"metadata.{p}", layers, sources)[0] for p in row["owner"].split()]
-            reason = reason_for_test(row, packages, min(ranks) if ranks else None, changes, layers[CONNECTORS])
+            reason = reason_to_run(row, repo, reached, changes, layers, sources)
             if reason:
                 selection.tests[row["path"]] = reason
         if not selection.tests and changes.relevant:
             selection.run_all("no test selected for a Python change; running everything rather than nothing")
+        elif python_changed:
+            selection.add_always_run(root / "tests")
     return selection
 
 

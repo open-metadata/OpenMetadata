@@ -56,6 +56,14 @@ WEAK_UNITTEST_ASSERTS = frozenset({"assertIsNotNone", "assertIsInstance"})
 EXPRESSION_ASSERTS = frozenset({"assertTrue", "assertFalse"})
 DELEGATED_PREFIXES = ("assert", "_assert", "check", "_check", "verify", "_verify")
 HEAVY_MOCK_TARGETS = 3
+# A conftest's imports reach every test in its directory tree, so it imports only the connectors
+# whose test directories contain it. Each exception names why it cannot move.
+CONFTESTS_IMPORTING_OTHER_CONNECTORS = {
+    "integration/auto_classification/containers/conftest.py": (
+        "the auto-classification suite has mixed owners and stays whole; it writes the storage "
+        "connector's manifest template to drive container ingestion"
+    ),
+}
 
 
 def parse(path: Path) -> ast.Module:
@@ -313,6 +321,29 @@ def inventory(root: Path, tests_root: Path | None = None, sources: Sequence[Path
     return [describe(path, tests_root, layers, sources, connectors) for path in paths]
 
 
+def conftests_importing_other_connectors(
+    root: Path, tests_root: Path | None = None, sources: Sequence[Path] = ()
+) -> list[str]:
+    """Each conftest.py that imports a connector outside whose test directory it sits."""
+    layers = load_layers(root)
+    sources = [root / "src/metadata", *sources]
+    tests_root = tests_root or root / "tests"
+    found = set()
+    for suite in SUITES:
+        for path in (tests_root / suite).rglob("conftest.py"):
+            relative = path.relative_to(tests_root).as_posix()
+            for module in imported_modules(parse(path)):
+                match = owning_package(module, layers, sources)
+                if (
+                    match
+                    and match[1] == CONNECTORS
+                    and not _contains(match[2], relative)
+                    and relative not in CONFTESTS_IMPORTING_OTHER_CONNECTORS
+                ):
+                    found.add(f"{relative}: imports {match[2]}")
+    return sorted(found)
+
+
 def summarize(rows: list[dict]) -> str:
     statuses = Counter(row["status"] for row in rows)
     lines = ["## Placement", "", "| status | files |", "| --- | --- |"]
@@ -393,12 +424,19 @@ def main() -> None:
         grown = check_smells(rows, json.loads(args.check.read_text()))
         if args.check_total:
             grown += check_totals(rows, json.loads(args.check_total.read_text()))
-        sys.stdout.write("".join(f"{line}\n" for line in grown))
+        foreign = conftests_importing_other_connectors(args.root, tests_root=args.tests, sources=args.source)
+        sys.stdout.write("".join(f"{line}\n" for line in [*grown, *foreign]))
         if grown:
             sys.stdout.write(
                 "Assertion smells grew: assert observable outcomes, then rerun; to accept, rerun with "
                 f"--write-baseline {args.check}\n"
             )
+        if foreign:
+            sys.stdout.write(
+                "A conftest.py reaches every test below it: move the connector import into that connector's "
+                "test directory, or record why it cannot move in CONFTESTS_IMPORTING_OTHER_CONNECTORS\n"
+            )
+        if grown or foreign:
             sys.exit(1)
     else:
         sys.stdout.write(summarize(rows))

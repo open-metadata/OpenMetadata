@@ -264,3 +264,24 @@ def test_git_diff_against_a_base_counts_committed_and_uncommitted_changes(repo):
     )
     result = select(repo, base="main")
     assert set(result.tests) == {"unit/sampler/test_sampler.py"}
+
+
+def test_layer_contract_check_runs_for_every_python_change(repo):
+    (repo / "ingestion/tests/unit/test_import_layers.py").write_text("def test_layers():\n    assert True\n")
+    result = select(repo, ["ingestion/src/metadata/ingestion/source/database/mysql/metadata.py"])
+    assert result.tests["unit/test_import_layers.py"] == "layer contract check runs on every Python change"
+    assert "unit/test_import_layers.py" not in selected(
+        repo, "ingestion/src/metadata/ingestion/source/dashboard/looker/queries.sql"
+    )
+    assert select(repo, ["ingestion/tests/unit/helpers_without_tests/factory.py"]).everything
+
+
+def test_conftest_imports_count_as_imports_of_every_test_in_its_scope(repo):
+    scope = repo / "ingestion/tests/unit/sink"
+    (scope / "nested").mkdir(parents=True)
+    (scope / "conftest.py").write_text("from metadata.ingestion.source.database.mariadb.metadata import X\n")
+    (scope / "nested/test_sink.py").write_text("def test_sink():\n    assert True\n")
+    (repo / "ingestion/tests/unit/test_outside.py").write_text("def test_outside():\n    assert True\n")
+    tests = selected(repo, "ingestion/src/metadata/ingestion/source/database/mysql/metadata.py")
+    assert "unit/sink/nested/test_sink.py" in tests
+    assert "unit/test_outside.py" not in tests
