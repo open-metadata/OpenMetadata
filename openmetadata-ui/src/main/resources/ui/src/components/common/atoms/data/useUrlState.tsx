@@ -14,6 +14,7 @@
 import { useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { PAGE_SIZE_BASE } from '../../../../constants/constants';
+import { getCustomPropertyQueryFilter } from '../../../../utils/ExplorePureUtils';
 import { ExploreQuickFilterField } from '../../../Explore/ExplorePage.interface';
 import { UrlState, UrlStateConfig, UrlStateHook } from '../shared/types';
 
@@ -49,12 +50,17 @@ export const useUrlState = (
       filters[key] = filterValue ? filterValue.split(',').filter(Boolean) : [];
     });
 
+    const customPropertyFilter =
+      searchParams.get(CUSTOM_PROPERTY_FILTER_KEY) ?? '';
+
     return {
       searchQuery,
       filters,
       ...(enableCustomPropertyFilter && {
-        customPropertyFilter:
-          searchParams.get(CUSTOM_PROPERTY_FILTER_KEY) ?? '',
+        // A value the search cannot apply reads as no filter, so nothing downstream treats the list as filtered.
+        customPropertyFilter: getCustomPropertyQueryFilter(customPropertyFilter)
+          ? customPropertyFilter
+          : '',
       }),
       currentPage,
       pageSize,

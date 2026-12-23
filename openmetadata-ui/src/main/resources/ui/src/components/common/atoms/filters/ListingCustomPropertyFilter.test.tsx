@@ -26,28 +26,23 @@ jest.mock('./ListingCustomPropertyFilterContent', () => ({
   default: () => <div data-testid="filter" />,
 }));
 
-const renderFilter = (isVisible: boolean) =>
-  render(
-    <RouteVisibilityProvider isVisible={isVisible}>
-      <ListingCustomPropertyFilter
-        entityType={EntityType.DOMAIN}
-        value="{}"
-        onApply={jest.fn()}
-      />
-    </RouteVisibilityProvider>
-  );
+const filterOnPage = (isVisible: boolean) => (
+  <RouteVisibilityProvider isVisible={isVisible}>
+    <ListingCustomPropertyFilter
+      entityType={EntityType.DOMAIN}
+      value="{}"
+      onApply={jest.fn()}
+    />
+  </RouteVisibilityProvider>
+);
 
 describe('ListingCustomPropertyFilter', () => {
-  it('shows on the visible page', async () => {
-    renderFilter(true);
+  it("shows on the visible page, and does not read another page's URL in the background", async () => {
+    const { rerender } = render(filterOnPage(true));
 
     expect(await screen.findByTestId('filter')).toBeInTheDocument();
-  });
 
-  it("does not read another page's URL while mounted in the background", async () => {
-    renderFilter(false);
-    // Lets the lazy chunk resolve, so an unguarded filter would be on screen.
-    await import('./ListingCustomPropertyFilterContent');
+    rerender(filterOnPage(false));
 
     expect(screen.queryByTestId('filter')).not.toBeInTheDocument();
   });

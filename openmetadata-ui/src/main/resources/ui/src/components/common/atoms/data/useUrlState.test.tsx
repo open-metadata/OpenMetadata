@@ -55,6 +55,15 @@ describe('useUrlState', () => {
       expect(render(true).urlState.customPropertyFilter).toBe(withComma);
     });
 
+    it.each(['foo', '{"type":"group","children1":[]}'])(
+      'should read %s, which the search cannot apply, as no filter',
+      (value) => {
+        mockSearchParams.set('customPropertyFilter', value);
+
+        expect(render(true).urlState.customPropertyFilter).toBe('');
+      }
+    );
+
     it('should ignore the parameter on a listing that did not opt in', () => {
       mockSearchParams.set('customPropertyFilter', filter);
       const { urlState, resetAll } = render();

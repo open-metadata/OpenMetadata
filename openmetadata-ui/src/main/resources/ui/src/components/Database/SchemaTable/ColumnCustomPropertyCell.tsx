@@ -26,18 +26,24 @@ import { isPropertyValueEmpty } from '../../common/CustomPropertyTable/CustomPro
 import { CustomPropertyEditModal } from '../../common/CustomPropertyTable/CustomPropertyCard/CustomPropertyEditModal';
 import { getPropertyRenderer } from '../../common/CustomPropertyTable/CustomPropertyCard/CustomPropertyRenderers';
 
-export interface ColumnCustomPropertyCellProps<
+export type ExtensionUpdateHandler<T extends Pick<Column, 'extension'>> = (
+  record: T,
+  updatedExtension: T['extension']
+) => Promise<void>;
+
+/** Editable only with a handler, so an edit cannot look saved when nothing saves it. */
+export type ColumnCustomPropertyCellProps<
   T extends Pick<Column, 'extension'> = Column
-> {
+> = {
   property: CustomProperty;
   record: T;
-  hasEditPermissions?: boolean;
-  /** Needed only with `hasEditPermissions`. */
-  onExtensionUpdate?: (
-    record: T,
-    updatedExtension: T['extension']
-  ) => Promise<void>;
-}
+} & (
+  | {
+      hasEditPermissions?: boolean;
+      onExtensionUpdate: ExtensionUpdateHandler<T>;
+    }
+  | { hasEditPermissions?: false; onExtensionUpdate?: undefined }
+);
 
 export const ColumnCustomPropertyCell = <
   T extends Pick<Column, 'extension'> = Column

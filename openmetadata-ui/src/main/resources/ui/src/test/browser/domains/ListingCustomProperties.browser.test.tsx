@@ -28,6 +28,7 @@ import { DATA_PRODUCTS, DOMAINS } from '../fixtures/domains';
 import { worker } from '../msw';
 import { networkIdle } from '../network';
 import { currentUrl, renderApp } from '../renderWithApp';
+import { closeToastsAfterEach, renderWithToasts } from '../session';
 import { scaled, suiteTimeout } from '../timeouts';
 
 const PROPERTIES = [
@@ -161,6 +162,8 @@ const applyRegionContains = async (value: string) => {
 
   await expect.element(panel()).not.toBeInTheDocument();
 };
+
+closeToastsAfterEach();
 
 beforeEach(() => usePersistentStorage.setState({ preferences: {} }));
 
@@ -297,6 +300,34 @@ describe.each(LISTINGS)(
         )
       ).toHaveLength(0);
       await expect.element(trigger()).not.toBeInTheDocument();
+    });
+
+    test('a user who may not view custom properties gets the plain list and no error', async () => {
+      serve(listing);
+      let refused = 0;
+      worker.use(
+        http.get(`/api/v1/metadata/types/name/${listing.entityType}`, () => {
+          refused += 1;
+
+          return HttpResponse.json(
+            { code: 403, message: 'ViewCustomFields is not allowed' },
+            { status: 403 }
+          );
+        })
+      );
+      await renderWithToasts(listing.path);
+
+      await expect
+        .element(row(withValues), { timeout: scaled(60_000) })
+        .toBeVisible();
+      await expect.poll(() => refused).toBeGreaterThan(0);
+
+      await networkIdle();
+
+      await expect.element(trigger()).not.toBeInTheDocument();
+      await expect
+        .element(page.getByText('ViewCustomFields is not allowed'))
+        .not.toBeInTheDocument();
     });
   }
 );

@@ -19,6 +19,7 @@ import { useColumnCustomization } from './useColumnCustomization';
 const COLUMNS = ['name', 'owners', 'tags'].map((key) => ({ key, title: key }));
 const STATIC = ['name'];
 const DEFAULT = ['owners'];
+const ALL_VISIBLE = ['owners', 'tags', 'region'];
 
 const renderWithSaved = (saved: string[]) => {
   usePersistentStorage.setState({ preferences: {} });
@@ -83,5 +84,42 @@ describe('useColumnCustomization with a saved column that no longer exists', () 
       usePersistentStorage.getState().preferences.alice
         .selectedEntityTableColumns
     ).toEqual({ list: ['columnCustomProperty.loading', 'tags'] });
+  });
+});
+
+describe('useColumnCustomization with a column that arrives after a reorder', () => {
+  it('keeps the chosen order in the menu and the table, with the new column last', () => {
+    usePersistentStorage.setState({ preferences: {} });
+    const { result, rerender } = renderHook(
+      ({ columns }) =>
+        useColumnCustomization({
+          columns,
+          staticVisibleColumns: STATIC,
+          defaultVisibleColumns: ALL_VISIBLE,
+          entityKey: 'list',
+        }),
+      { initialProps: { columns: COLUMNS } }
+    );
+    const menu = () =>
+      result.current.customizeDropdownProps.dropdownColumnList.map(
+        ({ value }) => value
+      );
+
+    act(() =>
+      result.current.customizeDropdownProps.onMoveItem([
+        { label: 'tags', value: 'tags' },
+        { label: 'owners', value: 'owners' },
+      ])
+    );
+    const region = { key: 'region', title: 'region' };
+    rerender({ columns: [COLUMNS[0], region, ...COLUMNS.slice(1)] });
+
+    expect(menu()).toEqual(['tags', 'owners', 'region']);
+    expect(result.current.visibleColumns.map(({ key }) => key)).toEqual([
+      'name',
+      'tags',
+      'owners',
+      'region',
+    ]);
   });
 });

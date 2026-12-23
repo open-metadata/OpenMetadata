@@ -49,7 +49,6 @@ export const getReorderedColumns = <T extends ColumnType<T>>(
   updatedColumnDropdownList: TableColumnDropdownList[],
   oldColumns: ColumnType<T>[]
 ) => {
-  // create a map of column positions based on keys
   const orderedColumns: Record<string, number> =
     updatedColumnDropdownList.reduce((acc, curr, index) => {
       acc[curr.value] = index;
@@ -57,8 +56,6 @@ export const getReorderedColumns = <T extends ColumnType<T>>(
       return acc;
     }, {} as Record<string, number>);
 
-  // sort columns based on that order
-  // creating a new reference for oldColumns, so that the useAntdColumnResize hook is triggered
   return [...oldColumns].sort((a, b) => {
     const indexA = orderedColumns[String(a.key)];
     const indexB = orderedColumns[String(b.key)];

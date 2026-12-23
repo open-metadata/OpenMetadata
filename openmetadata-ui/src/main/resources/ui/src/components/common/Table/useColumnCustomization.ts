@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { isEmpty, isEqual } from 'lodash';
+import { isEmpty, sortBy } from 'lodash';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useCurrentUserPreferences } from '../../../hooks/currentUserStore/useCurrentUserStore';
 import {
@@ -48,12 +48,7 @@ export const useColumnCustomization = <T extends object>({
     preferences: { selectedEntityTableColumns },
     setPreference,
   } = useCurrentUserPreferences();
-  const [reorderedList, setReorderedList] = useState<
-    TableColumnDropdownList[] | null
-  >(null);
-  const [dropdownColumnList, setDropdownColumnList] = useState<
-    TableColumnDropdownList[]
-  >([]);
+  const [reorderedKeys, setReorderedKeys] = useState<string[]>([]);
   const [columnDropdownSelections, setColumnDropdownSelections] = useState<
     string[]
   >([]);
@@ -61,6 +56,22 @@ export const useColumnCustomization = <T extends object>({
   const isCustomizeColumnEnable = useMemo(
     () => !isEmpty(staticVisibleColumns) && !isEmpty(defaultVisibleColumns),
     [staticVisibleColumns, defaultVisibleColumns]
+  );
+
+  // A column that arrives after the user reordered the menu, such as a custom property still loading, goes last.
+  const dropdownColumnList = useMemo(
+    () =>
+      isCustomizeColumnEnable
+        ? sortBy(
+            getCustomizeColumnDetails<T>(columns, staticVisibleColumns),
+            ({ value }) => {
+              const index = reorderedKeys.indexOf(value);
+
+              return index === -1 ? reorderedKeys.length : index;
+            }
+          )
+        : [],
+    [isCustomizeColumnEnable, columns, staticVisibleColumns, reorderedKeys]
   );
 
   /**
@@ -80,13 +91,12 @@ export const useColumnCustomization = <T extends object>({
         (staticVisibleColumns ?? []).includes(item.key as string)
     );
 
-    return getReorderedColumns(reorderedList ?? dropdownColumnList, visible);
+    return getReorderedColumns(dropdownColumnList, visible);
   }, [
     columns,
     isCustomizeColumnEnable,
     columnDropdownSelections,
     staticVisibleColumns,
-    reorderedList,
     dropdownColumnList,
   ]);
 
@@ -100,10 +110,8 @@ export const useColumnCustomization = <T extends object>({
   );
 
   const handleMoveItem = useCallback(
-    (updatedList: TableColumnDropdownList[]) => {
-      setDropdownColumnList(updatedList);
-      setReorderedList(updatedList);
-    },
+    (updatedList: TableColumnDropdownList[]) =>
+      setReorderedKeys(updatedList.map(({ value }) => value)),
     []
   );
 
@@ -150,18 +158,6 @@ export const useColumnCustomization = <T extends object>({
       updateSelections,
     ]
   );
-
-  useEffect(() => {
-    if (isCustomizeColumnEnable) {
-      const newList = getCustomizeColumnDetails<T>(
-        columns,
-        staticVisibleColumns
-      );
-      setDropdownColumnList((prev) =>
-        isEqual(prev, newList) ? prev : newList
-      );
-    }
-  }, [isCustomizeColumnEnable, columns, staticVisibleColumns]);
 
   useEffect(() => {
     if (isCustomizeColumnEnable) {
