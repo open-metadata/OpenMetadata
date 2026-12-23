@@ -8,6 +8,7 @@ import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.factories.ShortStackFactory;
+import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.DenyPolicyPrincipals;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
@@ -18,10 +19,12 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.CardinalityDistribution;
 import org.openmetadata.schema.type.ColumnProfile;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.TableData;
 import org.openmetadata.schema.type.TableProfile;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.service.security.mask.PIIMasker;
 
 @ExtendWith(TestNamespaceExtension.class)
 class TableCardinalityProfileIT {
@@ -29,6 +32,42 @@ class TableCardinalityProfileIT {
   @Test
   void profileReadersNeedSampleDataPermissionToSeeCategoryValues(TestNamespace ns) {
     Table table = ShortStackFactory.table(ns);
+    User user =
+        DenyPolicyPrincipals.userDeniedWhen(
+            ns.shortPrefix("no_samples"), "table", MetadataOperation.VIEW_SAMPLE_DATA, null, ns);
+    OpenMetadataClient reader =
+        SdkClients.createClient(user.getName(), user.getEmail(), new String[] {});
+    assertProfileAccess(table, reader);
+  }
+
+  @Test
+  void tablePiiMasksCategoryValuesForReadersOfMaskedSamples(TestNamespace ns) {
+    Table table = ShortStackFactory.table(ns);
+    User user = UserTestFactory.createUser(ns, "masked_samples");
+    OpenMetadataClient reader =
+        SdkClients.createClient(user.getName(), user.getEmail(), new String[] {});
+    OpenMetadataClient admin = SdkClients.adminClient();
+    admin
+        .tables()
+        .patch(
+            table.getId(),
+            JsonUtils.readTree(
+                """
+            [{"op":"add","path":"/tags","value":[{"tagFQN":"PII.Sensitive",
+              "source":"Classification","labelType":"Manual","state":"Confirmed"}]}]
+            """));
+    admin
+        .tables()
+        .updateSampleData(
+            table.getId(),
+            new TableData().withColumns(List.of("v")).withRows(List.of(List.of("private-plan"))));
+
+    TableData sample = reader.tables().getSampleData(table.getId()).getSampleData();
+    assertThat(sample.getRows().getFirst()).containsExactly(PIIMasker.MASKED_VALUE);
+    assertProfileAccess(table, reader);
+  }
+
+  private static long addProfile(Table table) {
     long timestamp = System.currentTimeMillis();
     OpenMetadataClient admin = SdkClients.adminClient();
     admin
@@ -51,11 +90,11 @@ class TableCardinalityProfileIT {
                                     .withPercentages(List.of(80.0, 20.0))))),
             Table.class);
 
-    User user =
-        DenyPolicyPrincipals.userDeniedWhen(
-            ns.shortPrefix("no_samples"), "table", MetadataOperation.VIEW_SAMPLE_DATA, null, ns);
-    OpenMetadataClient reader =
-        SdkClients.createClient(user.getName(), user.getEmail(), new String[] {});
+    return timestamp;
+  }
+
+  private static void assertProfileAccess(Table table, OpenMetadataClient reader) {
+    long timestamp = addProfile(table);
     String fqn = table.getFullyQualifiedName();
     String latestPath = "/v1/tables/" + fqn + "/tableProfile/latest";
     String window = "?startTs=" + (timestamp - 1000) + "&endTs=" + (timestamp + 1000);
@@ -86,12 +125,19 @@ class TableCardinalityProfileIT {
             .findFirst()
             .orElseThrow();
     assertRedacted(storedProfile.at("/profileData/cardinalityDistribution"));
-    assertThat(get(reader, "/v1/tables/" + table.getId() + "/context?format=json").toString())
-        .doesNotContain("private-plan", "private-status");
+    JsonNode context = get(reader, "/v1/tables/" + table.getId() + "/context?format=json");
+    assertRedacted(context.at("/observability/columnProfiles/0/cardinalityDistribution"));
+    assertThat(context.toString()).doesNotContain("private-plan", "private-status");
 
-    JsonNode authorizedDistribution =
-        get(admin, latestPath).at("/columns/1/profile/cardinalityDistribution");
-    assertThat(authorizedDistribution.path("categories"))
+    OpenMetadataClient admin = SdkClients.adminClient();
+    assertVisible(get(admin, latestPath).at("/columns/1/profile/cardinalityDistribution"));
+    assertVisible(
+        get(admin, "/v1/entity/profiles/table/" + fqn + window + "&profileType=COLUMN")
+            .at("/data/0/profileData/cardinalityDistribution"));
+  }
+
+  private static void assertVisible(JsonNode distribution) {
+    assertThat(distribution.path("categories"))
         .isEqualTo(JsonUtils.readTree("[\"private-plan\",\"private-status\"]"));
   }
 

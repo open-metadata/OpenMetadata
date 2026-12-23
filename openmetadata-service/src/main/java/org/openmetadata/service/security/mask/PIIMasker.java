@@ -573,7 +573,7 @@ public class PIIMasker {
     return ColumnUtil.getAllTags(column).stream().anyMatch(SENSITIVE_PII_TAG::equals);
   }
 
-  private static boolean hasPiiSensitiveTag(Table table) {
+  public static boolean hasPiiSensitiveTag(Table table) {
     return listOrEmpty(table.getTags()).stream()
         .map(TagLabel::getTagFQN)
         .anyMatch(SENSITIVE_PII_TAG::equals);
