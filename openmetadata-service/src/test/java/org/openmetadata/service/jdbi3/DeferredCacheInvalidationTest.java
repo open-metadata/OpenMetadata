@@ -38,11 +38,9 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.apache.commons.lang3.tuple.Pair;
-import org.jdbi.v3.sqlobject.transaction.TransactionalCallback;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentMatchers;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.entity.data.Pipeline;
 import org.openmetadata.schema.entity.teams.Team;
@@ -260,13 +258,7 @@ class DeferredCacheInvalidationTest {
 
   private static CollectionDAO collectionDaoRunningTransactionsInline() {
     final CollectionDAO collectionDAO = mock(CollectionDAO.class);
-    when(collectionDAO.inTransaction(
-            ArgumentMatchers.<TransactionalCallback<Object, CollectionDAO, RuntimeException>>any()))
-        .thenAnswer(
-            invocation ->
-                invocation
-                    .<TransactionalCallback<Object, CollectionDAO, RuntimeException>>getArgument(0)
-                    .inTransaction(collectionDAO));
+    InlineTransactions.runOn(collectionDAO);
     return collectionDAO;
   }
 

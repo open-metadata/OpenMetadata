@@ -41,7 +41,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
-import org.jdbi.v3.sqlobject.transaction.TransactionalCallback;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -75,6 +74,7 @@ import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.ContextMemoryRepository;
 import org.openmetadata.service.jdbi3.EntityRelationshipRepository;
+import org.openmetadata.service.jdbi3.InlineTransactions;
 import org.openmetadata.service.util.RestUtil.DeleteResponse;
 import org.openmetadata.service.util.RestUtil.PutResponse;
 
@@ -94,15 +94,11 @@ class MemorySourceLifecycleTest {
     relationshipDAO = mock(CollectionDAO.EntityRelationshipDAO.class);
     extensionDAO = mock(CollectionDAO.EntityExtensionDAO.class);
     when(daoCollection.contextMemoryDAO()).thenReturn(memoryDAO);
+    when(memoryDAO.lockEndpointIds(any(), any())).thenAnswer(call -> call.getArgument(1));
     when(daoCollection.relationshipDAO()).thenReturn(relationshipDAO);
     when(daoCollection.entityExtensionDAO()).thenReturn(extensionDAO);
     when(daoCollection.isInTransaction()).thenReturn(true);
-    when(daoCollection.inTransaction(any()))
-        .thenAnswer(
-            call -> {
-              TransactionalCallback<?, CollectionDAO, ?> work = call.getArgument(0);
-              return work.inTransaction(daoCollection);
-            });
+    InlineTransactions.runOn(daoCollection);
     Entity.setCollectionDAO(daoCollection);
     Entity.setEntityRelationshipRepository(new EntityRelationshipRepository(daoCollection));
     repository = new ContextMemoryRepository();

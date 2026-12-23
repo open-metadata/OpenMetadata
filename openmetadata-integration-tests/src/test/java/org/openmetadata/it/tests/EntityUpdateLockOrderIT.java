@@ -40,18 +40,21 @@ import org.openmetadata.service.util.EntityUtil;
 /**
  * An update that returns an entity to its previous version within the same session deletes that
  * version's history row and rewrites the entity row; a version bump inserts the history row and
- * then rewrites the entity row. Taken in opposite orders, overlapping updates by the same user
+ * rewrites the entity row. Taken in opposite orders, overlapping updates by the same user
  * deadlocked: Postgres broke the cycle only after its one-second deadlock timeout, and the retry
- * then committed the two requests in the reverse of their original order.
+ * then committed the two requests in the reverse of their original order. Every update now locks
+ * its own entity row before any other write
+ * (ADR:2026-12-23-entity-writes-lock-their-own-row-then-share-lock-relationship-endpoints), so both
+ * take the entity row first.
  *
- * <p>This holds the history row the way a concurrent bump does and checks that the reverting update
- * waits for it before it locks the entity row.
+ * <p>This holds the entity row the way a concurrent update does and checks that the reverting update
+ * waits for it before it touches the history row.
  */
 @ExtendWith(TestNamespaceExtension.class)
 class EntityUpdateLockOrderIT {
 
   @Test
-  void revertingUpdate_waitsForTheHistoryRowBeforeLockingTheEntityRow(TestNamespace ns)
+  void revertingUpdate_waitsForTheEntityRowBeforeTouchingTheHistoryRow(TestNamespace ns)
       throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     DashboardService service = DashboardServiceTestFactory.createMetabase(ns);
@@ -67,30 +70,29 @@ class EntityUpdateLockOrderIT {
     String chartId = chart.getId().toString();
     // Stores the version-0.1 history row that setting the description back will delete.
     updateDescription(client, chartId, "bumped");
+    String history = EntityUtil.getVersionExtension(Entity.CHART, 0.1);
 
     ExecutorService reverter = Executors.newSingleThreadExecutor();
-    try (Handle historyHolder = TestSuiteBootstrap.getJdbi().open()) {
-      historyHolder.begin();
+    try (Handle entityHolder = TestSuiteBootstrap.getJdbi().open()) {
+      entityHolder.begin();
       int heldRows =
-          historyHolder
-              .createQuery(
-                  "SELECT 1 FROM entity_extension WHERE id = :id AND extension = :extension"
-                      + " FOR UPDATE")
+          entityHolder
+              .createQuery("SELECT id FROM chart_entity WHERE id = :id FOR UPDATE")
               .bind("id", chartId)
-              .bind("extension", EntityUtil.getVersionExtension(Entity.CHART, 0.1))
-              .mapTo(Integer.class)
+              .mapTo(String.class)
               .list()
               .size();
-      assertEquals(1, heldRows, "The first update must have stored the version-0.1 history row");
+      assertEquals(1, heldRows, "The chart row must exist");
+      assertEquals(1, historyRows(chartId, history), "The first update must store version 0.1");
 
       Future<?> reverting = reverter.submit(() -> updateDescription(client, chartId, "original"));
-      Awaitility.await("the reverting update must not lock the chart row while it waits")
+      Awaitility.await("the reverting update must not lock the history row while it waits")
           .during(Duration.ofSeconds(2))
           .atMost(Duration.ofSeconds(15))
           .pollInterval(Duration.ofMillis(100))
-          .until(() -> !reverting.isDone() && isChartRowLockable(chartId));
+          .until(() -> !reverting.isDone() && isHistoryRowLockable(chartId, history));
 
-      historyHolder.commit();
+      entityHolder.commit();
       reverting.get(1, TimeUnit.MINUTES);
     } finally {
       reverter.shutdownNow();
@@ -105,13 +107,30 @@ class EntityUpdateLockOrderIT {
     client.charts().update(chartId, chart);
   }
 
-  private static boolean isChartRowLockable(String chartId) {
+  private static int historyRows(String chartId, String extension) {
+    return TestSuiteBootstrap.getJdbi()
+        .withHandle(
+            handle ->
+                handle
+                    .createQuery(
+                        "SELECT COUNT(*) FROM entity_extension WHERE id = :id"
+                            + " AND extension = :extension")
+                    .bind("id", chartId)
+                    .bind("extension", extension)
+                    .mapTo(Integer.class)
+                    .one());
+  }
+
+  private static boolean isHistoryRowLockable(String chartId, String extension) {
     try (Handle probe = TestSuiteBootstrap.getJdbi().open()) {
       return probe.inTransaction(
           transaction ->
               transaction
-                      .createQuery("SELECT id FROM chart_entity WHERE id = :id FOR UPDATE NOWAIT")
+                      .createQuery(
+                          "SELECT id FROM entity_extension WHERE id = :id AND extension = :extension"
+                              + " FOR UPDATE NOWAIT")
                       .bind("id", chartId)
+                      .bind("extension", extension)
                       .mapTo(String.class)
                       .list()
                       .size()

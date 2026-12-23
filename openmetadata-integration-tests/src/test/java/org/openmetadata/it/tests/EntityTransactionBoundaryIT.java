@@ -16,6 +16,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TransactionCounter;
 import org.openmetadata.schema.entity.data.Chart;
@@ -98,6 +100,72 @@ class EntityTransactionBoundaryIT {
       assertEquals(0, published.get());
       PostCommitActionQueue.runOrDefer(published::incrementAndGet);
       assertEquals(1, published.get(), "Rollback must release the request thread's collector");
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void mixedBoundariesRollbackTogether(final boolean flushFirst) {
+    final UnregisteredChartRepository repository = new UnregisteredChartRepository();
+    final UUID first = UUID.randomUUID();
+    final UUID second = UUID.randomUUID();
+    final AtomicInteger published = new AtomicInteger();
+
+    try (var transactions = new TransactionCounter(Entity.getJdbi())) {
+      assertThrows(
+          IllegalStateException.class,
+          () ->
+              runBoundary(
+                  repository,
+                  flushFirst,
+                  () -> {
+                    insert(first);
+                    runBoundary(
+                        repository,
+                        !flushFirst,
+                        () -> {
+                          insert(second);
+                          PostCommitActionQueue.runOrDefer(published::incrementAndGet);
+                        });
+                    throw new IllegalStateException("Failure after nested write");
+                  }));
+
+      assertEquals(0, transactions.commits());
+      assertEquals(1, transactions.rollbacks());
+      assertNull(read(first));
+      assertNull(read(second));
+      assertEquals(0, published.get());
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void mixedBoundariesPublishOnlyAfterTheirSingleCommit(final boolean flushFirst) {
+    final UnregisteredChartRepository repository = new UnregisteredChartRepository();
+    final UUID first = UUID.randomUUID();
+    final UUID second = UUID.randomUUID();
+    final List<String> published = new ArrayList<>();
+
+    try (var transactions = new TransactionCounter(Entity.getJdbi())) {
+      runBoundary(
+          repository,
+          flushFirst,
+          () -> {
+            insert(first);
+            runBoundary(
+                repository,
+                !flushFirst,
+                () -> {
+                  insert(second);
+                  PostCommitActionQueue.runOrDefer(() -> published.add(read(second)));
+                });
+            assertTrue(published.isEmpty());
+          });
+
+      assertEquals(1, transactions.commits());
+      assertEquals(0, transactions.rollbacks());
+      assertEquals(List.of("{}"), published);
+      assertEquals("{}", read(first));
     }
   }
 
@@ -215,6 +283,19 @@ class EntityTransactionBoundaryIT {
     Entity.getCollectionDAO().entityExtensionDAO().insert(id, EXTENSION, EXTENSION, "{}");
   }
 
+  private static void runBoundary(
+      final UnregisteredChartRepository repository, final boolean flush, final Runnable work) {
+    if (flush) {
+      repository.runFlush(work);
+    } else {
+      repository.executeInTransaction(
+          () -> {
+            work.run();
+            return null;
+          });
+    }
+  }
+
   private static String read(UUID id) {
     return Entity.getCollectionDAO().entityExtensionDAO().getExtension(id, EXTENSION);
   }
@@ -227,6 +308,10 @@ class EntityTransactionBoundaryIT {
 
     void storeColumns(final UUID id, final List<Column> columns) {
       storeColumnExtensions(id, columns);
+    }
+
+    void runFlush(final Runnable work) {
+      flushInOneTransaction(work);
     }
   }
 }
