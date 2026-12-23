@@ -5934,7 +5934,7 @@
     "kpi-subtitle": "זהה את מדדי הביצוע העיקריים (KPI) שמשקפים בצורה הטובה ביותר את בריאות הנכסים שלך.",
     "kpi-target-achieved": "מזל טוב על הצלחת המטרות שלך!",
     "kpi-target-achieved-before-time": "נהדר! הגעת למטרה שלך לפני הזמן.",
-    "kpi-target-overdue": "לא משנה. זמן לשדרג את המטרות שלך ולהתקדם במהירות יותר.",
+    "kpi-target-overdue": "{{kpi}} הסתיים ב-{{date}} בלי לעמוד ביעד.",
     "kpi-widget-description": "יעדי כיסוי והקצב שלכם לקראת כל מועד יעד.",
     "language-preference-description": "השפה שבה תרצה להשתמש ב-{{brandName}}.",
     "last-check-time": "בדיקה אחרונה {{time}}",

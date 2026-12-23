@@ -5934,7 +5934,7 @@
     "kpi-subtitle": "确定最能反映数据资产健康状况的关键绩效指标 (KPI)",
     "kpi-target-achieved": "恭喜您实现了目标！",
     "kpi-target-achieved-before-time": "太棒了！您提前达到了目标。",
-    "kpi-target-overdue": "没关系, 现在是重新制定目标并更快进展的时候了。",
+    "kpi-target-overdue": "{{kpi}}已于 {{date}} 结束，未达成目标。",
     "kpi-widget-description": "覆盖率目标以及您实现每个截止日期的进度。",
     "language-preference-description": "你希望使用 {{brandName}} 的语言。",
     "last-check-time": "上次检查 {{time}}",

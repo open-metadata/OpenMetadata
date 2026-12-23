@@ -5934,7 +5934,7 @@
     "kpi-subtitle": "Identifique os Indicadores Chave de Desempenho (KPI) que melhor refletem a saúde dos seus ativos de dados.",
     "kpi-target-achieved": "Parabéns por alcançar seus objetivos!",
     "kpi-target-achieved-before-time": "Incrível! Você atingiu seu alvo bem antes do tempo.",
-    "kpi-target-overdue": "Não se preocupe. É hora de reestruturar seus objetivos e progredir mais rapidamente.",
+    "kpi-target-overdue": "{{kpi}} terminou em {{date}} sem atingir a meta.",
     "kpi-widget-description": "Metas de cobertura e seu ritmo em direção a cada prazo.",
     "language-preference-description": "O idioma em que você quer usar o {{brandName}}.",
     "last-check-time": "Última verificação {{time}}",

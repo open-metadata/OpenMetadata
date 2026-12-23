@@ -10,8 +10,10 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { findByTestId, render, screen } from '@testing-library/react';
+import { findByTestId, render, screen, within } from '@testing-library/react';
+import { DateTime, Settings } from 'luxon';
 import { UIKpiResult } from '../../interface/data-insight.interface';
+import { KPIChartType } from '../../utils/KPI/KPIUtils';
 import KPILatestResultsV1 from './KPILatestResultsV1';
 
 const mockProps = {
@@ -30,6 +32,7 @@ const mockProps = {
     startDate: 1682578800000,
     endDate: 1701417599999,
     displayName: 'Description coverage',
+    chartType: KPIChartType.Description,
   },
   'ownership-coverage-has-owner-fraction': {
     timestamp: 1701657483456,
@@ -46,6 +49,7 @@ const mockProps = {
     startDate: 1696876200000,
     endDate: 1706725799999,
     displayName: 'Ownership Coverage',
+    chartType: KPIChartType.Owner,
   },
 } as Record<string, UIKpiResult>;
 
@@ -54,6 +58,12 @@ jest.mock('../../utils/DataInsightUtils', () => ({
 }));
 
 describe('KPILatestResultsV1', () => {
+  const realNow = Settings.now;
+
+  afterEach(() => {
+    Settings.now = realNow;
+  });
+
   it('Component. should render', async () => {
     render(<KPILatestResultsV1 kpiLatestResultsRecord={mockProps} />);
 
@@ -76,6 +86,43 @@ describe('KPILatestResultsV1', () => {
     expect(await findByTestId(kpi, 'kpi-days-remaining')).toHaveTextContent(
       '0'
     );
+  });
+
+  it('an unmet KPI gets the overdue info icon once its end day has passed, not during its last day', () => {
+    const now = DateTime.local(2026, 12, 22, 10);
+    Settings.now = () => now.toMillis();
+    const unmet =
+      mockProps['description-coverage-completed-description-fraction'];
+    render(
+      <KPILatestResultsV1
+        kpiLatestResultsRecord={{
+          'ended-yesterday': {
+            ...unmet,
+            endDate: now.minus({ days: 1 }).endOf('day').toMillis(),
+          },
+          'ends-today-at-midnight': {
+            ...unmet,
+            endDate: now.startOf('day').toMillis(),
+          },
+        }}
+      />
+    );
+
+    expect(
+      within(screen.getByTestId('ended-yesterday')).getByTestId(
+        'kpi-result-info'
+      )
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('ends-today-at-midnight')).getByTestId(
+        'kpi-days-remaining'
+      )
+    ).toHaveTextContent('0');
+    expect(
+      within(screen.getByTestId('ends-today-at-midnight')).queryByTestId(
+        'kpi-result-info'
+      )
+    ).not.toBeInTheDocument();
   });
 
   it('If target is met withing the time frame, it should show the success icon', async () => {
