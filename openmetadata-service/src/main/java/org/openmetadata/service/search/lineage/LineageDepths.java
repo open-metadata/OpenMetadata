@@ -25,30 +25,44 @@ import java.util.Map;
  * it. A node reached again deeper, through a second path, keeps its first depth, so every count
  * and page read from these depths holds each node once
  * (ADR:2026-12-22-impact-analysis-counts-each-asset-once-from-one-cached-walk).
+ *
+ * <p>Nodes are named by FQN, and two entities of different types can share one (a chart and a
+ * dashboard of one name). Each node keeps the id of the entity the walk reached under its FQN, so
+ * a page lists that entity and a node filter judges it, not another entity of the same name.
  */
 public final class LineageDepths {
 
-  private final Map<String, Integer> depthByFqn;
+  /** Where the walk first reached a node, and which entity it reached there. */
+  record Reached(int depth, String id) {}
 
-  LineageDepths(Map<String, Integer> depthByFqn) {
-    this.depthByFqn = Collections.unmodifiableMap(new LinkedHashMap<>(depthByFqn));
+  private final Map<String, Reached> reachedByFqn;
+
+  LineageDepths(Map<String, Reached> reachedByFqn) {
+    this.reachedByFqn = Collections.unmodifiableMap(new LinkedHashMap<>(reachedByFqn));
   }
 
   public int size() {
-    return depthByFqn.size();
+    return reachedByFqn.size();
   }
 
   /** The depth of {@code fqn}, or 0 when the walk did not reach it. */
   public int depthOf(String fqn) {
-    return depthByFqn.getOrDefault(fqn, 0);
+    Reached reached = reachedByFqn.get(fqn);
+    return reached == null ? 0 : reached.depth();
+  }
+
+  /** The id of the entity the walk reached under {@code fqn}, or null when it read none. */
+  public String idOf(String fqn) {
+    Reached reached = reachedByFqn.get(fqn);
+    return reached == null ? null : reached.id();
   }
 
   /** The nodes reached within {@code maxDepth}. */
   public List<String> within(int maxDepth) {
     List<String> fqns = new ArrayList<>();
-    depthByFqn.forEach(
-        (fqn, depth) -> {
-          if (depth <= maxDepth) {
+    reachedByFqn.forEach(
+        (fqn, reached) -> {
+          if (reached.depth() <= maxDepth) {
             fqns.add(fqn);
           }
         });
@@ -59,9 +73,9 @@ public final class LineageDepths {
   public Map<Integer, Integer> countByDepth(Collection<String> fqns) {
     Map<Integer, Integer> counts = new LinkedHashMap<>();
     for (String fqn : fqns) {
-      Integer depth = depthByFqn.get(fqn);
-      if (depth != null) {
-        counts.merge(depth, 1, Integer::sum);
+      Reached reached = reachedByFqn.get(fqn);
+      if (reached != null) {
+        counts.merge(reached.depth(), 1, Integer::sum);
       }
     }
     return sortedByDepth(counts);
