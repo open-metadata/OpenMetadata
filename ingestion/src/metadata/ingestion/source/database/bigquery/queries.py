@@ -240,7 +240,10 @@ BIGQUERY_GET_TABLE_DDLS_BY_REGION = textwrap.dedent(
 )
 
 
-MAX_SYSTEM_METRICS_JOBS = 50_000
+# The backend deserializes rowsAffected as a signed Java Integer.
+MIN_ROWS_AFFECTED = -(2**31)
+MAX_ROWS_AFFECTED = 2**31 - 1
+
 _PROJECT_ID = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9.-]*:)?[A-Za-z0-9][A-Za-z0-9_-]*")
 _LOCATION = re.compile(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*")
 
@@ -252,12 +255,9 @@ def _jobs_view(project: str, location: str) -> str:
 
 
 class BigQueryQueryResult(BaseModel):
-    job_project: str
-    job_id: str
-    start_time: datetime
-    inserted_row_count: int | None = None
-    deleted_row_count: int | None = None
-    updated_row_count: int | None = None
+    timestamp_ms: int
+    operation: str
+    rows_affected: int
 
     @classmethod
     def get_for_table(
@@ -269,14 +269,15 @@ class BigQueryQueryResult(BaseModel):
         window_start: datetime,
         window_end: datetime,
     ) -> Generator[BigQueryQueryResult, None, None]:
-        """Stream completed DML for one destination across all configured jobs views."""
+        """Stream DML totals by millisecond and operation from a single regional query."""
         if not _LOCATION.fullmatch(location):
             raise ValueError(f"Invalid BigQuery jobs location: {location!r}")
 
         union = "\nUNION ALL\n".join(
             JOBS.format(jobs_view=_jobs_view(project, location.lower())) for project in job_projects
         )
-        statement = text(f"{union}\nLIMIT {MAX_SYSTEM_METRICS_JOBS + 1}").bindparams(
+        sql = SYSTEM_METRICS.format(jobs=union, minimum=MIN_ROWS_AFFECTED, maximum=MAX_ROWS_AFFECTED)
+        statement = text(sql).bindparams(
             bindparam("project_id", type_=String()),
             bindparam("dataset_id", type_=String()),
             bindparam("table_id", type_=String()),
@@ -294,7 +295,13 @@ class BigQueryQueryResult(BaseModel):
             "window_end": window_end,
         }
         with session.execute(statement, parameters) as rows:
-            yield from (cls.model_validate(row) for row in rows.mappings())
+            for row in rows.mappings():
+                result = cls.model_validate(row)
+                if result.rows_affected > MAX_ROWS_AFFECTED:
+                    raise ValueError(
+                        f"BigQuery {result.operation} row total {result.rows_affected} exceeds the rowsAffected range"
+                    )
+                yield result
 
 
 JOBS = """
@@ -319,4 +326,36 @@ JOBS = """
         AND state = 'DONE'
         AND error_result IS NULL
         AND statement_type IN ('INSERT', 'UPDATE', 'DELETE', 'MERGE')
+"""
+
+# All JOBS views in a scan share one region. Compare full records before truncating
+# start_time or dropping nulls so even conflicts without positive effects fail.
+SYSTEM_METRICS = """
+    WITH distinct_jobs AS (
+        SELECT DISTINCT * FROM ({jobs})
+    ),
+    unique_jobs AS (
+        SELECT * FROM distinct_jobs
+        QUALIFY IF(
+            COUNT(*) OVER (PARTITION BY job_project, job_id) > 1,
+            ERROR(CONCAT('Conflicting records for BigQuery job ', job_project, ':', job_id)),
+            TRUE
+        )
+    )
+    SELECT UNIX_MILLIS(start_time) AS timestamp_ms, operation, SUM(affected) AS rows_affected
+    FROM unique_jobs
+    UNPIVOT INCLUDE NULLS (
+        affected FOR operation IN (
+            inserted_row_count AS 'INSERT',
+            updated_row_count AS 'UPDATE',
+            deleted_row_count AS 'DELETE'
+        )
+    )
+    WHERE IF(
+        affected NOT BETWEEN {minimum} AND {maximum},
+        ERROR(CONCAT('BigQuery ', operation, ' row count ', affected, ' is outside the rowsAffected range')),
+        affected > 0
+    )
+    GROUP BY timestamp_ms, operation
+    ORDER BY timestamp_ms, operation
 """

@@ -10,37 +10,44 @@
 #  limitations under the License.
 """BigQuery jobs are grouped by the storage key after a complete scan."""
 
-from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from google.cloud.bigquery import Client, SchemaField
 from google.cloud.bigquery.dataset import DatasetReference
-from google.cloud.bigquery.table import TableReference
+from google.cloud.bigquery.table import RowIterator, TableReference
 from pydantic import ValidationError
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 
 from metadata.generated.schema.entity.data.table import DmlOperationType
 from metadata.generated.schema.entity.services.connections.database.bigQueryConnection import BigQueryConnection
 from metadata.generated.schema.metadataIngestion.databaseServiceProfilerPipeline import DatabaseServiceProfilerPipeline
+from metadata.ingestion.source.database.bigquery import queries
 from metadata.profiler.metrics.system.bigquery import system
 from metadata.profiler.metrics.system.bigquery.system import BigQuerySystemMetricsComputer
 from metadata.profiler.metrics.system.system import SystemMetricsWindow
 from metadata.utils.time_utils import datetime_to_timestamp
 
 START = datetime(2026, 1, 2, 12, 0, tzinfo=timezone.utc)
+WINDOW = SystemMetricsWindow.for_run(START, 2)
 DESTINATION = TableReference(DatasetReference("table-project", "orders_dataset"), "orders")
 CREDENTIALS = {"gcpConfig": {"type": "gcp_adc"}}
 
 
-def _job(job_id, *, project="billing-project", time=START, **counts):
-    return {"job_project": project, "job_id": job_id, "start_time": time, **counts}
+def _job(job_id, *, project="billing-project", time=START, inserted=0, updated=0, deleted=0):
+    return {
+        "project": project,
+        "job": job_id,
+        "time": time,
+        "inserted": inserted,
+        "updated": updated,
+        "deleted": deleted,
+    }
 
 
-def _computer(rows):
-    session = Mock(spec=Session)
-    session.execute.return_value = nullcontext(SimpleNamespace(mappings=lambda: iter(rows)))
+def _computer(session):
     config = BigQueryConnection.model_validate(
         {
             "credentials": CREDENTIALS,
@@ -48,26 +55,50 @@ def _computer(rows):
             "usageLocation": "EU",
         }
     )
-    return BigQuerySystemMetricsComputer(
-        session, DESTINATION, config, SystemMetricsWindow.for_run(START, 2), ["extra-project"]
+    return BigQuerySystemMetricsComputer(session, DESTINATION, config, WINDOW, ["extra-project"])
+
+
+@pytest.fixture
+def session(monkeypatch):
+    """Run the profiler SQL locally with a JOBS view per project and BigQuery's timestamp function."""
+    engine = create_engine("duckdb:///:memory:", connect_args={"config": {"threads": 1}})
+    monkeypatch.setattr(
+        queries, "_jobs_view", lambda project, location: f"(SELECT * FROM job_history WHERE project_id = '{project}')"
     )
+    with Session(engine) as session:
+        session.connection().exec_driver_sql("""
+            CREATE MACRO unix_millis(t) AS epoch_ms(t);
+            CREATE TABLE jobs (
+                project_id VARCHAR, job_id VARCHAR, start_time TIMESTAMPTZ,
+                inserted BIGINT, updated BIGINT, deleted BIGINT
+            );
+            CREATE VIEW job_history AS SELECT *,
+                start_time AS creation_time, 'QUERY' AS job_type, 'DONE' AS state,
+                NULL AS error_result, 'MERGE' AS statement_type,
+                {'project_id': 'table-project', 'dataset_id': 'orders_dataset', 'table_id': 'orders'} AS destination_table,
+                {'inserted_row_count': inserted, 'updated_row_count': updated, 'deleted_row_count': deleted} AS dml_statistics
+            FROM jobs
+        """)
+        yield session
+    engine.dispose()
 
 
-def test_dml_jobs_in_the_same_millisecond_share_one_profile_per_operation():
-    merge = _job("shared-id", inserted_row_count=7, deleted_row_count=1, updated_row_count=5)
+def _profiles(session, jobs):
+    if jobs:
+        session.execute(text("INSERT INTO jobs VALUES (:project, :job, :time, :inserted, :updated, :deleted)"), jobs)
+    return _computer(session).get_system_metrics()
+
+
+def test_dml_jobs_in_the_same_millisecond_share_one_profile_per_operation(session):
+    merge = _job("shared-id", inserted=7, deleted=1, updated=5)
     jobs = [
         merge,
-        _job(
-            "shared-id",
-            project="extra-project",
-            time=START + timedelta(microseconds=900),
-            updated_row_count=3,
-        ),
+        _job("shared-id", project="extra-project", time=START + timedelta(microseconds=900), updated=3),
         merge.copy(),
-        _job("next-update", time=START + timedelta(milliseconds=1), updated_row_count=2),
+        _job("next-update", time=START + timedelta(milliseconds=1), updated=2),
     ]
 
-    profiles = _computer(jobs).get_system_metrics()
+    profiles = _profiles(session, jobs)
 
     timestamp = datetime_to_timestamp(START, milliseconds=True)
     assert [(profile.timestamp.root, profile.operation, profile.rowsAffected) for profile in profiles] == [
@@ -78,22 +109,42 @@ def test_dml_jobs_in_the_same_millisecond_share_one_profile_per_operation():
     ]
 
 
-@pytest.mark.parametrize("rows", [None, 0, -1])
-def test_jobs_without_affected_rows_are_skipped(rows):
-    jobs = [_job("quiet", updated_row_count=rows)]
+def test_window_includes_only_start_through_last_microsecond(session):
+    tick = timedelta(microseconds=1)
+    profiles = _profiles(
+        session,
+        [
+            _job("before", time=WINDOW.start - tick, updated=1),
+            _job("first", time=WINDOW.start, updated=2),
+            _job("last", time=WINDOW.end - tick, updated=3),
+            _job("after", time=WINDOW.end, updated=4),
+        ],
+    )
+    assert [(p.timestamp.root, p.rowsAffected) for p in profiles] == [
+        (datetime_to_timestamp(WINDOW.start, milliseconds=True), 2),
+        (datetime_to_timestamp(WINDOW.end, milliseconds=True) - 1, 3),
+    ]
 
-    assert _computer(jobs).get_system_metrics() == []
+
+def test_jobs_without_affected_rows_are_skipped(session):
+    assert _profiles(session, [_job("quiet", inserted=None, updated=0, deleted=-(2**31))]) == []
 
 
-def test_empty_job_history_is_a_successful_scan():
-    assert _computer([]).get_system_metrics() == []
+def test_only_positive_effects_contribute_at_the_integer_limit(session):
+    jobs = [_job("max", updated=2**31 - 1), _job("negative", updated=-1)]
+    assert [profile.rowsAffected for profile in _profiles(session, jobs)] == [2**31 - 1]
 
 
-def test_conflicting_repeated_job_invalidates_the_scan():
-    jobs = [_job("duplicate", inserted_row_count=1), _job("duplicate", inserted_row_count=2)]
+def test_empty_job_history_is_a_successful_scan(session):
+    assert _profiles(session, []) == []
 
+
+@pytest.mark.parametrize(
+    "difference", [{"inserted": 1}, {"updated": None}, {"time": START + timedelta(microseconds=1)}]
+)
+def test_conflicting_repeated_job_invalidates_the_scan(session, difference):
     with pytest.raises(RuntimeError, match="Conflicting records for BigQuery job billing-project:duplicate"):
-        _computer(jobs).get_system_metrics()
+        _profiles(session, [_job("duplicate"), _job("duplicate", **difference)])
 
 
 @pytest.mark.parametrize(
@@ -101,39 +152,77 @@ def test_conflicting_repeated_job_invalidates_the_scan():
     [(-(2**31) - 1,), (2**31,), (2**31 - 1, 1)],
     ids=["single-job-underflow", "single-job-overflow", "operation-total-overflow"],
 )
-def test_counts_outside_the_backend_integer_range_invalidate_the_scan(counts):
-    jobs = [_job(str(index), deleted_row_count=count) for index, count in enumerate(counts)]
+def test_counts_outside_the_backend_integer_range_invalidate_the_scan(session, counts):
+    jobs = [_job(str(index), deleted=count) for index, count in enumerate(counts)]
 
     with pytest.raises(RuntimeError, match="rowsAffected range"):
-        _computer(jobs).get_system_metrics()
+        _profiles(session, jobs)
 
 
-def test_record_bound_counts_rows_even_when_a_job_repeats(monkeypatch):
-    monkeypatch.setattr(system, "MAX_SYSTEM_METRICS_JOBS", 1)
-    job = _job("duplicate", updated_row_count=1)
+def test_more_than_50000_jobs_collapse_to_one_result(session):
+    session.execute(
+        text("INSERT INTO jobs SELECT 'billing-project', i, :time, 1, 0, 0 FROM range(60000) t(i)"), {"time": START}
+    )
 
-    with pytest.raises(RuntimeError, match="More than 1 BigQuery DML jobs"):
-        _computer([job, job]).get_system_metrics()
+    rows = queries.BigQueryQueryResult.get_for_table(
+        session, DESTINATION, ("billing-project",), "EU", WINDOW.start, WINDOW.end
+    )
+    assert [(row.timestamp_ms, row.operation, row.rows_affected) for row in rows] == [
+        (datetime_to_timestamp(START, milliseconds=True), "INSERT", 60_000)
+    ]
 
 
-def test_bin_bound_omits_all_operations(monkeypatch):
+def test_bin_bound_omits_all_operations(session, monkeypatch):
     monkeypatch.setattr(system, "MAX_SYSTEM_PROFILE_BINS", 1)
-    job = _job("merge", inserted_row_count=1, updated_row_count=1)
-
     with pytest.raises(RuntimeError, match="More than 1 BigQuery system profile bins"):
-        _computer([job]).get_system_metrics()
+        _profiles(session, [_job("merge", inserted=1, updated=1)])
 
 
-def test_failed_job_page_reports_scope_after_an_earlier_row():
-    def interrupted_scan():
-        yield _job("from-first-page", inserted_row_count=5)
-        raise TimeoutError("job history read timed out")
+@pytest.fixture
+def paged_session():
+    client = Mock(spec=Client)
+    next_page = Mock()
+    client.query_and_wait.return_value = RowIterator(
+        client=client,
+        api_request=next_page,
+        path="/offline/query",
+        schema=[
+            SchemaField("timestamp_ms", "INTEGER"),
+            SchemaField("operation", "STRING"),
+            SchemaField("rows_affected", "INTEGER"),
+        ],
+        total_rows=2,
+        first_page_response={"rows": [{"f": [{"v": "1000"}, {"v": "INSERT"}, {"v": "5"}]}], "pageToken": "next"},
+    )
+    engine = create_engine(
+        "bigquery://?user_supplied_client=true", connect_args={"client": client, "prefer_bqstorage_client": False}
+    )
+    with Session(engine) as session:
+        yield session, client, next_page
+    engine.dispose()
 
+
+def test_aggregates_are_read_lazily_from_one_query(paged_session):
+    session, client, next_page = paged_session
+    next_page.return_value = {"rows": [{"f": [{"v": "2000"}, {"v": "UPDATE"}, {"v": "7"}]}]}
+    rows = queries.BigQueryQueryResult.get_for_table(
+        session, DESTINATION, ("billing-project", "extra-project"), "EU", WINDOW.start, WINDOW.end
+    )
+    assert next(rows).rows_affected == 5
+    next_page.assert_not_called()
+    assert [row.rows_affected for row in rows] == [7]
+    assert client.query_and_wait.call_count == 1
+    assert next_page.call_count == 1
+
+
+def test_failed_job_page_reports_scope_after_an_earlier_row(paged_session):
+    session, _, next_page = paged_session
+    next_page.side_effect = TimeoutError("job history read timed out")
     with pytest.raises(
         RuntimeError,
         match=r"table-project\.orders_dataset\.orders in EU across billing-project, extra-project.*timed out",
     ):
-        _computer(interrupted_scan()).get_system_metrics()
+        _computer(session).get_system_metrics()
 
 
 def test_pipeline_accepts_bounded_history_without_enabling_system_by_default():

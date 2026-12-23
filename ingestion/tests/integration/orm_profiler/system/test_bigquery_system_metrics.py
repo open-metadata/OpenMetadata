@@ -45,16 +45,23 @@ How to use this test
 import os
 import pathlib
 from copy import deepcopy
+from datetime import datetime, timezone
+from time import perf_counter
 from unittest import TestCase
 
 import pytest
 import yaml
+from google.cloud.bigquery import Client, TableReference
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
 from metadata.generated.schema.entity.data.table import SystemProfile
 from metadata.generated.schema.entity.services.connections.metadata.openMetadataConnection import (
     OpenMetadataConnection,
 )
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
+from metadata.ingestion.source.database.bigquery.queries import BigQueryQueryResult
+from metadata.profiler.metrics.system.system import SystemMetricsWindow
 from metadata.utils.time_utils import (
     get_beginning_of_day_timestamp_mill,
     get_end_of_day_timestamp_mill,
@@ -77,6 +84,36 @@ TABLE_FILTER = {
     "includes": "Person",
     "excludes": None,
 }
+
+
+@pytest.mark.skipif(not os.getenv("E2E_BQ_SYSTEM_METRICS_TABLE"), reason="Requires a BigQuery table with recent DML")
+@pytest.mark.parametrize("days", [2, 30])
+def test_system_metrics_query_cost(days, monkeypatch, record_property):
+    """Use ADC and E2E_BQ_SYSTEM_METRICS_TABLE=project.dataset.table. Capture measurements with --junitxml."""
+    table = TableReference.from_string(os.environ["E2E_BQ_SYSTEM_METRICS_TABLE"])
+    location = os.getenv("E2E_BQ_LOCATION", "US")
+    project = os.getenv("E2E_BQ_PROJECT_ID", table.project)
+    window = SystemMetricsWindow.for_run(datetime.now(timezone.utc), days)
+    with Client(project=project, location=location) as client:
+        query_and_wait = client.query_and_wait
+
+        def measure_query(*args, **kwargs):
+            rows = query_and_wait(*args, **kwargs)
+            record_property("bytes_processed", rows.total_bytes_processed)
+            return rows
+
+        monkeypatch.setattr(client, "query_and_wait", measure_query)
+        engine = create_engine("bigquery://?user_supplied_client=true", connect_args={"client": client})
+        try:
+            with Session(engine) as session:
+                started = perf_counter()
+                rows = BigQueryQueryResult.get_for_table(session, table, (project,), location, window.start, window.end)
+                count = sum(1 for _ in rows)
+                record_property("elapsed_seconds", perf_counter() - started)
+                record_property("profile_bins", count)
+                assert count > 0, "Select a table with recent successful DML in the configured project and region"
+        finally:
+            engine.dispose()
 
 
 @pytest.mark.skip(reason="Disabled by default. Should be ran manually on system metric updates")

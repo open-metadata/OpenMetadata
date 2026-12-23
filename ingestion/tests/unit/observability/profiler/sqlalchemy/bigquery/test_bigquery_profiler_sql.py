@@ -317,7 +317,9 @@ def test_system_metrics_query_is_scoped_to_the_exact_table_on_the_worker_session
     interface.session.execute.assert_not_called()
     assert worker.execute.call_count == 1
     statement, parameters = worker.execute.call_args.args
-    branches = _compile(statement, literal_binds=False).split(" UNION ALL ")
+    sql = _compile(statement, literal_binds=False)
+    assert "LIMIT" not in sql and "OFFSET" not in sql
+    branches = sql.split(" UNION ALL ")
     assert len(branches) == len(projects)
     for branch, project in zip(branches, projects, strict=True):
         assert f"`{project}`.`region-{location.lower()}`.INFORMATION_SCHEMA.JOBS" in branch
@@ -330,11 +332,11 @@ def test_system_metrics_query_is_scoped_to_the_exact_table_on_the_worker_session
             "error_result IS NULL",
             "statement_type IN ('INSERT', 'UPDATE', 'DELETE', 'MERGE')",
             "creation_time >= %(creation_lower_bound:TIMESTAMP)s",
+            "creation_time < %(window_end:TIMESTAMP)s",
             "start_time >= %(window_start:TIMESTAMP)s",
             "start_time < %(window_end:TIMESTAMP)s",
         ):
             assert predicate in branch
-    assert branches[-1].endswith("LIMIT 50001")
     assert parameters == {
         "project_id": "table-project",
         "dataset_id": "table_dataset",
