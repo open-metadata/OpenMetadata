@@ -179,13 +179,24 @@ class MongoDBChecks:
             return run.found[1]
         if run.skipped and len(run.skipped) == run.probed:
             raise CheckError(refusals[-1], Evidence(command=command)) from refusals[-1]
-        return self._nothing_found(run.probed, command)
+        return self._nothing_found(run.probed, run.cut_short, command)
 
     def _keeps(self, database: str) -> bool:
         catalog = self._connection.__dict__.get("databaseName") or DEFAULT_DATABASE
         return self._scope.keeps_schema(database, catalog)
 
-    def _nothing_found(self, probed: int, command: str) -> Evidence:
+    def _nothing_found(self, probed: int, cut_short: bool, command: str) -> Evidence:
+        if cut_short:
+            return Evidence(
+                summary=f"no collections found in the first {count(MAX_DATABASES_TO_SCAN, 'database')} listed",
+                command=command,
+                caveat=Diagnosis(
+                    title="Database probe stopped early",
+                    remediation=f"The probe stopped after reading {MAX_DATABASES_TO_SCAN} databases without finding "
+                    "a kept one with collections. Ingestion still reads the rest; set databaseSchema to probe a "
+                    "specific database.",
+                ),
+            )
         if not probed:
             return Evidence(
                 summary="no database the filters keep",

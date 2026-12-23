@@ -43,6 +43,7 @@ from metadata.generated.schema.type.filterPattern import FilterPattern
 from metadata.ingestion.connections.connection import BaseConnection
 from metadata.ingestion.source.database.mongodb.connection import (
     MAX_DATABASES_TO_PROBE,
+    MAX_DATABASES_TO_SCAN,
     MONGODB_ERRORS,
     MongoDBChecks,
     MongoDBConnection,
@@ -227,6 +228,17 @@ def test_get_collections_stops_after_the_probe_cap():
     assert len(_probed(client)) == MAX_DATABASES_TO_PROBE
 
 
+def test_get_collections_says_the_probe_stopped_when_the_scan_limit_hides_a_kept_database():
+    databases = {f"db_{i:04d}": [] for i in range(MAX_DATABASES_TO_SCAN)} | {"sales": ["orders"]}
+    client = _client(databases)
+    scope = ProbeScope(schema=FilterPattern(includes=["^sales$"]))
+
+    evidence = _checks(client, scope).get_collections()
+
+    assert evidence.caveat.title == "Database probe stopped early"
+    client.get_database.assert_not_called()
+
+
 def test_get_collections_matches_fully_qualified_names_with_use_fqn_for_filtering():
     pipeline = DatabaseServiceMetadataPipeline(
         useFqnForFiltering=True, schemaFilterPattern=FilterPattern(includes=[r"^svc\.default\.sales$"])
@@ -277,3 +289,17 @@ def test_test_connection_passes_when_the_filter_excludes_a_database_the_user_may
         result = connection.test_connection(metadata)
 
     assert result.status == StatusType.Successful, [(s.name, s.passed, s.message) for s in result.steps]
+
+
+def test_test_connection_stops_after_a_failed_connection_check():
+    metadata = MagicMock()
+    metadata.get_by_name.return_value = TestConnectionDefinition.model_validate(json.loads(_SEED.read_text()))
+    client = _client({"sales": ["orders"]})
+    client.server_info.side_effect = OperationFailure("auth failed", code=18)
+
+    with patch(f"{CONNECTION_MODULE}.MongoClient", return_value=client):
+        result = MongoDBConnection(_config()).test_connection(metadata)
+
+    assert result.status == StatusType.Failed
+    client.list_database_names.assert_not_called()
+    client.get_database.assert_not_called()

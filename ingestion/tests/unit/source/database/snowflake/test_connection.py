@@ -569,6 +569,21 @@ def test_configured_database_bypasses_the_database_filter_as_ingestion_does():
     engine.connect.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "step", [DatabaseStep.GetSchemas, DatabaseStep.GetTables, DatabaseStep.GetViews, DatabaseStep.GetStreams]
+)
+def test_a_filter_that_keeps_no_database_is_a_caveat_not_a_query_against_none(step):
+    engine = _engine_listing("HR")
+    scope = ProbeScope(database=FilterPattern(includes=["^SALES$"]))
+    checks = SnowflakeChecks(db=Borrowed.of(engine), service_connection=_config(), scope=scope)
+
+    with patch("metadata.ingestion.source.database.snowflake.connection.run_sql") as run_sql:
+        evidence = collect_checks(checks)[step]()
+
+    assert evidence.caveat.title == "Filters keep no database"
+    run_sql.assert_not_called()
+
+
 def test_snowflake_checks_probe_with_the_scope_the_ingestion_run_set():
     connection = SnowflakeConnection(_config())
     scope = ProbeScope(database=FilterPattern(includes=["^SALES$"]))

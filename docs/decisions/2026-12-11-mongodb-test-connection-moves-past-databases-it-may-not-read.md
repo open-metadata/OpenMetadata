@@ -22,7 +22,10 @@ startup test stopped ingestion runs whose filters never read `admin`.
   probed database refuses, or on any other server error. A refused configured `databaseSchema` fails.
 - The probe stops at the first database that lists a collection, after at most 10 probed databases
   (`MAX_DATABASES_TO_PROBE`). A filter that keeps nothing, or kept databases with no collections,
-  pass with a caveat.
+  pass with a caveat. Finding kept databases reads at most 1000 listed names
+  (`MAX_DATABASES_TO_SCAN`); running out first passes with a "probe stopped early" caveat, never
+  "filters keep no database".
+- `CheckAccess` is the connection gate: when it fails, no later step runs.
 
 ## Consequences
 A user without rights on MongoDB's own databases passes the test when it can read one kept

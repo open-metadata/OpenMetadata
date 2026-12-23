@@ -277,6 +277,19 @@ def _no_tables_caveat(database: str | None) -> Diagnosis:
     )
 
 
+def _no_kept_database() -> Evidence:
+    """Non-blocking caveat when no database is configured and the filters keep none of
+    the visible ones: ingestion would read nothing, which is not a connection failure."""
+    return Evidence(
+        summary="no database the filters keep",
+        caveat=Diagnosis(
+            title="Filters keep no database",
+            remediation="databaseFilterPattern excludes every database the role can see, so ingestion would "
+            "collect nothing as configured. Adjust the filter or set a database.",
+        ),
+    )
+
+
 def _snowflake_host(account: str) -> str:
     """The host the driver dials: the account with the Snowflake domain appended
     unless it is already a fully-qualified host."""
@@ -351,14 +364,22 @@ class SnowflakeChecks:
             lambda rows: enumerated(len(rows), "database", DEFAULT_SAMPLE_ROWS),
         )
 
+    def _list_in_database(self, query: str, noun: str) -> Evidence:
+        database = self._database()
+        if database is None:
+            return _no_kept_database()
+        statement = query.format(database_name=database)
+        return run_sql(self._db.client, statement, lambda rows: enumerated(len(rows), noun, DEFAULT_SAMPLE_ROWS))
+
     @check(DatabaseStep.GetSchemas)
     def get_schemas(self) -> Evidence:
-        statement = SNOWFLAKE_TEST_GET_SCHEMAS.format(database_name=self._database())
-        return run_sql(self._db.client, statement, lambda rows: enumerated(len(rows), "schema", DEFAULT_SAMPLE_ROWS))
+        return self._list_in_database(SNOWFLAKE_TEST_GET_SCHEMAS, "schema")
 
     @check(DatabaseStep.GetTables)
     def get_tables(self) -> Evidence:
         database = self._database()
+        if database is None:
+            return _no_kept_database()
         statement = SNOWFLAKE_TEST_GET_TABLES.format(database_name=database)
         counts: list[int] = []
 
@@ -373,13 +394,11 @@ class SnowflakeChecks:
 
     @check(DatabaseStep.GetViews)
     def get_views(self) -> Evidence:
-        statement = SNOWFLAKE_TEST_GET_VIEWS.format(database_name=self._database())
-        return run_sql(self._db.client, statement, lambda rows: enumerated(len(rows), "view", DEFAULT_SAMPLE_ROWS))
+        return self._list_in_database(SNOWFLAKE_TEST_GET_VIEWS, "view")
 
     @check(DatabaseStep.GetStreams)
     def get_streams(self) -> Evidence:
-        statement = SNOWFLAKE_TEST_GET_STREAMS.format(database_name=self._database())
-        return run_sql(self._db.client, statement, lambda rows: enumerated(len(rows), "stream", DEFAULT_SAMPLE_ROWS))
+        return self._list_in_database(SNOWFLAKE_TEST_GET_STREAMS, "stream")
 
     @check(DatabaseStep.GetTags)
     def get_tags(self) -> Evidence:
