@@ -26,6 +26,7 @@ import sys
 import types
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
+from urllib.parse import urlparse
 
 import pytest
 import requests
@@ -537,7 +538,7 @@ class TestAirflowApiClientAuthConfig:
         AirflowApiClient(config)
 
         client_config = mock_rest_cls.call_args[0][0]
-        assert "my-composer.example.com" in client_config.base_url
+        assert urlparse(client_config.base_url).hostname == "my-composer.example.com"
 
     @patch("metadata.ingestion.source.pipeline.airflow.api.client.TrackedREST")
     def test_verify_ssl_false_passed_to_client(self, mock_rest_cls):

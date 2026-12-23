@@ -250,4 +250,5 @@ def test_mlflow(ingest_mlflow, metadata, service):
     assert not ingested_values & set(PREVIOUS_HYPERPARAMS.values())
 
     # Assert MLStore is as expected
-    assert "mlops.local.com" in model.mlStore.storage
+    artifact_store = urlparse(model.mlStore.storage)
+    assert (artifact_store.scheme, artifact_store.netloc) == ("s3", "mlops.local.com")

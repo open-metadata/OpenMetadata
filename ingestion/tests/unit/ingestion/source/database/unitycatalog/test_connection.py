@@ -12,6 +12,7 @@
 
 import socket
 from unittest.mock import MagicMock, patch
+from urllib.parse import urlparse
 
 import pytest
 from databricks.sdk.errors import PermissionDenied, ResourceDoesNotExist, Unauthenticated
@@ -179,7 +180,7 @@ class TestHostNormalization:
     def test_connection_url_normalizes_the_host(self):
         url = get_connection_url(_config(hostPort="https://my-workspace.cloud.databricks.com/sql/x"))
 
-        assert "://my-workspace.cloud.databricks.com" in url
+        assert urlparse(url).hostname == "my-workspace.cloud.databricks.com"
         assert "https://" not in url.split("://", 1)[1]
 
 
