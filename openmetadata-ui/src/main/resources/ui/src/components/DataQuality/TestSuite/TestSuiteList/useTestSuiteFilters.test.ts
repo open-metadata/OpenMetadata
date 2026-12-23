@@ -94,6 +94,7 @@ describe('useTestSuiteFilters', () => {
       '?currentPage=2&pageSize=15&cursorType=after&cursorValue=abc',
     ],
     ['a malformed owner', '?owner=bad'],
+    ['an owner without a name', '?owner={}'],
     ['an empty searchValue', '?searchValue='],
     ['a key the fetch never sends', '?status=Failed'],
   ])('should not report active filters for %s', (_, search) => {
