@@ -135,6 +135,7 @@ public class OpenLineageMapper {
             output -> resolveOutput(output, updatedBy, resolvedFqns),
             output -> new OpenLineageName(output.getNamespace(), output.getName()),
             unresolvedDatasets);
+    moveOutputsOffLaterOutputs(outputs, resolvedFqns, updatedBy, unresolvedDatasets);
     List<UnresolvedEntity> unresolvedJobs = new ArrayList<>();
     EdgeDetails details = edgeDetails(event, resolvePipeline(event, unresolvedJobs));
     return new OpenLineageEventPlan(
@@ -160,6 +161,65 @@ public class OpenLineageMapper {
       addFqn(resolvedFqns, name, resolved.entity());
     }
     return resolution;
+  }
+
+  /**
+   * An output is only kept off the tables of the outputs resolved before it, so one that misses its
+   * named catalog can fall back onto a table that a later output then matches by its exact name.
+   * Once every output is resolved, an output that shares its table with a later, differently named
+   * output is resolved again with all of the event's tables known, which moves the fallback off
+   * that table: the missing output is then created, or reported, instead of the edge being written
+   * twice.
+   */
+  private void moveOutputsOffLaterOutputs(
+      final Map<OpenLineageOutputDataset, EntityReference> outputs,
+      final Map<OpenLineageName, Set<String>> resolvedFqns,
+      final String updatedBy,
+      final Map<String, UnresolvedEntity> unresolved) {
+    final List<OpenLineageOutputDataset> ordered = List.copyOf(outputs.keySet());
+    for (int index = 0; index < ordered.size(); index++) {
+      final OpenLineageOutputDataset output = ordered.get(index);
+      final OpenLineageName name = new OpenLineageName(output.getNamespace(), output.getName());
+      final String fqn = outputs.get(output).getFullyQualifiedName();
+      if (fqn != null && fqnsOfLaterOutputs(ordered, outputs, index, name).contains(fqn)) {
+        resolveOutputAgain(output, name, outputs, resolvedFqns, updatedBy, unresolved);
+      }
+    }
+  }
+
+  private static Set<String> fqnsOfLaterOutputs(
+      final List<OpenLineageOutputDataset> ordered,
+      final Map<OpenLineageOutputDataset, EntityReference> outputs,
+      final int index,
+      final OpenLineageName name) {
+    final Map<OpenLineageName, Set<String>> later = new LinkedHashMap<>();
+    for (final OpenLineageOutputDataset output : ordered.subList(index + 1, ordered.size())) {
+      addFqn(
+          later, new OpenLineageName(output.getNamespace(), output.getName()), outputs.get(output));
+    }
+    return fqnsOfOtherNames(later, name);
+  }
+
+  private void resolveOutputAgain(
+      final OpenLineageOutputDataset output,
+      final OpenLineageName name,
+      final Map<OpenLineageOutputDataset, EntityReference> outputs,
+      final Map<OpenLineageName, Set<String>> resolvedFqns,
+      final String updatedBy,
+      final Map<String, UnresolvedEntity> unresolved) {
+    switch (entityResolver.resolveDataset(
+        output, updatedBy, fqnsOfOtherNames(resolvedFqns, name))) {
+      case OpenLineageResolution.Resolved resolved -> {
+        outputs.put(output, resolved.entity());
+        addFqn(resolvedFqns, name, resolved.entity());
+      }
+      case OpenLineageResolution.Unresolved failure -> {
+        outputs.remove(output);
+        unresolved.putIfAbsent(
+            buildOpenLineageDatasetName(name.namespace(), name.name()),
+            toUnresolvedEntity(name, failure));
+      }
+    }
   }
 
   /** Keeps every table a name resolved to, since one name can appear on more than one input. */

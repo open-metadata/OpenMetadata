@@ -240,6 +240,68 @@ class OpenLineageMapperTest {
   }
 
   @Test
+  void mapRunEvent_outputThatLandedOnALaterOutputsTable_isResolvedAgainAwayFromIt() {
+    OpenLineageRunEvent event = createBaseEvent(EventType.COMPLETE);
+    OpenLineageInputDataset input = createInputDataset("trino://trino:8080", "src.s.input_table");
+    OpenLineageOutputDataset missing =
+        createOutputDataset("trino://trino:8080", "catalog_b.first_schema.table");
+    OpenLineageOutputDataset existing =
+        createOutputDataset("trino://trino:8080", "catalog_a.first_schema.table");
+    event.setInputs(List.of(input));
+    event.setOutputs(List.of(missing, existing));
+
+    EntityReference inputRef = createEntityReference("input-id", "trino.src.s.input_table");
+    EntityReference existingRef =
+        createEntityReference("existing-id", "trino.catalog_a.first_schema.table");
+    EntityReference createdRef =
+        createEntityReference("created-id", "trino.catalog_b.first_schema.table");
+    Set<String> allOtherTables =
+        Set.of("trino.src.s.input_table", "trino.catalog_a.first_schema.table");
+    when(entityResolver.resolveDataset(eq(input), eq(UPDATED_BY))).thenReturn(dataset(inputRef));
+    // Resolved first, the missing output falls back onto the table the later output names exactly.
+    when(entityResolver.resolveDataset(
+            eq(missing), eq(UPDATED_BY), eq(Set.of("trino.src.s.input_table"))))
+        .thenReturn(dataset(existingRef));
+    when(entityResolver.resolveDataset(eq(missing), eq(UPDATED_BY), eq(allOtherTables)))
+        .thenReturn(dataset(createdRef));
+    when(entityResolver.resolveDataset(eq(existing), eq(UPDATED_BY), any()))
+        .thenReturn(dataset(existingRef));
+    when(entityResolver.resolvePipeline(anyString(), anyString())).thenReturn(pipeline(null));
+
+    List<AddLineage> result = mapper.mapRunEvent(event, UPDATED_BY).lineageRequests();
+
+    assertEquals(
+        List.of(createdRef, existingRef),
+        result.stream().map(lineage -> lineage.getEdge().getToEntity()).toList());
+    verify(entityResolver).resolveDataset(missing, UPDATED_BY, allOtherTables);
+    verify(entityResolver, never())
+        .resolveDataset(eq(existing), eq(UPDATED_BY), eq(Set.of("trino.src.s.input_table")));
+  }
+
+  @Test
+  void mapRunEvent_outputsOnTablesOfTheirOwn_areNotResolvedAgain() {
+    OpenLineageRunEvent event = createBaseEvent(EventType.COMPLETE);
+    OpenLineageInputDataset input = createInputDataset("trino://trino:8080", "src.s.input_table");
+    OpenLineageOutputDataset first = createOutputDataset("trino://trino:8080", "a.s.first");
+    OpenLineageOutputDataset second = createOutputDataset("trino://trino:8080", "a.s.second");
+    event.setInputs(List.of(input));
+    event.setOutputs(List.of(first, second));
+
+    when(entityResolver.resolveDataset(eq(input), eq(UPDATED_BY)))
+        .thenReturn(dataset(createEntityReference("input-id", "trino.src.s.input_table")));
+    when(entityResolver.resolveDataset(eq(first), eq(UPDATED_BY), any()))
+        .thenReturn(dataset(createEntityReference("first-id", "trino.a.s.first")));
+    when(entityResolver.resolveDataset(eq(second), eq(UPDATED_BY), any()))
+        .thenReturn(dataset(createEntityReference("second-id", "trino.a.s.second")));
+    when(entityResolver.resolvePipeline(anyString(), anyString())).thenReturn(pipeline(null));
+
+    mapper.mapRunEvent(event, UPDATED_BY);
+
+    verify(entityResolver, times(1)).resolveDataset(eq(first), eq(UPDATED_BY), any());
+    verify(entityResolver, times(1)).resolveDataset(eq(second), eq(UPDATED_BY), any());
+  }
+
+  @Test
   void mapRunEvent_inputsSharingANameAndRefsWithoutFqn_areHandled() {
     OpenLineageRunEvent event = createBaseEvent(EventType.COMPLETE);
     OpenLineageInputDataset one = createInputDataset("trino://trino:8080", "a.s.t");

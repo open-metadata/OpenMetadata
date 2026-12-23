@@ -1,9 +1,9 @@
 # OpenLineage three-part names never fall back onto another dataset of their event
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-11 (initial) · v2 2026-12-22 (the database-blind lookups stay on by default and skip the event's other datasets; strict matching is opt-in)
+- **Revisions:** v1 2026-12-11 (initial) · v2 2026-12-22 (the database-blind lookups stay on by default and skip the event's other datasets; strict matching is opt-in) · v3 2026-12-23 (outputs are also kept off the tables of outputs listed after them; a match the guard did not change is cached)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** `OpenLineageEntityResolverTest#resolveDataset_threePartOutputInAnotherCatalog_createsItInsteadOfReusingTheInput`, `OpenLineageEntityResolverTest#resolveDataset_catalogNamedUnlikeTheIngestedDatabase_stillMatchesByDefault`, `OpenLineageEntityResolverTest#resolveTable_threePartNameInAnotherCatalog_strictMode_doesNotMatchByDatasourceOrSuffix`, `OpenLineageMapperTest#mapRunEvent_outputIsResolvedAwayFromTablesOfDifferentlyNamedInputs`, `OpenLineageMapperTest#mapRunEvent_laterOutputIsResolvedAwayFromAnEarlierOutputsTable`
+- **Guard:** `OpenLineageEntityResolverTest#resolveDataset_threePartOutputInAnotherCatalog_createsItInsteadOfReusingTheInput`, `OpenLineageEntityResolverTest#resolveDataset_catalogNamedUnlikeTheIngestedDatabase_stillMatchesByDefault`, `OpenLineageEntityResolverTest#resolveTable_threePartNameInAnotherCatalog_strictMode_doesNotMatchByDatasourceOrSuffix`, `OpenLineageMapperTest#mapRunEvent_outputIsResolvedAwayFromTablesOfDifferentlyNamedInputs`, `OpenLineageMapperTest#mapRunEvent_laterOutputIsResolvedAwayFromAnEarlierOutputsTable`, `OpenLineageMapperTest#mapRunEvent_outputThatLandedOnALaterOutputsTable_isResolvedAgainAwayFromIt`, `OpenLineageEntityResolverTest#mapRunEvent_missingOutputListedBeforeAnExistingOne_isCreatedNotMatchedToIt`
 - **Related:** #40448, ADR:2026-11-12-cross-database-lineage-wildcards-the-database-only-for-an-unnamed-database-in-cross-database-services (the same rule for query lineage in ingestion)
 
 ## Context
@@ -23,9 +23,15 @@ resolver cannot tell the two cases apart from the names alone.
 ## Decision
 For a dataset name with three or more parts, a match from a lookup that ignores the database is
 dropped when a differently named dataset of the same event resolved to that table: any of its
-inputs, or an output resolved before it. The output then falls through, and is created in its
-named catalog when auto-create is on. A dataset with the output's own name, and an exact match in
-the named database, are always kept.
+inputs, or any of its other outputs, in whatever order the event lists them. The output then
+falls through, and is created in its named catalog when auto-create is on. A dataset with the
+output's own name, and an exact match in the named database, are always kept.
+
+Outputs are resolved in event order, so an output first only knows the outputs before it. Once
+every output is resolved, one that shares its table with a later, differently named output is
+resolved again with all of the event's tables known. A match is cached for later events unless
+the guard turned a lookup away from one of these tables, because only then can it differ from
+what the same lookup finds without the guard.
 
 `openLineageSettings.restrictMatchToNamedDatabase` (default `false`) turns those lookups off for
 three-part names altogether, so such a name resolves only in the database it names. A database

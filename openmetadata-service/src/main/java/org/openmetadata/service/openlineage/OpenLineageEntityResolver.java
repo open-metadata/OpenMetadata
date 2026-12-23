@@ -128,8 +128,10 @@ public class OpenLineageEntityResolver {
   /**
    * {@code takenFqns} are the tables that differently named datasets of the same event resolved to.
    * A cached match on one of them may have come from a lookup that ignores the database, so it is
-   * looked up again under the guard instead of being reused. A match found under the guard holds
-   * for this event only, so it is not cached for the events after it.
+   * looked up again under the guard instead of being reused. A match is cached unless the guard
+   * turned a lookup away from one of those tables: then it holds for this event only, and a later
+   * event without the guard could match differently. When the guard turned nothing away, the match
+   * is the one an unguarded lookup finds, so caching it is safe.
    */
   private EntityReference resolveTableInternal(
       final String namespace,
@@ -142,11 +144,12 @@ public class OpenLineageEntityResolver {
     if (cached != null && !takenFqns.contains(cached.getFullyQualifiedName())) {
       result = cached;
     } else {
-      final String tableFqn = resolveTableFqn(namespace, name, facets, takenFqns);
+      final TakenTables taken = new TakenTables(takenFqns);
+      final String tableFqn = resolveTableFqn(namespace, name, facets, taken);
       if (tableFqn != null) {
         result = lookUpTable(tableFqn);
       }
-      if (result != null && takenFqns.isEmpty()) {
+      if (result != null && !taken.turnedAwayAny()) {
         tableCache.put(cacheKey, result);
       }
     }
@@ -405,15 +408,14 @@ public class OpenLineageEntityResolver {
       final String namespace,
       final String datasetName,
       final DatasetFacets facets,
-      final Set<String> takenFqns) {
+      final TakenTables taken) {
     List<DatasetCandidate> candidates =
         OpenLineageDatasetNameNormalizer.extractCandidates(namespace, datasetName, facets);
     String datasourceName = extractDatasourceName(facets);
     String result = null;
     for (DatasetCandidate candidate : candidates) {
       result =
-          resolveCandidateFqn(
-              candidate.namespace(), datasourceName, candidate.tableName(), takenFqns);
+          resolveCandidateFqn(candidate.namespace(), datasourceName, candidate.tableName(), taken);
       if (result != null) {
         break;
       }
@@ -518,7 +520,7 @@ public class OpenLineageEntityResolver {
       final String namespace,
       final String datasourceName,
       final String candidate,
-      final Set<String> takenFqns) {
+      final TakenTables taken) {
     final String[] parts = candidate.split("\\.");
     String database = parts.length >= 3 ? parts[parts.length - 3] : null;
     final String schema = parts[parts.length - 2];
@@ -527,7 +529,7 @@ public class OpenLineageEntityResolver {
     // database may still match it in another one, because a producer's catalog is not always named
     // like the database it was ingested as; see CatalogBlindMatch for what they may not land on.
     final CatalogBlindMatch catalogBlind =
-        new CatalogBlindMatch(database != null, restrictMatchToNamedDatabase, takenFqns);
+        new CatalogBlindMatch(database != null, restrictMatchToNamedDatabase, taken);
     if (database == null) {
       database = OpenLineageDatasetNameNormalizer.extractGlueCatalogId(namespace);
     }
@@ -559,7 +561,7 @@ public class OpenLineageEntityResolver {
    * ADR:2026-12-11-openlineage-three-part-names-never-fall-back-onto-another-dataset-of-their-event.
    */
   private record CatalogBlindMatch(
-      boolean databaseNamed, boolean restrictToNamedDatabase, Set<String> takenFqns) {
+      boolean databaseNamed, boolean restrictToNamedDatabase, TakenTables taken) {
 
     boolean allowed() {
       return !(databaseNamed && restrictToNamedDatabase);
@@ -567,13 +569,39 @@ public class OpenLineageEntityResolver {
 
     String accept(final String fqn) {
       String result = fqn;
-      if (databaseNamed && fqn != null && takenFqns.contains(fqn)) {
+      if (databaseNamed && fqn != null && taken.contains(fqn)) {
         LOG.debug(
             "Not matching {} across catalogs: another dataset of the same event resolved to it",
             fqn);
+        taken.turnAway();
         result = null;
       }
       return result;
+    }
+  }
+
+  /**
+   * The tables that differently named datasets of the same event resolved to, and whether a lookup
+   * was turned away from one of them while resolving one dataset.
+   */
+  private static final class TakenTables {
+    private final Set<String> fqns;
+    private boolean turnedAway;
+
+    TakenTables(final Set<String> fqns) {
+      this.fqns = fqns;
+    }
+
+    boolean contains(final String fqn) {
+      return fqns.contains(fqn);
+    }
+
+    void turnAway() {
+      turnedAway = true;
+    }
+
+    boolean turnedAwayAny() {
+      return turnedAway;
     }
   }
 
