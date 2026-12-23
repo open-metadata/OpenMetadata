@@ -12,6 +12,7 @@
  */
 
 import { fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { UseFormReturn } from 'react-hook-form';
 import TagFormDrawer from './TagFormDrawer';
 import { TagFormValues } from './TagsPage.interface';
@@ -19,83 +20,6 @@ import { TagFormValues } from './TagsPage.interface';
 jest.mock('./TagsForm', () => {
   return jest.fn(() => <div data-testid="tags-form">Tags Form</div>);
 });
-
-jest.mock('@openmetadata/ui-core-components', () => ({
-  SlideoutMenu: Object.assign(
-    ({
-      isOpen,
-      onOpenChange,
-      children,
-      'data-testid': testId,
-    }: {
-      isOpen: boolean;
-      onOpenChange?: (isOpen: boolean) => void;
-      children: (arg: { close: () => void }) => React.ReactNode;
-      'data-testid'?: string;
-    }) => {
-      if (!isOpen) {
-        return null;
-      }
-
-      const close = () => onOpenChange?.(false);
-
-      return <div data-testid={testId}>{children({ close })}</div>;
-    },
-    {
-      Header: ({
-        children,
-        onClose,
-        'data-testid': testId,
-      }: {
-        children: React.ReactNode;
-        onClose?: () => void;
-        'data-testid'?: string;
-      }) => (
-        <div data-testid={testId}>
-          {children}
-          <button
-            aria-label="Close"
-            data-testid="drawer-close-icon"
-            onClick={onClose}
-          />
-        </div>
-      ),
-      Content: ({ children }: { children: React.ReactNode }) => (
-        <div>{children}</div>
-      ),
-      Footer: ({ children }: { children: React.ReactNode }) => (
-        <div>{children}</div>
-      ),
-    }
-  ),
-  Button: ({
-    children,
-    onClick,
-    isDisabled,
-    isLoading,
-    'data-testid': testId,
-  }: {
-    children: React.ReactNode;
-    onClick?: () => void;
-    isDisabled?: boolean;
-    isLoading?: boolean;
-    'data-testid'?: string;
-  }) => (
-    <button
-      data-testid={testId}
-      disabled={isDisabled || isLoading}
-      onClick={onClick}>
-      {children}
-    </button>
-  ),
-  Typography: ({
-    children,
-    'data-testid': testId,
-  }: {
-    children: React.ReactNode;
-    'data-testid'?: string;
-  }) => <div data-testid={testId}>{children}</div>,
-}));
 
 const mockForm = {
   control: {},
@@ -132,7 +56,7 @@ describe('TagFormDrawer', () => {
     render(<TagFormDrawer {...defaultProps} />);
 
     expect(screen.getByTestId('tag-form-drawer')).toBeInTheDocument();
-    expect(screen.getByTestId('drawer-heading')).toHaveTextContent('Add Tag');
+    expect(screen.getByTestId('form-heading')).toHaveTextContent('Add Tag');
   });
 
   it('should not render drawer when open is false', () => {
@@ -141,10 +65,34 @@ describe('TagFormDrawer', () => {
     expect(screen.queryByTestId('tag-form-drawer')).not.toBeInTheDocument();
   });
 
+  it('should render the floating drawer, named by its title', () => {
+    render(<TagFormDrawer {...defaultProps} />);
+
+    expect(screen.getByRole('dialog', { name: 'Add Tag' })).toHaveAttribute(
+      'data-variant',
+      'floating'
+    );
+  });
+
+  it('should stay open on a backdrop click and close on Escape', async () => {
+    const user = userEvent.setup({
+      advanceTimers: jest.advanceTimersByTime,
+    });
+    render(<TagFormDrawer {...defaultProps} />);
+
+    await user.click(screen.getByTestId('tag-form-drawer'));
+
+    expect(mockOnClose).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+
+    expect(mockOnClose).toHaveBeenCalledTimes(1);
+  });
+
   it('should call onClose when close button is clicked', () => {
     render(<TagFormDrawer {...defaultProps} />);
 
-    const closeButton = screen.getByTestId('drawer-close-icon');
+    const closeButton = screen.getByRole('button', { name: 'label.close' });
 
     fireEvent.click(closeButton);
 

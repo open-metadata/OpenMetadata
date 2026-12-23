@@ -61,6 +61,8 @@ import {
   showSuccessToast,
 } from '../../../../../utils/ToastUtils';
 import withSuspenseFallback from '../../../../AppRouter/withSuspenseFallback';
+import { useDrawerFooter } from '../../../../common/atoms/drawer/useDrawerFooter';
+import { useDrawerHeader } from '../../../../common/atoms/drawer/useDrawerHeader';
 import SomethingWentWrongPlaceholder from '../../../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import Loader from '../../../../common/Loader/Loader';
 import SliderWithInput from '../../../../common/SliderWithInput/SliderWithInput';
@@ -357,7 +359,6 @@ const ProfilerSettingsModal = ({
   const formContent = (
     <HookForm
       autoComplete="off"
-      className="tw:flex-1 tw:overflow-y-auto tw:p-0"
       form={form}
       id="profiler-setting-form"
       validationBehavior="aria"
@@ -710,10 +711,7 @@ const ProfilerSettingsModal = ({
   const renderContent = () => {
     if (isDataLoading) {
       return (
-        <Box
-          align="center"
-          className="tw:min-h-[calc(100vh-200px)]"
-          justify="center">
+        <Box align="center" className="tw:flex-1" justify="center">
           <Loader />
         </Box>
       );
@@ -742,38 +740,44 @@ const ProfilerSettingsModal = ({
     return formContent;
   };
 
-  const content = renderContent();
+  const { drawerHeader } = useDrawerHeader({
+    title: t('label.setting-plural'),
+    onClose: handleCancel,
+  });
+
+  const { drawerFooter } = useDrawerFooter({
+    // Save stays a native submit button: without one, Enter in a field no
+    // longer submits the form.
+    customContent: (
+      <Box className="tw:w-full" gap={3} justify="end">
+        <Button color="tertiary" size="md" onPress={handleCancel}>
+          {t('label.cancel')}
+        </Button>
+        <Button
+          form="profiler-setting-form"
+          isDisabled={isFetchFailed}
+          isLoading={isLoading}
+          size="md"
+          type="submit">
+          {t('label.save')}
+        </Button>
+      </Box>
+    ),
+  });
 
   return (
     <SlideoutMenu
       aria-label={t('label.setting-plural')}
-      className="tw:min-w-96 tw:z-50"
+      className="tw:z-50 tw:md:min-w-96"
       data-testid="profiler-settings-modal"
-      dialogClassName="tw:gap-0"
       isDismissable={false}
       isOpen={visible}
+      variant="floating"
       width="40%"
       onOpenChange={(isOpen) => !isOpen && handleCancel()}>
-      <SlideoutMenu.Header onClose={handleCancel}>
-        <Typography size="text-md" weight="semibold">
-          {t('label.setting-plural')}
-        </Typography>
-      </SlideoutMenu.Header>
-      <SlideoutMenu.Content className="tw:py-6">{content}</SlideoutMenu.Content>
-      <SlideoutMenu.Footer>
-        <Box className="tw:w-full" gap={4} justify="end">
-          <Button color="secondary" onPress={handleCancel}>
-            {t('label.cancel')}
-          </Button>
-          <Button
-            form="profiler-setting-form"
-            isDisabled={isFetchFailed}
-            isLoading={isLoading}
-            type="submit">
-            {t('label.save')}
-          </Button>
-        </Box>
-      </SlideoutMenu.Footer>
+      {drawerHeader}
+      <SlideoutMenu.Content>{renderContent()}</SlideoutMenu.Content>
+      {drawerFooter}
     </SlideoutMenu>
   );
 };

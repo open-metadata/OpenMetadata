@@ -11,14 +11,12 @@
  *  limitations under the License.
  */
 
-import {
-  Button,
-  SlideoutMenu,
-  Typography,
-} from '@openmetadata/ui-core-components';
+import { SlideoutMenu } from '@openmetadata/ui-core-components';
 import { isUndefined } from 'lodash';
 import { FC, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useDrawerFooter } from '../../components/common/atoms/drawer/useDrawerFooter';
+import { useDrawerHeader } from '../../components/common/atoms/drawer/useDrawerHeader';
 import { ProviderType } from '../../generated/api/classification/createTag';
 import TagsForm from './TagsForm';
 import { TagFormDrawerProps } from './TagsPage.interface';
@@ -47,58 +45,50 @@ const TagFormDrawer: FC<TagFormDrawerProps> = ({
     [onClose]
   );
 
+  const { drawerHeader } = useDrawerHeader({
+    title: tagsFormHeader,
+    onClose,
+  });
+
+  const { drawerFooter } = useDrawerFooter({
+    secondaryButton: {
+      label: t('label.cancel'),
+      color: 'tertiary',
+      testId: 'cancel-button',
+      onClick: onClose,
+    },
+    primaryButton: {
+      label: t('label.save'),
+      loading: isLoading,
+      testId: 'save-button',
+      onClick: () => submitRef.current(),
+    },
+  });
+
   return (
     <SlideoutMenu
       className="tw:z-999"
       data-testid="tag-form-drawer"
       isOpen={open}
+      variant="floating"
       width="40%"
       onOpenChange={handleOpenChange}>
-      {({ close }) => (
-        <>
-          <SlideoutMenu.Header data-testid="drawer-header" onClose={close}>
-            <Typography as="h4" data-testid="drawer-heading">
-              {tagsFormHeader}
-            </Typography>
-          </SlideoutMenu.Header>
-
-          <SlideoutMenu.Content>
-            <TagsForm
-              form={form}
-              initialValues={editTag}
-              isEditing={!isUndefined(editTag)}
-              isParentAutoClassificationEnabled={
-                isParentAutoClassificationEnabled
-              }
-              isSystemTag={editTag?.provider === ProviderType.System}
-              isTier={isTier}
-              key={editTag?.id ?? 'new-tag'}
-              permissions={permissions}
-              submitRef={submitRef}
-              onSubmit={onSubmit}
-            />
-          </SlideoutMenu.Content>
-
-          <SlideoutMenu.Footer>
-            <div className="tw:flex tw:justify-end tw:gap-4">
-              <Button
-                color="tertiary"
-                data-testid="cancel-button"
-                onClick={close}>
-                {t('label.cancel')}
-              </Button>
-              <Button
-                color="primary"
-                data-testid="save-button"
-                isDisabled={isLoading}
-                isLoading={isLoading}
-                onClick={() => submitRef.current()}>
-                {t('label.save')}
-              </Button>
-            </div>
-          </SlideoutMenu.Footer>
-        </>
-      )}
+      {drawerHeader}
+      <SlideoutMenu.Content>
+        <TagsForm
+          form={form}
+          initialValues={editTag}
+          isEditing={!isUndefined(editTag)}
+          isParentAutoClassificationEnabled={isParentAutoClassificationEnabled}
+          isSystemTag={editTag?.provider === ProviderType.System}
+          isTier={isTier}
+          key={editTag?.id ?? 'new-tag'}
+          permissions={permissions}
+          submitRef={submitRef}
+          onSubmit={onSubmit}
+        />
+      </SlideoutMenu.Content>
+      {drawerFooter}
     </SlideoutMenu>
   );
 };

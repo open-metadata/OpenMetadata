@@ -103,7 +103,7 @@ describe('Classification manage menu', suiteTimeout(150_000), () => {
     const form = page.getByTestId('tags-form');
 
     await expect
-      .element(page.getByTestId('drawer-heading'))
+      .element(page.getByTestId('form-heading'))
       .toHaveTextContent('Edit Classification');
 
     const name = form.getByTestId('name').getByRole('textbox');
