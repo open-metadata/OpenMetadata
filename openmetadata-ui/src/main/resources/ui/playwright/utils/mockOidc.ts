@@ -95,6 +95,12 @@ export const mintMockOidcIdToken = async (
   return idToken;
 };
 
+export const resetMockOidc = async (
+  request: APIRequestContext
+): Promise<void> => {
+  await request.post(`${MOCK_OIDC_BASE_URL}/test/reset`);
+};
+
 export const getMockOidcState = async (
   request: APIRequestContext
 ): Promise<MockOidcState> => {
@@ -130,6 +136,13 @@ export const setTokenEndpointError = async (
   return configureMockOidc(request, {
     tokenEndpointError: { errorCode, httpStatus },
   });
+};
+
+export const setDefaultLoginAccount = async (
+  request: APIRequestContext,
+  accountId: string
+): Promise<MockOidcState> => {
+  return configureMockOidc(request, { defaultLoginAccount: accountId });
 };
 
 export const getMetrics = async (
@@ -173,3 +186,10 @@ export const MOCK_AUTH0_CLIENT_ID = 'openmetadata-auth0-client';
 export const MOCK_AUTH0_DOMAIN = MOCK_OIDC_BASE_URL;
 
 export const MOCK_OIDC_BASE = MOCK_OIDC_BASE_URL;
+
+// Seeded mock account whose sub differs from the email local-part — used to
+// verify OIDC self-signup persists the mapped email claim (issue #29189).
+export const MOCK_OIDC_MAPPED_CLAIM_ACCOUNT = {
+  sub: 'claim-user',
+  email: 'claim.user.mapped@open-metadata.org',
+};

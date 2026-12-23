@@ -147,4 +147,21 @@ test.describe('Online Users Feature', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
       ).not.toHaveCount(0);
     });
   });
+
+  test('Non-admin users should not see Online Users page', async ({
+    dataConsumerPage,
+  }) => {
+    await redirectToHomePage(dataConsumerPage);
+    await sidebarClick(dataConsumerPage, SidebarItem.SETTINGS);
+
+    await dataConsumerPage.getByTestId('members').click();
+    await waitForAllLoadersToDisappear(dataConsumerPage);
+
+    // Anchor on an entry the role does see, so the hidden check below can't
+    // pass just because the Members page never rendered.
+    await expect(dataConsumerPage.getByTestId('members.teams')).toBeVisible();
+    await expect(
+      dataConsumerPage.getByTestId('members.online-users')
+    ).toBeHidden();
+  });
 });

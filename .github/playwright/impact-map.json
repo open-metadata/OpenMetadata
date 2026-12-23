@@ -38,7 +38,10 @@
     },
     {
       "projects": ["GlobalSettings"],
-      "specs": ["playwright/e2e/Flow/LineageSettings.spec.ts"]
+      "specs": [
+        "playwright/e2e/Pages/SearchSettings.spec.ts",
+        "playwright/e2e/Flow/LineageSettings.spec.ts"
+      ]
     },
     {
       "projects": ["IntakeForm"],
@@ -76,6 +79,7 @@
         "playwright/e2e/Features/SearchSeparation/**/*.spec.ts",
         "playwright/e2e/Features/AIMode/GlobalSearch.spec.ts",
         "playwright/e2e/Pages/Explore*.spec.ts",
+        "playwright/e2e/Pages/SearchSettings.spec.ts",
         "playwright/e2e/Pages/SearchIndexApplication.spec.ts",
         "playwright/e2e/Search/*.spec.ts"
       ]
@@ -454,9 +458,13 @@
         "playwright/e2e/Pages/Users*.spec.ts",
         "playwright/e2e/Pages/UserDetails.spec.ts",
         "playwright/e2e/Pages/Team*.spec.ts",
+        "playwright/e2e/Pages/Roles.spec.ts",
         "playwright/e2e/Pages/Policies.spec.ts",
         "playwright/e2e/Pages/Bots*.spec.ts",
         "playwright/e2e/Pages/AIProfile/**/*.spec.ts",
+        "playwright/e2e/Features/AccessControlSettings.spec.ts",
+        "playwright/e2e/Features/Teams*.spec.ts",
+        "playwright/e2e/Features/TeamSubscriptions.spec.ts",
         "playwright/e2e/Features/TeamUserCustomProperties.spec.ts",
         "playwright/e2e/Features/OnlineUsers.spec.ts",
         "playwright/e2e/Features/UserProfileOnlineStatus.spec.ts",
@@ -606,6 +614,7 @@
       "specs": [
         "playwright/e2e/Features/AppMode/**/*.spec.ts",
         "playwright/e2e/Features/Settings*.spec.ts",
+        "playwright/e2e/Features/ApplicationsSettingsModal.spec.ts",
         "playwright/e2e/Features/McpAdministration.spec.ts",
         "playwright/e2e/Features/Pagination.spec.ts",
         "playwright/e2e/Features/Customize*.spec.ts",
@@ -1019,6 +1028,7 @@
         "playwright/e2e/Pages/DataInsightReportApplication.spec.ts",
         "playwright/e2e/Pages/DataInsightSettings.spec.ts",
         "playwright/e2e/Pages/SearchIndexApplication.spec.ts",
+        "playwright/e2e/Pages/SearchSettings.spec.ts",
         "playwright/e2e/Pages/TestSuite*.spec.ts"
       ]
     },
@@ -1179,6 +1189,7 @@
         "playwright/e2e/Flow/LineageSettings.spec.ts",
         "playwright/e2e/Pages/Policies.spec.ts",
         "playwright/e2e/Pages/ProfilerConfigurationPage.spec.ts",
+        "playwright/e2e/Pages/SearchSettings.spec.ts",
         "playwright/e2e/Pages/TaskFormSettings.spec.ts",
         "playwright/e2e/Pages/OmdURLConfiguration.spec.ts"
       ]
@@ -1871,7 +1882,7 @@
         "openmetadata-ui/src/main/resources/ui/src/components/discovery/personal-space/Profile/tabs/applications/**"
       ],
       "projects": ["chromium"],
-      "specs": []
+      "specs": ["playwright/e2e/Features/ApplicationsSettingsModal.spec.ts"]
     },
     {
       "_comment": "Settings modal Governance panel: glossary term relations and intake forms.",
@@ -1934,6 +1945,8 @@
         "playwright/e2e/Pages/HealthCheck.spec.ts",
         "playwright/e2e/Pages/Policies.spec.ts",
         "playwright/e2e/Pages/ProfilerConfigurationPage.spec.ts",
+        "playwright/e2e/Pages/SearchSettings.spec.ts",
+        "playwright/e2e/Pages/Roles.spec.ts",
         "playwright/e2e/Pages/SearchIndexApplication.spec.ts",
         "playwright/e2e/Pages/TaskFormSettings.spec.ts",
         "playwright/e2e/Pages/TestSuite*.spec.ts",
@@ -2040,6 +2053,7 @@
       "specs": [
         "playwright/e2e/Features/DataQuality/TestCaseSoftDeleteRestore.spec.ts",
         "playwright/e2e/Features/TestSuiteMultiPipeline.spec.ts",
+        "playwright/e2e/Pages/SearchSettings.spec.ts",
         "playwright/e2e/Pages/TestSuiteDetailsPage.spec.ts"
       ]
     },
@@ -2188,6 +2202,7 @@
       ],
       "projects": ["chromium"],
       "specs": [
+        "playwright/e2e/Auth/SSOSelfSignup.spec.ts",
         "playwright/e2e/Auth/OktaSelfSignupClaims.spec.ts"
       ]
     },
@@ -2223,11 +2238,13 @@
         "playwright/e2e/Features/AIMode/ProfileNotificationTab.spec.ts",
         "playwright/e2e/Features/AIMode/CustomPropertiesPanel.spec.ts",
         "playwright/e2e/Features/AIMode/PersonaSettings.spec.ts",
+        "playwright/e2e/Features/ApplicationsSettingsModal.spec.ts",
         "playwright/e2e/Features/AppMode/AppModeUrlHandling.spec.ts",
         "playwright/e2e/Features/ProfileGovernance.spec.ts",
         "playwright/e2e/Features/ProfilePlatformSettings.spec.ts",
         "playwright/e2e/Pages/AIProfile/**/*.spec.ts",
         "playwright/e2e/Pages/BotsProfile.spec.ts",
+        "playwright/e2e/Pages/Roles.spec.ts",
         "playwright/e2e/Pages/Policies.spec.ts",
         "playwright/e2e/Pages/Teams.spec.ts"
       ]
@@ -2240,6 +2257,7 @@
       ],
       "projects": ["chromium"],
       "specs": [
+        "playwright/e2e/Features/AccessControlSettings.spec.ts",
         "playwright/e2e/Features/AppMode/AppModeUrlHandling.spec.ts",
         "playwright/e2e/Pages/AIProfile/**/*.spec.ts"
       ]
@@ -2263,6 +2281,7 @@
       ],
       "projects": ["chromium"],
       "specs": [
+        "playwright/e2e/Pages/Roles.spec.ts",
         "playwright/e2e/Pages/Policies.spec.ts"
       ]
     },

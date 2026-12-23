@@ -14,6 +14,10 @@ import { expect, Locator, Page } from '@playwright/test';
 
 export const mockScoreMode = 'first';
 export const mockBoostMode = 'replace';
+export const mockEntitySearchSettings = {
+  key: 'preferences.search-settings.tables',
+  url: 'settings/preferences/search-settings/tables',
+};
 
 export const mockColumnSearchSettings = {
   key: 'preferences.search-settings.tableColumn',

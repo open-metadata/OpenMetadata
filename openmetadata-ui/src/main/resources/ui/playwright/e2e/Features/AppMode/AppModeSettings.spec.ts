@@ -70,6 +70,24 @@ const resetAppConfigurationToNoDefaultViaBrowser = async (browser: Browser) => {
 };
 
 test.describe('AppMode — Admin Settings page', { tag: ['@Platform'] }, () => {
+  test('Non-admin hitting the App Mode route directly is blocked', async ({
+    dataConsumerPage,
+  }) => {
+    await dataConsumerPage.goto(APP_MODE_SETTINGS_URL, {
+      waitUntil: 'domcontentloaded',
+    });
+    await waitForAllLoadersToDisappear(dataConsumerPage);
+    // `AdminProtectedRoute` wraps `DefaultAppModePage` with no `hasPermission`
+    // prop, so a non-admin falls into the `PermissionErrorPlaceholder` branch
+    // (403-equivalent view), not a redirect to sign-in.
+    await expect(
+      dataConsumerPage.getByTestId('permission-error-placeholder')
+    ).toBeVisible();
+    await expect(
+      dataConsumerPage.getByTestId('app-mode-radio-group')
+    ).toHaveCount(0);
+  });
+
   test.describe('as admin', () => {
     test.afterEach(async ({ page }) => {
       // After-lock cleanup only. Best-effort — the next test's own

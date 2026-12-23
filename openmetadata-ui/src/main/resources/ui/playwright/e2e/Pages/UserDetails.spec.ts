@@ -21,7 +21,10 @@ import { performAdminLogin } from '../../utils/admin';
 import { uuid } from '../../utils/common';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
 import { visitUserProfilePage } from '../../utils/user';
-import { selectTeamInPicker } from '../../utils/userDetails';
+import {
+  redirectToUserPage,
+  selectTeamInPicker,
+} from '../../utils/userDetails';
 
 const user1 = new UserClass();
 const user3 = new UserClass();
@@ -75,6 +78,39 @@ test.describe('User with different Roles', () => {
     await domain.delete(apiContext);
 
     await afterAction();
+  });
+
+  test('Admin user can edit teams from the user profile', async ({
+    adminPage,
+  }) => {
+    test.slow();
+    await visitUserProfilePage(adminPage, user1.getUserName());
+
+    // Check if the avatar is visible
+    await expect(adminPage.getByTestId('user-profile-teams')).toBeVisible();
+
+    const teamsListResponse = adminPage.waitForResponse(
+      (response) =>
+        response.url().includes('/api/v1/teams/hierarchy') &&
+        response.request().method() === 'GET'
+    );
+
+    await adminPage.getByTestId('edit-teams-button').click();
+    await teamsListResponse;
+
+    await selectTeamInPicker(adminPage, team.responseData.displayName);
+
+    const saveTeamsResponse = adminPage.waitForResponse(
+      (response) =>
+        response.url().includes('/api/v1/users/') &&
+        response.request().method() === 'PATCH'
+    );
+
+    await adminPage.getByTestId('teams-edit-save-btn').click();
+    await saveTeamsResponse;
+    await expect(adminPage.getByTestId('user-profile-teams')).toContainText(
+      team.responseData.displayName ?? team.data.displayName
+    );
   });
 
   test('Create team with domain and verify visibility of inherited domain in user profile after team removal', async ({
@@ -186,5 +222,174 @@ test.describe('User with different Roles', () => {
     await expect(
       adminPage.locator('[data-testid="header-domain-container"]')
     ).not.toContainText(domain.responseData.displayName);
+  });
+
+  test('Admin user can assign and remove domain from a user', async ({
+    adminPage,
+  }) => {
+    test.slow();
+
+    await redirectToUserPage(adminPage);
+
+    // Step 1: Assign domain to user
+    // Verify the domain edit trigger is visible
+    await expect(adminPage.getByTestId('add-domain')).toBeVisible();
+
+    // Open the domain picker
+    await adminPage.getByTestId('add-domain').click();
+
+    // Wait for the picker search field to be ready
+    await adminPage
+      .getByTestId('domain-selectable-tree-search')
+      .waitFor({ state: 'visible' });
+
+    // Search for the domain
+    const searchPromise = adminPage.waitForResponse(
+      `/api/v1/search/query?q=*${encodeURIComponent(
+        domain.responseData.displayName
+      )}**`
+    );
+    await adminPage
+      .getByTestId('domain-selectable-tree-search')
+      .fill(domain.responseData.displayName);
+
+    await searchPromise;
+
+    // Click on the domain in the tree
+    await adminPage
+      .getByTestId('domain-selectable-tree-popover')
+      .getByText(domain.responseData.displayName)
+      .click();
+
+    // Apply the staged selection to assign the domain
+    const assignDomainResponse = adminPage.waitForResponse(
+      (response) =>
+        response.url().includes('/api/v1/users/') &&
+        response.request().method() === 'PATCH'
+    );
+
+    await adminPage.getByTestId('update-btn').click();
+
+    await assignDomainResponse;
+
+    // Verify domain is assigned and visible in user profile
+    await expect(
+      adminPage.locator('[data-testid="header-domain-container"]')
+    ).toContainText(domain.responseData.displayName);
+
+    // Verify domain link is clickable
+    await expect(
+      adminPage
+        .getByTestId('header-domain-container')
+        .getByRole('link', { name: domain.responseData.displayName })
+    ).toBeVisible();
+
+    // Step 2: Remove domain from user
+    // Open the domain picker
+    await adminPage.getByTestId('add-domain').click();
+
+    // Wait for the picker search field to be ready
+    await adminPage
+      .getByTestId('domain-selectable-tree-search')
+      .waitFor({ state: 'visible' });
+
+    // Search for the domain
+    const searchPromise2 = adminPage.waitForResponse(
+      `/api/v1/search/query?q=*${encodeURIComponent(
+        domain.responseData.displayName
+      )}**`
+    );
+    await adminPage
+      .getByTestId('domain-selectable-tree-search')
+      .fill(domain.responseData.displayName);
+
+    await searchPromise2;
+
+    // Click on the domain in the tree to deselect it
+    await adminPage
+      .getByTestId('domain-selectable-tree-popover')
+      .getByText(domain.responseData.displayName)
+      .click();
+
+    // Apply the staged (now empty) selection to remove the domain
+    const removeDomainResponse = adminPage.waitForResponse(
+      (response) =>
+        response.url().includes('/api/v1/users/') &&
+        response.request().method() === 'PATCH'
+    );
+
+    await adminPage.getByTestId('update-btn').click();
+
+    await removeDomainResponse;
+
+    // Verify domain is removed
+    await expect(
+      adminPage
+        .getByTestId('header-domain-container')
+        .getByRole('link', { name: domain.responseData.displayName })
+    ).not.toBeVisible();
+  });
+
+  test('Admin user can get all the roles hierarchy and edit roles', async ({
+    adminPage,
+  }) => {
+    await redirectToUserPage(adminPage);
+
+    await expect(adminPage.getByTestId('user-profile-roles')).toBeVisible();
+
+    const initialRolesResponse = adminPage.waitForResponse(
+      '/api/v1/roles/search?*'
+    );
+    await adminPage.getByTestId('edit-roles-button').click();
+    await initialRolesResponse;
+
+    await expect(
+      adminPage.getByTestId('profile-edit-roles-select')
+    ).toBeVisible();
+
+    await adminPage.getByRole('listbox').waitFor({ state: 'visible' });
+
+    const applicationRolesResponse = adminPage.waitForResponse(
+      '/api/v1/roles/search?*'
+    );
+    await adminPage
+      .getByTestId('profile-edit-roles-select')
+      .getByRole('combobox')
+      .fill('Application');
+    await applicationRolesResponse;
+    await adminPage
+      .getByRole('option', { name: 'Application bot role', exact: true })
+      .click();
+
+    await adminPage.keyboard.press('Escape');
+
+    await adminPage.getByRole('listbox').waitFor({ state: 'hidden' });
+
+    const saveTeamsResponse = adminPage.waitForResponse(
+      (response) =>
+        response.url().includes('/api/v1/users/') &&
+        response.request().method() === 'PATCH'
+    );
+    await adminPage.getByTestId('user-profile-edit-roles-save-button').click();
+    await saveTeamsResponse;
+
+    await expect(adminPage.getByTestId('user-profile-roles')).toContainText(
+      'Application bot role'
+    );
+  });
+
+  test('Non admin user should not be able to edit the persona or roles', async ({
+    userPage,
+  }) => {
+    await redirectToUserPage(userPage);
+
+    await expect(userPage.getByTestId('persona-details-card')).toBeVisible();
+    await expect(
+      userPage
+        .getByTestId('persona-details-card')
+        .getByTestId('edit-user-persona')
+    ).not.toBeVisible();
+    await expect(userPage.getByTestId('user-profile-roles')).toBeVisible();
+    await expect(userPage.getByTestId('edit-roles-button')).not.toBeVisible();
   });
 });
