@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-23 (initial)
 - **Deciders:** @sweta1308
-- **Guard:** `JSONSchemaFormUtils.test.ts` (`withTypeDiscriminators`) and `ServiceForm.browser.test.tsx` › Superset: each connection type and provider reaches test connection as picked
+- **Guard:** `JSONSchemaFormUtils.test.ts` (`withTypeDiscriminators`), `EmbeddedConnectionConfigForm.test.tsx` and `ServiceForm.browser.test.tsx` › Superset: each connection type and provider reaches test connection as picked
 - **Related:** #41566, open-metadata/openmetadata-collate#9144
 
 ## Context
@@ -16,7 +16,8 @@ failed validation. RJSF 5 matched strictly and fell back to scoring, so it picke
 
 ## Decision
 
-`ConnectionConfigForm` passes its schema through `withTypeDiscriminators`, which sets
+`ConnectionConfigForm` and `EmbeddedConnectionConfigForm` pass their schema through
+`withTypeDiscriminators`, which sets
 `discriminator: { propertyName: 'type' }` on every `oneOf` where at least two options declare a
 single `type` value (`const`, or an `enum` of one). RJSF then selects the option whose `type`
 equals the data's. Data with no `type` falls back to RJSF's normal matching, so an option that
