@@ -51,6 +51,7 @@ import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.resources.EntityResource;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.util.FullyQualifiedName;
 
 @Path("/v1/relationshipTypes")
 @Tag(
@@ -138,7 +139,8 @@ public class RelationshipTypeResource
 
   private RelationshipType updateEntity(final CreateRelationshipType request, final String user) {
     final RelationshipType entity = mapper.createToEntity(request, user);
-    final RelationshipType existing = repository.findByNameOrNull(request.getName(), Include.ALL);
+    final RelationshipType existing =
+        repository.findByNameOrNull(FullyQualifiedName.quoteName(request.getName()), Include.ALL);
     entity.setId(existing == null ? entity.getId() : existing.getId());
     entity.setSystemDefined(existing == null ? false : existing.getSystemDefined());
     entity.setProvider(existing == null ? entity.getProvider() : existing.getProvider());

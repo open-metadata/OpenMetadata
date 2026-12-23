@@ -177,7 +177,25 @@ class TestMcpSourceBuildCreateRequest:
         assert request.serverType == ServerType.Custom
         assert request.transportType == TransportType.Stdio
         assert request.connectionConfig.command == "echo"
-        assert request.connectionConfig.args == ["hello"]
+        assert request.connectionConfig.args == ["*********"]
+
+    def test_build_request_sends_connection_values_masked(self, mock_source):
+        server = McpServerInfo(
+            name="github",
+            transport="Stdio",
+            command="npx",
+            args=["--token", "ghp-arg-secret"],
+            env={"GITHUB_TOKEN": "ghp-env-secret"},
+            url="https://user:url-secret@example.com/mcp",
+        )
+
+        request = mock_source._build_create_request(server)
+
+        dumped = request.connectionConfig.model_dump_json()
+        assert "secret" not in dumped
+        assert request.connectionConfig.command == "npx"
+        assert request.connectionConfig.env == {"GITHUB_TOKEN": "*********"}
+        assert request.connectionConfig.url == "*********"
 
     def test_build_request_with_tools(self, mock_source):
         server = McpServerInfo(
@@ -291,6 +309,16 @@ class TestMcpSourceBuildCreateRequest:
         request = mock_source._build_create_request(server, error="Connection failed")
 
         assert "Connection error" in request.description.root
+
+    def test_build_request_tells_an_empty_answer_from_a_failed_one(self, mock_source):
+        """The server keeps a field the request omits, so only an answered empty list clears it"""
+        server = McpServerInfo(name="test-server", listed={"tools"})
+
+        request = mock_source._build_create_request(server)
+
+        assert request.tools == []
+        assert request.resources is None
+        assert request.prompts is None
 
     def test_sanitize_name(self, mock_source):
         server = McpServerInfo(

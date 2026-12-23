@@ -16,12 +16,13 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearchConfiguration;
 import org.openmetadata.schema.service.configuration.elasticsearch.NaturalLanguageSearchConfiguration;
@@ -41,9 +42,19 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
 
+/**
+ * Embedding updates survive OpenSearch readers releasing segments concurrently, on an entity index
+ * and on the chunk index, against an OpenSearch container of its own.
+ *
+ * <p>Serial: the knn mapping an entity index gets, and the chunk index name, are read from the
+ * process-wide {@code Entity.getSearchRepository()}, so the test installs an embedding-enabled
+ * repository process-wide. Building it replaces the search index handler on the shared lifecycle
+ * dispatcher, so while it is installed every entity write of the server, from any test, is indexed
+ * into this container instead of the suite's search cluster.
+ */
 @Testcontainers
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-@Isolated("Temporarily installs an embedding-enabled search repository")
+@Tag(TestLane.SERIAL)
 @Execution(ExecutionMode.SAME_THREAD)
 class OpenSearchVectorReaderIT {
   private static final int DIMENSION = 64;
@@ -68,7 +79,7 @@ class OpenSearchVectorReaderIT {
 
   @Container
   private static final OpenSearchContainer<?> OPENSEARCH =
-      new OpenSearchContainer<>(DockerImageName.parse("opensearchproject/opensearch:3.4.0"))
+      new OpenSearchContainer<>(DockerImageName.parse("opensearchproject/opensearch:3.10.1"))
           .withStartupTimeout(Duration.ofMinutes(5))
           .withEnv("DISABLE_SECURITY_PLUGIN", "true")
           .withEnv("DISABLE_INSTALL_DEMO_CONFIG", "true")

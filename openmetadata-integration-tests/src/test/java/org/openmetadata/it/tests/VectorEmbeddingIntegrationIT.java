@@ -24,8 +24,10 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.service.search.opensearch.OsUtils;
 import org.openmetadata.service.search.vector.OpenSearchVectorService;
@@ -42,6 +44,7 @@ import os.org.opensearch.client.opensearch.OpenSearchClient;
 import os.org.opensearch.client.transport.httpclient5.ApacheHttpClient5Transport;
 import os.org.opensearch.client.transport.httpclient5.ApacheHttpClient5TransportBuilder;
 
+@Tag(TestLane.SERIAL)
 @Testcontainers
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class VectorEmbeddingIntegrationIT {
@@ -50,7 +53,7 @@ class VectorEmbeddingIntegrationIT {
 
   @Container
   static OpenSearchContainer<?> opensearch =
-      new OpenSearchContainer<>(DockerImageName.parse("opensearchproject/opensearch:3.4.0"))
+      new OpenSearchContainer<>(DockerImageName.parse("opensearchproject/opensearch:3.10.1"))
           .withStartupTimeout(Duration.ofMinutes(5))
           .withEnv("discovery.type", "single-node")
           .withEnv("OPENSEARCH_INITIAL_ADMIN_PASSWORD", "Test@12345")

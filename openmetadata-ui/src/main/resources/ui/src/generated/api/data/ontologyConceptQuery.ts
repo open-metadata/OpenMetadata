@@ -19,6 +19,12 @@
 export interface OntologyConceptQuery {
     dialect?: Dialect;
     /**
+     * The same statement with every colon written as a backslash and a colon. It is the only
+     * form to run through a SQLAlchemy `text()` call, which reads `\:` as a colon and would
+     * read a bare colon as the start of a bind parameter. Set by the server.
+     */
+    escapedSql?: string;
+    /**
      * Search-around hops in order, at most five.
      */
     hops?: Hop[];
@@ -31,7 +37,10 @@ export interface OntologyConceptQuery {
      */
     serviceType?: string;
     /**
-     * Generated SELECT with LIMIT 50. Set by the server.
+     * Generated SELECT limited to 50 rows, for a person to read. It starts from the only bound
+     * table of the concept, or from its identity table when the concept binds several tables,
+     * and applies the row filter of each table it reads. Every colon is written as a colon. Do
+     * not pass it to a library that reads `:name` as a bind parameter. Set by the server.
      */
     sql?: string;
     /**
@@ -58,7 +67,8 @@ export enum Dialect {
 export interface Hop {
     direction: Direction;
     /**
-     * Relation label written as the JOIN comment. Set by the server.
+     * Relation label of the hop. It is returned beside the SQL and is never part of it. Set by
+     * the server.
      */
     label?: string;
     /**

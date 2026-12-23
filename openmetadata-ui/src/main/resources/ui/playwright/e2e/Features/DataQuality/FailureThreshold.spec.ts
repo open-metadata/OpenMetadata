@@ -212,7 +212,10 @@ test.describe(
 
         await selectOptionWithRetry(
           unit,
-          listbox.getByRole('option', { name: '% of table rows', exact: true })
+          listbox.getByRole('option', {
+            name: '% of table rows',
+            exact: true,
+          })
         );
 
         await expect(unit).toContainText('% of table rows');

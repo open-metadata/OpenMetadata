@@ -9,13 +9,13 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
-      "description": "Read approved question-and-answer notes extracted from files in the Context Center. Pass exactly one of 'query' or 'fqn'. A query searches Shared notes visible to the caller and requires vector embeddings. A fully qualified name reads any approved file-extracted note the caller can view. Results include the title, question, answer, summary and source file when available.",
+      "description": "Read approved question-and-answer notes extracted from files in the Context Center. For glossary definitions, metrics, and articles, use `find_context`. Pass exactly one of 'query' or 'fqn'. A query searches Entity and Shared notes visible to the caller and requires vector embeddings. A fully qualified name reads any approved file-extracted note the caller can view. Results include the title, question, answer, summary and source file when available.",
       "parameters": {
         "type": "object",
         "properties": {
           "query": {
             "type": "string",
-            "description": "Question to match against visible Shared notes, e.g. 'how do we define an active customer'. Mutually exclusive with 'fqn'."
+            "description": "Question to match against the notes, e.g. 'how do we define an active customer'. Mutually exclusive with 'fqn'."
           },
           "fqn": {
             "type": "string",
@@ -40,17 +40,123 @@
           }
         },
         "required": []
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "fullyQualifiedName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The note read by fqn."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The note's name."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The note's title."
+          },
+          "question": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The question the note answers."
+          },
+          "answer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The approved answer."
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A short summary."
+          },
+          "memoryType": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Preference, UseCase, Note, Runbook, Faq or Learning."
+          },
+          "sourceFile": {
+            "description": "The file the note came from, or null when you cannot read that file."
+          },
+          "query": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The question searched."
+          },
+          "results": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "Matching notes, each with its source file and similarity score."
+          },
+          "returnedCount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "How many notes are in results."
+          },
+          "hasMore": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "True when more results exist; pass nextCursor to get them."
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor for the next page."
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How to get more results, or why there are none."
+          }
+        }
       }
     },
     {
       "name": "search_metadata",
       "title": "Search Metadata",
+      "inputSchemaExamples": [
+        {
+          "query": "customer",
+          "entityType": "table",
+          "size": 5
+        }
+      ],
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Keyword-based search for data assets and data quality entities in OpenMetadata. TWO RULES THAT ARE EASY TO GET SILENTLY WRONG: (1) To read several KNOWN entities at once, use a 'terms' clause on 'fullyQualifiedName' in 'queryFilter' together with 'fields' — that hydrates them all in ONE call instead of one get_entity_details per entity. (2) To find a table's data-quality tests, match on 'originEntityFQN', NOT 'entityFQN'. A column-level test stores the COLUMN's FQN in 'entityFQN', so matching the table FQN silently returns only table-level tests with a clean, wrong total. Best when you know specific names, owners, tags, tiers, services, or column names. Use this for exact lookups (e.g., 'find table X', 'tables owned by team Y'), filtering by metadata properties, counting assets, and aggregations. This is also how you answer 'show me everything tagged X': a 'term' clause on 'tags.tagFQN' in 'queryFilter' matches every asset carrying that classification tag OR glossary term, since both land in the 'tags' array. To list a metric's variants, set entityType='metric' and use a 'term' clause on 'parent.name' with the parent metric's name, plus fields='metricExpression' to get each variant's SQL in the same call. Also searches data quality test cases and test suites when entityType is 'testCase' or 'testSuite' — these are NOT part of the default search scope, so always set entityType explicitly for data quality questions. Supports pagination and advanced OpenSearch DSL queries. Choose this over semantic_search when the query targets known identifiers or structured attributes. Descriptions are shortened in results and flagged with 'descriptionTruncated': true when cut — call get_entity_details for the full text. A testCase that has never executed carries no 'testCaseStatus' and is flagged 'neverRun': true, which is distinct from Success/Failed/Aborted and is NOT the same as passing. Results include 'fullyQualifiedName' and 'entityType' — pass these directly to get_entity_details for full entity information. Before answering a business question, check Context Center Memories (team guidance such as how customers are identified) with entityType='contextMemory', a short keyword query and fields='question,answer,entityStatus'.",
+      "description": "Keyword-based search for data assets and data quality entities in OpenMetadata. TWO RULES THAT ARE EASY TO GET SILENTLY WRONG: (1) To read several KNOWN entities at once, use a 'terms' clause on 'fullyQualifiedName' in 'queryFilter' together with 'fields' — that hydrates them all in ONE call instead of one get_entity_details per entity. (2) To find a table's data-quality tests, match on 'originEntityFQN', NOT 'entityFQN'. A column-level test stores the COLUMN's FQN in 'entityFQN', so matching the table FQN silently returns only table-level tests with a clean, wrong total. Best when you know specific names, owners, tags, tiers, services, or column names. Use this for exact lookups (e.g., 'find table X', 'tables owned by team Y'), filtering by metadata properties, counting assets, and aggregations. This is also how you answer 'show me everything tagged X': a 'term' clause on 'tags.tagFQN' in 'queryFilter' matches every asset carrying that classification tag OR glossary term, since both land in the 'tags' array. To list a metric's variants, set entityType='metric' and use a 'term' clause on 'parent.name' with the parent metric's name, plus fields='metricExpression' to get each variant's SQL in the same call. Also searches data quality test cases and test suites when entityType is 'testCase' or 'testSuite' — these are NOT part of the default search scope, so always set entityType explicitly for data quality questions. Supports pagination and advanced OpenSearch DSL queries. Choose this over semantic_search when the query targets known identifiers or structured attributes. Descriptions are shortened in results and flagged with 'descriptionTruncated': true when cut — call get_entity_details for the full text. A testCase that has never executed carries no 'testCaseStatus' and is flagged 'neverRun': true, which is distinct from Success/Failed/Aborted and is NOT the same as passing. Results include 'fullyQualifiedName' and 'entityType' — pass these directly to get_entity_details for full entity information. Before answering a business question, check Context Center Memories (team guidance such as how customers are identified) with entityType='contextMemory', a short keyword query and fields='question,answer,entityStatus'. To choose how two glossary terms relate, list the relationship types with entityType='relationshipType', query='*' and size=50, and pick from the names returned. A keyword search misses a type that is named differently. Read the chosen type with get_entity_details to check its constraints.",
       "parameters": {
         "description": "Use 'query' for keyword search or 'queryFilter' for advanced OpenSearch DSL. Best for exact matches and filtering by metadata properties. The active persona's search scope is applied automatically; only search beyond it after a scoped miss and with the user's agreement.",
         "type": "object",
@@ -61,11 +167,11 @@
           },
           "entityType": {
             "type": "string",
-            "description": "Filter by entity type (if not set, searches all data assets, including the AI governance types llmModel, mcpServer and aiApplication). Use the singular form. Common data assets: table, dashboard, topic, pipeline, container, chart, metric, mlmodel, searchIndex, storedProcedure, apiEndpoint, apiCollection, dashboardDataModel, spreadsheet, worksheet, file, directory, llmModel, mcpServer, aiApplication. Containers and services: database, databaseSchema, databaseService, dashboardService, messagingService, pipelineService, mlmodelService, storageService, searchService, apiService, metadataService, driveService, securityService. Governance: glossary, glossaryTerm, tag, classification, domain, dataProduct, user, team. Data quality: testCase (includes the tested asset's FQN in 'entityFQN' and latest status in 'testCaseStatus': Success/Failed/Aborted once run; a test that has never executed carries no status and is flagged 'neverRun': true). IMPORTANT when finding a table's tests: a COLUMN-level test stores the column's FQN in 'entityFQN' (e.g. '...dim_address.zip'), so an exact term/terms match on the table FQN silently returns only table-level tests and a clean, wrong total. Match on 'originEntityFQN' instead - it rolls up to the tested asset for both table and column tests - or use a wildcard on 'entityFQN'., testSuite, testCaseResult, testCaseResolutionStatus. Also resolvable and under-used: tableColumn (a real per-column index — search column names/descriptions/tags directly instead of paging get_entity_details over a wide table) and page (Knowledge Center articles); both are inside the default 'dataAsset' scope, so entityType='table' and an unfiltered search can both return column documents — read 'entityType' on each hit rather than assuming. Outside the default scope, so they must be set explicitly: query (SQL that has actually run against an asset, with 'queryUsedIn'), contextMemory and contextFile (Context Center knowledge)."
+            "description": "Filter by entity type (if not set, searches all data assets, including the AI governance types llmModel, mcpServer, aiApplication, promptTemplate and aiSkill). Use the singular form. Use relationshipType for the relationship catalog. Common data assets: table, dashboard, topic, pipeline, container, chart, metric, mlmodel, searchIndex, storedProcedure, apiEndpoint, apiCollection, dashboardDataModel, spreadsheet, worksheet, file, directory, llmModel, mcpServer, aiApplication, promptTemplate, aiSkill. For AI Skills, use resources/read on manifestUri to pin the approved package revision, then follow its instructionsUri, file URIs and nextUri links. The search hit's instructionsUri reads the latest approved instructions. Large files return JSON text pages. Search includes these addresses only when the skill has a published release. Tools-only clients can call get_entity_details with include=['content'] or include=['skillPackage']. Containers and services: database, databaseSchema, databaseService, dashboardService, messagingService, pipelineService, mlmodelService, storageService, searchService, apiService, metadataService, driveService, securityService. Governance: glossary, glossaryTerm, tag, classification, domain, dataProduct, user, team. Data quality: testCase (includes the tested asset's FQN in 'entityFQN' and latest status in 'testCaseStatus': Success/Failed/Aborted once run; a test that has never executed carries no status and is flagged 'neverRun': true). IMPORTANT when finding a table's tests: a COLUMN-level test stores the column's FQN in 'entityFQN' (e.g. '...dim_address.zip'), so an exact term/terms match on the table FQN silently returns only table-level tests and a clean, wrong total. Match on 'originEntityFQN' instead - it rolls up to the tested asset for both table and column tests - or use a wildcard on 'entityFQN'., testSuite, testCaseResult, testCaseResolutionStatus. Also resolvable and under-used: tableColumn (a real per-column index — search column names/descriptions/tags directly instead of paging get_entity_details over a wide table) and page (Knowledge Center articles); both are inside the default 'dataAsset' scope, so entityType='table' and an unfiltered search can both return column documents — read 'entityType' on each hit rather than assuming. Outside the default scope, so they must be set explicitly: query (SQL that has actually run against an asset, with 'queryUsedIn'), contextMemory and contextFile (Context Center knowledge)."
           },
           "queryFilter": {
             "type": "string",
-            "description": "Advanced: Direct OpenSearch JSON query string for precise control. Only use if you can generate valid OpenSearch DSL. When provided, it is combined (AND) with the 'query' parameter. Must include entityType filter. Example: '{\"bool\": {\"must\": [{\"term\": {\"entityType\": \"table\"}}, {\"nested\": {\"path\": \"owners\", \"query\": {\"term\": {\"owners.name\": \"marketing\"}}}}]}}'. Key rules: Use singular entityType, 'owners.name' (plural), tier format is 'Tier.Tier1', columns are NOT nested, owners IS nested (wrap owners queries in {\"nested\": {\"path\": \"owners\", \"query\": ...}}). 'fullyQualifiedName' is indexed with a lowercase normalizer, so values in 'term'/'terms' clauses must be lowercased — {\"terms\": {\"fullyQualifiedName\": [\"dailyactiveusers\"]}} matches, the original casing silently matches nothing. The SAME lowercase rule applies to 'entityFQN' and 'originEntityFQN' on test-case documents — lowercase those values too, or a term/terms clause returns a clean, wrong zero. Combining a 'terms' clause on 'fullyQualifiedName' with 'fields' is the way to hydrate many known entities in one call."
+            "description": "Advanced: Direct OpenSearch JSON query string for precise control. Only use if you can generate valid OpenSearch DSL. When provided, it is combined (AND) with the 'query' parameter. Must include entityType filter. Example: '{\"bool\": {\"must\": [{\"term\": {\"entityType\": \"table\"}}, {\"nested\": {\"path\": \"owners\", \"query\": {\"term\": {\"owners.name\": \"marketing\"}}}}]}}'. Key rules: Use singular entityType, 'owners.name' (plural), tier format is 'Tier.Tier1', columns are NOT nested, owners IS nested (wrap owners queries in {\"nested\": {\"path\": \"owners\", \"query\": ...}}). 'fullyQualifiedName' is indexed with a lowercase normalizer, so values in 'term'/'terms' clauses must be lowercased — {\"terms\": {\"fullyQualifiedName\": [\"dailyactiveusers\"]}} matches, the original casing silently matches nothing. The SAME lowercase rule applies to 'entityFQN' and 'originEntityFQN' on test-case documents — lowercase those values too, or a term/terms clause returns a clean, wrong zero. Combining a 'terms' clause on 'fullyQualifiedName' with 'fields' is the way to hydrate many known entities in one call. To find assets whose data has not changed at the source for 30 days, use a 'range' clause on 'lifeCycle.updated.timestamp', e.g. {\"range\": {\"lifeCycle.updated.timestamp\": {\"lt\": \"now-30d\"}}}; 'lifeCycle.created.timestamp' and 'lifeCycle.accessed.timestamp' work the same way. That range never matches an asset with no 'lifeCycle.updated' (a view may lack it, as may an asset whose connector does not report it), so say those are not covered and list them with {\"bool\": {\"must_not\": [{\"exists\": {\"field\": \"lifeCycle.updated.timestamp\"}}]}}."
           },
           "from": {
             "type": "integer",
@@ -88,7 +194,7 @@
           },
           "fields": {
             "type": "string",
-            "description": "Comma-separated additional fields to include. Default returns: name, displayName, fullyQualifiedName, description, entityType, service, database, databaseSchema, serviceType, href, tags, owners, tier, tableType, columnNames, and parent, childrenCount and metricGroup on entities that have them (metrics, glossary terms, containers, folders, pages).\n\nAdditional fields by entity type:\n- Table entities: columns, schemaDefinition, upstreamLineage, entityRelationship, aiContext (materialized structural context: columns, primaryKey, foreignKeys, frequentJoins, partitionColumns)\n- Topic entities: messageSchema, partitions, replicationFactor  \n- Dashboard entities: charts, dataModels, project\n- Pipeline entities: tasks, pipelineUrl, scheduleInterval\n- TestCase entities: testCaseResult (full latest result; a slim status/timestamp/result version is returned by default), testDefinition, testSuite, testSuites, parameterValues, table\n- All entities: createdAt, updatedAt, changeDescription, extension, domain, dataProducts, lifeCycle, sourceHash, certification (the certification badge is NOT returned by default - request it explicitly when trustworthiness matters)\n\nBulk fields (columns, charts, tasks, upstreamLineage) are capped per hit and flagged with '<field>Truncated' plus '<field>Total' — search hits are for choosing between assets; use get_entity_details for the full list (get_entity_lineage for upstreamLineage). upstreamLineage returns each upstream edge as its 'fromEntity' (fullyQualifiedName and type), plus 'pipeline' (fullyQualifiedName and type, pipeline or storedProcedure) when the edge has one, without column mappings or SQL. For every edge, call get_entity_lineage with upstreamDepth=1 and downstreamDepth=0 and follow its nextCursor; add includeColumnLineage=true or includeSql=true for column mappings or SQL. Example: 'columns' for table column details, or 'aiContext' for the structural context (keys, joins, partitions) in the search hit itself. To read SQL that has actually run against an asset, search entityType='query' instead — 'queries' is not retrievable as a field.\n\nReferences (service, database, databaseSchema, parent, metricGroup, owners, domains) and tags (tags, tier) are returned as fully-qualified-name STRINGS, not nested objects — pass them directly to another tool. An owner inherited from the parent database or schema is suffixed '(inherited)', so a real steward is distinguishable from a cascaded placeholder."
+            "description": "Comma-separated additional fields to include. Default returns: name, displayName, fullyQualifiedName, description, entityType, service, database, databaseSchema, serviceType, href, tags, owners, tier, tableType, columnNames, and parent, childrenCount and metricGroup on entities that have them (metrics, glossary terms, containers, folders, pages), and lifeCycle when the source reports it. lifeCycle.updated.timestamp (epoch millis) is when the asset's data last changed at the source, read on the latest ingestion run; updatedAt is when its metadata last changed in OpenMetadata. A view may have no lifeCycle.updated of its own: read it from the view's upstream tables (get_entity_lineage).\n\nAdditional fields by entity type:\n- relationshipType: rdfPredicate, inverse, domain, range, characteristics (including SYMMETRIC), cardinality, crossGlossaryAllowed, entityStatus, replacedBy\n- Table entities: columns, schemaDefinition, upstreamLineage, entityRelationship, aiContext (materialized structural context: columns, primaryKey, foreignKeys, frequentJoins, partitionColumns)\n- Topic entities: messageSchema, partitions, replicationFactor  \n- Dashboard entities: charts, dataModels, project\n- Pipeline entities: tasks, pipelineUrl, scheduleInterval\n- TestCase entities: testCaseResult (full latest result; a slim status/timestamp/result version is returned by default), testDefinition, testSuite, testSuites, parameterValues, table\n- All entities: createdAt, updatedAt, changeDescription, extension, domain, dataProducts, sourceHash, certification (the certification badge is NOT returned by default - request it explicitly when trustworthiness matters)\n\nBulk fields (columns, charts, tasks, upstreamLineage) are capped per hit and flagged with '<field>Truncated' plus '<field>Total' — search hits are for choosing between assets; use get_entity_details for the full list (get_entity_lineage for upstreamLineage). upstreamLineage returns each upstream edge as its 'fromEntity' (fullyQualifiedName and type), plus 'pipeline' (fullyQualifiedName and type, pipeline or storedProcedure) when the edge has one, without column mappings or SQL. For every edge, call get_entity_lineage with upstreamDepth=1 and downstreamDepth=0 and follow its nextCursor; add includeColumnLineage=true or includeSql=true for column mappings or SQL. Example: 'columns' for table column details, or 'aiContext' for the structural context (keys, joins, partitions) in the search hit itself. To read SQL that has actually run against an asset, search entityType='query' instead — 'queries' is not retrievable as a field.\n\nReferences (service, database, databaseSchema, parent, metricGroup, owners, domains) and tags (tags, tier) are returned as fully-qualified-name STRINGS, not nested objects — pass them directly to another tool. An owner inherited from the parent database or schema is suffixed '(inherited)', so a real steward is distinguishable from a cascaded placeholder."
           },
           "includeAggregations": {
             "type": "boolean",
@@ -181,6 +287,116 @@
             "queryFilter": "{\"bool\": {\"must\": [{\"term\": {\"testCaseResult.testCaseStatus\": \"failed\"}}]}}"
           }
         ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "results": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "Matching assets with their key fields."
+          },
+          "totalFound": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "How many assets match in total."
+          },
+          "returnedCount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "How many assets are in results."
+          },
+          "query": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The query that was run."
+          },
+          "usage": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How to read or refine the results."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Total hits the search engine reported."
+          },
+          "aggregations": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Counts by field, when aggregations were requested."
+          },
+          "aggregationsTruncated": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "True when aggregation buckets were cut to fit."
+          },
+          "aggregationsMessage": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why aggregations were cut."
+          },
+          "excludedByType": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Hits left out because of their asset type."
+          },
+          "personaScopeApplied": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "True when results were limited to the active persona's asset types."
+          },
+          "personaScopeEntityTypes": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "The asset types the persona limited results to."
+          },
+          "hasMore": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "True when more results exist; pass nextCursor to get them."
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor for the next page."
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How to get more results, or why there are none."
+          }
+        }
       }
     },
     {
@@ -276,6 +492,102 @@
             }
           }
         ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The query that was run."
+          },
+          "tookMillis": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Search time in milliseconds."
+          },
+          "results": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "Matching assets ranked by meaning."
+          },
+          "returnedCount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "How many assets are in results."
+          },
+          "totalFound": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "How many assets match."
+          },
+          "totalFoundIsLowerBound": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "True when totalFound is a minimum, not an exact count."
+          },
+          "totalFoundNote": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why totalFound is a minimum."
+          },
+          "usage": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How to read or refine the results."
+          },
+          "personaScopeApplied": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "True when results were limited to the active persona's asset types."
+          },
+          "personaScopeEntityTypes": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "The asset types the persona limited results to."
+          },
+          "hasMore": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "True when more results exist; pass nextCursor to get them."
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor for the next page."
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How to get more results, or why there are none."
+          }
+        }
       }
     },
     {
@@ -286,7 +598,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Get detailed information about one or more entities. Pass a single 'entityType' + 'fqn', or 'entities' to read up to 10 in one call - prefer that over repeated single calls when you already hold several FQNs. Includes custom properties (returned under the 'extension' field). Certification is returned with its validity already resolved, e.g. 'Certification.Gold (EXPIRED 2026-07-29)', so a lapsed badge cannot be mistaken for a live one. IMPORTANT: Use the 'fullyQualifiedName' and 'entityType' values directly from search_metadata or semantic_search results — do not construct the FQN manually. Response is optimized for LLM context: verbose index/noise metadata fields are excluded. Descriptions (entity-level and per-column) are returned in FULL and are never truncated — total response size is bounded by column pagination instead. Only the raw schema DDL and dbt model SQL carry a large safety cap (~30000 characters, flagged with 'schemaDefinitionTruncated' or 'sqlTruncated' inside 'dataModel') to keep the response retrievable; realistic DDL/SQL is well under this. For wide entities (many columns), the 'columns' array is paginated: when it is capped the response sets 'columnsTruncated' with 'totalColumns', 'returnedColumns', 'columnOffset' and 'hasMoreColumns'. When 'hasMoreColumns' is true, fetch the next page by calling again with 'columnOffset' set to the previous 'columnOffset' + 'returnedColumns'; when it is false there are no further columns to retrieve. Use 'include' to fold lineage and data-quality health into this call rather than following up with get_entity_lineage or a test-suite lookup. Metrics form a hierarchy of variants: a child metric returns its 'parent', and a parent returns 'childrenCount' and 'children', where each child carries its 'metricExpression' (for the first 25 children; 'childrenExpressionsTruncated' is set beyond that). Pick the variant that fits the question from 'children' instead of reading each one.",
+      "description": "Get detailed information about one or more entities. Pass a single 'entityType' + 'fqn', or 'entities' to read up to 10 in one call - prefer that over repeated single calls when you already hold several FQNs. Includes custom properties (returned under the 'extension' field). Certification is returned with its validity already resolved, e.g. 'Certification.Gold (EXPIRED 2026-07-29)', so a lapsed badge cannot be mistaken for a live one. IMPORTANT: Use the 'fullyQualifiedName' and 'entityType' values directly from search_metadata or semantic_search results — do not construct the FQN manually. Response is optimized for LLM context: verbose index/noise metadata fields are excluded. Entity and column descriptions keep their full text. Entity SQL and code use a shared allowance based on the configured response cap and measured in JSON-escaped characters. The truncation flag appears next to the capped text: 'schemaDefinitionTruncated' for table DDL, 'sqlTruncated' inside table 'dataModel' or on a dashboard data model, 'codeTruncated' for stored procedure code (inside 'storedProcedureCode' or at the top level), 'queryTruncated' for query SQL, and 'taskSQLTruncated' on each affected pipeline task. A batch with 'truncated': true still carries usable results in 'entities'. See the 'entities' parameter for how to retry omitted entries. For wide entities (many columns), the 'columns' array is paginated: when it is capped the response sets 'columnsTruncated' with 'totalColumns', 'returnedColumns', 'columnOffset' and 'hasMoreColumns'. When 'hasMoreColumns' is true, fetch the next page by calling again with 'columnOffset' set to the previous 'columnOffset' + 'returnedColumns'; when it is false there are no further columns to retrieve. Use 'include' to fold lineage and data-quality health into this call rather than following up with get_entity_lineage or a test-suite lookup. Metrics form a hierarchy of variants: a child metric returns its 'parent', and a parent returns 'childrenCount' and 'children', where each child carries its 'metricExpression' (for the first 25 children; 'childrenExpressionsTruncated' is set beyond that). Pick the variant that fits the question from 'children' instead of reading each one.",
       "parameters": {
         "description": "Use 'fullyQualifiedName' and 'entityType' from search results directly.",
         "type": "object",
@@ -315,17 +627,36 @@
                 "lineage",
                 "quality",
                 "context",
-                "content"
+                "content",
+                "skillPackage"
               ]
             },
-            "description": "Extra sections to fold into this response instead of making another call. 'lineage' adds the immediate upstream and downstream FQNs plus 'hasMoreUpstream'/'hasMoreDownstream', so you can tell a complete graph from the first hop of a chain. 'quality' adds the test suite's pass/fail summary including a 'neverRun' count, so a suite whose tests never executed is not mistaken for a clean one. 'context' adds the asset's Context Profile - attached glossary terms and articles plus the structural context (for a table: primary and foreign keys, frequent joins, partitions) - which is what to use before generating SQL against an asset. 'content' adds the body of a knowledge item such as an article; with 'query' it returns only the passages that answer that question rather than the whole document. Requesting only 'content' requires VIEW_BASIC and returns identity plus the content section; combining it with entity details or other sections requires VIEW_ALL. 'context' already contains a lineage summary, so requesting it together with 'lineage' returns the same neighbours twice. Each section degrades on its own: if one cannot be read you get a note in its slot, not a failed call. Use get_entity_lineage instead when you need lineage depth or transformation SQL."
+            "description": "Extra sections to fold into this response instead of making another call. 'lineage' adds the immediate upstream and downstream FQNs plus 'hasMoreUpstream'/'hasMoreDownstream', so you can tell a complete graph from the first hop of a chain. 'quality' adds the test suite's pass/fail summary including a 'neverRun' count, so a suite whose tests never executed is not mistaken for a clean one. 'context' adds the asset's Context Profile - attached glossary terms and articles plus the structural context (for a table: primary and foreign keys, frequent joins, partitions) - which is what to use before generating SQL against an asset. 'content' adds the body of a knowledge item such as an article; with 'query' it returns only the passages that answer that question rather than the whole document. For aiSkill, 'content' returns the latest registry-approved Markdown or a pinned nextUri for oversized instructions, and requires VIEW_ALL on the live skill. Use 'skillPackage' as the sole include for a manifest of the approved revision and its digests. Pass skillFilePath (including SKILL.md) for exact text. Follow nextOffset with skillRevision to assemble large text. Requesting only 'content' for other types requires VIEW_BASIC and returns identity plus the content section; combining it with entity details or other sections requires VIEW_ALL. 'context' already contains a lineage summary, so requesting it together with 'lineage' returns the same neighbours twice. Each section degrades on its own: if one cannot be read you get a note in its slot, not a failed call. Use get_entity_lineage instead when you need lineage depth or transformation SQL."
+          },
+          "skillFilePath": {
+            "type": "string",
+            "description": "Exact package-relative filename to read with include=['skillPackage']. Use SKILL.md for instructions. Omit to list the manifest."
+          },
+          "skillFileOffset": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Zero-based file index in an aiSkill manifest. On later pages pass skillRevision from the first page."
+          },
+          "skillRevision": {
+            "type": "string",
+            "description": "With include=['skillPackage'], the opaque revision from the approved package manifest or text response. A superseded revision returns not found. Pass it on all related reads."
+          },
+          "skillTextOffset": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "With skillFilePath, resume at the returned nextOffset (UTF-16 code units) and supply the same skillRevision. Defaults to 0."
           },
           "entities": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "Read several entities in ONE call. Each item is 'entityType:fqn', e.g. 'table:sample_data.ecommerce_db.shopify.dim_address'. Maximum 10 per call. Prefer this over repeated single calls when a search returned multiple assets worth inspecting. Each entity resolves independently: an unknown type, a missing asset or a permission denial returns an 'error' entry for that one entity instead of failing the whole call. When 'entities' is used the response is {entities:[...], requested, returned}; 'include' applies to every entity."
+            "description": "Read several entities in ONE call. Each item is 'entityType:fqn', e.g. 'table:sample_data.ecommerce_db.shopify.dim_address'. Maximum 10 per call. Prefer this over repeated single calls when a search returned multiple assets worth inspecting. Each entity resolves independently: an unknown type, a missing asset or a permission denial returns an 'error' entry for that one entity instead of failing the whole call. The response has 'entities', 'requested' and 'returned'. 'include' applies to every entity. If the batch exceeds the response budget, it also has 'truncated': true, an 'omitted' count and a 'message'. Keep using the entries in 'entities'. Positions are preserved, and 'returned' counts all slots, including errors and omissions. An omitted slot has {index, requested, omitted:true}, where 'index' is zero-based and 'requested' is capped at 200 characters. Error entries in a truncated batch use the same reference limit. Retry omitted entries in a separate call. If an entry alone is too large, try a smaller 'columnLimit' or fewer 'include' sections."
           },
           "query": {
             "type": "string",
@@ -349,6 +680,47 @@
           }
         },
         "required": []
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "entityType": {
+            "description": "The entity type, on a content-only read."
+          },
+          "fullyQualifiedName": {
+            "description": "The entity's fully qualified name. A single read returns the entity's own fields at the top level."
+          },
+          "content": {
+            "description": "The entity's text content, when include asks for it."
+          },
+          "lineage": {
+            "description": "Lineage summary, when include asks for it."
+          },
+          "quality": {
+            "description": "Data quality summary, when include asks for it."
+          },
+          "context": {
+            "description": "AI context, when include asks for it."
+          },
+          "totalColumns": {
+            "description": "How many columns the table has."
+          },
+          "returnedColumns": {
+            "description": "How many columns are returned."
+          },
+          "hasMoreColumns": {
+            "description": "True when more columns can be read with columnOffset."
+          },
+          "entities": {
+            "description": "On a batch read, one item per requested entity: the entity, or an error for it."
+          },
+          "requested": {
+            "description": "On a batch read, how many entities were asked for."
+          },
+          "returned": {
+            "description": "On a batch read, how many were returned."
+          }
+        }
       }
     },
     {
@@ -384,6 +756,60 @@
           }
         },
         "required": []
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "format": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "json or markdown."
+          },
+          "content": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "This part of the persona's context document."
+          },
+          "part": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The part returned."
+          },
+          "totalParts": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "How many parts the document has."
+          },
+          "hasMore": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "True when later parts exist."
+          },
+          "fingerprint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Changes when the document changes."
+          },
+          "instructions": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The persona's prompt, on part 1."
+          }
+        }
       }
     },
     {
@@ -435,6 +861,74 @@
           }
         },
         "required": []
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Who you are signed in as."
+          },
+          "teams": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "Your teams."
+          },
+          "roles": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "Your roles."
+          },
+          "inheritedRoles": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "Roles you get through your teams."
+          },
+          "domains": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "Your domains."
+          },
+          "persona": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Your active persona."
+          },
+          "owned": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Assets you own: total count, recent ones and counts by type."
+          },
+          "followed": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Assets you follow."
+          },
+          "warnings": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "Parts that could not be read."
+          }
+        }
       }
     },
     {
@@ -472,6 +966,46 @@
         "required": [
           "query"
         ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "Glossary terms, metrics and articles that match the question."
+          },
+          "candidateAssets": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "Assets those items point to."
+          },
+          "format": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "markdown, when markdown was asked for."
+          },
+          "content": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The markdown answer."
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why nothing was found."
+          }
+        }
       }
     },
     {
@@ -505,6 +1039,95 @@
           }
         },
         "required": ["entityType", "fqn"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "format": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "markdown, when markdown was asked for."
+          },
+          "content": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The markdown answer."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The concept's name."
+          },
+          "fullyQualifiedName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The concept's fully qualified name."
+          },
+          "entityType": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "glossaryTerm or metric."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The definition."
+          },
+          "glossaryTerms": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "Related glossary terms."
+          },
+          "metrics": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "Related metrics."
+          },
+          "articles": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "Related articles."
+          },
+          "upstream": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "Upstream assets."
+          },
+          "downstream": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "Downstream assets."
+          },
+          "tags": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "Tags on the concept."
+          }
+        }
       }
     },
     {
@@ -516,7 +1139,7 @@
         "idempotentHint": false,
         "openWorldHint": false
       },
-      "description": "Create a new entity through the repository registered for its entityType. This tool never modifies an existing entity; a name that is already taken fails. Use patch_entity for every edit. Fields every type shares are top-level parameters; fields specific to the entity go in 'attributes'. Call describe_entity_type first when the requirements are not known. Reference-valued attributes take EntityReference objects naming the target, such as {'type': 'glossary', 'fullyQualifiedName': 'Finance'}; an id may be given instead of the name. Unknown entity types and attributes are rejected before anything is written. Entity types whose resource endpoint performs required authentication, scheduling, specialized authorization, or secret-handling work are rejected with the dedicated API to use. To create a test case use create_test_case; for lineage use create_lineage. A Knowledge Center article is entityType 'page' with attributes {\"pageType\": \"Article\", \"page\": {}}, its markdown body in 'description', the assets it documents in 'relatedEntities' and an optional 'parent' page to nest it under. Writes take effect immediately - confirm the target with the user before calling. An entity that needs approval, such as a glossary term whose glossary has reviewers, starts in review: when the response has an entityStatus of Draft or In Review and lists reviewers, tell the user it was submitted to those reviewers for approval instead of reporting it as created.",
+      "description": "Create a new entity through the repository registered for its entityType. This tool never modifies an existing entity; a name that is already taken fails. Use patch_entity for every edit. Fields every type shares are top-level parameters; fields specific to the entity go in 'attributes'. Call describe_entity_type first when the requirements are not known. Reference-valued attributes take EntityReference objects naming the target, such as {'type': 'glossary', 'fullyQualifiedName': 'Finance'}; an id may be given instead of the name. Unknown entity types, parameters, and attributes are rejected before anything is written. Entity types whose resource endpoint performs required authentication, scheduling, specialized authorization, or secret-handling work are rejected with the dedicated API to use. To create a test case use create_test_case; for lineage use create_lineage. A Knowledge Center article is entityType 'page' with attributes {\"pageType\": \"Article\", \"page\": {}}, its markdown body in 'description', the assets it documents in 'relatedEntities' and an optional 'parent' page to nest it under. Writes take effect immediately - confirm the target with the user before calling. An entity that needs approval, such as a glossary term whose glossary has reviewers, starts in review: when the response has an entityStatus of Draft or In Review and lists reviewers, tell the user it was submitted to those reviewers for approval instead of reporting it as created.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -539,16 +1162,83 @@
           "owners": {
             "type": "array",
             "items": {
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "user",
+                        "team"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "type"
+                  ]
+                }
+              ]
             },
-            "description": "User or team names to own the entity, e.g. ['john.doe', 'Data Platform']. A name that resolves to neither fails the call."
+            "description": "User or team names or REST EntityReference objects to own the entity."
           },
           "tags": {
             "type": "array",
             "items": {
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "tagFQN": {
+                      "type": "string",
+                      "description": "Fully qualified name of a tag or glossary term, such as 'PII.Sensitive'."
+                    },
+                    "source": {
+                      "type": "string",
+                      "enum": [
+                        "Classification",
+                        "Glossary"
+                      ],
+                      "default": "Classification"
+                    },
+                    "labelType": {
+                      "type": "string",
+                      "enum": [
+                        "Manual",
+                        "Propagated",
+                        "Automated",
+                        "Derived",
+                        "Generated"
+                      ],
+                      "default": "Manual"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "Suggested",
+                        "Confirmed"
+                      ],
+                      "default": "Confirmed"
+                    }
+                  },
+                  "required": [
+                    "tagFQN"
+                  ]
+                }
+              ]
             },
-            "description": "Tag FQNs to apply, e.g. ['PII.Sensitive', 'Tier.Tier1']."
+            "description": "Classification tag FQNs such as PII.Sensitive, or REST TagLabel objects."
           },
           "domains": {
             "type": "array",
@@ -560,9 +1250,33 @@
           "reviewers": {
             "type": "array",
             "items": {
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "user",
+                        "team"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "type"
+                  ]
+                }
+              ]
             },
-            "description": "User or team names to review the entity."
+            "description": "User or team names or REST EntityReference objects to review the entity."
           },
           "extension": {
             "type": "object",
@@ -570,13 +1284,32 @@
           },
           "attributes": {
             "type": "object",
-            "description": "Fields specific to this entityType. Values match the entity schema returned by describe_entity_type. EntityReference fields use objects such as {'type': 'glossary', 'fullyQualifiedName': 'Finance'} or {'type': 'glossary', 'id': '<uuid>'}; arrays of references use arrays of those objects."
+            "description": "Fields specific to this entityType. Values match the entity schema returned by describe_entity_type. EntityReference fields use objects such as {'type': 'glossary', 'fullyQualifiedName': 'Finance'} or {'type': 'glossary', 'id': '<uuid>'}; arrays of references use arrays of those objects. Use FQNs or entity references for dataProducts. For spreadsheets, the REST parent field is an alias for directory."
           }
         },
         "required": [
           "entityType",
           "name"
-        ]
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "_operation": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "created."
+          },
+          "id": {
+            "description": "The new entity's id. The entity's own fields are at the top level."
+          },
+          "fullyQualifiedName": {
+            "description": "The new entity's fully qualified name."
+          }
+        }
       }
     },
     {
@@ -600,6 +1333,100 @@
         "required": [
           "entityType"
         ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "entityType": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The entity type described."
+          },
+          "attributes": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "Fields create_entity accepts, each with name, type and whether it is required."
+          },
+          "sharedParameters": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "Parameters every create takes."
+          },
+          "alsoRequired": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "Fields required besides the shared ones."
+          },
+          "conditionalRequirements": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "Fields required only in some cases."
+          }
+        }
+      }
+    },
+    {
+      "name": "create_term_relation",
+      "title": "Create Term Relation",
+      "description": "Add one typed relationship from a glossary term to another, recorded as AI-suggested. The other term shows the inverse, such as hasPart for partOf. Pick relationType from the relationship types that search_metadata lists with entityType='relationshipType'. Requires ViewAll on both terms and EditAll on the source. Writes take effect immediately - confirm the terms and the type with the user before calling. When an approval workflow holds the write instead, the response has _operation \"pendingApproval\" and a changeRequestId, and nothing changes until a reviewer approves: tell the user it was submitted for approval, not applied.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "sourceTermFqn": {
+            "type": "string",
+            "description": "fullyQualifiedName of the term the relationship starts from. This term is edited."
+          },
+          "targetTermFqn": {
+            "type": "string",
+            "description": "fullyQualifiedName of the term it points to."
+          },
+          "relationType": {
+            "type": "string",
+            "description": "Name of a relationship type, such as partOf. Read as: source partOf target. broader means the target is the broader term."
+          }
+        },
+        "required": [
+          "sourceTermFqn",
+          "targetTermFqn",
+          "relationType"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "_operation": {
+            "description": "updated, unchanged when the source already has this relationship to the target, or pendingApproval when it has not been applied."
+          },
+          "id": {
+            "description": "Source term identifier."
+          },
+          "fullyQualifiedName": {
+            "description": "Source term name."
+          },
+          "version": {
+            "description": "Published source version."
+          },
+          "changeRequestId": {
+            "description": "Review request when approval is pending."
+          }
+        }
       }
     },
     {
@@ -633,6 +1460,63 @@
           "fqn",
           "patch"
         ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "entityType": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The entity type patched."
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The entity's id."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The entity's name."
+          },
+          "fullyQualifiedName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The entity's fully qualified name."
+          },
+          "version": {
+            "description": "The entity's version after the patch."
+          },
+          "_operation": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "updated, or pendingApproval when an approval workflow holds the change."
+          },
+          "changed": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "Fields the patch changed; each changed field is also returned with its new value."
+          },
+          "changeRequestId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The held change, when _operation is pendingApproval."
+          }
+        }
       }
     },
     {
@@ -643,7 +1527,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Get a compact lineage graph (upstream/downstream dependencies) of a specific entity. Use this for root cause (upstream entities) or impact (downstream entities) analysis and explaining dependencies between entities. The default response is table-level and small: each edge carries the connected assets' names, FQNs, types and relationship info (pipeline or sql). Transformation SQL is NOT included by default because it dominates response size; an edge that has SQL is marked with 'hasSql': true, so re-call with includeSql=true only for the specific question that needs the transformation text. For the lineage of one column, pass 'column' (its FQN): only the edges carrying that column come back, followed across renames. Set includeColumnLineage=true only when the user explicitly needs every column mapping on every edge. When a response has 'hasMore', pass its 'nextCursor' as 'cursor' for the next page of edges. Lineage nodes are individually authorized: any node you lack permission to view is removed, along with any node only reachable through it, and 'hiddenNodes' reports how many - so a graph with 'hiddenNodes' above 0 is a partial view, not the complete lineage. If the graph exceeded the authorization limit, nodes past it are removed unchecked and 'hiddenNodesUnchecked' is true; reduce the depths for a fully authorized graph. An edge whose pipeline you cannot view keeps its 'relationshipType' but omits the pipeline's name, FQN and description. Temp-table hops ('tempLineageTables') are names parsed from the transformation and are returned only with includeSql=true.",
+      "description": "Get a compact lineage graph (upstream/downstream dependencies) of a specific entity. Use this for root cause (upstream entities) or impact (downstream entities) analysis and explaining dependencies between entities. The default response is table-level and small: each edge carries the connected assets' names, FQNs, types and relationship info (pipeline or sql). Transformation SQL is NOT included by default because it dominates response size; an edge that has SQL is marked with 'hasSql': true, so re-call with includeSql=true only for the specific question that needs the transformation text. For the lineage of one column, pass 'column' (its FQN): only the edges carrying that column come back, followed across renames. Set includeColumnLineage=true only when the user explicitly needs every column mapping on every edge. When a response has 'hasMore', pass its 'nextCursor' as 'cursor' for the next page of edges. To keep only edges leading to certain asset types, services or owners (e.g. tables only, no dashboards), pass entityTypes, excludeEntityTypes, services or owners; 'filteredEdges' counts the edges they left out. Lineage nodes are individually authorized: any node you lack permission to view is removed, along with any node only reachable through it, and 'hiddenNodes' reports how many - so a graph with 'hiddenNodes' above 0 is a partial view, not the complete lineage. If the graph exceeded the authorization limit, nodes past it are removed unchecked and 'hiddenNodesUnchecked' is true; reduce the depths for a fully authorized graph. An edge whose pipeline you cannot view keeps its 'relationshipType' but omits the pipeline's name, FQN and description. Temp-table hops ('tempLineageTables') are names parsed from the transformation and are returned only with includeSql=true. An edge whose source or target asset is soft-deleted stays in the graph with 'fromDeleted': true or 'toDeleted': true on that end.",
       "parameters": {
         "description": "Fqn is the fully qualified name of the entity. Entity type could be table, topic etc.",
         "type": "object",
@@ -679,6 +1563,34 @@
             "type": "string",
             "description": "Opaque pagination token. When a response has 'hasMore', pass its 'nextCursor' here with the same other arguments to get the next page of edges. Omit for the first page."
           },
+          "entityTypes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Keep only edges leading to these entity types, e.g. [\"table\"] for tables only. An edge is judged by the asset it leads to (the target downstream, the source upstream), so a kept edge can start at an asset of another type."
+          },
+          "excludeEntityTypes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Drop edges leading to these entity types, e.g. [\"dashboard\"]. Judged the same way as entityTypes."
+          },
+          "services": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Keep only edges leading to assets of these services, by service name."
+          },
+          "owners": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Keep only edges leading to assets owned by one of these users or teams, by the 'name' in an asset's owners. An owner inherited from a schema or database counts; members of an owning team do not."
+          },
           "includeSql": {
             "type": "boolean",
             "default": false,
@@ -689,6 +1601,158 @@
           "entityType",
           "fqn"
         ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "root": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The entity whose lineage this is."
+          },
+          "rootId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its id."
+          },
+          "rootType": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its entity type."
+          },
+          "upstream": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "Upstream edges."
+          },
+          "downstream": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "Downstream edges."
+          },
+          "totalEdges": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Edges found."
+          },
+          "returnedEdges": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Edges returned."
+          },
+          "edgesTruncated": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "True when edges were cut to fit."
+          },
+          "hiddenNodes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Nodes left out because you cannot view them."
+          },
+          "hiddenNodesUnchecked": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "True when visibility of some nodes was not checked."
+          },
+          "upstreamReturned": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Upstream edges returned."
+          },
+          "upstreamTotal": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Upstream edges found."
+          },
+          "downstreamReturned": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Downstream edges returned."
+          },
+          "downstreamTotal": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Downstream edges found."
+          },
+          "oversizedEdges": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "Edges left out because each alone was too large."
+          },
+          "columnUnmappedEdges": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Edges with no mapping for the requested column."
+          },
+          "filteredEdges": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Edges left out by entityTypes, excludeEntityTypes, services or owners."
+          },
+          "truncated": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "True when the result was cut to fit."
+          },
+          "hasMore": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "True when more results exist; pass nextCursor to get them."
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor for the next page."
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How to get more results, or why there are none."
+          }
+        }
       }
     },
     {
@@ -745,12 +1809,134 @@
             "required": [
               "type"
             ]
+          },
+          "description": {
+            "type": "string",
+            "description": "Description stored on the lineage edge. Use the same value if also setting lineageDetails.description."
+          },
+          "lineageDetails": {
+            "description": "Caller-supplied REST lineage details, including SQL, column mappings, and an optional pipeline or stored procedure.",
+            "type": "object",
+            "properties": {
+              "sqlQuery": {
+                "description": "SQL used for transformation.",
+                "type": "string"
+              },
+              "columnsLineage": {
+                "description": "Lineage information of how upstream columns were combined to get downstream column.",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "fromColumns": {
+                      "description": "One or more source columns identified by fully qualified column name used by transformation function to create destination column.",
+                      "type": "array",
+                      "items": {
+                        "description": "A unique name that identifies an entity. Example for table 'DatabaseService.Database.Schema.Table'.",
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 3072
+                      }
+                    },
+                    "toColumn": {
+                      "description": "Destination column identified by fully qualified column name created by the transformation of source columns.",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 3072
+                    },
+                    "function": {
+                      "description": "Transformation function applied to source columns to create destination column. That is `function(fromColumns) -> toColumn`.",
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "pipeline": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "pipeline",
+                      "storedProcedure"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "type"
+                ],
+                "description": "Pipeline or stored procedure linked to this edge."
+              },
+              "description": {
+                "description": "description of lineage",
+                "type": "string"
+              },
+              "source": {
+                "description": "Lineage type describes how a lineage was created.",
+                "type": "string",
+                "enum": [
+                  "Manual",
+                  "ViewLineage",
+                  "QueryLineage",
+                  "PipelineLineage",
+                  "DashboardLineage",
+                  "DbtLineage",
+                  "SparkLineage",
+                  "OpenLineage",
+                  "ExternalTableLineage",
+                  "CrossDatabaseLineage",
+                  "DashboardChartLineage"
+                ],
+                "default": "Manual"
+              },
+              "tempLineageTables": {
+                "description": "Lineage path through temporary/intermediate tables. Each element represents a hop with fromEntity and toEntity fields.",
+                "type": "array",
+                "items": {
+                  "description": "A single hop in a temporary table lineage path.",
+                  "type": "object",
+                  "properties": {
+                    "fromEntity": {
+                      "description": "Source entity or table name for this hop.",
+                      "type": "string"
+                    },
+                    "toEntity": {
+                      "description": "Target entity or table name for this hop.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "fromEntity",
+                    "toEntity"
+                  ]
+                }
+              }
+            },
+            "additionalProperties": false
           }
         },
         "required": [
           "fromEntity",
           "toEntity"
-        ]
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Confirms the edge was created."
+          }
+        }
       }
     },
     {
@@ -795,6 +1981,46 @@
         "required": [
           "entityType"
         ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "Test definitions."
+          },
+          "paging": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Paging details."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "How many test definitions exist."
+          },
+          "hasMore": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "True when more exist; pass nextCursor to get them."
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor for the next page."
+          }
+        }
       }
     },
     {
@@ -814,6 +2040,10 @@
             "type": "string",
             "description": "Name of the test case. Either the user tells the name or auto generate a name based on the test definition and entity fqn."
           },
+          "displayName": {
+            "type": "string",
+            "description": "Human-readable display name. When omitted, a new test case uses its name and an existing test case keeps its display name."
+          },
           "fqn": {
             "type": "string",
             "description": "Fully qualified name of the table for which the test case is being added. Always use the table FQN, not the column FQN."
@@ -832,7 +2062,50 @@
           },
           "description": {
             "type": "string",
-            "description": "Description of the test case. This can be auto generated based on entity details, the test definition and type of test."
+            "description": "Description of the test case. When omitted, a new test case uses the default description and an existing test case keeps its description."
+          },
+          "tags": {
+            "type": "array",
+            "description": "Tag labels to apply. Use the same TagLabel objects as the REST CreateTestCase request.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "tagFQN": {
+                  "type": "string",
+                  "description": "Fully qualified name of a tag or glossary term, such as 'PII.Sensitive'."
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "Classification",
+                    "Glossary"
+                  ],
+                  "default": "Classification"
+                },
+                "labelType": {
+                  "type": "string",
+                  "enum": [
+                    "Manual",
+                    "Propagated",
+                    "Automated",
+                    "Derived",
+                    "Generated"
+                  ],
+                  "default": "Manual"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "Suggested",
+                    "Confirmed"
+                  ],
+                  "default": "Confirmed"
+                }
+              },
+              "required": [
+                "tagFQN"
+              ]
+            }
           },
           "parameterValues": {
             "type": "array",
@@ -855,14 +2128,129 @@
                 "value"
               ]
             }
+          },
+          "owners": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "user",
+                        "team"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "type"
+                  ]
+                }
+              ]
+            },
+            "description": "User or team names or REST EntityReference objects to own the entity."
+          },
+          "reviewers": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "user",
+                        "team"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "type"
+                  ]
+                }
+              ]
+            },
+            "description": "User or team names or REST EntityReference objects to review the entity."
+          },
+          "dataQualityDimension": {
+            "description": "Name of the data quality dimension this test case belongs to. When not set, it defaults to the dimension of the test definition. Any dimension registered in Settings > Preferences > Data Quality can be used, system and custom alike.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "computePassedFailedRowCount": {
+            "description": "Compute the passed and failed row count for the test case.",
+            "type": "boolean",
+            "default": false
+          },
+          "useDynamicAssertion": {
+            "description": "If the test definition supports it, use dynamic assertion to evaluate the test case.",
+            "type": "boolean",
+            "default": false
+          },
+          "dimensionColumns": {
+            "description": "List of columns to group test results by dimensions. When specified, the test will be executed both overall and grouped by these columns to provide fine-grained data quality insights.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "topDimensions": {
+            "description": "Number of top dimension values to show before grouping the rest as Others. Controls the cardinality of dimensional test results. Defaults to 5 when not specified.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 5
           }
         },
         "required": [
           "name",
           "fqn",
-          "testDefinitionName",
-          "parameterValues"
-        ]
+          "testDefinitionName"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "_operation": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "created, updated, or pendingApproval when an approval workflow holds the change."
+          },
+          "changeRequestId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The held change, when _operation is pendingApproval."
+          },
+          "fullyQualifiedName": {
+            "description": "The test case's fully qualified name. Its own fields are at the top level."
+          }
+        }
       }
     },
     {
@@ -914,6 +2302,74 @@
           "fqn",
           "entityType"
         ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "fqn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The asset analysed."
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "failed when a failing test was found, otherwise success."
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What was found."
+          },
+          "upstreamDepth": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Upstream levels searched."
+          },
+          "downstreamDepth": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Downstream levels searched."
+          },
+          "upstreamAnalysis": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Failing tests upstream and the assets that produce them."
+          },
+          "downstreamAnalysis": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Assets downstream that the failures may affect."
+          },
+          "truncated": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "True when the analysis was cut to fit."
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How to narrow the analysis when it was cut."
+          }
+        }
       }
     },
     {
@@ -950,6 +2406,60 @@
         "required": [
           "query"
         ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "format": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The result format."
+          },
+          "queryType": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "SELECT, ASK, CONSTRUCT or DESCRIBE."
+          },
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The query result."
+          },
+          "truncated": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "True when the result was cut to fit."
+          },
+          "byteCount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Size of the result in bytes."
+          },
+          "warning": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A note on the query."
+          },
+          "completeness": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Whether results you cannot view were left out."
+          }
+        }
       }
     },
     {
@@ -987,6 +2497,60 @@
           "entityId",
           "entityType"
         ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "entityUri": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The entity's IRI."
+          },
+          "depth": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Hops walked."
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Most edges returned."
+          },
+          "edges": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "Edges to neighbouring entities."
+          },
+          "triples": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The neighbourhood as RDF."
+          },
+          "truncated": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "True when the result was cut to fit."
+          },
+          "byteCount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Size of the result in bytes."
+          }
+        }
       }
     },
     {
@@ -1023,6 +2587,53 @@
         "required": [
           "tagFqn"
         ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "tagFqn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The tag or glossary term searched."
+          },
+          "entityTypeFilter": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The entity type results were limited to."
+          },
+          "results": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "Tagged entities."
+          },
+          "returnedCount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "How many are in results."
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Most results returned."
+          },
+          "offset": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Results skipped."
+          }
+        }
       }
     },
     {
@@ -1064,6 +2675,74 @@
             "description": "Cap on the report body size in bytes. Defaults to the server's MCP response budget, which is also the maximum; min 1024."
           }
         }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "entity or full-graph."
+          },
+          "entityUri": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The entity validated, for an entity run."
+          },
+          "conforms": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "True when no shape was violated."
+          },
+          "violationCount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "How many violations were found."
+          },
+          "format": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The report format."
+          },
+          "mediaType": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The report media type."
+          },
+          "report": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The validation report."
+          },
+          "truncated": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "True when the report was cut to fit."
+          },
+          "byteCount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Size of the report in bytes."
+          }
+        }
       }
     },
     {
@@ -1094,6 +2773,60 @@
           "maxBytes": {
             "type": "integer",
             "description": "Cap on the body size in bytes. Defaults to the server's MCP response budget, which is also the maximum; min 1024."
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "term, full-ontology or describe."
+          },
+          "resource": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The term or resource described."
+          },
+          "format": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The result format."
+          },
+          "mediaType": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The result media type."
+          },
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The ontology content."
+          },
+          "truncated": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "True when the result was cut to fit."
+          },
+          "byteCount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Size of the result in bytes."
           }
         }
       }

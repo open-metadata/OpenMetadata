@@ -1,0 +1,9 @@
+{
+  "$id": "https://open-metadata.org/schema/entity/column/topicField.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Topic Field Type",
+  "$comment": "@om-entity-type",
+  "description": "This schema defines the type for topic schema field context to support custom properties extension.",
+  "type": "object",
+  "properties": {}
+}

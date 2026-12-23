@@ -22,7 +22,7 @@ import json
 import os
 import shutil
 import traceback
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
 
@@ -31,6 +31,7 @@ from pydantic import ValidationError
 from metadata.config.common import ConfigModel
 from metadata.entity_resolution.engine import EntityResolver
 from metadata.entity_resolution.table import TableResolver
+from metadata.generated.schema.api.data.createQuery import CreateQueryRequest
 from metadata.generated.schema.entity.data.database import Database
 from metadata.generated.schema.entity.data.table import (
     ColumnJoins,
@@ -83,6 +84,7 @@ class MetadataUsageBulkSink(BulkSink):
         metadata: OpenMetadata,
         *,
         table_service_types: dict[str, str] | None = None,
+        life_cycle_query_type: Callable[[CreateQueryRequest], str | None] = get_query_type,
     ):
         super().__init__()
         self.config = config
@@ -90,6 +92,7 @@ class MetadataUsageBulkSink(BulkSink):
         self.wrote_something = False
         self.metadata = metadata
         self.table_service_types = table_service_types or {}
+        self.life_cycle_query_type = life_cycle_query_type
         self.table_join_dict = {}
         self.table_usage_map = {}
         self.today = datetime.today().strftime("%Y-%m-%d")
@@ -417,7 +420,7 @@ class MetadataUsageBulkSink(BulkSink):
                     user = self.metadata.get_cached_user_reference(name=model_str(create_query.users[0]))
                 elif create_query.usedBy:
                     process_user = create_query.usedBy[0]
-                query_type = get_query_type(create_query=create_query)
+                query_type = self.life_cycle_query_type(create_query)
                 if query_type:
                     access_details = AccessDetails(
                         timestamp=Timestamp(create_query.queryDate.root),
@@ -428,7 +431,8 @@ class MetadataUsageBulkSink(BulkSink):
                     if not life_cycle_attr or life_cycle_attr.timestamp.root < access_details.timestamp.root:
                         setattr(life_cycle, query_type, access_details)
 
-            self.metadata.patch_life_cycle(entity=table_entity, life_cycle=life_cycle)
+            if any((life_cycle.created, life_cycle.updated, life_cycle.accessed)):
+                self.metadata.patch_life_cycle(entity=table_entity, life_cycle=life_cycle)
 
         except Exception as err:
             error = f"Unable to get life cycle data for table {table_entity.fullyQualifiedName}: {err}"

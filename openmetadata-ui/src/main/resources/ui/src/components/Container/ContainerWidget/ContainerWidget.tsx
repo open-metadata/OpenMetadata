@@ -71,6 +71,9 @@ export const ContainerWidget = () => {
       hasGlossaryTermEditAccess={editGlossaryTermsPermission}
       hasTagEditAccess={editTagsPermission}
       isReadOnly={Boolean(deleted)}
+      // A revisited container is served from the query cache with no loader in
+      // between, so without a key the previous container's expanded rows carry over.
+      key={containerData?.id}
       onUpdate={handleUpdateDataModel}
     />
   );

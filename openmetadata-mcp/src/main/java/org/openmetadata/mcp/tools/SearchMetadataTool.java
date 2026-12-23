@@ -3,7 +3,6 @@ package org.openmetadata.mcp.tools;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.search.EntityBuilderConstant.MAX_RESULT_HITS;
 import static org.openmetadata.service.search.SearchClient.DATA_ASSET_SEARCH_ALIAS;
-import static org.openmetadata.service.search.SearchClient.GLOBAL_SEARCH_ALIAS;
 import static org.openmetadata.service.security.DefaultAuthorizer.getSubjectContext;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -25,6 +24,7 @@ import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
+import org.openmetadata.mcp.AiSkillResource;
 import org.openmetadata.mcp.util.McpParams;
 import org.openmetadata.mcp.util.McpResponseTrim;
 import org.openmetadata.mcp.util.PageCursor;
@@ -32,11 +32,15 @@ import org.openmetadata.mcp.util.ResponseBudget;
 import org.openmetadata.schema.search.SearchRequest;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.AISkillRepository;
 import org.openmetadata.service.limits.Limits;
+import org.openmetadata.service.search.SearchAccessDecision;
+import org.openmetadata.service.search.lineage.SearchHitLineageFilter;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.mask.TestCaseSearchMasker;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
+import org.openmetadata.service.util.FullyQualifiedName;
 
 @Slf4j
 public class SearchMetadataTool implements McpTool {
@@ -49,7 +53,10 @@ public class SearchMetadataTool implements McpTool {
   private static final Set<String> REFERENCE_LIST_FIELDS = Set.of("owners", "domains");
   private static final Set<String> TAG_FIELDS = Set.of("tier", "tags");
   private static final String CERTIFICATION_FIELD = "certification";
+  private static final String LIFE_CYCLE_FIELD = "lifeCycle";
   private static final String UPSTREAM_LINEAGE_FIELD = "upstreamLineage";
+  private static final Set<String> LINEAGE_FIELDS =
+      Set.of(UPSTREAM_LINEAGE_FIELD, "lineageSqlQueries");
   private static final String FROM_ENTITY_KEY = "fromEntity";
   private static final String PIPELINE_KEY = "pipeline";
   private static final String PIPELINE_ENTITY_TYPE_KEY = "pipelineEntityType";
@@ -60,7 +67,9 @@ public class SearchMetadataTool implements McpTool {
           CERTIFICATION_FIELD,
           value -> McpResponseTrim.slimCertification(value, System.currentTimeMillis()),
           UPSTREAM_LINEAGE_FIELD,
-          SearchMetadataTool::slimLineageEdges);
+          SearchMetadataTool::slimLineageEdges,
+          LIFE_CYCLE_FIELD,
+          McpResponseTrim::slimLifeCycle);
   private static final Set<String> BULK_FIELDS =
       Set.of("columns", "columnNames", "charts", "tasks", UPSTREAM_LINEAGE_FIELD);
   private static final int MAX_BULK_ITEMS = 60;
@@ -68,10 +77,6 @@ public class SearchMetadataTool implements McpTool {
   private static final String DESCRIPTION_TRUNCATED_KEY = "descriptionTruncated";
   private static final String TEST_CASE_ENTITY = "testCase";
   private static final String NEVER_RUN_KEY = "neverRun";
-
-  /** AI governance types the dataAsset alias leaves out; the default search adds them back. */
-  private static final List<String> AI_GOVERNANCE_TYPES =
-      List.of(Entity.LLM_MODEL, Entity.MCP_SERVER, Entity.AI_APPLICATION);
 
   private final PersonaSearchScope.Provider personaSearchScopeProvider;
 
@@ -113,7 +118,9 @@ public class SearchMetadataTool implements McpTool {
           // ADR:2026-10-29-search-metadata-hits-show-their-place-in-a-hierarchy
           "parent",
           "childrenCount",
-          "metricGroup");
+          "metricGroup",
+          // ADR:2026-12-01-mcp-returns-and-filters-source-lifecycle-times
+          LIFE_CYCLE_FIELD);
 
   // Latest-result subset kept in test case search results; the full testCaseResult object
   // (testResultValue, sample row counts, ...) is available via the 'fields' parameter.
@@ -173,6 +180,16 @@ public class SearchMetadataTool implements McpTool {
   @Override
   public Map<String, Object> execute(
       Authorizer authorizer, CatalogSecurityContext securityContext, Map<String, Object> params)
+      throws IOException {
+    return execute(authorizer, securityContext, params, null);
+  }
+
+  /** Executes keyword search using the Search decision captured by a server caller. */
+  public Map<String, Object> execute(
+      Authorizer authorizer,
+      CatalogSecurityContext securityContext,
+      Map<String, Object> params,
+      SearchAccessDecision searchAccessDecision)
       throws IOException {
     LOG.debug("Executing searchMetadata with params: {}", params);
     String query = stringParam(params, "query", MATCH_ANY_QUERY);
@@ -301,9 +318,6 @@ public class SearchMetadataTool implements McpTool {
     // deleted
     // filter, ranked scoring, and the search preference.
     String effectiveQueryFilter = nullOrEmpty(queryFilter) ? exclusionFilter : queryFilter;
-    if (GLOBAL_SEARCH_ALIAS.equals(index)) {
-      effectiveQueryFilter = withDefaultScope(effectiveQueryFilter);
-    }
     Optional<PersonaSearchScope> personaScope = personaSearchScope(securityContext, params);
     if (personaScope.isPresent()) {
       effectiveQueryFilter = personaScope.orElseThrow().applyTo(effectiveQueryFilter);
@@ -322,10 +336,19 @@ public class SearchMetadataTool implements McpTool {
             .withTrackTotalHits(true);
 
     SubjectContext subjectContext = getSubjectContext(securityContext);
-    Response response = Entity.getSearchRepository().search(searchRequest, subjectContext);
+    SearchAccessDecision decision =
+        searchAccessDecision == null ? SearchAccessDecision.capture() : searchAccessDecision;
+    Response response =
+        Entity.getSearchRepository().search(searchRequest, subjectContext, decision);
     response =
         TestCaseSearchMasker.maskSearch(
             response, authorizer, securityContext, Entity.getSearchRepository(), searchRequest);
+    // Only requested lineage reaches the caller, so only then is it worth deciding.
+    if (requestedFields.stream().anyMatch(LINEAGE_FIELDS::contains)) {
+      response =
+          SearchHitLineageFilter.filter(
+              response, authorizer, securityContext, subjectContext, decision);
+    }
 
     Map<String, Object> searchResponse;
     if (response.getEntity() instanceof String responseStr) {
@@ -353,9 +376,12 @@ public class SearchMetadataTool implements McpTool {
 
   private Optional<PersonaSearchScope> personaSearchScope(
       CatalogSecurityContext securityContext, Map<String, Object> params) {
-    return McpParams.getBoolean(params, "ignorePersonaScope", false)
-        ? Optional.empty()
-        : personaSearchScopeProvider.resolve(securityContext);
+    // Relationship types are vocabulary shared by every glossary. No persona scope lists them, so a
+    // scoped search would find none.
+    boolean unscoped =
+        McpParams.getBoolean(params, "ignorePersonaScope", false)
+            || Entity.RELATIONSHIP_TYPE.equals(params.get("entityType"));
+    return unscoped ? Optional.empty() : personaSearchScopeProvider.resolve(securityContext);
   }
 
   /**
@@ -438,6 +464,7 @@ public class SearchMetadataTool implements McpTool {
     int totalResults = totalHitCount(topHits);
     if (hits != null && !hits.isEmpty()) {
       boolean scoresVary = scoresDiscriminate(hits);
+      List<SkillHit> skills = new ArrayList<>();
       for (Object hitObj : hits) {
         Map<String, Object> hit = safeGetMap(hitObj);
         if (hit == null) continue;
@@ -446,6 +473,12 @@ public class SearchMetadataTool implements McpTool {
         if (source == null) continue;
 
         Map<String, Object> cleanedSource = cleanSearchResult(source, requestedFields);
+        if (Entity.AI_SKILL.equals(source.get("entityType"))
+            && !Boolean.TRUE.equals(source.get("deleted"))
+            && source.get("id") instanceof String id
+            && source.get(FQN_KEY) instanceof String fqn) {
+          skills.add(new SkillHit(id, fqn, cleanedSource));
+        }
         // A pure queryFilter lookup runs no scoring query, so every hit carries the same constant
         // _score. Publishing that as "similarityScore" presents a filter match as a ranking, so
         // emit it only when the scores actually differ.
@@ -454,6 +487,7 @@ public class SearchMetadataTool implements McpTool {
         }
         cleanedResults.add(cleanedSource);
       }
+      addPublishedSkillLinks(skills);
     }
 
     Map<String, Object> result = new HashMap<>();
@@ -589,6 +623,24 @@ public class SearchMetadataTool implements McpTool {
     return overhead;
   }
 
+  private record SkillHit(String id, String fqn, Map<String, Object> summary) {}
+
+  private static void addPublishedSkillLinks(List<SkillHit> skills) {
+    if (!skills.isEmpty()) {
+      var repository = (AISkillRepository) Entity.getEntityRepository(Entity.AI_SKILL);
+      var published =
+          repository.getPublishedSkillNameHashes(
+              skills.stream().map(SkillHit::id).distinct().toList());
+      for (SkillHit skill : skills) {
+        // A stale search document can still carry an old FQN after a rename.
+        if (FullyQualifiedName.buildHash(skill.fqn()).equals(published.get(skill.id()))) {
+          skill.summary().put("instructionsUri", AiSkillResource.INSTRUCTIONS.uriFor(skill.fqn()));
+          skill.summary().put("manifestUri", AiSkillResource.MANIFEST.uriFor(skill.fqn(), 0));
+        }
+      }
+    }
+  }
+
   public static Map<String, Object> cleanSearchResult(
       Map<String, Object> source, List<String> requestedFields) {
     Map<String, Object> result = new HashMap<>();
@@ -608,6 +660,12 @@ public class SearchMetadataTool implements McpTool {
       }
     }
 
+    if (Entity.AI_SKILL.equals(source.get("entityType"))) {
+      result.remove("instructions");
+      result.remove("files");
+      result.remove("instructionsUri");
+      result.remove("manifestUri");
+    }
     addSlimTestCaseResult(source, result);
 
     // Truncate long descriptions, and say so. A silent cut is worse than a short field: the caller
@@ -901,43 +959,17 @@ public class SearchMetadataTool implements McpTool {
    * instead of a hand-maintained switch. A registered entity type resolves to its own single-type
    * index, so results are correctly scoped (fixing #27796, where unlisted types fell back to the
    * broad dataAsset alias and leaked other types). Null, unregistered, wildcard, or comma-separated
-   * input is not a registry key and falls back to the default scope ({@link #withDefaultScope}),
+   * input is not a registry key and falls back to the default {@code dataAsset} alias,
    * preserving the prior graceful default rather than erroring or widening the search.
    */
   @VisibleForTesting
   static String resolveIndex(String entityType) {
-    String index = GLOBAL_SEARCH_ALIAS;
+    String index = DATA_ASSET_SEARCH_ALIAS;
     if (!nullOrEmpty(entityType)
         && Entity.getSearchRepository().getIndexMapping(entityType) != null) {
       index = entityType;
     }
     return index;
-  }
-
-  /**
-   * Narrows a search of the {@code all} alias to the default scope: the dataAsset types plus the AI
-   * governance types. The dataAsset alias stays unchanged because Explore reads it. The search goes
-   * through {@code all} and not an index list because ranking is picked by index name: only {@code
-   * all} and {@code dataAsset} get the data asset ranking, and a list falls back to generic ranking.
-   * ADR:2026-11-05-search-metadata-default-scope-includes-ai-governance-assets
-   */
-  @VisibleForTesting
-  static String withDefaultScope(String filter) {
-    List<String> types =
-        new ArrayList<>(
-            Entity.getSearchRepository().getEntityTypesForIndex(DATA_ASSET_SEARCH_ALIAS));
-    types.addAll(AI_GOVERNANCE_TYPES);
-    ObjectNode root =
-        nullOrEmpty(filter)
-            ? JsonUtils.getObjectMapper().createObjectNode()
-            : (ObjectNode) JsonUtils.readTree(filter);
-    ArrayNode clauses = JsonUtils.getObjectMapper().createArrayNode();
-    if (root.has(QUERY_KEY)) {
-      clauses.add(root.get(QUERY_KEY));
-    }
-    clauses.addObject().putObject("terms").set("entityType", JsonUtils.valueToTree(types));
-    root.putObject(QUERY_KEY).putObject("bool").set("filter", clauses);
-    return JsonUtils.pojoToJson(root);
   }
 
   /**

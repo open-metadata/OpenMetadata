@@ -10,14 +10,17 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import UpgradeScreenDarkSrc from '../../assets/img/upgrade-screen-dark.svg';
-import UpgradeScreenLightSrc from '../../assets/img/upgrade-screen-light.svg';
-import WelcomeScreenDarkSrc from '../../assets/img/welcome-screen-dark.svg';
-import WelcomeScreenLightSrc from '../../assets/img/welcome-screen-light.svg';
-import MonogramSrc, {
-  ReactComponent as Monogram,
-} from '../../assets/svg/logo-monogram.svg';
-import LogoSrc, { ReactComponent as Logo } from '../../assets/svg/logo.svg';
+import {
+  LogoMonogramOmd,
+  LogoOmd,
+} from '@openmetadata/ui-core-components/icons';
+import logoMonogramOmdSrc from '@openmetadata/ui-core-components/svg/icons-custom/logo-monogram-omd.svg';
+import logoOmdSrc from '@openmetadata/ui-core-components/svg/icons-custom/logo-omd.svg';
+import { createElement } from 'react';
+import UpgradeScreenDarkSrc from '../../assets/img/upgrade-screen-dark.webp';
+import UpgradeScreenLightSrc from '../../assets/img/upgrade-screen-light.webp';
+import WelcomeScreenDarkSrc from '../../assets/img/welcome-screen-dark.webp';
+import WelcomeScreenLightSrc from '../../assets/img/welcome-screen-light.webp';
 import { Theme } from '../../context/UntitledUIThemeProvider/theme-provider.interface';
 import { t } from '../i18next/LocalUtil';
 
@@ -31,13 +34,27 @@ export interface WelcomeTheme {
   buttonHover: string;
 }
 
+// The component defaults to the mark's own width/height: callers such as the
+// sidebar render it without size props and let CSS scale it by height.
+const brandMark = (
+  Mark: typeof LogoOmd,
+  src: string,
+  width: number,
+  height: number
+) => {
+  const svg: typeof LogoOmd = (props) =>
+    createElement(Mark, { width, height, ...props });
+
+  return { src, svg };
+};
+
 class BrandClassBase {
   public getMonogram() {
-    return { src: MonogramSrc, svg: Monogram };
+    return brandMark(LogoMonogramOmd, logoMonogramOmdSrc, 40, 49);
   }
 
   public getLogo() {
-    return { src: LogoSrc, svg: Logo };
+    return brandMark(LogoOmd, logoOmdSrc, 99, 40);
   }
 
   /**
@@ -57,6 +74,16 @@ class BrandClassBase {
    */
   public getSidebarMonogram() {
     return this.getMonogram();
+  }
+
+  /**
+   * Option and trigger icons of the Classic/AI interface switcher, sized by the
+   * caller. Collate replaces this module and has no such method; the switcher
+   * falls back to Collate's marks in AppModeSwitcher.utils.ts.
+   * See ADR:2026-12-21-app-mode-switcher-icons-are-a-brand-class-hook.
+   */
+  public getAppModeIcons() {
+    return { classic: LogoMonogramOmd, ai: LogoMonogramOmd };
   }
 
   public getReleaseLink(version: string) {

@@ -34,13 +34,18 @@ const isTaskListAboutAssets = (config: InternalAxiosRequestConfig) =>
     Boolean(config.url?.startsWith(`${TASKS_PATH}/`))) &&
   ABOUT_ASSET_TASK_PARAMS.some((param) => Boolean(config.params?.[param]));
 
-// An asset's own activity (its Activity tab) is not narrowed either; the activity feed is.
+// An asset's own activity (its Activity tab, in either mode) is not narrowed either; the activity feed is.
+const ACTIVITY_PATH = '/activity/';
 const ASSET_ACTIVITY_PATH = '/activity/entity/';
+
+const isActivityAboutOneAsset = (config: InternalAxiosRequestConfig) =>
+  Boolean(config.url?.startsWith(ASSET_ACTIVITY_PATH)) ||
+  (Boolean(config.url?.startsWith(ACTIVITY_PATH)) &&
+    Boolean(config.params?.entityLink));
 
 const isAboutOneAsset = (config: InternalAxiosRequestConfig) =>
   config.method === 'get' &&
-  (isTaskListAboutAssets(config) ||
-    Boolean(config.url?.startsWith(ASSET_ACTIVITY_PATH)));
+  (isTaskListAboutAssets(config) || isActivityAboutOneAsset(config));
 
 // A request about one asset never carries the pick, even when its caller passed one.
 const withoutDomain = (

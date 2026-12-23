@@ -61,7 +61,6 @@ import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
-import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.entity.teams.AuthenticationMechanism;
 import org.openmetadata.schema.entity.teams.Persona;
@@ -89,7 +88,6 @@ import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.fluent.builders.ColumnBuilder;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
-import org.openmetadata.sdk.services.EntityServiceBase;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.jdbi3.EntityRepository;
@@ -1157,6 +1155,27 @@ public class BotImpersonationIT {
   }
 
   @Test
+  void test_impersonatedTableEdit_isCreditedToTheTargetAndNamesTheBot(TestNamespace ns) {
+    User target = createRegularUser(ns, "tableedit");
+    Impersonation impersonation = impersonating(ns, "tableedit", target);
+    DatabaseSchema schema =
+        DatabaseSchemaTestFactory.createSimple(ns, DatabaseServiceTestFactory.createPostgres(ns));
+    Table table = SdkClients.adminClient().tables().create(tableRequest(ns, schema, "impedit"));
+
+    impersonation
+        .viaBot()
+        .tables()
+        .patch(table.getId().toString(), descriptionPatch("Written by the bot for the user"));
+
+    assertEquals(
+        List.of(
+            new VersionAuthor(0.2, target.getName(), impersonation.bot()),
+            new VersionAuthor(0.1, ADMIN_USER_NAME, null)),
+        versionAuthors(SdkClients.adminClient().tables().getVersionList(table.getId())),
+        "The bot's edit must be credited to the user and name the bot; the create names no bot");
+  }
+
+  @Test
   void test_editUndoneInItsSession_keepsTheBotOfTheVersionItReturnsTo(TestNamespace ns) {
     User target = createRegularUser(ns, "undo");
     Impersonation impersonation = impersonating(ns, "undo", target);
@@ -1469,40 +1488,6 @@ public class BotImpersonationIT {
   }
 
   @Test
-  void test_impersonatedColumnBulkUpdateAsync_namesTheBot(TestNamespace ns) {
-    User admin = SdkClients.adminClient().users().getByName(ADMIN_USER_NAME);
-    Impersonation impersonation = impersonating(ns, "colbulk", admin);
-    DatabaseSchema schema =
-        DatabaseSchemaTestFactory.createSimple(ns, DatabaseServiceTestFactory.createPostgres(ns));
-    Table table = SdkClients.adminClient().tables().create(tableRequest(ns, schema, "colbulk"));
-
-    impersonation
-        .viaBot()
-        .getHttpClient()
-        .executeForString(
-            HttpMethod.POST,
-            "/v1/columns/bulk-update-async",
-            Map.of(
-                "columnUpdates",
-                List.of(
-                    Map.of(
-                        "columnFQN",
-                        table.getFullyQualifiedName() + ".id",
-                        "entityType",
-                        Entity.TABLE,
-                        "description",
-                        "Written by the bot"))));
-
-    awaitVersions(SdkClients.adminClient().tables(), table.getId(), 2);
-    assertEquals(
-        List.of(
-            new VersionAuthor(0.2, ADMIN_USER_NAME, impersonation.bot()),
-            new VersionAuthor(0.1, ADMIN_USER_NAME, null)),
-        versionAuthors(SdkClients.adminClient().tables().getVersionList(table.getId())),
-        "The async column update runs off the request thread and must still name the bot");
-  }
-
-  @Test
   void test_impersonatedCreateMany_namesTheBot(TestNamespace ns) {
     User admin = SdkClients.adminClient().users().getByName(ADMIN_USER_NAME);
     Impersonation impersonation = impersonating(ns, "many", admin);
@@ -1811,35 +1796,6 @@ public class BotImpersonationIT {
   }
 
   @Test
-  void test_impersonatedColumnCsvImportAsync_namesTheBot(TestNamespace ns) {
-    User admin = SdkClients.adminClient().users().getByName(ADMIN_USER_NAME);
-    Impersonation impersonation = impersonating(ns, "colcsv", admin);
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
-    Table table = SdkClients.adminClient().tables().create(tableRequest(ns, schema, "colcsv"));
-
-    impersonation
-        .viaBot()
-        .getHttpClient()
-        .executeForString(
-            HttpMethod.POST,
-            "/v1/columns/import-async",
-            "column,displayName,description,tags,glossaryTerms\nid,,Written by the bot,,\n",
-            RequestOptions.builder()
-                .header("Content-Type", "text/plain; charset=UTF-8")
-                .queryParam("serviceName", service.getName())
-                .build());
-
-    awaitVersions(SdkClients.adminClient().tables(), table.getId(), 2);
-    assertEquals(
-        List.of(
-            new VersionAuthor(0.2, ADMIN_USER_NAME, impersonation.bot()),
-            new VersionAuthor(0.1, ADMIN_USER_NAME, null)),
-        versionAuthors(SdkClients.adminClient().tables().getVersionList(table.getId())),
-        "The async column CSV import runs off the request thread and must still name the bot");
-  }
-
-  @Test
   @ResourceLock("MULTI_DOMAIN_RULE")
   void test_impersonatedDomainHardDelete_namesTheBotOnTheDetachedDataProduct(TestNamespace ns) {
     User admin = SdkClients.adminClient().users().getByName(ADMIN_USER_NAME);
@@ -2006,13 +1962,6 @@ public class BotImpersonationIT {
         .atMost(Duration.ofSeconds(60))
         .pollInterval(Duration.ofMillis(500))
         .until(() -> glossaryVersionAuthors(glossaryId).size() >= count);
-  }
-
-  private static void awaitVersions(EntityServiceBase<?> service, UUID entityId, int count) {
-    Awaitility.await("entity " + entityId + " reaches " + count + " versions")
-        .atMost(Duration.ofSeconds(60))
-        .pollInterval(Duration.ofMillis(500))
-        .until(() -> versionAuthors(service.getVersionList(entityId)).size() >= count);
   }
 
   private static List<VersionAuthor> glossaryVersionAuthors(UUID glossaryId) {

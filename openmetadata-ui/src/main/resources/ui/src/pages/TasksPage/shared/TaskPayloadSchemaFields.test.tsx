@@ -150,7 +150,10 @@ describe('TaskPayloadSchemaFields', () => {
       );
       await userEvent
         .setup({ advanceTimers: jest.advanceTimersByTime })
-        .type(screen.getByRole('textbox', { name: 'Comment' }), 'Resolved');
+        .type(
+          await screen.findByRole('textbox', { name: 'Comment' }),
+          'Resolved'
+        );
       await waitFor(() =>
         expect(onChange).toHaveBeenLastCalledWith({
           comment: '<p>Resolved</p>',

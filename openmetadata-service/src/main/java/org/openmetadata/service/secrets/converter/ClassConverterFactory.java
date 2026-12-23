@@ -81,6 +81,7 @@ import org.openmetadata.schema.services.connections.database.RedshiftConnection;
 import org.openmetadata.schema.services.connections.database.SalesforceConnection;
 import org.openmetadata.schema.services.connections.database.SapErpConnection;
 import org.openmetadata.schema.services.connections.database.SapHanaConnection;
+import org.openmetadata.schema.services.connections.database.SapS4HanaApplicationConnection;
 import org.openmetadata.schema.services.connections.database.SapSuccessFactorsConnection;
 import org.openmetadata.schema.services.connections.database.StarRocksConnection;
 import org.openmetadata.schema.services.connections.database.TimescaleConnection;
@@ -107,6 +108,7 @@ import org.openmetadata.schema.services.connections.messaging.nats.NatsTokenAuth
 import org.openmetadata.schema.services.connections.metadata.AlationConnection;
 import org.openmetadata.schema.services.connections.metadata.AlationSinkConnection;
 import org.openmetadata.schema.services.connections.metadata.OpenMetadataConnection;
+import org.openmetadata.schema.services.connections.metadata.PurviewConnection;
 import org.openmetadata.schema.services.connections.mlmodel.VertexAIConnection;
 import org.openmetadata.schema.services.connections.pipeline.AirbyteConnection;
 import org.openmetadata.schema.services.connections.pipeline.AirflowConnection;
@@ -114,6 +116,7 @@ import org.openmetadata.schema.services.connections.pipeline.AirflowRestApiConne
 import org.openmetadata.schema.services.connections.pipeline.DatabricksPipelineConnection;
 import org.openmetadata.schema.services.connections.pipeline.FivetranConnection;
 import org.openmetadata.schema.services.connections.pipeline.FlinkConnection;
+import org.openmetadata.schema.services.connections.pipeline.LobsterConnection;
 import org.openmetadata.schema.services.connections.pipeline.MatillionConnection;
 import org.openmetadata.schema.services.connections.pipeline.MulesoftConnection;
 import org.openmetadata.schema.services.connections.pipeline.NifiConnection;
@@ -127,7 +130,9 @@ import org.openmetadata.schema.services.connections.pipeline.openlineage.KafkaBr
 import org.openmetadata.schema.services.connections.pipeline.openlineage.NatsBrokerConfig;
 import org.openmetadata.schema.services.connections.search.ElasticSearchConnection;
 import org.openmetadata.schema.services.connections.search.OpenSearchConnection;
+import org.openmetadata.schema.services.connections.search.SolrConnection;
 import org.openmetadata.schema.services.connections.security.RangerConnection;
+import org.openmetadata.schema.services.connections.storage.ADLSConnection;
 import org.openmetadata.schema.services.connections.storage.GCSConnection;
 import org.openmetadata.schema.services.connections.storage.S3Connection;
 
@@ -230,6 +235,17 @@ public final class ClassConverterFactory {
                       "consumerConfigSSL", List.of(ValidateSSLClientConfig.class),
                       "schemaRegistrySSL", List.of(ValidateSSLClientConfig.class)))),
           Map.entry(
+              LobsterConnection.class,
+              new NestedConfigClassConverter(
+                  LobsterConnection.class,
+                  Map.of(
+                      "connection",
+                      List.of(
+                          S3Connection.class,
+                          ADLSConnection.class,
+                          MssqlConnection.class,
+                          String.class)))),
+          Map.entry(
               MatillionETLAuth.class,
               new NestedConfigClassConverter(
                   MatillionETLAuth.class,
@@ -327,6 +343,13 @@ public final class ClassConverterFactory {
                   SapErpConnection.class,
                   Map.of("sslConfig", List.of(ValidateSSLClientConfig.class)))),
           Map.entry(
+              SapS4HanaApplicationConnection.class,
+              new NestedConfigClassConverter(
+                  SapS4HanaApplicationConnection.class,
+                  Map.of(
+                      "authType",
+                      List.of(SapS4HanaBasicAuth.class, SapS4HanaOAuthCredentials.class)))),
+          Map.entry(
               SapS4HanaConnection.class,
               new NestedConfigClassConverter(
                   SapS4HanaConnection.class,
@@ -345,6 +368,11 @@ public final class ClassConverterFactory {
               new NestedConfigClassConverter(
                   SftpConnection.class,
                   Map.of("authType", List.of(SftpBasicAuth.class, SftpKeyAuth.class)))),
+          Map.entry(
+              SolrConnection.class,
+              new NestedConfigClassConverter(
+                  SolrConnection.class,
+                  Map.of("sslConfig", List.of(ValidateSSLClientConfig.class)))),
           Map.entry(
               SsrsConnection.class,
               new NestedConfigClassConverter(
@@ -411,6 +439,7 @@ public final class ClassConverterFactory {
                     new TestSparkEngineConnectionRequestClassConverter()),
                 Map.entry(TrinoConnection.class, new TrinoConnectionClassConverter()),
                 Map.entry(Workflow.class, new WorkflowClassConverter()),
+                Map.entry(PurviewConnection.class, new PurviewConnectionClassConverter()),
                 Map.entry(CockroachConnection.class, new CockroachConnectionClassConverter()),
                 Map.entry(ClickzettaConnection.class, new ClickzettaConnectionClassConverter()),
                 Map.entry(NifiConnection.class, new NifiConnectionClassConverter()),

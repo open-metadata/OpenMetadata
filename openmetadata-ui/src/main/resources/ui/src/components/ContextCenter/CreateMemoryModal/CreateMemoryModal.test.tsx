@@ -75,7 +75,7 @@ jest.mock('react-markdown', () => ({
 }));
 
 jest.mock('@openmetadata/ui-core-components/icons', () => ({
-  Database01: jest.fn(() => null),
+  Database: jest.fn(() => null),
   FileLock02: jest.fn(() => null),
   InfoCircle: jest.fn(() => null),
   Lightbulb03: jest.fn(() => null),

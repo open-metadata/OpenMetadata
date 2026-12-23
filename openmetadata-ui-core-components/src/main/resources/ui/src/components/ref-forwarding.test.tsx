@@ -13,6 +13,7 @@
 import { render, screen } from '@testing-library/react';
 import { createRef } from 'react';
 import { describe, expect, it } from 'vitest';
+import { SlideoutMenu } from './application/slideout-menus/slideout-menu';
 import { Table } from './application/table/table';
 import { Checkbox } from './base/checkbox/checkbox';
 import { HintText } from './base/input/hint-text';
@@ -27,6 +28,17 @@ import { Typography } from './foundations/typography';
 // Under React 18 a function component never receives `ref` as a prop, so each
 // of these only reaches its element through forwardRef.
 describe('ref forwarding', () => {
+  it('SlideoutMenu.Content', () => {
+    const ref = createRef<HTMLDivElement>();
+    render(
+      <SlideoutMenu isOpen aria-label="Drawer" variant="floating">
+        <SlideoutMenu.Content ref={ref}>Body</SlideoutMenu.Content>
+      </SlideoutMenu>
+    );
+
+    expect(ref.current).toBe(screen.getByRole('main'));
+  });
+
   it('Typography', () => {
     const ref = createRef<HTMLElement>();
     render(

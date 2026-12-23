@@ -33,10 +33,13 @@ class ODCSExportServiceTest {
 
   @Test
   void supportedProfileProducesAValidDocumentAndUnknownVersionsAreRejected() {
-    ODCSExportService.Result result = exporter.export(contract(), "v3.1.0");
+    ODCSExportService.Result result =
+        exporter.export(contract(), "v3.1.0", ODCSExportContext.EMPTY);
     assertTrue(result.valid(), result.issues().toString());
     assertEquals("v3.1.0", result.document().path("apiVersion").asText());
-    assertThrows(IllegalArgumentException.class, () -> exporter.export(contract(), "v99.0.0"));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> exporter.export(contract(), "v99.0.0", ODCSExportContext.EMPTY));
   }
 
   @Test
@@ -50,7 +53,7 @@ class ODCSExportServiceTest {
                         .withType(ODCSQualityRule.Type.LIBRARY)
                         .withMetric(ODCSQualityRule.OdcsQualityMetric.UNIQUE_VALUES)
                         .withMustBe(1.0)));
-    ODCSExportService.Result result = exporter.export(contract, "v3.1.0");
+    ODCSExportService.Result result = exporter.export(contract, "v3.1.0", ODCSExportContext.EMPTY);
     assertFalse(result.valid());
     assertTrue(
         result.issues().stream().anyMatch(issue -> issue.contains("metric")),
@@ -70,7 +73,7 @@ class ODCSExportServiceTest {
                         .withName("payload")
                         .withDataType(ColumnDataType.BINARY)
                         .withDataLength(-1)));
-    ODCSExportService.Result result = exporter.export(contract, "v3.1.0");
+    ODCSExportService.Result result = exporter.export(contract, "v3.1.0", ODCSExportContext.EMPTY);
     assertTrue(result.valid(), result.issues().toString());
     assertFalse(result.document().at("/schema/0/properties/0").has("logicalTypeOptions"));
   }
@@ -86,7 +89,7 @@ class ODCSExportServiceTest {
                     new ODCSElementExtension()
                         .withElement("email")
                         .withTransformSourceObjects(List.of("source.email"))));
-    JsonNode document = exporter.export(contract, "v3.1.0").requireValid();
+    JsonNode document = exporter.export(contract, "v3.1.0", ODCSExportContext.EMPTY).requireValid();
     assertEquals(
         "source.email", document.at("/schema/0/properties/0/transformSourceObjects/0").asText());
   }

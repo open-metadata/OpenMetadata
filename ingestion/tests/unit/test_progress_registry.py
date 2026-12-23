@@ -13,6 +13,8 @@
 import threading
 from unittest.mock import patch
 
+import pytest
+
 from metadata.ingestion.progress.registry import ProgressRegistry
 
 
@@ -396,3 +398,50 @@ class TestGlobalCounterClockAndBulk:
         registry.track("Queries", 40)
         registry.reconcile_scope_total("Queries", "run", 40)
         assert registry.global_counters() == [("Queries", 40, 40)]
+
+
+@pytest.mark.parametrize("seed_first", [False, True])
+def test_incomplete_manual_inventory_is_sticky_and_run_local(seed_first):
+    from metadata.ingestion.progress.modes import ManualProgress
+
+    registry = ProgressRegistry()
+    progress = ManualProgress(registry)
+    if seed_first:
+        progress.seed_scope_total("Table", "db1", 5)
+    progress.mark_inventory_incomplete("Table")
+    progress.track_asset("Table", 2)
+    progress.reconcile_scope_total("Table", "db1", 2)
+    progress.seed_scope_total("Table", "db2", 4)
+    progress.track_asset("Table", 2)
+    progress.reconcile_scope_total("Table", "db2", 2)
+    progress.set_total("Table", 10)
+    assert registry.global_counters() == [("Table", 4, None)]
+    assert registry.assets_ingested() == 4
+    assert registry.eta_seconds() is None
+    assert "Table 4" in registry.render_cli()
+    assert "Table 4/" not in registry.render_cli()
+    fresh = ProgressRegistry()
+    ManualProgress(fresh).seed_scope_total("Table", "db1", 5)
+    assert fresh.global_counters() == [("Table", 0, 5)]
+
+
+def test_reconcile_unseeded_scope_does_not_count_observed_tables_twice():
+    registry = ProgressRegistry()
+    registry.seed_scope_total("Table", "db1", 5)
+    registry.track("Table", 5)
+    registry.reconcile_scope_total("Table", "db1", 5)
+    registry.track("Table", 2)
+    assert registry.global_counters() == [("Table", 7, 7)]
+    registry.reconcile_scope_total("Table", "db2", 2)
+    assert registry.global_counters() == [("Table", 7, 7)]
+
+
+def test_explicit_nonreconcilable_total_keeps_growing_with_observed_count():
+    registry = ProgressRegistry()
+    registry.set_total("Table", 1)
+    registry.track("Table", 3)
+    assert registry.global_counters() == [("Table", 3, 3)]
+    registry.set_total("Table", 1)
+    assert registry.global_counters() == [("Table", 3, 1)]
+    registry.track("Table")
+    assert registry.global_counters() == [("Table", 4, 4)]

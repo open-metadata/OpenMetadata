@@ -53,9 +53,10 @@ export const MetricAssetsTab = ({
 
   return (
     <ResizablePanels
-      className="h-full glossary-term-resizable-panel"
+      className="h-full glossary-term-resizable-panel tw:overflow-y-hidden"
       firstPanel={{
-        className: 'glossary-term-resizable-panel-container',
+        className:
+          'glossary-term-resizable-panel-container tw:h-full tw:overflow-y-auto',
         children: (
           <AssetsTabs
             useQueryPost
@@ -88,7 +89,7 @@ export const MetricAssetsTab = ({
         ),
         ...COMMON_RESIZABLE_PANEL_CONFIG.ENTITY_SUMMARY_PANEL,
         className:
-          'entity-summary-resizable-right-panel-container glossary-term-resizable-panel-container',
+          'entity-summary-resizable-right-panel-container glossary-term-resizable-panel-container tw:h-full tw:overflow-y-auto',
         flex: 0.3,
         wrapInCard: false,
       }}

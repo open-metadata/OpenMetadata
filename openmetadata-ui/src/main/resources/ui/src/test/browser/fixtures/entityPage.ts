@@ -25,7 +25,12 @@ import { worker } from '../msw';
  * (openmetadata-service/src/main/resources/json/data/settings/entityRulesSettings.json).
  * They decide, e.g., that an asset takes many user owners but a single team.
  */
-export const SEEDED_ENTITY_RULES: EntityRule[] = [
+export type ServedEntityRule = EntityRule & {
+  /** Set when the rule applies to one entity type only. */
+  entityType?: string;
+};
+
+export const SEEDED_ENTITY_RULES: ServedEntityRule[] = [
   {
     name: 'Multiple Users or Single Team Ownership',
     description:
@@ -54,6 +59,16 @@ export const SEEDED_ENTITY_RULES: EntityRule[] = [
     provider: 'system',
   },
   {
+    name: 'Tables can only have a single Glossary Term',
+    description:
+      'Ensures that an asset is associated with only one Glossary Term.',
+    rule: '{"<=":[{"length":{"filterTagsBySource":[{"var":"tags"},"Glossary"]}},1]}',
+    enabled: false,
+    entityType: 'table',
+    ignoredEntities: [],
+    provider: 'system',
+  },
+  {
     name: 'Data Product Domain Validation',
     description:
       "Validates that Data Products assigned to an entity match the entity's domains.",
@@ -64,13 +79,33 @@ export const SEEDED_ENTITY_RULES: EntityRule[] = [
   },
 ];
 
-/** Answers the entity-rules lookup with the seeded rules. */
-export const serveSeededEntityRules = () =>
+/**
+ * Answers the entity-rules lookup the way SystemResource.getEntityRulesSettingByType
+ * does: only the enabled rules that apply to the requested type.
+ */
+export const serveEntityRules = (rules: ServedEntityRule[]) =>
   worker.use(
-    http.get('/api/v1/system/settings/entityRulesSettings/:entityType', () =>
-      HttpResponse.json(SEEDED_ENTITY_RULES)
+    http.get(
+      '/api/v1/system/settings/entityRulesSettings/:entityType',
+      ({ params }) => {
+        const type = String(params.entityType);
+
+        return HttpResponse.json(
+          rules.filter(
+            (rule) =>
+              rule.enabled &&
+              (!rule.entityType ||
+                rule.entityType.toLowerCase() === type.toLowerCase()) &&
+              !rule.ignoredEntities.includes(type)
+          )
+        );
+      }
     )
   );
+
+/** Answers the entity-rules lookup with the seeded rules. */
+export const serveSeededEntityRules = () =>
+  serveEntityRules(SEEDED_ENTITY_RULES);
 
 /** What an entity details page edits: the stored entity plus every write it sent. */
 export interface EntityServer<T> {

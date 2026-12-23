@@ -24,7 +24,8 @@ public interface ODCSVersionAdapter {
 
   String schemaLocation();
 
-  JsonNode write(DataContract contract, List<ODCSQualityRule> nativeRules);
+  JsonNode write(
+      DataContract contract, List<ODCSQualityRule> nativeRules, ODCSExportContext context);
 
   /** Repairs recognized historical input before the shared pipeline revalidates it. */
   ODCSNormalizationResult normalizeLegacy(JsonNode source);

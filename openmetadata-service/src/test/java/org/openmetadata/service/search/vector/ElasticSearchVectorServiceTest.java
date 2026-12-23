@@ -4,7 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertThrowsExactly;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
@@ -31,7 +33,9 @@ import es.co.elastic.clients.transport.rest5_client.low_level.Response;
 import es.co.elastic.clients.transport.rest5_client.low_level.ResponseException;
 import es.co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -63,6 +67,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.OntologyTermSearch;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
+import org.openmetadata.service.search.vector.client.EmbeddingUnavailableException;
 import org.openmetadata.service.search.vector.utils.DTOs;
 import org.openmetadata.service.search.vector.utils.EmbeddedEntityTypes;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -511,6 +516,20 @@ class ElasticSearchVectorServiceTest {
   }
 
   @Test
+  void aNonIoClientFailureIsWrappedWithItsCause() throws Exception {
+    final var cause = new IllegalStateException("search client is closed");
+    when(mockRestClient.performRequest(any(Request.class))).thenThrow(cause);
+
+    final var failure =
+        assertThrowsExactly(
+            RuntimeException.class,
+            () -> vectorService.executeGenericRequest("GET", "/_some/path", null));
+
+    assertEquals("Elasticsearch generic request failed", failure.getMessage());
+    assertSame(cause, failure.getCause());
+  }
+
+  @Test
   void theChunkIndexMapsTheEmbeddingAsADenseVector() throws Exception {
     when(mockEmbeddingClient.getDimension()).thenReturn(3);
     Response noSuchIndex = response(404, "{\"status\":404}");
@@ -553,6 +572,116 @@ class ElasticSearchVectorServiceTest {
     assertEquals(
         "[{\"term\":{\"deleted\":false}},{\"term\":{\"parentId\":\"parent-1\"}}]",
         knn.path("filter").path("bool").path("must").toString());
+  }
+
+  @Test
+  void strictPassageSearchPropagatesSearchRequestFailure() throws Exception {
+    answerByEndpointSuffix(Map.of("/_search", response(503, "{\"error\":\"unavailable\"}")));
+
+    assertEquals(
+        List.of(), vectorService.searchChunkHitsByParent("parent-1", "retention", 2, null));
+    final var failure =
+        assertThrows(
+            UncheckedIOException.class,
+            () -> vectorService.requireChunkHitsByParent("parent-1", "retention", 2, null));
+    assertEquals(
+        "Elasticsearch request failed with status 503: {\"error\":\"unavailable\"}",
+        failure.getCause().getMessage());
+  }
+
+  @Test
+  void strictPassageSearchReportsMemoryLookupFailure() throws Exception {
+    String parent = UUID.randomUUID().toString();
+    String hits =
+        """
+        {"hits":{"hits":[{"_source":{"entityType":"contextMemory","parentId":"%s",
+        "textToLLMContext":"sample"}}]}}
+        """
+            .formatted(parent);
+    answerByEndpointSuffix(Map.of("/_search", response(200, hits)));
+    var outage = new IllegalStateException("memory store unavailable");
+
+    try (MockedStatic<Entity> entities = mockStatic(Entity.class, CALLS_REAL_METHODS)) {
+      entities.when(() -> Entity.getEntityRepository(Entity.CONTEXT_MEMORY)).thenThrow(outage);
+      var failure =
+          assertThrows(
+              IOException.class,
+              () -> vectorService.requireChunkHitsByParent(parent, "sample", 2, null));
+      assertSame(outage, failure.getCause());
+      assertEquals(List.of(), vectorService.searchChunkHitsByParent(parent, "sample", 2, null));
+    }
+  }
+
+  @Test
+  void vectorSearchReportsMemoryLookupFailure() throws Exception {
+    String hits =
+        """
+        {"hits":{"total":{"value":2},"hits":[{"_source":{"entityType":"contextMemory",
+        "parentId":"%s"}}]}}
+        """
+            .formatted(UUID.randomUUID());
+    answerByEndpointSuffix(Map.of("/_search", response(200, hits)));
+    var outage = new IllegalStateException("memory store unavailable");
+
+    try (MockedStatic<Entity> entities = mockStatic(Entity.class, CALLS_REAL_METHODS)) {
+      entities.when(() -> Entity.getEntityRepository(Entity.CONTEXT_MEMORY)).thenThrow(outage);
+      var failure =
+          assertThrows(
+              RuntimeException.class, () -> vectorService.search("sample", Map.of(), 1, 0, 10, 0));
+      assertEquals("Vector search failed", failure.getMessage());
+      assertSame(outage, failure.getCause().getCause());
+    }
+    verify(mockRestClient, times(1)).performRequest(any(Request.class));
+  }
+
+  @Test
+  void vectorSearchOmitsTheTotalAndKeepsHasMoreAfterRefilling() throws Exception {
+    mockRestClientResponseSequence(
+        """
+        {"hits":{"total":{"value":3},"hits":[{"_source":{"entityType":"contextMemory",
+        "parentId":"unknown"}}]}}
+        """,
+        """
+        {"hits":{"total":{"value":3},"hits":[{"_source":{"parentId":"first"}},
+        {"_source":{"parentId":"second"}}]}}
+        """);
+
+    var page = vectorService.search("sample", Map.of(), 1, 0, 10, 0);
+
+    assertEquals("first", page.hits.getFirst().get("parentId"));
+    assertTrue(page.hasMore);
+    assertNull(page.totalHits);
+  }
+
+  @Test
+  void strictPassageSearchPropagatesEmbeddingFailure() throws Exception {
+    answerByEndpointSuffix(Map.of());
+    final var failure = new EmbeddingUnavailableException("embedding circuit is open");
+    when(mockEmbeddingClient.embedQuery("retention")).thenThrow(failure);
+
+    assertEquals(
+        List.of(), vectorService.searchChunkHitsByParent("parent-1", "retention", 2, null));
+    assertSame(
+        failure,
+        assertThrows(
+            EmbeddingUnavailableException.class,
+            () -> vectorService.requireChunkHitsByParent("parent-1", "retention", 2, null)));
+  }
+
+  @Test
+  void providerFailureIsAnEmbeddingOutageForStrictPassageSearch() throws Exception {
+    answerByEndpointSuffix(Map.of());
+    final var cause = new IllegalStateException("embedding provider failed");
+    when(mockEmbeddingClient.embedQuery("retention")).thenThrow(cause);
+
+    assertEquals(
+        List.of(), vectorService.searchChunkHitsByParent("parent-1", "retention", 2, null));
+    final var failure =
+        assertThrows(
+            EmbeddingUnavailableException.class,
+            () -> vectorService.requireChunkHitsByParent("parent-1", "retention", 2, null));
+    assertSame(cause, failure.getCause());
+    assertTrue(failure.getMessage().contains(cause.getMessage()), failure.getMessage());
   }
 
   @Test
@@ -1162,6 +1291,76 @@ class ElasticSearchVectorServiceTest {
     try (InputStream content = request.getEntity().getContent()) {
       return JsonUtils.readTree(new String(content.readAllBytes(), StandardCharsets.UTF_8));
     }
+  }
+
+  @Test
+  void aConflictThatClearsIsResentAndLogsNothing() throws Exception {
+    Response conflict = restResponse(409, VERSION_CONFLICT_BODY);
+    Response updated = restResponse(200, "{\"result\":\"updated\"}");
+    AtomicInteger attempts = new AtomicInteger();
+    when(mockRestClient.performRequest(any(Request.class)))
+        .thenAnswer(call -> attempts.getAndIncrement() % 2 == 0 ? conflict : updated);
+
+    List<ILoggingEvent> logged = writeEmbeddings();
+
+    assertEquals(4, attempts.get());
+    assertTrue(logged.stream().noneMatch(e -> e.getLevel().isGreaterOrEqual(Level.WARN)));
+  }
+
+  @Test
+  void aConflictThatNeverClearsIsAnErrorAfterThreeAttempts() throws Exception {
+    Response conflict = restResponse(409, VERSION_CONFLICT_BODY);
+    when(mockRestClient.performRequest(any(Request.class))).thenReturn(conflict);
+
+    List<ILoggingEvent> logged = writeEmbeddings();
+
+    verify(mockRestClient, times(6)).performRequest(any(Request.class));
+    assertTrue(logged.stream().anyMatch(e -> e.getLevel() == Level.ERROR));
+  }
+
+  @Test
+  void aRejectedEmbeddingWriteIsAnErrorWithoutBeingResent() throws Exception {
+    Response rejected =
+        restResponse(400, "{\"error\":{\"type\":\"mapper_parsing_exception\"},\"status\":400}");
+    when(mockRestClient.performRequest(any(Request.class))).thenReturn(rejected);
+
+    List<ILoggingEvent> logged = writeEmbeddings();
+
+    verify(mockRestClient, times(2)).performRequest(any(Request.class));
+    assertTrue(logged.stream().anyMatch(e -> e.getLevel() == Level.ERROR));
+  }
+
+  private static Response restResponse(int status, String json) throws Exception {
+    Response response = mock(Response.class);
+    HttpEntity entity = mock(HttpEntity.class);
+    when(response.getStatusCode()).thenReturn(status);
+    when(response.getEntity()).thenReturn(entity);
+    when(entity.getContent())
+        .thenAnswer(inv -> new ByteArrayInputStream(json.getBytes(StandardCharsets.UTF_8)));
+    return response;
+  }
+
+  private static final String VERSION_CONFLICT_BODY =
+      "{\"error\":{\"root_cause\":[{\"type\":\"version_conflict_engine_exception\","
+          + "\"reason\":\"[t1]: version conflict, required seqNo [5], primary term [1]. current"
+          + " document has seqNo [6] and primary term [1]\"}],\"type\":"
+          + "\"version_conflict_engine_exception\",\"reason\":\"[t1]: version conflict\"},"
+          + "\"status\":409}";
+
+  /** Only this test's thread: other test classes may log through the service concurrently. */
+  private List<ILoggingEvent> writeEmbeddings() {
+    Logger log = (Logger) LoggerFactory.getLogger(AbstractVectorIndexService.class);
+    String thread = Thread.currentThread().getName();
+    ListAppender<ILoggingEvent> logged = new ListAppender<>();
+    logged.start();
+    log.addAppender(logged);
+    try {
+      vectorService.partialUpdateEntity("table_search_index", "t1", Map.of("fingerprint", "f"));
+      vectorService.clearEntityEmbedding("table_search_index", "t1");
+    } finally {
+      log.detachAppender(logged);
+    }
+    return logged.list.stream().filter(e -> thread.equals(e.getThreadName())).toList();
   }
 
   private void mockRestClientResponse(String responseJson) throws Exception {

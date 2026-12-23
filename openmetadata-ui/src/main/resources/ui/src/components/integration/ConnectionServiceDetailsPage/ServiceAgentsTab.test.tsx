@@ -128,6 +128,8 @@ const autoPilotAction = {
   isDisabled: true,
 };
 
+const mockIngestionPageChange = jest.fn();
+
 const agentsState = {
   agentCounts: {
     [ServiceAgentSubTabs.METADATA]: 3,
@@ -139,8 +141,12 @@ const agentsState = {
     { id: 'app-1' },
     { id: 'app-2' },
   ] as CollateAgentAutomation[],
+  ingestionPagingInfo: {
+    handlePageChange: mockIngestionPageChange,
+  } as unknown as UsePagingInterface,
   ingestionPipelines: [{ id: 'pipeline-1' }] as IngestionPipeline[],
   isCollateAgentLoading: false,
+  isIngestionPipelineFirstLoad: false,
   isIngestionPipelineLoading: false,
   metadataAgents: [],
   refreshAgentsList: jest.fn(),
@@ -189,10 +195,23 @@ describe('ServiceAgentsTab', () => {
   });
 
   it('hides the summary card until the pipeline list is real', () => {
-    renderTab({ isIngestionPipelineLoading: true });
+    renderTab({
+      isIngestionPipelineFirstLoad: true,
+      isIngestionPipelineLoading: true,
+    });
 
     expect(screen.queryByText('DeploymentSummaryCard')).not.toBeInTheDocument();
     expect(screen.getByText('MetadataAgentsViewLoading')).toBeInTheDocument();
+    expect(screen.getByTestId('metadata-refresh')).toBeDisabled();
+  });
+
+  it('keeps the summary card and the agents list mounted while a refetch is in flight', () => {
+    renderTab({ isIngestionPipelineLoading: true });
+
+    expect(screen.getByText('DeploymentSummaryCard')).toBeInTheDocument();
+    expect(
+      screen.queryByText('MetadataAgentsViewLoading')
+    ).not.toBeInTheDocument();
     expect(screen.getByTestId('metadata-refresh')).toBeDisabled();
   });
 
@@ -247,6 +266,14 @@ describe('ServiceAgentsTab', () => {
           collateAgentsList: agentsState.collateAgentsList,
         })
       );
+    });
+
+    it('starts the other list on its first page when the sub-tab changes', () => {
+      renderTab();
+
+      fireEvent.click(screen.getByTestId('collateAI-sub-tab'));
+
+      expect(mockIngestionPageChange).toHaveBeenCalledWith(1);
     });
 
     it('asks for the AI list only, from the AI sub-tab', () => {

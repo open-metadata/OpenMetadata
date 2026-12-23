@@ -252,6 +252,51 @@ describe('getJsonTreeFromQueryFilter – DSL shape coverage', () => {
     expect(rules[0].field).toBe('entityType');
   });
 
+  it('keeps every clause of a root must whose first clause is a bool group', () => {
+    const tree = getJsonTreeFromQueryFilter({
+      query: {
+        bool: {
+          must: [
+            { bool: { must: [{ term: { entityType: 'table' } }] } },
+            { bool: { must: [{ term: { deleted: false } }] } },
+            { term: { name: 'x' } },
+          ],
+        },
+      },
+    } as unknown as QueryFilterInterface);
+
+    expect(collectRules(tree).map((r) => r.field)).toEqual([
+      'entityType',
+      'deleted',
+      'name',
+    ]);
+  });
+
+  it('reads a root OR over rule groups wrapped in a single must', () => {
+    const tree = getJsonTreeFromQueryFilter({
+      query: {
+        bool: {
+          must: [
+            {
+              bool: {
+                should: [
+                  { bool: { must: [{ term: { entityType: 'table' } }] } },
+                  { bool: { must: [{ term: { deleted: false } }] } },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    } as unknown as QueryFilterInterface);
+
+    expect(collectRules(tree).map((r) => r.field)).toEqual([
+      'entityType',
+      'deleted',
+    ]);
+    expect(innerGroup(tree)?.properties?.conjunction).toBe('OR');
+  });
+
   it('reconstructs a top-level bool.should (root OR) shape', () => {
     const tree = getJsonTreeFromQueryFilter({
       query: {
@@ -377,6 +422,10 @@ describe('isQueryFilterFullyRepresentable', () => {
       'UI root-AND shape',
       { query: { bool: { must: [{ bool: { must: [tier1, pii] } }] } } },
     ],
+    [
+      'a root must over a group and a rule',
+      { query: { bool: { must: [{ bool: { must: [tier1] } }, pii] } } },
+    ],
     ['bool.should', { query: { bool: { should: [tier1, tier2] } } }],
     [
       'bool.should with minimum_should_match 1',
@@ -449,10 +498,6 @@ describe('isQueryFilterFullyRepresentable', () => {
           bool: { filter: [tier1, { range: { updatedAt: { gte: 1 } } }] },
         },
       },
-    ],
-    [
-      'siblings of the unwrapped inner must',
-      { query: { bool: { must: [{ bool: { must: [tier1] } }, pii] } } },
     ],
     [
       'an unsupported bare clause',

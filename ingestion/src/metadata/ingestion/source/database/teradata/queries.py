@@ -35,7 +35,7 @@ SELECT  T.DatabaseName AS database_schema,
         END as procedure_type
 FROM    DBC.TablesVX T
 WHERE T.TableKind in ('P', 'E')
-  and T.DatabaseName = '{schema_name}'
+  and T.DatabaseName = :schema_name
 """  # noqa: W291
 
 TERADATA_SHOW_STORED_PROCEDURE = """

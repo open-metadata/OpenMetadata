@@ -10,138 +10,67 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { renderHook, waitFor } from '@testing-library/react';
-import { ResourceEntity } from '../../enums/permissions.enum';
+import { renderHook } from '@testing-library/react';
+import { OperationPermission } from '../../context/PermissionProvider/PermissionProvider.interface';
 import { TestCaseResolutionStatus } from '../../generated/tests/testCaseResolutionStatus';
 import { TestCaseIncidentStatusData } from '../../pages/IncidentManager/IncidentManager.interface';
+import { DEFAULT_ENTITY_PERMISSION } from '../../utils/PermissionsUtils';
 import { useIncidentRowPermissions } from './useIncidentRowPermissions';
 
-const mockGetPermission = jest.fn();
+const editable = { EditStatus: true } as unknown as OperationPermission;
 
-const listWithFqns = (...fqns: string[]): TestCaseIncidentStatusData => ({
+const listWithFqns = (
+  permissionsByFqn: Record<string, OperationPermission>,
+  ...fqns: string[]
+): TestCaseIncidentStatusData => ({
   data: fqns.map((fullyQualifiedName) => ({
-    testCaseReference: { fullyQualifiedName },
+    testCaseReference: fullyQualifiedName ? { fullyQualifiedName } : undefined,
   })) as unknown as TestCaseResolutionStatus[],
   isLoading: false,
+  permissionsByFqn,
 });
 
 describe('useIncidentRowPermissions', () => {
-  beforeEach(() => {
-    mockGetPermission.mockResolvedValue({ ViewAll: true });
-  });
-
-  it('should stay loading with empty permissions when there are no rows', () => {
-    const testCaseListData = listWithFqns();
+  it('should tag each row with the permissions its test case was listed with', () => {
     const { result } = renderHook(() =>
       useIncidentRowPermissions({
-        testCaseListData,
-        getEntityPermissionByFqn: mockGetPermission,
+        testCaseListData: listWithFqns({ fqn1: editable }, 'fqn1'),
       })
     );
-
-    expect(result.current.isPermissionLoading).toBe(true);
-    expect(result.current.testCasePermissions).toEqual([]);
-    expect(mockGetPermission).not.toHaveBeenCalled();
-  });
-
-  it('should resolve a TEST_CASE permission for every referenced test case', async () => {
-    const testCaseListData = listWithFqns('fqn1', 'fqn2');
-    const { result } = renderHook(() =>
-      useIncidentRowPermissions({
-        testCaseListData,
-        getEntityPermissionByFqn: mockGetPermission,
-      })
-    );
-
-    await waitFor(() => expect(result.current.isPermissionLoading).toBe(false));
-
-    expect(mockGetPermission).toHaveBeenCalledTimes(2);
-    expect(mockGetPermission).toHaveBeenCalledWith(
-      ResourceEntity.TEST_CASE,
-      'fqn1'
-    );
-    expect(mockGetPermission).toHaveBeenCalledWith(
-      ResourceEntity.TEST_CASE,
-      'fqn2'
-    );
-  });
-
-  it('should keep only fulfilled permissions and tag each with its fqn', async () => {
-    mockGetPermission
-      .mockResolvedValueOnce({ ViewAll: true })
-      .mockRejectedValueOnce(new Error('denied'));
-    const testCaseListData = listWithFqns('fqn1', 'fqn2');
-    const { result } = renderHook(() =>
-      useIncidentRowPermissions({
-        testCaseListData,
-        getEntityPermissionByFqn: mockGetPermission,
-      })
-    );
-
-    await waitFor(() => expect(result.current.isPermissionLoading).toBe(false));
 
     expect(result.current.testCasePermissions).toEqual([
-      { ViewAll: true, fullyQualifiedName: 'fqn1' },
+      { ...editable, fullyQualifiedName: 'fqn1' },
     ]);
   });
 
-  it('should toggle the loading flag from true to false around resolution', async () => {
-    const testCaseListData = listWithFqns('fqn1');
+  it('should give no edit rights to a row the listing returned no permission for', () => {
     const { result } = renderHook(() =>
       useIncidentRowPermissions({
-        testCaseListData,
-        getEntityPermissionByFqn: mockGetPermission,
+        testCaseListData: listWithFqns({ fqn1: editable }, 'fqn1', 'gone', ''),
       })
     );
 
-    expect(result.current.isPermissionLoading).toBe(true);
-
-    await waitFor(() => expect(result.current.isPermissionLoading).toBe(false));
-  });
-
-  it('should fall back to an empty fqn for a row without a test-case reference', async () => {
-    const testCaseListData: TestCaseIncidentStatusData = {
-      data: [{}] as unknown as TestCaseResolutionStatus[],
-      isLoading: false,
-    };
-    const { result } = renderHook(() =>
-      useIncidentRowPermissions({
-        testCaseListData,
-        getEntityPermissionByFqn: mockGetPermission,
-      })
-    );
-
-    await waitFor(() => expect(result.current.isPermissionLoading).toBe(false));
-
-    expect(mockGetPermission).toHaveBeenCalledWith(
-      ResourceEntity.TEST_CASE,
-      ''
-    );
-    expect(result.current.testCasePermissions).toEqual([
-      { ViewAll: true, fullyQualifiedName: '' },
+    expect(result.current.testCasePermissions.slice(1)).toEqual([
+      { ...DEFAULT_ENTITY_PERMISSION, fullyQualifiedName: 'gone' },
+      { ...DEFAULT_ENTITY_PERMISSION, fullyQualifiedName: '' },
     ]);
   });
 
-  it('should re-resolve permissions when the loaded rows change', async () => {
+  it('should load exactly as long as the rows do, since permissions come with them', () => {
     const { result, rerender } = renderHook(
-      ({ testCaseListData }) =>
-        useIncidentRowPermissions({
-          testCaseListData,
-          getEntityPermissionByFqn: mockGetPermission,
-        }),
-      { initialProps: { testCaseListData: listWithFqns('fqn1') } }
+      ({ data }) => useIncidentRowPermissions({ testCaseListData: data }),
+      {
+        initialProps: {
+          data: { ...listWithFqns({}, 'fqn1'), isLoading: true },
+        },
+      }
     );
 
-    await waitFor(() => expect(result.current.isPermissionLoading).toBe(false));
+    expect(result.current.isPermissionLoading).toBe(true);
 
-    mockGetPermission.mockClear();
-    rerender({ testCaseListData: listWithFqns('fqn2') });
+    rerender({ data: listWithFqns({ fqn1: editable }, 'fqn1') });
 
-    await waitFor(() =>
-      expect(mockGetPermission).toHaveBeenCalledWith(
-        ResourceEntity.TEST_CASE,
-        'fqn2'
-      )
-    );
+    expect(result.current.isPermissionLoading).toBe(false);
+    expect(result.current.testCasePermissions[0].EditStatus).toBe(true);
   });
 });

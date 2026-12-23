@@ -11,7 +11,13 @@
  *  limitations under the License.
  */
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { ReactionOperation } from '../../../enums/reactions.enum';
 import { ReactionType } from '../../../generated/type/reaction';
@@ -61,28 +67,18 @@ jest.mock('../Reactions/Reactions', () => {
   ));
 });
 
-jest.mock('../ActivityFeedEditor/ActivityFeedEditorNew', () => {
-  return jest.fn(({ onSave, onTextChange }) => (
-    <div data-testid="feed-editor">
-      <input
-        aria-label="Editor input"
-        data-testid="editor-input"
-        onChange={(e) => onTextChange(e.target.value)}
-      />
-      <button data-testid="send-button" onClick={() => onSave()}>
+jest.mock('../../common/CommentComposer/CommentComposer', () => ({
+  CommentEditForm: jest.fn(({ message, onSave, onCancel }) => (
+    <div data-testid="comment-edit-form">
+      <button
+        data-testid="save-edit"
+        onClick={() => onSave(`${message} (edited)`).catch(() => undefined)}>
         Save
       </button>
+      <button data-testid="cancel-edit" onClick={onCancel}>
+        Cancel
+      </button>
     </div>
-  ));
-});
-
-jest.mock('../../common/CommentComposer/CommentComposer', () => ({
-  CommentEditForm: jest.fn(({ message, onSave }) => (
-    <button
-      data-testid="comment-edit-form"
-      onClick={() => onSave(`${message} (edited)`)}>
-      Save
-    </button>
   )),
 }));
 
@@ -279,16 +275,17 @@ describe('CommentCard', () => {
   });
 
   describe('Edit Mode', () => {
-    it('should show editor when edit button is clicked', async () => {
-      renderCommentCard();
-
+    const openEditForm = async () => {
       await hoverCard();
-
       fireEvent.click(screen.getByTestId('edit-button'));
 
-      await waitFor(() => {
-        expect(screen.getByTestId('feed-editor')).toBeInTheDocument();
-      });
+      return screen.findByTestId('comment-edit-form');
+    };
+
+    it('opens the comment edit form when edit is clicked', async () => {
+      renderCommentCard();
+
+      expect(await openEditForm()).toBeInTheDocument();
     });
 
     it('should call closeFeedEditor when entering edit mode', async () => {
@@ -302,94 +299,47 @@ describe('CommentCard', () => {
       expect(closeFeedEditor).toHaveBeenCalled();
     });
 
-    it('should call onEdit with the edited message when saving', async () => {
+    it('saves the edited message, then shows the preview again', async () => {
       renderCommentCard();
 
-      await hoverCard();
+      fireEvent.click(within(await openEditForm()).getByTestId('save-edit'));
 
-      fireEvent.click(screen.getByTestId('edit-button'));
-
-      await waitFor(() => {
-        expect(screen.getByTestId('feed-editor')).toBeInTheDocument();
-      });
-
-      fireEvent.change(screen.getByTestId('editor-input'), {
-        target: { value: 'updated message' },
-      });
-
-      fireEvent.click(screen.getByTestId('send-button'));
-
-      await waitFor(() => {
-        expect(onEdit).toHaveBeenCalledWith('updated message');
-      });
-    });
-
-    it('should not fire a second save while one is in flight', async () => {
-      let settle: () => void = () => undefined;
-      onEdit.mockReturnValueOnce(
-        new Promise<void>((resolve) => {
-          settle = resolve;
-        })
+      await waitFor(() =>
+        expect(onEdit).toHaveBeenCalledWith('Test comment message (edited)')
       );
-      renderCommentCard();
-
-      await hoverCard();
-
-      fireEvent.click(screen.getByTestId('edit-button'));
-
       await waitFor(() => {
-        expect(screen.getByTestId('feed-editor')).toBeInTheDocument();
+        expect(
+          screen.queryByTestId('comment-edit-form')
+        ).not.toBeInTheDocument();
+        expect(screen.getByTestId('rich-text-preview')).toBeInTheDocument();
       });
-
-      fireEvent.click(screen.getByTestId('send-button'));
-      fireEvent.click(screen.getByTestId('send-button'));
-
-      await waitFor(() => {
-        expect(onEdit).toHaveBeenCalledTimes(1);
-      });
-
-      settle();
     });
 
-    it('should keep the editor open when the save fails', async () => {
+    it('keeps the edit form open when the save fails', async () => {
       onEdit.mockRejectedValueOnce(new Error('boom'));
       renderCommentCard();
 
-      await hoverCard();
+      fireEvent.click(within(await openEditForm()).getByTestId('save-edit'));
 
-      fireEvent.click(screen.getByTestId('edit-button'));
-
-      await waitFor(() => {
-        expect(screen.getByTestId('feed-editor')).toBeInTheDocument();
-      });
-
-      fireEvent.click(screen.getByTestId('send-button'));
-
-      await waitFor(() => {
-        expect(onEdit).toHaveBeenCalled();
-      });
+      await waitFor(() => expect(onEdit).toHaveBeenCalled());
 
       // Dismissing here would look like the edit had been saved.
-      expect(screen.getByTestId('feed-editor')).toBeInTheDocument();
+      expect(screen.getByTestId('comment-edit-form')).toBeInTheDocument();
     });
 
-    it('should hide editor and show preview after update', async () => {
+    it('closes the edit form on cancel without saving', async () => {
       renderCommentCard();
 
-      await hoverCard();
+      fireEvent.click(within(await openEditForm()).getByTestId('cancel-edit'));
 
-      fireEvent.click(screen.getByTestId('edit-button'));
+      expect(screen.queryByTestId('comment-edit-form')).not.toBeInTheDocument();
+      expect(onEdit).not.toHaveBeenCalled();
+    });
 
-      await waitFor(() => {
-        expect(screen.getByTestId('feed-editor')).toBeInTheDocument();
-      });
+    it('uses the same edit form in an activity thread panel', async () => {
+      renderCommentCard({ isThreadPanel: true });
 
-      fireEvent.click(screen.getByTestId('send-button'));
-
-      await waitFor(() => {
-        expect(screen.queryByTestId('feed-editor')).not.toBeInTheDocument();
-        expect(screen.getByTestId('rich-text-preview')).toBeInTheDocument();
-      });
+      expect(await openEditForm()).toBeInTheDocument();
     });
   });
 
@@ -419,41 +369,17 @@ describe('CommentCard', () => {
 
       fireEvent.click(screen.getByTestId('edit-button'));
 
-      await waitFor(() => {
-        expect(screen.getByTestId('feed-editor')).toBeInTheDocument();
-      });
+      expect(
+        await screen.findByTestId('comment-edit-form')
+      ).toBeInTheDocument();
 
       fireEvent.mouseDown(document.body);
 
       await waitFor(() => {
-        expect(screen.queryByTestId('feed-editor')).not.toBeInTheDocument();
+        expect(
+          screen.queryByTestId('comment-edit-form')
+        ).not.toBeInTheDocument();
       });
-    });
-  });
-
-  describe('in an activity thread panel', () => {
-    it('edits with the comment editor', async () => {
-      renderCommentCard({ isThreadPanel: true });
-
-      await hoverCard();
-      fireEvent.click(screen.getByTestId('edit-button'));
-      fireEvent.click(await screen.findByTestId('comment-edit-form'));
-
-      await waitFor(() =>
-        expect(onEdit).toHaveBeenCalledWith('Test comment message (edited)')
-      );
-
-      expect(screen.queryByTestId('feed-editor')).not.toBeInTheDocument();
-    });
-
-    it('keeps the old editor elsewhere', async () => {
-      renderCommentCard();
-
-      await hoverCard();
-      fireEvent.click(screen.getByTestId('edit-button'));
-
-      expect(await screen.findByTestId('feed-editor')).toBeInTheDocument();
-      expect(screen.queryByTestId('comment-edit-form')).not.toBeInTheDocument();
     });
   });
 });

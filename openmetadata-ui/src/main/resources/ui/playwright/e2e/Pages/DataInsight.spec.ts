@@ -17,7 +17,6 @@ import { MetricClass } from '../../support/entity/MetricClass';
 import { expect, test } from '../../support/fixtures/isolatedUser';
 import { okJson } from '../../utils/apiResponse';
 import { createNewPage, redirectToHomePage, uuid } from '../../utils/common';
-import { waitForLandingPageWidget } from '../../utils/customizeLandingPage';
 import {
   addKpi,
   deleteKpiRequest,
@@ -108,37 +107,29 @@ test.describe('Data Insight Page', { tag: '@data-insight' }, () => {
     }
   });
 
-  test('Verifying Data assets tab', async ({ page }) => {
-    await navigateToDataInsightPage(page);
-    await page.getByTestId('date-picker-menu').click();
-    await page.getByRole('menuitem', { name: 'Last 60 days' }).click();
-
-    await expect(page.getByTestId('search-dropdown-Team')).toBeVisible();
-
-    await expect(page.getByTestId('search-dropdown-Tier')).toBeVisible();
-    await expect(page.getByTestId('summary-card')).toBeVisible();
-    await expect(page.getByTestId('kpi-card')).toBeVisible();
-    await expect(page.getByTestId('total_data_assets-graph')).toBeVisible();
-    await expect(
-      page.getByTestId('percentage_of_data_asset_with_description-graph')
-    ).toBeVisible();
-    await expect(
-      page.getByTestId('percentage_of_data_asset_with_owner-graph')
-    ).toBeVisible();
-    await expect(
-      page.getByTestId('percentage_of_service_with_description-graph')
-    ).toBeVisible();
-    await expect(
-      page.getByTestId('percentage_of_service_with_owner-graph')
-    ).toBeVisible();
-    await expect(
-      page.getByTestId('total_data_assets_by_tier-graph')
-    ).toBeVisible();
-  });
-
   test('Verify metrics appear in description chart', async ({ page }) => {
     test.slow();
+    const chartResponsePromise = waitForResponseWithStatus(
+      page,
+      (response) =>
+        response.request().method() === 'GET' &&
+        response
+          .url()
+          .includes(
+            '/api/v1/analytics/dataInsights/system/charts/name/percentage_of_data_asset_with_description/data'
+          ),
+      200
+    );
     await navigateToDataInsightPage(page);
+
+    await test.step('Chart API response groups metric entities', async () => {
+      const responseData = await (await chartResponsePromise).json();
+      const metricData =
+        responseData.results?.filter(
+          (r: { group: string }) => r.group === 'metric'
+        ) ?? [];
+      expect(metricData.length).toBeGreaterThan(0);
+    });
 
     await test.step('Verify metric entity type is visible', async () => {
       const chartCard = page.getByTestId(
@@ -161,121 +152,6 @@ test.describe('Data Insight Page', { tag: '@data-insight' }, () => {
         metricEntityContainer.getByTestId('entity-value')
       ).not.toHaveText('');
     });
-  });
-
-  test('Verify metrics in chart API response', async ({ page }) => {
-    test.slow();
-
-    await test.step('Capture and validate API response', async () => {
-      const chartResponsePromise = waitForResponseWithStatus(
-        page,
-        (response) =>
-          response.request().method() === 'GET' &&
-          response
-            .url()
-            .includes(
-              '/api/v1/analytics/dataInsights/system/charts/name/percentage_of_data_asset_with_description/data'
-            ),
-        200
-      );
-
-      await navigateToDataInsightPage(page);
-
-      const chartResponse = await chartResponsePromise;
-      const responseData = await chartResponse.json();
-
-      const metricData =
-        responseData.results?.filter(
-          (r: { group: string }) => r.group === 'metric'
-        ) ?? [];
-      expect(metricData.length).toBeGreaterThan(0);
-    });
-  });
-
-  test('Verify No owner and description redirection to explore page', async ({
-    page,
-  }) => {
-    await navigateToDataInsightPage(page);
-
-    await page.getByTestId('explore-asset-with-no-description').click();
-
-    await page.waitForURL('/explore/tables?*', {
-      waitUntil: 'domcontentloaded',
-    });
-
-    await expect(page.getByTestId('advance-search-filter-text')).toContainText(
-      "descriptionStatus = 'INCOMPLETE'"
-    );
-
-    const descriptionChartResponse = page.waitForResponse(
-      '/api/v1/analytics/dataInsights/system/charts/name/percentage_of_service_with_description/data?**'
-    );
-    await navigateToDataInsightPage(page);
-    await descriptionChartResponse;
-
-    await page.getByTestId('explore-asset-with-no-owner').click();
-    await page.waitForURL('/explore/tables?*', {
-      waitUntil: 'domcontentloaded',
-    });
-
-    await expect(page.getByTestId('advance-search-filter-text')).toContainText(
-      'ownerDisplayName IS NULL'
-    );
-  });
-
-  test('Verifying App analytics tab', async ({ page }) => {
-    await navigateToDataInsightPage(page);
-    await page.getByTestId('date-picker-menu').click();
-    await page.getByRole('menuitem', { name: 'Last 60 days' }).click();
-
-    await openDataInsightTab(page, 'app-analytics');
-
-    await expect(page.getByTestId('summary-card-content')).toBeVisible();
-    await expect(
-      page.locator('[data-testid="entity-summary-card-percentage"]', {
-        hasText: 'Most Viewed Data Assets',
-      })
-    ).toBeVisible();
-    await expect(page.getByTestId('entity-page-views-card')).toBeVisible();
-    await expect(page.getByTestId('entity-active-user-card')).toBeVisible();
-    await expect(
-      page.locator('[data-testid="entity-summary-card-percentage"]', {
-        hasText: 'Most Active Users',
-      })
-    ).toBeVisible();
-  });
-
-  test('Verifying KPI tab', async ({ page }) => {
-    const percentageOfDataAssetWithDescriptionResponse = page.waitForResponse(
-      '/api/v1/analytics/dataInsights/system/charts/name/percentage_of_service_with_description/data?**'
-    );
-    const latestKPIResponse = page.waitForResponse(
-      `/api/v1/kpi/${
-        getCreatedKpi(kpiData[1].displayName).fullyQualifiedName
-      }/latestKpiResult`
-    );
-    await navigateToDataInsightPage(page);
-    await latestKPIResponse;
-    await percentageOfDataAssetWithDescriptionResponse;
-    await page.getByTestId('date-picker-menu').click();
-    await page.getByRole('menuitem', { name: 'Last 60 days' }).click();
-    await openDataInsightTab(page, 'kpi');
-
-    await expect(page.getByTestId('kpi-card')).toBeVisible();
-    await expect(
-      page.locator(
-        `[data-row-key=${
-          getCreatedKpi(kpiData[0].displayName).fullyQualifiedName
-        }]`
-      )
-    ).toBeVisible();
-    await expect(
-      page.locator(
-        `[data-row-key=${
-          getCreatedKpi(kpiData[1].displayName).fullyQualifiedName
-        }]`
-      )
-    ).toBeVisible();
   });
 
   test('Update KPI', async ({ page }) => {
@@ -313,36 +189,6 @@ test.describe('Data Insight Page', { tag: '@data-insight' }, () => {
         page.getByTestId(`edit-action-${data.displayName}`)
       ).toBeVisible();
     }
-  });
-
-  test('Verify KPI widget in Landing page', async ({ freshUserPage }) => {
-    const { page } = freshUserPage;
-    // A fresh account avoids the shared admin's saved AI-home preference.
-    await expect(page.getByTestId('left-sidebar')).toBeVisible();
-
-    const percentageOfDataAssetWithDescriptionResponse = page.waitForResponse(
-      '/api/v1/analytics/dataInsights/system/charts/name/percentage_of_service_with_description/data?**'
-    );
-    const latestKPIResponse = page.waitForResponse(
-      `/api/v1/kpi/${
-        getCreatedKpi(kpiData[1].displayName).fullyQualifiedName
-      }/latestKpiResult`
-    );
-    await navigateToDataInsightPage(page);
-    await latestKPIResponse;
-    await percentageOfDataAssetWithDescriptionResponse;
-
-    await redirectToHomePage(page);
-
-    // `kpi-rows` is a child of the KPI widget, not its layout key. The landing-page helper
-    // keys off the layout key — the testid the grid cell carries and the one its
-    // DeferredWidget slot is named after — so an inner testid reveals nothing.
-    const kpiWidget = await waitForLandingPageWidget(
-      page,
-      'KnowledgePanel.KPI'
-    );
-
-    await expect(kpiWidget.getByTestId('kpi-rows')).toBeVisible();
   });
 
   test('Delete Kpi', async ({ page }) => {

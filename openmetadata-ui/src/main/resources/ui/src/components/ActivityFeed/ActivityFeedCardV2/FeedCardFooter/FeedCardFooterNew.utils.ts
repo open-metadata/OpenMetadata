@@ -14,9 +14,8 @@ import { TFunction } from 'i18next';
 import { FeedCardFooterProps } from './FeedCardFooter.interface';
 
 export const isReplyButtonShown = (
-  isReply: boolean,
   visibility: FeedCardFooterProps['componentsVisibility']
-): boolean => !isReply && visibility?.showThreadIcon !== false;
+): boolean => visibility?.showThreadIcon !== false;
 
 // "Reply" while there are none, then how many: "1 Reply", "3 Replies".
 export const getReplyCountLabel = (count: number, t: TFunction): string => {

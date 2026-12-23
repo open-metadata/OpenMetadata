@@ -2,6 +2,7 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -14,10 +15,12 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -28,7 +31,9 @@ import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVRecord;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
@@ -43,6 +48,7 @@ import org.openmetadata.it.factories.MessagingServiceTestFactory;
 import org.openmetadata.it.factories.MlModelServiceTestFactory;
 import org.openmetadata.it.factories.PipelineServiceTestFactory;
 import org.openmetadata.it.util.LineageCsvExport;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateContainer;
@@ -134,6 +140,20 @@ public class LineageResourceIT {
 
   private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
   private static final String LINEAGE_PATH = "/v1/lineage";
+  private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("LineageResourceIT");
+  private static volatile DatabaseSchema sharedSchema;
+
+  @BeforeAll
+  static void createSharedSchema() {
+    final DatabaseService service = DatabaseServiceTestFactory.createPostgres(CLASS_NAMESPACE);
+    sharedSchema = DatabaseSchemaTestFactory.createSimple(CLASS_NAMESPACE, service);
+  }
+
+  @AfterAll
+  static void deleteSharedSchema() {
+    sharedSchema = null;
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
 
   @Test
   void testAddLineageBetweenTables() throws Exception {
@@ -508,6 +528,87 @@ public class LineageResourceIT {
     cleanupTable(client, root);
     cleanupTable(client, mid);
     cleanupTable(client, leaf);
+  }
+
+  @Test
+  void testDirectionalLineagePagesChildrenByName() throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    TestNamespace namespace = new TestNamespace("LineageResourceIT");
+    Table root = createTable(client, namespace, "paged_root");
+    List<Table> downstream = new ArrayList<>();
+    List<Table> upstream = new ArrayList<>();
+    for (String suffix : List.of("e", "a", "d", "b", "c")) {
+      downstream.add(createTable(client, namespace, "paged_down_" + suffix));
+      upstream.add(createTable(client, namespace, "paged_up_" + suffix));
+    }
+    downstream.forEach(
+        child -> addLineage(client, root.getEntityReference(), child.getEntityReference()));
+    upstream.forEach(
+        parent -> addLineage(client, parent.getEntityReference(), root.getEntityReference()));
+
+    List<String> downstreamByName = sortedFqns(downstream);
+    List<String> upstreamByName = sortedFqns(upstream);
+    Awaitility.await("Lineage indexed for " + root.getFullyQualifiedName())
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofMillis(250))
+        .ignoreExceptions()
+        .until(
+            () ->
+                lineagePage(client, root, "Downstream", 0, 10).size() == 5
+                    && lineagePage(client, root, "Upstream", 0, 10).size() == 5);
+
+    assertEquals(downstreamByName.subList(0, 2), lineagePage(client, root, "Downstream", 0, 2));
+    assertEquals(downstreamByName.subList(2, 4), lineagePage(client, root, "Downstream", 2, 2));
+    assertEquals(upstreamByName.subList(0, 2), lineagePage(client, root, "Upstream", 0, 2));
+    assertEquals(upstreamByName.subList(2, 4), lineagePage(client, root, "Upstream", 2, 2));
+
+    downstream.forEach(
+        child -> deleteLineage(client, root.getEntityReference(), child.getEntityReference()));
+    upstream.forEach(
+        parent -> deleteLineage(client, parent.getEntityReference(), root.getEntityReference()));
+  }
+
+  private static List<String> sortedFqns(List<Table> tables) {
+    return tables.stream()
+        .sorted(Comparator.comparing(Table::getName))
+        .map(Table::getFullyQualifiedName)
+        .toList();
+  }
+
+  /** The children on one page of a directional lineage request, in name order. */
+  private List<String> lineagePage(
+      OpenMetadataClient client, Table root, String direction, int from, int size)
+      throws Exception {
+    RequestOptions options =
+        RequestOptions.builder()
+            .queryParam("fqn", root.getFullyQualifiedName())
+            .queryParam("type", "table")
+            .queryParam("upstreamDepth", "Upstream".equals(direction) ? "1" : "0")
+            .queryParam("downstreamDepth", "Downstream".equals(direction) ? "1" : "0")
+            .queryParam("from", String.valueOf(from))
+            .queryParam("size", String.valueOf(size))
+            .build();
+    JsonNode nodes =
+        OBJECT_MAPPER
+            .readTree(
+                client
+                    .getHttpClient()
+                    .executeForString(
+                        HttpMethod.GET, "/v1/lineage/getLineage/" + direction, null, options))
+            .get("nodes");
+    List<String> children = new ArrayList<>();
+    nodes
+        .fieldNames()
+        .forEachRemaining(
+            fqn -> {
+              if (!fqn.equals(root.getFullyQualifiedName())) {
+                children.add(fqn);
+              }
+            });
+    children.sort(
+        Comparator.comparing(
+            fqn -> nodes.get(fqn).get("entity").get("name").asText().toLowerCase(Locale.ROOT)));
+    return children;
   }
 
   @Test
@@ -977,6 +1078,8 @@ public class LineageResourceIT {
         createTableInSchema(client, namespace, targetSchema, "root_target", columns("id"));
 
     addLineage(client, sourceTable, targetTable);
+    // Ensure the edge is indexed before reading the 300s-cached root scene for size=991.
+    waitForEdgeInSearchLineage(client, sourceTable, targetTable);
 
     LineageScene scene =
         getRootLineageSceneWithRetry(
@@ -1225,6 +1328,8 @@ public class LineageResourceIT {
     Table sourceTable = tables.get(53);
     Table targetTable = tables.get(54);
     addLineage(client, sourceTable, targetTable);
+    // Ensure the edge is indexed before reading the 300s-cached root scene for size=991.
+    waitForEdgeInSearchLineage(client, sourceTable, targetTable);
 
     LineageScene scene =
         getLineageSceneWithRetry(
@@ -1988,16 +2093,14 @@ public class LineageResourceIT {
     }
   }
 
-  private Table createTable(OpenMetadataClient client, TestNamespace namespace, String tableName)
+  private Table createTable(
+      final OpenMetadataClient client, final TestNamespace namespace, final String tableName)
       throws Exception {
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(namespace);
-    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(namespace, service);
+    final CreateTable createTable = new CreateTable();
+    createTable.setName(namespace.prefix(tableName + "_" + namespace.uniqueShortId()));
+    createTable.setDatabaseSchema(sharedSchema.getFullyQualifiedName());
 
-    CreateTable createTable = new CreateTable();
-    createTable.setName(namespace.prefix(tableName));
-    createTable.setDatabaseSchema(schema.getFullyQualifiedName());
-
-    List<Column> columns =
+    final List<Column> columns =
         List.of(
             ColumnBuilder.of("id", "BIGINT").primaryKey().notNull().build(),
             ColumnBuilder.of("name", "VARCHAR").dataLength(255).build());
@@ -2007,15 +2110,13 @@ public class LineageResourceIT {
   }
 
   private Table createTableWithMultipleColumns(
-      OpenMetadataClient client, TestNamespace namespace, String tableName) throws Exception {
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(namespace);
-    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(namespace, service);
+      final OpenMetadataClient client, final TestNamespace namespace, final String tableName)
+      throws Exception {
+    final CreateTable createTable = new CreateTable();
+    createTable.setName(namespace.prefix(tableName + "_" + namespace.uniqueShortId()));
+    createTable.setDatabaseSchema(sharedSchema.getFullyQualifiedName());
 
-    CreateTable createTable = new CreateTable();
-    createTable.setName(namespace.prefix(tableName));
-    createTable.setDatabaseSchema(schema.getFullyQualifiedName());
-
-    List<Column> columns =
+    final List<Column> columns =
         List.of(
             ColumnBuilder.of("col1", "VARCHAR").dataLength(100).build(),
             ColumnBuilder.of("col2", "VARCHAR").dataLength(100).build(),
@@ -2040,8 +2141,8 @@ public class LineageResourceIT {
     String[] holder = {null};
     Awaitility.await("Add lineage edge")
         .atMost(Duration.ofSeconds(30))
-        .pollDelay(Duration.ofMillis(100))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .until(
             () -> {
@@ -2151,8 +2252,8 @@ public class LineageResourceIT {
     LineageScene[] holder = {null};
     Awaitility.await("Lineage scene for " + focusFqn)
         .atMost(Duration.ofSeconds(60))
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .until(
             () -> {
@@ -2196,7 +2297,7 @@ public class LineageResourceIT {
     Awaitility.await("Root lineage scene for " + lens.value())
         .atMost(Duration.ofSeconds(60))
         .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollInterval(Duration.ofMillis(500))
         .ignoreExceptions()
         .until(
             () -> {
@@ -2211,25 +2312,28 @@ public class LineageResourceIT {
   }
 
   private LineageScene getRootLineageSceneWithFreshCacheKeyRetry(
-      OpenMetadataClient client,
-      LineageLens lens,
-      LineageBand band,
-      Predicate<LineageScene> predicate) {
-    LineageScene[] holder = {null};
-    int[] size = {900};
+      final OpenMetadataClient client,
+      final LineageLens lens,
+      final LineageBand band,
+      final Predicate<LineageScene> predicate) {
+    final LineageScene[] holder = {null};
+    // Stay in [700, 988] so cache-busting retries neither collide with sibling root-scene tests
+    // (sizes 990..994) nor exceed LineageResource's @Max(1000) validation bound.
+    final int[] attempt = {0};
     Awaitility.await("Uncached root lineage scene for " + lens.value())
         .atMost(Duration.ofSeconds(60))
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .until(
             () -> {
-              LineageScene scene = getRootLineageScene(client, lens, band, size[0]++);
-              if (predicate.test(scene)) {
+              final int freshSize = 700 + (attempt[0]++ % 289);
+              final LineageScene scene = getRootLineageScene(client, lens, band, freshSize);
+              final boolean matched = predicate.test(scene);
+              if (matched) {
                 holder[0] = scene;
-                return true;
               }
-              return false;
+              return matched;
             });
     return holder[0];
   }
@@ -2254,8 +2358,8 @@ public class LineageResourceIT {
       OpenMetadataClient client, String fieldName, List<String> expectedBuckets) {
     Awaitility.await("Search aggregation buckets for " + fieldName)
         .atMost(Duration.ofSeconds(60))
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .untilAsserted(
             () -> {
@@ -3371,8 +3475,8 @@ public class LineageResourceIT {
     String[] holder = {null};
     Awaitility.await("Export lineage CSV with at least " + expectedMinRows + " rows")
         .atMost(Duration.ofSeconds(60))
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .until(
             () -> {
@@ -4152,7 +4256,7 @@ public class LineageResourceIT {
   private void waitForEdgeInSearchLineage(OpenMetadataClient client, Table from, Table to) {
     Awaitility.await("ES index has edge " + from.getName() + " → " + to.getName())
         .atMost(Duration.ofSeconds(60))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .until(
             () -> {
@@ -4168,7 +4272,7 @@ public class LineageResourceIT {
     JsonNode[] holder = new JsonNode[1];
     Awaitility.await("Audit log entry " + eventType + " for " + entityFqn)
         .atMost(Duration.ofSeconds(60))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .until(
             () -> {
@@ -4361,29 +4465,48 @@ public class LineageResourceIT {
 
   @Test
   void testExportLineageIncludesPipelineAndServiceColumns() throws Exception {
-    OpenMetadataClient client = SdkClients.adminClient();
-    TestNamespace namespace = new TestNamespace("LineageResourceIT");
-    Table from = createTable(client, namespace, "export_svc_from");
-    Table to = createTable(client, namespace, "export_svc_to");
-    Pipeline pipeline = createPipeline(client, namespace, "export_svc_pipeline");
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final TestNamespace namespace = new TestNamespace("LineageResourceIT");
+    final Table from = createTable(client, namespace, "export_svc_from");
+    // Use a distinct service for `to` so fromServiceName vs toServiceName swaps are caught.
+    final DatabaseService toService = DatabaseServiceTestFactory.createPostgres(namespace);
+    try {
+      final DatabaseSchema toSchema = DatabaseSchemaTestFactory.createSimple(namespace, toService);
+      final Table to =
+          createTableInSchema(
+              client,
+              namespace,
+              toSchema,
+              "export_svc_to_" + namespace.uniqueShortId(),
+              columns("id", "name"));
+      assertNotEquals(from.getService().getName(), to.getService().getName());
+      final Pipeline pipeline = createPipeline(client, namespace, "export_svc_pipeline");
 
-    executeAddLineage(
-        client,
-        new AddLineage()
-            .withEdge(
-                new EntitiesEdge()
-                    .withFromEntity(from.getEntityReference())
-                    .withToEntity(to.getEntityReference())
-                    .withLineageDetails(
-                        new LineageDetails().withPipeline(pipeline.getEntityReference()))));
-    waitForEdgeInSearchLineage(client, from, to);
+      executeAddLineage(
+          client,
+          new AddLineage()
+              .withEdge(
+                  new EntitiesEdge()
+                      .withFromEntity(from.getEntityReference())
+                      .withToEntity(to.getEntityReference())
+                      .withLineageDetails(
+                          new LineageDetails().withPipeline(pipeline.getEntityReference()))));
+      waitForEdgeInSearchLineage(client, from, to);
 
-    CSVRecord row = exportedAsyncRow(from, to);
-    assertEquals(from.getService().getName(), row.get("fromServiceName"));
-    assertEquals(DatabaseServiceType.Postgres.value(), row.get("fromServiceType"));
-    assertEquals(to.getService().getName(), row.get("toServiceName"));
-    assertEquals(DatabaseServiceType.Postgres.value(), row.get("toServiceType"));
-    assertEquals(pipeline.getName(), row.get("pipelineName"));
+      final CSVRecord row = exportedAsyncRow(from, to);
+      assertEquals(from.getService().getName(), row.get("fromServiceName"));
+      assertEquals(DatabaseServiceType.Postgres.value(), row.get("fromServiceType"));
+      assertEquals(to.getService().getName(), row.get("toServiceName"));
+      assertEquals(DatabaseServiceType.Postgres.value(), row.get("toServiceType"));
+      assertEquals(pipeline.getName(), row.get("pipelineName"));
+
+      // The same edge is preserved for a graph export, not for a column export.
+      assertTrue(
+          LineageCsvExport.columnRows(Entity.TABLE, from.getFullyQualifiedName(), false, null)
+              .isEmpty());
+    } finally {
+      cleanupDatabaseService(client, toService);
+    }
   }
 
   private Metric createMetric(OpenMetadataClient client, TestNamespace namespace, String name) {
@@ -4430,7 +4553,7 @@ public class LineageResourceIT {
       OpenMetadataClient client, String rootFqn, String fromColumn, String toColumn) {
     Awaitility.await("Column view shows " + fromColumn + " -> " + toColumn)
         .atMost(Duration.ofSeconds(60))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .until(() -> downstreamColumnPairs(client, rootFqn).contains(fromColumn + "->" + toColumn));
   }
@@ -4457,7 +4580,7 @@ public class LineageResourceIT {
       OpenMetadataClient client, Table from, List<String> expectedTempTables) {
     Awaitility.await("Search lineage edge carries temp tables")
         .atMost(Duration.ofSeconds(60))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .until(() -> searchedTempTables(client, from).containsAll(expectedTempTables));
   }

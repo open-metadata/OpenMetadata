@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { AI_REGISTRY_ASSETS } from '../../../../constants/aiRegistry.constants';
 import { ExplorePageTabs } from '../../../../enums/Explore.enum';
 import { SearchIndex } from '../../../../enums/search.enum';
 
@@ -21,6 +22,9 @@ export type SearchIndexPathMap = Partial<
 // Keep this map near the landing search component instead of SearchClassBase so
 // the /my-data shell does not import advanced-search setup before interaction.
 export const SEARCH_INDEX_PATH_MAP: SearchIndexPathMap = {
+  ...Object.fromEntries(
+    AI_REGISTRY_ASSETS.map(({ searchIndex, tab }) => [searchIndex, tab])
+  ),
   [SearchIndex.TABLE]: ExplorePageTabs.TABLES,
   [SearchIndex.COLUMN]: ExplorePageTabs.COLUMNS,
   [SearchIndex.STORED_PROCEDURE]: ExplorePageTabs.STORED_PROCEDURE,

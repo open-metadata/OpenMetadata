@@ -15,7 +15,6 @@ import { PagingResponse } from 'Models';
 import {
   Direction,
   MetricAssetDirection,
-  MetricObservability,
 } from '../generated/api/data/metricObservability';
 import { EntityReference } from '../generated/entity/type';
 import { BulkOperationResult } from '../generated/type/bulkOperationResult';
@@ -38,14 +37,6 @@ export const getMetricTabAssets = async (
   const response = await APIClient.get<PagingResponse<MetricAssetDirection[]>>(
     `/metrics/${id}/assets`,
     { params, signal: config?.signal }
-  );
-
-  return response.data;
-};
-
-export const getMetricTabObservability = async (id: string) => {
-  const response = await APIClient.get<MetricObservability>(
-    `/metrics/${id}/observability`
   );
 
   return response.data;

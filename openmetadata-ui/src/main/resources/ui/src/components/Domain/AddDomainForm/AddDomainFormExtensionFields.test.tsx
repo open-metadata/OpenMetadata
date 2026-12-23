@@ -11,7 +11,13 @@
  *  limitations under the License.
  */
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import type { ReactNode } from 'react';
 import {
   Controller,
@@ -351,6 +357,18 @@ describe('AddDomainFormExtensionFields', () => {
       screen.getByTestId(`extension-${definition.name}-displayText`)
     ).toBeInTheDocument();
     expect(screen.getAllByRole('textbox', { hidden: true })).toHaveLength(2);
+  });
+
+  it('mounts the deferred SQL editor for a sqlQuery property', async () => {
+    const definition = buildDefinition('sqlQuery');
+
+    render(<ExtensionFieldsHarness definition={definition} />);
+
+    expect(
+      await within(
+        screen.getByTestId(`extension-${definition.name}`)
+      ).findByTestId('schema-editor')
+    ).toBeInTheDocument();
   });
 
   it('groups the intake fields under a custom properties section', () => {

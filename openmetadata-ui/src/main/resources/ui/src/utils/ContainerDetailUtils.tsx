@@ -206,8 +206,6 @@ export const getContainerDetailPageTabs = ({
       key: EntityTabs.ACTIVITY_FEED,
       children: (
         <ActivityFeedTab
-          refetchFeed
-          entityFeedTotalCount={feedCount.totalCount}
           entityType={EntityType.CONTAINER}
           feedCount={feedCount}
           layoutType={ActivityFeedLayoutType.THREE_PANEL}

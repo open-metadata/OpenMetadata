@@ -57,6 +57,7 @@ class WorkflowSignalIsolationTest {
         .thenReturn(pausedDefinition);
     ProcessDefinition definition = mock(ProcessDefinition.class);
     when(definition.getId()).thenReturn("active");
+    when(definition.getKey()).thenReturn("metadataWorkflowTrigger");
     when(repository.createProcessDefinitionQuery().processDefinitionId("active").singleResult())
         .thenReturn(definition);
     var running = runtime.createExecutionQuery().executionId("running").singleResult();

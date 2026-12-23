@@ -54,7 +54,7 @@ const listThreadReplies = (
 // Replies come oldest first, a page at a time, so a long thread is read page
 // by page to its newest reply; otherwise a reply posted past the first page
 // would never show.
-const listAllThreadReplies = async (
+export const listAllThreadReplies = async (
   ids: ThreadIds,
   after?: string,
   page = 1

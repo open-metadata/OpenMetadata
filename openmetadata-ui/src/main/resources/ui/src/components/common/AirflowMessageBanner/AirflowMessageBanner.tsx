@@ -81,7 +81,10 @@ const AirflowMessageBanner: FC<AirflowMessageBannerProps> = ({
     <Box
       inline
       align="center"
-      className={classNames('airflow-message-banner', className)}
+      className={classNames(
+        'airflow-message-banner tw:w-full tw:rounded-sm tw:border tw:border-utility-warning-400 tw:bg-utility-warning-50 tw:p-2',
+        className
+      )}
       data-testid="no-airflow-placeholder"
       gap={4}
       role="status">

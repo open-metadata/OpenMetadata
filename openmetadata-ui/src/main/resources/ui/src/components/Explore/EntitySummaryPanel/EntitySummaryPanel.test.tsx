@@ -18,8 +18,9 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react';
+import { useParams } from 'react-router-dom';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
-import { EntityType } from '../../../enums/entity.enum';
+import { EntityTabs, EntityType } from '../../../enums/entity.enum';
 import { ResourceEntity } from '../../../enums/permissions.enum';
 import { Include } from '../../../generated/type/include';
 import {
@@ -28,6 +29,8 @@ import {
   TagLabel,
   TagSource,
 } from '../../../generated/type/tagLabel';
+import { getEntityOverview } from '../../../utils/DataAssetSummaryPanelUtils';
+import { DRAWER_NAVIGATION_OPTIONS } from '../../../utils/EntityPureUtils';
 import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import searchClassBase from '../../../utils/SearchClassBase';
@@ -122,8 +125,13 @@ jest.mock('../../../utils/EntityPermissionUtils', () => {
 jest.mock('../../../utils/DataAssetSummaryPanelUtils', () => ({
   getEntityOverview: jest.fn().mockImplementation(() => []),
 }));
+// The real enum is exercised so tests can assert lineage-only overview rows
+// (which are gated by `visible: [DRAWER_NAVIGATION_OPTIONS.lineage]` == 'Lineage').
 jest.mock('../../../utils/EntityPureUtils', () => ({
-  DRAWER_NAVIGATION_OPTIONS: [],
+  DRAWER_NAVIGATION_OPTIONS: {
+    explore: 'Explore',
+    lineage: 'Lineage',
+  },
 }));
 jest.mock('../../../utils/StringUtils', () => ({
   getEncodedFqn: jest.fn().mockImplementation((fqn) => fqn),
@@ -419,6 +427,29 @@ describe('EntitySummaryPanel component tests', () => {
         'owners,domains,tags,extension'
       );
     });
+  });
+
+  it('adds containerClassName to the summary panel card', async () => {
+    const { container } = render(
+      <EntitySummaryPanel
+        containerClassName="tw:border"
+        entityDetails={{
+          details: {
+            ...mockTableEntityDetails,
+            entityType: EntityType.TABLE,
+          },
+        }}
+        handleClosePanel={mockHandleClosePanel}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('TableSummary')).toBeInTheDocument();
+    });
+
+    expect(container.querySelector('.summary-panel-container')).toHaveClass(
+      'tw:border'
+    );
   });
 
   it('TableSummary should render for table data', async () => {
@@ -2124,6 +2155,169 @@ describe('EntitySummaryPanel component tests', () => {
           expect.objectContaining({ enabled: true })
         );
       });
+    });
+  });
+
+  // Regression coverage for the lineage-drawer overview visibility bug:
+  // `EntitySummaryPanel` derived `componentType` from the URL `tab` param
+  // (`'lineage'`, lowercase, or `undefined` on platform lineage pages) compared
+  // against `DRAWER_NAVIGATION_OPTIONS.lineage` (`'Lineage'`, capitalized) — a
+  // comparison that was never true, so `componentType` always fell back to
+  // `'Explore'`, hiding every overview row marked `visible: ['Lineage']`
+  // (Service, Database, Schema, Tier, Usage, Rows, Owner, …) in the lineage drawer.
+  // The fix checks `panelPath === 'lineage'` (set by LineageOverlays) and
+  // `tab === EntityTabs.LINEAGE` (the actual lowercase URL value).
+  describe('Lineage drawer overview visibility (componentType resolution)', () => {
+    const lineageOverview = [
+      {
+        name: 'Service',
+        value: 'sample_data',
+        isLink: false,
+        visible: [DRAWER_NAVIGATION_OPTIONS.lineage],
+      },
+      {
+        name: 'Rows',
+        value: '1,000',
+        isLink: false,
+        visible: [DRAWER_NAVIGATION_OPTIONS.lineage],
+      },
+      {
+        name: 'Type',
+        value: 'Regular',
+        isLink: false,
+        visible: [
+          DRAWER_NAVIGATION_OPTIONS.explore,
+          DRAWER_NAVIGATION_OPTIONS.lineage,
+        ],
+      },
+      ...['label.owner-plural', 'label.tier', 'label.domain-plural'].map(
+        (name) => ({
+          name,
+          value: name,
+          isLink: false,
+          visible: [DRAWER_NAVIGATION_OPTIONS.lineage],
+        })
+      ),
+    ];
+
+    beforeEach(() => {
+      (getEntityOverview as jest.Mock).mockReturnValue(lineageOverview);
+    });
+
+    afterEach(() => {
+      (getEntityOverview as jest.Mock).mockReturnValue([]);
+      (useParams as jest.Mock).mockReturnValue({ tab: 'table' });
+    });
+
+    it('renders lineage-gated overview rows when panelPath is "lineage" (lineage drawer)', async () => {
+      render(
+        <EntitySummaryPanel
+          isSideDrawer
+          entityDetails={{
+            details: {
+              ...mockTableEntityDetails,
+              entityType: EntityType.TABLE,
+            },
+          }}
+          handleClosePanel={mockHandleClosePanel}
+          panelPath="lineage"
+        />
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('TableSummary')).toBeInTheDocument();
+      });
+
+      // Lineage-only items must render in the lineage drawer.
+      expect(screen.getByTestId('Service-label')).toBeInTheDocument();
+      expect(screen.getByTestId('Rows-label')).toBeInTheDocument();
+      // Common items (visible in both Explore and Lineage) are also shown.
+      expect(screen.getByTestId('Type-label')).toBeInTheDocument();
+      // Owners, Tier and Domains have their own sections, so the overview must not repeat them.
+      expect(
+        screen.queryByTestId('label.owner-plural-label')
+      ).not.toBeInTheDocument();
+      expect(screen.queryByTestId('label.tier-label')).not.toBeInTheDocument();
+      expect(
+        screen.queryByTestId('label.domain-plural-label')
+      ).not.toBeInTheDocument();
+    });
+
+    it('hides lineage-gated overview rows when panelPath is not "lineage" (Explore context)', async () => {
+      render(
+        <EntitySummaryPanel
+          entityDetails={{
+            details: {
+              ...mockTableEntityDetails,
+              entityType: EntityType.TABLE,
+            },
+          }}
+          handleClosePanel={mockHandleClosePanel}
+        />
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('TableSummary')).toBeInTheDocument();
+      });
+
+      // Lineage-only items must be hidden in the Explore context.
+      expect(screen.queryByTestId('Service-label')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('Rows-label')).not.toBeInTheDocument();
+      // Common items are still visible.
+      expect(screen.getByTestId('Type-label')).toBeInTheDocument();
+    });
+
+    it('renders lineage-gated overview rows when URL tab is lineage even without panelPath', async () => {
+      (useParams as jest.Mock).mockReturnValue({ tab: EntityTabs.LINEAGE });
+
+      render(
+        <EntitySummaryPanel
+          entityDetails={{
+            details: {
+              ...mockTableEntityDetails,
+              entityType: EntityType.TABLE,
+            },
+          }}
+          handleClosePanel={mockHandleClosePanel}
+        />
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('TableSummary')).toBeInTheDocument();
+      });
+
+      expect(screen.getByTestId('Service-label')).toBeInTheDocument();
+      expect(screen.getByTestId('Rows-label')).toBeInTheDocument();
+      expect(screen.getByTestId('Type-label')).toBeInTheDocument();
+    });
+
+    it('renders lineage-gated overview rows when tab is undefined and panelPath is lineage (platform lineage page)', async () => {
+      // Platform lineage routes (/lineage, /lineage/:entityType/:fqn) have no
+      // :tab param, so tab is undefined — the fix must still detect lineage
+      // via panelPath === 'lineage'.
+      (useParams as jest.Mock).mockReturnValue({});
+
+      render(
+        <EntitySummaryPanel
+          isSideDrawer
+          entityDetails={{
+            details: {
+              ...mockTableEntityDetails,
+              entityType: EntityType.TABLE,
+            },
+          }}
+          handleClosePanel={mockHandleClosePanel}
+          panelPath="lineage"
+        />
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('TableSummary')).toBeInTheDocument();
+      });
+
+      expect(screen.getByTestId('Service-label')).toBeInTheDocument();
+      expect(screen.getByTestId('Rows-label')).toBeInTheDocument();
+      expect(screen.getByTestId('Type-label')).toBeInTheDocument();
     });
   });
 });

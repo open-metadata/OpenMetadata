@@ -67,7 +67,7 @@ export const useIncidentManagerListPage = ({
     return params;
   }, [filterSearch]);
 
-  const { getEntityPermissionByFqn, permissions } = usePermissionProvider();
+  const { permissions } = usePermissionProvider();
   const { testCase: commonTestCasePermission } = permissions;
 
   const {
@@ -82,15 +82,11 @@ export const useIncidentManagerListPage = ({
     useIncidentList({
       filters,
       setUsers,
-      commonTestCasePermission,
       tableDetails,
     });
 
   const { isPermissionLoading, testCasePermissions } =
-    useIncidentRowPermissions({
-      testCaseListData,
-      getEntityPermissionByFqn,
-    });
+    useIncidentRowPermissions({ testCaseListData });
 
   const {
     dateRangeKey,

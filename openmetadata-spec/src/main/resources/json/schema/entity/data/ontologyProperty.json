@@ -73,6 +73,12 @@
       "description": "Owning ontology entity. Glossaries do not own ontology definitions.",
       "$ref": "../../type/entityReference.json"
     },
+    "textAnnotations": {
+      "description": "Text annotations for multilingual RDF labels and descriptions.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"$ref": "../../type/ontologyTextAnnotation.json"}
+    },
     "iri": {
       "description": "Persisted semantic IRI. Renaming the catalog entity must preserve this identity.",
       "$ref": "../../type/ontologyIri.json"
@@ -126,6 +132,10 @@
       "description": "Identifier intent for a DATA property. This annotation does not assert functionality, an OWL key, or uniqueness in source data.",
       "type": "boolean",
       "default": false
+    },
+    "isDisplayName": {
+      "description": "Marks a DATA property as the one whose value names its class's instances. This annotation does not assert functionality or uniqueness. A class has at most one such property, and the field is absent when unset.",
+      "type": "boolean"
     },
     "inverse": {
       "description": "Semantic IRI of the inverse object property.",

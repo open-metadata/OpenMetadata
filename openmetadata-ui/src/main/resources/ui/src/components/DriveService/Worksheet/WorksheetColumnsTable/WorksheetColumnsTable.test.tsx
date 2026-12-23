@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { OperationPermission } from '../../../../context/PermissionProvider/PermissionProvider.interface';
 import {
@@ -22,6 +22,7 @@ import {
 } from '../../../../generated/entity/data/worksheet';
 import { LabelType, State } from '../../../../generated/type/tagLabel';
 import { ENTITY_PERMISSIONS } from '../../../../mocks/Permissions.mock';
+import Table from '../../../common/Table/TableV2';
 import WorksheetColumnsTable from './WorksheetColumnsTable';
 
 jest.mock('../../../../utils/EntityNameUtils', () => ({
@@ -619,5 +620,55 @@ describe('WorksheetColumnsTable', () => {
     expect(getRenderedProps('glossary', mockColumns[0]).hasTagEditAccess).toBe(
       false
     );
+  });
+});
+
+describe('WorksheetColumnsTable column search', () => {
+  const lastTableProps = () => (Table as jest.Mock).mock.calls.at(-1)[0];
+  const rowNames = () =>
+    lastTableProps().dataSource.map((column: Column) => column.name);
+
+  beforeEach(() => {
+    mockUseGenericContextResult.data = mockWorksheetDetails;
+    mockUseGenericContextResult.permissions = ENTITY_PERMISSIONS;
+  });
+
+  it('keeps the parent of a nested match, expands it and highlights the match', () => {
+    renderWorksheetColumnsTable();
+
+    expect(rowNames()).toEqual(['id', 'name', 'email']);
+    expect(lastTableProps().searchProps.searchValue).toBe('');
+
+    act(() => lastTableProps().searchProps.onSearch('domain'));
+
+    expect(rowNames()).toEqual(['email']);
+    expect(lastTableProps().searchProps.searchValue).toBe('domain');
+    expect(lastTableProps().expandable.expandedRowKeys).toEqual([
+      'test-service.test-spreadsheet.test-worksheet.email',
+    ]);
+    expect(
+      mockUseGenericContextResult.setDisplayedColumns
+    ).toHaveBeenLastCalledWith(lastTableProps().dataSource);
+
+    const [nameColumn] = lastTableProps().columns;
+    const { container } = render(
+      nameColumn.render('domain', lastTableProps().dataSource[0].children[0])
+    );
+
+    expect(container.querySelector('.text-highlighter')).toHaveTextContent(
+      'domain'
+    );
+  });
+
+  it('shows the no-results placeholder when nothing matches', () => {
+    renderWorksheetColumnsTable();
+
+    act(() => lastTableProps().searchProps.onSearch('no-such-column'));
+
+    expect(rowNames()).toEqual([]);
+
+    render(lastTableProps().locale.emptyText);
+
+    expect(screen.getByTestId('search-error-placeholder')).toBeInTheDocument();
   });
 });

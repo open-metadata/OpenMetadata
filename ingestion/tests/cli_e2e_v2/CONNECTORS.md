@@ -1,6 +1,6 @@
 # Authoring connector E2Es
 
-Own the source in fixtures, run workflows explicitly in named pytest tests, and assert persisted behavior using ordinary functions. `mysql/` is the runnable SQL reference. The dashboard example below is illustrative, not shipped Metabase coverage.
+Own the source in fixtures, run workflows explicitly in named pytest tests, and assert persisted behavior using ordinary functions. `mysql/` is the runnable SQL reference and `metabase/` the dashboard reference.
 
 ## Ownership and layout
 
@@ -113,94 +113,59 @@ assert result.status.all_failures[0]["name"] == "_broken_view"
 
 The reference containment test creates an invalid view in its owned schema and sets `workflowConfig.successThreshold=100` and `raiseOnError=True`. Ten successful records out of eleven exceed the default 90% threshold; requiring 100% makes that single failure determine the exit. Independently, the runner checks the total errors across all steps, including errors whose details were truncated, and rejects a step with more failure details than errors. Missing/malformed status, an unrelated failure, an unexpected error count, or an unexpected exit must not pass merely because healthy entities exist.
 
-## Dashboard extension: illustrative only
+## Dashboard connectors
 
-Offline design validation exercised generic case execution, generated models, SDK pagination, relationship checks, and `DashboardService` cleanup routing. It did **not** exercise a live Metabase server, actual connector ingestion, source provisioning, or live server cleanup. No Metabase fixture, dashboard feature module, or executable Metabase E2E is shipped here.
-
-The example below shows explicit invocation/query/check wiring for a future connector without SQL helpers or a context base class. `seeded_source` and `dashboard_catalog_matches` are proposed connector/feature-local authoring, **not existing imports or fixtures**. Their required contracts follow the example.
+`metabase/` is the runnable dashboard reference and `features/dashboard/` the shared layer. A
+dashboard test reads the same way as a SQL one:
 
 ```python
-from dataclasses import dataclass
-import re
-
-import pytest
-
-from metadata.generated.schema.entity.data.chart import Chart
-from metadata.generated.schema.entity.data.dashboard import Dashboard
-from metadata.generated.schema.entity.services.dashboardService import DashboardService
-from metadata.generated.schema.metadataIngestion.dashboardServiceMetadataPipeline import (
-    DashboardServiceMetadataPipeline,
-)
-from ingestion.tests.cli_e2e_v2.runtime import expect
-from ingestion.tests.cli_e2e_v2.runtime.cli import WorkflowInvocation
-from ingestion.tests.cli_e2e_v2.runtime.expect import Query
-
-
-@dataclass(frozen=True)
-class DashboardSnapshot:
-    dashboards: tuple[Dashboard, ...]
-    charts: tuple[Chart, ...]
-
-
-@pytest.fixture
-def service_entity():
-    return DashboardService
-
-
 @pytest.mark.e2e_contract("dashboard.metadata")
-def test_dashboard_catalog(cli, om, service_name, om_server_config, seeded_source):
-    kept = seeded_source.kept_dashboard
-    assert kept.source_name and seeded_source.expected_dashboards
-    options = DashboardServiceMetadataPipeline(
-        dashboardFilterPattern={"includes": [f"^{re.escape(kept.source_name)}$"]},
-    )
-    invocation = WorkflowInvocation("ingest", {
-        "source": {
-            "type": "metabase",
-            "serviceName": service_name,
-            "serviceConnection": {
-                "config": seeded_source.connection.model_dump(mode="json", exclude_none=True),
-            },
-            "sourceConfig": {"config": options.model_dump(mode="json", exclude_none=True)},
-        },
-        "sink": om_server_config.to_sink_config_dict(),
-        "workflowConfig": om_server_config.to_workflow_config_dict(),
-    })
-
-    def read():
-        return DashboardSnapshot(
-            tuple(om.list_all_entities(
-                entity=Dashboard, params={"service": service_name}, fields=["charts"],
-            )),
-            tuple(om.list_all_entities(entity=Chart, params={"service": service_name})),
-        )
-
-    cli.run(invocation)
-    expect.poll(Query(f"dashboard-service[{service_name}]", read)).satisfies(
-        dashboard_catalog_matches(
-            expected_dashboards=seeded_source.expected_dashboards,
-            expected_charts=seeded_source.expected_charts,
-            expected_links=seeded_source.expected_links,
-        ),
-    )
+def test_catalog(cli, metabase):
+    cli.run(metabase.invocation(DashboardServiceMetadataPipeline(includeTags=False, includeDataModels=False)))
+    expected = metabase_expected(metabase.service_name, metabase.source)
+    expect.poll(metabase.catalog_query()).satisfies(dashboard_catalog_matches(expected))
 ```
 
-`seeded_source` must receive this run's `service_name`, create owned source objects, and return a generated `MetabaseConnection` plus independently declared expectations. Keep credentials out of fixture representations and logs, apply CI-native masks before setup, and retain environment references in the connection. IDs come from successful source creation, not from OM observations. Source names are filter inputs, while Metabase dashboard/card IDs become OM names: source `Revenue` / ID `42` and chart `Daily revenue` / ID `101` imply `{service_name}.42 → {service_name}.101`.
+- `dashboard_invocation(source_type=, service_name=, service_connection=, server=, options=)` builds
+  one `metadata ingest` run from a generated `DashboardServiceMetadataPipeline`. Keep `${ENV}`
+  references in the connection, as `metabase/connector.py` does.
+- `ExpectedDashboardCatalog(service_name, dashboards, charts, datamodels)` is the whole service:
+  `ExpectedDashboard` names the exact chart and data-model names linked under it, and `None` on an
+  optional field (display name, description, project, URL, chart type, tags) leaves it unchecked;
+  `tags=frozenset()` requires an untagged dashboard. Link
+  targets must be declared and names unique; violations raise before polling.
+- `dashboard_catalog_query(om, service)` reads every page of dashboards (with `charts`,
+  `dataModels` and `tags`), charts and data models; `dashboard_catalog_matches(expected)` rejects missing,
+  unexpected and duplicate FQNs, compares declared fields, and checks every link exactly: a
+  reference must carry the right entity type and the UUID of the observed target, and `charts=None`
+  fails when links are expected. `meta/test_dashboard_checks.py` proves each rejection offline,
+  including an extra dashboard only on the second page.
+- `entity_query(om, Dashboard | Chart | ..., fqn)` and `is_deleted(deleted=)` cover deletion; keep
+  UUIDs from before the mutation and compare them after.
+- `lineage_query(om, entity_type, fqn)` and `lineage_neighbors_are(upstream=, downstream=)` compare
+  the exact direct neighbours as `(entity type, FQN)` pairs. Dashboard lineage resolves tables through
+  search, so wait with `table_search_query(...)` / `finds_exactly(...)` before ingesting, and point
+  `lineageInformation.dbServicePrefixes` at a database service the test owns (`owned_service`).
 
-The ordinary `dashboard_catalog_matches` checker must:
+Expected values come from the seeds and the IDs the source returned at creation, never from the
+connector: Metabase names dashboards and charts by their numeric IDs, and the URL slugs and chart
+types are written out by hand in `metabase/baseline.py` and `metabase/expected.py`. Account for
+synthetic entities explicitly, as Metabase's `default` dashboard of unfiled questions is.
 
-- Validate declared link keys/targets before polling.
-- Compare the entire paginated dashboard and chart FQN inventories, rejecting missing/extra entities, duplicate FQNs, and missing FQNs. Never enable SDK `skip_on_failure` or filter unexpected objects out of the observation.
-- Unwrap each dashboard's generated `EntityReferenceList`, compare exact chart-FQN membership, and reject missing/duplicate links. `charts=None` fails when links are expected.
-- Compare each chart reference's type and UUID with the separately fetched Chart; correct inventory alone does not prove correct membership.
+A shared SaaS tenant can often still be owned: `powerbi/` copies a reviewed fixture into a workspace
+each test creates and deletes, and `tableau/` combines both: a checked, read-only template for what
+the connector reads from Tableau's lagging Metadata API, and published copies in a per-test project
+for mutations.
 
-Per fresh filtered service, `Revenue retained + Costs unexpectedly present on page 2` must fail, even when Revenue and its chart are correct. `{42,43}` dashboards and `{101,102}` charts with an incorrect `42→102` link must also fail. Account explicitly for default/synthetic dashboards and orphan charts, or bound source setup so they cannot exist; do not discard them in assertion code.
-
-Cost and limits: every polling attempt materializes both service inventories. A future live connector still needs source authentication/bootstrap, usable questions/data, source-name filtering verification, synthetic-dashboard behavior, persisted convergence/repeat UUID checks, and actual source/server cleanup evidence. None of that requires SQL policy in `runtime/`.
+A connector whose source cannot be seeded at all still owns
+its OM service. Its fixture supplies anchored dashboard/chart filters for the pre-provisioned assets
+and declares their expected catalog; nothing in `features/dashboard/` creates or reads source
+content, so the same checks apply. Mutation contracts (deletion, repeat with changes) need an owned
+source and are declared `unsupported` with that reason instead.
 
 ## Coverage inventory and validation
 
-Declare `INVENTORY` in `<connector>/inventory.py`; `family` must match that directory's name. Author required atomic IDs independently of collected cases and place one `pytest.mark.e2e_contract("id")` on each supported case, including parameter-specific marks. MySQL's full declaration is in `mysql/inventory.py`. A future `dashboard_example/` suite could declare:
+Declare `INVENTORY` in `<connector>/inventory.py`; `family` must match that directory's name. Author required atomic IDs independently of collected cases and place one `pytest.mark.e2e_contract("id")` on each supported case, including parameter-specific marks. MySQL's full declaration is in `mysql/inventory.py`. A dashboard suite declares its own, for example:
 
 ```python
 from ingestion.tests.cli_e2e_v2.contracts.inventory import ContractInventory
@@ -213,7 +178,7 @@ INVENTORY = ContractInventory(
 
 The shared collection validator loads only selected connectors' inventories. No runtime or central registry edit is needed, and missing inventories fail rather than inherit database requirements. Keep inventory modules declarative, use absolute imports, and never provision resources during import.
 
-Before enabling a connector in CI, add its directory name to the `Validate connector` allowlist in `.github/workflows/py-cli-e2e-tests-v2.yml`. The workflow rejects unknown names before setup and passes accepted names through a quoted environment variable.
+Before enabling a connector in CI, add its directory name to the default connector list in `.github/workflows/ci-nightly.yml`. The nightly rejects names outside that list before setup and passes accepted names through a quoted environment variable.
 
 Do not hide cases behind skip/xfail or downgrade known-supported capabilities. An `unsupported` entry needs a concrete reviewed reason; product bugs are strict failures, not unsupported features. Declare available generated support flags in `capabilities`, keyed by the contract ID's first segment (for example, `profile` → `MysqlConnection.model_fields["supportsProfiler"].get_default(call_default_factory=True)`). A true flag prevents waiving that capability's contracts; narrower features without a corresponding flag still require reviewed reasons.
 

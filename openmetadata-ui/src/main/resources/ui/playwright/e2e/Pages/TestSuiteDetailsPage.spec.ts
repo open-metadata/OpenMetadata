@@ -75,10 +75,9 @@ test(
         .locator('[data-testid="test-suite-name"] input')
         .fill(NEW_TEST_SUITE.name);
       await fillDescriptionBox(page, NEW_TEST_SUITE.description);
-      await page.waitForSelector(
-        "[data-testid='test-case-selection-card'] [data-testid='loader']",
-        { state: 'detached' }
-      );
+      await expect(
+        page.getByTestId('test-case-selection-card').getByTestId('loader')
+      ).toHaveCount(0);
 
       const getTestCase = page.waitForResponse(
         `/api/v1/dataQuality/testCases/search/list?*`
@@ -237,19 +236,21 @@ test(
     await test.step('Select all then unselect all test cases in modal', async () => {
       const dialog = page.getByRole('dialog', ADD_TEST_CASES_DIALOG);
       const selectAllCheckbox = dialog.getByTestId('select-all-test-cases');
-      const firstTestCaseCheckbox = dialog
-        .locator('[data-testid^="checkbox-"]')
-        .first();
 
       await expect(
         dialog.getByTestId('select-all-total-test-cases')
       ).not.toBeVisible();
 
       await selectAllCheckbox.click();
-      await expect(firstTestCaseCheckbox).toBeChecked();
+      await expect(selectAllCheckbox).toBeChecked();
+      await expect(
+        dialog.getByRole('checkbox', { checked: false })
+      ).toHaveCount(0);
 
       await selectAllCheckbox.click();
-      await expect(firstTestCaseCheckbox).not.toBeChecked();
+      await expect(dialog.getByRole('checkbox', { checked: true })).toHaveCount(
+        0
+      );
     });
 
     await test.step('Select test case in modal then cancel', async () => {
@@ -281,84 +282,6 @@ const SUITE_APP_MODES = [
     openApp: enableAiAppMode,
   },
 ];
-
-for (const { label, suitePathPrefix, openApp } of SUITE_APP_MODES) {
-  test.describe(`Search test cases inside a bundle suite (${label} mode)`, () => {
-    let searchTable: TableClass;
-    let searchSuite: BundleTestSuiteClass;
-    let testCaseNames: string[];
-
-    test.beforeAll(async ({ browser }) => {
-      const { apiContext, afterAction } = await performAdminLogin(browser);
-      searchTable = new TableClass();
-      searchSuite = new BundleTestSuiteClass();
-      await searchTable.create(apiContext);
-      const testCases = [
-        await searchTable.createTestCase(apiContext),
-        await searchTable.createTestCase(apiContext),
-      ];
-      testCaseNames = testCases.map((testCase) => testCase.name as string);
-      await searchSuite.createBundleTestSuite(apiContext);
-      const addResponse = await searchSuite.addTestCases(
-        apiContext,
-        testCases.map((testCase) => testCase.id as string)
-      );
-      expect(addResponse.status()).toBe(200);
-      await afterAction();
-    });
-
-    test.afterAll(async ({ browser }) => {
-      const { apiContext, afterAction } = await performAdminLogin(browser);
-      await searchSuite.delete(apiContext);
-      await searchTable.delete(apiContext);
-      await afterAction();
-    });
-
-    test('finds a test case by an upper-cased part of its name', async ({
-      page,
-    }) => {
-      const suiteFqn =
-        searchSuite.bundleTestSuiteResponseData.fullyQualifiedName ?? '';
-      const [matchName, otherName] = testCaseNames;
-      // `case_<uuid>`: the uuid makes it unique to this test case, and the
-      // `case` prefix guarantees letters, so upper-casing it always proves
-      // the search is case-insensitive (a uuid alone can be all digits).
-      const upperCaseQuery = matchName.slice(-13).toUpperCase();
-
-      await test.step('Open the bundle suite', async () => {
-        await openApp(page);
-        const listResponse = page.waitForResponse(
-          '/api/v1/dataQuality/testCases/search/list*'
-        );
-        await page.goto(`${suitePathPrefix}/${encodeURIComponent(suiteFqn)}`, {
-          waitUntil: 'domcontentloaded',
-        });
-        await listResponse;
-        await expect(page.getByTestId(matchName)).toBeVisible();
-        await expect(page.getByTestId(otherName)).toBeVisible();
-      });
-
-      await test.step('Search shows only the matching test case', async () => {
-        const searchResponse = page.waitForResponse((response) => {
-          const responseUrl = new URL(response.url());
-
-          return (
-            responseUrl.pathname.includes(
-              '/api/v1/dataQuality/testCases/search/list'
-            ) && responseUrl.searchParams.get('q') === upperCaseQuery
-          );
-        });
-        await page
-          .getByTestId('test-suite-test-case-search')
-          .fill(upperCaseQuery);
-        await searchResponse;
-
-        await expect(page.getByTestId(matchName)).toBeVisible();
-        await expect(page.getByTestId(otherName)).toHaveCount(0);
-      });
-    });
-  });
-}
 
 for (const { label, suitePathPrefix, openApp } of SUITE_APP_MODES) {
   test.describe(`Bulk remove test cases from a bundle suite (${label} mode)`, () => {

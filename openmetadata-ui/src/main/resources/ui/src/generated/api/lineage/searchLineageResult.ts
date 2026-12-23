@@ -15,6 +15,13 @@
  */
 export interface SearchLineageResult {
     /**
+     * On a filtered graph page: edges between kept nodes that are not links from a parent to a
+     * child it pages, such as an edge between two nodes of the same level, or one on a second,
+     * longer path from the root to a match. Drawn alongside the page, but not counted when
+     * paging a node's children. One end may be a node on another page.
+     */
+    crossEdges?: any;
+    /**
      * Downstream Edges for the node.
      */
     downstreamEdges?: any;

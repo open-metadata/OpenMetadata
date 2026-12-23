@@ -25,6 +25,7 @@ import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.ContextMemoryRepository;
 import org.openmetadata.service.resources.context.ContextMemoryWriteAccess;
 import org.openmetadata.service.util.FreshReadScope;
+import org.openmetadata.service.util.PostCommitActionQueue;
 
 /**
  * What a memory does when one of its source documents is linked, archived, restored, permanently
@@ -137,6 +138,29 @@ public class MemorySourceLifecycle {
             sourceId);
       }
     }
+  }
+
+  /**
+   * Captures the memories whose release {@link #releaseExtractedMemories} refused and returns an
+   * action that reindexes them, to run after the source's hard delete clears its edges. A memory
+   * the source still states at capture is one a decision overtook: a release that went ahead
+   * removed the memory's source edge within its own transaction (a hard-deleted memory's own
+   * cleanup drops it too), and {@code cleanup()} removes what remains once it commits. A refresh
+   * before that would re-embed the source the search document names; this runs once the edges are
+   * gone, mirroring {@link #settle}'s refresh on every other surviving-memory path. Call capture
+   * before {@code cleanup()} deletes the edges (e.g. from {@code preparePostDeleteCleanup}); run
+   * the returned action once it has.
+   */
+  public Runnable reindexRefusedMemoriesAfterSourceDelete(UUID sourceId, String sourceType) {
+    final List<Runnable> refreshes =
+        memories
+            .findTo(
+                sourceId, sourceType, Relationship.MENTIONED_IN, Entity.CONTEXT_MEMORY, Include.ALL)
+            .stream()
+            .<Runnable>map(
+                memory -> () -> memories.refreshSearchDocument(memory.getId(), Include.ALL))
+            .toList();
+    return () -> PostCommitActionQueue.run(refreshes);
   }
 
   /**

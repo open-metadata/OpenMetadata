@@ -34,7 +34,6 @@ import org.openmetadata.schema.entity.services.ServiceType;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
-import org.openmetadata.schema.type.Permission.Access;
 import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
@@ -50,6 +49,7 @@ import org.openmetadata.service.secrets.SecretsUtil;
 import org.openmetadata.service.secrets.masker.ConnectionSecretsGuard;
 import org.openmetadata.service.secrets.masker.EntityMaskerFactory;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.ServiceConnectionAccess;
 import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
@@ -94,7 +94,8 @@ public abstract class ServiceEntityResource<
       // Everyone else receives no connection at all.
       if (!authorizer.shouldMaskPasswords(securityContext)) {
         service.getConnection().setConfig(retrieveServiceConnectionConfig(service, false));
-      } else if (canEditConnection(securityContext, service)) {
+      } else if (ServiceConnectionAccess.canEditConnection(
+          authorizer, securityContext, getResourceContextById(service.getId()))) {
         service.getConnection().setConfig(retrieveServiceConnectionConfig(service, true));
       } else {
         return nullifyConnection(service);
@@ -115,17 +116,6 @@ public abstract class ServiceEntityResource<
     Set<UUID> viewable = viewPermissionFilter.viewableIds(securityContext, pipelines);
     service.setPipelines(
         pipelines.stream().filter(p -> viewable.contains(p.getId())).collect(Collectors.toList()));
-  }
-
-  private boolean canEditConnection(SecurityContext securityContext, T service) {
-    // getPermission does not throw and resolves admins without loading the entity, so this avoids
-    // using exceptions for the common view-only path and stays cheap on list pages.
-    return authorizer
-        .getPermission(securityContext, null, getResourceContextById(service.getId()))
-        .getPermissions()
-        .stream()
-        .anyMatch(
-            p -> p.getOperation() == MetadataOperation.EDIT_ALL && p.getAccess() == Access.ALLOW);
   }
 
   private Object retrieveServiceConnectionConfig(T service, boolean maskPassword) {

@@ -66,6 +66,12 @@ const AlertDetailsPage = withSuspenseFallback(
   React.lazy(() => import('../Alerts/AlertDetailsPage'))
 );
 
+// The version routes key their TestCaseDetail apart from the details routes so
+// switching between them remounts it, like the classic router's separate
+// TestCaseVersionPage. Otherwise the historical snapshot the version page puts
+// in useTestCaseStore survives the switch and the details page shows it.
+const TEST_CASE_VERSION_INSTANCE_KEY = 'test-case-version';
+
 // NOTE: Pipeline* pages still live in Collate (large plugin-coupled pages).
 // Until they are moved to OSS, their routes resolve through the app-mode
 // fallback (CollateRouter); the pipeline sub-nav item below navigates to those
@@ -174,7 +180,7 @@ export const observabilityModule: AppModule = {
       path: OBSERVABILITY_ROUTES.OBSERVABILITY_TEST_CASE_VERSION_WITH_TAB,
       element: (
         <ObservabilityLayout>
-          <TestCaseDetail isVersionPage />
+          <TestCaseDetail isVersionPage key={TEST_CASE_VERSION_INSTANCE_KEY} />
         </ObservabilityLayout>
       ),
       position: RoutePosition.APP,
@@ -183,7 +189,7 @@ export const observabilityModule: AppModule = {
       path: OBSERVABILITY_ROUTES.OBSERVABILITY_TEST_CASE_VERSION,
       element: (
         <ObservabilityLayout>
-          <TestCaseDetail isVersionPage />
+          <TestCaseDetail isVersionPage key={TEST_CASE_VERSION_INSTANCE_KEY} />
         </ObservabilityLayout>
       ),
       position: RoutePosition.APP,

@@ -17,6 +17,7 @@ import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.entity.data.OntologyRelease;
+import org.openmetadata.schema.entity.data.OntologyShape;
 import org.openmetadata.schema.type.OntologyAxiomType;
 import org.openmetadata.schema.type.OntologyConceptType;
 import org.openmetadata.schema.type.OntologyExpression;
@@ -152,6 +153,7 @@ final class OntologyReleaseExportFixture {
       case OntologyConcept ignored -> MemberKind.CONCEPT;
       case OntologyProperty ignored -> MemberKind.PROPERTY;
       case OntologyAxiom ignored -> MemberKind.AXIOM;
+      case OntologyShape ignored -> MemberKind.SHAPE;
       default -> throw new IllegalArgumentException();
     };
   }

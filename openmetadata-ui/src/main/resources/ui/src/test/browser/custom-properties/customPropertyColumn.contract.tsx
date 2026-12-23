@@ -13,12 +13,12 @@
 
 /**
  * The column flows of playwright/e2e/Pages/CustomProperties.spec.ts: a value
- * of each property type set on a table column from its detail panel, sent
- * with `PUT /columns/name/{fqn}`, and still shown after a reload. Real page,
- * real panel and editors; only the network is mocked.
+ * of each property type set on a table column (or a topic schema field) from
+ * its detail panel, sent with `PUT /columns/name/{fqn}`, and still shown after
+ * a reload. Real page, real panel and editors; only the network is mocked.
  *
  * Two `CustomPropertyColumn.<Group>.browser.test.tsx` files split the types,
- * so Vitest runs them in parallel.
+ * so Vitest runs them in parallel; a third runs a few of them on a topic.
  */
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
@@ -35,13 +35,29 @@ import {
   propertyOf,
   serveEntityType,
 } from '../fixtures/customProperties';
+import { makeTopic } from '../fixtures/dataAssets';
 import { ADMIN } from '../fixtures/personas';
 import { ALL_COLUMNS } from '../fixtures/table';
 import { EMPTY_LIST, worker } from '../msw';
 import { suiteTimeout } from '../timeouts';
 import { setValue, VALUES } from './customPropertyEditors';
 
-const COLUMN_FQN = ALL_COLUMNS[0].fullyQualifiedName ?? '';
+/** The child each flow edits, the custom-property type it reads, and its route. */
+const TARGETS = {
+  Table: {
+    title: 'Table column custom properties',
+    typeName: 'tableColumn',
+    route: 'table',
+    childFqn: ALL_COLUMNS[0].fullyQualifiedName ?? '',
+  },
+  Topic: {
+    title: 'Topic schema field custom properties',
+    typeName: 'topicField',
+    route: 'topic',
+    childFqn:
+      makeTopic().messageSchema?.schemaFields?.[0].fullyQualifiedName ?? '',
+  },
+} as const;
 
 /** What a panel row's summary holds once a value is saved; none = derived. */
 const summaryOf = (type: FieldTypeName, input: string) => {
@@ -93,24 +109,31 @@ const expectSummary = async (
   }
 };
 
-export const describeColumnCustomProperties = (types: FieldTypeName[]) =>
-  describe('Table column custom properties', suiteTimeout(90_000), () => {
+export const describeColumnCustomProperties = (
+  types: FieldTypeName[],
+  label: keyof typeof TARGETS = 'Table'
+) =>
+  describe(TARGETS[label].title, suiteTimeout(90_000), () => {
+    const { typeName, route, childFqn } = TARGETS[label];
+
     test.each(types.map((type) => ({ type })))(
       'set a $type value from the column panel; it persists',
       async ({ type }) => {
         const property = propertyOf(type);
         const { input, saved } = VALUES[type][0];
-        serveEntityType('tableColumn', ONE_OF_EACH);
+        serveEntityType(typeName, ONE_OF_EACH);
         // The panel's data quality summary: no tests.
         worker.use(
           http.get('/api/v1/dataQuality/testCases', () =>
             HttpResponse.json(EMPTY_LIST)
           )
         );
-        const table = entityConfig('Table');
         // Opening a column's own URL opens its detail panel.
         const entity = await mountEntityPage(
-          { ...table, url: `/table/${encodeURIComponent(COLUMN_FQN)}` },
+          {
+            ...entityConfig(label),
+            url: `/${route}/${encodeURIComponent(childFqn)}`,
+          },
           ADMIN
         );
         const column = () => (entity.child as ChildServer).current() as Column;
@@ -126,7 +149,7 @@ export const describeColumnCustomProperties = (types: FieldTypeName[]) =>
         }[];
 
         await expect.poll(() => writes.length).toBe(1);
-        expect(writes[0].fqn).toBe(COLUMN_FQN);
+        expect(writes[0].fqn).toBe(childFqn);
 
         const sent = column().extension?.[property.name];
         // References carry extra fields (e.g. `deleted`); the rest is exact.

@@ -69,6 +69,13 @@ describe('getUserAssetsQueryFilter', () => {
     expect(termValues(filter, 'followers')).toEqual(['u2']);
     expect(JSON.stringify(filter)).not.toContain('t1');
   });
+
+  it("leaves out a followed table's columns for following", () => {
+    expect(getUserAssetsQueryFilter('following', user).query).toHaveProperty(
+      'bool.must_not',
+      [{ term: { entityType: 'tableColumn' } }]
+    );
+  });
 });
 
 describe('suffixedTestId', () => {

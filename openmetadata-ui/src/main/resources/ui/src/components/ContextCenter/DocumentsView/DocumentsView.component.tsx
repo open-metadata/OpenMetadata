@@ -58,7 +58,6 @@ import {
   updateContextFile,
 } from '../../../rest/assetAPI';
 import { formatBytes } from '../../../utils/ContextCenterPureUtils';
-import { getShortRelativeTime } from '../../../utils/date-time/DateTimeUtils';
 import { getFileExtractionAction } from '../../../utils/discovery/context-center/memoryExtraction.utils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
@@ -637,7 +636,6 @@ const FileRow: FC<FileRowProps> = ({
     folderName,
     fileName,
     formattedFileSize,
-    relativeTime,
     rowUrl,
     isPreviewSupported,
   } = useMemo(() => {
@@ -651,7 +649,6 @@ const FileRow: FC<FileRowProps> = ({
       folderName: getEntityName(file.folder),
       fileName: getEntityName(file),
       formattedFileSize: formatBytes(file.fileSize),
-      relativeTime: getShortRelativeTime(file.updatedAt),
       rowUrl: url,
       isPreviewSupported:
         resolveRenderer({
@@ -736,17 +733,6 @@ const FileRow: FC<FileRowProps> = ({
                   userName={file.updatedBy}
                 />
               </span>
-            </>
-          )}
-          {file.updatedAt && (
-            <>
-              <Dot className="tw:text-quaternary" size="micro" />
-              <Typography
-                className="tw:text-quaternary"
-                data-testid="document-updated-at"
-                size="text-xs">
-                {relativeTime}
-              </Typography>
             </>
           )}
           {folderName && (

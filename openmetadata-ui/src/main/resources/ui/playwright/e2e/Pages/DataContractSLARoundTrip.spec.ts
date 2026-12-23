@@ -125,14 +125,10 @@ test.describe('Data contract SLA round-trip preservation (bug fix E2E)', () => {
         const contract = await contractResponse.json();
 
         const sla = contract.sla ?? {};
-        // The headline bug fix: availabilityTime survives (normalized to "09:00").
-        expect(sla.availabilityTime).not.toBeNull();
-        expect(sla.availabilityTime).not.toBeUndefined();
-        // An unmatched columnName must be preserved, not removed.
+        // The form re-sends the stored "09:00 UTC" as "09:00" (toTimeString).
+        expect(sla.availabilityTime).toBe('09:00');
         expect(sla.columnName).toBe(unmatchedColumnName);
-        // The retention edit applied.
         expect(sla.retention).toEqual({ period: 45, unit: 'day' });
-        // refreshFrequency untouched.
         expect(sla.refreshFrequency).toEqual(storedRefreshFrequency);
       });
     } finally {

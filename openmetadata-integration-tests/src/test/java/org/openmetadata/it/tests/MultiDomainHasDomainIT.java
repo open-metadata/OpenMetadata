@@ -16,6 +16,7 @@ import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
@@ -23,7 +24,6 @@ import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.policies.CreatePolicy;
-import org.openmetadata.schema.api.search.SearchSettings;
 import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.teams.CreateUser;
@@ -36,14 +36,10 @@ import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
-import org.openmetadata.schema.settings.Settings;
-import org.openmetadata.schema.settings.SettingsType;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.sdk.client.OpenMetadataClient;
-import org.openmetadata.sdk.network.HttpMethod;
-import org.openmetadata.sdk.network.RequestOptions;
 
 /**
  * Integration test for GitHub Issue #26381: hasDomain() search filter AND/OR logic bug.
@@ -412,45 +408,12 @@ public class MultiDomainHasDomainIT {
     return adminClient.tables().create(createTable);
   }
 
-  private boolean enableSearchAccessControl(OpenMetadataClient adminClient) throws Exception {
-    String settingsJson =
-        adminClient
-            .getHttpClient()
-            .executeForString(
-                HttpMethod.GET,
-                "/v1/system/settings/" + SettingsType.SEARCH_SETTINGS.value(),
-                null,
-                RequestOptions.builder().build());
-    Settings settings = MAPPER.readValue(settingsJson, Settings.class);
-    SearchSettings searchConfig =
-        MAPPER.convertValue(settings.getConfigValue(), SearchSettings.class);
-    boolean original =
-        Boolean.TRUE.equals(searchConfig.getGlobalSettings().getEnableAccessControl());
-
-    searchConfig.getGlobalSettings().setEnableAccessControl(true);
-    Settings updatedSettings =
-        new Settings().withConfigType(SettingsType.SEARCH_SETTINGS).withConfigValue(searchConfig);
-    adminClient
-        .getHttpClient()
-        .executeForString(
-            HttpMethod.PUT,
-            "/v1/system/settings",
-            MAPPER.writeValueAsString(updatedSettings),
-            RequestOptions.builder().build());
-    return original;
+  private boolean enableSearchAccessControl(OpenMetadataClient adminClient) {
+    return RbacPreferencesFixture.enforce(adminClient, RbacPreferencesFixture.Surface.SEARCH, true);
   }
 
-  private void restoreSearchAccessControl(OpenMetadataClient adminClient, boolean original)
-      throws Exception {
-    if (!original) {
-      adminClient
-          .getHttpClient()
-          .executeForString(
-              HttpMethod.PUT,
-              "/v1/system/settings/reset/" + SettingsType.SEARCH_SETTINGS.value(),
-              null,
-              RequestOptions.builder().build());
-    }
+  private void restoreSearchAccessControl(OpenMetadataClient adminClient, boolean original) {
+    RbacPreferencesFixture.enforce(adminClient, RbacPreferencesFixture.Surface.SEARCH, original);
   }
 
   private void assertSearchReturnsTable(

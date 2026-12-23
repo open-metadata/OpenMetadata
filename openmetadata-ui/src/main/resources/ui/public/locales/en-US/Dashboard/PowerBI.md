@@ -6,6 +6,16 @@ In this section, we provide guides and references to use the PowerBI connector.
 
 To access the PowerBI APIs and import dashboards, charts, and datasets from PowerBI into OpenMetadata, a **PowerBI Pro** license is necessary.
 
+### Last successful semantic model refresh
+
+When data model ingestion is enabled, the Power BI cloud connector checks up to 60 recent refresh history entries per semantic model. It records the latest valid completion time with status `Completed` in `lifeCycle.updated.timestamp` as UTC epoch milliseconds. The model shows this timestamp under **Updated at source**. It records a completed refresh of the source data separately from the configured refresh schedule, the time OpenMetadata updated the catalog entry, and any profiling run.
+
+Newer failed or running attempts leave the last successful refresh intact. Unavailable or unsupported history leaves any previously recorded timestamp in place and other metadata ingestion continues. The connector does not request history for a DirectQuery semantic model, which Power BI never refreshes. If Power BI rate-limits a history request, the connector skips the remaining history reads for that run. A newly ingested model without an available successful completion has no source update timestamp. Power BI excludes OneDrive refresh history from this endpoint.
+
+When the ingestion identity has no access to a semantic model's refresh history, through missing permission or workspace membership, the connector logs it at info level and adds no warning to the ingestion summary. Other refresh history problems, such as rate limiting or an unavailable API, appear as warnings in the ingestion log and summary. The log names every affected semantic model.
+
+The ingestion identity needs **Write** permission on each semantic model to read its refresh history. For delegated access, Microsoft also lists the `Dataset.Read.All` or `Dataset.ReadWrite.All` scope. Admin API access for discovery is separate from semantic model access: with **Use PowerBI Admin APIs** enabled, the connector also lists workspaces the identity is not a member of, and Power BI answers 404 for the refresh history of every model there. After the first 404 in such a workspace, the connector skips the rest of its models and logs that the identity needs workspace membership. See [Get Refresh History In Group](https://learn.microsoft.com/en-us/rest/api/power-bi/datasets/get-refresh-history-in-group).
+
 ## PowerBI Account Setup and Permissions
 
 ### Step 1: Create an Azure AD app and configure the PowerBI Admin console
@@ -15,7 +25,8 @@ Please follow the steps mentioned <a href="https://docs.microsoft.com/en-us/powe
 Login to <a href="https://app.powerbi.com/" target="_blank">Power BI</a> as Admin and from the `Tenant` settings allow the following permissions:
 - Allow service principles to use Power BI APIs,
 - Allow service principals to use read-only Power BI admin APIs,
-- Enhance admin APIs responses with detailed metadata.
+- Enhance admin APIs responses with detailed metadata,
+- Service principals can call Fabric public APIs (optional). Needed only for the table lineage of Dataflow Gen2 items created with CI/CD (Git integration, deployment pipelines and Public API scenarios): their definition is read through the Fabric API, which also needs the service principal to have the **Contributor** role on the workspaces that hold them. Without it, these dataflows and their lineage to semantic models are still ingested.
 
 ### Step 2: Provide necessary API permissions to the app
 

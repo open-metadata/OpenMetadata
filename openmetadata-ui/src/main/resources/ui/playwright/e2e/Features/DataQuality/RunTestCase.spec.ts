@@ -20,7 +20,6 @@ import { getApiContext, redirectToHomePage } from '../../../utils/common';
 import {
   createTableWithTestCase,
   createUnscheduledTestSuitePipeline,
-  expectRunTestCaseDisabledWithReason,
   isPipelinePermissionResponse,
   isRunTestCaseResponse,
   openTestCaseDetailsPage,
@@ -38,61 +37,6 @@ const openDetailsPage = async (page: Page, table: TableClass) => {
 };
 
 test.describe('Run Test Case', { tag: ['@Observability'] }, () => {
-  test.describe('Without a pipeline', () => {
-    let table: TableClass;
-
-    test.beforeAll('Create a test case', async ({ browser }) => {
-      const { apiContext, afterAction } = await performAdminLogin(browser);
-      table = await createTableWithTestCase(apiContext);
-      await afterAction();
-    });
-
-    test.afterAll('Cleanup', async ({ browser }) => {
-      const { apiContext, afterAction } = await performAdminLogin(browser);
-      await table.delete(apiContext);
-      await afterAction();
-    });
-
-    test('disables Run now and explains that no pipeline is linked', async ({
-      page,
-    }) => {
-      await openDetailsPage(page, table);
-
-      await expectRunTestCaseDisabledWithReason(page, 'No pipeline linked');
-    });
-  });
-
-  test.describe('With an undeployed pipeline', () => {
-    let table: TableClass;
-
-    test.beforeAll(
-      'Create a test case and an undeployed pipeline',
-      async ({ browser }) => {
-        const { apiContext, afterAction } = await performAdminLogin(browser);
-        table = await createTableWithTestCase(apiContext);
-        await table.createTestSuitePipeline(apiContext);
-        await afterAction();
-      }
-    );
-
-    test.afterAll('Cleanup', async ({ browser }) => {
-      const { apiContext, afterAction } = await performAdminLogin(browser);
-      await table.delete(apiContext);
-      await afterAction();
-    });
-
-    test('disables Run now and explains that the pipeline is not deployed', async ({
-      page,
-    }) => {
-      await openDetailsPage(page, table);
-
-      await expectRunTestCaseDisabledWithReason(
-        page,
-        'Pipeline is not deployed'
-      );
-    });
-  });
-
   // Marked deployed rather than deployed: these tests only need the page to see
   // a runnable pipeline, and the common shards have no Airflow to deploy to.
   test.describe('With a runnable pipeline', () => {

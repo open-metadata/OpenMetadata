@@ -11,8 +11,9 @@
  *  limitations under the License.
  */
 import { Box, Divider } from '@openmetadata/ui-core-components';
-import { useMemo } from 'react';
+import { lazy, useMemo } from 'react';
 import { ExploreQuickFilterField } from '../../../../interface/quickFilter.interface';
+import withSuspenseFallback from '../../../AppRouter/withSuspenseFallback';
 import ExploreQuickFilters from '../../../Explore/ExploreQuickFilters';
 import {
   GlobalSearchCategory,
@@ -20,12 +21,18 @@ import {
 } from './GlobalSearch.types';
 import { getCategoryFilterConfig } from './GlobalSearchFilterBar.utils';
 
+const GlobalSearchCustomPropertyFilter = withSuspenseFallback(
+  lazy(() => import('./GlobalSearchCustomPropertyFilter'))
+);
+
 export interface GlobalSearchFilterBarProps {
   /** The active tab; nothing renders for "all" or types without filters. */
   category?: GlobalSearchCategory;
   query: string;
   facets: GlobalSearchFacetSelection;
   onFacetChange: (field: ExploreQuickFilterField) => void;
+  customPropertyFilter: string;
+  onCustomPropertyFilterChange: (value: string) => void;
 }
 
 /** The active type's own filters (Explore's quick filters), narrowed to the query. */
@@ -34,6 +41,8 @@ const GlobalSearchFilterBar = ({
   query,
   facets,
   onFacetChange,
+  customPropertyFilter,
+  onCustomPropertyFilterChange,
 }: GlobalSearchFilterBarProps) => {
   const config = useMemo(
     () => (category ? getCategoryFilterConfig(category) : undefined),
@@ -62,6 +71,12 @@ const GlobalSearchFilterBar = ({
           ignoreHostSearchState
           immediateApply
           singleLine
+          additionalActions={
+            <GlobalSearchCustomPropertyFilter
+              value={customPropertyFilter}
+              onApply={onCustomPropertyFilterChange}
+            />
+          }
           fields={fields}
           index={config.index}
           searchText={query}

@@ -54,10 +54,11 @@ import { useFqn } from '../../hooks/useFqn';
 import { useLineageStore } from '../../hooks/useLineageStore';
 import { EdgeFromToData } from '../../interface/lineage.interface';
 import { QueryFieldInterface } from '../../interface/queryFilter.interface';
+import { queryClient } from '../../queryClient';
 import {
-  getLineageByEntityCount,
-  getLineageDataByFQN,
-} from '../../rest/lineageAPI';
+  lineageByEntityCountQuery,
+  lineageGraphQuery,
+} from '../../rest/queries/lineageQuery';
 import { EntityIconSize } from '../../utils/EntityIconUtils';
 import { getEntityLinkFromType } from '../../utils/EntityLinkUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
@@ -411,21 +412,15 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
     updateURLParams,
   ]);
 
-  // Column-level filter keys used for column_filter post-processing
-  // On Table-level: only COLUMN goes to column_filter (for Column dropdown in post-processing)
-  // On Column-level: COLUMN, TAG, GLOSSARY_TERMS all go to column_filter (filter columns)
-  const columnLevelFilterKeys = useMemo(() => {
-    if (impactLevel === EImpactLevel.ColumnLevel) {
-      return [
-        EntityFields.COLUMN,
-        EntityFields.TAG,
-        EntityFields.GLOSSARY_TERMS,
-      ];
-    }
-
-    // Table-level: only Column dropdown is a column filter
-    return [EntityFields.COLUMN];
-  }, [impactLevel]);
+  // Column selections belong only to column view. Exclude a lingering selection
+  // from the table query even before the controls reset on a mode switch.
+  const columnLevelFilterKeys = useMemo(
+    () =>
+      impactLevel === EImpactLevel.ColumnLevel
+        ? [EntityFields.COLUMN, EntityFields.TAG, EntityFields.GLOSSARY_TERMS]
+        : [EntityFields.COLUMN],
+    [impactLevel]
+  );
 
   // Query filter for table-level filtering (filters tables/nodes)
   // For Table-level: includes search value + table-level filters
@@ -551,27 +546,32 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
     t,
   ]);
 
+  const columnLevelConfig = useMemo(
+    () => ({
+      ...lineageConfig,
+      upstreamDepth:
+        lineageDirection === LineageDirection.Upstream ? nodeDepth : 0,
+      downstreamDepth:
+        lineageDirection === LineageDirection.Downstream ? nodeDepth : 0,
+    }),
+    [lineageConfig, lineageDirection, nodeDepth]
+  );
+
   // Function to fetch nodes based on current filters and pagination
   const fetchNodes = useCallback(async () => {
     const fetchColumnLevelNodes = async () => {
-      const columnLevelConfig = {
-        ...lineageConfig,
-        upstreamDepth:
-          lineageDirection === LineageDirection.Upstream ? nodeDepth : 0,
-        downstreamDepth:
-          lineageDirection === LineageDirection.Downstream ? nodeDepth : 0,
-      };
-
-      const res = await getLineageDataByFQN({
-        fqn,
-        entityType,
-        config: columnLevelConfig,
-        queryFilter,
-        columnFilter: columnFilterValue,
-        direction: lineageDirection,
-        startTime,
-        endTime,
-      });
+      const res = await queryClient.fetchQuery(
+        lineageGraphQuery({
+          fqn,
+          entityType,
+          config: columnLevelConfig,
+          queryFilter,
+          columnFilter: columnFilterValue,
+          direction: lineageDirection,
+          startTime,
+          endTime,
+        })
+      );
 
       const upstreamEdges = map(res.upstreamEdges ?? [], (edge) => edge);
       const downstreamEdges = map(res.downstreamEdges ?? [], (edge) => edge);
@@ -605,31 +605,29 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
         downstreamDepth: lineageConfig.downstreamDepth,
         queryFilter,
         lineageDirection,
-        columnFilterValue,
         startTime,
         endTime,
       });
       const shouldIncludePaginationInfo =
         paginationInfoKeyRef.current !== paginationInfoKey;
 
-      const res = await getLineageByEntityCount({
-        fqn: fqn ?? '',
-        entityType: entityType ?? '',
-        direction: lineageDirection,
-        nodeDepth,
-        maxDepth: nodeDepth,
-        upstreamDepth: lineageConfig.upstreamDepth,
-        downstreamDepth: lineageConfig.downstreamDepth,
-        from: (currentPage - 1) * pageSize,
-        size: pageSize,
-        query_filter: queryFilter,
-        column_filter: columnFilterValue,
-        include_pagination_info: shouldIncludePaginationInfo,
-        startTime,
-        endTime,
-      });
-
-      delete res.nodes[fqn];
+      const res = await queryClient.fetchQuery(
+        lineageByEntityCountQuery({
+          fqn: fqn ?? '',
+          entityType: entityType ?? '',
+          direction: lineageDirection,
+          nodeDepth,
+          maxDepth: nodeDepth,
+          upstreamDepth: lineageConfig.upstreamDepth,
+          downstreamDepth: lineageConfig.downstreamDepth,
+          from: (currentPage - 1) * pageSize,
+          size: pageSize,
+          query_filter: queryFilter,
+          include_pagination_info: shouldIncludePaginationInfo,
+          startTime,
+          endTime,
+        })
+      );
       if (shouldIncludePaginationInfo) {
         setLineagePagingInfo(res.paginationInfo ?? null);
         paginationInfoKeyRef.current = res.paginationInfo
@@ -639,15 +637,16 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
 
       setFilterNodes(
         sortBy(
-          map(
-            res.nodes,
-            ({ entity, paging, nodeDepth }) =>
-              ({
-                ...entity,
-                ...paging,
-                nodeDepth,
-              } as unknown as LineageNode)
-          ),
+          Object.entries(res.nodes)
+            .filter(([nodeFqn]) => nodeFqn !== fqn)
+            .map(
+              ([, { entity, paging, nodeDepth }]) =>
+                ({
+                  ...entity,
+                  ...paging,
+                  nodeDepth,
+                } as unknown as LineageNode)
+            ),
           'nodeDepth'
         )
       );
@@ -680,6 +679,7 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
     entityType,
     queryFilter,
     columnFilterValue,
+    columnLevelConfig,
     setColumnLineageNodes,
     handlePagingChange,
     currentPage,
@@ -750,7 +750,10 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
   const cardHeader = useMemo(() => {
     return (
       <CustomControlsComponent
+        columnDepth={nodeDepth}
+        columnFilterValue={columnFilterValue}
         impactLevel={impactLevel}
+        impactQueryFilter={queryFilter}
         nodeDepthOptions={nodeDepthOptions}
         queryFilterNodeIds={filterNodeIds}
         searchValue={searchValue}
@@ -761,6 +764,9 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
   }, [
     searchValue,
     nodeDepthOptions,
+    columnFilterValue,
+    nodeDepth,
+    queryFilter,
     filterNodeIds,
     impactLevel,
     handleSearchValueChange,

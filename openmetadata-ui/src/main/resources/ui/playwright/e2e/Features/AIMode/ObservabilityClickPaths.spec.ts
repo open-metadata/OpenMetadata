@@ -12,6 +12,7 @@
  */
 
 import { expect, test } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { TableClass } from '../../../support/entity/TableClass';
 import { getApiContext, redirectToHomePage } from '../../../utils/common';
 import { waitForAllLoadersToDisappear } from '../../../utils/entity';
@@ -27,26 +28,30 @@ test.describe('AI mode observability click paths', () => {
   });
 
   test.describe('Data-quality dashboard drill-downs', () => {
-    test('open-incident chart click routes to the AI incident manager', async ({
-      page,
-    }) => {
-      await page.goto('/observability/data-quality/dashboard', {
-        waitUntil: 'domcontentloaded',
-      });
-      await waitForAllLoadersToDisappear(page);
+    test(
+      'open-incident chart click routes to the AI incident manager',
+      migratedTo.browser(
+        'src/test/browser/app-mode/AiObservabilityNav.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await page.goto('/observability/data-quality/dashboard', {
+          waitUntil: 'domcontentloaded',
+        });
+        await waitForAllLoadersToDisappear(page);
 
-      await expect(page.getByTestId('ask-sidebar')).toBeVisible();
+        await expect(page.getByTestId('ask-sidebar')).toBeVisible();
 
-      const openIncidentCard = page.getByTestId(
-        'incident-New-type-area-chart-widget-container'
-      );
+        const openIncidentCard = page.getByTestId(
+          'incident-New-type-area-chart-widget-container'
+        );
 
-      await expect(openIncidentCard).toBeVisible();
-      await openIncidentCard.getByRole('link').click();
+        await expect(openIncidentCard).toBeVisible();
+        await openIncidentCard.getByRole('link').click();
 
-      await expect(page).toHaveURL(/\/observability\/incident-manager/);
-      await expect(page.getByTestId('ask-sidebar')).toBeVisible();
-    });
+        await expect(page).toHaveURL(/\/observability\/incident-manager/);
+        await expect(page.getByTestId('ask-sidebar')).toBeVisible();
+      }
+    );
   });
 
   test.describe('Test case detail page', () => {
@@ -76,29 +81,35 @@ test.describe('AI mode observability click paths', () => {
       await teardownPage.close();
     });
 
-    test('switching tabs keeps the URL inside AI mode', async ({ page }) => {
-      const testCaseFqn = table.testCasesResponseData[0]?.fullyQualifiedName;
-      const encodedFqn = encodeURIComponent(testCaseFqn);
+    test(
+      'switching tabs keeps the URL inside AI mode',
+      migratedTo.browser(
+        'src/test/browser/app-mode/AiObservabilityNav.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        const testCaseFqn = table.testCasesResponseData[0]?.fullyQualifiedName;
+        const encodedFqn = encodeURIComponent(testCaseFqn);
 
-      await page.goto(
-        `/observability/test-case/${encodedFqn}/test-case-results`,
-        { waitUntil: 'domcontentloaded' }
-      );
-      await waitForAllLoadersToDisappear(page);
+        await page.goto(
+          `/observability/test-case/${encodedFqn}/test-case-results`,
+          { waitUntil: 'domcontentloaded' }
+        );
+        await waitForAllLoadersToDisappear(page);
 
-      await expect(page.getByTestId('ask-sidebar')).toBeVisible();
-      await expect(page).toHaveURL(
-        /\/observability\/test-case\/[^/?]+\/test-case-results/
-      );
+        await expect(page.getByTestId('ask-sidebar')).toBeVisible();
+        await expect(page).toHaveURL(
+          /\/observability\/test-case\/[^/?]+\/test-case-results/
+        );
 
-      // Switch to the Incident tab — URL segment is "issues"
-      await page.getByTestId('incident').click();
-      await waitForAllLoadersToDisappear(page);
+        // Switch to the Incident tab — URL segment is "issues"
+        await page.getByTestId('incident').click();
+        await waitForAllLoadersToDisappear(page);
 
-      await expect(page).toHaveURL(
-        /\/observability\/test-case\/[^/?]+\/issues/
-      );
-      await expect(page.getByTestId('ask-sidebar')).toBeVisible();
-    });
+        await expect(page).toHaveURL(
+          /\/observability\/test-case\/[^/?]+\/issues/
+        );
+        await expect(page.getByTestId('ask-sidebar')).toBeVisible();
+      }
+    );
   });
 });

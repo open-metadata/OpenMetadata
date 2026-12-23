@@ -37,7 +37,12 @@ export const useCompositeDrawer = (config: CompositeDrawerConfig = {}) => {
   // `handleOpenChange` → `closeDrawer`) run it just like the programmatic and
   // header-button paths. The wrappers below therefore only call it for the
   // custom `header.onClose` branch, which bypasses `baseDrawer.closeDrawer`.
-  const baseDrawer = useDrawer({ ...drawerConfig, onBeforeClose });
+  // A string header title names the dialog; a node title leaves it to the caller.
+  const baseDrawer = useDrawer({
+    ariaLabel: typeof header.title === 'string' ? header.title : undefined,
+    ...drawerConfig,
+    onBeforeClose,
+  });
 
   const handleClose = useCallback(() => {
     if (header.onClose) {

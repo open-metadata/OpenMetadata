@@ -1817,7 +1817,7 @@
               "description": "Override liveIndexSettings for specific entity types. Useful for large or specialized entities (e.g. 'container' on instances with 500k+ assets, 'queryCostRecord' for high-cardinality time series). Keys are entity type names; values override the global liveIndexSettings.",
               "type": "object",
               "additionalProperties": {
-                "description": "Index settings applied to live (post-promote) search indexes. Tune for read freshness, durability, and HA. These do not affect bulk reindex throughput; bulkIndexOverrides controls that. number_of_shards is intentionally omitted — it can only be set at index creation time and the staged-index reindex flow uses the static mapping JSON for creation.",
+                "description": "Index settings applied to live (post-promote) search indexes. Tune for read freshness, durability, and HA. These do not affect bulk reindex throughput; bulkIndexOverrides controls that. numberOfShards is applied when the staged index is created, since shards cannot change on an existing index.",
                 "javaType": "org.openmetadata.schema.system.IndexSettings",
                 "type": "object",
                 "additionalProperties": false,
@@ -1827,6 +1827,12 @@
                     "description": "Replica shard count. 1 for HA on multi-node clusters; 0 for single-node.",
                     "type": "integer",
                     "minimum": 0
+                  },
+                  "numberOfShards": {
+                    "title": "Number of Shards",
+                    "description": "Primary shard count of the staged index, set when it is created. Unset keeps the cluster default (5 on AWS OpenSearch). 1 is enough for most catalogs and keeps single-node clusters under cluster.max_shards_per_node during a reindex.",
+                    "type": "integer",
+                    "minimum": 1
                   },
                   "refreshInterval": {
                     "title": "Refresh Interval",
@@ -2069,25 +2075,6 @@
           "additionalProperties": false
         },
         {
-          "title": "RdfInferenceAppConfig",
-          "description": "Scheduled RDF inference materialization configuration.",
-          "type": "object",
-          "javaType": "org.openmetadata.schema.entity.applications.configuration.internal.RdfInferenceAppConfig",
-          "properties": {
-            "force": {
-              "description": "Recompute every rule even when no rule is dirty.",
-              "type": "boolean",
-              "default": false
-            },
-            "ruleName": {
-              "description": "Optional rule that must exist. The run still computes every rule, because rules read each other's conclusions.",
-              "type": "string",
-              "pattern": "^[a-z][a-z0-9-]{1,62}[a-z0-9]$"
-            }
-          },
-          "additionalProperties": false
-        },
-        {
           "title": "Retention Configuration",
           "description": "Configure retention policies for each entity.",
           "properties": {
@@ -2110,6 +2097,13 @@
               "description": "Enter the retention period for comments on Activity Events in days. Use 0 to retain activity comments forever.",
               "type": "integer",
               "default": 0,
+              "minimum": 0
+            },
+            "activityStreamRetentionPeriod": {
+              "title": "Activity Stream Retention Period (days)",
+              "description": "Enter the retention period in days for activity stream events: the entity change entries shown in the activity feed. Events older than this are deleted, except those with comments, which stay until the Activity Comments retention removes their comments. Use 0 to retain them forever.",
+              "type": "integer",
+              "default": 90,
               "minimum": 0
             },
             "testCaseResultsRetentionPeriod": {
@@ -2181,7 +2175,7 @@
             "type": {
               "title": "Application Type",
               "description": "Application Type",
-              "$ref": "#/properties/appConfig/oneOf/10/definitions/autoPilotAppType",
+              "$ref": "#/properties/appConfig/oneOf/9/definitions/autoPilotAppType",
               "default": "AutoPilotApplication"
             },
             "active": {

@@ -15,8 +15,8 @@ import { useCallback } from 'react';
 import { EntityType } from '../../../../enums/entity.enum';
 import { Task } from '../../../../generated/entity/tasks/task';
 import { useApplicationStore } from '../../../../hooks/useApplicationStore';
-import { useIsAiMode } from '../../../../hooks/useAppMode';
 import { getUserPath } from '../../../../utils/RouterUtils';
+import { isAiShell } from '../../../../utils/SettingsModalLinkUtils';
 import { getEntityTasksPath } from '../../../../utils/TaskNavigationUtils';
 import {
   INBOX_TASK_ID_PARAM,
@@ -26,7 +26,7 @@ import { UserPageTabs } from '../../../Settings/Users/Users.interface';
 
 /** Where the viewer's full task list lives: the AI-mode inbox, or Classic's profile tab. */
 export const useMyTasksPath = (): string => {
-  const isAiMode = useIsAiMode();
+  const isAiMode = isAiShell();
   const userName = useApplicationStore(
     (state) => state.currentUser?.name ?? ''
   );
@@ -42,7 +42,7 @@ export const useMyTasksPath = (): string => {
  * task is about, or the viewer's own task list for a task about none.
  */
 export const useMyTaskPath = (): ((task: Task) => string) => {
-  const isAiMode = useIsAiMode();
+  const isAiMode = isAiShell();
   const tasksPath = useMyTasksPath();
 
   return useCallback(

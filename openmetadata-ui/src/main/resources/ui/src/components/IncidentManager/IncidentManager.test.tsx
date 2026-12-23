@@ -148,20 +148,6 @@ jest.mock('@openmetadata/ui-core-components', () => {
 
   return {
     ...jest.requireActual('@openmetadata/ui-core-components'),
-    EmptyPlaceholder: ({
-      title,
-      description,
-      'data-testid': testId = 'empty-placeholder',
-    }: {
-      'data-testid'?: string;
-      title?: React.ReactNode;
-      description?: React.ReactNode;
-    }) => (
-      <div data-testid={testId}>
-        <span>{title}</span>
-        <span>{description}</span>
-      </div>
-    ),
     Skeleton: jest
       .fn()
       .mockImplementation(() => <div data-testid="skeleton" />),
@@ -452,6 +438,7 @@ describe('IncidentManagerPage', () => {
       offset: 0,
       latest: true,
       include: 'non-deleted',
+      includePermissions: true,
       originEntityFQN: undefined,
       domain: undefined,
     });
@@ -719,6 +706,7 @@ describe('IncidentManagerPage', () => {
       offset: 0,
       startTs: 1709556624254,
       include: 'non-deleted',
+      includePermissions: true,
       domain: undefined,
       originEntityFQN: undefined,
     });
@@ -746,6 +734,7 @@ describe('IncidentManagerPage', () => {
       offset: 0,
       startTs: 1709556624254,
       include: 'deleted',
+      includePermissions: true,
       domain: undefined,
       originEntityFQN: undefined,
     });
@@ -889,6 +878,77 @@ describe('IncidentManagerPage', () => {
     );
   });
 
+  describe('empty list', () => {
+    beforeEach(() => {
+      (getListTestCaseIncidentStatusFromSearch as jest.Mock).mockResolvedValue({
+        data: [],
+        paging: { total: 0 },
+      });
+    });
+
+    const renderEmptyListAt = async (params: Record<string, unknown>) => {
+      const navigate = jest.fn();
+      require('react-router-dom').useNavigate.mockReturnValue(navigate);
+      require('../../hooks/useCustomLocation/useCustomLocation').mockReturnValue(
+        { search: QueryString.stringify(params) }
+      );
+      await act(async () => {
+        render(<IncidentManager />);
+      });
+
+      return {
+        navigate,
+        placeholder: within(await screen.findByTestId('empty-placeholder')),
+      };
+    };
+
+    it.each([
+      ['status', { testCaseResolutionStatusType: 'Resolved' }],
+      ['assignee', { assignee: 'user1' }],
+      ['test case', { testCaseFQN: 'test_case_1' }],
+      ['date range', { startTs: 1709510400000, endTs: 1710115199999 }],
+    ])(
+      'says the %s filter matched nothing and offers to clear it',
+      async (_, params) => {
+        const { navigate, placeholder } = await renderEmptyListAt(params);
+
+        expect(
+          placeholder.getByText('label.no-result-for-these-filter-plural')
+        ).toBeInTheDocument();
+        expect(
+          placeholder.queryByText('message.no-active-incidents')
+        ).not.toBeInTheDocument();
+
+        await act(async () => {
+          fireEvent.click(
+            placeholder.getByRole('button', {
+              name: 'label.clear-filter-plural',
+            })
+          );
+        });
+
+        expect(navigate).toHaveBeenCalledWith(
+          { search: '' },
+          { replace: true }
+        );
+      }
+    );
+
+    // The date field only picks the timestamp a range applies to, so without a
+    // range the list is still unfiltered.
+    it.each([
+      ['no filter is set', {}],
+      ['only the date field is changed', { dateField: 'updatedAt' }],
+    ])('says there are no active incidents when %s', async (_, params) => {
+      const { placeholder } = await renderEmptyListAt(params);
+
+      expect(
+        placeholder.getByText('message.no-active-incidents')
+      ).toBeInTheDocument();
+      expect(placeholder.queryByRole('button')).not.toBeInTheDocument();
+    });
+  });
+
   it('should fetch incidents with dateField from URL params', async () => {
     const mockUseCustomLocation = require('../../hooks/useCustomLocation/useCustomLocation');
     mockUseCustomLocation.mockImplementation(() => ({
@@ -913,6 +973,7 @@ describe('IncidentManagerPage', () => {
       startTs: 1709556624254,
       dateField: 'updatedAt',
       include: 'non-deleted',
+      includePermissions: true,
       domain: undefined,
       originEntityFQN: undefined,
     });
@@ -1073,7 +1134,7 @@ describe('IncidentManagerPage', () => {
     });
   });
 
-  describe('permission gating (useIncidentManagerListPage.commonTestCasePermission)', () => {
+  describe('without a resource-level test case view grant', () => {
     // usePermissionProvider is called more than once per render (this component plus
     // useIncidentManagerListPage internally), so `mockReturnValueOnce` only overrides the
     // FIRST call and silently falls back to the granted default for the rest — use a
@@ -1091,7 +1152,7 @@ describe('IncidentManagerPage', () => {
       }
     });
 
-    it('shows the permission placeholder instead of the table when neither ViewAll nor ViewBasic is granted', async () => {
+    it('renders the incident table and its empty state when the list API refuses a caller without a view grant', async () => {
       (usePermissionProvider as jest.Mock).mockReturnValue({
         permissions: {
           testCase: {
@@ -1101,19 +1162,20 @@ describe('IncidentManagerPage', () => {
         },
         getEntityPermissionByFqn: jest.fn().mockResolvedValue({}),
       });
+      (
+        getListTestCaseIncidentStatusFromSearch as jest.Mock
+      ).mockRejectedValueOnce({ response: { status: 403 } });
 
       await act(async () => {
         render(<IncidentManager />);
       });
 
       expect(
-        await screen.findByTestId('permission-error-placeholder')
+        await screen.findByTestId('test-case-incident-manager-table')
       ).toBeInTheDocument();
+      expect(screen.getByTestId('empty-placeholder')).toBeInTheDocument();
       expect(
-        screen.queryByTestId('test-case-incident-manager-table')
-      ).not.toBeInTheDocument();
-      expect(
-        screen.queryByTestId('incident-filter-bar')
+        screen.queryByTestId('permission-error-placeholder')
       ).not.toBeInTheDocument();
     });
   });

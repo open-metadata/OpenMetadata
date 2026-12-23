@@ -10,8 +10,9 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { render, screen } from '@testing-library/react';
-import { LazyDataGrid } from './LazyDataGrid';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { useState } from 'react';
+import { LazyDataGrid, lazyTextEditor } from './LazyDataGrid';
 
 type Row = { id: string; name: string };
 
@@ -52,5 +53,40 @@ describe('LazyDataGrid rowTestId', () => {
 
     expect(await screen.findByRole('grid')).toBeInTheDocument();
     expect(screen.queryByTestId('rdg-row-0')).not.toBeInTheDocument();
+  });
+});
+
+const StatefulTextEditor = () => {
+  const [row, setRow] = useState({ id: '0' } as Row);
+
+  return lazyTextEditor({
+    column: { key: 'name', name: 'Name' } as never,
+    onClose: jest.fn(),
+    onRowChange: setRow,
+    row,
+    rowIdx: 0,
+  });
+};
+
+describe('lazyTextEditor', () => {
+  it('edits a cell the row has no value for as a controlled input from the start', async () => {
+    const consoleError = jest.spyOn(console, 'error').mockImplementation();
+
+    render(<StatefulTextEditor />);
+
+    const input = await screen.findByRole('textbox');
+
+    expect(input).toHaveValue('');
+
+    fireEvent.change(input, { target: { value: 'gamma' } });
+
+    expect(input).toHaveValue('gamma');
+    expect(
+      consoleError.mock.calls.some((args) =>
+        args.join(' ').includes('uncontrolled input to be controlled')
+      )
+    ).toBe(false);
+
+    consoleError.mockRestore();
   });
 });

@@ -48,6 +48,29 @@ describe('ColumnFilter', () => {
     expect(confirm).toHaveBeenCalled();
   });
 
+  it('shows a translated display label as is, keeping its accents and case', () => {
+    render(
+      <ColumnFilter
+        visible
+        clearFilters={jest.fn()}
+        close={jest.fn()}
+        confirm={jest.fn()}
+        filters={[
+          {
+            text: 'Sin descripción',
+            value: 'missingDescription',
+            isDisplayLabel: true,
+          },
+        ]}
+        prefixCls="filter"
+        selectedKeys={[]}
+        setSelectedKeys={jest.fn()}
+      />
+    );
+
+    expect(screen.getByText('Sin descripción')).toBeInTheDocument();
+  });
+
   it('shows an empty state when there are no filters', () => {
     render(
       <ColumnFilter
