@@ -17,7 +17,7 @@ import pytest
 from metadata.ingestion.lineage.masker import exception_frames
 from metadata.ingestion.lineage.models import Dialect
 from metadata.ingestion.lineage.parser import LineageParser
-from metadata.utils.logger import ingestion_logger, utils_logger
+from metadata.utils.logger import METADATA_LOGGER, ingestion_logger, utils_logger
 
 SECRETS = ("hunter2-secret", "8675309", "4242.17")
 
@@ -25,10 +25,15 @@ SECRETS = ("hunter2-secret", "8675309", "4242.17")
 @pytest.fixture()
 def debug_logs(caplog):
     with (
+        caplog.at_level(logging.DEBUG),
         caplog.at_level(logging.DEBUG, logger=ingestion_logger().name),
         caplog.at_level(logging.DEBUG, logger=utils_logger().name),
     ):
         yield caplog
+
+
+def _metadata_log_text(caplog):
+    return "\n".join(record.getMessage() for record in caplog.records if record.name.startswith(METADATA_LOGGER))
 
 
 @pytest.mark.parametrize(
@@ -46,9 +51,9 @@ def debug_logs(caplog):
 def test_lineage_parser_logs_no_query_text(debug_logs, query, dialect):
     parser = LineageParser(query, dialect)
     _ = parser.involved_tables, parser.column_lineage, parser.table_joins
-    assert f"[{LineageParser.get_query_hash(query)}" in debug_logs.text
+    assert f"[{LineageParser.get_query_hash(query)}" in _metadata_log_text(debug_logs)
     for secret in SECRETS:
-        assert secret not in debug_logs.text
+        assert secret not in _metadata_log_text(debug_logs)
         assert secret not in (parser.query_parsing_failure_reason or "")
 
 

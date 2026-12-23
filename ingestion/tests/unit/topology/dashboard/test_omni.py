@@ -61,7 +61,7 @@ from metadata.ingestion.source.dashboard.omni.models import (
     QueryPresentation,
     ScimEmail,
 )
-from metadata.utils.logger import ingestion_logger, utils_logger
+from metadata.utils.logger import METADATA_LOGGER, ingestion_logger, utils_logger
 
 MOCK_CONFIG = {
     "source": {
@@ -1426,10 +1426,16 @@ def _catalog(omni_source, prefixes, tables=None, failing=()):
 @contextmanager
 def _debug_logs(caplog):
     with (
+        caplog.at_level(logging.DEBUG),
         caplog.at_level(logging.DEBUG, logger=ingestion_logger().name),
         caplog.at_level(logging.DEBUG, logger=utils_logger().name),
     ):
         yield
+
+
+def _metadata_log_text(caplog):
+    """What OpenMetadata's own loggers wrote; set_loggers_level raises only these."""
+    return "\n".join(record.getMessage() for record in caplog.records if record.name.startswith(METADATA_LOGGER))
 
 
 def _tables(omni_source, details):
@@ -1564,6 +1570,16 @@ def test_sql_tile_tables_dedupes_and_skips_unparsable_sql(omni_source):
 
 def test_sql_tile_tables_skips_a_table_found_in_several_prefixes(omni_source):
     _catalog(omni_source, ["Prod", "Stage"], {"Prod": ["Prod.a.sales.orders"], "Stage": ["Stage.a.sales.orders"]})
+    assert _tables(omni_source, _sql_details("select * from a.sales.orders")) == ([], 0)
+
+
+def test_sql_tile_tables_skips_an_ambiguous_table_even_when_another_prefix_fails(omni_source):
+    _catalog(
+        omni_source,
+        ["Prod", "Stage", "Broken"],
+        {"Prod": ["Prod.a.sales.orders"], "Stage": ["Stage.a.sales.orders"]},
+        failing={"Broken"},
+    )
     assert _tables(omni_source, _sql_details("select * from a.sales.orders")) == ([], 0)
 
 
@@ -1770,10 +1786,10 @@ def test_sql_tile_lineage_keeps_sql_out_of_the_parser_logs(omni_source, caplog, 
     omni_source._sql_dialect = lambda _: dialect
     with _debug_logs(caplog):
         _tables(omni_source, _sql_details(sql))
-    assert "Evaluating best parser" in caplog.text
+    assert "Evaluating best parser" in _metadata_log_text(caplog)
     for literal in literals:
-        assert literal not in caplog.text
-    assert sql not in caplog.text
+        assert literal not in _metadata_log_text(caplog)
+    assert sql not in _metadata_log_text(caplog)
 
 
 def test_sql_tile_lineage_keeps_sql_out_of_the_logs_on_the_ansi_fallback(omni_source, caplog):
@@ -1788,9 +1804,9 @@ def test_sql_tile_lineage_keeps_sql_out_of_the_logs_on_the_ansi_fallback(omni_so
     sql = "select * from a.sales.orders where note = E'hunter10\\'s-secret' and id = 31337"
     with _debug_logs(caplog):
         _tables(omni_source, _sql_details(sql))
-    assert "dialect: ansi" in caplog.text
+    assert "dialect: ansi" in _metadata_log_text(caplog)
     for literal in ("hunter10", "s-secret", "31337"):
-        assert literal not in caplog.text
+        assert literal not in _metadata_log_text(caplog)
 
 
 def test_sql_tile_lineage_keeps_raw_sql_out_of_the_logs(omni_source, caplog):
@@ -1799,7 +1815,7 @@ def test_sql_tile_lineage_keeps_raw_sql_out_of_the_logs(omni_source, caplog):
     broken_sql = "selec ((( from a.sales.orders where token = 'hunter3-secret' and amount > 4242.17"
     with _debug_logs(caplog):
         _tables(omni_source, _sql_details(secret_sql, broken_sql))
-    assert "Evaluating best parser" in caplog.text
+    assert "Evaluating best parser" in _metadata_log_text(caplog)
     for literal in ("hunter2-secret", "hunter3-secret", "8675309", "4242.17"):
-        assert literal not in caplog.text
-    assert secret_sql not in caplog.text
+        assert literal not in _metadata_log_text(caplog)
+    assert secret_sql not in _metadata_log_text(caplog)
