@@ -184,6 +184,49 @@ class LineageDepthWalkTest {
         Set.of(fqn("source") + "--->" + fqn("staging")), result.getUpstreamEdges().keySet());
   }
 
+  /**
+   * A chart and a dashboard share one FQN. The walk reaches the chart; the dashboard is fed by an
+   * asset the walk never reaches, so listing it in the chart's place would leave no edge to draw.
+   */
+  @Test
+  void aNameTwoEntitiesShareListsTheEntityTheWalkReachedWithItsEdge() throws Exception {
+    builder.node("model", true).node("shared", true).twin("shared", "dashboard", true);
+    builder.edge(ROOT, "model").edge("model", "shared").edge("elsewhere", "shared#dashboard");
+
+    SearchLineageResult result = emptyResult();
+    Map<Integer, Integer> counts =
+        builder.entityCountPage(result, downstream(3, 0, 50, LOOKER_FILTER));
+
+    assertEquals(Map.of(1, 1, 2, 1), counts);
+    assertEquals(builder.entity("shared").get("id"), entityOn(result, "shared").get("id"));
+    assertEquals(
+        Set.of(ROOT + "--->" + fqn("model"), fqn("model") + "--->" + fqn("shared")),
+        result.getDownstreamEdges().keySet());
+  }
+
+  @Test
+  void aFilterJudgesTheEntityTheWalkReachedNotAnotherOfItsName() throws Exception {
+    builder.node("model", true).node("shared", false).twin("shared", "dashboard", true);
+    builder.edge(ROOT, "model").edge("model", "shared");
+
+    Map<Integer, Integer> counts =
+        builder.entityCountPage(emptyResult(), downstream(3, 0, 50, LOOKER_FILTER));
+
+    assertEquals(Map.of(1, 1), counts);
+  }
+
+  @Test
+  void anUpstreamParentIsListedAsTheEntityItsEdgeNames() throws Exception {
+    builder.node("shared", false).twin("shared", "dashboard", false);
+    builder.edge("shared", ROOT);
+
+    SearchLineageResult result = emptyResult();
+    builder.entityCountPage(
+        result, downstream(3, 0, 50, null).withDirection(LineageDirection.UPSTREAM));
+
+    assertEquals(builder.entity("shared").get("id"), entityOn(result, "shared").get("id"));
+  }
+
   @Test
   void wholeDocumentsAreLoadedForThePageOnly() throws Exception {
     for (int i = 0; i < 120; i++) {
@@ -257,14 +300,22 @@ class LineageDepthWalkTest {
     return depths;
   }
 
+  @SuppressWarnings("unchecked")
+  private static Map<String, Object> entityOn(SearchLineageResult result, String name) {
+    return (Map<String, Object>) result.getNodes().get(fqn(name)).getEntity();
+  }
+
   private static String fqn(String name) {
     return name.startsWith("svc.") ? name : "svc.db.schema." + name;
   }
 
-  /** A lineage graph held in memory, searched hop by hop the way the lineage index is. */
+  /**
+   * A lineage graph held in memory, searched hop by hop the way the lineage index is. A node is
+   * named by its FQN; {@code "name#type"} names a second entity of another type under the same FQN.
+   */
   private static final class GraphBuilder extends AbstractLineageGraphBuilder {
     private final Map<String, Map<String, Object>> documents = new LinkedHashMap<>();
-    private final Set<String> lookerFqns = new HashSet<>();
+    private final Set<String> lookerIds = new HashSet<>();
     private final Set<String> hydrated = new HashSet<>();
     private int hops;
     private Runnable afterNextHop;
@@ -274,12 +325,30 @@ class LineageDepthWalkTest {
     }
 
     GraphBuilder node(String name, boolean looker) {
-      String fqn = fqn(name);
-      documents.computeIfAbsent(fqn, GraphBuilder::document);
+      Map<String, Object> document =
+          documents.computeIfAbsent(handle(name), handle -> document(handle, "table"));
       if (looker) {
-        lookerFqns.add(fqn);
+        lookerIds.add(document.get("id").toString());
       }
       return this;
+    }
+
+    /** A {@code type} entity under the FQN of {@code name}, beside the one {@code node} makes. */
+    GraphBuilder twin(String name, String type, boolean looker) {
+      documents.put(handle(name + "#" + type), document(handle(name + "#" + type), type));
+      if (looker) {
+        lookerIds.add(documents.get(handle(name + "#" + type)).get("id").toString());
+      }
+      return this;
+    }
+
+    Map<String, Object> entity(String name) {
+      return documents.get(handle(name));
+    }
+
+    private static String handle(String name) {
+      int type = name.indexOf('#');
+      return type < 0 ? fqn(name) : fqn(name.substring(0, type)) + name.substring(type);
     }
 
     GraphBuilder edge(String from, String to) {
@@ -290,27 +359,28 @@ class LineageDepthWalkTest {
     GraphBuilder edgeAt(String from, String to, Long observedAt) {
       node(from, false);
       node(to, false);
-      Map<String, Object> parent = documents.get(fqn(from));
+      Map<String, Object> parent = entity(from);
       Map<String, Object> fromEntity = new HashMap<>();
       fromEntity.put("id", parent.get("id"));
-      fromEntity.put("type", "table");
-      fromEntity.put("fullyQualifiedName", fqn(from));
-      fromEntity.put("fqnHash", FullyQualifiedName.buildHash(fqn(from)));
+      fromEntity.put("type", parent.get("entityType"));
+      fromEntity.put("fullyQualifiedName", parent.get("fullyQualifiedName"));
+      fromEntity.put("fqnHash", parent.get("fqnHash"));
       Map<String, Object> edge = new HashMap<>();
       edge.put("fromEntity", fromEntity);
-      edge.put("docId", fqn(from) + "--->" + fqn(to));
+      edge.put("docId", handle(from) + "--->" + handle(to));
       if (observedAt != null) {
         edge.put("createdAt", observedAt);
         edge.put("updatedAt", observedAt);
       }
-      ((List<Map<String, Object>>) documents.get(fqn(to)).get("upstreamLineage")).add(edge);
+      ((List<Map<String, Object>>) entity(to).get("upstreamLineage")).add(edge);
       return this;
     }
 
-    private static Map<String, Object> document(String fqn) {
+    private static Map<String, Object> document(String handle, String type) {
+      String fqn = handle.contains("#") ? handle.substring(0, handle.indexOf('#')) : handle;
       Map<String, Object> document = new HashMap<>();
-      document.put("id", UUID.nameUUIDFromBytes(fqn.getBytes()).toString());
-      document.put("entityType", "table");
+      document.put("id", UUID.nameUUIDFromBytes(handle.getBytes()).toString());
+      document.put("entityType", type);
       document.put("fullyQualifiedName", fqn);
       document.put("fqnHash", FullyQualifiedName.buildHash(fqn));
       document.put("upstreamLineage", new ArrayList<Map<String, Object>>());
@@ -368,25 +438,46 @@ class LineageDepthWalkTest {
     @Override
     protected Set<String> searchFqnsByHash(Set<String> hashes, String queryFilter) {
       Set<String> matches = new HashSet<>();
-      for (String fqn : lookerFqns) {
-        if (hashes.contains(FullyQualifiedName.buildHash(fqn))) {
-          matches.add(fqn);
+      for (Map<String, Object> document : documents.values()) {
+        if (hashes.contains(document.get("fqnHash")) && lookerIds.contains(document.get("id"))) {
+          matches.add(document.get("fullyQualifiedName").toString());
         }
       }
       return matches;
     }
 
     @Override
+    protected Set<String> searchMatchingIds(Set<String> ids, String queryFilter) {
+      Set<String> matches = new HashSet<>(ids);
+      matches.retainAll(lookerIds);
+      return matches;
+    }
+
+    /** Keyed by FQN as the search builders key it: of two documents under one FQN, the last wins. */
+    @Override
     protected Map<String, Map<String, Object>> documentsByHash(
         Set<String> hashes, List<String> includeFields, Boolean includeDeleted) {
       Map<String, Map<String, Object>> found = new HashMap<>();
-      documents.forEach(
-          (fqn, document) -> {
-            if (hashes.contains(FullyQualifiedName.buildHash(fqn))) {
-              hydrated.add(fqn);
-              found.put(fqn, new HashMap<>(document));
-            }
-          });
+      for (Map<String, Object> document : documents.values()) {
+        if (hashes.contains(document.get("fqnHash"))) {
+          String fqn = document.get("fullyQualifiedName").toString();
+          hydrated.add(fqn);
+          found.put(fqn, new HashMap<>(document));
+        }
+      }
+      return found;
+    }
+
+    @Override
+    protected Map<String, Map<String, Object>> documentsById(
+        Set<String> ids, List<String> includeFields, Boolean includeDeleted) {
+      Map<String, Map<String, Object>> found = new HashMap<>();
+      for (Map<String, Object> document : documents.values()) {
+        if (ids.contains(document.get("id"))) {
+          hydrated.add(document.get("fullyQualifiedName").toString());
+          found.put(document.get("id").toString(), new HashMap<>(document));
+        }
+      }
       return found;
     }
 

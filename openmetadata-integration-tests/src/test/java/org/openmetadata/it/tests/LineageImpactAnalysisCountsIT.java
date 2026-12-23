@@ -21,16 +21,23 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
+import org.openmetadata.it.factories.DashboardServiceTestFactory;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.util.CsvJobClient;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.schema.api.data.CreateChart;
+import org.openmetadata.schema.api.data.CreateDashboard;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.lineage.AddLineage;
+import org.openmetadata.schema.entity.data.Chart;
+import org.openmetadata.schema.entity.data.Dashboard;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.services.DashboardService;
 import org.openmetadata.schema.entity.services.DatabaseService;
+import org.openmetadata.schema.type.ChartType;
 import org.openmetadata.schema.type.EntitiesEdge;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.LineageDetails;
@@ -192,6 +199,62 @@ public class LineageImpactAnalysisCountsIT {
     }
   }
 
+  /**
+   * A chart and a dashboard of one name share an FQN. The lineage reaches the chart; the dashboard
+   * is fed by a table the lineage never reaches. The table and the export list the chart with its
+   * edge from the root, not the dashboard in its place.
+   */
+  @Test
+  void aChartSharingItsNameWithADashboardIsListedAndExportedAsTheChart() throws Exception {
+    Table source = table("same_name_source", null);
+    Table elsewhere = table("same_name_elsewhere", null);
+    DashboardService service = DashboardServiceTestFactory.createLooker(namespace);
+    String name = namespace.prefix("same_name");
+    Chart chart =
+        client
+            .charts()
+            .create(
+                new CreateChart()
+                    .withName(name)
+                    .withService(service.getFullyQualifiedName())
+                    .withChartType(ChartType.Bar));
+    Dashboard dashboard =
+        client
+            .dashboards()
+            .create(
+                new CreateDashboard().withName(name).withService(service.getFullyQualifiedName()));
+    try {
+      assertEquals(chart.getFullyQualifiedName(), dashboard.getFullyQualifiedName());
+      edge(reference(source), new EntityReference().withId(chart.getId()).withType("chart"));
+      edge(
+          reference(elsewhere),
+          new EntityReference().withId(dashboard.getId()).withType("dashboard"));
+
+      Awaitility.await("the lineage of " + source.getName() + " lists the chart")
+          .atMost(Duration.ofSeconds(60))
+          .pollInterval(Duration.ofSeconds(1))
+          .ignoreExceptions()
+          .untilAsserted(
+              () ->
+                  assertEquals(
+                      chart.getId().toString(),
+                      entityCount(fqn(source), "Downstream", 3, null)
+                          .path("nodes")
+                          .path(chart.getFullyQualifiedName())
+                          .path("entity")
+                          .path("id")
+                          .asText()));
+      assertEquals(
+          Map.of(chart.getFullyQualifiedName(), Set.of(fqn(source))),
+          exportSources(source, null, false));
+    } finally {
+      client.charts().delete(chart.getId().toString());
+      client.dashboards().delete(dashboard.getId().toString());
+      client.tables().delete(source.getId().toString());
+      client.tables().delete(elsewhere.getId().toString());
+    }
+  }
+
   @Test
   void paginationInfoCountsEveryRequestedDepthInBothDirections() throws Exception {
     assertEquals(Map.of(0, 1, 1, 1), depthCounts(paginationInfo(1, 1).path("upstreamDepthInfo")));
@@ -214,8 +277,9 @@ public class LineageImpactAnalysisCountsIT {
                 + includeDeleted
                 + "&fqn="
                 + URLEncoder.encode(fqn(from), StandardCharsets.UTF_8)
-                + "&query_filter="
-                + URLEncoder.encode(queryFilter, StandardCharsets.UTF_8));
+                + (queryFilter == null
+                    ? ""
+                    : "&query_filter=" + URLEncoder.encode(queryFilter, StandardCharsets.UTF_8)));
     jobs.awaitJobStatus(jobId, "COMPLETED");
     List<CSVRecord> rows =
         CSVFormat.DEFAULT
@@ -246,15 +310,19 @@ public class LineageImpactAnalysisCountsIT {
   }
 
   private void edge(Table from, Table to) {
+    edge(reference(from), reference(to));
+  }
+
+  private void edge(EntityReference from, EntityReference to) {
     AddLineage addLineage =
         new AddLineage()
             .withEdge(
                 new EntitiesEdge()
-                    .withFromEntity(reference(from))
-                    .withToEntity(reference(to))
+                    .withFromEntity(from)
+                    .withToEntity(to)
                     .withLineageDetails(
                         new LineageDetails().withSource(LineageDetails.Source.MANUAL)));
-    Awaitility.await("lineage " + from.getName() + " → " + to.getName())
+    Awaitility.await("lineage " + from.getId() + " → " + to.getId())
         .atMost(Duration.ofSeconds(30))
         .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
@@ -274,9 +342,14 @@ public class LineageImpactAnalysisCountsIT {
   }
 
   private JsonNode entityCount(String direction, int depth, String queryFilter) throws Exception {
+    return entityCount(fqn(root), direction, depth, queryFilter);
+  }
+
+  private JsonNode entityCount(String rootFqn, String direction, int depth, String queryFilter)
+      throws Exception {
     RequestOptions.Builder options =
         RequestOptions.builder()
-            .queryParam("fqn", fqn(root))
+            .queryParam("fqn", rootFqn)
             .queryParam("entityType", "table")
             .queryParam("direction", direction)
             .queryParam("nodeDepth", String.valueOf(depth))

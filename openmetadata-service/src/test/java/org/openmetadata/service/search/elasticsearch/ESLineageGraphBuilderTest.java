@@ -804,6 +804,9 @@ class ESLineageGraphBuilderTest {
       when(hitA.source()).thenReturn(jsonA);
       when(hitB.source()).thenReturn(jsonB);
       when(hitC.source()).thenReturn(jsonC);
+      Mockito.lenient().when(hitA.id()).thenReturn(docA.get("id").toString());
+      Mockito.lenient().when(hitB.id()).thenReturn(docB.get("id").toString());
+      Mockito.lenient().when(hitC.id()).thenReturn(docC.get("id").toString());
 
       stubEsClientSearch();
       when(hitsMetadata.hits()).thenReturn(List.of(hitC, hitA, hitB));
