@@ -719,6 +719,10 @@ const SchemaTable = () => {
   const renderDisplayName = useCallback(
     (name: Column['name'], record: Column) => {
       const { displayName } = record;
+      const readableName = getReadableColumnName(name);
+      // A display name that reads the same as the name leaves nothing for its line to add.
+      const showDisplayNameLine =
+        !isEmpty(displayName) && displayName !== readableName;
 
       return (
         <div className="d-inline-flex flex-column hover-icon-group tw:max-w-full">
@@ -734,9 +738,7 @@ const SchemaTable = () => {
                   'm-b-0 d-block break-word cursor-pointer text-link-color'
                 )}
                 data-testid="column-name">
-                {stringToHTML(
-                  highlightSearchText(getReadableColumnName(name), searchText)
-                )}
+                {stringToHTML(highlightSearchText(readableName, searchText))}
               </Typography.Text>
             </div>
             <div className="d-flex items-center">
@@ -769,7 +771,7 @@ const SchemaTable = () => {
               )}
             </div>
           </div>
-          {isEmpty(displayName) ? null : (
+          {showDisplayNameLine ? (
             <Typography.Text
               className="m-b-0 d-block break-word"
               data-testid="column-display-name">
@@ -777,7 +779,7 @@ const SchemaTable = () => {
                 highlightSearchText(getEntityName(record), searchText)
               )}
             </Typography.Text>
-          )}
+          ) : null}
         </div>
       );
     },
