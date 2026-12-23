@@ -215,4 +215,17 @@ describe('ModelTab name column', () => {
       expect(nameEl.props.showName).toBe(showName);
     }
   );
+
+  it('compares the display name with the readable name of a reserved-keyword column', async () => {
+    await renderModelTab();
+
+    const nameEl = getColumnByKey('name')?.render?.(
+      undefined,
+      { ...mockRecord, name: 'a__reserved__arrow__b', displayName: 'a>b' },
+      0
+    ) as React.ReactElement;
+
+    expect(nameEl.props.name).toBe('a>b');
+    expect(nameEl.props.showName).toBe(false);
+  });
 });

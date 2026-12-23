@@ -657,6 +657,32 @@ describe('Test EntityTable Component', () => {
     expect(columnName).not.toHaveTextContent('__reserved__');
   });
 
+  it('should show a reserved-keyword column once when its display name is its readable name', async () => {
+    (getTableColumnsByFQN as jest.Mock).mockResolvedValue({
+      data: [
+        {
+          ...mockColumns[0],
+          name: 'Order Total__reserved__x0b__USD',
+          displayName: 'Order Total USD',
+          fullyQualifiedName:
+            'service.db.schema.table."Order Total__reserved__x0b__USD"',
+        },
+      ],
+      paging: { total: 1 },
+    });
+
+    renderWithQueryClient(
+      <MemoryRouter>
+        <SchemaTable />
+      </MemoryRouter>
+    );
+
+    const [columnName] = await screen.findAllByTestId('column-name');
+
+    expect(columnName).toHaveTextContent('Order Total USD');
+    expect(screen.queryByTestId('column-display-name')).not.toBeInTheDocument();
+  });
+
   it('should not re-merge the loaded page when table columns are unchanged', async () => {
     (getTableColumnsByFQN as jest.Mock).mockResolvedValue({
       data: mockColumns,

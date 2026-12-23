@@ -5,7 +5,8 @@
 - **Deciders:** UI and ingestion maintainers (#38690)
 - **Guard:** `DisplayName.test.tsx`, `EntityNameUtils.test.tsx` (`hasDistinctDisplayName`),
   `SchemaTable.test.tsx`, `ModelTab.test.tsx`
-- **Related:** #38690, #40321, ADR:2026-12-10-name-sorted-entity-lists-page-on-a-database-sort-key
+- **Related:** #38690, #40321, ADR:2026-12-10-name-sorted-entity-lists-page-on-a-database-sort-key,
+  ADR:2026-12-18-the-ui-shows-a-column-name-as-its-source-does
 
 ## Context
 An entity's `name` is part of its unique key, so ingestion keeps it as the source identifier. For
@@ -21,6 +22,9 @@ matches.
 - **Column tables** (table, data model, file and worksheet columns) lead with the display name and keep the
   column name as a secondary line only when `hasDistinctDisplayName` is true: the display name,
   trimmed, is non-blank and differs from the trimmed name. Otherwise the name is shown once.
+  Where a column table shows a stored name readably (table and data model columns), it compares the
+  display name with that readable name, so `a>b` stored as `a__reserved__arrow__b` with display name
+  `a>b` shows once.
 - A display name that is blank after trimming counts as absent everywhere, so a row never renders
   an empty label.
 
