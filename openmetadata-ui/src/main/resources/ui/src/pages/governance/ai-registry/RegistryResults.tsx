@@ -222,7 +222,7 @@ export default function RegistryResults({ rows, view }: RegistryResultsProps) {
   }
 
   return (
-    <div className="tw:m-4 tw:flex tw:min-h-0 tw:flex-col tw:overflow-hidden tw:rounded-xl tw:border tw:border-secondary tw:bg-surface tw:shadow-xs">
+    <div className="tw:mx-6 tw:my-5 tw:flex tw:min-h-0 tw:flex-col tw:overflow-hidden tw:rounded-xl tw:border tw:border-secondary tw:bg-surface tw:shadow-xs">
       <Table
         stickyHeader
         aria-label={t('label.ai-registry')}

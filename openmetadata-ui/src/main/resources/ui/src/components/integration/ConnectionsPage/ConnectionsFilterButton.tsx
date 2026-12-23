@@ -13,6 +13,7 @@
 
 import {
   Button,
+  CheckboxBase,
   Dropdown,
   Input,
   Tooltip,
@@ -254,6 +255,9 @@ export const ConnectionsFilterButton: React.FC<ConnectionsFilterButtonProps> = (
                 {(state) => (
                   <div className="tw:flex tw:w-full tw:items-center tw:justify-between tw:gap-2">
                     <div className="tw:flex tw:min-w-0 tw:flex-1 tw:items-center tw:gap-2">
+                      {props.multiple && (
+                        <CheckboxBase isSelected={state.isSelected} size="sm" />
+                      )}
                       {renderItemIcon?.(opt.value)}
                       <span
                         className={[
@@ -268,7 +272,7 @@ export const ConnectionsFilterButton: React.FC<ConnectionsFilterButtonProps> = (
                         </span>
                       )}
                     </div>
-                    {state.isSelected && (
+                    {state.isSelected && !props.multiple && (
                       <Check
                         aria-hidden="true"
                         className="tw:size-4 tw:shrink-0 tw:text-brand-secondary"

@@ -122,7 +122,7 @@ it.each([DEFAULT_APP_MODE])(
     worker.use(
       http.get('/api/v1/aiSkills/name/:fqn', () => HttpResponse.json(skill))
     );
-    await renderApp('/ai-registry/', undefined, {
+    await renderApp('/ai-registry/aiSkill/finance.reporting', undefined, {
       router: (
         <>
           <NavBar />
@@ -132,14 +132,12 @@ it.each([DEFAULT_APP_MODE])(
     });
 
     await expect
-      .element(page.getByRole('heading', { name: 'AI Registry' }))
+      .element(page.getByRole('heading', { name: skill.displayName }))
       .toBeVisible();
 
     const search = page.getByRole('combobox', {
       name: 'Search AI assets, skills, agents, models…',
     });
-
-    await expect.element(search).toBeVisible();
 
     await userEvent.keyboard('{ControlOrMeta>}k{/ControlOrMeta}');
 
@@ -154,9 +152,9 @@ it.each([DEFAULT_APP_MODE])(
 
     await userEvent.keyboard('{Escape}');
 
-    await expect.element(search).toHaveValue('');
     await expect.element(option).not.toBeInTheDocument();
 
+    await userEvent.keyboard('{ControlOrMeta>}k{/ControlOrMeta}');
     await search.fill('reporting');
 
     await expect.element(option).toBeVisible();
@@ -330,7 +328,7 @@ it('keeps the search, filters, view controls and card links usable on a phone', 
 });
 
 it.each(['', '/files'])(
-  'shows one Classic registry top bar on an asset detail route ending in "%s"',
+  'keeps the app navbar, not a registry top bar, on an asset detail route ending in "%s"',
   async (suffix) => {
     const skill = {
       ...named('example', 1),
@@ -359,20 +357,10 @@ it.each(['', '/files'])(
       .element(page.getByRole('heading', { name: skill.displayName }))
       .toBeVisible();
 
-    const registryTitle = page.getByRole('heading', {
-      name: 'AI Registry',
-      exact: true,
-    });
-
-    await expect.element(registryTitle).toBeVisible();
-    expect(registryTitle.elements()).toHaveLength(1);
+    expect(document.querySelectorAll('.app-navbar-header')).toHaveLength(1);
     await expect
-      .element(
-        page.getByRole('combobox', {
-          name: 'Search AI assets, skills, agents, models…',
-        })
-      )
-      .toBeVisible();
+      .element(page.getByRole('heading', { name: 'AI Registry', exact: true }))
+      .not.toBeInTheDocument();
   }
 );
 

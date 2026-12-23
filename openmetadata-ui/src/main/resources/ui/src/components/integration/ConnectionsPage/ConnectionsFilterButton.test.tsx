@@ -31,6 +31,12 @@ let menuProps: {
 let closePopover: (() => void) | undefined;
 
 jest.mock('@openmetadata/ui-core-components', () => ({
+  CheckboxBase: ({ isSelected }: { isSelected?: boolean }) => (
+    <span
+      data-checked={String(Boolean(isSelected))}
+      data-testid="option-checkbox"
+    />
+  ),
   Button: ({ children, ...rest }: Record<string, unknown>) => (
     <button {...rest}>{children as React.ReactNode}</button>
   ),
@@ -155,6 +161,7 @@ describe('ConnectionsFilterButton', () => {
       );
 
       expect(menuProps.selectionMode).toBe('single');
+      expect(screen.queryByTestId('option-checkbox')).toBeNull();
       expect(menuProps.disallowEmptySelection).toBe(true);
       expect(menuProps.selectedKeys).toEqual(['Mysql']);
 
@@ -201,6 +208,14 @@ describe('ConnectionsFilterButton', () => {
       menuProps.onSelectionChange?.(new Set([]));
 
       expect(onChange).toHaveBeenCalledWith([]);
+    });
+
+    it('shows a checkbox on every option so several can be picked', () => {
+      renderMulti([]);
+
+      expect(screen.getAllByTestId('option-checkbox')).toHaveLength(
+        OPTIONS.length
+      );
     });
 
     it('passes every selected value through', () => {

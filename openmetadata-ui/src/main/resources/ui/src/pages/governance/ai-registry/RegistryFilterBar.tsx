@@ -25,7 +25,6 @@ import {
   List,
   SwitchVertical01,
 } from '@openmetadata/ui-core-components/icons';
-import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import ConnectionsFilterButton from '../../../components/integration/ConnectionsPage/ConnectionsFilterButton';
 import { AI_REGISTRY_ASSETS } from '../../../constants/aiRegistry.constants';
@@ -44,7 +43,6 @@ interface RegistryFilterBarProps {
   total?: number;
   filtered: boolean;
   // Classic mode has no page header, so its search and Add button sit here.
-  leading?: ReactNode;
   onClear: () => void;
   onFilterChange: (
     key: keyof RegistryFilters | 'q' | 'view' | 'sort',
@@ -58,7 +56,6 @@ export default function RegistryFilterBar({
   sort,
   total,
   filtered,
-  leading,
   onClear,
   onFilterChange,
 }: RegistryFilterBarProps) {
@@ -80,10 +77,9 @@ export default function RegistryFilterBar({
   return (
     <Box
       align="center"
-      className="tw:@container tw:gap-x-2.5! tw:gap-y-2.5! tw:bg-surface tw:px-3 tw:sm:px-6 tw:pt-3.5 tw:pb-3"
+      className="tw:@container tw:gap-x-2.5! tw:gap-y-2.5! tw:px-3 tw:sm:px-6 tw:pt-3.5 tw:pb-3"
       gap={2}
       wrap="wrap">
-      {leading}
       <ConnectionsFilterButton
         multiple
         iconLeading={FilterLines}

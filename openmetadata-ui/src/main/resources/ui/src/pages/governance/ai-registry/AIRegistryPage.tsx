@@ -15,7 +15,6 @@ import {
   Badge,
   Box,
   Button,
-  Card,
   Dropdown,
   PageLayout,
   PaginationCardWithControls,
@@ -35,7 +34,6 @@ import Searchbar from '../../../components/common/SearchBarComponent/SearchBar.c
 import RegistryAssetForm from '../../../components/governance/ai-registry/RegistryAssetForm';
 import { ROUTES } from '../../../constants/constants';
 import { useRegistryCreateTypes } from '../../../hooks/governance/useRegistryCreateTypes';
-import { useIsAiMode } from '../../../hooks/useAppMode';
 import { useDomainStore } from '../../../hooks/useDomainStore';
 import type { RegistryAssetType } from '../../../rest/aiRegistryAPI';
 import { getAIRegistryDetailPath } from '../../../utils/RouterUtils';
@@ -59,7 +57,6 @@ export default function AIRegistryPage() {
   const { t } = useTranslation();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
-  const isAiMode = useIsAiMode();
   const queryClient = useQueryClient();
   const activeDomain = useDomainStore((state) => state.activeDomain);
   const createTypes = useRegistryCreateTypes();
@@ -182,14 +179,6 @@ export default function AIRegistryPage() {
     <RegistryFilterBar
       filtered={filtered}
       filters={filters}
-      leading={
-        isAiMode ? undefined : (
-          <>
-            {searchBar}
-            {addButton}
-          </>
-        )
-      }
       sort={sort}
       total={total}
       view={view}
@@ -212,10 +201,7 @@ export default function AIRegistryPage() {
     </>
   );
 
-  // Classic takes its registry title and asset search from the NavBar's
-  // registry top bar; AI mode titles the page on the shell's own canvas and
-  // keeps the toolbar and results together on one surface card.
-  return isAiMode ? (
+  return (
     <PageLayout>
       <DocumentTitle title={title} />
       <PageLayout.PageHeader
@@ -251,19 +237,10 @@ export default function AIRegistryPage() {
         variant="gradient"
       />
       <PageLayout.Content>
-        <Card className="tw:flex tw:min-h-full tw:flex-col">
+        <Box className="tw:min-h-full" direction="col">
           {filterBar}
           {results}
-        </Card>
-      </PageLayout.Content>
-      {registrationForm}
-    </PageLayout>
-  ) : (
-    <PageLayout className="tw:p-0!">
-      <DocumentTitle title={title} />
-      <PageLayout.Header>{filterBar}</PageLayout.Header>
-      <PageLayout.Content className="tw:flex tw:flex-col tw:bg-canvas tw:p-0!">
-        {results}
+        </Box>
       </PageLayout.Content>
       {registrationForm}
     </PageLayout>

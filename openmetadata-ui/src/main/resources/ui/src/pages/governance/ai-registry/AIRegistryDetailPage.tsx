@@ -23,7 +23,6 @@ import {
 import { ClockRewind, Edit01 } from '@openmetadata/ui-core-components/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
-import classNames from 'classnames';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -50,7 +49,6 @@ import {
 import { ROUTES } from '../../../constants/constants';
 import { UUID_REGEX } from '../../../constants/regex.constants';
 import { EntityTabs } from '../../../enums/entity.enum';
-import { useIsAiMode } from '../../../hooks/useAppMode';
 import {
   getRegistryAssetDetail,
   getRegistryAssetVersion,
@@ -348,7 +346,6 @@ function AssetDetails({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const client = useQueryClient();
-  const isAiMode = useIsAiMode();
   const [editing, setEditing] = useState<RegistryAsset>();
   const [showVersions, setShowVersions] = useState(false);
   const [version, setVersion] = useState('');
@@ -415,14 +412,11 @@ function AssetDetails({
   };
 
   return (
-    // The asset header card carries the breadcrumb and the asset title, so AI
-    // mode needs no page header of its own.
-    <PageLayout className={classNames({ 'tw:p-0!': !isAiMode })}>
+    // The asset header card carries the breadcrumb and the asset title, so the
+    // page needs no page header of its own.
+    <PageLayout>
       <DocumentTitle title={name} />
-      <PageLayout.Content
-        className={classNames({
-          'tw:bg-canvas tw:px-3 tw:py-4 tw:md:px-5': !isAiMode,
-        })}>
+      <PageLayout.Content>
         <RegistryDetailEditor
           asset={asset}
           historical={Boolean(version)}
@@ -455,7 +449,7 @@ function AssetDetails({
               fqn={getFqn(asset)}
               toolbar={
                 <>
-                  {isAiMode && <RegistryAssetSearch asAction key={fqn} />}
+                  <RegistryAssetSearch asAction key={fqn} />
                   <DetailToolbar
                     asset={asset}
                     fqn={fqn}
