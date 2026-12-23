@@ -57,7 +57,6 @@ import { CreatePasswordGenerator } from '../../../../../../enums/user.enum';
 import { CreatePasswordType } from '../../../../../../generated/api/teams/createUser';
 import { Role } from '../../../../../../generated/entity/teams/role';
 import { EntityReference } from '../../../../../../generated/entity/type';
-import { AuthProvider } from '../../../../../../generated/settings/settings';
 import { useUnsavedChangesPrompt } from '../../../../../../hooks/discovery/personal-space/useUnsavedChangesPrompt';
 import { useApplicationStore } from '../../../../../../hooks/useApplicationStore';
 import { useRoleSearch } from '../../../../../../hooks/useRoleSearch';
@@ -66,6 +65,7 @@ import { generateRandomPwd } from '../../../../../../rest/auth-API';
 import { getAllPersonas } from '../../../../../../rest/PersonaAPI';
 import { getTeamsHierarchy } from '../../../../../../rest/teamsAPI';
 import { createUser } from '../../../../../../rest/userAPI';
+import { isPasswordProvider } from '../../../../../../utils/AuthProvider.util';
 import { getEntityName } from '../../../../../../utils/EntityNameUtils';
 import {
   showErrorToast,
@@ -109,12 +109,7 @@ const MembersCreateUserForm: React.FC<MembersCreateUserFormProps> = ({
   const { authConfig } = useApplicationStore();
   const { getResourceLimit } = useLimitStore();
 
-  const isAuthProviderBasic = useMemo(
-    () =>
-      authConfig?.provider === AuthProvider.Basic ||
-      authConfig?.provider === AuthProvider.LDAP,
-    [authConfig]
-  );
+  const isAuthProviderBasic = isPasswordProvider(authConfig?.provider);
 
   const form = useForm<FormValues>({
     defaultValues: {

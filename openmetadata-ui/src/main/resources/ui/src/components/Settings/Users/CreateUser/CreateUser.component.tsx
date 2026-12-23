@@ -51,13 +51,13 @@ import {
 import { Role } from '../../../../generated/entity/teams/role';
 import { JWTTokenExpiry } from '../../../../generated/entity/teams/user';
 import { EntityReference } from '../../../../generated/entity/type';
-import { AuthProvider } from '../../../../generated/settings/settings';
 import { useApplicationStore } from '../../../../hooks/useApplicationStore';
 import { useDomainStore } from '../../../../hooks/useDomainStore';
 import { useRoleSearch } from '../../../../hooks/useRoleSearch';
 import { SearchPicker } from '../../../../hooks/useSearchPicker';
 import { generateRandomPwd } from '../../../../rest/auth-API';
 import { getAllPersonas } from '../../../../rest/PersonaAPI';
+import { isPasswordProvider } from '../../../../utils/AuthProvider.util';
 import { getJWTTokenExpiryOptions } from '../../../../utils/BotsUtils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
@@ -193,9 +193,7 @@ const CreateUser = ({
   const password = form.watch('password');
   const selectedDomain = form.watch('domains') ?? [];
 
-  const isAuthProviderBasic =
-    authConfig?.provider === AuthProvider.Basic ||
-    authConfig?.provider === AuthProvider.LDAP;
+  const isAuthProviderBasic = isPasswordProvider(authConfig?.provider);
 
   const nameFields: FieldProp[] = [
     {

@@ -21,6 +21,7 @@ import {
   getAuthConfig,
   getUserManagerConfig,
   isRefreshableAuthError,
+  isPasswordProvider,
   isServerDrivenLogin,
   validateAuthFieldsDetailed,
 } from './AuthProvider.util';
@@ -240,5 +241,14 @@ describe('isServerDrivenLogin', () => {
 
   it('treats a missing client type as public', () => {
     expect(isServerDrivenLogin(undefined, AuthProvider.Okta)).toBe(false);
+  });
+});
+
+describe('isPasswordProvider', () => {
+  it('is true only for providers whose users sign in with an admin-set password', () => {
+    expect(isPasswordProvider(AuthProvider.Basic)).toBe(true);
+    expect(isPasswordProvider(AuthProvider.LDAP)).toBe(true);
+    expect(isPasswordProvider(AuthProvider.Okta)).toBe(false);
+    expect(isPasswordProvider(undefined)).toBe(false);
   });
 });
