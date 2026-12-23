@@ -33,8 +33,16 @@ def test_assigns_internal_authors_and_selected_external_reviewers():
     script = github_script()
 
     assert set(event["types"]) == {"opened", "review_requested"}
+    assert workflow["concurrency"] == {
+        "group": "pr-auto-assign-${{ github.event.pull_request.number }}",
+        "cancel-in-progress": False,
+    }
+    assert "if (action === 'opened')" in script
+    assert "keeps its current assignee" in script
     assert "context.payload.requested_reviewer?.login" in script
-    assert "github.rest.pulls.listRequestedReviewers" in script
+    assert "github.paginate" in script
+    assert "per_page: 100" in script
+    assert "reviewerByLogin" in script
     assert "pr.number % assignableReviewers.length" in script
     assert "github.rest.issues.setAssignees" in script
     assert "github.rest.issues.addAssignees" not in script

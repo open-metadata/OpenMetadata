@@ -27,6 +27,10 @@ permissions:
   issues: write
   pull-requests: write
 
+concurrency:
+  group: pr-auto-assign-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
 jobs:
   assign:
     name: Assign PR owner
@@ -71,7 +75,10 @@ jobs:
             }
 
             if (await canPush(author)) {
-              return setAssignee(author);
+              if (action === 'opened') {
+                return setAssignee(author);
+              }
+              return core.info(`Internal PR #${pr.number} keeps its current assignee`);
             }
 
             // External PRs have no assignable author. Wait until GitHub's team auto-assignment
@@ -80,15 +87,32 @@ jobs:
               return core.info(`External PR #${pr.number} has no selected reviewer yet`);
             }
 
-            const { data } = await github.rest.pulls.listRequestedReviewers({
-              owner,
-              repo,
-              pull_number: pr.number,
-            });
-            const reviewers = [...new Set([
+            let listedReviewers = [];
+            try {
+              listedReviewers = await github.paginate(
+                github.rest.pulls.listRequestedReviewers,
+                {
+                  owner,
+                  repo,
+                  pull_number: pr.number,
+                  per_page: 100,
+                },
+                (response) => response.data.users ?? []
+              );
+            } catch (error) {
+              core.warning(`Could not list requested reviewers for #${pr.number}: ${error.message}`);
+            }
+
+            const reviewerByLogin = new Map();
+            for (const login of [
               context.payload.requested_reviewer?.login,
-              ...data.users.map((user) => user.login),
-            ].filter(Boolean))].sort((left, right) => left.toLowerCase() < right.toLowerCase() ? -1 : 1);
+              ...listedReviewers.map((user) => user.login),
+            ].filter(Boolean)) {
+              reviewerByLogin.set(login.toLowerCase(), login);
+            }
+            const reviewers = [...reviewerByLogin.entries()]
+              .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+              .map(([, login]) => login);
 
             if (!reviewers.length) {
               return core.info(
