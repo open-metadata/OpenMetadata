@@ -13,7 +13,8 @@
 /**
  * A term page's manage menu: renaming the term, and changing its parent when
  * the socket never relays the move's completion. That the rename moves the
- * children and the move lands is GlossaryTermResourceIT's.
+ * children and the move lands is GlossaryTermDeleteAndRenameIT's and
+ * GlossaryTermHierarchyIT's.
  */
 import { http, HttpResponse } from 'msw';
 import { Socket } from 'socket.io-client';

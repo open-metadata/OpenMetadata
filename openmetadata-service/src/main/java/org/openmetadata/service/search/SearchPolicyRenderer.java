@@ -23,6 +23,7 @@ import org.openmetadata.service.search.queries.OMQueryBuilder;
 import org.openmetadata.service.search.queries.QueryBuilderFactory;
 import org.openmetadata.service.search.security.DataInsightSnapshotPolicy.Partition;
 import org.openmetadata.service.search.security.DataInsightSnapshotPolicy.Rewrite;
+import org.openmetadata.service.search.security.IndexFieldPresence;
 import org.openmetadata.service.search.security.SearchPolicyPushdown;
 import org.openmetadata.service.search.security.SearchPolicyPushdown.Target;
 import org.openmetadata.service.security.listaccess.PolicyPushdown;
@@ -49,18 +50,23 @@ public final class SearchPolicyRenderer {
     Objects.requireNonNull(queryBuilderFactory, "queryBuilderFactory");
     return policy.readsSnapshot()
         ? renderSnapshot(policy.snapshot(), queryBuilderFactory)
-        : renderRows(policy.rows(), Target.ENTITY_INDEX, queryBuilderFactory);
+        : renderRows(
+            policy.rows(), Target.ENTITY_INDEX, queryBuilderFactory, policy.fieldPresence());
   }
 
   private static OMQueryBuilder renderRows(
-      RowPredicate rows, Target target, QueryBuilderFactory queryBuilderFactory) {
+      RowPredicate rows,
+      Target target,
+      QueryBuilderFactory queryBuilderFactory,
+      IndexFieldPresence fieldPresence) {
     OMQueryBuilder filter;
     if (rows instanceof RowPredicate.Const c && c.value()) {
       filter = null;
     } else if (rows instanceof RowPredicate.Const) {
       filter = queryBuilderFactory.matchNoneQuery();
     } else {
-      SearchPolicyPushdown pushdown = new SearchPolicyPushdown(queryBuilderFactory, target);
+      SearchPolicyPushdown pushdown =
+          new SearchPolicyPushdown(queryBuilderFactory, target, fieldPresence);
       PushdownPlan<OMQueryBuilder> plan = pushdown.render(rows, PolicyPushdown.Bound.LOWER_BOUND);
       filter =
           plan != null && plan.query() != null
@@ -72,7 +78,11 @@ public final class SearchPolicyRenderer {
 
   /**
    * A row of the snapshot copy is kept when one partition keeps it and it is not in an excluded
-   * index; each partition renders on its own target, guarded by the entity types it covers.
+   * index; each partition renders on its own target, guarded by the entity types it covers. The
+   * snapshot copy and the live data-quality partitions it reaches are rendered with the fields
+   * mapped, preserving the copy's own field-mapping knowledge and the per-type scope a partition's
+   * {@code InResources} guard already carries; a directly-named live index (no {@code InResources}
+   * scope) carries its field presence on {@link ReadPolicy} instead.
    */
   private static OMQueryBuilder renderSnapshot(
       Rewrite snapshot, QueryBuilderFactory queryBuilderFactory) {
@@ -81,7 +91,11 @@ public final class SearchPolicyRenderer {
       List<OMQueryBuilder> kept = new ArrayList<>();
       for (Partition partition : snapshot.partitions()) {
         OMQueryBuilder rendered =
-            renderRows(partition.rows(), partition.target(), queryBuilderFactory);
+            renderRows(
+                partition.rows(),
+                partition.target(),
+                queryBuilderFactory,
+                IndexFieldPresence.MAPPED);
         kept.add(rendered == null ? queryBuilderFactory.matchAllQuery() : rendered);
       }
       filter =

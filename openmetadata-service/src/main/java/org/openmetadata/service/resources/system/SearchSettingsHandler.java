@@ -1,11 +1,15 @@
 package org.openmetadata.service.resources.system;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
+import static org.openmetadata.service.search.SearchSourceBuilderFactory.REGISTRY_ASSET_TYPES;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.search.AllowedSearchFields;
@@ -17,6 +21,7 @@ import org.openmetadata.schema.api.search.RankingConfiguration;
 import org.openmetadata.schema.api.search.RankingStage;
 import org.openmetadata.schema.api.search.SearchSettings;
 import org.openmetadata.schema.api.search.StopWordsByLanguage;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.exception.SystemSettingsException;
 import org.openmetadata.service.search.HighlightFieldClassifier;
 import org.openmetadata.service.search.HighlightFieldClassifier.HighlightSupport;
@@ -29,6 +34,18 @@ public class SearchSettingsHandler {
   private static final int MAX_RESULT_HITS = 10000;
   private static final int MIN_ANALYZED_OFFSET = 1000;
   private static final int MAX_ANALYZED_OFFSET = 1000000;
+  private static final String SEARCH_FIELDS = "searchFields";
+  private static final String RANKING = "ranking";
+  private static final String SCORE_MODE = "scoreMode";
+  private static final String BOOST_MODE = "boostMode";
+  private static final List<String> SEARCH_PROFILE_FIELDS =
+      List.of(
+          SEARCH_FIELDS,
+          "termBoosts",
+          "fieldValueBoosts",
+          "matchTypeBoostMultipliers",
+          SCORE_MODE,
+          BOOST_MODE);
 
   public void validateSearchSettings(SearchSettings searchSettings) {
     // Validate global settings
@@ -445,6 +462,10 @@ public class SearchSettingsHandler {
     // Set the merged global settings
     incomingSearchSettings.setGlobalSettings(mergedGlobalSettings);
 
+    // A legacy fallback with no ranking used searchFields directly. Read it before filling
+    // defaults.
+    mergeAssetTypeConfigurations(defaultSearchSettings, incomingSearchSettings);
+
     // Set default configuration if not provided
     if (incomingSearchSettings.getDefaultConfiguration() == null) {
       incomingSearchSettings.setDefaultConfiguration(
@@ -455,9 +476,6 @@ public class SearchSettingsHandler {
           .getDefaultConfiguration()
           .setRanking(defaultSearchSettings.getDefaultConfiguration().getRanking());
     }
-
-    // Merge asset type configurations
-    mergeAssetTypeConfigurations(defaultSearchSettings, incomingSearchSettings);
 
     // IMPORTANT: Always preserve allowedFields from default settings
     // This ensures admins cannot override the allowedFields configuration
@@ -486,15 +504,67 @@ public class SearchSettingsHandler {
     }
 
     if (defaultAssetTypes != null) {
+      final ObjectNode overrides =
+          registrySearchOverrides(
+              defaultSearchSettings.getDefaultConfiguration(),
+              incomingSearchSettings.getDefaultConfiguration());
       for (AssetTypeConfiguration defaultConfig : defaultAssetTypes) {
         String assetType = defaultConfig.getAssetType().toLowerCase();
         boolean exists =
             incomingAssetTypes.stream()
                 .anyMatch(config -> config.getAssetType().equalsIgnoreCase(assetType));
         if (!exists) {
-          incomingAssetTypes.add(defaultConfig);
+          incomingAssetTypes.add(initialAssetProfile(defaultConfig, overrides));
         }
       }
     }
+  }
+
+  private AssetTypeConfiguration initialAssetProfile(
+      final AssetTypeConfiguration seed, final ObjectNode overrides) {
+    AssetTypeConfiguration profile = seed;
+    if (!overrides.isEmpty() && REGISTRY_ASSET_TYPES.contains(seed.getAssetType())) {
+      final ObjectNode merged = JsonUtils.getObjectMapper().valueToTree(seed);
+      profile = JsonUtils.convertValue(merged.setAll(overrides), AssetTypeConfiguration.class);
+    }
+    return profile;
+  }
+
+  private ObjectNode registrySearchOverrides(
+      final AssetTypeConfiguration shippedFallback, final AssetTypeConfiguration savedFallback) {
+    final ObjectNode overrides = JsonUtils.getObjectMapper().createObjectNode();
+    if (savedFallback != null
+        && shippedFallback != null
+        && !savedFallback.equals(shippedFallback)) {
+      final JsonNode saved = JsonUtils.valueToTree(savedFallback);
+      final JsonNode shipped = JsonUtils.valueToTree(shippedFallback);
+      for (String field : SEARCH_PROFILE_FIELDS) {
+        if (!Objects.equals(saved.get(field), shipped.get(field))) {
+          overrides.set(field, saved.get(field));
+        }
+      }
+      if (savedFallback.getRanking() != null
+          && !Objects.equals(saved.get(RANKING), shipped.get(RANKING))) {
+        overrides.set(RANKING, saved.get(RANKING));
+      }
+      if (!overrides.isEmpty()) {
+        preserveEffectiveScoring(overrides, savedFallback);
+      }
+    }
+    return overrides;
+  }
+
+  private void preserveEffectiveScoring(
+      final ObjectNode overrides, final AssetTypeConfiguration fallback) {
+    // The fallback used its own ranking stages directly. An absent per-type ranking derives
+    // different stages from its searchFields. Pre-ranking catalogs used legacy scoring.
+    if (fallback.getRanking() == null) {
+      overrides.set(RANKING, JsonUtils.valueToTree(new RankingConfiguration().withEnabled(false)));
+    } else if (overrides.has(SEARCH_FIELDS)) {
+      overrides.set(RANKING, JsonUtils.valueToTree(fallback.getRanking()));
+    }
+    // An unset mode on the fallback also has meaning (sum), even if the type seed says multiply.
+    overrides.set(SCORE_MODE, JsonUtils.valueToTree(fallback.getScoreMode()));
+    overrides.set(BOOST_MODE, JsonUtils.valueToTree(fallback.getBoostMode()));
   }
 }

@@ -1,9 +1,9 @@
 # A shape check reaches its table as a proposed test, and the server keeps the proposals and the accepted tests in step
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-01 (initial)
+- **Revisions:** v1 2026-12-01 (initial) · v2 2026-12-20 (orphan ownership for hard-deleted classes)
 - **Deciders:** Ontology Studio maintainers
-- **Guard:** `OntologyCheckReconciliationTest` (the decision of the reconcile: every branch, a refused compile, an empty run and a second run), `TestCaseSuggestionTest` (the proposal, its digest and the rules it shares with a table constraint suggestion), `GeneratedTestScopeTest` (the read-only rule), `OntologyShapeCheckProposalIT` (a proposal accepted, rejected and kept in step, a test the reconcile deleted as the governance bot that comes back, a hard delete, and a CSV import that changes a generated test's threshold or its test definition, refused by the dry run and by the real import with the same message, on MySQL and Postgres), `OntologyShapeCheckReadsIT` (the statements per read), `OntologyShapeProposalAskIT` (who is asked, who may approve or reject, and that the owner whose activation filed the task finds it under assigned and not under created), `OntologyCheckReconcileCostIT` (a second run writes nothing) and `TaskResourceIT` (`testListGivesReviewersAndDomainsInTheOrderAGetDoes`: a list of tasks gives the reviewers and domains in the order a GET gives, from a list that asks for both fields, including a task with none, and from a list that asks for `domains` alone and one that asks for `reviewers` alone; `testCreatorWhoIsAlsoAssigneeCannotApprove`: a non-administrator who files a task and is also its assignee is refused when they approve it, while another assignee may approve it)
+- **Guard:** `OntologyCheckReconciliationTest` (the decision of the reconcile: every branch, a refused compile, an empty run and a second run), `OntologyCheckReconcilerTest` (class scoping for persisted and hard-deleted concepts), `TestCaseSuggestionTest` (the proposal, its digest and the rules it shares with a table constraint suggestion), `GeneratedTestScopeTest` (the read-only rule), `OntologyShapeCheckProposalIT` (a proposal accepted, rejected and kept in step, a test the reconcile deleted as the governance bot that comes back, a hard delete, and a CSV import that changes a generated test's threshold or its test definition, refused by the dry run and by the real import with the same message, on MySQL and Postgres), `OntologyShapeCheckReadsIT` (the statements per read), `OntologyShapeProposalAskIT` (who is asked, who may approve or reject, and that the owner whose activation filed the task finds it under assigned and not under created), `OntologyCheckReconcileCostIT` (a second run writes nothing) and `TaskResourceIT` (`testListGivesReviewersAndDomainsInTheOrderAGetDoes`: a list of tasks gives the reviewers and domains in the order a GET gives, from a list that asks for both fields, including a task with none, and from a list that asks for `domains` alone and one that asks for `reviewers` alone; `testCreatorWhoIsAlsoAssigneeCannotApprove`: a non-administrator who files a task and is also its assignee is refused when they approve it, while another assignee may approve it)
 - **Related:** ADR:2026-11-23-a-shape-check-is-exact-or-it-is-not-offered (the checks that are compiled), ADR:2026-11-26-a-suggestion-task-can-carry-a-table-constraint (the rules a suggestion task of a fixed shape follows)
 
 ## Context
@@ -159,3 +159,18 @@ reads, because those lists leave out a suggestion type they cannot show.
   with `regular expression is too complex`, which the runner reports as a failed run of the test.
 - Revisit the queue if more than one server runs the reconcile at once, or if a deployment needs a
   proposal to survive a restart that lost it before it ran.
+
+## Amendment — 2026-12-20: orphan ownership for hard-deleted classes
+
+When a reconcile resolves which classes belong to the ontology being reconciled, persisted concepts
+(live or soft-deleted rows still in `ontology_concept_entity`) are matched by their ontology UUID,
+so renaming an ontology does not affect its persisted classes.
+
+A hard-deleted class (no longer present in `ontology_concept_entity`) belongs to the ontology named
+by the first segment of the FQN recorded in `TestCaseGeneratedBy` (`class_`, falling back to
+`shape`), comparing unquoted names on both sides (`FullyQualifiedName.unquoteName`). Orphans whose
+recorded FQN has no match — for example after an ontology rename or with no FQN recorded — are
+reconciled by no ontology and never cleaned up. This prevents one ontology's reconcile from
+soft-deleting orphaned test cases or cancelling tasks belonging to another hard-deleted ontology.
+`OntologyCheckReconcilerTest` guards persisted UUID matching, quoted and plain hard-deleted FQN
+matching, and exclusion of hard-deleted classes from another ontology or without a recorded FQN.

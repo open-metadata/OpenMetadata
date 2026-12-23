@@ -20,8 +20,6 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import {
-  AppModeAi,
-  AppModeClassic as AppModeClassicIcon,
   Check,
   ChevronRight,
   ChevronUp,
@@ -44,12 +42,14 @@ import {
 import {
   CURRENT_CHECK_CLASS,
   OPTION_ICON_BOX,
+  OPTION_ICON_SIZE,
   TRIGGER_STYLES,
 } from './AppModeSwitcher.constants';
 import {
   AppModeSwitcherProps,
   AppModeSwitcherTriggerProps,
 } from './AppModeSwitcher.types';
+import { getAppModeIcons } from './AppModeSwitcher.utils';
 import { ClassicDeprecationCard } from './ClassicDeprecationNotice';
 
 const AppModeSwitcherTrigger: FC<AppModeSwitcherTriggerProps> = ({
@@ -63,6 +63,7 @@ const AppModeSwitcherTrigger: FC<AppModeSwitcherTriggerProps> = ({
   onClick,
 }) => {
   const { root, label, iconSize, chevron } = TRIGGER_STYLES[variant];
+  const { classic: AppModeClassicIcon, ai: AppModeAiIcon } = getAppModeIcons();
 
   return (
     <button
@@ -75,7 +76,7 @@ const AppModeSwitcherTrigger: FC<AppModeSwitcherTriggerProps> = ({
       type="button"
       onClick={onClick}>
       {isAiMode ? (
-        <AppModeAi
+        <AppModeAiIcon
           aria-hidden={false}
           aria-label={aiLabel}
           data-testid="app-mode-trigger-icon-ai"
@@ -133,6 +134,7 @@ const AppModeSwitcher: FC<AppModeSwitcherProps> = ({
   const modeLabel = isAiMode ? t('label.ai') : t('label.classic');
   const isPill = variant === 'pill';
   const { frame } = TRIGGER_STYLES[variant];
+  const { classic: AppModeClassicIcon, ai: AppModeAiIcon } = getAppModeIcons();
 
   const handleClassicClick = () => {
     writeAppMode(DEFAULT_APP_MODE);
@@ -211,7 +213,7 @@ const AppModeSwitcher: FC<AppModeSwitcherProps> = ({
               type="button"
               onClick={handleClassicClick}>
               <Box align="center" className={OPTION_ICON_BOX} justify="center">
-                <AppModeClassicIcon size={23} />
+                <AppModeClassicIcon size={OPTION_ICON_SIZE} />
               </Box>
               <Box align="center" className="tw:flex-1 tw:min-w-0" gap={2}>
                 <Typography
@@ -252,7 +254,7 @@ const AppModeSwitcher: FC<AppModeSwitcherProps> = ({
             type="button"
             onClick={handleAIClick}>
             <Box align="center" className={OPTION_ICON_BOX} justify="center">
-              <AppModeAi size={30} />
+              <AppModeAiIcon size={OPTION_ICON_SIZE} />
             </Box>
             <Box className="tw:flex-1 tw:min-w-0" direction="col">
               <Typography

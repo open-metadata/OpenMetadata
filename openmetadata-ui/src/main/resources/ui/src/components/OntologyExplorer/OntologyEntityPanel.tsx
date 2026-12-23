@@ -15,6 +15,7 @@ import { SlideoutMenu } from '@openmetadata/ui-core-components';
 import { lazy, ReactNode, useEffect, useState } from 'react';
 import { EntityData } from '../../pages/TasksPage/TasksPage.interface';
 import { getGlossaryTermByFQN } from '../../rest/glossaryAPI';
+import { getEntityName } from '../../utils/EntityNameUtils';
 import withSuspenseFallback from '../AppRouter/withSuspenseFallback';
 import { EntityDetailsObjectInterface } from '../Explore/ExplorePage.interface';
 import { isValidUUID } from './utils/graphBuilders';
@@ -32,6 +33,7 @@ interface OntologyEntityPanelProps {
   readonly entityDetails: EntityDetailsObjectInterface;
   readonly panelPath: string;
   readonly sideDrawerOverviewOnly?: boolean;
+  readonly branchControls?: ReactNode;
   readonly ontologyRelationsSlot?: ReactNode;
   readonly onClose: () => void;
   readonly afterEntityUpdate?: (updatedData: EntityData) => void;
@@ -42,6 +44,7 @@ export const OntologyEntityPanel = ({
   entityDetails,
   panelPath,
   sideDrawerOverviewOnly = false,
+  branchControls,
   ontologyRelationsSlot,
   onClose,
   afterEntityUpdate,
@@ -75,6 +78,7 @@ export const OntologyEntityPanel = ({
   return (
     <SlideoutMenu
       isDismissable
+      aria-label={getEntityName(resolvedDetails.details)}
       className="tw:z-2"
       dialogClassName="tw:gap-0 tw:items-stretch tw:min-h-0 tw:overflow-hidden tw:p-0"
       isOpen={isOpen}
@@ -86,6 +90,7 @@ export const OntologyEntityPanel = ({
       }}>
       {() => (
         <>
+          {branchControls}
           <EntitySummaryPanel
             isSideDrawer
             afterEntityUpdate={afterEntityUpdate}

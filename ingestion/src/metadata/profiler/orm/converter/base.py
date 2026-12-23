@@ -25,6 +25,7 @@ from sqlalchemy.orm import DeclarativeBase
 from metadata.generated.schema.entity.data.database import Database, databaseService
 from metadata.generated.schema.entity.data.databaseSchema import DatabaseSchema
 from metadata.generated.schema.entity.data.table import Column, DataType, Table
+from metadata.ingestion.models.custom_basemodel_validation import revert_separators
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.ometa.utils import model_str
 from metadata.profiler.constants import BINARY_DATA_TYPES, PROFILER_DATA_TYPE_KEY
@@ -129,11 +130,11 @@ class ResolvedColumnPath(NamedTuple):
     nested_projection: str | None = None
 
 
-def resolve_om_column(table: Table, column_path: str) -> ResolvedColumnPath | None:
+def resolve_om_column(table: Table, column_path: str | None) -> ResolvedColumnPath | None:
     """Resolve the catalog column and determine whether its path can be projected."""
     if not column_path:
         return None
-    segments = [unquote_name(segment) for segment in split_raw_name(column_path)]
+    segments = [revert_separators(unquote_name(segment)) for segment in split_raw_name(column_path)]
     columns = table.columns or []
     walked = _find_column(columns, segments[0])
     path = []
@@ -147,11 +148,14 @@ def resolve_om_column(table: Table, column_path: str) -> ResolvedColumnPath | No
     if walked is not None:
         projection = None
         if path and struct_ancestors and walked.dataType != DataType.STRUCT:
-            projection = ".".join(quote_name(name) for name in [*path, model_str(walked.name)])
+            names = [*path, model_str(walked.name)]
+            # Literal quotes cannot be represented by quote_name in a SQL projection path.
+            if not any('"' in name for name in names):
+                projection = ".".join(quote_name(name) for name in names)
         return ResolvedColumnPath(walked, len(path), projection)
 
     # Legacy links can carry whole dotted column names without quoting.
-    fallback = _find_column(columns, unquote_name(column_path))
+    fallback = _find_column(columns, revert_separators(unquote_name(column_path)))
     return ResolvedColumnPath(fallback, 0) if fallback is not None else None
 
 

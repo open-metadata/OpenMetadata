@@ -170,6 +170,45 @@ class CapabilitiesIT {
     assertEquals(401, answer.statusCode());
   }
 
+  // A saved alert may hold a trigger the catalog has since retired on a still-served source; the
+  // source still fires, so the capabilities endpoint must not warn about it.
+  @Test
+  void savedAlertWithRetiredTriggerIsNotWarnedAbout() {
+    AlertFilteringInput removedTrigger =
+        new AlertFilteringInput()
+            .withActions(List.of(new ArgumentsInput().withName("GetTestCaseSchemaChanges")));
+
+    AlertCapabilities capabilities =
+        ask(
+            new AlertCapabilitiesRequest()
+                .withAlertType(AlertType.OBSERVABILITY)
+                .withSources(List.of("testCase"))
+                .withInput(removedTrigger));
+
+    assertNull(warningOf(capabilities, "testCase"));
+    assertTrue(selected(capabilities, "testCase"));
+  }
+
+  // A trigger no selected source ever offered — served or retired — is still unreachable, so the
+  // retired-trigger fix must not silence the warning over the wire.
+  @Test
+  void triggerThatAppliesToNoSelectedSourceStillWarns() {
+    AlertFilteringInput onlyTheTableTrigger =
+        new AlertFilteringInput()
+            .withActions(List.of(new ArgumentsInput().withName("GetTableSchemaChanges")));
+
+    AlertCapabilities capabilities =
+        ask(
+            new AlertCapabilitiesRequest()
+                .withAlertType(AlertType.OBSERVABILITY)
+                .withSources(List.of("testCase"))
+                .withInput(onlyTheTableTrigger));
+
+    assertEquals(
+        "No chosen trigger applies to this source, so none of its events match.",
+        warningOf(capabilities, "testCase"));
+  }
+
   private static boolean selected(AlertCapabilities capabilities, String name) {
     return capabilities.getSources().stream()
         .filter(source -> name.equals(source.getName()))

@@ -11,7 +11,9 @@
  *  limitations under the License.
  */
 import { Popover, Tabs } from '@openmetadata/ui-core-components';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { useState } from 'react';
+import { EntityReference } from '../../../generated/entity/data/table';
 import { searchQuery } from '../../../rest/searchAPI';
 import { SelectableList } from '../SelectableList/SelectableList.component';
 import { UserTeamSelectableList } from './UserTeamSelectableList.component';
@@ -219,5 +221,51 @@ describe('UserTeamSelectableList Component Test', () => {
       });
       expect(searchQuery).not.toHaveBeenCalled();
     });
+  });
+
+  it('removing owner tags back to back saves from the click, not while rendering', async () => {
+    const consoleError = jest.spyOn(console, 'error').mockImplementation();
+    const owners = [
+      { id: 'u1', name: 'alpha', type: 'user' },
+      { id: 't1', name: 'beta', type: 'team' },
+    ];
+
+    const Parent = () => {
+      const [current, setCurrent] = useState<EntityReference[]>(owners);
+
+      return (
+        <>
+          <span data-testid="owner-count">{current.length}</span>
+          <UserTeamSelectableList
+            hasPermission
+            previewSelected
+            owner={current}
+            popoverProps={{ open: true }}
+            onUpdate={async (updated) => setCurrent(updated ?? [])}>
+            <p>trigger</p>
+          </UserTeamSelectableList>
+        </>
+      );
+    };
+
+    render(<Parent />);
+
+    const alpha = await screen.findByRole('row', { name: /alpha/ });
+    const beta = screen.getByRole('row', { name: /beta/ });
+    // Two removals in one batch: the second state update queues behind the
+    // first, so its updater runs during render rather than in the click.
+    await act(async () => {
+      fireEvent.click(within(alpha).getByRole('button'));
+      fireEvent.click(within(beta).getByRole('button'));
+    });
+
+    expect(screen.getByTestId('owner-count')).toHaveTextContent('0');
+    expect(
+      consoleError.mock.calls.some((args) =>
+        args.join(' ').includes('Cannot update a component')
+      )
+    ).toBe(false);
+
+    consoleError.mockRestore();
   });
 });

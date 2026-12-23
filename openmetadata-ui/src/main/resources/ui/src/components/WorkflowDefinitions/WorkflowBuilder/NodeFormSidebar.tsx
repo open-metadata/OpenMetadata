@@ -11,12 +11,8 @@
  *  limitations under the License.
  */
 
-import {
-  Divider,
-  SlideoutMenu,
-  Typography,
-} from '@openmetadata/ui-core-components';
-import React, { useCallback, useMemo } from 'react';
+import { SlideoutMenu } from '@openmetadata/ui-core-components';
+import React, { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Edge, Node } from 'reactflow';
 import { EntityType } from '../../../enums/entity.enum';
@@ -25,8 +21,16 @@ import { NodeType } from '../../../generated/governance/workflows/elements/nodeT
 import { WorkflowDefinition } from '../../../generated/governance/workflows/workflowDefinition';
 import { WorkflowMetadata } from '../../../interface/workflow-builder-components.interface';
 import { WorkflowTriggerFieldsConfig } from '../../../rest/metadataTypeAPI';
+import { useDrawerHeader } from '../../common/atoms/drawer/useDrawerHeader';
+import { FormFooterSlotContext } from './forms/FormFooterSlot';
 import { TaskNodeFormRenderer } from './forms/TaskNodeFormRenderer';
 import { NodeConfigSidebar } from './NodeConfigSidebar';
+
+const CHECK_NODE_SUB_TYPES = new Set<NodeSubType | undefined>([
+  NodeSubType.CheckEntityAttributesTask,
+  NodeSubType.CheckChangeDescriptionTask,
+  NodeSubType.DataCompletenessTask,
+]);
 
 interface NodeFormSidebarProps {
   node: Node | null;
@@ -140,6 +144,7 @@ export const NodeFormSidebar: React.FC<NodeFormSidebarProps> = ({
   currentWorkflowConfig,
 }) => {
   const { t } = useTranslation();
+  const [footerSlot, setFooterSlot] = useState<HTMLDivElement | null>(null);
 
   const entityTypes = useMemo(
     () => resolveEntityTypes(workflowDefinition, currentWorkflowConfig),
@@ -172,15 +177,23 @@ export const NodeFormSidebar: React.FC<NodeFormSidebarProps> = ({
     [setNodes, setEdges, workflowDefinition, onWorkflowUpdate]
   );
 
+  const { drawerHeader } = useDrawerHeader({
+    title: isStartNode(node)
+      ? t('label.workflow-configuration')
+      : node?.data?.displayName ||
+        node?.data?.label ||
+        t('label.node-configuration'),
+    subtitle: t(
+      CHECK_NODE_SUB_TYPES.has(node?.data?.subType)
+        ? 'message.workflow-check-node-drawer-subtitle'
+        : 'message.workflow-node-drawer-subtitle'
+    ),
+    onClose,
+  });
+
   if (!node) {
     return null;
   }
-
-  const nodeTitle = isStartNode(node)
-    ? t('label.workflow-configuration')
-    : node.data?.displayName ||
-      node.data?.label ||
-      t('label.node-configuration');
 
   if (isStartNode(node)) {
     return (
@@ -211,6 +224,7 @@ export const NodeFormSidebar: React.FC<NodeFormSidebarProps> = ({
       className="tw:z-9999"
       data-testid="node-config-sidebar"
       isOpen={isOpen}
+      variant="floating"
       width={640}
       onOpenChange={(open) => {
         if (!open) {
@@ -219,24 +233,22 @@ export const NodeFormSidebar: React.FC<NodeFormSidebarProps> = ({
       }}>
       {({ close }) => (
         <>
-          <SlideoutMenu.Header onClose={close}>
-            <Typography
-              as="p"
-              className="tw:m-0 tw:text-sm tw:font-semibold tw:text-primary">
-              {nodeTitle}
-            </Typography>
-          </SlideoutMenu.Header>
-          <SlideoutMenu.Content>
-            <Divider orientation="horizontal" />
-            <TaskNodeFormRenderer
-              entityTypes={entityTypes}
-              isEnforceMode={isEnforceMode}
-              node={node}
-              onClose={close}
-              onDelete={setNodes && setEdges ? handleDeleteNode : undefined}
-              onSave={onSave}
-            />
-          </SlideoutMenu.Content>
+          {drawerHeader}
+          <FormFooterSlotContext.Provider value={footerSlot}>
+            <SlideoutMenu.Content>
+              <TaskNodeFormRenderer
+                entityTypes={entityTypes}
+                isEnforceMode={isEnforceMode}
+                node={node}
+                onClose={close}
+                onDelete={setNodes && setEdges ? handleDeleteNode : undefined}
+                onSave={onSave}
+              />
+            </SlideoutMenu.Content>
+          </FormFooterSlotContext.Provider>
+          <SlideoutMenu.Footer>
+            <div className="tw:w-full" ref={setFooterSlot} />
+          </SlideoutMenu.Footer>
         </>
       )}
     </SlideoutMenu>

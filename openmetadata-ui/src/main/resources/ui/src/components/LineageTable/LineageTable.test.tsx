@@ -457,6 +457,11 @@ describe('LineageTable', () => {
 
   it('should reuse pagination info on page changes without refetching counts', async () => {
     const handlePageChange = jest.fn();
+    const setLineagePagingInfo = jest.fn();
+    mockUseLineageTableState.mockReturnValue({
+      ...defaultMockState,
+      setLineagePagingInfo,
+    });
     mockUsePaging.mockReturnValue({
       currentPage: 1,
       pageSize: 25,
@@ -484,6 +489,11 @@ describe('LineageTable', () => {
         include_pagination_info: true,
       });
     });
+    // Page 1's counts must have landed before paging on, as the pager only
+    // shows once they have.
+    await waitFor(() =>
+      expect(setLineagePagingInfo).toHaveBeenCalledWith(mockLineagePagingInfo)
+    );
 
     mockGetLineageByEntityCount.mockClear();
     mockUsePaging.mockReturnValue({

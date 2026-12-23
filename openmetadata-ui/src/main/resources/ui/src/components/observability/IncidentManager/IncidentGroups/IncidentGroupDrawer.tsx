@@ -34,7 +34,6 @@ import {
   NO_DATA_PLACEHOLDER,
 } from '../../../../constants/constants';
 import { formatDate } from '../../../../utils/date-time/DateTimeUtils';
-import { computeTotalPages } from '../../../../utils/PaginationUtils';
 import IncidentGroupRelatedBadge from './IncidentGroupRelatedBadge';
 import {
   INCIDENT_TABLE_CARD_CLASS,
@@ -97,12 +96,15 @@ const IncidentGroupDrawer = ({
     incidents,
     paging,
     currentPage,
+    totalPages,
     pageSize,
     isLoading,
     isError,
     handlePageChange,
     handlePageSizeChange,
+    retry,
     refresh,
+    permissionsByFqn,
   } = useIncidentGroupIncidents({
     group,
     filters,
@@ -211,7 +213,9 @@ const IncidentGroupDrawer = ({
                         data-testid="incident-group-incident-count"
                         size="sm"
                         type="pill-color">
-                        {paging?.total ?? group.incidentCount}
+                        {paging?.after
+                          ? `${paging.total}+`
+                          : paging?.total ?? group.incidentCount}
                       </Badge>
                     </Box>
                     <Button
@@ -229,13 +233,14 @@ const IncidentGroupDrawer = ({
                     {isError ? (
                       <IncidentGroupsLoadError
                         data-testid="incident-group-incidents-error"
-                        onRetry={refresh}
+                        onRetry={retry}
                       />
                     ) : (
                       <IncidentList
                         isScrollable
                         incidents={incidents}
                         isLoading={isLoading}
+                        permissionsByFqn={permissionsByFqn}
                         onIncidentChange={() => {
                           refresh();
                           onIncidentChange();
@@ -243,17 +248,12 @@ const IncidentGroupDrawer = ({
                       />
                     )}
                     <PaginationCardWithControls
+                      minimal
                       className={INCIDENT_TABLE_PAGER_CLASS}
                       page={currentPage}
                       pageSize={pageSize}
                       pageSizeOptions={LIST_PAGE_SIZE_OPTIONS}
-                      total={Math.max(
-                        1,
-                        computeTotalPages(
-                          pageSize,
-                          paging?.total ?? incidents.length
-                        )
-                      )}
+                      total={totalPages}
                       onPageChange={handlePageChange}
                       onPageSizeChange={handlePageSizeChange}
                     />

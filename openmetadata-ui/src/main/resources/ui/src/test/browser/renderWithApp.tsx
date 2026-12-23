@@ -120,6 +120,9 @@ export const renderWithApp = (
     <AppProviders>
       <Routes>
         <Route element={ui} path={path} />
+        {/* A link the test follows off the page lands here instead of
+            warning "No routes matched location"; currentUrl() asserts it. */}
+        <Route element={null} path="*" />
       </Routes>
     </AppProviders>
   );

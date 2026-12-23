@@ -26,6 +26,7 @@ import org.openmetadata.it.search.ReindexHelpers;
 import org.openmetadata.it.search.SearchQueryHelper;
 import org.openmetadata.it.search.SearchQueryHelper.SearchProbe;
 import org.openmetadata.it.server.ServerHandle;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.playwright.ui.UiSession;
@@ -68,7 +69,7 @@ import org.slf4j.LoggerFactory;
  * kinds so every per-kind index gets exercised. Allow ~45 minutes for that scale.
  */
 @ExtendWith({UiSessionExtension.class, TestNamespaceExtension.class})
-@ResourceLock(value = "SEARCH_INDEX_APP", mode = ResourceAccessMode.READ_WRITE)
+@ResourceLock(value = SharedResourceLocks.SEARCH_INDEX_APP, mode = ResourceAccessMode.READ_WRITE)
 @Tag("search-direct")
 class SearchAvailableAllKindsDuringReindexUIIT {
 

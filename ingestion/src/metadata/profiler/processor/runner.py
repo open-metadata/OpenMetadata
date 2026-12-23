@@ -142,11 +142,6 @@ class QueryRunner:
         return self.raw_dataset
 
     @property
-    def _sample(self):
-        """Backward compatibility _sample attribute access"""
-        return self._dataset
-
-    @property
     def dataset(self):
         """Dataset attribute access"""
         return self._dataset

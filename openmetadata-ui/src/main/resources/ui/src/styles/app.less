@@ -779,7 +779,7 @@ a[href].link-text-grey,
 // same element that carries `.dark-mode` — so the token layer's dark flip can't
 // override them (inline wins on that element). Re-point the brand *accent* vars
 // (text / fg / icon) to brand-400 on `body`, a descendant of <html>, which wins
-// over the html-inline value for the whole app subtree (incl. antd portals).
+// over the html-inline value for the whole app subtree (incl. portals).
 // Border / outline / ring and solid-fill vars are intentionally left on the
 // brand-600 primary, so selected cards, focus rings and buttons use #1570ef.
 // Light is untouched, so a white-label custom brand still tints accents in light.

@@ -14,12 +14,12 @@
 import { Tooltip } from '@openmetadata/ui-core-components';
 import { ReactNode, useState } from 'react';
 import { useFocusWithin } from 'react-aria';
-import { Focusable } from 'react-aria-components';
 
 /**
- * Anchors a chip's tooltip on a wrapper kept out of the tab order, so the chip
- * is one tab stop, its link. The tooltip opens on hover, and when focus reaches
- * the link inside: the wrapper itself is never focused.
+ * Anchors a chip's tooltip on a wrapper kept out of the tab order
+ * (`excludeTriggerFromTabOrder`), so the chip is one tab stop, its link. The
+ * tooltip opens on hover, and when focus reaches the link inside: the wrapper
+ * itself is never focused.
  */
 export const TagChipTooltip = ({
   title,
@@ -36,16 +36,16 @@ export const TagChipTooltip = ({
   return (
     <Tooltip
       arrow
+      excludeTriggerFromTabOrder
       delay={500}
       isOpen={isOpen}
       placement="top"
       title={title}
+      triggerClassName="tw:inline-flex"
       onOpenChange={setIsOpen}>
-      <Focusable excludeFromTabOrder>
-        <span className="tw:inline-flex" {...focusWithinProps}>
-          {children}
-        </span>
-      </Focusable>
+      <span className="tw:inline-flex" {...focusWithinProps}>
+        {children}
+      </span>
     </Tooltip>
   );
 };

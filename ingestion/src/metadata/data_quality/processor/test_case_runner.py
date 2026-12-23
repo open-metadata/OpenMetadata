@@ -353,7 +353,7 @@ class TestCaseRunner(Processor):
             if test_definition.entityType != EntityType.COLUMN:
                 result.append(tc)
                 continue
-            column_path = entity_link.get_decoded_column(tc.entityLink.root)
+            column_path = entity_link.get_column_name_or_none(tc.entityLink.root)
             resolved = resolve_om_column(table, column_path)
 
             if resolved is None:

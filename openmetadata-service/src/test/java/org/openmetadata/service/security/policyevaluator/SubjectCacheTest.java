@@ -39,6 +39,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.apache.commons.lang3.tuple.ImmutablePair;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -155,6 +156,11 @@ public class SubjectCacheTest {
   public void resetCache() {
     SubjectCache.invalidateAll();
     clearInvocations(userRepository);
+  }
+
+  @AfterAll
+  static void tearDownAll() {
+    TeamGraphFixture.uninstall();
   }
 
   /**
