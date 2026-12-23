@@ -242,11 +242,8 @@ export const REGISTRY_ADD_OPTIONS: {
 export const REGISTRY_TABLE_STYLES = {
   tile: 'tw:size-7',
   icon: 'tw:size-4',
-  name: 'tw:text-[13.5px] tw:leading-4',
+  name: 'tw:text-sm',
 };
-
-export const REGISTRY_TABLE_PILL =
-  'tw:px-2.25 tw:py-0.75 tw:font-medium tw:leading-4.5';
 
 type FieldStyle = { icon: typeof CpuChip01; className: string };
 const style = (icon: FieldStyle['icon'], tone: keyof typeof TONES) => ({

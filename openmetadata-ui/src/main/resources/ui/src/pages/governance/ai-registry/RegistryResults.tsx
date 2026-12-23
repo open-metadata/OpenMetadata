@@ -47,7 +47,6 @@ import {
   getRegistryStatusColor,
   REGISTRY_STAGE_COLORS,
   REGISTRY_STATUS_LABELS,
-  REGISTRY_TABLE_PILL,
   REGISTRY_TABLE_STYLES,
 } from './RegistryPresentation.constants';
 
@@ -108,7 +107,6 @@ export default function RegistryResults({ rows, view }: RegistryResultsProps) {
   const statusBadge = (status?: string) =>
     status ? (
       <BadgeWithDot
-        className={REGISTRY_TABLE_PILL}
         color={getRegistryStatusColor(status)}
         size="sm"
         type="pill-color">
@@ -130,7 +128,7 @@ export default function RegistryResults({ rows, view }: RegistryResultsProps) {
     }
 
     return (
-      <span className="tw:mt-1 tw:block tw:text-[11.5px] tw:leading-3.5 tw:font-medium tw:whitespace-nowrap tw:text-tertiary">
+      <span className="tw:mt-1 tw:block tw:text-xs tw:font-medium tw:whitespace-nowrap tw:text-tertiary">
         {author}
         {author && time && ' · '}
         {time && createdAt !== undefined && (
@@ -169,7 +167,7 @@ export default function RegistryResults({ rows, view }: RegistryResultsProps) {
             )}>
             {getEntityName(row)}
           </Link>
-          <span className="tw:truncate tw:text-[11.5px] tw:leading-3.5 tw:font-medium tw:text-tertiary">
+          <span className="tw:truncate tw:text-xs tw:font-medium tw:text-tertiary">
             {row.deployment || row.fullyQualifiedName}
           </span>
         </Box>
@@ -179,7 +177,7 @@ export default function RegistryResults({ rows, view }: RegistryResultsProps) {
       <Box className="tw:[&>.tag-accent]:bg-surface!" gap={1} wrap="wrap">
         {row.domains.map((ref) => (
           <DomainTag
-            className="tw:h-[19px] tw:rounded-md tw:border-l-[3px]! tw:border-l-brand! tw:px-2 tw:py-0 tw:text-[12.5px] tw:leading-none! tw:font-medium! tw:shadow-none"
+            className="tw:h-[19px] tw:rounded-md tw:border-l-[3px]! tw:border-l-brand! tw:px-2 tw:py-0 tw:text-xs tw:leading-none! tw:font-medium! tw:shadow-none"
             color="var(--tw-text-color-secondary)"
             key={ref.id}
             label={getEntityName(ref)}
@@ -222,7 +220,7 @@ export default function RegistryResults({ rows, view }: RegistryResultsProps) {
   }
 
   return (
-    <div className="tw:mx-6 tw:my-5 tw:flex tw:min-h-0 tw:flex-col tw:overflow-hidden tw:rounded-xl tw:border tw:border-secondary tw:bg-surface tw:shadow-xs">
+    <div className="tw:my-5 tw:flex tw:min-h-0 tw:flex-col tw:overflow-hidden tw:rounded-xl tw:border tw:border-secondary tw:bg-surface tw:shadow-xs">
       <Table
         stickyHeader
         aria-label={t('label.ai-registry')}
@@ -265,7 +263,7 @@ export default function RegistryResults({ rows, view }: RegistryResultsProps) {
                 </Table.Cell>
                 <Table.Cell className="tw:min-w-35.75">
                   <Badge
-                    className="tw:px-2.25 tw:py-0.75 tw:text-[12.5px] tw:leading-[15px] tw:font-medium tw:whitespace-nowrap"
+                    className="tw:whitespace-nowrap"
                     color={badgeColor}
                     size="sm"
                     type="color">
@@ -275,10 +273,10 @@ export default function RegistryResults({ rows, view }: RegistryResultsProps) {
                 <Table.Cell className="tw:min-w-34.5 tw:whitespace-nowrap">
                   {owner}
                 </Table.Cell>
-                <Table.Cell className="tw:min-w-44 tw:text-[12.5px] tw:font-medium tw:text-quaternary">
+                <Table.Cell className="tw:min-w-44 tw:text-sm tw:font-medium tw:text-quaternary">
                   {domains}
                 </Table.Cell>
-                <Table.Cell className="tw:min-w-45.5 tw:text-[12.5px] tw:font-medium tw:text-quaternary">
+                <Table.Cell className="tw:min-w-45.5 tw:text-sm tw:font-medium tw:text-quaternary">
                   {products}
                 </Table.Cell>
                 <Table.Cell className="tw:min-w-41.75">
@@ -290,7 +288,6 @@ export default function RegistryResults({ rows, view }: RegistryResultsProps) {
                 <Table.Cell>
                   {row.developmentStage ? (
                     <Badge
-                      className="tw:px-2.25 tw:py-0.75 tw:text-[12.5px] tw:leading-[15px] tw:font-semibold"
                       color={
                         REGISTRY_STAGE_COLORS[row.developmentStage] ?? 'gray'
                       }
@@ -307,11 +304,7 @@ export default function RegistryResults({ rows, view }: RegistryResultsProps) {
                 </Table.Cell>
                 <Table.Cell>
                   {row.accessesPII ? (
-                    <BadgeWithDot
-                      className={REGISTRY_TABLE_PILL}
-                      color="warning"
-                      size="sm"
-                      type="pill-color">
+                    <BadgeWithDot color="warning" size="sm" type="pill-color">
                       {t('label.pii-uppercase')}
                     </BadgeWithDot>
                   ) : (

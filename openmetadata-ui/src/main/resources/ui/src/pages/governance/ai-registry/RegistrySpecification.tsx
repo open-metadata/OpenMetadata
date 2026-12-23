@@ -464,7 +464,7 @@ function RecordTable({
 
 const CODE_CLASS =
   'tw:m-0 tw:rounded-lg tw:border tw:border-secondary tw:bg-secondary tw:px-3.5 tw:py-3 ' +
-  'tw:font-mono tw:text-[13px] tw:leading-5 tw:whitespace-pre-wrap tw:break-words tw:text-secondary';
+  'tw:font-mono tw:text-sm tw:whitespace-pre-wrap tw:break-words tw:text-secondary';
 
 function CodeBlock({ content }: { content: string }) {
   let offset = 0;
@@ -522,7 +522,7 @@ function SpecificationHeader({ block }: { block: RegistryBlock }) {
       hasDivider={false}
       subtitle={
         block.subtitle && (
-          <span className="tw:text-[13px]">{t(block.subtitle)}</span>
+          <span className="tw:text-sm">{t(block.subtitle)}</span>
         )
       }
       title={

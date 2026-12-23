@@ -169,7 +169,7 @@ export default function RegistryBoardView({
   return (
     <section
       aria-label={t('label.status-board')}
-      className="tw:flex tw:min-h-0 tw:flex-1 tw:gap-3 tw:overflow-x-auto tw:px-6 tw:py-5 tw:normal-nums">
+      className="tw:flex tw:min-h-0 tw:flex-1 tw:gap-3 tw:overflow-x-auto tw:py-5 tw:normal-nums">
       {columns.map(({ status, header, dot, rows: bucket }) => {
         const label = statusLabel(status);
 

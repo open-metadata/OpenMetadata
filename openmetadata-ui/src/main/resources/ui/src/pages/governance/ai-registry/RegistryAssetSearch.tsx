@@ -154,7 +154,7 @@ export default function RegistryAssetSearch({
         allowsEmptyCollection={Boolean(input.trim())}
         aria-label={label}
         className={classNames({
-          'tw:[&_input]:ps-9 tw:[&_input]:pe-11 tw:[&_input]:text-ellipsis tw:[&_input]:text-[13.5px] tw:@max-md:[&_input]:pe-0':
+          'tw:[&_input]:ps-9 tw:[&_input]:pe-11 tw:[&_input]:text-ellipsis tw:[&_input]:text-sm tw:@max-md:[&_input]:pe-0':
             !asAction,
           'tw:[&_[role=group]]:bg-utility-gray-100 tw:[&_[role=group]]:shadow-none':
             !asAction,

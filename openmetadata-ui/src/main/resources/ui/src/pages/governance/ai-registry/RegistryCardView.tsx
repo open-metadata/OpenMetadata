@@ -71,7 +71,7 @@ export default function RegistryCardView({
   };
 
   return (
-    <div className="tw:grid tw:auto-rows-max tw:grid-cols-[repeat(auto-fill,minmax(min(400px,100%),1fr))] tw:content-start tw:gap-4 tw:overflow-y-auto tw:px-6 tw:py-5 tw:normal-nums">
+    <div className="tw:grid tw:auto-rows-max tw:grid-cols-[repeat(auto-fill,minmax(min(400px,100%),1fr))] tw:content-start tw:gap-4 tw:overflow-y-auto tw:py-5 tw:normal-nums">
       {rows.map((row) => {
         const updated = formatReviewCreatedAt(row.updatedAt, i18n.language);
 

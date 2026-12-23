@@ -77,7 +77,7 @@ export default function RegistryFilterBar({
   return (
     <Box
       align="center"
-      className="tw:@container tw:gap-x-2.5! tw:gap-y-2.5! tw:px-3 tw:sm:px-6 tw:pt-3.5 tw:pb-3"
+      className="tw:@container tw:gap-x-2.5! tw:gap-y-2.5! tw:pt-3.5 tw:pb-3"
       gap={2}
       wrap="wrap">
       <ConnectionsFilterButton
