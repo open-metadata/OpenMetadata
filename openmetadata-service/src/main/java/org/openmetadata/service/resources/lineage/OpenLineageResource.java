@@ -245,11 +245,7 @@ public class OpenLineageResource {
     OpenLineageSettings settings = getSettings();
     if (!Boolean.TRUE.equals(settings.getEnabled())) {
       return Response.status(Response.Status.SERVICE_UNAVAILABLE)
-          .entity(
-              new OpenLineageResponse()
-                  .withStatus(OpenLineageResponse.Status.FAILURE)
-                  .withMessage("OpenLineage API is disabled")
-                  .withLineageEdgesCreated(0))
+          .entity(failureResponse("OpenLineage API is disabled"))
           .build();
     }
 

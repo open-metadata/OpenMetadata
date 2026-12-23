@@ -25,7 +25,8 @@ export interface OpenLineageBatchRequest {
  */
 export interface OpenLineageRunEvent {
     /**
-     * The time the event occurred, in ISO 8601 format (UTC).
+     * The time the event occurred, as an RFC 3339 date-time. A UTC offset is required, e.g. 'Z'
+     * or '+05:30'.
      */
     eventTime: string;
     /**
