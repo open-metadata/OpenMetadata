@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { AnchorHTMLAttributes } from 'react';
 import { EntityTabs, TabSpecificField } from '../enums/entity.enum';
 import { ContentChangeState } from '../interface/knowledge-center.interface';
 
@@ -22,12 +23,19 @@ export const KNOWLEDGE_CENTER_PAGINATION_LIMIT = 100;
 export const KNOWLEDGE_CENTER_PAGINATION_OFFSET_INCREMENT = 100;
 export const KNOWLEDGE_CENTER_INSTANCE_NAME_LENGTH = 8;
 
-export const QUICK_LINK_ANCHOR_PROPS = {
+type KnowledgePageAnchorProps = Pick<
+  AnchorHTMLAttributes<HTMLAnchorElement>,
+  'target' | 'rel'
+>;
+
+export const QUICK_LINK_ANCHOR_PROPS: KnowledgePageAnchorProps = {
   target: '_blank',
   rel: 'noopener noreferrer',
-} as const;
+};
 
-export const ARTICLE_ANCHOR_PROPS = { target: '_self' } as const;
+export const ARTICLE_ANCHOR_PROPS: KnowledgePageAnchorProps = {
+  target: '_self',
+};
 
 // Article tabs that render without the page tree and the properties panel.
 const KNOWLEDGE_PAGE_FULL_WIDTH_TABS: Set<string> = new Set([
