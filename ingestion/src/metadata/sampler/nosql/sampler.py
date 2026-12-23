@@ -12,6 +12,7 @@
 
 from metadata.generated.schema.entity.data.table import TableData
 from metadata.generated.schema.type.basic import ProfileSampleType
+from metadata.ingestion.ometa.utils import model_str
 from metadata.profiler.adaptors.factory import factory
 from metadata.profiler.adaptors.nosql_adaptor import NoSQLAdaptor
 from metadata.sampler.sampler_config import DatabaseSamplerConfig
@@ -79,7 +80,10 @@ class NoSQLSampler(SamplerInterface):
         returns sampled ometa dataframes
         """
         limit = self._get_limit()
-        records = self.client.scan(self.raw_dataset, self.raw_dataset.columns, int(limit))  # pyright: ignore[reportAttributeAccessIssue]
+        requested_names = {column.name for column in columns}
+        table_columns = self.raw_dataset.columns  # pyright: ignore[reportAttributeAccessIssue]
+        selected_catalog_columns = [column for column in table_columns if model_str(column.name) in requested_names]
+        records = self.client.scan(self.raw_dataset, selected_catalog_columns, int(limit))
         rows, cols = self.transpose_records(records, columns)
         return TableData(
             rows=[[self._truncate_cell(str(cell)) for cell in row] for row in rows],

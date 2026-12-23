@@ -15,6 +15,7 @@ DyanmoDB adaptor for the NoSQL profiler.
 from typing import TYPE_CHECKING
 
 from metadata.generated.schema.entity.data.table import Column, Table
+from metadata.ingestion.ometa.utils import model_str
 from metadata.profiler.adaptors.nosql_adaptor import NoSQLAdaptor
 
 if TYPE_CHECKING:
@@ -34,6 +35,15 @@ class DynamoDB(NoSQLAdaptor):
         return table.item_count
 
     def scan(self, table: Table, columns: list[Column], limit: int) -> list[dict[str, any]]:
+        if not columns:
+            return []
+
+        column_names = dict.fromkeys(model_str(column.name) for column in columns)
+        attribute_names = {f"#col{index}": name for index, name in enumerate(column_names)}
         table = self.client.Table(table.name.root)
-        response = table.scan(Limit=limit)
+        response = table.scan(
+            Limit=limit,
+            ProjectionExpression=", ".join(attribute_names),
+            ExpressionAttributeNames=attribute_names,
+        )
         return response["Items"]
