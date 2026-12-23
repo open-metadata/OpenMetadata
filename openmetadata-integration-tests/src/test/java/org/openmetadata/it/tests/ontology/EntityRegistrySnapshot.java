@@ -22,6 +22,7 @@ import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRelationshipRepository;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.SystemRepository;
+import org.openmetadata.service.ontology.OntologyCheckReconcileQueue;
 
 /**
  * The static {@link Entity} state a test replaces to run repositories against a scratch database.
@@ -38,6 +39,10 @@ public final class EntityRegistrySnapshot {
   private final Map<String, EntityRepository<?>> previousRepositories = new HashMap<>(repositories);
 
   public static EntityRegistrySnapshot capture() {
+    // The reconcile queue is built once per process from Entity's DAO. Build it on the live one
+    // now,
+    // or the first binding write during the swap pins it to the scratch database for the whole run.
+    OntologyCheckReconcileQueue.instance();
     return new EntityRegistrySnapshot();
   }
 

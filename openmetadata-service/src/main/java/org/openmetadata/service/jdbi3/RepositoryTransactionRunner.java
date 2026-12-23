@@ -20,6 +20,8 @@ import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.statement.Cleanable;
 import org.jdbi.v3.core.transaction.TransactionIsolationLevel;
 import org.jdbi.v3.sqlobject.transaction.TransactionalCallback;
+import org.openmetadata.service.cache.EntityCacheBypass;
+import org.openmetadata.service.util.FreshReadScope;
 
 /** Owns the SQL transaction, whole-unit retry and post-commit effects for repository mutations. */
 final class RepositoryTransactionRunner {
@@ -111,7 +113,13 @@ final class RepositoryTransactionRunner {
                     TransactionRollbackTracker.runAttempt(
                         () -> {
                           effects.reopenForAttempt();
-                          return work.get();
+                          // Reads in a grouped write must see its uncommitted rows. Each retry
+                          // gets a new request cache, and no read from the transaction can
+                          // populate a shared cache before commit.
+                          try (var fresh = FreshReadScope.enter();
+                              var cache = EntityCacheBypass.skip()) {
+                            return work.get();
+                          }
                         }));
     return isolation == null
         ? daoCollection.inTransaction(attempt)

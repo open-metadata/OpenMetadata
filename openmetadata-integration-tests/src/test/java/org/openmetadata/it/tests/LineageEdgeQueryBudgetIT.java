@@ -262,7 +262,9 @@ class LineageEdgeQueryBudgetIT {
     String fromHash = FullyQualifiedName.buildHash(edge.from().getFullyQualifiedName());
     String toHash = FullyQualifiedName.buildHash(edge.to().getFullyQualifiedName());
     Budget budget;
-    try (SqlQueryCounter statements = SqlQueryCounter.forRequests(Entity.getJdbi(), "");
+    try (SqlQueryCounter statements =
+            SqlQueryCounter.forRequests(
+                Entity.getJdbi(), "", SqlQueryCounter.excludingSubjectCacheReloads());
         SqlQueryCounter edgeReads =
             SqlQueryCounter.forRequests(
                 Entity.getJdbi(), STORED_EDGE_READ, bound(edge.from().getId().toString()));

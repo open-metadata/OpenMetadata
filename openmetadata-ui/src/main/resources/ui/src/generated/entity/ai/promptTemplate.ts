@@ -20,6 +20,10 @@ export interface PromptTemplate {
      */
     changeDescription?: ChangeDescription;
     /**
+     * Data products this prompt template is part of.
+     */
+    dataProducts?: EntityReference[];
+    /**
      * When true, indicates the entity has been soft deleted
      */
     deleted?: boolean;
@@ -39,6 +43,10 @@ export interface PromptTemplate {
      * Domains the Prompt Template belongs to
      */
     domains?: EntityReference[];
+    /**
+     * Lifecycle stage of the prompt template.
+     */
+    entityStatus?: EntityStatus;
     /**
      * Examples demonstrating how to use this template
      */
@@ -64,6 +72,10 @@ export interface PromptTemplate {
      */
     id: string;
     /**
+     * Bot user that performed the action on behalf of the actual user.
+     */
+    impersonatedBy?: string;
+    /**
      * Change that led to this version
      */
     incrementalChangeDescription?: ChangeDescription;
@@ -84,6 +96,10 @@ export interface PromptTemplate {
      * Reference to parent template if this is a version/fork
      */
     parentTemplate?: EntityReference;
+    /**
+     * Users or teams responsible for reviewing this asset.
+     */
+    reviewers?: EntityReference[];
     /**
      * Source hash of the entity
      */
@@ -200,19 +216,19 @@ export interface FieldChange {
 }
 
 /**
- * Domain the Prompt Template belongs to
+ * Data products this prompt template is part of.
+ *
+ * This schema defines the EntityReferenceList type used for referencing an entity.
+ * EntityReference is used for capturing relationships from one entity to another. For
+ * example, a table has an attribute called database of type EntityReference that captures
+ * the relationship of a table `belongs to a` database.
  *
  * This schema defines the EntityReference type used for referencing an entity.
  * EntityReference is used for capturing relationships from one entity to another. For
  * example, a table has an attribute called database of type EntityReference that captures
  * the relationship of a table `belongs to a` database.
  *
- * Domains the Prompt Template belongs to
- *
- * This schema defines the EntityReferenceList type used for referencing an entity.
- * EntityReference is used for capturing relationships from one entity to another. For
- * example, a table has an attribute called database of type EntityReference that captures
- * the relationship of a table `belongs to a` database.
+ * Domain the Prompt Template belongs to
  *
  * User, Pipeline, Query that created,updated or accessed the data asset
  *
@@ -259,6 +275,24 @@ export interface EntityReference {
      * `dashboardService`...
      */
     type: string;
+}
+
+/**
+ * Lifecycle stage of the prompt template.
+ *
+ * General lifecycle stage for entities that reference this vocabulary. Specialized entities
+ * can declare their own status schema and lifecycle policy. Entity types without an
+ * entityStatus property have no lifecycle. When a create request omits the stage, the
+ * server assigns the entity type's initial stage.
+ */
+export enum EntityStatus {
+    Approved = "Approved",
+    Archived = "Archived",
+    Deprecated = "Deprecated",
+    Draft = "Draft",
+    InReview = "In Review",
+    Rejected = "Rejected",
+    Unprocessed = "Unprocessed",
 }
 
 /**

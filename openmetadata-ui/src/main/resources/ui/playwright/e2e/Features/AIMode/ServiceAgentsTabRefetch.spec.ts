@@ -13,6 +13,7 @@
 
 import { APIRequestContext, expect, Page } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { DatabaseServiceClass } from '../../../support/entity/service/DatabaseServiceClass';
 import { ignoreClosedTarget } from '../../../support/fixtures/serverLoad';
 import { performAdminLogin } from '../../../utils/admin';
@@ -140,67 +141,77 @@ test.describe(
       await page.unrouteAll({ behavior: 'ignoreErrors' });
     });
 
-    test('keeps the agents and the summary card on screen while the list refreshes', async ({
-      page,
-    }) => {
-      test.slow();
-      const { hold, held } = await holdNextAgentList(page);
-      await openAgentsTab(page);
+    test(
+      'keeps the agents and the summary card on screen while the list refreshes',
+      migratedTo.browser(
+        'src/pages/ServiceDetailsPage/ServiceAgentsRuns.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        test.slow();
+        const { hold, held } = await holdNextAgentList(page);
+        await openAgentsTab(page);
 
-      await test.step('Refresh the list and hold the response', async () => {
-        hold.armed = true;
-        await page.getByTestId('agent-group-refresh').click();
-        await held;
-        await expect(page.getByTestId('agent-group-refresh')).toBeDisabled();
-      });
-
-      await test.step('The listed agents stay while the refresh is in flight', async () => {
-        await expect(getAgentCard(page, agentA)).toBeVisible({
-          timeout: IN_FLIGHT_ASSERT_MS,
+        await test.step('Refresh the list and hold the response', async () => {
+          hold.armed = true;
+          await page.getByTestId('agent-group-refresh').click();
+          await held;
+          await expect(page.getByTestId('agent-group-refresh')).toBeDisabled();
         });
-        await expect(page.getByTestId('deployment-summary-card')).toBeVisible({
-          timeout: IN_FLIGHT_ASSERT_MS,
-        });
-        await expect(page.getByTestId('agent-group-skeleton')).toBeHidden({
-          timeout: IN_FLIGHT_ASSERT_MS,
-        });
-      });
 
-      await expect(page.getByTestId('agent-group-refresh')).toBeEnabled();
-      await expect(getAgentCard(page, agentA)).toBeVisible();
-    });
-
-    test("shows the loading state, not the previous service's agents, when the page moves to another service", async ({
-      page,
-    }) => {
-      test.slow();
-      const { hold, held } = await holdNextAgentList(page);
-      await openAgentsTab(page);
-
-      await test.step('Move to the second service in the same page', async () => {
-        hold.armed = true;
-        await page.evaluate((url) => {
-          window.history.pushState({}, '', url);
-          window.dispatchEvent(new PopStateEvent('popstate'));
-        }, agentsTabUrl(serviceB));
-        await held;
-        await expect(page.getByTestId('agent-group-refresh')).toBeDisabled();
-      });
-
-      await test.step('The first service is not shown while the second loads', async () => {
-        await expect(page.getByTestId('agent-group-skeleton')).toBeVisible({
-          timeout: IN_FLIGHT_ASSERT_MS,
+        await test.step('The listed agents stay while the refresh is in flight', async () => {
+          await expect(getAgentCard(page, agentA)).toBeVisible({
+            timeout: IN_FLIGHT_ASSERT_MS,
+          });
+          await expect(page.getByTestId('deployment-summary-card')).toBeVisible(
+            {
+              timeout: IN_FLIGHT_ASSERT_MS,
+            }
+          );
+          await expect(page.getByTestId('agent-group-skeleton')).toBeHidden({
+            timeout: IN_FLIGHT_ASSERT_MS,
+          });
         });
-        await expect(getAgentCard(page, agentA)).toBeHidden({
-          timeout: IN_FLIGHT_ASSERT_MS,
-        });
-        await expect(page.getByTestId('deployment-summary-card')).toBeHidden({
-          timeout: IN_FLIGHT_ASSERT_MS,
-        });
-      });
 
-      await expect(getAgentCard(page, agentB)).toBeVisible();
-      await expect(getAgentCard(page, agentA)).toBeHidden();
-    });
+        await expect(page.getByTestId('agent-group-refresh')).toBeEnabled();
+        await expect(getAgentCard(page, agentA)).toBeVisible();
+      }
+    );
+
+    test(
+      "shows the loading state, not the previous service's agents, when the page moves to another service",
+      migratedTo.browser(
+        'src/pages/ServiceDetailsPage/ServiceAgentsRuns.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        test.slow();
+        const { hold, held } = await holdNextAgentList(page);
+        await openAgentsTab(page);
+
+        await test.step('Move to the second service in the same page', async () => {
+          hold.armed = true;
+          await page.evaluate((url) => {
+            window.history.pushState({}, '', url);
+            window.dispatchEvent(new PopStateEvent('popstate'));
+          }, agentsTabUrl(serviceB));
+          await held;
+          await expect(page.getByTestId('agent-group-refresh')).toBeDisabled();
+        });
+
+        await test.step('The first service is not shown while the second loads', async () => {
+          await expect(page.getByTestId('agent-group-skeleton')).toBeVisible({
+            timeout: IN_FLIGHT_ASSERT_MS,
+          });
+          await expect(getAgentCard(page, agentA)).toBeHidden({
+            timeout: IN_FLIGHT_ASSERT_MS,
+          });
+          await expect(page.getByTestId('deployment-summary-card')).toBeHidden({
+            timeout: IN_FLIGHT_ASSERT_MS,
+          });
+        });
+
+        await expect(getAgentCard(page, agentB)).toBeVisible();
+        await expect(getAgentCard(page, agentA)).toBeHidden();
+      }
+    );
   }
 );

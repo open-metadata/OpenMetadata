@@ -35,7 +35,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.openmetadata.it.bootstrap.SharedEntities;
+import org.openmetadata.it.factories.AIRegistryAssetTestFactory;
 import org.openmetadata.it.factories.DashboardServiceTestFactory;
 import org.openmetadata.it.factories.MessagingServiceTestFactory;
 import org.openmetadata.it.util.EntityRulesUtil;
@@ -554,6 +557,76 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
     }
   }
 
+  @ParameterizedTest
+  @CsvSource({
+    "aiApplication, aiApplications, Copilot",
+    "aiApplication, aiApplications, Agent",
+    "llmModel, llmModels,",
+    "mcpServer, mcpServers,",
+    "promptTemplate, promptTemplates,",
+    "aiSkill, aiSkills,"
+  })
+  void registryAssetAppearsInExploreAndCanJoinAndLeaveDataProduct(
+      String type, String collection, String applicationType, TestNamespace ns) throws Exception {
+    final String domain =
+        ns.trackRoot(Entity.DOMAIN, createTestDomain(ns, ns.shortPrefix("domain")))
+            .getFullyQualifiedName();
+    final DataProduct product =
+        ns.trackRoot(
+            Entity.DATA_PRODUCT,
+            createEntity(
+                new CreateDataProduct()
+                    .withName(ns.shortPrefix("product"))
+                    .withDescription("Data product containing a registry asset")
+                    .withDomains(List.of(domain))));
+    final String name = "registry" + ns.shortPrefix();
+    final var request = AIRegistryAssetTestFactory.createRequest(type, name, ns);
+    request.put("domains", List.of(domain));
+    request.put("tags", List.of(new TagLabel().withTagFQN("PII.Sensitive")));
+    if (applicationType != null) {
+      request.put("applicationType", applicationType);
+    }
+    final var client = SdkClients.adminClient();
+    final String path = "/v1/" + collection;
+    final JsonNode created =
+        client.getHttpClient().execute(HttpMethod.POST, path, request, JsonNode.class);
+    final UUID id = UUID.fromString(created.path("id").asText());
+    ns.trackRoot(type, id);
+    final var asset = new EntityReference().withType(type).withId(id);
+    final BulkAssets selection = new BulkAssets().withAssets(List.of(asset));
+    for (String index :
+        List.of("all", "dataAsset", "aiApplication,llmModel,mcpServer,promptTemplate,aiSkill")) {
+      Awaitility.await("registry asset in " + index)
+          .atMost(Duration.ofSeconds(45))
+          .untilAsserted(
+              () -> {
+                String response = client.search().query(name).index(index).execute();
+                JsonNode hits = JsonUtils.readTree(response).path("hits").path("hits");
+                assertTrue(
+                    hits.valueStream()
+                        .anyMatch(
+                            hit -> id.toString().equals(hit.path("_source").path("id").asText())));
+              });
+    }
+
+    final String membershipPath = path + "/" + id + "?fields=dataProducts";
+    bulkAddAssets(product.getFullyQualifiedName(), selection);
+    awaitOnlyAsset(product.getId(), id);
+    JsonNode added =
+        client.getHttpClient().execute(HttpMethod.GET, membershipPath, null, JsonNode.class);
+    assertEquals(
+        List.of(product.getId().toString()), added.path("dataProducts").findValuesAsText("id"));
+
+    bulkRemoveAssets(product.getFullyQualifiedName(), selection);
+    Awaitility.await("registry asset removed from data product")
+        .atMost(Duration.ofSeconds(30))
+        .untilAsserted(
+            () -> assertEquals(0, getAssets(product.getId(), 10, 0).getPaging().getTotal()));
+    JsonNode removed =
+        client.getHttpClient().execute(HttpMethod.GET, membershipPath, null, JsonNode.class);
+    assertTrue(removed.path("dataProducts").findValuesAsText("id").isEmpty());
+  }
+
   @Test
   void testDataProductExperts(TestNamespace ns) throws Exception {
     SharedEntities shared = SharedEntities.get();
@@ -802,7 +875,19 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
     bulkAddAssets(
         stayingProduct.getFullyQualifiedName(), new BulkAssets().withAssets(List.of(schemaRef)));
 
+    var products = SdkClients.adminClient().dataProducts();
+    var port = new BulkAssets().withAssets(List.of(schemaRef));
+    products.outputPorts(movingProduct.getFullyQualifiedName()).add(port);
+    products.outputPorts(stayingProduct.getFullyQualifiedName()).add(port);
+    assertEquals(1, getOutputPorts(movingProduct.getId(), 10, 0).getPaging().getTotal());
+    assertEquals(1, getOutputPorts(stayingProduct.getId(), 10, 0).getPaging().getTotal());
+
     moveDataProductDomain(movingProduct, hr);
+
+    assertEquals(0, getOutputPorts(stayingProduct.getId(), 10, 0).getPaging().getTotal());
+    assertEquals(
+        schema.getId(),
+        getEntityId(getOutputPorts(movingProduct.getId(), 10, 0).getData().getFirst()));
 
     List<EntityReference> schemaDataProducts =
         SdkClients.adminClient()
@@ -1064,8 +1149,19 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
                 List.of(emeaTable.getEntityReference(), inheritingTable.getEntityReference())));
 
     SdkClients.adminClient()
+        .dataProducts()
+        .outputPorts(product.getFullyQualifiedName())
+        .add(
+            new BulkAssets()
+                .withAssets(
+                    List.of(emeaTable.getEntityReference(), inheritingTable.getEntityReference())));
+    assertEquals(2, getOutputPorts(product.getId(), 10, 0).getPaging().getTotal());
+
+    SdkClients.adminClient()
         .domains()
         .delete(emea.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+
+    assertEquals(0, getOutputPorts(product.getId(), 10, 0).getPaging().getTotal());
 
     Table orphan =
         SdkClients.adminClient().tables().get(emeaTable.getId().toString(), "domains,dataProducts");
@@ -2725,6 +2821,15 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
         createSchemaUnderDatabase(ns, "dp_ml_schema", database);
     Table inheritedTable = createChildTable(ns, "dp_ml_t1", schema, null);
     Table explicitTable = createChildTable(ns, "dp_ml_t2", schema, marketing);
+    final DatabaseSchema nearerSchema =
+        SdkClients.adminClient()
+            .databaseSchemas()
+            .create(
+                new CreateDatabaseSchema()
+                    .withName(ns.shortPrefix("dp_ml_nearer_schema"))
+                    .withDatabase(database.getFullyQualifiedName())
+                    .withDomains(List.of(marketing.getFullyQualifiedName())));
+    final Table throughNearerSchema = createChildTable(ns, "dp_ml_t3", nearerSchema, null);
 
     CreateDataProduct create =
         new CreateDataProduct()
@@ -2746,6 +2851,14 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
     dataProduct.setDomains(List.of(hr.getEntityReference()));
     patchEntity(dataProduct.getId().toString(), dataProduct);
 
+    assertEquals(
+        marketing.getId(),
+        SdkClients.adminClient()
+            .tables()
+            .get(throughNearerSchema.getId().toString(), "domains")
+            .getDomains()
+            .getFirst()
+            .getId());
     Awaitility.await("Wait for multi-level inherited-domain search propagation")
         .atMost(Duration.ofSeconds(30))
         .pollDelay(Duration.ZERO)
@@ -2766,6 +2879,10 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
                   explicitTable.getId(),
                   marketing,
                   "Grandchild table with an explicit domain should keep it in search");
+              assertSingleSearchDomain(
+                  throughNearerSchema.getId(),
+                  marketing,
+                  "Grandchild table should keep the domain inherited from its schema");
             });
   }
 

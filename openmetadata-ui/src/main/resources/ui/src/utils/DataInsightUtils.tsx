@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { first, get, isUndefined, meanBy, round, sumBy } from 'lodash';
+import { first, get, isEmpty, isUndefined, meanBy, round, sumBy } from 'lodash';
 import {
   ENTITIES_SUMMARY_LIST,
   WEB_SUMMARY_LIST,
@@ -73,7 +73,7 @@ export const getWebChartSummary = (
 
     let latest;
     if (chartType === DataInsightChartType.DailyActiveUsers) {
-      latest = round(meanBy(data, 'activeUsers'));
+      latest = isEmpty(data) ? 0 : round(meanBy(data, 'activeUsers'));
     } else {
       latest = sumBy(data, 'pageViews');
     }

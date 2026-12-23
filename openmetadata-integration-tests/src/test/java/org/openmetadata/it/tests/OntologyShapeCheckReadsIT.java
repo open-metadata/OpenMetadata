@@ -284,10 +284,13 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
         SqlQueryCounter.forRequests(
             Entity.getJdbi(),
             SELECT,
-            statement ->
-                issued.add(
-                    new Issued(
-                        RequestLatencyContext.getContext(), plain(statement.getRenderedSql()))))) {
+            SqlQueryCounter.excludingSubjectCacheReloads()
+                .and(
+                    statement ->
+                        issued.add(
+                            new Issued(
+                                RequestLatencyContext.getContext(),
+                                plain(statement.getRenderedSql())))))) {
       final OntologyShapeChecks answer = checks(admin(), fixture.type("Order"), version);
       return new Reads(answer, ofTheRequestThatReadTheBindings(List.copyOf(issued)));
     }
@@ -354,10 +357,13 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
         SqlQueryCounter.forRequests(
             Entity.getJdbi(),
             SELECT,
-            statement ->
-                issued.add(
-                    new Issued(
-                        RequestLatencyContext.getContext(), plain(statement.getRenderedSql()))))) {
+            SqlQueryCounter.excludingSubjectCacheReloads()
+                .and(
+                    statement ->
+                        issued.add(
+                            new Issued(
+                                RequestLatencyContext.getContext(),
+                                plain(statement.getRenderedSql())))))) {
       checks(admin(), account, RELEASE);
     }
     return (int)
@@ -413,7 +419,10 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
 
     assertEquals(counts.getFirst(), counts.get(1), counts.toString());
     assertEquals(counts.get(2), counts.get(3), counts.toString());
-    assertEquals(List.of(5, 5, 33, 33), counts);
+    // An accepted check's test case is read with the reviewers its suite passes down. With Redis
+    // on, the suite table's service and one relationship of it come from the cache.
+    final int accepted = CacheBundle.getCachedReadBundle() == null ? 53 : 51;
+    assertEquals(List.of(5, 5, accepted, accepted), counts);
   }
 
   /**

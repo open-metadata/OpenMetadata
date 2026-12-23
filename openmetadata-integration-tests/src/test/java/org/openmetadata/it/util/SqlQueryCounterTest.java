@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -19,6 +20,7 @@ import org.jdbi.v3.core.statement.StatementContext;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.openmetadata.service.monitoring.RequestLatencyContext;
+import org.openmetadata.service.security.policyevaluator.SubjectCache;
 
 /**
  * The counter is a measuring instrument: if it miscounts, every SQL-count assertion built on it is
@@ -309,6 +311,130 @@ class SqlQueryCounterTest {
                   counter.record(null, SELECT_ENTITY_RELATIONSHIP),
                   "a matching correlation ID must still respect the caller predicate"));
       assertEquals(0, counter.count());
+    }
+  }
+
+  @Test
+  void excludingClassPrefixFiltersStatementsExecutedInsideThatClass() {
+    final Jdbi jdbi = unconnectedJdbi();
+    try (var counter =
+        SqlQueryCounter.forRequests(
+            jdbi,
+            ENTITY_RELATIONSHIP,
+            SqlQueryCounter.excludingClassPrefix(FakeSubjectCacheLoader.class.getName()))) {
+      final String scopeId = TestRequestScope.currentId();
+      FakeSubjectCacheLoader.load(
+          () ->
+              runWithRequestCorrelation(
+                  scopeId,
+                  () ->
+                      assertFalse(
+                          counter.record(null, SELECT_ENTITY_RELATIONSHIP),
+                          "statements executed inside an excluded class prefix must not count")));
+      runWithRequestCorrelation(
+          scopeId,
+          () ->
+              assertTrue(
+                  counter.record(null, SELECT_ENTITY_RELATIONSHIP),
+                  "statements outside the excluded class prefix must still count"));
+      assertEquals(1, counter.count());
+    }
+  }
+
+  @Test
+  void statementFilterIsSkippedForOutOfScopeOrNonMatchingStatements() {
+    final Jdbi jdbi = unconnectedJdbi();
+    final AtomicInteger filterInvocations = new AtomicInteger();
+    try (var counter =
+        SqlQueryCounter.forRequests(
+            jdbi,
+            ENTITY_RELATIONSHIP,
+            ignored -> {
+              filterInvocations.incrementAndGet();
+              return true;
+            })) {
+      final String scopeId = TestRequestScope.currentId();
+      assertFalse(counter.record(null, SELECT_ENTITY_RELATIONSHIP));
+      runWithRequestCorrelation(
+          scopeId, () -> assertFalse(counter.record(null, "SELECT 1 FROM table_entity")));
+      assertEquals(
+          0,
+          filterInvocations.get(),
+          "statementFilter should not walk the stack when scope or SQL fragment does not match");
+      runWithRequestCorrelation(
+          scopeId, () -> assertTrue(counter.record(null, SELECT_ENTITY_RELATIONSHIP)));
+      assertEquals(1, filterInvocations.get());
+      assertEquals(1, counter.count());
+    }
+  }
+
+  @Test
+  void excludingSubjectCacheReloadsReturnsSharedPredicateInstance() {
+    assertSame(
+        SqlQueryCounter.excludingSubjectCacheReloads(),
+        SqlQueryCounter.excludingSubjectCacheReloads());
+  }
+
+  @Test
+  void constructorExcludesSubjectCacheReloadsByDefaultWhileCountingOrdinarySql() {
+    final Jdbi jdbi = unconnectedJdbi();
+    try (var counter = new SqlQueryCounter(jdbi, ENTITY_RELATIONSHIP)) {
+      assertTrue(
+          counter.record(null, SELECT_ENTITY_RELATIONSHIP),
+          "ordinary matching SQL on the calling thread must count");
+      assertTrue(
+          SubjectCache.withOwnerTeamPoliciesShared(
+              () -> counter.record(null, SELECT_ENTITY_RELATIONSHIP)),
+          "SQL inside SubjectCache.withOwnerTeamPoliciesShared scope wrapper must still count");
+      SqlQueryCounter.withStackFramesForTest(
+          List.of(new SqlQueryCounter.Frame(SubjectCache.class.getName(), "loadPoliciesFresh")),
+          () ->
+              assertFalse(
+                  counter.record(null, SELECT_ENTITY_RELATIONSHIP),
+                  "SubjectCache reload SQL must be excluded by default"));
+      SqlQueryCounter.withStackFramesForTest(
+          List.of(
+              new SqlQueryCounter.Frame(
+                  SubjectCache.class.getName() + "$UserPoliciesLoader", "load")),
+          () ->
+              assertFalse(
+                  counter.record(null, SELECT_ENTITY_RELATIONSHIP),
+                  "SubjectCache inner-class reload SQL must be excluded by default"));
+      assertEquals(2, counter.count());
+    }
+  }
+
+  @Test
+  void twoArgForRequestsExcludesSubjectCacheReloadsByDefaultWhileCountingOrdinarySql() {
+    final Jdbi jdbi = unconnectedJdbi();
+    try (var counter = SqlQueryCounter.forRequests(jdbi, ENTITY_RELATIONSHIP)) {
+      final String scopeId = TestRequestScope.currentId();
+      runWithRequestCorrelation(
+          scopeId,
+          () -> {
+            assertTrue(
+                counter.record(null, SELECT_ENTITY_RELATIONSHIP),
+                "ordinary matching SQL for the correlated request must count");
+            assertTrue(
+                SubjectCache.withOwnerTeamPoliciesShared(
+                    () -> counter.record(null, SELECT_ENTITY_RELATIONSHIP)),
+                "SQL inside SubjectCache.withOwnerTeamPoliciesShared must still count");
+            SqlQueryCounter.withStackFramesForTest(
+                List.of(
+                    new SqlQueryCounter.Frame(
+                        SubjectCache.class.getName(), "loadUserContextFresh")),
+                () ->
+                    assertFalse(
+                        counter.record(null, SELECT_ENTITY_RELATIONSHIP),
+                        "SubjectCache reload SQL must be excluded by default"));
+          });
+      assertEquals(2, counter.count());
+    }
+  }
+
+  private static final class FakeSubjectCacheLoader {
+    private static void load(final Runnable work) {
+      work.run();
     }
   }
 }

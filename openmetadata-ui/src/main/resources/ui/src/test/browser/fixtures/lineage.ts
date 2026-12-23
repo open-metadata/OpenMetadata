@@ -42,7 +42,13 @@ export interface LineageDoc {
   fullyQualifiedName: string;
   serviceType?: string;
   service?: { name: string; displayName?: string; type: string };
-  domains?: Array<{ name: string; displayName: string; type: string }>;
+  domains?: Array<{
+    id: string;
+    name: string;
+    fullyQualifiedName: string;
+    displayName: string;
+    type: string;
+  }>;
   ownerDisplayName?: string[];
   tags?: Array<{ tagFQN: string }>;
   tier?: { tagFQN: string };

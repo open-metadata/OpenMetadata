@@ -142,7 +142,10 @@ class IndependentOntologyMappingAdviceCountIT extends BaseOntologyApprovalIT {
         SqlQueryCounter.forRequests(
             Entity.getJdbi(),
             "select",
-            statement -> statement.getRenderedSql().toLowerCase(Locale.ROOT).contains("select"))) {
+            SqlQueryCounter.excludingSubjectCacheReloads()
+                .and(
+                    statement ->
+                        statement.getRenderedSql().toLowerCase(Locale.ROOT).contains("select")))) {
       health(admin(), ontology, "?limit=" + limit);
       return queries.count();
     }

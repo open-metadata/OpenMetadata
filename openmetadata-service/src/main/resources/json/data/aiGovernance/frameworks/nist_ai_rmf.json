@@ -8,6 +8,7 @@
     "source": "BuiltIn",
     "enabled": false,
     "assessmentCadence": "SemiAnnual",
+    "complianceFramework": "NIST_AI_RMF",
     "autoApply": {
       "assetTypes": ["aiApplication", "llmModel", "mcpServer"],
       "regions": [],

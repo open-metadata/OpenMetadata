@@ -14,15 +14,7 @@
 import { SystemChartType } from '../enums/DataInsight.enum';
 import { DataReportIndex } from '../generated/dataInsight/dataInsightChart';
 import { DataInsightChartType } from '../generated/dataInsight/dataInsightChartResult';
-import {
-  ChartFilter,
-  entitySummeryList,
-} from '../interface/data-insight.interface';
-import {
-  getCurrentMillis,
-  getEpochMillisForPastDays,
-} from '../utils/date-time/DateTimeUtils';
-import { DEFAULT_SELECTED_RANGE } from './profiler.constant';
+import { entitySummeryList } from '../interface/data-insight.interface';
 
 export interface ChartMargin {
   top?: number;
@@ -45,11 +37,6 @@ export const DI_STRUCTURE = {
 };
 
 export const GRAPH_HEIGHT = 500;
-
-export const INITIAL_CHART_FILTER: ChartFilter = {
-  startTs: getEpochMillisForPastDays(DEFAULT_SELECTED_RANGE.days),
-  endTs: getCurrentMillis(),
-};
 
 export const ENTITIES_CHARTS = [
   SystemChartType.TotalDataAssets,
