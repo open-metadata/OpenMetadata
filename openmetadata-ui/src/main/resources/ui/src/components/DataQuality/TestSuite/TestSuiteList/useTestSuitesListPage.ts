@@ -45,8 +45,7 @@ export const useTestSuitesListPage = () => {
   const paging = usePaging();
 
   const {
-    params,
-    filterParams,
+    hasActiveFilters,
     searchValue,
     owner,
     selectedOwner,
@@ -80,8 +79,7 @@ export const useTestSuitesListPage = () => {
     // tab + URL-driven filters
     tab,
     subTab,
-    params,
-    filterParams,
+    hasActiveFilters,
     searchValue,
     selectedOwner,
     ownerFilterValue,

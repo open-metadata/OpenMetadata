@@ -10,14 +10,11 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { isEmpty, isEqual, omit } from 'lodash';
+import { isEmpty, isEqual } from 'lodash';
 import QueryString from 'qs';
 import { useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import {
-  INITIAL_PAGING_VALUE,
-  PAGING_URL_PARAMS,
-} from '../../../../constants/constants';
+import { INITIAL_PAGING_VALUE } from '../../../../constants/constants';
 import { EntityReference } from '../../../../generated/entity/type';
 import useCustomLocation from '../../../../hooks/useCustomLocation/useCustomLocation';
 import {
@@ -52,15 +49,6 @@ export const useTestSuiteFilters = ({ tab }: UseTestSuiteFiltersProps) => {
 
     return parsed as TestSuiteSearchParams;
   }, [location.search]);
-  // `params` carries usePaging's `currentPage`/`pageSize` keys too, since this
-  // page parses its filters from the same query string the pager writes to.
-  // Strip the paging keys so consumers can treat "any filter key set" as
-  // "filters active" without a page change flipping the empty state — the
-  // same pattern `useTestCaseList`/`useIncidentManagerListPage` already use.
-  const filterParams = useMemo(
-    () => omit(params, PAGING_URL_PARAMS) as Partial<TestSuiteSearchParams>,
-    [params]
-  );
   const { searchValue, owner } = params;
   const selectedOwner = useMemo(() => {
     if (!owner) {
@@ -82,6 +70,8 @@ export const useTestSuiteFilters = ({ tab }: UseTestSuiteFiltersProps) => {
         }
       : undefined;
   }, [selectedOwner]);
+
+  const hasActiveFilters = Boolean(searchValue || ownerFilterValue);
 
   const handleSearchParam = (
     value: string,
@@ -122,7 +112,7 @@ export const useTestSuiteFilters = ({ tab }: UseTestSuiteFiltersProps) => {
 
   return {
     params,
-    filterParams,
+    hasActiveFilters,
     searchValue,
     owner,
     selectedOwner,

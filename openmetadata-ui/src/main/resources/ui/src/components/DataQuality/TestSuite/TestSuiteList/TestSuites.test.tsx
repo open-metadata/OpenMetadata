@@ -752,6 +752,34 @@ describe('TestSuites component', () => {
     ).not.toBeInTheDocument();
   });
 
+  it('should treat a malformed owner as no filter on an empty instance', async () => {
+    mockLocation.search = '?owner=bad';
+    mockDataQualityContext.createActions = {
+      canCreateBundleSuite: true,
+      onAddBundleSuite: mockOnAddBundleSuite,
+    };
+    (getListTestSuitesBySearch as jest.Mock)
+      .mockResolvedValueOnce({ data: [], paging: { total: 0 } })
+      .mockResolvedValueOnce({ data: [], paging: { total: 0 } });
+
+    const { unmount } = render(<TestSuites />);
+
+    expect(
+      await screen.findByText('message.no-table-suites-yet')
+    ).toBeInTheDocument();
+
+    unmount();
+    (useParams as jest.Mock).mockReturnValue({
+      tab: 'test-cases',
+      subTab: 'bundle-suites',
+    });
+    render(<TestSuites />);
+
+    expect(
+      await screen.findByTestId('empty-placeholder-action-new-bundle-suite')
+    ).toBeInTheDocument();
+  });
+
   it('should not render pagination when there are no test suites', async () => {
     (getListTestSuitesBySearch as jest.Mock).mockImplementationOnce(() =>
       Promise.resolve({ data: [], paging: { total: 0 } })

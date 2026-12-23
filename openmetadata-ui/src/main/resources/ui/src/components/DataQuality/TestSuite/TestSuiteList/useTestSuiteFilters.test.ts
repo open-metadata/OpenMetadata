@@ -87,52 +87,38 @@ describe('useTestSuiteFilters', () => {
     expect(result.current.searchValue).toBe('hello');
   });
 
-  it('should expose filterParams with the documented shape for an empty query string', () => {
-    const { result } = renderFilters();
-
-    expect(result.current.filterParams).toEqual({});
-  });
-
-  it('should keep real filter keys in filterParams', () => {
-    mockLocation.search = '?searchValue=abc&owner=xyz';
-
-    const { result } = renderFilters();
-
-    expect(result.current.filterParams).toEqual({
-      searchValue: 'abc',
-      owner: 'xyz',
-    });
-  });
-
-  it('should strip paging keys (currentPage/pageSize/cursorType/cursorValue) from filterParams', () => {
-    mockLocation.search =
-      '?currentPage=2&pageSize=15&cursorType=after&cursorValue=abc';
+  it.each([
+    ['an empty query string', ''],
+    [
+      'paging keys only',
+      '?currentPage=2&pageSize=15&cursorType=after&cursorValue=abc',
+    ],
+    ['a malformed owner', '?owner=bad'],
+    ['an empty searchValue', '?searchValue='],
+    ['a key the fetch never sends', '?status=Failed'],
+  ])('should not report active filters for %s', (_, search) => {
+    mockLocation.search = search;
 
     const { result } = renderFilters();
 
-    // `params` still carries the paging keys (used by handleSearchParam's spread)
-    expect(result.current.params).toEqual({
-      currentPage: '2',
-      pageSize: '15',
-      cursorType: 'after',
-      cursorValue: 'abc',
-    });
-    // `filterParams` must exclude paging keys so a page change does not flip
-    // the empty state to the "filters active" placeholder.
-    expect(result.current.filterParams).toEqual({});
+    expect(result.current.hasActiveFilters).toBe(false);
   });
 
-  it('should strip only paging keys, keeping filters alongside paging params', () => {
-    mockLocation.search =
-      '?searchValue=sales&owner=xyz&currentPage=3&pageSize=15';
+  it.each([
+    ['a valid owner', { owner: JSON.stringify({ name: 'u1' }) }],
+    ['a non-empty searchValue', { searchValue: 'sales' }],
+  ])(
+    'should report active filters for %s, with and without paging keys',
+    (_, filter) => {
+      [filter, { ...filter, currentPage: 3, pageSize: 15 }].forEach((query) => {
+        mockLocation.search = QueryString.stringify(query);
 
-    const { result } = renderFilters();
+        const { result } = renderFilters();
 
-    expect(result.current.filterParams).toEqual({
-      searchValue: 'sales',
-      owner: 'xyz',
-    });
-  });
+        expect(result.current.hasActiveFilters).toBe(true);
+      });
+    }
+  );
 
   it('should JSON.parse the owner param into selectedOwner and derive ownerFilterValue', () => {
     const owner = { name: 'u1', fullyQualifiedName: 'u1' };
