@@ -106,7 +106,7 @@ def test_sampler_projects_oversized_column_selection(dynamodb_resource, table, i
         aws.add_response("describe_table", {"Table": {"ItemCount": 3}}, {"TableName": "events"})
         aws.add_response(
             "scan",
-            {"Items": [{name: {"S": value} for name, value in zip(column_names, row)} for row in rows]},
+            {"Items": [{name: {"S": value} for name, value in zip(column_names, row, strict=True)} for row in rows]},
             {"TableName": "events", "Limit": 2, "AttributesToGet": column_names},
         )
 
