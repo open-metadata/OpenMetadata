@@ -1,7 +1,7 @@
 # Impact Analysis counts each asset once, from one cached walk of its lineage
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-22 (initial)
+- **Revisions:** v1 2026-12-22 (initial) · v2 2026-12-23 (a node is the entity the walk reached under its FQN)
 - **Deciders:** OpenMetadata maintainers
 - **Guard:** `LineageDepthWalkTest`, `LineageImpactAnalysisCountsIT`
 - **Related:** ADR:2026-12-09-lineage-csv-export-columns-are-append-only
@@ -43,3 +43,19 @@ within two minutes do not. Two entities of different types that share an FQN (a 
 dashboard of one name) still collapse to one node, because the response keys nodes by FQN; that
 needs a change to the response shape. Revisit the cache size if walks of lineages far larger than
 10k assets become common.
+
+## Amendment: a node is the entity the walk reached under its FQN (v2, 2026-12-23)
+
+A chart and a dashboard of one name share an FQN. The walk reached the chart, but the page read
+"the document of that FQN" and could get the dashboard. When the dashboard was fed by assets the walk
+never reached, its row had no edge toward the root, so the export wrote no row for it: on a
+production Looker lineage, 36 of 3,130 listed assets, all such dashboards.
+
+- **The walk records, for each node, the id of the entity it reached under the node's FQN**: the
+  hit itself on a downstream hop, the parent its edge names on an upstream hop. A cached walk
+  holds that id beside the depth, so the cache's 300,000 nodes take about 130 MB.
+- **The page reads each node's document by that id, and a node-level filter judges that entity**,
+  so another entity of the same name neither replaces a listed node nor decides whether it matches.
+- Nodes are still named by FQN. Two entities of one name that the walk both reaches count once,
+  as the one reached first; telling them apart needs a change to the response shape.
+
