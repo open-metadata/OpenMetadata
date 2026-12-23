@@ -368,6 +368,37 @@ describe(
       await expect.poll(atTail).toBe(true);
     });
 
+    it('scrolling back while a jump to the tail is still settling is not undone', async () => {
+      // More lines than the viewer has measured, so scrolling back reveals rows whose measuring
+      // re-runs any jump the virtualised list still has pending.
+      await openAgentLogs([
+        { frames: [logsFrame(logText(200), '200')], keepOpen: true },
+      ]);
+
+      const follow = page.getByTestId('log-viewer-follow');
+      const scroller = page
+        .getByRole('region', { name: 'Logs' })
+        .element() as HTMLElement;
+      const jumpToEnd = page
+        .getByTestId('log-viewer-jump-to-end')
+        .element() as HTMLElement;
+      const distanceFromTail = () =>
+        scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
+
+      await expect.poll(distanceFromTail).toBeLessThan(TAIL_SLACK_PX);
+
+      scroller.focus();
+      jumpToEnd.click();
+      await userEvent.keyboard('{PageUp}');
+
+      await expect.element(follow).toHaveAttribute('aria-pressed', 'false');
+
+      // Outlasts the jump's own settling, so a view that is pulled back has been by now.
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+
+      expect(distanceFromTail()).toBeGreaterThan(scroller.clientHeight / 2);
+    });
+
     it('a finished run clears the live state and refetches the log exactly once', async () => {
       // The terminal frame rides in the same response as the log, so nothing depends on when a
       // reconnect lands.
