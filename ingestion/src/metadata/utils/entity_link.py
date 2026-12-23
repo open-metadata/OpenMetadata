@@ -25,10 +25,12 @@ from requests.compat import unquote_plus  # pyright: ignore[reportPrivateImportU
 from metadata.antlr.split_listener import EntityLinkSplitListener
 from metadata.generated.antlr.EntityLinkLexer import EntityLinkLexer
 from metadata.generated.antlr.EntityLinkParser import EntityLinkParser
-from metadata.generated.schema.entity.data.table import Table
+from metadata.generated.schema.entity.data.table import Column, Table
+from metadata.ingestion.models.custom_basemodel_validation import revert_separators
 from metadata.ingestion.models.custom_pydantic import BaseModel
 from metadata.utils.constants import ENTITY_REFERENCE_TYPE_MAP
 from metadata.utils.dispatch import class_register
+from metadata.utils.fqn import split_raw_name, unquote_name
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -57,6 +59,43 @@ def split(str_: str) -> list[str]:
     splitter = EntityLinkSplitListener()
     walker.walk(splitter, tree)
     return splitter.split()
+
+
+def _find_column(columns: list[Column], name: str) -> Column | None:
+    """Exact-case name match first, then case-insensitive, mirroring the server's resolution."""
+    fallback = None
+    folded_name = name.casefold()
+    for column in columns or []:
+        column_name = column.name.root
+        if column_name == name:
+            return column
+        if fallback is None and column_name.casefold() == folded_name:
+            fallback = column
+    return fallback
+
+
+def resolve_column_path(table: Table, column_path: str | None) -> tuple[Column | None, int]:
+    """Resolve the column path of a test case entityLink against the table's columns.
+
+    Returns the column and how many child hops the resolution used (0 for a top-level column).
+    Mirrors the server's ColumnUtil.resolveColumnByPath: a quoted-aware segment walk over the
+    nested children, exact-case matches winning, with a whole-name fallback for legacy links
+    that carry a dotted column name unquoted.
+    """
+    if not column_path:
+        return None, 0
+    segments = [revert_separators(unquote_name(segment)) for segment in split_raw_name(column_path)]
+    columns = table.columns or []
+    walked = _find_column(columns, segments[0])
+    for segment in segments[1:]:
+        next_column = _find_column(walked.children or [], segment) if walked else None
+        if next_column is None:
+            walked = None
+            break
+        walked = next_column
+    if walked is not None:
+        return walked, len(segments) - 1
+    return _find_column(columns, revert_separators(unquote_name(column_path))), 0
 
 
 def get_decoded_column(entity_link: str) -> str:
