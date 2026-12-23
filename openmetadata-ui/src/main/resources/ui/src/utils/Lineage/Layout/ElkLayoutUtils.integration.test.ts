@@ -17,13 +17,13 @@ import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useLineageStore } from '../../../hooks/useLineageStore';
 import type { LineageNodeType } from '../../../interface/lineage.interface';
 import { createNodes } from '../../EntityLineageNodeUtils';
-import ELKLayout from './ELKUtil/ELKUtil';
 import {
   clearLayoutCache,
   getELKLayoutedElements,
   MAX_LINKS_IN_ONE_PASS,
   positionNodesUsingElk,
 } from './ElkLayoutUtils';
+import ELKLayout from './ELKUtil/ELKUtil';
 
 const table = (fqn: string): LineageNodeType =>
   ({
