@@ -2069,6 +2069,7 @@
     "last-name-lowercase": "성",
     "last-no-of-day-plural": "최근 {{day}}일",
     "last-number-of-days": "최근 {{numberOfDays}}일",
+    "last-profiled": "마지막 프로파일링",
     "last-run": "마지막 실행",
     "last-run-result": "마지막 실행 결과",
     "last-run-sentence": "마지막 실행",

@@ -2069,6 +2069,7 @@
     "last-name-lowercase": "姓氏",
     "last-no-of-day-plural": "{{day}}天内",
     "last-number-of-days": "{{numberOfDays}}天内",
+    "last-profiled": "上次分析",
     "last-run": "最近运行",
     "last-run-result": "最近运行结果",
     "last-run-sentence": "最近运行",
