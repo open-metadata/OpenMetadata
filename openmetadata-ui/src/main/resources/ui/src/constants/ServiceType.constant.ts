@@ -177,7 +177,6 @@ export const BETA_SERVICES = [
   MetadataServiceType.Purview,
   DatabaseServiceType.BurstIQ,
   DatabaseServiceType.StarRocks,
-  DriveServiceType.SFTP,
   DriveServiceType.SharePoint,
   DatabaseServiceType.Informix,
   DatabaseServiceType.MicrosoftAccess,
