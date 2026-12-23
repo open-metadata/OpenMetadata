@@ -5934,7 +5934,7 @@
     "kpi-subtitle": "Identifier les indicateurs de performance clés (KPIs) qui reflètent le mieux la santé de vos actifs de données.",
     "kpi-target-achieved": "Félicitation, vous avez atteint vos objectifs !",
     "kpi-target-achieved-before-time": "Félicitation ! Vous avez atteint vos objectifs bien avant la date limite.",
-    "kpi-target-overdue": "Dommage. Vous devriez peut-être réévaluer vos objectifs pour continuer votre progression.",
+    "kpi-target-overdue": "Le {{kpi}} s'est terminé le {{date}} sans atteindre son objectif.",
     "kpi-widget-description": "Objectifs de couverture et votre rythme vers chaque échéance.",
     "language-preference-description": "La langue dans laquelle vous souhaitez utiliser {{brandName}}.",
     "last-check-time": "Dernière vérification {{time}}",

@@ -127,17 +127,22 @@ const KPILatestResultsV1: FC<Props> = ({ kpiLatestResultsRecord }) => {
                   <Typography className="text-xs">
                     {resultData.displayName ?? name}
                   </Typography>
-                  {daysLeft <= 0 || isTargetMet ? (
+                  {daysLeft < 0 || isTargetMet ? (
                     <Tooltip
                       arrow
                       excludeTriggerFromTabOrder
                       placement="bottom"
                       title={getKpiResultFeedback(
                         daysLeft,
-                        Boolean(isTargetMet)
+                        Boolean(isTargetMet),
+                        resultData
                       )}
                       triggerClassName="tw:inline-flex">
-                      <InfoCircle className="tw:shrink-0" size={14} />
+                      <InfoCircle
+                        className="tw:shrink-0"
+                        data-testid="kpi-result-info"
+                        size={14}
+                      />
                     </Tooltip>
                   ) : null}
                 </Box>

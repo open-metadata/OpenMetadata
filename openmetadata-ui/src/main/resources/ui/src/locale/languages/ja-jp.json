@@ -5934,7 +5934,7 @@
     "kpi-subtitle": "データアセットの健全性を最もよく示す KPI を特定しましょう。",
     "kpi-target-achieved": "目標達成おめでとうございます！",
     "kpi-target-achieved-before-time": "素晴らしい！予定より早く目標を達成しました。",
-    "kpi-target-overdue": "大丈夫。目標を再構築して、より早く前進しましょう。",
+    "kpi-target-overdue": "{{kpi}}は目標を達成しないまま{{date}}に終了しました。",
     "kpi-widget-description": "カバレッジ目標と、各期限に向けた進捗ペース。",
     "language-preference-description": "{{brandName}} で使用する言語です。",
     "last-check-time": "最終チェック {{time}}",

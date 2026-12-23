@@ -261,6 +261,7 @@ describe('RunTestCaseButton', () => {
   });
 
   it('disables the button when there is no runnable pipeline but the user may trigger pipelines', async () => {
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     setPipelines([pipeline({ deployed: false })]);
     setPipelinePermission(false);
     mockResourcePermissions.ingestionPipeline = { [Operation.Trigger]: true };
@@ -268,12 +269,16 @@ describe('RunTestCaseButton', () => {
     renderWithQueryClient(<RunTestCaseButton testCase={testCase} />);
 
     expect(await screen.findByTestId('run-test-case-button')).toBeDisabled();
-    expect(
-      screen.getByRole('group', { name: 'message.pipeline-not-deployed' })
-    ).toBeInTheDocument();
+
+    await user.tab();
+
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'message.pipeline-not-deployed'
+    );
   });
 
   it('disables the button with the load error when the pipelines could not be read', async () => {
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     (getIngestionPipelines as jest.Mock).mockRejectedValue(
       new Error('Internal Server Error')
     );
@@ -283,14 +288,13 @@ describe('RunTestCaseButton', () => {
     renderWithQueryClient(<RunTestCaseButton testCase={testCase} />);
 
     expect(await screen.findByTestId('run-test-case-button')).toBeDisabled();
-    expect(
-      screen.getByRole('group', {
-        name: 'message.pipelines-could-not-be-loaded',
-      })
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole('group', { name: 'message.no-pipeline-linked' })
-    ).not.toBeInTheDocument();
+
+    await user.tab();
+
+    const tooltip = await screen.findByRole('tooltip');
+
+    expect(tooltip).toHaveTextContent('message.pipelines-could-not-be-loaded');
+    expect(tooltip).not.toHaveTextContent('message.no-pipeline-linked');
   });
 
   it('runs the test case on click, confirms it was queued and reloads the run state', async () => {

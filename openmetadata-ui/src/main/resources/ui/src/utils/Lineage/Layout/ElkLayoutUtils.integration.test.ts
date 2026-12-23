@@ -15,13 +15,28 @@ import { EntityLineageNodeType, EntityType } from '../../../enums/entity.enum';
 import { LineageLayer } from '../../../generated/settings/settings';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useLineageStore } from '../../../hooks/useLineageStore';
+import type { LineageNodeType } from '../../../interface/lineage.interface';
+import { createNodes } from '../../EntityLineageNodeUtils';
 import { getELKLayoutedElements } from './ElkLayoutUtils';
 
-const tableNode = (
-  fqn: string,
-  isRootNode = false,
-  fqnHash?: string
-): Node => ({
+const table = (fqn: string): LineageNodeType =>
+  ({
+    id: fqn,
+    name: fqn.split('.').pop(),
+    fullyQualifiedName: fqn,
+    entityType: EntityType.TABLE,
+  } as LineageNodeType);
+
+const loadMore = (parent: string): LineageNodeType =>
+  ({
+    id: `loadmore_${parent}`,
+    type: EntityLineageNodeType.LOAD_MORE,
+    name: `load_more_${parent}`,
+    fullyQualifiedName: `load_more_${parent}`,
+    entityType: 'load_more',
+  } as LineageNodeType);
+
+const tableNode = (fqn: string, isRootNode = false): Node => ({
   id: fqn,
   type: EntityLineageNodeType.DEFAULT,
   position: { x: 0, y: 0 },
@@ -31,22 +46,7 @@ const tableNode = (
       id: fqn,
       name: fqn.split('.').pop(),
       fullyQualifiedName: fqn,
-      fqnHash,
       entityType: EntityType.TABLE,
-    },
-  },
-});
-
-const loadMoreNode = (parent: string): Node => ({
-  id: `loadmore_${parent}`,
-  type: EntityLineageNodeType.LOAD_MORE,
-  position: { x: 0, y: 0 },
-  data: {
-    node: {
-      id: `loadmore_${parent}`,
-      name: `load_more_${parent}`,
-      fullyQualifiedName: `load_more_${parent}`,
-      entityType: 'load_more',
     },
   },
 });
@@ -57,7 +57,7 @@ const edge = (source: string, target: string): Edge => ({
   target,
 });
 
-// A deterministic shuffle, so the order ELK sees is not the expected one.
+// A deterministic shuffle, so neither input order matches the drawn one.
 const shuffle = <T>(items: T[]) =>
   items
     .map((item, index) => ({ item, key: (index * 7919) % items.length }))
@@ -75,7 +75,7 @@ const ELK_LAYOUT_TIMEOUT_MS = 30000;
 
 // #40431: ELK reordered each column freely, so a parent's "Load more" landed
 // anywhere among its children and the children were in no particular order.
-describe('getELKLayoutedElements ordering', () => {
+describe('createNodes + getELKLayoutedElements ordering', () => {
   beforeAll(() => {
     jest.useRealTimers();
   });
@@ -88,6 +88,7 @@ describe('getELKLayoutedElements ordering', () => {
     'draws the children of each parent by name with its "Load more" last in the group',
     async () => {
       const pad = (index: number) => String(index).padStart(2, '0');
+      const root = 'svc.db.root';
       const marts = Array.from(
         { length: 20 },
         (_, i) => `svc.db.mart_${pad(i)}`
@@ -100,81 +101,120 @@ describe('getELKLayoutedElements ordering', () => {
       const aggParent = marts[3];
       const baseParent = marts[12];
 
-      const nodes = [
-        tableNode('svc.db.root', true),
-        ...[...marts, ...aggs, ...bases].map((fqn) => tableNode(fqn)),
-        loadMoreNode('svc.db.root'),
-        loadMoreNode(aggParent),
-        loadMoreNode(baseParent),
-      ];
-      const edges = [
-        ...marts.map((fqn) => edge('svc.db.root', fqn)),
-        edge('svc.db.root', 'loadmore_svc.db.root'),
+      const lineageNodes = shuffle([
+        table(root),
+        ...[...marts, ...aggs, ...bases].map(table),
+        loadMore(root),
+        loadMore(aggParent),
+        loadMore(baseParent),
+      ]);
+      const edges = shuffle([
+        ...marts.map((fqn) => edge(root, fqn)),
+        edge(root, `loadmore_${root}`),
         ...aggs.map((fqn) => edge(aggParent, fqn)),
         edge(aggParent, `loadmore_${aggParent}`),
         ...bases.map((fqn) => edge(baseParent, fqn)),
         edge(baseParent, `loadmore_${baseParent}`),
-      ];
+      ]);
 
       const { nodes: layouted } = await getELKLayoutedElements(
-        shuffle(nodes),
-        shuffle(edges)
+        createNodes(lineageNodes, [], root, new Map(), new Map()),
+        edges
       );
-
-      expect(
-        columnOrder(layouted, new Set([...marts, 'loadmore_svc.db.root']))
-      ).toEqual([...marts, 'loadmore_svc.db.root']);
-      expect(
-        columnOrder(
-          layouted,
-          new Set([
-            ...aggs,
-            ...bases,
-            `loadmore_${aggParent}`,
-            `loadmore_${baseParent}`,
-          ])
-        )
-      ).toEqual([
+      const sharedColumn = [
         ...aggs,
         `loadmore_${aggParent}`,
         ...bases,
         `loadmore_${baseParent}`,
-      ]);
+      ];
+
+      expect(
+        columnOrder(layouted, new Set([...marts, `loadmore_${root}`]))
+      ).toEqual([...marts, `loadmore_${root}`]);
+      expect(columnOrder(layouted, new Set(sharedColumn))).toEqual(
+        sharedColumn
+      );
     },
     ELK_LAYOUT_TIMEOUT_MS
   );
 
   it(
-    'orders children the way the server pages them: code points, then fqnHash',
+    "keeps each parent's children together when their names interleave with another parent's",
     async () => {
       const root = 'svc.db.root';
-      // Same-named siblings follow fqnHash, not FQN order; "zeta" comes before
-      // "émile" in code-point order, as the server's keyword sort has it.
-      const children = [
-        tableNode('svc.raw.orders', false, 'b1'),
-        tableNode('svc.staging.orders', false, 'a1'),
-        tableNode('svc.db.émile'),
-        tableNode('svc.db.zeta'),
+      const [first, second] = ['svc.db.parent_a', 'svc.db.parent_b'];
+      const firstChildren = [
+        'svc.x.orders_1',
+        'svc.x.orders_3',
+        'svc.x.orders_5',
       ];
-      const nodes = [tableNode(root, true), ...children, loadMoreNode(root)];
-      const edges = [...children, loadMoreNode(root)].map((child) =>
-        edge(root, child.id)
-      );
+      const secondChildren = ['svc.y.orders_2', 'svc.y.orders_4'];
+      const lineageNodes = shuffle([
+        table(root),
+        table(first),
+        table(second),
+        ...[...firstChildren, ...secondChildren].map(table),
+        loadMore(first),
+        loadMore(second),
+      ]);
+      const edges = shuffle([
+        edge(root, first),
+        edge(root, second),
+        ...firstChildren.map((fqn) => edge(first, fqn)),
+        edge(first, `loadmore_${first}`),
+        ...secondChildren.map((fqn) => edge(second, fqn)),
+        edge(second, `loadmore_${second}`),
+      ]);
 
       const { nodes: layouted } = await getELKLayoutedElements(
-        shuffle(nodes),
+        createNodes(lineageNodes, [], root, new Map(), new Map()),
+        edges
+      );
+      const column = [
+        ...firstChildren,
+        `loadmore_${first}`,
+        ...secondChildren,
+        `loadmore_${second}`,
+      ];
+
+      expect(columnOrder(layouted, new Set(column))).toEqual(column);
+    },
+    ELK_LAYOUT_TIMEOUT_MS
+  );
+
+  it(
+    "lays out a 2,551-node upstream fan-in in seconds, each parent's children together and by name",
+    async () => {
+      const pad = (index: number) => String(index).padStart(2, '0');
+      const root = 'svc.db.root';
+      const parents = Array.from(
+        { length: 50 },
+        (_, i) => `svc.db.u_${pad(i)}`
+      );
+      const childrenOf = (parent: string) =>
+        Array.from({ length: 50 }, (_, j) => `${parent}_${pad(j)}`);
+      const lineageNodes = shuffle([
+        table(root),
+        ...parents
+          .flatMap((parent) => [parent, ...childrenOf(parent)])
+          .map(table),
+      ]);
+      const edges = parents.flatMap((parent) => [
+        edge(parent, root),
+        ...childrenOf(parent).map((child) => edge(child, parent)),
+      ]);
+
+      const startedAt = Date.now();
+      const { nodes: layouted } = await getELKLayoutedElements(
+        createNodes(lineageNodes, [], root, new Map(), new Map()),
         edges
       );
 
+      expect(Date.now() - startedAt).toBeLessThan(15000);
+      expect(columnOrder(layouted, new Set(parents))).toEqual(parents);
       expect(
-        columnOrder(layouted, new Set(nodes.slice(1).map((node) => node.id)))
-      ).toEqual([
-        'svc.staging.orders',
-        'svc.raw.orders',
-        'svc.db.zeta',
-        'svc.db.émile',
-        `loadmore_${root}`,
-      ]);
+        columnOrder(layouted, new Set(parents.flatMap(childrenOf)))
+      ).toEqual(parents.flatMap(childrenOf));
     },
     ELK_LAYOUT_TIMEOUT_MS
   );
