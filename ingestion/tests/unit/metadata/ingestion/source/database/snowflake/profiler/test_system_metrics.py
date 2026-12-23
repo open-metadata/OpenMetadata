@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, Mock, create_autospec, patch
 
 import pytest
@@ -25,12 +25,19 @@ from metadata.profiler.metrics.system.snowflake.system import (
     _cache,
     _parse_query,
 )
+from metadata.profiler.metrics.system.system import SystemMetricsWindow
 from metadata.utils.profiler_utils import get_identifiers_from_string
+
+WINDOW = SystemMetricsWindow.for_run(datetime(2024, 1, 1, tzinfo=timezone.utc), 2)
 
 
 @pytest.mark.parametrize(
-    "schema_name",
-    ["test_schema", PUBLIC_SCHEMA, None],
+    "schema_name, expected_search_paths",
+    [
+        ("test_schema", "[db.test_schema.test_table] OR [db.PUBLIC.test_table]"),
+        (PUBLIC_SCHEMA, "[db.PUBLIC.test_table]"),
+        (None, "[db.PUBLIC.test_table]"),
+    ],
 )
 @pytest.mark.parametrize(
     "existing_tables",
@@ -41,7 +48,7 @@ from metadata.utils.profiler_utils import get_identifiers_from_string
         [],
     ],
 )
-def test_resolve_snoflake_fqn(schema_name, existing_tables):
+def test_resolve_snoflake_fqn(schema_name, expected_search_paths, existing_tables):
     def expected_result(schema_name, existing_tables):
         if len(existing_tables) == 0:
             return RuntimeError
@@ -64,8 +71,9 @@ def test_resolve_snoflake_fqn(schema_name, existing_tables):
     resolver.show_tables = mock_show_tables
     expected = expected_result(schema_name, existing_tables)
     if expected == RuntimeError:  # noqa: E721
-        with pytest.raises(expected):
+        with pytest.raises(expected) as exc_info:
             resolver.resolve_implicit_fqn("db", schema_name, "test_table")
+        assert str(exc_info.value) == f"Could not find the table {expected_search_paths}."
     else:
         result = resolver.resolve_implicit_fqn("db", schema_name, "test_table")
         assert result == expected
@@ -210,6 +218,7 @@ class TestSnowflakeSystemMetricsComputerDynamicTable:
         dynamic_table_entity,
     ):
         computer = SnowflakeSystemMetricsComputer(
+            window=WINDOW,
             session=mock_session,
             runner=mock_runner,
             service_connection_config=mock_service_connection_config,
@@ -225,6 +234,7 @@ class TestSnowflakeSystemMetricsComputerDynamicTable:
         regular_table_entity,
     ):
         computer = SnowflakeSystemMetricsComputer(
+            window=WINDOW,
             session=mock_session,
             runner=mock_runner,
             service_connection_config=mock_service_connection_config,
@@ -240,6 +250,7 @@ class TestSnowflakeSystemMetricsComputerDynamicTable:
         dynamic_table_entity,
     ):
         computer = SnowflakeSystemMetricsComputer(
+            window=WINDOW,
             session=mock_session,
             runner=mock_runner,
             service_connection_config=mock_service_connection_config,
@@ -279,6 +290,7 @@ class TestSnowflakeSystemMetricsComputerDynamicTable:
         dynamic_table_entity,
     ):
         computer = SnowflakeSystemMetricsComputer(
+            window=WINDOW,
             session=mock_session,
             runner=mock_runner,
             service_connection_config=mock_service_connection_config,
@@ -310,6 +322,7 @@ class TestSnowflakeSystemMetricsComputerDynamicTable:
         dynamic_table_entity,
     ):
         computer = SnowflakeSystemMetricsComputer(
+            window=WINDOW,
             session=mock_session,
             runner=mock_runner,
             service_connection_config=mock_service_connection_config,
@@ -341,6 +354,7 @@ class TestSnowflakeSystemMetricsComputerDynamicTable:
         dynamic_table_entity,
     ):
         computer = SnowflakeSystemMetricsComputer(
+            window=WINDOW,
             session=mock_session,
             runner=mock_runner,
             service_connection_config=mock_service_connection_config,
@@ -374,6 +388,7 @@ class TestSnowflakeSystemMetricsComputerDynamicTable:
         dynamic_table_entity,
     ):
         computer = SnowflakeSystemMetricsComputer(
+            window=WINDOW,
             session=mock_session,
             runner=mock_runner,
             service_connection_config=mock_service_connection_config,

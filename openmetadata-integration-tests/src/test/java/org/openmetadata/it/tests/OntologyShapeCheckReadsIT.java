@@ -112,9 +112,9 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
           " lock in share mode");
 
   /** Every statement of one read of the draft, as an administrator, and of the active release. */
-  private static final int DRAFT_STATEMENTS = 53;
+  private static final int DRAFT_STATEMENTS = 50;
 
-  private static final int RELEASE_STATEMENTS = 62;
+  private static final int RELEASE_STATEMENTS = 59;
 
   /**
    * The same reads when the identity binding of every class a part names has a row filter. The
@@ -419,7 +419,10 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
 
     assertEquals(counts.getFirst(), counts.get(1), counts.toString());
     assertEquals(counts.get(2), counts.get(3), counts.toString());
-    assertEquals(List.of(5, 5, 33, 33), counts);
+    // An accepted check's test case is read with the reviewers its suite passes down. With Redis
+    // on, the suite table's service and one relationship of it come from the cache.
+    final int accepted = CacheBundle.getCachedReadBundle() == null ? 45 : 43;
+    assertEquals(List.of(5, 5, accepted, accepted), counts);
   }
 
   /**

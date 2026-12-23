@@ -463,6 +463,68 @@ describe(
       ).toBeNull();
     });
 
+    test('group by layer puts each layer in its own column, in layer order', async () => {
+      // By depth UP_2 is drawn first and DOWN_2 last. The layers run the other
+      // way: bronze is DOWN_2, silver the root, gold UP_2.
+      await openLineage({
+        upstreamDepth: 2,
+        downstreamDepth: 2,
+        architectureLayers: [
+          { name: 'bronze', fqnPatterns: [DOWN_2.fullyQualifiedName] },
+          { name: 'silver', fqnPatterns: [ROOT.fullyQualifiedName] },
+          { name: 'gold', fqnPatterns: [UP_2.fullyQualifiedName] },
+        ],
+      });
+      const xOf = (doc: LineageDoc) =>
+        (node(doc).element() as HTMLElement).getBoundingClientRect().x;
+
+      await expect.element(node(DOWN_2)).toBeVisible();
+      expect(xOf(UP_2)).toBeLessThan(xOf(DOWN_2));
+      // The legend and its toggle come with the overlay.
+      await expect
+        .element(page.getByTestId('architecture-layer-legend'))
+        .not.toBeInTheDocument();
+
+      await userEvent.click(page.getByTestId('lineage-layer-btn'));
+      await userEvent.click(page.getByTestId('lineage-layer-architecture-btn'));
+      await userEvent.keyboard('{Escape}');
+
+      const legend = page.getByTestId('architecture-layer-legend');
+      const groupByLayer = legend.getByRole('switch', {
+        name: 'Group by layer',
+      });
+
+      await expect.element(legend).toHaveTextContent('bronze');
+      await expect.element(legend).toHaveTextContent('gold');
+
+      await userEvent.click(legend.getByText('Group by layer'));
+
+      await expect.element(groupByLayer).toBeChecked();
+      await expect.poll(() => xOf(DOWN_2) < xOf(ROOT)).toBe(true);
+      expect(xOf(ROOT)).toBeLessThan(xOf(UP_2));
+
+      // The edge canvas draws a column for each layer, under the edges.
+      const edgeCanvas = () =>
+        document.querySelector('.lineage-canvas-container canvas');
+
+      await expect
+        .poll(() => edgeCanvas()?.getAttribute('data-architecture-layer-bands'))
+        .toBe('bronze,silver,gold');
+
+      // A node with no layer stays without a tag, in its upstream node's column.
+      expect(
+        node(UP_1).getByTestId('architecture-layer-tag').query()
+      ).toBeNull();
+
+      await userEvent.click(legend.getByText('Group by layer'));
+
+      await expect.element(groupByLayer).not.toBeChecked();
+      await expect.poll(() => xOf(UP_2) < xOf(DOWN_2)).toBe(true);
+      expect(edgeCanvas()?.hasAttribute('data-architecture-layer-bands')).toBe(
+        false
+      );
+    });
+
     test('the time filter sends its window, and switching views reuses the loaded graph', async () => {
       const calls = await openLineage(
         { upstreamDepth: 1, downstreamDepth: 1 },

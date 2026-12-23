@@ -2821,6 +2821,15 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
         createSchemaUnderDatabase(ns, "dp_ml_schema", database);
     Table inheritedTable = createChildTable(ns, "dp_ml_t1", schema, null);
     Table explicitTable = createChildTable(ns, "dp_ml_t2", schema, marketing);
+    final DatabaseSchema nearerSchema =
+        SdkClients.adminClient()
+            .databaseSchemas()
+            .create(
+                new CreateDatabaseSchema()
+                    .withName(ns.shortPrefix("dp_ml_nearer_schema"))
+                    .withDatabase(database.getFullyQualifiedName())
+                    .withDomains(List.of(marketing.getFullyQualifiedName())));
+    final Table throughNearerSchema = createChildTable(ns, "dp_ml_t3", nearerSchema, null);
 
     CreateDataProduct create =
         new CreateDataProduct()
@@ -2842,6 +2851,14 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
     dataProduct.setDomains(List.of(hr.getEntityReference()));
     patchEntity(dataProduct.getId().toString(), dataProduct);
 
+    assertEquals(
+        marketing.getId(),
+        SdkClients.adminClient()
+            .tables()
+            .get(throughNearerSchema.getId().toString(), "domains")
+            .getDomains()
+            .getFirst()
+            .getId());
     Awaitility.await("Wait for multi-level inherited-domain search propagation")
         .atMost(Duration.ofSeconds(30))
         .pollDelay(Duration.ZERO)
@@ -2862,6 +2879,10 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
                   explicitTable.getId(),
                   marketing,
                   "Grandchild table with an explicit domain should keep it in search");
+              assertSingleSearchDomain(
+                  throughNearerSchema.getId(),
+                  marketing,
+                  "Grandchild table should keep the domain inherited from its schema");
             });
   }
 

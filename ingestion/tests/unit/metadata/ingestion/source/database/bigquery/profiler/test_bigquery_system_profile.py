@@ -16,14 +16,17 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from google.cloud.bigquery import DatasetReference, TableReference
+from google.cloud.bigquery.dataset import DatasetReference
+from google.cloud.bigquery.table import TableReference
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from metadata.generated.schema.entity.data.table import DmlOperationType
 from metadata.generated.schema.entity.services.connections.database.bigQueryConnection import BigQueryConnection
+from metadata.generated.schema.metadataIngestion.databaseServiceProfilerPipeline import DatabaseServiceProfilerPipeline
 from metadata.profiler.metrics.system.bigquery import system
 from metadata.profiler.metrics.system.bigquery.system import BigQuerySystemMetricsComputer
+from metadata.profiler.metrics.system.system import SystemMetricsWindow
 from metadata.utils.time_utils import datetime_to_timestamp
 
 START = datetime(2026, 1, 2, 12, 0, tzinfo=timezone.utc)
@@ -43,10 +46,11 @@ def _computer(rows):
             "credentials": CREDENTIALS,
             "billingProjectId": "billing-project",
             "usageLocation": "EU",
-            "systemMetricsJobProjectIds": ["extra-project"],
         }
     )
-    return BigQuerySystemMetricsComputer(session, DESTINATION, config, START)
+    return BigQuerySystemMetricsComputer(
+        session, DESTINATION, config, SystemMetricsWindow.for_run(START, 2), ["extra-project"]
+    )
 
 
 def test_dml_jobs_in_the_same_millisecond_share_one_profile_per_operation():
@@ -132,14 +136,23 @@ def test_failed_job_page_reports_scope_after_an_earlier_row():
         _computer(interrupted_scan()).get_system_metrics()
 
 
+def test_pipeline_accepts_bounded_history_without_enabling_system_by_default():
+    config = DatabaseServiceProfilerPipeline.model_validate(
+        {"systemMetricsLookbackDays": 30, "systemMetricsJobProjectIds": ["extra-project"]}
+    )
+    assert config.systemMetricsLookbackDays == 30
+    assert config.systemMetricsJobProjectIds == ["extra-project"]
+    assert config.metrics and "system" not in [m.value for m in config.metrics]
+    assert DatabaseServiceProfilerPipeline().systemMetricsLookbackDays == 2
+
+
 @pytest.mark.parametrize(
     "setting",
     [
         {"systemMetricsLookbackDays": 0},
         {"systemMetricsLookbackDays": 31},
-        {"systemMetricsJobProjectIds": ["proj"] * 11},
     ],
 )
-def test_connection_config_rejects_an_unbounded_job_history_scope(setting):
+def test_pipeline_config_rejects_invalid_lookback_days(setting):
     with pytest.raises(ValidationError):
-        BigQueryConnection.model_validate({"credentials": CREDENTIALS, **setting})
+        DatabaseServiceProfilerPipeline.model_validate(setting)

@@ -1,7 +1,8 @@
 # Incident state history uses bounded keyset pages when a limit is supplied
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-28 (initial); v2 2026-12-18 (authorize history before paging)
+- **Revisions:** v1 2026-10-28 (initial); v2 2026-12-18 (authorize history before paging); v3 2026-12-22 (the
+  task panel reads complete histories)
 - **Deciders:** OpenMetadata maintainers
 - **Guard:** `IncidentHistorySqlIT`, `TestCaseResolutionStatusRepositoryTest`,
   `StaleIncidentStatusIT.historyLimitAndCursorKeepOlderEventsReachable`, and
@@ -37,8 +38,11 @@ continuation mechanism so existing timeline events remain accessible.
   an orphan, they scan batches of 100. Bounded history scans use `max(remaining requested events,
   100)` after encountering orphans, plus one lookahead row. The value 100 is an internal tuning
   choice that reduces round trips while bounding prefetched JSON; it is not a client guarantee.
-- The timeline merges loaded pages by record ID in ascending `(timestamp, id)` order. Loading
-  older events preserves the latest status, and the load-more control disappears at exhaustion.
+- The `TaskTabNew` timeline merges loaded pages by record ID in ascending `(timestamp, id)` order.
+  Loading older events preserves the latest status, and the load-more control disappears at
+  exhaustion.
+- The task panel (`TaskDetailPanel`: the Inbox and the test case Incident tab) omits `limit` and
+  reads the complete history, so its timeline has no load-more control.
 
 ## Consequences
 

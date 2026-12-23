@@ -106,6 +106,7 @@ VERSIONS = {
     "kafka-connect": "kafka-connect-py==0.10.11",
     "griffe2md": "griffe2md~=1.2",
     "factory-boy": "factory-boy~=3.3.3",
+    "testcontainers": "testcontainers~=4.15.0",
     "rarfile": "rarfile~=4.2",
     "py7zr": "py7zr~=1.1.3",
     "brotli": "Brotli>=1.2.1",  # CVE-2026-111497; py7zr only requires >=1.2.0
@@ -547,7 +548,7 @@ test_unit = {
     "dirty-equals",
     "faker==37.1.0",  # The version needs to be fixed to prevent flaky tests!
     # TODO: Remove once no unit test requires testcontainers
-    "testcontainers",
+    VERSIONS["testcontainers"],
     VERSIONS["factory-boy"],
     *plugins["exasol"],
     *plugins["mcp"],
@@ -603,7 +604,7 @@ test = {
     VERSIONS["pydoris"],
     VERSIONS["starrocks"],
     *plugins["vertica"],
-    "testcontainers~=4.8.0",
+    VERSIONS["testcontainers"],
     # S3 client for the S3Proxy-backed object-storage test containers
     "minio==7.2.5",
     *plugins["mlflow"],

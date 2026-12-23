@@ -91,6 +91,7 @@ const AddKPIPage = () => {
 
   const handleSubmit = async (values: KPIFormValues) => {
     const { metricType } = values;
+    const displayName = values.displayName?.trim() || undefined;
     const startDate = values.startDate?.valueOf() ?? 0;
     const endDate = values.endDate?.valueOf() ?? 0;
 
@@ -102,8 +103,12 @@ const AddKPIPage = () => {
     const formData: CreateKpiRequest = {
       dataInsightChart: dataInsightChart,
       description: values.description,
-      name: kebabCase(`${values.displayName ?? ''} ${metricType}`),
-      displayName: values.displayName,
+      // This form offers only charts without a KPI (filterChartOptions), so
+      // naming a KPI after its chart keeps the name unique when the display
+      // name is blank or reused on another chart. The server does not enforce
+      // one KPI per chart, so an API caller can still collide.
+      name: kebabCase(`${displayName ?? ''} ${values.chartType} ${metricType}`),
+      displayName,
       startDate,
       endDate,
       metricType,

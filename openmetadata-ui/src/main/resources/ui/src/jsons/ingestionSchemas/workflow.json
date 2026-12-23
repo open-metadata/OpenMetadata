@@ -1222,6 +1222,22 @@
                   "default": 43200,
                   "title": "Timeout (in sec.)"
                 },
+                "systemMetricsJobProjectIds": {
+                  "title": "System Metrics Jobs Project IDs",
+                  "description": "Only the system metric uses this list of additional BigQuery projects that run jobs against these tables. The billing project (or the table project if unset) is always included. The profiler needs bigquery.jobs.listAll in each project.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "systemMetricsLookbackDays": {
+                  "title": "System Metrics Lookback Days",
+                  "description": "Number of UTC calendar days of activity to collect for the system metric (1–30), including the day the run starts. The default of 2 covers today and yesterday in UTC. Available history depends on database retention.",
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 30,
+                  "default": 2
+                },
                 "metrics": {
                   "description": "List of metrics to compute. If empty, then all metrics will be computed",
                   "type": "array",
@@ -4451,7 +4467,7 @@
                           "description": "Override liveIndexSettings for specific entity types. Useful for large or specialized entities (e.g. 'container' on instances with 500k+ assets, 'queryCostRecord' for high-cardinality time series). Keys are entity type names; values override the global liveIndexSettings.",
                           "type": "object",
                           "additionalProperties": {
-                            "description": "Index settings applied to live (post-promote) search indexes. Tune for read freshness, durability, and HA. These do not affect bulk reindex throughput; bulkIndexOverrides controls that. number_of_shards is intentionally omitted — it can only be set at index creation time and the staged-index reindex flow uses the static mapping JSON for creation.",
+                            "description": "Index settings applied to live (post-promote) search indexes. Tune for read freshness, durability, and HA. These do not affect bulk reindex throughput; bulkIndexOverrides controls that. numberOfShards is applied when the staged index is created, since shards cannot change on an existing index.",
                             "javaType": "org.openmetadata.schema.system.IndexSettings",
                             "type": "object",
                             "additionalProperties": false,
@@ -4461,6 +4477,12 @@
                                 "description": "Replica shard count. 1 for HA on multi-node clusters; 0 for single-node.",
                                 "type": "integer",
                                 "minimum": 0
+                              },
+                              "numberOfShards": {
+                                "title": "Number of Shards",
+                                "description": "Primary shard count of the staged index, set when it is created. Unset keeps the cluster default (5 on AWS OpenSearch). 1 is enough for most catalogs and keeps single-node clusters under cluster.max_shards_per_node during a reindex.",
+                                "type": "integer",
+                                "minimum": 1
                               },
                               "refreshInterval": {
                                 "title": "Refresh Interval",
@@ -8330,23 +8352,6 @@
                           "description": "BigQuery location used for usage and profiler system metrics. Enter a multi-region such as `us` or `eu`, or the name of a single region.",
                           "type": "string",
                           "default": "us"
-                        },
-                        "systemMetricsJobProjectIds": {
-                          "title": "System Metrics Jobs Project IDs",
-                          "description": "Additional projects to query for BigQuery DML job history when collecting profiler system metrics. The billing project, or the profiled table's project when no billing project is configured, is always included.",
-                          "type": "array",
-                          "items": {
-                            "type": "string"
-                          },
-                          "maxItems": 10
-                        },
-                        "systemMetricsLookbackDays": {
-                          "title": "System Metrics Lookback Days",
-                          "description": "Number of UTC calendar dates of BigQuery DML job history to collect for profiler system metrics, including the date the profiler run starts.",
-                          "type": "integer",
-                          "minimum": 1,
-                          "maximum": 30,
-                          "default": 2
                         },
                         "connectionOptions": {
                           "title": "Connection Options",
@@ -20490,7 +20495,7 @@
                     },
                     {
                       "title": "LobsterConnection",
-                      "description": "Lobster Connection Config. Reads the profile exports (QuickReport and per-profile XML exports) that Lobster_data writes, from a local folder, an S3 bucket or an Azure Blob container.",
+                      "description": "Lobster Connection Config. Reads the Lobster_data profiles either from the exports Lobster writes (QuickReport and per-profile XML exports) in a local folder, an S3 bucket or an Azure Blob container, or from a Lobster database, which also holds the run history.",
                       "type": "object",
                       "javaType": "org.openmetadata.schema.services.connections.pipeline.LobsterConnection",
                       "definitions": {
@@ -20515,9 +20520,9 @@
                           "$ref": "#/definitions/source/properties/serviceConnection/oneOf/5/properties/config/oneOf/28/definitions/LobsterType",
                           "default": "Lobster"
                         },
-                        "exportConnection": {
-                          "title": "Lobster Exports Location (Local Path, S3 Bucket or Azure Blob Container)",
-                          "description": "Where the Lobster QuickReport and ExportProfiles XML files are stored.",
+                        "connection": {
+                          "title": "Lobster Connection (Local Path, S3 Bucket, Azure Blob Container or Lobster Database)",
+                          "description": "Where to read the Lobster profiles from: the location of the QuickReport and ExportProfiles XML files, or a Lobster database. Every .xml file in an export location is read, so it must hold only Lobster exports. The database is only read, so a login with read access is enough. Run history is ingested only from the database.",
                           "oneOf": [
                             {
                               "$ref": "#/definitions/source/properties/serviceConnection/oneOf/7/properties/config/oneOf/0"
@@ -20527,13 +20532,22 @@
                             },
                             {
                               "$ref": "#/definitions/source/properties/serviceConnection/oneOf/5/properties/config/oneOf/28/definitions/localExportPath"
+                            },
+                            {
+                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/16"
                             }
                           ]
                         },
-                        "exportFileFilterPattern": {
-                          "title": "Export File Filter Pattern",
-                          "description": "Regex to include or exclude export files by their path relative to the location root. Only files ending in .xml are read.",
-                          "$ref": "#/definitions/workflowConfig/properties/openMetadataServerConfig/properties/tableFilterPattern"
+                        "pipelineFilterPattern": {
+                          "description": "Regex exclude pipelines.",
+                          "$ref": "#/definitions/workflowConfig/properties/openMetadataServerConfig/properties/tableFilterPattern",
+                          "title": "Default Pipeline Filter Pattern"
+                        },
+                        "databaseAliasMap": {
+                          "title": "Database Alias Map",
+                          "description": "JSON object mapping a Lobster database alias to the OpenMetadata database service, or service.database, that holds its tables. A profile's input SQL is then looked up there; an alias that is not listed, or not found, is searched in every lineageInformation.dbServiceNames service. Alias names match in any case. Example: {\"erp_alias\": \"erp_mssql.ERP\"}",
+                          "type": "string",
+                          "default": "{}"
                         },
                         "hostPort": {
                           "expose": true,
@@ -20549,7 +20563,7 @@
                       },
                       "additionalProperties": false,
                       "required": [
-                        "exportConnection"
+                        "connection"
                       ]
                     }
                   ]

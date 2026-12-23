@@ -99,16 +99,21 @@ const pick = async (trigger: Locator, name: string) => {
 };
 
 /**
- * Closes `combobox`'s list if picking left it open. An Escape with the list
- * already shut would reach the settings modal and ask to discard the form.
+ * Closes `combobox`'s list if picking left it open, by moving focus away as a
+ * click elsewhere would. Not Escape: a list that shuts between a check and the
+ * key press (a search landing) lets the Escape reach the settings modal, which
+ * asks to discard the form. A blur is harmless when the list is already shut.
  */
 const closeList = async (combobox: Locator) => {
-  if (combobox.element().getAttribute('aria-expanded') === 'true') {
-    await userEvent.keyboard('{Escape}');
-  }
+  (combobox.element() as HTMLElement).blur();
 
   await expect.element(combobox).not.toHaveAttribute('aria-expanded', 'true');
 };
+
+/** A click a re-render made miss: the option detached or never became clickable. */
+const isMissedClick = (error: unknown) =>
+  error instanceof Error &&
+  /timeout|detached|not attached/i.test(error.message);
 
 const chooseSource = async (name: string) => {
   const combobox = byTestId('source-select').getByRole('combobox');
@@ -119,11 +124,41 @@ const chooseSource = async (name: string) => {
 
 /** Types `text` into the search field `testId` and picks `option` from what it finds. */
 const searchAndPick = async (testId: string, text: string, option: string) => {
-  const input = byTestId(testId).getByRole('combobox');
+  const field = byTestId(testId);
+  const input = field.getByRole('combobox');
+  const chip = field
+    .getByTestId('autocomplete-selected-item')
+    .getByText(option, { exact: true });
   await userEvent.fill(input, text);
-  await userEvent.click(
-    page.getByRole('option', { name: option, exact: true })
-  );
+
+  // The field's debounced search re-renders the list when it lands, and a click
+  // inside that re-render is lost. The chip confirms the pick; only a pick that
+  // did not stick is made again (onItemInserted ignores a repeat).
+  await expect
+    .poll(
+      async () => {
+        const listbox = input.element().getAttribute('aria-controls');
+        if (!chip.query() && listbox) {
+          await userEvent
+            .click(
+              page
+                .getByCSS(`[id="${listbox}"]`)
+                .getByRole('option', { name: option, exact: true }),
+              { timeout: scaled(2_000) }
+            )
+            .catch((error: unknown) => {
+              if (!isMissedClick(error)) {
+                throw error;
+              }
+            });
+        }
+
+        return chip.query() !== null;
+      },
+      { timeout: scaled(10_000), interval: 300 }
+    )
+    .toBe(true);
+
   await closeList(input);
 };
 

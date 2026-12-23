@@ -21,6 +21,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.type.EntitiesEdge;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
@@ -32,6 +33,7 @@ import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
+import org.openmetadata.service.util.SharedInheritanceScope;
 
 /**
  * Resolves the ends a lineage route names and authorizes them, reading each end once.
@@ -80,11 +82,41 @@ public final class LineageEdgeAccess {
       LineageEnd to,
       MetadataOperation operation) {
     boolean admin = isAdmin.test(securityContext);
-    ResolvedEnd resolvedFrom = resolve(from, admin);
-    ResolvedEnd resolvedTo = resolve(to, admin);
-    authorize(securityContext, resolvedFrom, operation);
-    authorize(securityContext, resolvedTo, operation);
-    return new ResolvedEdge(resolvedFrom.reference(), resolvedTo.reference());
+    try (SharedInheritanceScope ignored = SharedInheritanceScope.open()) {
+      ResolvedEnd resolvedFrom = resolve(from, admin);
+      ResolvedEnd resolvedTo = resolve(to, admin);
+      authorize(securityContext, resolvedFrom, operation);
+      authorize(securityContext, resolvedTo, operation);
+      return new ResolvedEdge(resolvedFrom.reference(), resolvedTo.reference());
+    }
+  }
+
+  /**
+   * Resolves and authorizes {@code from} before it looks {@code to} up, so a caller refused on the
+   * first end is not told whether the second exists.
+   */
+  ResolvedEdge resolveAndAuthorizeInTurn(
+      final SecurityContext securityContext,
+      final LineageEnd from,
+      final LineageEnd to,
+      final MetadataOperation operation) {
+    try (SharedInheritanceScope ignored = SharedInheritanceScope.open()) {
+      final EntityReference resolvedFrom = resolveAndAuthorize(securityContext, from, operation);
+      final EntityReference resolvedTo = resolveAndAuthorize(securityContext, to, operation);
+      return new ResolvedEdge(resolvedFrom, resolvedTo);
+    }
+  }
+
+  /** Authorizes both ends of an edge named by id, loading the ancestors they share once. */
+  public static void authorizeEdge(
+      final Authorizer authorizer,
+      final SecurityContext context,
+      final EntitiesEdge edge,
+      final MetadataOperation operation) {
+    try (SharedInheritanceScope ignored = SharedInheritanceScope.open()) {
+      authorizeReference(authorizer, context, edge.getFromEntity(), operation);
+      authorizeReference(authorizer, context, edge.getToEntity(), operation);
+    }
   }
 
   EntityReference resolveAndAuthorize(

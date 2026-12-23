@@ -291,9 +291,9 @@ const MemoryModalHeader: FC<MemoryModalHeaderProps> = ({
     </div>
     <div className="tw:flex tw:flex-col tw:gap-0.5 tw:flex-1">
       <div className="tw:max-w-112">
-        <Typography ellipsis size="text-lg" weight="semibold">
+        <Dialog.Title ellipsis size="text-lg">
           {modalTitle}
-        </Typography>
+        </Dialog.Title>
       </div>
       {memoryToEdit?.owners?.[0]?.name && (
         <Box align="center" gap={1} wrap="wrap">
@@ -1277,7 +1277,6 @@ const CreateMemoryModal: FC<CreateMemoryModalProps> = ({
         <Dialog
           data-testid="memory-modal"
           showCloseButton={!decidingStatus}
-          title=""
           width={600}
           onClose={handleClose}>
           <Dialog.Content className="tw:p-0! tw:min-h-[92vh]">
