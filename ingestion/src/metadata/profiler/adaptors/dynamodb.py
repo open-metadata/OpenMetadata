@@ -39,7 +39,16 @@ class DynamoDB(NoSQLAdaptor):
         scan_kwargs: dict[str, Any] = {"Limit": limit}
         if columns:
             attribute_names = {f"#col{index}": model_str(column.name) for index, column in enumerate(columns)}
-            scan_kwargs["ProjectionExpression"] = ", ".join(attribute_names)
+            projection = ", ".join(attribute_names)
+            if len(projection.encode("utf-8")) > 4096:
+                # DynamoDB limits expressions to 4 KB; filter wide scans locally.
+                requested_names = set(attribute_names.values())
+                response = table.scan(**scan_kwargs)
+                return [
+                    {name: value for name, value in item.items() if name in requested_names}
+                    for item in response["Items"]
+                ]
+            scan_kwargs["ProjectionExpression"] = projection
             scan_kwargs["ExpressionAttributeNames"] = attribute_names
         response = table.scan(**scan_kwargs)
         return response["Items"]

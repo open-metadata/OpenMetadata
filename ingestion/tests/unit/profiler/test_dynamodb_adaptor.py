@@ -63,3 +63,20 @@ def test_scan_without_columns_preserves_full_scan(dynamodb):
 
         assert DynamoDB(dynamodb).scan(table, [], 5) == [{"id": "event-1"}]
         stubber.assert_no_pending_responses()
+
+
+def test_scan_filters_requested_columns_when_projection_is_too_large(dynamodb):
+    table = Table(
+        id=uuid4(),
+        name="events",
+        columns=[Column(name=ColumnName(f"field{i}"), dataType=DataType.STRING) for i in range(468)],
+    )
+    with Stubber(dynamodb.meta.client) as stubber:
+        stubber.add_response(
+            "scan",
+            {"Items": [{"field0": {"S": "first"}, "field467": {"S": "last"}, "extra": {"S": "ignored"}}]},
+            {"TableName": "events", "Limit": 5},
+        )
+
+        assert DynamoDB(dynamodb).scan(table, table.columns, 5) == [{"field0": "first", "field467": "last"}]
+        stubber.assert_no_pending_responses()
