@@ -32,4 +32,4 @@ The BigQuery project list has no application-level count limit. A pipeline can c
 
 ## Amendment — 2026-12-23
 
-For [#41600](https://github.com/open-metadata/OpenMetadata/issues/41600), one regional query per table combines all configured projects, deduplicates jobs, and sums positive effects by millisecond and operation. The worker reads pages of those totals, so the 50,000-job input limit no longer applies. The worker still collects the complete output before publishing it, so the 10,000-bucket limit remains.
+For [#41600](https://github.com/open-metadata/OpenMetadata/issues/41600), one regional query per table combines all configured projects, deduplicates jobs, and sums positive effects by millisecond and operation. The worker reads pages of those totals, so there is no longer a job count limit within the configured window. This replaces the 50,000-job input cap. The worker still collects the complete output before publishing it. If a table produces more than 10,000 bins, the scan fails and the worker publishes no system profile for that table.

@@ -353,7 +353,7 @@ SYSTEM_METRICS = """
     )
     WHERE IF(
         affected NOT BETWEEN {minimum} AND {maximum},
-        ERROR(CONCAT('BigQuery ', operation, ' row count ', affected, ' is outside the rowsAffected range')),
+        ERROR(CONCAT('BigQuery ', operation, ' row count ', CAST(affected AS STRING), ' is outside the rowsAffected range')),
         affected > 0
     )
     GROUP BY timestamp_ms, operation
