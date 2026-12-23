@@ -179,7 +179,6 @@ export const BETA_SERVICES = [
   DriveServiceType.SharePoint,
   DatabaseServiceType.Informix,
   MessagingServiceType.Nats,
-  DashboardServiceType.SapS4Hana,
   DatabaseServiceType.Data360,
   PipelineServiceType.Data360Pipeline,
   DatabaseServiceType.SapBw4Hana,
