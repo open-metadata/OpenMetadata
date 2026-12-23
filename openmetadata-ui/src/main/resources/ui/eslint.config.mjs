@@ -255,6 +255,12 @@ export default [
       'no-restricted-syntax': [
         'error',
         {
+          selector:
+            "CallExpression[callee.object.name='window'][callee.property.name='open'][arguments.1.value='_blank']:matches(:not([arguments.2]), [arguments.2.type='Literal'][arguments.2.value!=/noopener|noreferrer/])",
+          message:
+            "Pass 'noopener,noreferrer' as the third argument when window.open opens a new tab, so the new page gets no window.opener.",
+        },
+        {
           selector: 'Literal[value=/(^|[\\s:!])ring-/]',
           message:
             'Do not use Tailwind `ring-*` to draw an edge — it compiles to box-shadow, which WebKit does not pixel-snap, so it thins/vanishes in Safari when zoomed. Use `border-*`, or `outline-1 -outline-offset-1 outline-<token>`. Where the outline is already the focus ring, use `borderAfter` + `after:outline-<token>`. See docs/colors.md §2.3.1.',

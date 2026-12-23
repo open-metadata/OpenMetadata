@@ -110,6 +110,17 @@ test('keeps production JSX checks and excludes Jest rules from production', asyn
   assert.equal(config.rules['jest/no-focused-tests'], undefined);
 });
 
+const restrictedSyntaxMessages = async (code) => {
+  const [result] = await eslint.lintText(code, { filePath: 'src/Example.ts' });
+
+  return result.messages
+    .filter(
+      ({ ruleId, message }) =>
+        ruleId === 'no-restricted-syntax' && message.includes('window.open')
+    )
+    .map(() => 1);
+};
+
 const newTabLinkRuleIds = async (code) => {
   const [result] = await eslint.lintText(code, { filePath: 'src/Example.tsx' });
 
@@ -117,6 +128,23 @@ const newTabLinkRuleIds = async (code) => {
     .map(({ ruleId }) => ruleId)
     .filter((ruleId) => ruleId === 'react/jsx-no-target-blank');
 };
+
+test('requires noopener when window.open opens a new tab', async () => {
+  for (const call of [
+    "window.open(url, '_blank');",
+    "window.open(url, '_blank', 'width=600');",
+  ]) {
+    assert.deepEqual(await restrictedSyntaxMessages(call), [1], call);
+  }
+
+  for (const call of [
+    "window.open(url, '_blank', 'noopener,noreferrer');",
+    "window.open(url, '_blank', 'noreferrer');",
+    "window.open(url, '_self');",
+  ]) {
+    assert.deepEqual(await restrictedSyntaxMessages(call), [], call);
+  }
+});
 
 test('requires rel on links that open in a new tab', async () => {
   for (const link of [
