@@ -83,6 +83,14 @@ const GlossarySettings = withPageSuspenseFallback(
   React.lazy(() => import('../governance/glossary/GlossarySettings'))
 );
 
+const MetricSettingsPage = withPageSuspenseFallback(
+  React.lazy(
+    () =>
+      import(
+        '../discovery/personal-space/Profile/tabs/platform-settings/MetricSettings'
+      )
+  )
+);
 const DefaultTimeFormatPage = withPageSuspenseFallback(
   React.lazy(
     () =>
@@ -1047,6 +1055,17 @@ const SettingsRouter = () => {
         path={getSettingPathRelative(
           GlobalSettingsMenuCategory.PREFERENCES,
           GlobalSettingOptions.GLOSSARY
+        )}
+      />
+      <Route
+        element={
+          <AdminProtectedRoute>
+            <MetricSettingsPage />
+          </AdminProtectedRoute>
+        }
+        path={getSettingPathRelative(
+          GlobalSettingsMenuCategory.PREFERENCES,
+          GlobalSettingOptions.METRICS
         )}
       />
       <Route

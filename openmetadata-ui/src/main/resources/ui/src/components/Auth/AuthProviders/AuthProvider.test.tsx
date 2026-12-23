@@ -1609,11 +1609,12 @@ describe('Sign-in routing', () => {
     await waitFor(() => expect(useNavigate()).toHaveBeenCalledWith('/'));
   });
 
-  it('stores the tenant default column order from the app configuration at login', async () => {
+  it('loads tenant column order and metric preferences at login', async () => {
     (getAppConfiguration as jest.Mock).mockImplementationOnce(() =>
       Promise.resolve({
         defaultAppMode: null,
         defaultColumnOrder: 'sourceOrder',
+        metricSettings: { customUnits: ['kWh'], defaultUnit: 'kWh' },
       })
     );
     renderProvider();
@@ -1625,6 +1626,7 @@ describe('Sign-in routing', () => {
     await waitFor(() =>
       expect(mockSetAppPreferences).toHaveBeenCalledWith({
         defaultColumnOrder: 'sourceOrder',
+        metricSettings: { customUnits: ['kWh'], defaultUnit: 'kWh' },
       })
     );
   });

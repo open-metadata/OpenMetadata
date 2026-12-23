@@ -18,6 +18,10 @@
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import {
+  MetricType as DefaultType,
+  MetricGranularity as DefaultGranularity,
+} from '../../../generated/api/configuration/appConfiguration';
 import { CreateMetric } from '../../../generated/api/data/createMetric';
 import {
   Language,
@@ -26,8 +30,13 @@ import {
   MetricType,
   UnitOfMeasurement,
 } from '../../../generated/entity/data/metric';
+import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { queryClient } from '../../../queryClient';
-import { entityConfig, servePickers } from '../entity-matrix/entityMatrix';
+import {
+  entityConfig,
+  pickSelectOption,
+  servePickers,
+} from '../entity-matrix/entityMatrix';
 import { makeMetric } from '../fixtures/dataAssets';
 import { serveEntity } from '../fixtures/entityPage';
 import { ADMIN, servePersona } from '../fixtures/personas';
@@ -79,16 +88,6 @@ const serveCreateFlow = () => {
   return { created, server };
 };
 
-const pick = async (fieldTestId: string, option: string) => {
-  const field = page.getByTestId(fieldTestId);
-  await userEvent.click(field.getByRole('button'));
-  await userEvent.click(
-    page.getByRole('option', { name: option, exact: true })
-  );
-
-  await expect.element(field).toHaveTextContent(option);
-};
-
 const unit = () => page.getByTestId('metric-definition-unit');
 
 const setUnit = async (option: string) => {
@@ -97,7 +96,7 @@ const setUnit = async (option: string) => {
 
   await expect.element(dialog).toBeVisible();
 
-  await pick('metric-definition-unit-select', option);
+  await pickSelectOption('metric-definition-unit-select', option);
   await userEvent.click(page.getByTestId('metric-definition-save'));
 
   await expect.element(dialog).not.toBeInTheDocument();
@@ -112,6 +111,14 @@ describe('Metric unit of measurement', () => {
     'creates a metric with a unit, then changes, removes and sets the unit again',
     async () => {
       const { created, server } = serveCreateFlow();
+      useApplicationStore.getState().setAppPreferences({
+        metricSettings: {
+          customUnits: ['kWh'],
+          defaultUnit: 'kWh',
+          defaultType: DefaultType.Count,
+          defaultGranularity: DefaultGranularity.Month,
+        },
+      });
       await renderApp('/metrics');
       await userEvent.click(
         page.getByTestId('create-metric').first(),
@@ -136,9 +143,22 @@ describe('Metric unit of measurement', () => {
         page.getByRole('textbox', { name: 'Description', exact: true }),
         `Test metric ${NAME}`
       );
-      await pick('granularity-select', 'Quarter');
-      await pick('metric-type-select', 'Sum');
-      await pick('unit-of-measurement-select', 'Events');
+
+      await expect
+        .element(page.getByTestId('granularity-select'))
+        .toHaveTextContent('Month');
+      await expect
+        .element(page.getByTestId('metric-type-select'))
+        .toHaveTextContent('Count');
+
+      await pickSelectOption('granularity-select', 'Quarter');
+      await pickSelectOption('metric-type-select', 'Sum');
+
+      await expect
+        .element(page.getByTestId('unit-of-measurement-select'))
+        .toHaveTextContent('kWh');
+
+      await pickSelectOption('unit-of-measurement-select', 'Euros (EUR)');
       await userEvent.fill(
         page.getByTestId('metric-code').getByRole('textbox'),
         CODE
@@ -152,7 +172,8 @@ describe('Metric unit of measurement', () => {
         description: expect.stringContaining(`Test metric ${NAME}`),
         granularity: MetricGranularity.Quarter,
         metricType: MetricType.Sum,
-        unitOfMeasurement: UnitOfMeasurement.Events,
+        unitOfMeasurement: UnitOfMeasurement.Other,
+        customUnitOfMeasurement: 'EUR',
         metricExpression: { code: CODE, language: Language.SQL },
       });
       await expect
@@ -160,11 +181,12 @@ describe('Metric unit of measurement', () => {
           timeout: scaled(60_000),
         })
         .toHaveTextContent(NAME);
-      await expect.element(unit()).toHaveTextContent('Events');
+      await expect.element(unit()).toHaveTextContent('EUR');
 
       await setUnit('Dollars');
 
       await expect.element(unit()).toHaveTextContent('Dollars');
+      expect(server.current().customUnitOfMeasurement).toBeUndefined();
       expect(server.patches).toHaveLength(1);
       expect(server.patches[0]).toContainEqual({
         op: 'replace',
@@ -189,6 +211,20 @@ describe('Metric unit of measurement', () => {
         path: '/unitOfMeasurement',
         value: UnitOfMeasurement.Percentage,
       });
+
+      await setUnit('kWh');
+
+      await expect.element(unit()).toHaveTextContent('kWh');
+      expect((unit().element() as HTMLElement).innerText).toContain('kWh');
+      expect(server.current()).toMatchObject({
+        unitOfMeasurement: UnitOfMeasurement.Other,
+        customUnitOfMeasurement: 'kWh',
+      });
+
+      await setUnit('Euros (EUR)');
+
+      await expect.element(unit()).toHaveTextContent('EUR');
+      expect(server.current().customUnitOfMeasurement).toBe('EUR');
     },
     scaled(120_000)
   );

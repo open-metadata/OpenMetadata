@@ -19,8 +19,10 @@ import {
   DataQualityDimension,
   ProviderType,
 } from '../../../generated/tests/dataQualityDimension';
+import { DATA_CONSUMER, servePersona } from '../fixtures/personas';
 import { worker } from '../msw';
 import { networkIdle } from '../network';
+import { renderApp } from '../renderWithApp';
 import { signInWithPassword } from '../session';
 import { scaled, suiteTimeout } from '../timeouts';
 import {
@@ -212,6 +214,16 @@ const STORED_SETTINGS: StoredSetting[] = [
       serveSetting('appConfiguration', { defaultColumnOrder: 'alphabetical' }),
     view: 'default-column-order-value',
     form: 'table-schema-form',
+  },
+  {
+    pageId: 'metrics',
+    url: settingUrl('appConfiguration'),
+    serve: () =>
+      serveSetting('appConfiguration', {
+        metricSettings: { customUnits: ['kWh'] },
+      }),
+    view: 'metric-settings',
+    form: 'metric-settings-form',
   },
   {
     pageId: 'time-format',
@@ -584,6 +596,117 @@ describe('Profile › Platform Settings', suiteTimeout(180_000), () => {
       .toHaveTextContent('Classic');
   });
 
+  test('a non-admin cannot open the Metrics editor from a direct Platform Settings link', async () => {
+    servePersona(DATA_CONSUMER);
+    await renderSettings('platform-settings/metrics/edit', DATA_CONSUMER.user);
+    await networkIdle();
+
+    await expect.element(page.getByTestId('profile-nav-profile')).toBeVisible();
+    await expect
+      .element(page.getByTestId('profile-nav-platform-settings'))
+      .not.toBeInTheDocument();
+    await expect
+      .element(page.getByTestId('metric-settings-form'))
+      .not.toBeInTheDocument();
+  });
+
+  test('a non-admin opening the classic Metrics settings URL is denied', async () => {
+    servePersona(DATA_CONSUMER);
+    await renderApp('/settings/preferences/metrics', DATA_CONSUMER.user);
+
+    await expect
+      .element(page.getByTestId('permission-error-placeholder'), {
+        timeout: scaled(60_000),
+      })
+      .toBeVisible();
+    await expect
+      .element(page.getByTestId('metric-settings-form'))
+      .not.toBeInTheDocument();
+  });
+
+  test('saves reusable metric units without overwriting other preferences', async () => {
+    const settings = serveSetting('appConfiguration', {
+      defaultTimeFormat: '24h',
+    });
+    await openPage('metrics', 'metric-settings');
+    await edit();
+    const units = page.getByRole('textbox', {
+      name: 'Custom units (one per line)',
+    });
+    await userEvent.fill(units, ' EUR ');
+
+    await expect.element(saveButton()).toBeDisabled();
+
+    await userEvent.fill(units, ' kWh ');
+    await chooseOption('defaultUnit', 'kWh');
+    await chooseOption('defaultType', 'Sum');
+    await chooseOption('defaultGranularity', 'Month');
+    await userEvent.click(saveButton());
+
+    await expect
+      .poll(() => settings.patches)
+      .toEqual([
+        [
+          {
+            op: 'add',
+            path: '/metricSettings',
+            value: {
+              customUnits: ['kWh'],
+              defaultUnit: 'kWh',
+              defaultType: 'SUM',
+              defaultGranularity: 'MONTH',
+            },
+          },
+        ],
+      ]);
+    await expect
+      .element(page.getByTestId('metric-settings'))
+      .toHaveTextContent('kWh');
+  });
+
+  test('removing the default unit clears only that default and preserves the other preferences', async () => {
+    const settings = serveSetting('appConfiguration', {
+      defaultTimeFormat: '24h',
+      metricSettings: {
+        customUnits: ['kWh', 'kg'],
+        defaultUnit: 'kWh',
+        defaultType: 'SUM',
+        defaultGranularity: 'MONTH',
+      },
+    });
+    await renderSettings('platform-settings/metrics/edit');
+    const units = page.getByRole('textbox', {
+      name: 'Custom units (one per line)',
+    });
+
+    await expect.element(units).toHaveValue('kWh\nkg');
+    await expect
+      .element(page.getByTestId('defaultUnit').getByRole('button'))
+      .toHaveTextContent('kWh');
+
+    await userEvent.fill(units, 'kg\n KG ');
+
+    await expect.element(saveButton()).toBeDisabled();
+
+    await userEvent.fill(units, 'kg');
+
+    await expect
+      .element(page.getByTestId('defaultUnit').getByRole('button'))
+      .toHaveTextContent('None');
+
+    await userEvent.click(saveButton());
+
+    await expect.element(page.getByTestId('metric-settings')).toBeVisible();
+    expect(settings.value).toEqual({
+      defaultTimeFormat: '24h',
+      metricSettings: {
+        customUnits: ['kg'],
+        defaultType: 'SUM',
+        defaultGranularity: 'MONTH',
+      },
+    });
+  });
+
   test('default time format: saves the selected format', async () => {
     const settings = serveSetting('appConfiguration', {
       defaultTimeFormat: '12h',
@@ -651,6 +774,7 @@ describe('Profile › Platform Settings', suiteTimeout(180_000), () => {
       ['search', 'search-settings'],
       ['app-mode', 'default-app-mode-page'],
       ['table-schema', 'table-schema-settings'],
+      ['metrics', 'metric-settings'],
       ['time-format', 'time-format-settings'],
       ['glossary', 'glossary-settings'],
     ];
