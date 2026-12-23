@@ -192,11 +192,6 @@
       "count": 1
     }
   },
-  "playwright/e2e/Pages/Domains.spec.ts": {
-    "om-playwright/justified-rule-disable": {
-      "count": 1
-    }
-  },
   "playwright/e2e/Pages/ExploreTree.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 1
@@ -220,6 +215,11 @@
   "playwright/e2e/Pages/ODCSImportExport.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 3
+    }
+  },
+  "playwright/e2e/Pages/Policies.spec.ts": {
+    "om-playwright/no-positional-locator": {
+      "count": 8
     }
   },
   "playwright/e2e/Pages/Tags.spec.ts": {
@@ -1505,11 +1505,6 @@
       "count": 1
     }
   },
-  "src/pages/ColumnBulkOperations/ColumnGrid/ColumnGrid.component.tsx": {
-    "sonarjs/no-ignored-exceptions": {
-      "count": 1
-    }
-  },
   "src/pages/Configuration/EditLoginConfiguration/EditLoginConfigurationPage.tsx": {
     "jsx-a11y/prefer-tag-over-role": {
       "count": 1
@@ -1675,16 +1670,6 @@
   },
   "src/utils/ExplorePage/ExplorePageUtils.ts": {
     "sonarjs/prefer-native-lodash-alternative": {
-      "count": 1
-    }
-  },
-  "src/utils/IngestionConfigUtils.ts": {
-    "sonarjs/prefer-native-lodash-alternative": {
-      "count": 1
-    }
-  },
-  "src/utils/JSONLogicSearchClassBase.ts": {
-    "sonarjs/no-ignored-exceptions": {
       "count": 1
     }
   },

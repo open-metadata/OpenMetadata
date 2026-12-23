@@ -12,6 +12,7 @@
  */
 import { Page } from '@playwright/test';
 import { PLAYWRIGHT_INGESTION_TAG_OBJ } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { StorageServiceClass } from '../../support/entity/service/StorageServiceClass';
 import { expect, test } from '../../support/fixtures/base';
 import {
@@ -156,85 +157,93 @@ test.describe(
       });
     });
 
-    test('manifest editor is full width, clears cleanly and keeps caret stable', async ({
-      page,
-    }) => {
-      test.slow();
+    test(
+      'manifest editor is full width, clears cleanly and keeps caret stable',
+      migratedTo.browser(
+        'src/components/Settings/Services/Ingestion/IngestionWorkflowForm/StorageMetadataAgentForm.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        test.slow();
 
-      await openMetadataAgentEditForm(page);
+        await openMetadataAgentEditForm(page);
 
-      const manifestWidget = page.locator('.manifest-json-widget');
-      await expect(manifestWidget).toBeVisible();
+        const manifestWidget = page.locator('.manifest-json-widget');
+        await expect(manifestWidget).toBeVisible();
 
-      await test.step('Editor spans the full form width', async () => {
-        const widgetBox = await manifestWidget.boundingBox();
-        const containerBox = await page
-          .getByTestId('add-ingestion-container')
-          .boundingBox();
+        await test.step('Editor spans the full form width', async () => {
+          const widgetBox = await manifestWidget.boundingBox();
+          const containerBox = await page
+            .getByTestId('add-ingestion-container')
+            .boundingBox();
 
-        // A half-width grid cell sits near ~0.5; a full-row field is well above.
-        expect(widgetBox && containerBox).toBeTruthy();
-        expect(widgetBox!.width / containerBox!.width).toBeGreaterThan(0.7);
-      });
+          // A half-width grid cell sits near ~0.5; a full-row field is well above.
+          expect(widgetBox && containerBox).toBeTruthy();
+          expect(widgetBox!.width / containerBox!.width).toBeGreaterThan(0.7);
+        });
 
-      const editor = manifestWidget.locator(CODE_EDITOR);
+        const editor = manifestWidget.locator(CODE_EDITOR);
 
-      await test.step('Clearing the editor leaves it empty, not the sample', async () => {
+        await test.step('Clearing the editor leaves it empty, not the sample', async () => {
+          await fillCodeEditor(page, manifestWidget, '');
+
+          // CodeMirror inserts the placeholder element only while the document is
+          // empty; its presence proves the value cleared instead of reverting to
+          // the sample (the stale-default bug).
+          const placeholder = manifestWidget.locator(CODE_EDITOR_PLACEHOLDER);
+          await expect(placeholder).toBeAttached();
+
+          // It must read as a hint: muted global placeholder colour, and
+          // white-space preserved so the multi-line sample keeps its line breaks.
+          const style = await placeholder.evaluate((el) => {
+            const computed = getComputedStyle(el);
+
+            return { color: computed.color, whiteSpace: computed.whiteSpace };
+          });
+          expect(style.whiteSpace).toBe('pre-wrap');
+          expect(style.color).toBe('rgb(113, 118, 128)');
+
+          // The full multi-line sample is present (not truncated to one line).
+          const placeholderText = await placeholder.textContent();
+          expect(placeholderText).toContain('containerName');
+          expect(placeholderText?.split('\n').length).toBeGreaterThan(5);
+
+          // The editor keeps its full height when empty so the sample is visible
+          // rather than collapsing to ~1 line.
+          const editorBox = await editor.boundingBox();
+          expect(editorBox!.height).toBeGreaterThan(150);
+        });
+
+        await test.step('Typing valid JSON is not live-reformatted', async () => {
+          // insertText bypasses keydown so autoCloseBrackets does not interfere.
+          await page.keyboard.insertText('{"x":1,"y":2}');
+
+          // With live auto-format the buffer would re-indent to 4 lines on each
+          // keystroke (the cause of the caret jump); disabled, it stays one line.
+          await expect(manifestWidget.locator(CODE_EDITOR_LINE)).toHaveCount(1);
+        });
+      }
+    );
+
+    test(
+      'auto-close keeps the caret between the inserted pair',
+      migratedTo.browser(
+        'src/components/Settings/Services/Ingestion/IngestionWorkflowForm/StorageMetadataAgentForm.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        test.slow();
+        await openMetadataAgentEditForm(page);
+
+        const manifestWidget = page.locator('.manifest-json-widget');
         await fillCodeEditor(page, manifestWidget, '');
 
-        // CodeMirror inserts the placeholder element only while the document is
-        // empty; its presence proves the value cleared instead of reverting to
-        // the sample (the stale-default bug).
-        const placeholder = manifestWidget.locator(CODE_EDITOR_PLACEHOLDER);
-        await expect(placeholder).toBeAttached();
+        // Typing `{` auto-inserts `}` with the caret between them; the next char
+        // must land inside. Before the fix the caret jumped to the end (`{}x`).
+        await page.keyboard.type('{');
+        await page.keyboard.type('x');
 
-        // It must read as a hint: muted global placeholder colour, and
-        // white-space preserved so the multi-line sample keeps its line breaks.
-        const style = await placeholder.evaluate((el) => {
-          const computed = getComputedStyle(el);
-
-          return { color: computed.color, whiteSpace: computed.whiteSpace };
-        });
-        expect(style.whiteSpace).toBe('pre-wrap');
-        expect(style.color).toBe('rgb(113, 118, 128)');
-
-        // The full multi-line sample is present (not truncated to one line).
-        const placeholderText = await placeholder.textContent();
-        expect(placeholderText).toContain('containerName');
-        expect(placeholderText?.split('\n').length).toBeGreaterThan(5);
-
-        // The editor keeps its full height when empty so the sample is visible
-        // rather than collapsing to ~1 line.
-        const editorBox = await editor.boundingBox();
-        expect(editorBox!.height).toBeGreaterThan(150);
-      });
-
-      await test.step('Typing valid JSON is not live-reformatted', async () => {
-        // insertText bypasses keydown so autoCloseBrackets does not interfere.
-        await page.keyboard.insertText('{"x":1,"y":2}');
-
-        // With live auto-format the buffer would re-indent to 4 lines on each
-        // keystroke (the cause of the caret jump); disabled, it stays one line.
-        await expect(manifestWidget.locator(CODE_EDITOR_LINE)).toHaveCount(1);
-      });
-    });
-
-    test('auto-close keeps the caret between the inserted pair', async ({
-      page,
-    }) => {
-      test.slow();
-      await openMetadataAgentEditForm(page);
-
-      const manifestWidget = page.locator('.manifest-json-widget');
-      await fillCodeEditor(page, manifestWidget, '');
-
-      // Typing `{` auto-inserts `}` with the caret between them; the next char
-      // must land inside. Before the fix the caret jumped to the end (`{}x`).
-      await page.keyboard.type('{');
-      await page.keyboard.type('x');
-
-      expect(await getCodeEditorText(manifestWidget)).toBe('{x}');
-    });
+        expect(await getCodeEditorText(manifestWidget)).toBe('{x}');
+      }
+    );
   }
 );
 
@@ -280,80 +289,92 @@ test.describe(
       await afterAction();
     });
 
-    test('confidence field rejects values outside 0-100 and blocks next step', async ({
-      page,
-    }) => {
-      await openAutoClassificationAgentForm(page, acService);
-      await page.getByTestId('ingestion-section-advanced-toggle').click();
-      const confidenceField = page.locator('#root\\/confidence');
-      await confidenceField.clear();
-      await confidenceField.fill('1000');
-
-      // Background async-delete toasts from parallel workers stack at
-      // bottom-center over next-button and intercept the click; drain first.
-      await clickIgnoringToasts(page.getByTestId('next-button'));
-
-      await test.step('Error message is shown for out-of-range confidence', async () => {
-        await expect(
-          page.locator('[id="root/confidence"]').locator('..').locator('..')
-        ).toContainText('100');
-      });
-
-      await test.step('Wizard stays on the configuration step', async () => {
-        await expect(page.getByTestId('add-ingestion-container')).toBeVisible();
-        await expect(
-          page.locator('[data-testid="schedular-schedule"]')
-        ).not.toBeVisible();
-      });
-
-      await test.step('Wizard advances after correcting the value', async () => {
+    test(
+      'confidence field rejects values outside 0-100 and blocks next step',
+      migratedTo.browser(
+        'src/components/Settings/Services/Ingestion/IngestionWorkflowForm/StorageMetadataAgentForm.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await openAutoClassificationAgentForm(page, acService);
+        await page.getByTestId('ingestion-section-advanced-toggle').click();
+        const confidenceField = page.locator('#root\\/confidence');
         await confidenceField.clear();
-        await confidenceField.fill('80');
+        await confidenceField.fill('1000');
+
+        // Background async-delete toasts from parallel workers stack at
+        // bottom-center over next-button and intercept the click; drain first.
         await clickIgnoringToasts(page.getByTestId('next-button'));
-        await expect(
-          page.locator('[data-testid="schedular-schedule"]')
-        ).toBeVisible();
-      });
-    });
 
-    test('sampleDataCount rejects non-positive values and blocks next step', async ({
-      page,
-    }) => {
-      await openAutoClassificationAgentForm(page, acService);
-      await page.getByTestId('ingestion-section-advanced-toggle').click();
+        await test.step('Error message is shown for out-of-range confidence', async () => {
+          await expect(
+            page.locator('[id="root/confidence"]').locator('..').locator('..')
+          ).toContainText('100');
+        });
 
-      const sampleCountField = page.locator('#root\\/sampleDataCount');
-      await sampleCountField.clear();
-      await sampleCountField.fill('-1');
+        await test.step('Wizard stays on the configuration step', async () => {
+          await expect(
+            page.getByTestId('add-ingestion-container')
+          ).toBeVisible();
+          await expect(
+            page.locator('[data-testid="schedular-schedule"]')
+          ).not.toBeVisible();
+        });
 
-      // Background async-delete toasts from parallel workers stack at
-      // bottom-center over next-button and intercept the click; drain first.
-      await clickIgnoringToasts(page.getByTestId('next-button'));
+        await test.step('Wizard advances after correcting the value', async () => {
+          await confidenceField.clear();
+          await confidenceField.fill('80');
+          await clickIgnoringToasts(page.getByTestId('next-button'));
+          await expect(
+            page.locator('[data-testid="schedular-schedule"]')
+          ).toBeVisible();
+        });
+      }
+    );
 
-      await test.step('Error message is shown for negative sample count', async () => {
-        await expect(
-          page
-            .locator('[id="root/sampleDataCount"]')
-            .locator('..')
-            .locator('..')
-        ).toContainText('1');
-      });
+    test(
+      'sampleDataCount rejects non-positive values and blocks next step',
+      migratedTo.browser(
+        'src/components/Settings/Services/Ingestion/IngestionWorkflowForm/StorageMetadataAgentForm.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await openAutoClassificationAgentForm(page, acService);
+        await page.getByTestId('ingestion-section-advanced-toggle').click();
 
-      await test.step('Wizard stays on the configuration step', async () => {
-        await expect(page.getByTestId('add-ingestion-container')).toBeVisible();
-        await expect(
-          page.locator('[data-testid="schedular-schedule"]')
-        ).not.toBeVisible();
-      });
-
-      await test.step('Wizard advances after correcting the value', async () => {
+        const sampleCountField = page.locator('#root\\/sampleDataCount');
         await sampleCountField.clear();
-        await sampleCountField.fill('50');
+        await sampleCountField.fill('-1');
+
+        // Background async-delete toasts from parallel workers stack at
+        // bottom-center over next-button and intercept the click; drain first.
         await clickIgnoringToasts(page.getByTestId('next-button'));
-        await expect(
-          page.locator('[data-testid="schedular-schedule"]')
-        ).toBeVisible();
-      });
-    });
+
+        await test.step('Error message is shown for negative sample count', async () => {
+          await expect(
+            page
+              .locator('[id="root/sampleDataCount"]')
+              .locator('..')
+              .locator('..')
+          ).toContainText('1');
+        });
+
+        await test.step('Wizard stays on the configuration step', async () => {
+          await expect(
+            page.getByTestId('add-ingestion-container')
+          ).toBeVisible();
+          await expect(
+            page.locator('[data-testid="schedular-schedule"]')
+          ).not.toBeVisible();
+        });
+
+        await test.step('Wizard advances after correcting the value', async () => {
+          await sampleCountField.clear();
+          await sampleCountField.fill('50');
+          await clickIgnoringToasts(page.getByTestId('next-button'));
+          await expect(
+            page.locator('[data-testid="schedular-schedule"]')
+          ).toBeVisible();
+        });
+      }
+    );
   }
 );
