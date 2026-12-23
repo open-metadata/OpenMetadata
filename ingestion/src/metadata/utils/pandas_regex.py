@@ -11,12 +11,15 @@
 
 """Bound the cost of user-supplied regex searches on pandas columns."""
 
+import json
+import re
+import signal
+import subprocess
+import sys
 from contextlib import contextmanager
 from contextvars import ContextVar
 from time import monotonic
 from typing import TYPE_CHECKING
-
-import regex
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -39,17 +42,30 @@ class RegexBudget:
         if self.exhausted:
             raise TimeoutError("regex search budget timed out")
 
-    def search(self, pattern: regex.Pattern, value: str) -> bool:
+    def search(self, expression: str, values: list[str | None]) -> list[bool]:
         self.check()
         start = monotonic()
         try:
-            matched = pattern.search(value, timeout=min(REGEX_TIMEOUT_SECONDS, self.remaining)) is not None
-        except TimeoutError:
+            completed = subprocess.run(
+                [sys.executable, "-I", "-S", __file__],
+                input=json.dumps([expression, values, REGEX_TIMEOUT_SECONDS]),
+                capture_output=True,
+                text=True,
+                timeout=self.remaining,
+                check=True,
+            )
+        except subprocess.TimeoutExpired as exc:
             self.remaining = 0
-            raise
+            raise TimeoutError("regex search budget timed out") from exc
         self.remaining -= monotonic() - start
+        response = json.loads(completed.stdout)
+        if response.get("timeout"):
+            self.remaining = 0
+            raise TimeoutError("regex search timed out")
         self.check()
-        return matched
+        if "error" in response:
+            raise re.error(response["error"])
+        return response["matches"]
 
 
 _active_budget: ContextVar[RegexBudget | None] = ContextVar("pandas_regex_budget", default=None)
@@ -72,10 +88,45 @@ def regex_budget_scope():
 
 def regex_contains(values: "pd.Series", expression: str, budget: RegexBudget | None = None) -> "pd.Series":
     """Return a boolean match mask, raising TimeoutError if a search exceeds its budget."""
+    import pandas as pd
+
     budget = budget or get_regex_budget()
-    budget.check()
-    start = monotonic()
-    pattern = regex.compile(expression, flags=regex.VERSION0)
-    budget.remaining -= monotonic() - start
-    budget.check()
-    return values.astype(str).map(lambda value: isinstance(value, str) and budget.search(pattern, value)).astype(bool)
+    strings = [value if isinstance(value, str) else None for value in values.astype(str)]
+    return pd.Series(budget.search(expression, strings), index=values.index, name=values.name, dtype=bool)
+
+
+def _raise_timeout(_signum, _frame):
+    raise TimeoutError("regex search timed out")
+
+
+def _search_worker() -> None:
+    # The parent can terminate this process even when Python's re engine holds the GIL.
+    expression, values, timeout = json.load(sys.stdin)
+    has_timer = hasattr(signal, "setitimer")
+    if has_timer:
+        signal.signal(signal.SIGALRM, _raise_timeout)
+    response: dict[str, list[bool] | bool | str]
+    try:
+        pattern = re.compile(expression)
+        matches = []
+        for value in values:
+            start = monotonic()
+            if has_timer:
+                signal.setitimer(signal.ITIMER_REAL, timeout)
+            try:
+                matches.append(isinstance(value, str) and pattern.search(value) is not None)
+            finally:
+                if has_timer:
+                    signal.setitimer(signal.ITIMER_REAL, 0)
+            if monotonic() - start >= timeout:
+                raise TimeoutError("regex search timed out")
+        response = {"matches": matches}
+    except TimeoutError:
+        response = {"timeout": True}
+    except re.error as exc:
+        response = {"error": str(exc)}
+    json.dump(response, sys.stdout)
+
+
+if __name__ == "__main__":
+    _search_worker()

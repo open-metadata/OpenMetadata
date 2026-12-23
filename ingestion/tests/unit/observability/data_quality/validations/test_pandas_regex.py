@@ -11,7 +11,8 @@
 
 """Regression tests for bounded regex matching in pandas validators."""
 
-from types import SimpleNamespace
+import json
+from subprocess import CompletedProcess, TimeoutExpired
 
 import pytest
 from pandas import DataFrame
@@ -73,12 +74,28 @@ def test_regex_validation_preserves_search_and_backreferences(regex_validator):
     assert validator.fetch_failed_rows_sample().rows == [[value] for value in failed_values]
 
 
+def test_regex_validation_preserves_python_unicode_word_matching(regex_validator):
+    validator_class, test_case, _ = regex_validator
+    test_case.parameterValues[0].value = r"^\w+$"
+    value = "e\u0301"
+    validator = validator_class(PandasRunner.from_dataframe(DataFrame({"name": [value]})), test_case, 1767225600000)
+
+    result = validator.run_validation()
+
+    if validator_class is ColumnValuesToMatchRegexValidator:
+        assert result.testCaseStatus == TestCaseStatus.Failed
+        assert validator.fetch_failed_rows_sample().rows == [[value]]
+    else:
+        assert result.testCaseStatus == TestCaseStatus.Success
+        assert validator.fetch_failed_rows_sample().rows == []
+
+
 @pytest.mark.parametrize(
     ("budget", "expected_timeouts"),
     [
         (0.075, [0.075, 0.025]),
-        (0.175, [0.1, 0.1, 0.075, 0.025]),
-        (0.275, [0.1, 0.1, 0.1, 0.1, 0.075, 0.025]),
+        (0.175, [0.175, 0.125, 0.075, 0.025]),
+        (0.275, [0.275, 0.225, 0.175, 0.125, 0.075, 0.025]),
     ],
     ids=["overall", "first_dimension", "second_dimension"],
 )
@@ -92,20 +109,20 @@ def test_regex_validation_aborts_on_cumulative_timeout(regex_validator, monkeypa
     elapsed = 0.0
     timeouts = []
 
-    class SlowPattern:
-        def search(self, value, *, timeout):
-            nonlocal elapsed
-            timeouts.append(timeout)
-            elapsed += min(timeout, 0.05)
-            if timeout < 0.05:
-                raise TimeoutError("regex timed out")
-            return validator_class is ColumnValuesToNotMatchRegexValidator
+    def slow_worker(args, *, input, timeout, **kwargs):
+        nonlocal elapsed
+        _, values, _ = json.loads(input)
+        timeouts.append(timeout)
+        duration = len(values) * 0.05
+        elapsed += min(timeout, duration)
+        if timeout < duration:
+            raise TimeoutExpired(args, timeout)
+        matches = [validator_class is ColumnValuesToNotMatchRegexValidator] * len(values)
+        return CompletedProcess(args, 0, stdout=json.dumps({"matches": matches}))
 
     monkeypatch.setattr(pandas_regex, "monotonic", lambda: elapsed)
     monkeypatch.setattr(pandas_regex, "REGEX_BUDGET_SECONDS", budget)
-    monkeypatch.setattr(
-        pandas_regex, "regex", SimpleNamespace(compile=lambda *args, **kwargs: SlowPattern(), VERSION0=0)
-    )
+    monkeypatch.setattr(pandas_regex.subprocess, "run", slow_worker)
 
     result = validator.run_validation()
 

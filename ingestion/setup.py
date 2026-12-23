@@ -224,7 +224,6 @@ base_requirements = {
     "python-dateutil>=2.8.1",
     "python-dotenv>=0.19.0",  # For environment variable support in dbt ingestion
     "PyYAML~=6.0",
-    "regex",  # Timeout-aware regex matching for pandas data quality tests
     "requests>=2.33.0",
     "requests-aws4auth~=1.1",  # Only depends on requests as external package. Leaving as base.
     # snowflake-sqlalchemy subclasses sqlalchemy.orm.context.ORMSelectCompileState, which is
