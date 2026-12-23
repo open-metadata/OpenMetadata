@@ -212,11 +212,11 @@ server forked by a multi-node test logs everything to its own `target/forked-nod
 
 ## Running in CI
 
-For now these tests run every night and on a `java` dispatch of
-`.github/workflows/ci-nightly.yml`, not on PRs and not in the merge queue, until they fit their
-time limit (ADR:2026-12-10-java-integration-lanes-are-out-of-the-merge-queue-until-they-fit-their-limit).
-Back in the merge queue they run when Java paths change, and the required `backend-checks-status`
-check fails when a selected setup does not succeed. Each setup is a job that runs its lanes:
+These tests run in the merge queue when Java paths change, every night, and on a `java` dispatch of
+`.github/workflows/ci-nightly.yml`, not on PRs
+(ADR:2026-12-22-java-integration-lanes-gate-the-merge-queue-again). The required
+`backend-checks-status` check fails when a selected setup does not succeed. Each setup is a job that
+runs its lanes:
 
 - `it-mysql-elasticsearch` - MySQL + Elasticsearch
 - `it-postgres-opensearch-redis` - PostgreSQL + OpenSearch + Redis cache
