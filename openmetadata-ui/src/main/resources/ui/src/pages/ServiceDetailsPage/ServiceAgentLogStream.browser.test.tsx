@@ -393,8 +393,22 @@ describe(
 
       await expect.element(follow).toHaveAttribute('aria-pressed', 'false');
 
-      // Outlasts the jump's own settling, so a view that is pulled back has been by now.
-      await new Promise((resolve) => setTimeout(resolve, 1000));
+      await expect.poll(distanceFromTail).toBeGreaterThan(TAIL_SLACK_PX);
+
+      // A view that is pulled back comes to rest at the tail, so judge it once it has stopped.
+      let lastScrollTop = -1;
+
+      await expect
+        .poll(
+          () => {
+            const moved = scroller.scrollTop !== lastScrollTop;
+            lastScrollTop = scroller.scrollTop;
+
+            return moved;
+          },
+          { interval: 300 }
+        )
+        .toBe(false);
 
       expect(distanceFromTail()).toBeGreaterThan(scroller.clientHeight / 2);
     });
