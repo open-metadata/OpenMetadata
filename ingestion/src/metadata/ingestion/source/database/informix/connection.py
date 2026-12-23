@@ -122,7 +122,8 @@ def get_connection_url(connection: InformixConnectionConfig) -> str:
 
 LOCK_WAIT_SECONDS = 30
 
-# Each statement with what happens to reads when the server refuses it.
+# With both applied, reads take no locks, so they never block another session's inserts or updates.
+# The text beside each statement is the warning logged if the server refuses it.
 _SESSION_SETTINGS = (
     ("SET ISOLATION TO COMMITTED READ", "reads may hold locks until the connection closes"),
     (f"SET LOCK MODE TO WAIT {LOCK_WAIT_SECONDS}", "reads fail at once on a row another session has locked"),
