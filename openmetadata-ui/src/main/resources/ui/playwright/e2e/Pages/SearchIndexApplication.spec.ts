@@ -11,7 +11,6 @@
  *  limitations under the License.
  */
 import test, { APIResponse, expect, Page, Response } from '@playwright/test';
-import { DateTime } from 'luxon';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
 import { GlobalSettingOptions } from '../../constant/settings';
 import {
@@ -283,20 +282,33 @@ test.describe('Search Index Application', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
     });
 
     await test.step('Schedule the application, its zone shown and not editable', async () => {
-      // The label the app's stored zone must show: plain UTC for a zone with
-      // no offset (and for none, as the server runs apps in UTC), else the
-      // offset, e.g. (UTC+05:30).
+      // A zone stored on the app (only the API can set one) is shown as its
+      // offset, and saving the schedule keeps it. Asia/Kolkata has no
+      // daylight saving, so its label is always the same.
       const { apiContext, afterAction } = await getApiContext(page);
       const storedApp = await (
         await apiContext.get('/api/v1/apps/name/SearchIndexingApplication')
       ).json();
+      const zoneSet = await apiContext.patch(
+        '/api/v1/apps/name/SearchIndexingApplication',
+        {
+          data: [
+            {
+              op: storedApp.appSchedule?.timezone ? 'replace' : 'add',
+              path: '/appSchedule/timezone',
+              value: 'Asia/Kolkata',
+            },
+          ],
+          headers: { 'Content-Type': 'application/json-patch+json' },
+        }
+      );
       await afterAction();
-      const zone = storedApp.appSchedule?.timezone;
-      const zoneNow = zone ? DateTime.now().setZone(zone) : undefined;
-      const zoneLabel =
-        zoneNow && zoneNow.offset !== 0 ? zoneNow.toFormat("'UTC'ZZ") : 'UTC';
-      const endsWithZone = new RegExp(
-        `\\(${zoneLabel.replace('+', '\\+')}\\)$`
+
+      expect(zoneSet.ok()).toBe(true);
+
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await expect(page.getByTestId('cron-string')).toHaveText(
+        /\(UTC\+05:30\)$/
       );
 
       await page.click('[data-testid="edit-button"]');
@@ -307,7 +319,7 @@ test.describe('Search Index Application', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
         page
           .getByTestId('update-schedule-modal')
           .getByTestId('schedule-description')
-      ).toHaveText(endsWithZone);
+      ).toHaveText(/\(UTC\+05:30\)$/);
 
       const deployResponse = page.waitForResponse(
         (response) =>
@@ -322,10 +334,13 @@ test.describe('Search Index Application', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
       const savedApp = await (await deployResponse).json();
 
       expect(savedApp.appSchedule.cronExpression).toBeTruthy();
+      expect(savedApp.appSchedule.timezone).toBe('Asia/Kolkata');
 
       await toastNotification(page, 'Schedule saved successfully');
 
-      await expect(page.getByTestId('cron-string')).toHaveText(endsWithZone);
+      await expect(page.getByTestId('cron-string')).toHaveText(
+        /\(UTC\+05:30\)$/
+      );
     });
 
     await test.step('Edit application', async () => {

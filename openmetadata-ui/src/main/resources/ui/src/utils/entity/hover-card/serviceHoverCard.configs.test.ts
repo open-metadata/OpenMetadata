@@ -428,6 +428,22 @@ describe('service and hierarchy hover-card configs', () => {
       ],
     });
 
+    it('names the zone its schedule stores', () => {
+      const inKolkata = pipeline({
+        ...full,
+        airflowConfig: {
+          scheduleInterval: '0 5 * * *',
+          pipelineTimezone: 'Asia/Kolkata',
+        },
+      });
+
+      expect(
+        pillValues(
+          INGESTION_PIPELINE_HOVER_CARD_CONFIG.toCard(inKolkata, FQN, t)
+        ).schedule
+      ).toBe('cron(0 5 * * *) (UTC+05:30)');
+    });
+
     it('fetches its latest runs beside cronstrue', async () => {
       (getIngestionPipelineByFqn as jest.Mock).mockResolvedValue(full);
 
