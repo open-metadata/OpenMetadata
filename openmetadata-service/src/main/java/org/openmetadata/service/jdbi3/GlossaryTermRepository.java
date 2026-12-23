@@ -47,6 +47,7 @@ import static org.openmetadata.service.util.EntityUtil.termReferenceMatch;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.common.base.Suppliers;
 import jakarta.json.Json;
 import jakarta.json.JsonArrayBuilder;
 import jakarta.json.JsonObjectBuilder;
@@ -74,6 +75,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
@@ -1679,19 +1681,25 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
       GlossaryTerm term,
       TermRelation relation,
       Map<TermRelation, TermRelationMetadata> restored,
-      String updatedBy) {
+      String updatedBy,
+      Supplier<Map<String, RelationshipType>> relationshipTypes) {
     final TermRelationMetadata metadata = restored.get(relation);
     if (metadata == null) {
       storeTermRelation(term.getId(), relation, updatedBy);
     } else {
-      restoreExistingRelation(term, relation, metadata, updatedBy);
+      restoreExistingRelation(term, relation, metadata, updatedBy, relationshipTypes);
     }
   }
 
   private void restoreExistingRelation(
-      GlossaryTerm term, TermRelation relation, TermRelationMetadata metadata, String updatedBy) {
+      GlossaryTerm term,
+      TermRelation relation,
+      TermRelationMetadata metadata,
+      String updatedBy,
+      Supplier<Map<String, RelationshipType>> relationshipTypes) {
     final TermRelationMetadata restoredMetadata = withStoredIdentity(metadata, relation, updatedBy);
-    restoreStoredRelation(term.getId(), relation.getTerm().getId(), restoredMetadata);
+    restoreStoredRelation(
+        term.getId(), relation.getTerm().getId(), restoredMetadata, relationshipTypes);
     applyRestoredIdentity(relation, restoredMetadata);
   }
 
@@ -1737,9 +1745,13 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     relation.setStatus(restoredMetadata.getStatus());
   }
 
-  private void restoreStoredRelation(UUID termId, UUID otherTermId, TermRelationMetadata metadata) {
+  private void restoreStoredRelation(
+      UUID termId,
+      UUID otherTermId,
+      TermRelationMetadata metadata,
+      Supplier<Map<String, RelationshipType>> relationshipTypes) {
     insertRestoredRelation(termId, otherTermId, metadata);
-    addRestoredRelationToRdf(termId, otherTermId, metadata);
+    addRestoredRelationToRdf(termId, otherTermId, metadata, relationshipTypes);
     invalidateTermRelationCache(termId, otherTermId);
   }
 
@@ -1753,13 +1765,23 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
             relationshipRow(termId, otherTermId, relationshipType, metadata));
   }
 
-  private void addRestoredRelationToRdf(
-      UUID termId, UUID otherTermId, TermRelationMetadata metadata) {
-    final Map<String, RelationshipType> relationshipTypes =
-        hasAuthoredSource(termId, otherTermId, metadata) ? Map.of() : relationshipTypesByName();
-    final GlossaryTermRelationGraphEdge edge =
-        restoredRdfEdge(termId, otherTermId, metadata, relationshipTypes);
-    RdfUpdater.addGlossaryTermRelation(edge.getFrom(), edge.getTo(), edge.getRelationType());
+  // Relationship types are read only for a legacy row and only when RDF is on, once per update.
+  private static void addRestoredRelationToRdf(
+      UUID termId,
+      UUID otherTermId,
+      TermRelationMetadata metadata,
+      Supplier<Map<String, RelationshipType>> relationshipTypes) {
+    if (RdfUpdater.isEnabled()) {
+      final GlossaryTermRelationGraphEdge edge =
+          restoredRdfEdge(
+              termId,
+              otherTermId,
+              metadata,
+              hasAuthoredSource(termId, otherTermId, metadata)
+                  ? Map.of()
+                  : relationshipTypes.get());
+      RdfUpdater.addGlossaryTermRelation(edge.getFrom(), edge.getTo(), edge.getRelationType());
+    }
   }
 
   /**
@@ -1830,7 +1852,8 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
    * with no deleted counterpart also restores when its id names a stored row towards the same
    * term under a compatible type: an unrelated edit merged into an earlier same-session edit
    * presents the relation as added only, and re-authoring it from the editing term would
-   * reverse it.
+   * reverse it. An id that is also deleted marks a type change (e.g. broader to narrower), so it
+   * never restores by id.
    */
   private RestoredRelations restoredMetadata(
       UUID termId, List<TermRelation> deleted, List<TermRelation> added) {
@@ -1839,9 +1862,14 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     if (!added.isEmpty()
         && (!deleted.isEmpty() || added.stream().anyMatch(relation -> relation.getId() != null))) {
       final List<TermRelation> unmatched = new ArrayList<>(deleted);
+      final Set<UUID> deletedIds =
+          deleted.stream()
+              .map(TermRelation::getId)
+              .filter(Objects::nonNull)
+              .collect(Collectors.toSet());
       final List<StoredRelation> stored = storedRelations(termId);
       for (TermRelation relation : added) {
-        matchRestored(relation, unmatched, stored)
+        matchRestored(relation, unmatched, stored, deletedIds)
             .ifPresent(
                 match -> {
                   restored.put(relation, match.metadata());
@@ -1860,12 +1888,15 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
   private record RestoredMatch(TermRelationMetadata metadata, boolean withDeleted) {}
 
   private Optional<RestoredMatch> matchRestored(
-      TermRelation added, List<TermRelation> unmatched, List<StoredRelation> stored) {
+      TermRelation added,
+      List<TermRelation> unmatched,
+      List<StoredRelation> stored,
+      Set<UUID> deletedIds) {
     final Optional<TermRelation> deleted = deletedMatch(added, unmatched);
     deleted.ifPresent(unmatched::remove);
     Optional<StoredRelation> row = deleted.flatMap(match -> storedMatch(match, added, stored));
     final boolean withDeleted = row.isPresent();
-    if (row.isEmpty()) {
+    if (row.isEmpty() && !deletedIds.contains(added.getId())) {
       row = storedByIdMatch(added, stored);
     }
     row.ifPresent(stored::remove);
@@ -4019,9 +4050,15 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
 
       validateRelationCardinality(origTerm.getId(), added, restored);
 
+      final Supplier<Map<String, RelationshipType>> relationshipTypes =
+          Suppliers.memoize(() -> relationshipTypesByName());
       for (TermRelation termRelation : added) {
         restoreTermRelation(
-            origTerm, termRelation, restored.metadata(), updatedTerm.getUpdatedBy());
+            origTerm,
+            termRelation,
+            restored.metadata(),
+            updatedTerm.getUpdatedBy(),
+            relationshipTypes);
       }
 
       updatedTerm.setRelatedTerms(updatedRelated.isEmpty() ? null : updatedRelated);
