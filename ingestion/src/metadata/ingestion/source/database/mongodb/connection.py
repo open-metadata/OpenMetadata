@@ -193,8 +193,8 @@ class MongoDBChecks:
                 caveat=Diagnosis(
                     title="Database probe stopped early",
                     remediation=f"The probe stopped after reading {MAX_DATABASES_TO_SCAN} databases without finding "
-                    "a kept one with collections. Ingestion still reads the rest; set databaseSchema to probe a "
-                    "specific database.",
+                    f"{'a kept one with collections' if probed else 'one the filters keep'}. Ingestion still reads "
+                    "the rest; set databaseSchema to probe a specific database.",
                 ),
             )
         if not probed:

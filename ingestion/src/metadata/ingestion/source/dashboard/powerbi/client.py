@@ -354,9 +354,9 @@ class PowerBiApiClient:
     def _first_workspace(self, project_filter: FilterPattern | None) -> str | None:
         """The first workspace ingestion would read: the same OData ``$filter`` batches
         ``fetch_all_workspaces`` sends, tried in order until one returns a workspace."""
-        for batch in project_filter_batches(project_filter) if project_filter else [None]:
+        for batch in project_filter_batches(project_filter):
             params = deepcopy(GETGROUPS_DEFAULT_PARAMS)
-            query = self.create_filter_query(batch) if batch else None
+            query = self.create_filter_query(batch)
             if query:
                 params["$filter"] = query
             groups = GroupsResponse(**self._bounded_get("/myorg/groups", params=params))

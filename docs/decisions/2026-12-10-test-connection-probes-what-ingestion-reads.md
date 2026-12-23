@@ -36,6 +36,10 @@ connector.
   within a scan limit and a probe limit the connector sets. A kept target that cannot be read fails
   the step, unless the connector lists that refusal in `skip_on`, which moves on to the next
   target; when every probed target is refused, the connector reports the failure.
+- When no target is pinned and the filters keep none of the visible candidates, the steps that need
+  a target pass with a "filters keep nothing" caveat and send no request for one: ingestion would
+  read nothing, which is a configuration finding, not a connection failure (Snowflake's
+  schema, table, view and stream steps; MongoDB's `GetCollections`).
 - Connector-specific mapping stays with the connector (Glue: the catalog ID is the database, table
   names are cut to 128 characters, `databaseName` skips the database filter).
 

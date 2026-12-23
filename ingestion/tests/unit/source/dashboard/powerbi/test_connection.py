@@ -29,7 +29,7 @@ from metadata.generated.schema.entity.services.connections.dashboard.powerBIConn
 from metadata.generated.schema.type.filterPattern import FilterPattern
 from metadata.ingestion.api.steps import InvalidSourceException
 from metadata.ingestion.connections.connection import BaseConnection
-from metadata.ingestion.source.dashboard.powerbi.client import PowerBiApiClient, PowerBiApiError
+from metadata.ingestion.source.dashboard.powerbi.client import PowerBiApiClient, PowerBiApiError, project_filter_batches
 from metadata.ingestion.source.dashboard.powerbi.connection import (
     POWERBI_ERRORS,
     PowerBIChecks,
@@ -544,14 +544,15 @@ def test_the_non_admin_probe_tries_each_project_filter_batch_until_one_has_a_wor
     assert [path for path, _ in calls] == ["/myorg/groups", "/myorg/groups", "/myorg/groups/last/dashboards"]
 
 
-def test_the_non_admin_probe_without_a_project_filter_reads_the_first_workspace():
+def test_the_non_admin_probe_without_a_project_filter_sends_ingestions_include_all_batch():
     client = _non_admin_client()
     get, calls = _groups_then_dashboards([{"id": "g1", "name": "Any"}])
 
     with patch.object(client, "_bounded_get", side_effect=get):
         client.test_fetch_dashboards()
 
-    assert "$filter" not in calls[0][1]
+    ingestion_query = client.create_filter_query(project_filter_batches(None)[0])
+    assert calls[0][1].get("$filter") == ingestion_query
     assert calls[1][0] == "/myorg/groups/g1/dashboards"
 
 

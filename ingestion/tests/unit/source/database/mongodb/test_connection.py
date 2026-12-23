@@ -236,6 +236,7 @@ def test_get_collections_says_the_probe_stopped_when_the_scan_limit_hides_a_kept
     evidence = _checks(client, scope).get_collections()
 
     assert evidence.caveat.title == "Database probe stopped early"
+    assert "one the filters keep" in evidence.caveat.remediation
     client.get_database.assert_not_called()
 
 
