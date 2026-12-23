@@ -66,7 +66,7 @@ import RegistryDetailContent from './RegistryDetailContent';
 import RegistryDetailEditor, {
   useRegistryEditor,
 } from './RegistryDetailEditor';
-import RegistryMetadata, { RegistryProperties } from './RegistryMetadata';
+import RegistryMetadata from './RegistryMetadata';
 import RegistrySocialActions from './RegistrySocialActions';
 import RegistryVersionHistory from './RegistryVersionHistory';
 
@@ -119,7 +119,6 @@ function resolveTab(type: AIRegistryEntityType, tab?: string) {
     metrics: 'performance',
     related: 'configuration',
     'system-prompt': 'template',
-    [EntityTabs.CUSTOM_PROPERTIES]: 'custom',
   };
 
   return tab && (aliases[tab] ?? tab);
@@ -143,13 +142,10 @@ function RegistryDetailTabs({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const params = useParams();
-  const { editField, permissions } = useRegistryEditor();
+  const { editField } = useRegistryEditor();
   const descriptionEdit = editField('description');
   const sections: RegistrySection[] = [
     ...getRegistrySections(asset, metadataOnly),
-    ...(permissions.canViewCustomFields
-      ? [{ id: 'custom', label: 'label.custom-property-plural' }]
-      : []),
     {
       id: EntityTabs.ACTIVITY_FEED,
       label: 'label.activity-feed-and-task-plural',
@@ -169,7 +165,6 @@ function RegistryDetailTabs({
     <RegistryDetailContent
       asset={asset}
       current={current}
-      custom={<RegistryProperties asset={asset} type={type} />}
       fqn={fqn}
       historical={Boolean(version)}
       type={type}

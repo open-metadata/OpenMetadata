@@ -154,7 +154,6 @@ export default function RegistryDetailContent({
   asset,
   onRefresh,
   historical,
-  custom,
 }: {
   current: RegistrySection;
   type: AIRegistryEntityType;
@@ -162,7 +161,6 @@ export default function RegistryDetailContent({
   asset: RegistryAsset;
   onRefresh: () => void;
   historical: boolean;
-  custom: React.ReactNode;
 }) {
   const params = useParams();
   const id = asset.id;
@@ -191,9 +189,6 @@ export default function RegistryDetailContent({
     (type === 'aiApplication' || type === 'mcpServer')
   ) {
     return <RegistryExecutionList id={id} type={type} />;
-  }
-  if (current.id === 'custom') {
-    return <>{custom}</>;
   }
   if (current.id === 'contract' && !historical) {
     return <RegistryContract id={id} type={type} />;

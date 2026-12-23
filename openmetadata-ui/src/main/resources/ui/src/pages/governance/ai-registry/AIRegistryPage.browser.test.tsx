@@ -722,7 +722,7 @@ it('shows referenced assets in the skill definition and consuming applications i
 
   await expect
     .element(page.getByRole('tab', { name: 'Custom Properties' }))
-    .toBeVisible();
+    .not.toBeInTheDocument();
   expect(
     page
       .getByRole('tab')
@@ -732,7 +732,6 @@ it('shows referenced assets in the skill definition and consuming applications i
     'Skill Definition',
     'Files',
     'Used By',
-    'Custom Properties',
     'Activity Feeds & Tasks',
   ]);
 

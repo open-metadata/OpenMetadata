@@ -14,7 +14,6 @@
 import { Box } from '@openmetadata/ui-core-components';
 import { EntityTags } from 'Models';
 import { useTranslation } from 'react-i18next';
-import { CustomPropertyTable } from '../../../components/common/CustomPropertyTable/CustomPropertyTable';
 import DataProductsContainer from '../../../components/DataProducts/DataProductsContainer/DataProductsContainer.component';
 import TagsContainerV2 from '../../../components/Tag/TagsContainerV2/TagsContainerV2';
 import { DisplayType } from '../../../components/Tag/TagsViewer/TagsViewer.interface';
@@ -29,27 +28,6 @@ import entityRightPanelClassBase from '../../../utils/EntityRightPanelClassBase'
 import { isCertificationTag, isTierTag } from '../../../utils/TablePureUtils';
 import { createTagObject } from '../../../utils/TagsPureUtils';
 import { useRegistryEditor } from './RegistryDetailEditor';
-
-export function RegistryProperties({
-  asset,
-  type,
-}: {
-  asset: RegistryAsset;
-  type: AIRegistryEntityType;
-}) {
-  const { historical, permissions, update } = useRegistryEditor();
-
-  return (
-    <CustomPropertyTable
-      entityDetails={asset}
-      entityType={type}
-      hasEditAccess={!historical && permissions.canEditCustomFields}
-      hasPermission={permissions.canViewCustomFields}
-      isVersionView={historical}
-      onEntityUpdate={update}
-    />
-  );
-}
 
 export default function RegistryMetadata({
   asset,
@@ -132,15 +110,6 @@ export default function RegistryMetadata({
             entityType={type}
           />
         )}
-        <CustomPropertyTable
-          isRenderedInRightPanel
-          entityDetails={asset}
-          entityType={type}
-          hasEditAccess={!historical && permissions.canEditCustomFields}
-          hasPermission={permissions.canViewCustomFields}
-          maxDataCap={5}
-          onEntityUpdate={update}
-        />
       </Box>
     </aside>
   );
