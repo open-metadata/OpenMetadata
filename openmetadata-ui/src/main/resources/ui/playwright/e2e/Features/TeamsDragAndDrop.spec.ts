@@ -12,7 +12,12 @@
  */
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
 import { expect, test } from '../../support/fixtures/base';
-import { createNewPage, redirectToHomePage, uuid } from '../../utils/common';
+import {
+  createNewPage,
+  getApiContext,
+  redirectToHomePage,
+  uuid,
+} from '../../utils/common';
 import {
   confirmationDragAndDropTeam,
   dragAndDropElement,
@@ -157,18 +162,25 @@ test.describe(
       );
       await confirmationDragAndDropTeam(page, teamNameGroup, 'Organization');
 
-      // The refreshed root list already holds the team, but the open table keeps
-      // rendering it at its old depth under the expanded Department, so check
-      // the persisted move on a fresh load. TableV2 root rows are depth 0.
-      await redirectToHomePage(page);
-      await visitTeamsPage(page);
+      // The root list is paginated and shared with every other spec's teams, so the
+      // persisted move is read back from the server rather than searched for in the table.
+      const { apiContext, afterAction } = await getApiContext(page);
+      try {
+        const movedTeam = await apiContext.get(
+          `/api/v1/teams/name/${encodeURIComponent(
+            teamNameGroup
+          )}?fields=parents`
+        );
 
-      const movedTeam = page.locator(
-        `[data-level="0"][data-row-key="${teamNameGroup}"]`
-      );
-      await movedTeam.scrollIntoViewIfNeeded();
-
-      await expect(movedTeam).toBeVisible();
+        expect(movedTeam.status()).toBe(200);
+        expect(
+          (await movedTeam.json()).parents.map(
+            (parent: { name: string }) => parent.name
+          )
+        ).toEqual(['Organization']);
+      } finally {
+        await afterAction();
+      }
     });
   }
 );

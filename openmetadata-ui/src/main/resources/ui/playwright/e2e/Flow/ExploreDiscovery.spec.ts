@@ -97,7 +97,8 @@ test.describe('Explore Assets Discovery', () => {
       (response) =>
         response.request().method() === 'DELETE' &&
         response.url().includes(`/api/v1/${EntityTypeEndpoint.Table}/`),
-      200
+      // the table page soft-deletes through /tables/async, which accepts with 202
+      202
     );
     await page.getByTestId('confirm-button').click();
     await softDelete;
