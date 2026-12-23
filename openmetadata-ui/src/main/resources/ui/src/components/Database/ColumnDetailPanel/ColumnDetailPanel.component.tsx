@@ -868,7 +868,8 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
                   )}
               </div>
               {activeColumn.displayName &&
-                activeColumn.displayName !== activeColumn.name &&
+                activeColumn.displayName !==
+                  getReadableColumnName(activeColumn.name) &&
                 (entityType === EntityType.TABLE ||
                   entityType === EntityType.DASHBOARD_DATA_MODEL) && (
                   <Typography.Text
