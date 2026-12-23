@@ -199,8 +199,7 @@ def test_failed_data_model_listing_sends_no_data_model_deletion(make_source):
 
 
 def test_failed_workspace_spares_the_dashboards_another_workspace_did_not_list(make_source):
-    """Before a failed listing stopped deletion, the seen-set holding only Finance's dashboard
-    told the server to soft-delete every Sales dashboard the failed fetch never listed."""
+    """A seen-set holding only Finance's dashboard would soft-delete every Sales dashboard the failed fetch never listed."""
     source = make_source()
     _org_api(source, workspaces=[Group(id="ws-1", name="Sales"), Group(id="ws-2", name="Finance")])
     source.get_dashboards_list = MagicMock(side_effect=[RuntimeError("boom"), []])
@@ -260,12 +259,46 @@ def test_a_complete_listing_sends_its_seen_set(make_source):
     assert _stale_delete_request(source, source.mark_dashboards_as_deleted)["seenFqns"] == [f"{SERVICE_NAME}.r-1"]
 
 
-def test_a_failed_chart_listing_sends_no_chart_deletion(make_source):
+@pytest.mark.parametrize(
+    "overrides",
+    [{"reports": None}, {"dashboards": None}, {"workspaces": None}],
+    ids=["reports", "dashboards", "workspaces"],
+)
+def test_failed_fetch_sends_no_chart_deletion(make_source, overrides):
     source = make_source()
-    source.chart_source_state = {f"{SERVICE_NAME}.r-1_ReportSection"}
-    source.chart_listing.mark_failed()
+    _org_api(source, **{"workspaces": [Group(id="ws-1", name="Sales")], **overrides})
+    source.chart_source_state = {f"{SERVICE_NAME}.r-2_ReportSection"}
+
+    _run_workspaces(source)
 
     assert _stale_delete_request(source, source.mark_charts_as_deleted) is None
+
+
+def test_failed_tile_fetch_sends_no_chart_deletion(make_source):
+    source = make_source()
+    _org_api(
+        source,
+        workspaces=[Group(id="ws-1", name="Sales")],
+        dashboards=[PowerBIDashboard(id="d-1", displayName="Revenue")],
+    )
+    source.client.api_client.fetch_all_org_tiles.return_value = None
+    source.chart_source_state = {f"{SERVICE_NAME}.r-2_ReportSection"}
+
+    _run_workspaces(source)
+
+    assert _stale_delete_request(source, source.mark_charts_as_deleted) is None
+
+
+def test_a_complete_listing_sends_its_chart_seen_set(make_source):
+    source = make_source()
+    _org_api(source, workspaces=[Group(id="ws-1", name="Sales")], reports=[PowerBIReport(id="r-2", name="Costs")])
+    source.chart_source_state = {f"{SERVICE_NAME}.r-2_ReportSection"}
+
+    _run_workspaces(source)
+
+    assert _stale_delete_request(source, source.mark_charts_as_deleted)["seenFqns"] == [
+        f"{SERVICE_NAME}.r-2_ReportSection"
+    ]
 
 
 def test_admin_scan_without_data_models_confirms_the_empty_run(make_source):

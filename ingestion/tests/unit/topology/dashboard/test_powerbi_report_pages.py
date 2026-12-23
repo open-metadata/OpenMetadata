@@ -301,9 +301,11 @@ def test_report_whose_charts_cannot_be_read_is_left_as_stored(make_source):
     assert [error.name for error in errors] == ["Sales Report"]
     assert dashboards == {}
     assert source.dashboard_source_state == {f"{SERVICE}.report-a"}
-    with patch("metadata.ingestion.source.dashboard.dashboard_service.delete_entity_from_source") as delete:
-        assert list(source.mark_charts_as_deleted()) == []
-    delete.assert_not_called()
+    assert source.chart_listing.has_failed
+    with patch.object(source.metadata, "delete_stale_entities") as delete_stale:
+        (skipped,) = source.mark_charts_as_deleted()
+    assert skipped.left.error.startswith("Not marking any Chart")
+    delete_stale.assert_not_called()
 
 
 def test_stale_chart_pass_deletes_against_the_charts_ingested_this_run(make_source):

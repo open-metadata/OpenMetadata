@@ -132,9 +132,16 @@ def delete_entity_from_source(
         :class:`SourceListing`.
     """
     if source_listing is not None and source_listing.has_failed:
-        logger.warning(
-            "Not marking any %s as deleted: the source could not list all of them in this run",
-            entity_type.__name__,
+        # Reported as a failure, not a log line: a fetch that keeps failing would otherwise stop
+        # stale deletion for the whole service on every run while each run reports success
+        yield Either(  # pyright: ignore[reportCallIssue]
+            left=StackTraceError(
+                name="Delete Entity",
+                error=(
+                    f"Not marking any {entity_type.__name__} in {_describe_scope(params)} as deleted:"
+                    " the source could not list all of them in this run"
+                ),
+            )
         )
         return
     use_async = dispatch_async if dispatch_async is not None else _default_dispatch_async()

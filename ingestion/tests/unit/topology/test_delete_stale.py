@@ -591,7 +591,9 @@ class TestFailedListing:
     def test_a_failed_listing_sends_no_stale_deletion(self, entity_source_state):
         yielded, sent = _stale_deletion(entity_source_state, SourceListing(listed=2, has_failed=True))
 
-        assert yielded == []
+        assert [either.left.error for either in yielded] == [
+            "Not marking any MockEntity in service [powerbi] as deleted: the source could not list all of them in this run"
+        ]
         assert sent == []
 
     def test_the_same_seen_set_is_sent_when_no_fetch_failed(self):
@@ -616,5 +618,5 @@ class TestFailedListing:
             )
         )
 
-        assert yielded == []
+        assert [either.left.name for either in yielded] == ["Delete Entity"]
         assert metadata.list_all_entities.call_count == 0
