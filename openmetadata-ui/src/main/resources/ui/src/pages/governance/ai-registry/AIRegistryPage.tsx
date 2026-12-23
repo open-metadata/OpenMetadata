@@ -12,14 +12,15 @@
  */
 
 import {
-    Badge,
-    Box,
-    Button,
-    Dropdown,
-    PageLayout,
-    PaginationCardWithControls
+  Badge,
+  Box,
+  Button,
+  Dropdown,
+  PageHeader,
+  PageLayout,
+  PaginationCardWithControls,
 } from '@openmetadata/ui-core-components';
-import { ChevronDown, CpuChip01 } from '@openmetadata/ui-core-components/icons';
+import { ChevronDown } from '@openmetadata/ui-core-components/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -32,7 +33,6 @@ import HeaderBreadcrumb from '../../../components/common/HeaderBreadcrumb/Header
 import Loader from '../../../components/common/Loader/Loader';
 import Searchbar from '../../../components/common/SearchBarComponent/SearchBar.component';
 import RegistryAssetForm from '../../../components/governance/ai-registry/RegistryAssetForm';
-import { ROUTES } from '../../../constants/constants';
 import { useRegistryCreateTypes } from '../../../hooks/governance/useRegistryCreateTypes';
 import { useIsAiMode } from '../../../hooks/useAppMode';
 import { useDomainStore } from '../../../hooks/useDomainStore';
@@ -40,18 +40,19 @@ import type { RegistryAssetType } from '../../../rest/aiRegistryAPI';
 import { getAIRegistryDetailPath } from '../../../utils/RouterUtils';
 import RegistryFilterBar from './RegistryFilterBar';
 import {
-    REGISTRY_ADD_OPTIONS,
-    REGISTRY_PAGE_SIZE,
-    REGISTRY_TYPE_STYLES
+  REGISTRY_ADD_OPTIONS,
+  REGISTRY_PAGE_SIZE,
+  REGISTRY_TYPE_STYLES,
 } from './RegistryPresentation.constants';
 import RegistryResults from './RegistryResults';
 
 import {
-    readRegistryFilters,
-    registryPageNumber,
-    registrySort,
-    registryView
+  readRegistryFilters,
+  registryPageNumber,
+  registrySort,
+  registryView,
 } from './RegistryBrowse.utils';
+import { registryBreadcrumbItems } from './RegistryPresentation.constants';
 import { fetchRegistryPage } from './RegistrySearch.utils';
 
 export default function AIRegistryPage() {
@@ -203,41 +204,43 @@ export default function AIRegistryPage() {
     </>
   );
 
+  // Classic pages put the breadcrumb above a flat header, starting from Home;
+  // AI mode keeps it inside the gradient header.
+  const breadcrumb = (
+    <HeaderBreadcrumb
+      noMargin
+      items={registryBreadcrumbItems(isAiMode, title)}
+      showHome={!isAiMode}
+    />
+  );
+
+  const headerStyle = isAiMode
+    ? ({ breadcrumb, variant: 'gradient' } as const)
+    : ({ variant: 'flat' } as const);
+
   return (
     <PageLayout>
       <DocumentTitle title={title} />
-      <PageLayout.PageHeader
-        actions={
-          <Box align="center" gap={3}>
-            {searchBar}
-            {addButton}
-          </Box>
-        }
-        badge={
-          <Badge color="brand" size="sm" type="color">
-            {t('label.beta')}
-          </Badge>
-        }
-        breadcrumb={
-          <HeaderBreadcrumb
-            noMargin
-            items={[
-              {
-                label: null,
-                ariaLabel: title,
-                icon: CpuChip01,
-                href: ROUTES.AI_REGISTRY,
-              },
-              { label: title },
-            ]}
-            showHome={false}
-          />
-        }
-        className="tw:mb-2"
-        subtitle={t('message.ai-registry-subtitle')}
-        title={title}
-        variant={isAiMode ? 'gradient' : 'flat'}
-      />
+      <PageLayout.Header>
+        {!isAiMode && <Box className="tw:mb-3">{breadcrumb}</Box>}
+        <PageHeader
+          actions={
+            <Box align="center" gap={3}>
+              {searchBar}
+              {addButton}
+            </Box>
+          }
+          badge={
+            <Badge color="brand" size="sm" type="color">
+              {t('label.beta')}
+            </Badge>
+          }
+          className="tw:mb-2"
+          subtitle={t('message.ai-registry-subtitle')}
+          title={title}
+          {...headerStyle}
+        />
+      </PageLayout.Header>
       <PageLayout.Content>
         <Box className="tw:min-h-full" direction="col">
           {filterBar}

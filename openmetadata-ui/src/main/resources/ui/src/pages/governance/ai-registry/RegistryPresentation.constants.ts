@@ -55,6 +55,7 @@ import {
   Zap,
 } from '@openmetadata/ui-core-components/icons';
 import { AI_REGISTRY_ASSETS } from '../../../constants/aiRegistry.constants';
+import { ROUTES } from '../../../constants/constants';
 import type { RegistryAssetType } from '../../../rest/aiRegistryAPI';
 import { classifyApplication } from './RegistryBrowse.utils';
 
@@ -110,6 +111,21 @@ export const REGISTRY_TYPE_STYLES = {
   RegistryAssetType | 'agent',
   { icon: typeof CpuChip01; className: string; badgeColor: BadgeColors }
 >;
+
+// Classic shows Home > AI Registry above the header; AI mode puts the registry
+// icon crumb inside the header instead.
+export const registryBreadcrumbItems = (isAiMode: boolean, title: string) =>
+  isAiMode
+    ? [
+        {
+          label: null,
+          ariaLabel: title,
+          icon: CpuChip01,
+          href: ROUTES.AI_REGISTRY,
+        },
+        { label: title },
+      ]
+    : [{ label: title }];
 
 export function getRegistryPresentation(
   type: RegistryAssetType,
