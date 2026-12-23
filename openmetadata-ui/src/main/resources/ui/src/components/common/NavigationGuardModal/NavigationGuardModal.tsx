@@ -1,4 +1,3 @@
-import { useId } from 'react';
 /*
  *  Copyright 2025 Collate.
  *  Licensed under the Apache License, Version 2.0 (the "License");
@@ -33,14 +32,12 @@ export const NavigationGuardModal = ({
   onStay,
 }: NavigationGuardModalProps) => {
   const { t } = useTranslation();
-  const titleId = useId();
 
   return (
     <ModalOverlay isOpen={isOpen} onOpenChange={(open) => !open && onStay()}>
       <Modal>
         <Dialog
           showCloseButton
-          aria-labelledby={titleId}
           data-testid="navigation-guard-modal"
           width={480}
           onClose={onStay}>
@@ -54,11 +51,7 @@ export const NavigationGuardModal = ({
               />
             </div>
             <div className="tw:z-10 tw:flex tw:flex-col tw:gap-0.5 tw:mt-4">
-              <span
-                className="tw:text-md tw:font-semibold tw:text-primary"
-                id={titleId}>
-                {t('message.unsaved-changes')}
-              </span>
+              <Dialog.Title>{t('message.unsaved-changes')}</Dialog.Title>
               <p className="tw:text-sm tw:text-tertiary">
                 {t('message.unsaved-changes-description')}
               </p>

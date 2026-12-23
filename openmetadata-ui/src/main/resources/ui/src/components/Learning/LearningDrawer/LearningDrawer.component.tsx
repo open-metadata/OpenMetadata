@@ -14,10 +14,10 @@
 import {
   Box,
   CloseButton,
+  Dialog,
   SlideoutMenu,
-  Typography,
 } from '@openmetadata/ui-core-components';
-import React, { useCallback, useEffect, useId, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   getLearningResourcesByContext,
@@ -41,7 +41,6 @@ export const LearningDrawer: React.FC<LearningDrawerProps> = ({
   onClose,
 }) => {
   const { t } = useTranslation();
-  const titleId = useId();
   const [resources, setResources] = useState<LearningResource[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
@@ -152,7 +151,6 @@ export const LearningDrawer: React.FC<LearningDrawerProps> = ({
     <>
       <SlideoutMenu
         isDismissable
-        aria-labelledby={titleId}
         data-testid="learning-drawer"
         dialogClassName="tw:gap-0"
         isOpen={open}
@@ -160,14 +158,9 @@ export const LearningDrawer: React.FC<LearningDrawerProps> = ({
         onOpenChange={(isOpen) => !isOpen && onClose()}>
         <header className="tw:w-full tw:border-b tw:border-secondary tw:px-6 tw:py-4">
           <Box align="center" justify="between">
-            <Typography
-              as="h5"
-              className="tw:m-0 tw:text-primary"
-              id={titleId}
-              size="text-md"
-              weight="semibold">
+            <Dialog.Title>
               {t('label.entity-resource', { entity: getPageTitle() })}
-            </Typography>
+            </Dialog.Title>
             <CloseButton
               data-testid="close-drawer"
               size="sm"

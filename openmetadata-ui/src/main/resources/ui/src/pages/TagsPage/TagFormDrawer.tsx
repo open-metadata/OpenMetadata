@@ -11,13 +11,9 @@
  *  limitations under the License.
  */
 
-import {
-  Button,
-  SlideoutMenu,
-  Typography,
-} from '@openmetadata/ui-core-components';
+import { Button, SlideoutMenu } from '@openmetadata/ui-core-components';
 import { isUndefined } from 'lodash';
-import { FC, useCallback, useId, useRef } from 'react';
+import { FC, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ProviderType } from '../../generated/api/classification/createTag';
 import TagsForm from './TagsForm';
@@ -36,7 +32,6 @@ const TagFormDrawer: FC<TagFormDrawerProps> = ({
   onSubmit,
 }) => {
   const { t } = useTranslation();
-  const titleId = useId();
   const submitRef = useRef<() => void>(() => void 0);
 
   const handleOpenChange = useCallback(
@@ -50,7 +45,6 @@ const TagFormDrawer: FC<TagFormDrawerProps> = ({
 
   return (
     <SlideoutMenu
-      aria-labelledby={titleId}
       className="tw:z-999"
       data-testid="tag-form-drawer"
       isOpen={open}
@@ -58,11 +52,12 @@ const TagFormDrawer: FC<TagFormDrawerProps> = ({
       onOpenChange={handleOpenChange}>
       {({ close }) => (
         <>
-          <SlideoutMenu.Header data-testid="drawer-header" onClose={close}>
-            <Typography as="h4" data-testid="drawer-heading" id={titleId}>
-              {tagsFormHeader}
-            </Typography>
-          </SlideoutMenu.Header>
+          <SlideoutMenu.Header
+            data-testid="drawer-header"
+            title={tagsFormHeader}
+            titleTestId="drawer-heading"
+            onClose={close}
+          />
 
           <SlideoutMenu.Content>
             <TagsForm

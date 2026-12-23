@@ -20,12 +20,10 @@ import {
   Modal,
   ModalOverlay,
   Select,
-  Typography,
 } from '@openmetadata/ui-core-components';
 import React, {
   useCallback,
   useEffect,
-  useId,
   useMemo,
   useRef,
   useState,
@@ -230,7 +228,6 @@ const TaskActionCommentModal: React.FC<TaskActionCommentModalProps> = ({
   onCancel,
 }) => {
   const { t } = useTranslation();
-  const titleId = useId();
   const [comment, setComment] = useState('');
   const [rootCause, setRootCause] = useState<string>();
   const [assignee, setAssignee] = useState<EntityReference>();
@@ -313,19 +310,13 @@ const TaskActionCommentModal: React.FC<TaskActionCommentModalProps> = ({
       isOpen={open}
       onOpenChange={(isOpen) => !isOpen && handleClose()}>
       <Modal>
-        <Dialog
-          showCloseButton
-          aria-labelledby={titleId}
-          width={512}
-          onClose={handleClose}>
+        <Dialog showCloseButton width={512} onClose={handleClose}>
           <div ref={dialogRef} onPointerDownCapture={dismissOpenPicker}>
             <Dialog.Header>
               {/* min-w-0 all the way down, so a long subtitle truncates inside
                 the dialog instead of stretching past its edge. */}
               <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-1">
-                <Typography id={titleId} size="text-lg" weight="semibold">
-                  {title}
-                </Typography>
+                <Dialog.Title size="text-lg">{title}</Dialog.Title>
                 {subtitle && (
                   <div
                     className="tw:min-w-0 tw:overflow-hidden"

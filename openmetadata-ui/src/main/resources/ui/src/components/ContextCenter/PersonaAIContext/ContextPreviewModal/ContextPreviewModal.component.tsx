@@ -27,7 +27,6 @@ import {
   ReactNode,
   useCallback,
   useEffect,
-  useId,
   useMemo,
   useRef,
   useState,
@@ -241,7 +240,6 @@ export const ContextPreviewModal = ({
   onDocumentLoaded,
 }: ContextPreviewModalProps) => {
   const { t, i18n } = useTranslation();
-  const titleId = useId();
   const [scrollRoot, setScrollRoot] = useState<HTMLElement | null>(null);
   const sectionRefs = useRef<Array<HTMLDivElement | null>>([]);
   const onDocumentLoadedRef = useRef(onDocumentLoaded);
@@ -516,24 +514,17 @@ export const ContextPreviewModal = ({
         }
       }}>
       <Modal>
-        <Dialog
-          aria-labelledby={titleId}
-          data-testid="persona-context-preview-modal"
-          width={1150}>
+        <Dialog data-testid="persona-context-preview-modal" width={1150}>
           <Box className="tw:max-h-[85vh]" direction="col">
             <Dialog.Header className="tw:flex tw:flex-col tw:gap-3 tw:border-b tw:border-secondary tw:pb-4">
               <Box align="center" gap={4} justify="between">
                 <Box align="center" className="tw:min-w-0" gap={2}>
                   <Stars01 className="tw:size-5 tw:shrink-0 tw:text-brand-secondary" />
-                  <Typography
-                    ellipsis
-                    id={titleId}
-                    size="text-lg"
-                    weight="semibold">
+                  <Dialog.Title ellipsis size="text-lg">
                     {t('label.ai-context-for-entity', {
                       entity: personaDisplayName,
                     })}
-                  </Typography>
+                  </Dialog.Title>
                 </Box>
                 <Box align="center" className="tw:shrink-0" gap={2}>
                   <Tabs

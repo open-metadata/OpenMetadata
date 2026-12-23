@@ -16,8 +16,8 @@ import {
   Box,
   Button,
   Card,
+  Dialog,
   SlideoutMenu,
-  Typography,
 } from '@openmetadata/ui-core-components';
 import {
   AlignLeft,
@@ -25,15 +25,7 @@ import {
   PlayFilled,
 } from '@openmetadata/ui-core-components/icons';
 import { isEmpty, isUndefined } from 'lodash';
-import {
-  FC,
-  ReactNode,
-  useCallback,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-} from 'react';
+import { FC, ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   formatDuration,
@@ -345,7 +337,6 @@ const RunHistoryDrawer: FC<RunHistoryDrawerProps> = ({
   agentLinkProps,
   renderRunAction,
 }) => {
-  const titleId = useId();
   const { t } = useTranslation();
   const { isPending, isUnavailable } = useAgentActionAvailability();
   const { runs, isLoading } = useAgentRuns(agent.fqn, true, fetchRuns);
@@ -378,7 +369,6 @@ const RunHistoryDrawer: FC<RunHistoryDrawerProps> = ({
   return (
     <SlideoutMenu
       isDismissable
-      aria-labelledby={titleId}
       className="tw:z-50"
       data-testid="run-history-drawer"
       dialogClassName="tw:gap-0"
@@ -396,13 +386,9 @@ const RunHistoryDrawer: FC<RunHistoryDrawerProps> = ({
             {/* The ellipsis tooltip already surfaces the full name on hover, so a
                 native `title` here would only stack an OS-styled duplicate that
                 ignores the theme and fires even when the name is not clipped. */}
-            <Typography
-              ellipsis={{ rows: 1, tooltip: true }}
-              id={titleId}
-              size="text-md"
-              weight="bold">
+            <Dialog.Title ellipsis={{ rows: 1, tooltip: true }} weight="bold">
               {agent.name}
-            </Typography>
+            </Dialog.Title>
             <div className="tw:text-xs tw:text-quaternary">
               {t('label.run-history-and-details')}
             </div>

@@ -38,7 +38,6 @@ import {
   ReactNode,
   useCallback,
   useEffect,
-  useId,
   useMemo,
   useRef,
   useState,
@@ -763,7 +762,6 @@ const LineageMapOnboardingDialog = ({
   onClose: () => void;
 }) => {
   const { t } = useTranslation();
-  const titleId = useId();
 
   return (
     <ModalOverlay
@@ -776,7 +774,6 @@ const LineageMapOnboardingDialog = ({
       }}>
       <Modal>
         <Dialog
-          aria-labelledby={titleId}
           className="lineage-map-onboarding-dialog"
           data-testid="lineage-map-onboarding-dialog"
           width={560}
@@ -786,11 +783,12 @@ const LineageMapOnboardingDialog = ({
               <span className="lineage-map-onboarding-eyebrow tw:mb-2 tw:block tw:text-xs tw:font-bold tw:leading-normal tw:tracking-widest tw:text-secondary_on-brand tw:uppercase">
                 {t('label.lineage-map-onboarding-eyebrow')}
               </span>
-              <span
-                className="lineage-map-onboarding-title tw:block tw:text-display-xs tw:font-bold tw:leading-snug tw:text-primary_on-brand"
-                id={titleId}>
+              <Dialog.Title
+                className="lineage-map-onboarding-title tw:block tw:leading-snug tw:text-primary_on-brand"
+                size="display-xs"
+                weight="bold">
                 {t('label.lineage-map-onboarding-title')}
-              </span>
+              </Dialog.Title>
               <span className="lineage-map-onboarding-description tw:mt-2 tw:block tw:text-sm tw:leading-relaxed tw:text-secondary_on-brand">
                 {t('message.lineage-map-onboarding-description')}
               </span>
