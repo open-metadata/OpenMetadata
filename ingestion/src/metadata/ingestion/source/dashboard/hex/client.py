@@ -241,7 +241,10 @@ class HexApiClient:
                 response = self.client.get("/users/me")
                 if not isinstance(response, dict):
                     raise TypeError(f"Unexpected /users/me response: {response!r}")  # noqa: TRY301
-                self._workspace_id = response["org"]["id"]
+                workspace_id = response["org"]["id"]
+                if not workspace_id:
+                    raise TypeError(f"Unexpected /users/me response: {response!r}")  # noqa: TRY301
+                self._workspace_id = workspace_id
             except Exception as exc:
                 logger.debug(traceback.format_exc())
                 # A reply in a shape we can't read won't change on the next call; only HTTP errors may

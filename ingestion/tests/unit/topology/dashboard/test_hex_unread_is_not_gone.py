@@ -109,7 +109,7 @@ def make_source():
     return _make
 
 
-def stale_deletions(source: HexSource) -> list:
+def stale_deletions(source: HexSource) -> tuple[list, list]:
     """Run the three stale-deletion passes; return what they yielded and asked the server to delete"""
     yielded = [
         either
@@ -188,6 +188,27 @@ class TestARequestThatFailsToBuildIsNotDeleted:
 
         assert either.left.name == "comp_1"
         assert source.chart_source_state == {f"{SERVICE}.comp_1"}
+
+    @pytest.mark.parametrize("stored", [True, False], ids=["stored-chart", "new-chart"])
+    def test_a_chart_that_fails_to_build_keeps_only_a_stored_link(self, make_source, stored):
+        source = make_source()
+        source.metadata.entities[f"{SERVICE}.proj_1"] = Dashboard(
+            id=uuid.uuid4(),
+            name="proj_1",
+            fullyQualifiedName=f"{SERVICE}.proj_1",
+            service=EntityReference(id=uuid.uuid4(), type="dashboardService"),
+            charts=EntityReferenceList(
+                [EntityReference(id=uuid.uuid4(), type="chart", name="comp_1")] if stored else []
+            ),
+        )
+        failing_url = MagicMock(side_effect=ValueError("bad component"))
+        source.client.get_project_url = lambda item: failing_url(item) if item.id == "comp_1" else None
+        project = next(iter(source.get_dashboard()))
+
+        list(source.yield_dashboard_chart(project))
+        (dashboard,) = source.yield_dashboard(project)
+
+        assert [chart.root for chart in dashboard.right.charts] == ([f"{SERVICE}.comp_1"] if stored else [])
 
     def test_data_model(self, source):
         project = next(iter(source.get_dashboard()))

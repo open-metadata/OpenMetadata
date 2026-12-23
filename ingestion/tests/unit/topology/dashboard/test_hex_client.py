@@ -508,7 +508,7 @@ def test_a_denied_workspace_is_not_asked_again():
     assert calls == ["/users/me"]
 
 
-@pytest.mark.parametrize("reply", [["not", "a", "dict"], {"user": {"id": "u-1"}}])
+@pytest.mark.parametrize("reply", [["not", "a", "dict"], {"user": {"id": "u-1"}}, {"org": {"id": None}}])
 def test_an_unreadable_workspace_reply_is_not_asked_again(reply):
     calls = []
 

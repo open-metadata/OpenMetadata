@@ -469,14 +469,18 @@ class HexSource(DashboardServiceSource):
                 self.register_record_chart(chart_request=chart_request)
             except Exception as exc:
                 # The component is still in Hex: one that failed to build is not marked deleted
-                self.chart_source_state.add(
-                    fqn.build(
-                        self.metadata,
-                        entity_type=Chart,
-                        service_name=self.context.get().dashboard_service,  # pyright: ignore[reportAttributeAccessIssue]
-                        chart_name=component.id,
-                    )
+                chart_fqn: str = fqn.build(  # pyright: ignore[reportAssignmentType]  # always a str for a Chart
+                    self.metadata,
+                    entity_type=Chart,
+                    service_name=self.context.get().dashboard_service,  # pyright: ignore[reportAttributeAccessIssue]
+                    chart_name=component.id,
                 )
+                self.chart_source_state.add(chart_fqn)
+                if existing is None:
+                    existing = self._existing_chart_names(dashboard_details) or []
+                # Only a chart the dashboard already links stays linked: one never created would fail the dashboard
+                if component.id in existing and self._kept_charts:
+                    self._kept_charts[1].append(chart_fqn)
                 yield Either(  # pyright: ignore[reportCallIssue]
                     left=StackTraceError(
                         name=component.id,
