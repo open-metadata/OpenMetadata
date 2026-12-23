@@ -188,7 +188,6 @@ export const BETA_SERVICES = [
   PipelineServiceType.Prefect,
   PipelineServiceType.TableauPipeline,
   PipelineServiceType.Lobster,
-  DatabaseServiceType.Iomete,
   DatabaseServiceType.Clickzetta,
   DatabaseServiceType.Databend,
   DatabaseServiceType.Neo4J,
