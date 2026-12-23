@@ -83,7 +83,7 @@ class ProfilerProcessor(Processor):
 
         try:
             profiler_runner.profiler_interface.stage_system_profiles = (
-                self.config.sink is not None and self.config.sink.type == "metadata-rest"
+                self.config.sink is not None and self.config.sink.type.replace("_", "-") == "metadata-rest"
             )
             profile: ProfilerResponse = profiler_runner.process()
         except Exception as exc:

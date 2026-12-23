@@ -2778,6 +2778,14 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
         HttpMethod.PUT,
         replay + "/1",
         List.of(first.getLast(), systemEvent(timestamp, DmlOperationType.UPDATE, 8)));
+    OpenMetadataException understated =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> http.executeForString(HttpMethod.PUT, replay + "/complete?batchCount=1", null));
+    assertEquals(400, understated.getStatusCode());
+    List<SystemProfile> unchanged = listSystemProfiles(client, fqn);
+    assertEquals(published.size(), unchanged.size());
+    assertTrue(unchanged.containsAll(published));
     http.executeForString(HttpMethod.PUT, replay + "/complete?batchCount=2", null);
     assertEquals("3", http.executeForString(HttpMethod.PUT, complete, null));
     List<SystemProfile> corrected = listSystemProfiles(client, fqn);

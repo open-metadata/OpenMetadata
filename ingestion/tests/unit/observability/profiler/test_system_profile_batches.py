@@ -55,7 +55,7 @@ class Dataset:
     __tablename__ = "foo"
 
 
-def profile(client, events):
+def profile(client, events, sink_type="metadata-rest"):
     class SourceInterface(SQAProfilerInterface):
         def get_columns(self):
             return []
@@ -91,7 +91,7 @@ def profile(client, events):
         {
             "source": {"type": "sqlite", "serviceName": "test", "sourceConfig": {"config": {"type": "Profiler"}}},
             "processor": {"type": "orm-profiler", "config": {}},
-            "sink": {"type": "metadata-rest", "config": {}},
+            "sink": {"type": sink_type, "config": {}},
             "workflowConfig": {"openMetadataServerConfig": {"hostPort": "http://localhost:8585/api"}},
         },
         client,
@@ -109,7 +109,8 @@ def events(count):
         yield {"timestamp": 1700000000000 + index, "operation": "INSERT", "rowsAffected": index}
 
 
-def test_lazy_scan_waits_for_each_batch_before_reading_more(base_table):
+@pytest.mark.parametrize("sink_type", ["metadata-rest", "metadata_rest"])
+def test_lazy_scan_waits_for_each_batch_before_reading_more(base_table, sink_type):
     client = ProfileClient(base_table)
 
     def lazy():
@@ -118,7 +119,7 @@ def test_lazy_scan_waits_for_each_batch_before_reading_more(base_table):
                 assert len(client.batches) == index // 500
             yield event
 
-    assert not profile(client, lazy())
+    assert not profile(client, lazy(), sink_type)
     assert [len(batch) for batch in client.batches] == [500, 500, 3]
     assert [row for batch in client.batches for row in batch] == list(events(1003))
     assert client.completed == [3]
@@ -195,4 +196,23 @@ def test_lost_publication_acknowledgement_is_reported_by_sink(base_table):
     failures = profile(client, events(1))
     assert "Missing acknowledgement" in failures[0].error
     assert client.completed == [1]
-    assert not client.table_writes
+    assert len(client.table_writes) == 1
+    assert client.table_writes[0]["tableProfile"]["rowCount"] == 1
+    assert not client.table_writes[0].get("systemProfile")
+
+
+def test_publication_and_ordinary_write_failures_are_both_reported(base_table):
+    client = ProfileClient(base_table)
+    put = client.put
+
+    def fail_writes(path, **kwargs):
+        if path.endswith("/tableProfile"):
+            raise TimeoutError("ordinary write failed")
+        if "/complete?" in path:
+            raise TimeoutError("publication failed")
+        return put(path, **kwargs)
+
+    client.put = fail_writes
+    failures = profile(client, events(1))
+    assert any("publication failed" in failure.error for failure in failures)
+    assert any("ordinary write failed" in failure.error for failure in failures)

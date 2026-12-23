@@ -16,6 +16,9 @@ import org.openmetadata.service.util.RestUtil;
  * at a time in the caller's transaction, including removal of the batches and the receipt.
  */
 record TableSystemProfileScan(String tableId, UUID scanId) {
+  static final String PREFIX = "systemProfile.scan.";
+  static final int KEY_LENGTH = PREFIX.length() + new UUID(0, 0).toString().length();
+  private static final int CLEANUP_SCAN_LIMIT = 10;
   private static final String SCHEMA = "systemProfileScan";
 
   private record EventKey(long timestamp, DmlOperationType operation) {}
@@ -34,7 +37,7 @@ record TableSystemProfileScan(String tableId, UUID scanId) {
   private record Receipt(long timestamp, int batchCount) {}
 
   private String extension() {
-    return "systemProfile.scan." + scanId;
+    return PREFIX + scanId;
   }
 
   void stage(EntityExtensionTimeSeriesDAO store, int index, List<SystemProfile> profiles) {
@@ -42,6 +45,9 @@ record TableSystemProfileScan(String tableId, UUID scanId) {
     long now = System.currentTimeMillis();
     if (store.getLatestExtension(tableId, extension()) != null) {
       throw new IllegalArgumentException("System profile scan already published: " + scanId);
+    }
+    if (index == 0) {
+      store.expireSystemProfileScans(tableId, now, CLEANUP_SCAN_LIMIT);
     }
     String key = extension() + "." + index;
     store.delete(tableId, key);
@@ -59,6 +65,11 @@ record TableSystemProfileScan(String tableId, UUID scanId) {
     var store = dao.entityExtensionTimeSeriesDao();
     String receipt = store.getLatestExtension(tableId, extension());
     if (receipt == null) {
+      // Cardinality plus the per-index reads below rules out both extra batches and gaps.
+      if (store.countSystemProfileBatches(tableId, extension() + ".%") != count) {
+        throw new IllegalArgumentException(
+            "Incorrect batch count for system profile scan " + scanId);
+      }
       for (int index = 0; index < count; index++) {
         Batch batch = takeBatch(store, index);
         dao.profilerDataTimeSeriesDao()

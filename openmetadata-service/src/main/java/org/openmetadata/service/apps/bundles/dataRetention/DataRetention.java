@@ -535,10 +535,7 @@ public class DataRetention extends AbstractNativeApplication {
         () ->
             collectionDAO
                 .entityExtensionTimeSeriesDao()
-                .expireSystemProfileScans(
-                    now - Duration.ofDays(1).toMillis(),
-                    now - Duration.ofDays(7).toMillis(),
-                    BATCH_SIZE));
+                .expireSystemProfileScans(null, now, BATCH_SIZE));
     executeOrphanCleanup(
         "orphan_profile_data", () -> profilerDao.deleteOrphanedRecords(BATCH_SIZE));
     executeOrphanCleanup(

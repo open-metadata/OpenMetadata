@@ -1,7 +1,7 @@
 # Publish system profiles atomically from zero-based batches
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-23 (initial)
+- **Revisions:** v1 2026-12-23 (initial) · v2 2026-12-23 (scan expiry)
 - **Deciders:** PR #41647
 - **Guard:** TableResourceIT.systemProfile_batchesPublishOnlyCompleteScans, OrphanedTimeSeriesCleanupIT, test_system_profile_batches.py
 - **Related:** #41601, #41647, #36374
@@ -30,6 +30,16 @@ The 500-event limit bounds each request and keeps a single request in flight per
 Writers for one table serialize during publication. Collection or staging failures leave
 system history intact and allow ordinary metrics to be saved independently.
 
-Periodic retention removes batches after a day of scan inactivity to bound abandoned storage.
-Small receipts last seven days to cover delayed retries across daily runs. After expiry,
-replay the whole window with a fresh UUID. Hard deletion purges both kinds of keys.
+Hard deletion purges both staged batches and receipts.
+
+## Amendment
+
+A scan becomes eligible for cleanup after 24 hours without a batch write. Each write renews
+the window for the whole scan so a long-running collector keeps its earlier batches. Retain
+publication receipts for seven days so a delayed retry across daily runs remains idempotent.
+After expiry, replay the whole window with a fresh UUID.
+
+DataRetention removes eligible scans in order of last activity. Staging batch zero also
+cleans up to ten expired scans on that table to limit work under the table lock. When
+DataRetention is disabled, expired rows on idle tables remain until staging resumes or
+the table is hard-deleted. Both cleanup paths remove whole scans.

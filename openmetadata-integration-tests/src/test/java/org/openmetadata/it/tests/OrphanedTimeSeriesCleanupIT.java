@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -112,15 +113,20 @@ public class OrphanedTimeSeriesCleanupIT {
     String expired = "systemProfile.scan." + UUID.randomUUID();
     String receipt = "systemProfile.scan." + UUID.randomUUID();
     String oldReceipt = "systemProfile.scan." + UUID.randomUUID();
+    long now = Duration.ofDays(7).toMillis() + 2;
     // The API timestamps batches on arrival, so only seeded rows can span retention windows.
     try {
       store.insert(table, active + ".0", "systemProfileScan", "{\"timestamp\":1}");
-      store.insert(table, active + ".1", "systemProfileScan", "{\"timestamp\":4}");
+      store.insert(table, active + ".1", "systemProfileScan", "{\"timestamp\":" + now + "}");
       store.insert(table, expired + ".0", "systemProfileScan", "{\"timestamp\":2}");
+      store.insert(table, expired + ".1", "systemProfileScan", "{\"timestamp\":3}");
       store.insert(table, receipt, "systemProfileScan", "{\"timestamp\":2}");
       store.insert(table, oldReceipt, "systemProfileScan", "{\"timestamp\":1}");
 
-      store.expireSystemProfileScans(3L, 2L, BATCH);
+      assertEquals(1, store.expireSystemProfileScans(table, now, 1));
+      assertNotNull(store.getLatestExtension(table, expired + ".0"));
+      assertEquals(2, store.expireSystemProfileScans(table, now, 1));
+      assertNull(store.getLatestExtension(table, expired + ".1"));
       assertNull(store.getLatestExtension(table, expired + ".0"));
       assertNull(store.getLatestExtension(table, oldReceipt));
       assertNotNull(store.getLatestExtension(table, active + ".0"));

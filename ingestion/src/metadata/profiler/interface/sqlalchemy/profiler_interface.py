@@ -516,21 +516,21 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
         logger.debug(f"Computing metrics with {thread_count} threads.")
         profile_results = {"table": dict(), "columns": defaultdict(dict)}  # noqa: C408
         with CustomThreadPoolExecutor(max_workers=thread_count) as pool:
-            futures = [
-                pool.submit(
-                    self.compute_metrics_in_thread,
-                    metric_func,
-                )
+            futures = {
+                pool.submit(self.compute_metrics_in_thread, metric_func): metric_func.metric_type
                 for metric_func in MetricFilter.filter_empty_metrics(metric_funcs)
-            ]
-
-            for future in futures:
+            }
+            system_failed = False
+            for future, requested_type in futures.items():
                 if future.cancelled():
+                    system_failed |= requested_type == MetricTypes.System
                     continue
 
                 try:
                     profile, column, metric_type = future.result(timeout=self.timeout_seconds)
                     if metric_type is None:
+                        logger.debug("Skipping failed %s metric already recorded in profiler status", requested_type)
+                        system_failed |= requested_type == MetricTypes.System
                         continue
                     if metric_type != MetricTypes.System.value and not isinstance(profile, dict):
                         profile = dict()  # noqa: C408
@@ -557,6 +557,8 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
                     pool.shutdown39(wait=True, cancel_futures=True)
                     raise
 
+        if system_failed:
+            profile_results.pop("system", None)
         return profile_results
 
     def get_composed_metrics(self, column: Column, metric: Metrics, column_results: dict):

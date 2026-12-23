@@ -21,6 +21,7 @@ import static org.openmetadata.service.jdbi3.locator.ConnectionType.POSTGRES;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -968,28 +969,43 @@ public interface TimeSeriesDAOs {
             + "AND extension LIKE 'systemProfile.scan.%'")
     void deleteSystemProfileScans(@BindFQN("tableId") String tableId);
 
-    // The 19-character prefix plus UUID identifies the scan. A receipt has no batch suffix.
-    // The derived table materializes the limited keys before MySQL deletes from the same table.
+    @SqlQuery(
+        "SELECT COUNT(*) FROM entity_extension_time_series WHERE entityFQNHash = :tableId "
+            + "AND extension LIKE :batchPattern")
+    long countSystemProfileBatches(
+        @BindFQN("tableId") String tableId, @Bind("batchPattern") String batchPattern);
+
+    default int expireSystemProfileScans(String tableId, long now, int limit) {
+      return deleteExpiredSystemProfileScans(
+          tableId == null ? "" : FullyQualifiedName.buildHash(tableId),
+          TableSystemProfileScan.PREFIX + "%",
+          TableSystemProfileScan.KEY_LENGTH,
+          now - Duration.ofDays(1).toMillis(),
+          now - Duration.ofDays(7).toMillis(),
+          limit);
+    }
+
+    // LIMIT materializes the grouped scan keys before MySQL deletes from the same table.
     @SqlUpdate(
         """
         DELETE FROM entity_extension_time_series
-        WHERE (entityFQNHash, extension, timestamp) IN (
-          SELECT entityFQNHash, extension, timestamp FROM (
-            SELECT entityFQNHash, extension, timestamp FROM (
-              SELECT entityFQNHash, extension, timestamp,
-                     MAX(timestamp) OVER (
-                       PARTITION BY entityFQNHash, LEFT(extension, 55)
-                     ) AS lastActivity
-              FROM entity_extension_time_series
-              WHERE extension LIKE 'systemProfile.scan.%'
-            ) scans
-            WHERE lastActivity < CASE WHEN LENGTH(extension) = 55
-                                     THEN :receiptCutoff ELSE :batchCutoff END
+        WHERE (entityFQNHash, LEFT(extension, :keyLength)) IN (
+          SELECT entityFQNHash, scanKey FROM (
+            SELECT entityFQNHash, LEFT(extension, :keyLength) AS scanKey
+            FROM entity_extension_time_series
+            WHERE extension LIKE :pattern AND (:tableHash = '' OR entityFQNHash = :tableHash)
+            GROUP BY entityFQNHash, scanKey
+            HAVING MAX(timestamp) < CASE WHEN MIN(LENGTH(extension)) = :keyLength
+                                         THEN :receiptCutoff ELSE :batchCutoff END
+            ORDER BY MAX(timestamp), entityFQNHash, scanKey
             LIMIT :limit
           ) expired
         )
         """)
-    int expireSystemProfileScans(
+    int deleteExpiredSystemProfileScans(
+        @Bind("tableHash") String tableHash,
+        @Bind("pattern") String pattern,
+        @Bind("keyLength") int keyLength,
         @Bind("batchCutoff") long batchCutoff,
         @Bind("receiptCutoff") long receiptCutoff,
         @Bind("limit") int limit);
