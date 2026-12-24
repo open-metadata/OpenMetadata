@@ -85,12 +85,10 @@ const GlossarySettings = withPageSuspenseFallback(
 
 const MetricSettingsPage = withPageSuspenseFallback(
   React.lazy(
-    () =>
-      import(
-        '../discovery/personal-space/Profile/tabs/platform-settings/MetricSettings'
-      )
+    () => import('../../pages/Settings/MetricSettingsPage/MetricSettingsPage')
   )
 );
+
 const DefaultTimeFormatPage = withPageSuspenseFallback(
   React.lazy(
     () =>

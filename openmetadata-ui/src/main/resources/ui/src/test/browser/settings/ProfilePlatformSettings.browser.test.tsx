@@ -624,6 +624,27 @@ describe('Profile › Platform Settings', suiteTimeout(180_000), () => {
       .not.toBeInTheDocument();
   });
 
+  test('the classic Metrics settings page names itself and links back to Preferences', async () => {
+    serveSetting('appConfiguration', {});
+    await renderApp('/settings/preferences/metrics');
+
+    await expect
+      .element(page.getByTestId('metric-settings-form'), {
+        timeout: scaled(60_000),
+      })
+      .toBeVisible();
+    await expect
+      .element(page.getByRole('heading', { name: 'Metrics', exact: true }))
+      .toBeVisible();
+    await expect
+      .element(
+        page
+          .getByTestId('breadcrumb')
+          .getByRole('link', { name: 'Preferences', exact: true })
+      )
+      .toBeVisible();
+  });
+
   test('saves reusable metric units without overwriting other preferences', async () => {
     const settings = serveSetting('appConfiguration', {
       defaultTimeFormat: '24h',

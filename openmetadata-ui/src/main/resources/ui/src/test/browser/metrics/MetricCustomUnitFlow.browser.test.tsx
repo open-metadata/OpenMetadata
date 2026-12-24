@@ -19,8 +19,8 @@ import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import {
-  MetricType as DefaultType,
   MetricGranularity as DefaultGranularity,
+  MetricType as DefaultType,
 } from '../../../generated/api/configuration/appConfiguration';
 import { CreateMetric } from '../../../generated/api/data/createMetric';
 import {

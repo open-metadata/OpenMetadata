@@ -20,8 +20,6 @@ import type { AxiosError } from 'axios';
 import { useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
-import { GlobalSettingsMenuCategory } from '../../../../../../constants/GlobalSettings.constants';
 import {
   MetricGranularity,
   MetricSettings as Settings,
@@ -35,11 +33,10 @@ import {
 } from '../../../../../../rest/settingConfigAPI';
 import {
   getMetricDefaults,
-  getUnitOptions,
   getUnitChoices,
+  getUnitOptions,
   metricOption,
 } from '../../../../../../utils/MetricEntityUtils/MetricSettingsUtils';
-import { getSettingPath } from '../../../../../../utils/RouterUtils';
 import {
   showErrorToast,
   showSuccessToast,
@@ -109,7 +106,9 @@ const MetricEditor = ({
   settings,
   onClose,
   showHint,
+  isPage,
 }: {
+  isPage?: boolean;
   settings?: Settings;
   onClose: () => void;
   showHint: boolean;
@@ -190,13 +189,15 @@ const MetricEditor = ({
   return (
     <SettingsFormLayout
       form={form}
+      isPage={isPage}
       isSaveDisabled={!form.formState.isDirty || Boolean(duplicate)}
       isSaving={isSaving}
       showHint={showHint}
       testId="metric-settings-form"
       onCancel={onClose}
       onSubmit={handleSubmit}>
-      <SettingsFormSection title={t('label.metric-plural')}>
+      <SettingsFormSection
+        title={isPage ? undefined : t('label.metric-plural')}>
         <Box className="tw:md:col-span-2" direction="col">
           <FormField control={form.control} name="units">
             {({ field }) => (
@@ -245,7 +246,8 @@ const MetricEditor = ({
 export const MetricSettingsForm = ({
   onNavigate,
   showHint,
-}: PlatformSettingsFormProps) => {
+  isPage,
+}: PlatformSettingsFormProps & { isPage?: boolean }) => {
   const { data, isLoading, isFetchFailed, reload } =
     useSettingsFetch(getAppConfiguration);
   if (isFetchFailed) {
@@ -257,6 +259,7 @@ export const MetricSettingsForm = ({
 
   return (
     <MetricEditor
+      isPage={isPage}
       settings={data?.metricSettings}
       showHint={showHint}
       onClose={() =>
@@ -265,18 +268,3 @@ export const MetricSettingsForm = ({
     />
   );
 };
-
-const MetricSettingsPage = () => {
-  const navigate = useNavigate();
-
-  return (
-    <MetricSettingsForm
-      showHint={false}
-      onNavigate={() =>
-        navigate(getSettingPath(GlobalSettingsMenuCategory.PREFERENCES))
-      }
-    />
-  );
-};
-
-export default MetricSettingsPage;
