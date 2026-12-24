@@ -13,7 +13,7 @@
 Mixins for fetching failed row samples from test case validations.
 
 SQARowSamplerMixin: SQLAlchemy-based row sampling (builds query, captures compiled SQL)
-PandasFailedRowSamplerMixin: DataFrame-based row sampling (filters chunks via df.query())
+PandasFailedRowSamplerMixin: DataFrame-based row sampling (filters chunks by mask or expression)
 """
 
 from typing import Any, cast
@@ -69,6 +69,19 @@ class SQARowSamplerMixin:
     def _get_failed_rows_sample(self) -> tuple[list[str], list[list[Any]]]:
         # pylint: disable=protected-access
         self.runner = cast(QueryRunner, self.runner)  # noqa: TC006
+        metric_dataset = self.runner.dataset
+        for col in inspect(metric_dataset, raiseerr=True).c:
+            projection = getattr(col, "info", {}).get("om_failed_row_projection")
+            if projection is not None:
+                # Bind both the filter and the returned columns to the same subquery.
+                self.runner.dataset = projection()
+                try:
+                    return self._query_failed_rows()
+                finally:
+                    self.runner.dataset = metric_dataset
+        return self._query_failed_rows()
+
+    def _query_failed_rows(self) -> tuple[list[str], list[list[Any]]]:
         physical_columns = inspect(self.runner.raw_dataset, raiseerr=True).c
         cols = []
         names = []

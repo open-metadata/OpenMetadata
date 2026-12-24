@@ -52,6 +52,15 @@ class PandasValidatorMixin:
 
     runner: "PandasRunner"
 
+    @staticmethod
+    def _outside_bounds(values: pd.Series, lower, upper) -> pd.Series:
+        mask = pd.Series(False, index=values.index)
+        if lower is not None:
+            mask |= values < lower
+        if upper is not None:
+            mask |= values > upper
+        return mask
+
     def get_set_values_type(self) -> None:
         """None: GenericDataFrameColumnParser types a column of "True"/"False" strings as BOOLEAN,
         so a set keeps its values as written."""

@@ -81,7 +81,9 @@ class SQATestSuiteInterface(SQAInterfaceMixin, TestSuiteInterface):
     def _nested_column(self, column: Column) -> SAColumn:
         raise NotImplementedError
 
-    def _with_nested_column(self, dataset: type | AliasedClass | FromClause, leaf: Column):
+    def _with_nested_column(
+        self, dataset: type | AliasedClass | FromClause, leaf: Column, dimensions: list[str] | None = None
+    ):
         """Project the requested leaf from the sampled STRUCT."""
         selectable = inspect(dataset, raiseerr=True).selectable
         path = model_str(leaf.name)
@@ -100,9 +102,17 @@ class SQATestSuiteInterface(SQAInterfaceMixin, TestSuiteInterface):
         names.update(col.name.casefold() for col in selectable.c)
         while alias in names:
             alias += "_"
-        projected = select(*selectable.c, column.label(alias)).select_from(selectable).subquery()
-        cast("SAColumn", projected.c[alias]).info = {**column.info, "om_nested_path": path}
-        return projected, alias
+
+        def project(columns):
+            projected = select(*columns, column.label(alias)).select_from(selectable).subquery()
+            cast("SAColumn", projected.c[alias]).info = {**column.info, "om_nested_path": path}
+            return projected
+
+        # Catalog columns unrelated to the metric may no longer exist in the warehouse.
+        required = {get_decoded_column(name) for name in dimensions or []}
+        metric = project([col for col in selectable.c if col.name in required])
+        cast("SAColumn", metric.c[alias]).info["om_failed_row_projection"] = lambda: project(selectable.c)
+        return metric, alias
 
     def _runner_for_test(self, test_case: TestCase, entity_type: str) -> QueryRunner:
         if entity_type != EntityType.COLUMN.value or self.table_entity is None or not self.table_entity.columns:
@@ -120,7 +130,7 @@ class SQATestSuiteInterface(SQAInterfaceMixin, TestSuiteInterface):
             leaf = resolved.column.model_copy(
                 update={"name": type(resolved.column.name)(root=resolved.nested_projection)}
             )
-            dataset, column_name = self._with_nested_column(dataset, leaf)
+            dataset, column_name = self._with_nested_column(dataset, leaf, test_case.dimensionColumns)
         else:
             column_name = model_str(resolved.column.name)
             column_path = (column_name,)

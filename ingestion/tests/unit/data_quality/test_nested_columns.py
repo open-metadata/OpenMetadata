@@ -26,6 +26,7 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Session
 from sqlalchemy_bigquery import BigQueryDialect
 
+from metadata.data_quality.api.models import TestCaseResultResponse
 from metadata.data_quality.builders.validator_builder import SourceType, ValidatorBuilder
 from metadata.data_quality.interface.sqlalchemy.athena.test_suite_interface import AthenaTestSuiteInterface
 from metadata.data_quality.interface.sqlalchemy.bigquery.test_suite_interface import BigQueryTestSuiteInterface
@@ -129,6 +130,48 @@ def test_pandas_resolves_flat_column_with_literal_dot(column_path):
     )
     assert column.name == "address.city"
     assert column.type == DataType.INT
+
+
+@pytest.mark.parametrize(
+    "name,params,values,expected",
+    [
+        ("columnValuesToBeNotNull", {}, ["Paris", None], [[None]]),
+        ("columnValuesToBeUnique", {}, ["Paris", "Rome", "Rome"], [["Rome"], ["Rome"]]),
+        ("columnValuesToBeInSet", {"allowedValues": '["Paris"]', "matchEnum": "true"}, ["Paris", "Rome"], [["Rome"]]),
+        ("columnValuesToBeNotInSet", {"forbiddenValues": '["Rome"]'}, ["Paris", "Rome"], [["Rome"]]),
+        ("columnValuesToMatchRegex", {"regex": "^P"}, ["Paris", "Rome"], [["Rome"]]),
+        ("columnValuesToNotMatchRegex", {"forbiddenRegex": "^R"}, ["Paris", "Rome"], [["Rome"]]),
+        ("columnValueLengthsToBeBetween", {"minLength": "5", "maxLength": "6"}, ["Paris", "Rome"], [["Rome"]]),
+        ("columnValuesToBeBetween", {"minValue": "1", "maxValue": "3"}, [0, 1, 3, 4], [[0], [4]]),
+    ],
+)
+def test_pandas_samples_failed_rows_for_literal_dotted_label(name, params, values, expected):
+    runner = PandasRunner.from_dataframe(pd.DataFrame({"address.city": values}))
+    definition = TestDefinition(
+        id=uuid.uuid4(),
+        name=name,
+        fullyQualifiedName=name,
+        validatorClass=f"{name[0].upper()}{name[1:]}Validator",
+        entityType=EntityType.COLUMN,
+        testPlatforms=[TestPlatform.OpenMetadata],
+    )
+    case = TestCase(
+        name=name,
+        fullyQualifiedName=f"svc.db.schema.users.{name}",
+        entityLink='<#E::table::svc.db.schema.users::columns::"address.city">',
+        testDefinition=EntityReference(id=definition.id.root, type="testDefinition", fullyQualifiedName=name),
+        testSuite=EntityReference(id=uuid.uuid4(), type="testSuite"),
+        parameterValues=[{"name": key, "value": value} for key, value in params.items()],
+        computePassedFailedRowCount=True,
+    )
+    validator = ValidatorBuilder(runner, case, definition, SourceType.PANDAS, "COLUMN").validator
+    response = TestCaseResultResponse(testCase=case, testCaseResult=validator.run_validation())
+    assert response.testCaseResult.testCaseStatus == TestCaseStatus.Failed
+    validator.result_with_failed_samples(response)
+    sample = response.failedRowsSample
+    assert sample is not None
+    assert sample.model_dump()["columns"] == ["address.city"]
+    assert sample.rows == expected
 
 
 def test_pandas_uses_catalog_boundaries_when_flat_label_collides(catalog):
@@ -312,7 +355,14 @@ def test_compatible_column_is_the_one_used_by_sql_validator(path, expected, expe
             ),
         ],
     )
-    physical = SATable("users", MetaData(), SAColumn("address", String), SAColumn("address.city", Integer))
+    physical = SATable(
+        "users",
+        MetaData(),
+        SAColumn("address", String),
+        SAColumn("address.city", Integer),
+        SAColumn("stale_sibling", String),
+        SAColumn("region", String),
+    )
     definition = TestDefinition(
         id=uuid.uuid4(),
         name="columnValuesToBeNotNull",
@@ -325,6 +375,7 @@ def test_compatible_column_is_the_one_used_by_sql_validator(path, expected, expe
     metadata = MagicMock()
     metadata.get_by_id.return_value = metadata.get_by_name.return_value = definition
     test_case = MagicMock()
+    test_case.dimensionColumns = ["region"]
     test_case.entityLink.root = f"<#E::table::svc.db.schema.users::columns::{path}>"
     test_case.testDefinition = EntityReference(
         id=definition.id.root, type="testDefinition", fullyQualifiedName=definition.fullyQualifiedName.root
@@ -343,6 +394,7 @@ def test_compatible_column_is_the_one_used_by_sql_validator(path, expected, expe
         assert column is physical.c["address.city"]
         assert validator.runner.dataset is physical
     else:
+        assert validator.get_column("region").table is validator.runner.dataset
         assert column.info["om_nested_path"] == f"address.{expected}"
         assert f"`address`.`{expected}`" in sql
     assert interface.runner.dataset is physical
@@ -442,6 +494,8 @@ def test_nested_metric_counts_each_sampled_row_once(catalog, monkeypatch):
         validator = interface._get_validator_builder(test_case, "COLUMN").validator
 
         assert validator._run_results(Metrics.nullCount, validator.get_column()) == 1
+        assert validator.fetch_failed_rows_sample().rows == [[None]]
+        assert validator._run_results(Metrics.nullCount, validator.get_column()) == 1
 
 
 def test_bigquery_nested_partition_alias_collision(catalog):
@@ -493,10 +547,11 @@ def test_failed_row_sample_uses_physical_lineage(catalog, monkeypatch, real_rand
 
         class Validator(SQARowSamplerMixin):
             def filter(self):
-                return dataset.c[alias] == "bad"
+                return self.runner.dataset.c[alias] == "bad"
 
         validator = Validator()
         validator.runner = QueryRunner(session=session, dataset=dataset, raw_dataset=physical)
         columns, rows = validator._get_failed_rows_sample()
+        assert validator.runner.dataset is dataset
         assert columns == list(values)
         assert rows == [list(values.values())]
