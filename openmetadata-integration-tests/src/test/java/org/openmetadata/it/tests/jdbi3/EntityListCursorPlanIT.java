@@ -3,8 +3,8 @@ package org.openmetadata.it.tests.jdbi3;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
-import static org.openmetadata.it.tests.ontology.OntologyTestDatabase.repositoryRoot;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
@@ -95,6 +95,17 @@ class EntityListCursorPlanIT {
           .filter(TABLE_ENTITY_DDL.asMatchPredicate())
           .forEach(handle::execute);
     }
+  }
+
+  private static Path repositoryRoot() {
+    Path path = Path.of("").toAbsolutePath();
+    while (path != null && !Files.isDirectory(path.resolve("bootstrap/sql/migrations"))) {
+      path = path.getParent();
+    }
+    if (path == null) {
+      throw new IllegalStateException("Cannot locate repository migrations");
+    }
+    return path;
   }
 
   /** 20,000 tables whose names repeat four times each, about 3 % of them soft-deleted. */
