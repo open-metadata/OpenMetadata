@@ -557,6 +557,7 @@ const MemoryVisibilityRow: FC<{
             {isEditingVisibility || !memoryToEdit ? (
               <div className="tw:flex tw:items-center tw:gap-2">
                 <Select
+                  aria-label={t('label.visibility')}
                   className="tw:flex-1"
                   data-testid="memory-visibility-select"
                   fontSize="sm"
@@ -1241,6 +1242,7 @@ const CreateMemoryModal: FC<CreateMemoryModalProps> = ({
     if (memoryTab === 'edit') {
       return (
         <TextArea
+          aria-label={t(MEMORY_LABEL_KEY)}
           data-testid="memory-content-input"
           placeholder={t(
             contextCenterClassBase.getMemoryPromptTranslationKey()

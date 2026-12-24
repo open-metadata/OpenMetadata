@@ -128,12 +128,26 @@ public abstract class EntityTimeSeriesRepository<T extends EntityTimeSeriesInter
   }
 
   /**
-   * Allow specific repositories to skip malformed/orphaned search results instead of failing the
-   * entire listing.
+   * Allow specific repositories to skip malformed/orphaned search results and rows instead of
+   * failing the entire listing.
    */
   protected boolean shouldSkipSearchResultOnInheritedFieldError(
       RuntimeException exception, T entity) {
     return false;
+  }
+
+  private boolean resolveInheritedFields(T recordEntity, boolean skipErrors) {
+    boolean resolved = true;
+    try {
+      setInheritedFields(recordEntity);
+    } catch (RuntimeException e) {
+      if (skipErrors || !shouldSkipSearchResultOnInheritedFieldError(e, recordEntity)) {
+        throw e;
+      }
+      LOG.warn("Skipping orphaned {} row {}: {}", entityType, recordEntity.getId(), e.getMessage());
+      resolved = false;
+    }
+    return resolved;
   }
 
   protected T setFieldsInternal(T recordEntity, EntityUtil.Fields fields) {
@@ -450,8 +464,9 @@ public abstract class EntityTimeSeriesRepository<T extends EntityTimeSeriesInter
     for (String json : jsons) {
       try {
         T recordEntity = JsonUtils.readValue(json, entityClass);
-        setInheritedFields(recordEntity);
-        entityList.add(recordEntity);
+        if (resolveInheritedFields(recordEntity, skipErrors)) {
+          entityList.add(recordEntity);
+        }
       } catch (Exception e) {
         if (!skipErrors) {
           throw e;

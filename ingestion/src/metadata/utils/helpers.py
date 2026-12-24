@@ -374,6 +374,12 @@ def format_large_string_numbers(number: float | int) -> str:
     """
     if number == 0:
         return "0"
+    if abs(number) < 1:
+        # No suffix applies below 1. The magnitude below would be negative and
+        # index the units list from the end, labelling 0.5 as 500.000T.
+        # Six significant figures keep very small values from collapsing to
+        # 0.000 and keep adjacent narrow histogram bin labels distinct.
+        return f"{number:.6g}"
     units = ["", "K", "M", "B", "T"]
     constant_k = 1000.0
     magnitude = int(floor(log(abs(number), constant_k)))  # noqa: RUF046

@@ -82,6 +82,11 @@
         "properties": {
           "entityType": { "type": "string" },
           "done": { "type": "integer" },
+          "restored": {
+            "description": "Completed entities recovered from checkpoints, included in done",
+            "type": "integer",
+            "minimum": 0
+          },
           "total": { "type": ["integer", "null"] }
         },
         "additionalProperties": false

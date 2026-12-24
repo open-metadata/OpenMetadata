@@ -1,0 +1,41 @@
+{
+  "$id": "https://open-metadata.org/schema/entity/services/ingestionPipelines/ingestionPipelineCheckpoint.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "IngestionPipelineCheckpoint",
+  "description": "Completed database Auto Classification table and warnings for restart recovery.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipelineCheckpoint",
+  "definitions": {
+    "warnings": {
+      "type": "object",
+      "existingJavaType": "java.util.Map<String, Long>",
+      "propertyNames": {
+        "enum": [
+          "source",
+          "sampler",
+          "classifier",
+          "sink"
+        ]
+      },
+      "additionalProperties": {
+        "type": "integer",
+        "existingJavaType": "java.lang.Long",
+        "minimum": 0,
+        "maximum": 9223372036854775807
+      }
+    }
+  },
+  "properties": {
+    "runId": {
+      "$ref": "../../../type/basic.json#/definitions/uuid"
+    },
+    "warnings": {
+      "$ref": "#/definitions/warnings"
+    }
+  },
+  "required": [
+    "runId",
+    "warnings"
+  ],
+  "additionalProperties": false
+}

@@ -393,7 +393,12 @@ export const getNameFromUserData = (
   };
 };
 
+/** Whether users sign in with a password the admin sets when creating them (Basic or LDAP). */
+export const isPasswordProvider = (provider?: AuthProvider): boolean =>
+  provider === AuthProvider.Basic || provider === AuthProvider.LDAP;
+
 /**
+
  * Providers whose login flow the server drives through its own authenticator, so the login
  * configuration (failed-attempt lockout, access block time, JWT expiry) is actually enforced.
  * Under any external IdP those settings are inert — the IdP owns them — so surfaces that edit
