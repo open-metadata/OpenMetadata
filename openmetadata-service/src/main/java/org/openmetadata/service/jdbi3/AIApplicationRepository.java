@@ -41,6 +41,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.approval.ApprovalGate.Edit;
+import org.openmetadata.service.lineage.KnowledgeBaseLineageAuthorizer;
 import org.openmetadata.service.lineage.KnowledgeBaseLineageSync;
 import org.openmetadata.service.resources.ai.AIApplicationResource;
 import org.openmetadata.service.resources.ai.RegistryWriteContract;
@@ -158,6 +159,20 @@ public class AIApplicationRepository extends EntityRepository<AIApplication> {
       final AIApplication updated,
       final ChangeActor actor,
       final Edit edit) {
+    authorizeDeclaredUses(original, updated, actor);
+    if (!omitsKnowledgeBases(updated, edit)) {
+      KnowledgeBaseLineageAuthorizer.authorize(
+          original, updated, (operation, resource) -> authorizeAuthor(actor, operation, resource));
+    }
+  }
+
+  // A PUT that omits the list keeps the stored one, while a PATCH that leaves none removed it.
+  private static boolean omitsKnowledgeBases(final AIApplication updated, final Edit edit) {
+    return edit != null && edit.kind() == Edit.Kind.PUT && updated.getKnowledgeBases() == null;
+  }
+
+  private static void authorizeDeclaredUses(
+      final AIApplication original, final AIApplication updated, final ChangeActor actor) {
     final Set<UUID> retained =
         original == null
             ? Set.of()

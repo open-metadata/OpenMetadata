@@ -19,7 +19,6 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.domains.CreateDomain;
-import org.openmetadata.schema.entity.ai.AIApplication;
 import org.openmetadata.schema.entity.classification.Classification;
 import org.openmetadata.schema.entity.classification.Tag;
 import org.openmetadata.schema.entity.context.ContextMemory;
@@ -40,7 +39,6 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.limits.Limits;
-import org.openmetadata.service.resources.ai.KnowledgeBaseLineageAuthorizer;
 import org.openmetadata.service.resources.teams.TeamGrantAuthorizer;
 import org.openmetadata.service.rules.RuleEngine;
 import org.openmetadata.service.security.AuthorizationException;
@@ -122,7 +120,6 @@ public class CreateEntityTool implements McpTool {
     limits.enforceLimits(securityContext, resourceContext, operationContext);
     authorizer.authorize(securityContext, operationContext, resourceContext);
     authorizeTeamGrants(authorizer, securityContext, entity);
-    authorizeKnowledgeBaseLineage(authorizer, securityContext, entity);
     // As TeamResource.create: the persona a Group hands its members is admin only, and never set
     // while impersonating, since it outlives the request.
     if (entity instanceof Team team && team.getDefaultPersona() != null) {
@@ -142,17 +139,6 @@ public class CreateEntityTool implements McpTool {
       Authorizer authorizer, CatalogSecurityContext securityContext, EntityInterface<?> entity) {
     if (entity instanceof Team team) {
       TeamGrantAuthorizer.authorize(authorizer, securityContext, new Team(), team);
-    }
-  }
-
-  /**
-   * As AIApplicationResource.create: the server draws lineage from every knowledge base a new
-   * application lists, so each needs EditLineage, as REST requires.
-   */
-  private static void authorizeKnowledgeBaseLineage(
-      Authorizer authorizer, CatalogSecurityContext securityContext, EntityInterface<?> entity) {
-    if (entity instanceof AIApplication application) {
-      KnowledgeBaseLineageAuthorizer.authorize(authorizer, securityContext, null, application);
     }
   }
 

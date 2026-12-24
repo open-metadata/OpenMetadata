@@ -11,17 +11,11 @@
  *  limitations under the License.
  */
 
-package org.openmetadata.service.resources.ai;
+package org.openmetadata.service.lineage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import jakarta.json.Json;
-import jakarta.json.JsonPatch;
-import jakarta.json.JsonReader;
-import java.io.StringReader;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -65,7 +59,7 @@ class KnowledgeBaseLineageAuthorizerTest {
         KnowledgeBaseLineageAuthorizer.notListedIn(null, List.of(POLICIES, SOPS)));
   }
 
-  /** A PATCH skips the schema check, so an added reference without an ID or type is refused. */
+  /** An MCP create skips the schema check, so an added reference without an ID or type is refused. */
   @Test
   void anAddedReferenceWithoutAnIdOrTypeIsRefused() {
     AIApplication written = new AIApplication().withName("assistant");
@@ -91,50 +85,11 @@ class KnowledgeBaseLineageAuthorizerTest {
         List.of(), KnowledgeBaseLineageAuthorizer.notListedIn(List.of(incomplete), List.of(same)));
   }
 
-  @Test
-  void aPatchThatNamesKnowledgeBasesCanChangeThem() {
-    assertTrue(
-        KnowledgeBaseLineageAuthorizer.patchMayChangeKnowledgeBases(
-            patch(
-                "[{\"op\":\"add\",\"path\":\"/knowledgeBases/-\",\"value\":{\"id\":\""
-                    + SOPS.getId()
-                    + "\",\"type\":\"table\"}}]")));
-  }
-
-  /** A copy puts an entry into knowledgeBases even though only its {@code path} names it. */
-  @Test
-  void aCopyIntoKnowledgeBasesCanChangeThem() {
-    assertTrue(
-        KnowledgeBaseLineageAuthorizer.patchMayChangeKnowledgeBases(
-            patch(
-                "[{\"op\":\"copy\",\"from\":\"/dataSources/0\",\"path\":\"/knowledgeBases/0\"}]")));
-  }
-
-  @Test
-  void aRootReplaceCanChangeThem() {
-    assertTrue(
-        KnowledgeBaseLineageAuthorizer.patchMayChangeKnowledgeBases(
-            patch("[{\"op\":\"replace\",\"path\":\"\",\"value\":{\"knowledgeBases\":[]}}]")));
-  }
-
-  @Test
-  void aDescriptionEditCannotChangeThem() {
-    assertFalse(
-        KnowledgeBaseLineageAuthorizer.patchMayChangeKnowledgeBases(
-            patch("[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"tidy up\"}]")));
-  }
-
   private static EntityReference table() {
     return new EntityReference().withId(UUID.randomUUID()).withType("table");
   }
 
   private static EntityReference copyOf(EntityReference reference) {
     return new EntityReference().withId(reference.getId()).withType(reference.getType());
-  }
-
-  private static JsonPatch patch(String json) {
-    try (JsonReader reader = Json.createReader(new StringReader(json))) {
-      return Json.createPatch(reader.readArray());
-    }
   }
 }

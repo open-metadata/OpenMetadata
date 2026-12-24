@@ -11,28 +11,24 @@
  *  limitations under the License.
  */
 
-package org.openmetadata.service.resources.ai;
+package org.openmetadata.service.lineage;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.Entity.AI_APPLICATION;
 
-import jakarta.json.JsonPatch;
-import jakarta.ws.rs.core.SecurityContext;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
 import org.openmetadata.schema.entity.ai.AIApplication;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.MetadataOperation;
-import org.openmetadata.schema.utils.JsonUtils;
-import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.policyevaluator.CreateResourceContext;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
-import org.openmetadata.service.util.JsonPatchUtils;
 
 /**
  * The server keeps a lineage edge from every knowledge base an AI application lists, so changing
@@ -40,32 +36,28 @@ import org.openmetadata.service.util.JsonPatchUtils;
  * it adds needs EditLineage too, as {@code PUT} and {@code DELETE /v1/lineage} need on an edge's
  * ends. Taking one off the list needs nothing on that asset, so a knowledge base since deleted can
  * still leave. A reference counts as listed only with the same ID and type, so giving a listed ID
- * another type is an addition. An added reference must carry both, as this runs before a PATCH's
- * schema check; entries already stored are left as they are. Shared by {@link
- * AIApplicationResource} and the MCP {@code create_entity} tool so both refuse the same writes.
+ * another type is an addition. An added reference must carry both, as MCP creates skip the schema
+ * check; entries already stored are left as they are. The application's write path runs it, so REST
+ * and MCP refuse the same writes.
  * ADR:2026-12-09-the-server-draws-lineage-from-an-ai-applications-knowledge-bases
  */
 public final class KnowledgeBaseLineageAuthorizer {
-  static final String KNOWLEDGE_BASES = "knowledgeBases";
 
   private KnowledgeBaseLineageAuthorizer() {}
 
   /** Authorizes the change from {@code stored} (null on create) to {@code written}. */
   public static void authorize(
-      final Authorizer authorizer,
-      final SecurityContext securityContext,
       final AIApplication stored,
-      final AIApplication written) {
+      final AIApplication written,
+      final BiConsumer<OperationContext, ResourceContextInterface> authorize) {
     final List<EntityReference> before = stored == null ? List.of() : stored.getKnowledgeBases();
     final List<EntityReference> added = notListedIn(before, written.getKnowledgeBases());
     requireComplete(written, added);
     if (!added.isEmpty() || !notListedIn(written.getKnowledgeBases(), before).isEmpty()) {
-      authorizer.authorize(
-          securityContext, editLineage(AI_APPLICATION), application(stored, written));
+      authorize.accept(editLineage(AI_APPLICATION), application(stored, written));
     }
     for (final EntityReference knowledgeBase : added) {
-      authorizer.authorize(
-          securityContext,
+      authorize.accept(
           editLineage(knowledgeBase.getType()),
           new ResourceContext<>(
               knowledgeBase.getType(),
@@ -93,28 +85,6 @@ public final class KnowledgeBaseLineageAuthorizer {
     return stored == null
         ? new CreateResourceContext<>(AI_APPLICATION, written)
         : new ResourceContext<>(AI_APPLICATION, stored.getId(), stored.getFullyQualifiedName());
-  }
-
-  /** Patches the stored application as the repository will, then authorizes what the patch adds. */
-  public static void authorizePatch(
-      final Authorizer authorizer,
-      final SecurityContext securityContext,
-      final AIApplication stored,
-      final JsonPatch patch) {
-    authorize(
-        authorizer,
-        securityContext,
-        stored,
-        JsonUtils.applyPatch(stored, patch, AIApplication.class));
-  }
-
-  /**
-   * Whether a patch can change the list: it names {@code knowledgeBases}, or it writes the whole
-   * document, which a consolidated edit diffs field by field. Other patches skip the stored read.
-   */
-  public static boolean patchMayChangeKnowledgeBases(final JsonPatch patch) {
-    return JsonPatchUtils.replacesWholeDocument(patch)
-        || JsonUtils.extractPatchedFields(patch).contains(KNOWLEDGE_BASES);
   }
 
   /** The references in {@code references} that {@code listed} does not hold with the same ID and type. */

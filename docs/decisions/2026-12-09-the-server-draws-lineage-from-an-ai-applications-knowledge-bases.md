@@ -38,11 +38,15 @@ application, following the pattern of ADR:2026-12-04-the-server-owns-dashboard-t
   dashboard being written is the upstream end, the upstream end here is another asset. Taking a
   knowledge base off the list needs nothing on that asset, so one since deleted can still leave. A
   reference counts as already listed only with the same ID and type, so giving a listed ID another
-  type is an addition. An added reference without an ID or type is refused, since the check runs
-  before a PATCH's schema validation; an entry stored before this rule stays and blocks no other
-  edit. A PUT that omits the list keeps the stored one, so it needs no EditLineage. REST create, PUT
-  and PATCH and the MCP `create_entity` tool check this through `KnowledgeBaseLineageAuthorizer`,
-  and MCP `patch_entity` refuses AI applications.
+  type is an addition. An added reference without an ID or type is refused, since an MCP create
+  skips the schema check; an entry stored before this rule stays and blocks no other edit. A PUT
+  that omits the list keeps the stored one, so it needs no EditLineage.
+- **Where the check runs.** In the application's write, through
+  `AIApplicationRepository.authorizeWrite`
+  (ADR:2026-11-03-metric-writes-run-the-same-checks-through-rest-and-mcp), so REST and the MCP
+  `create_entity` and `patch_entity` tools refuse the same writes and a new endpoint or tool needs
+  nothing. It runs after the policy check every PATCH gets, so a caller who may not edit the
+  application cannot learn its stored values from a failed `test`.
 - **Ordering.** The edges are written after the application's transaction commits, each as its own
   lineage write, because a lineage write takes its guard locks first in its own transaction. The
   application save and its edges are therefore not atomic.

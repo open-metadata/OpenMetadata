@@ -1,8 +1,10 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -23,10 +25,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
+import org.openmetadata.it.factories.LLMModelTestFactory;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
+import org.openmetadata.it.tests.mcp.McpTestBase;
+import org.openmetadata.it.tests.mcp.McpTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.ServerCaches;
 import org.openmetadata.it.util.TestNamespace;
@@ -39,6 +45,7 @@ import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.ai.AIApplication;
 import org.openmetadata.schema.entity.ai.ApplicationType;
+import org.openmetadata.schema.entity.ai.LLMModel;
 import org.openmetadata.schema.entity.data.Container;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.policies.Policy;
@@ -66,7 +73,7 @@ import org.openmetadata.service.Entity;
  */
 @Execution(ExecutionMode.CONCURRENT)
 @ExtendWith(TestNamespaceExtension.class)
-public class AIApplicationKnowledgeBaseLineageIT {
+public class AIApplicationKnowledgeBaseLineageIT extends McpTestBase {
 
   private static final LineageDetails.Source SERVER_SOURCE =
       LineageDetails.Source.KNOWLEDGE_BASE_LINEAGE;
@@ -397,6 +404,151 @@ public class AIApplicationKnowledgeBaseLineageIT {
     assertEquals(Map.of(policies.getId(), SERVER_SOURCE), edgeSources(application));
   }
 
+  /** A PATCH that removes the field takes every knowledge base off, unlike a PUT that omits it. */
+  @Test
+  void aPatchThatRemovesTheListNeedsEditLineageOnTheApplication(TestNamespace ns) {
+    Table policies = table(ns, schema(ns), "policies");
+    AIApplication application = application(ns, "assistant", policies.getEntityReference());
+    List<Rule> rules = new ArrayList<>(applicationRules(ns));
+    rules.add(
+        rule(ns, "denyapp", Entity.AI_APPLICATION, List.of(MetadataOperation.EDIT_LINEAGE))
+            .withEffect(Rule.Effect.DENY));
+    OpenMetadataClient caller = clientFor(ns, "dropper", rules);
+
+    assertThrows(
+        ForbiddenException.class,
+        () ->
+            patch(
+                caller,
+                "/v1/aiApplications/" + application.getId(),
+                "[{\"op\":\"remove\",\"path\":\"/knowledgeBases\"}]"));
+    assertEquals(Map.of(policies.getId(), SERVER_SOURCE), edgeSources(application));
+  }
+
+  /** A failed {@code test} would tell a caller who may not view the application what it holds. */
+  @Test
+  void aCallerWithoutAccessCannotGuessAStoredValueThroughAKnowledgeBasePatch(TestNamespace ns) {
+    AIApplication application =
+        SdkClients.adminClient()
+            .aiApplications()
+            .create(create(ns.prefix("assistant")).withDescription("stored value"));
+    Rule deny =
+        rule(ns, "denyall", Entity.AI_APPLICATION, List.of(MetadataOperation.ALL))
+            .withEffect(Rule.Effect.DENY);
+    OpenMetadataClient caller = clientFor(ns, "guesser", List.of(deny));
+
+    assertEquals(
+        refusalOfAGuess(caller, application, "stored value"),
+        refusalOfAGuess(caller, application, "wrong guess"));
+  }
+
+  private static String refusalOfAGuess(
+      OpenMetadataClient caller, AIApplication application, String guess) {
+    return assertThrows(
+            ForbiddenException.class,
+            () ->
+                patch(
+                    caller,
+                    "/v1/aiApplications/" + application.getId(),
+                    "[{\"op\":\"test\",\"path\":\"/description\",\"value\":\""
+                        + guess
+                        + "\"},{\"op\":\"add\",\"path\":\"/knowledgeBases\",\"value\":[]}]"))
+        .getMessage();
+  }
+
+  /** The description edit passes, so the refusal is the EditLineage check, not a closed tool. */
+  @Test
+  void theMcpPatchToolNeedsEditLineageOnlyForKnowledgeBases(TestNamespace ns) throws Exception {
+    Table policies = table(ns, schema(ns), "policies");
+    AIApplication application = application(ns, "assistant");
+    String caller = userFor(ns, "mcppatcher", applicationRules(ns));
+
+    JsonNode described =
+        mcpPatch(
+            caller,
+            application,
+            List.of(Map.of("op", "add", "path", "/description", "value", "set by an agent")));
+    JsonNode refused =
+        mcpPatch(
+            caller,
+            application,
+            List.of(
+                Map.of("op", "add", "path", "/knowledgeBases", "value", List.of(ref(policies)))));
+
+    assertFalse(described.path("isError").asBoolean(), described.toString());
+    assertRefused(refused);
+    AIApplication stored =
+        SdkClients.adminClient().aiApplications().get(application.getId().toString());
+    assertEquals("set by an agent", stored.getDescription());
+    assertEquals(Map.of(), edgeSources(application));
+  }
+
+  @Test
+  void theMcpCreateToolNeedsEditLineageOnTheKnowledgeBases(TestNamespace ns) throws Exception {
+    Table policies = table(ns, schema(ns), "policies");
+    LLMModel model = LLMModelTestFactory.createGPT(ns);
+    String caller = userFor(ns, "mcpcreator", applicationRules(ns));
+
+    JsonNode created = mcpCreate(caller, ns.prefix("unlinked"), model, List.of());
+    JsonNode refused = mcpCreate(caller, ns.prefix("linked"), model, List.of(ref(policies)));
+
+    assertFalse(created.path("isError").asBoolean(), created.toString());
+    assertRefused(refused);
+  }
+
+  private static void assertRefused(JsonNode result) {
+    assertTrue(result.path("isError").asBoolean(), result.toString());
+    assertEquals(403, result.path("structuredContent").path("statusCode").asInt());
+  }
+
+  private static Map<String, String> ref(Table table) {
+    return Map.of("id", table.getId().toString(), "type", Entity.TABLE);
+  }
+
+  private JsonNode mcpPatch(
+      String email, AIApplication application, List<Map<String, Object>> operations)
+      throws Exception {
+    return callMcp(
+        email,
+        McpTestUtils.createPatchEntityToolCall(
+            Entity.AI_APPLICATION,
+            application.getFullyQualifiedName(),
+            JsonUtils.pojoToJson(operations)));
+  }
+
+  private JsonNode mcpCreate(
+      String email, String name, LLMModel model, List<Map<String, String>> knowledgeBases)
+      throws Exception {
+    Map<String, Object> configuration =
+        Map.of(
+            "model",
+            Map.of("id", model.getId().toString(), "type", Entity.LLM_MODEL),
+            "purpose",
+            "Primary");
+    return callMcp(
+        email,
+        McpTestUtils.createToolCallRequest(
+            "create_entity",
+            Map.of(
+                "entityType",
+                Entity.AI_APPLICATION,
+                "name",
+                name,
+                "attributes",
+                Map.of(
+                    "applicationType",
+                    "Chatbot",
+                    "modelConfigurations",
+                    List.of(configuration),
+                    "knowledgeBases",
+                    knowledgeBases))));
+  }
+
+  private JsonNode callMcp(String email, Map<String, Object> request) throws Exception {
+    String token = "Bearer " + JwtAuthProvider.tokenFor(email, email, new String[] {}, 3600);
+    return executeMcpRequest(request, token).path("result");
+  }
+
   /** Only an entry a write adds must be complete, so one stored earlier blocks no other change. */
   @Test
   void anIncompleteKnowledgeBaseStoredEarlierBlocksNoOtherChange(TestNamespace ns) {
@@ -461,6 +613,12 @@ public class AIApplicationKnowledgeBaseLineageIT {
   }
 
   private OpenMetadataClient clientFor(TestNamespace ns, String label, List<Rule> rules) {
+    String email = userFor(ns, label, rules);
+    return SdkClients.createClient(email, email, new String[] {});
+  }
+
+  /** A user holding only {@code rules} besides the defaults; returns the email to sign in with. */
+  private String userFor(TestNamespace ns, String label, List<Rule> rules) {
     OpenMetadataClient admin = SdkClients.adminClient();
     String name = (ns.shortPrefix() + label).toLowerCase(Locale.ROOT);
     Policy policy =
@@ -484,7 +642,7 @@ public class AIApplicationKnowledgeBaseLineageIT {
                     .withEmail(email)
                     .withRoles(List.of(role.getId())));
     fixtureCleanups.push(() -> admin.users().delete(user.getId()));
-    return SdkClients.createClient(email, email, new String[] {});
+    return email;
   }
 
   private static JsonNode searchLineageNodes(OpenMetadataClient client, RequestOptions options)
