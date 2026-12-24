@@ -81,6 +81,7 @@ public final class UnitOfWork {
   private Handle handle;
   private CollectionDAO dao;
   private final List<Runnable> undos = new ArrayList<>();
+  private final List<String> changeEvents = new ArrayList<>();
   private Throwable rollbackCause;
   private Throwable lockWait;
   private boolean bodyFinished;
@@ -162,6 +163,16 @@ public final class UnitOfWork {
     return heldRows.stream().anyMatch(rows);
   }
 
+  /**
+   * Writes these change events, already masked, as this unit's last statements before it commits. A
+   * change event takes a number the database does not give back, and every consumer waits {@code
+   * AbstractEventConsumer.GAP_RESOLVE_TIMEOUT_MS} at a missing one, so an attempt that fails must
+   * not have taken any.
+   */
+  void writeEventsLast(final List<String> maskedEvents) {
+    changeEvents.addAll(maskedEvents);
+  }
+
   /** Runs {@code effect} once this unit commits, never when it rolls back. */
   public void afterCommit(final Runnable effect) {
     PostCommitActionQueue.runOrDefer(effect);
@@ -202,6 +213,7 @@ public final class UnitOfWork {
     final AfterCommitEffects.Mark mark = effects.mark();
     final Set<String> heldBefore = Set.copyOf(heldRows);
     final int undosBefore = undos.size();
+    final int eventsBefore = changeEvents.size();
     final Throwable causeBefore = rollbackCause;
     final Throwable lockWaitBefore = lockWait;
     lockWait = null;
@@ -221,6 +233,7 @@ public final class UnitOfWork {
       } finally {
         effects.rollbackTo(mark);
         heldRows.retainAll(heldBefore);
+        changeEvents.subList(eventsBefore, changeEvents.size()).clear();
         while (undos.size() > undosBefore) {
           undos.removeLast().run();
         }
@@ -300,6 +313,7 @@ public final class UnitOfWork {
     lockWait = null;
     heldRows.clear();
     undos.clear();
+    changeEvents.clear();
     effects.reopenForAttempt();
     if (DatasourceConfig.getConnectionType() == ConnectionType.POSTGRES) {
       handle.execute("SET LOCAL lock_timeout = '" + budget.lockWait().toMillis() + "ms'");
@@ -307,6 +321,9 @@ public final class UnitOfWork {
     final R result = runBody(body);
     if (rollbackCause != null) {
       throw rolledBack(rollbackCause);
+    }
+    if (!changeEvents.isEmpty()) {
+      dao.changeEventDAO().insertMaskedRows(changeEvents);
     }
     bodyFinished = true;
     return result;

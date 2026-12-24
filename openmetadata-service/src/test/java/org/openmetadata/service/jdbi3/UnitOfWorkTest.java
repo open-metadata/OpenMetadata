@@ -43,10 +43,13 @@ import javax.sql.DataSource;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.transaction.TransactionException;
 import org.jdbi.v3.sqlobject.SqlObjectPlugin;
+import org.jdbi.v3.sqlobject.SqlObjects;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.locator.ConnectionAwareAnnotationSqlLocator;
+import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.util.PostCommitActionQueue;
 
 /**
@@ -54,6 +57,8 @@ import org.openmetadata.service.util.PostCommitActionQueue;
  * statements sent to it. The unit runs over a real Jdbi.
  */
 class UnitOfWorkTest {
+
+  private static final String INSERT_EVENT = "INSERT INTO change_event ";
 
   private final List<String> statements = new ArrayList<>();
   private Jdbi previousJdbi;
@@ -66,6 +71,9 @@ class UnitOfWorkTest {
     DataSource dataSource = mock(DataSource.class);
     when(dataSource.getConnection()).thenReturn(connection);
     Entity.setJdbi(Jdbi.create(dataSource).installPlugin(new SqlObjectPlugin()));
+    Entity.getJdbi()
+        .getConfig(SqlObjects.class)
+        .setSqlLocator(new ConnectionAwareAnnotationSqlLocator(ConnectionType.MYSQL.label));
     Entity.setCollectionDAO(Entity.getJdbi().onDemand(CollectionDAO.class));
   }
 
@@ -630,6 +638,62 @@ class UnitOfWorkTest {
     assertEquals(List.of("in the failed step"), undone);
   }
 
+  @Test
+  void aUnitWritesItsChangeEventsAfterEverythingElse() {
+    UnitOfWork.run(
+        () -> {
+          changeEvents().insert("{}");
+          changeEvents().insertBatch(List.of("{}"));
+          assertEquals(0, eventInserts());
+          UnitOfWork.current().orElseThrow().handle().execute("UPDATE last_row");
+        });
+
+    assertEquals(1, eventInserts());
+    assertTrue(statements.getLast().startsWith(INSERT_EVENT));
+  }
+
+  @Test
+  void anAttemptThatFailsTakesNoChangeEventNumber() {
+    AtomicInteger attempts = new AtomicInteger();
+
+    UnitOfWork.run(
+        () -> {
+          changeEvents().insert("{}");
+          if (attempts.incrementAndGet() == 1) {
+            throw new IllegalStateException(deadlock());
+          }
+        });
+
+    assertEquals(2, attempts.get());
+    assertEquals(1, eventInserts());
+  }
+
+  @Test
+  void aFailedStepDropsItsChangeEvents() {
+    UnitOfWork.run(
+        () ->
+            assertThrows(
+                IllegalStateException.class,
+                () -> UnitOfWork.contained(() -> failAfter(() -> changeEvents().insert("{}")))));
+
+    assertEquals(0, eventInserts());
+  }
+
+  @Test
+  void outsideAUnitAChangeEventIsWrittenAtOnce() {
+    changeEvents().insert("{}");
+
+    assertEquals(1, eventInserts());
+  }
+
+  private static CollectionDAO.ChangeEventDAO changeEvents() {
+    return Entity.getCollectionDAO().changeEventDAO();
+  }
+
+  private long eventInserts() {
+    return statements.stream().filter(sql -> sql.startsWith(INSERT_EVENT)).count();
+  }
+
   private static Void failAfter(Runnable work) {
     work.run();
     throw new IllegalStateException("a step's write failed");
@@ -651,6 +715,7 @@ class UnitOfWorkTest {
     PreparedStatement statement = mock(PreparedStatement.class);
     when(statement.execute()).thenReturn(true);
     when(statement.getResultSet()).thenReturn(resultSet);
+    when(statement.executeBatch()).thenReturn(new int[0]);
     Connection recording = mock(Connection.class);
     when(recording.getAutoCommit()).thenReturn(true);
     when(recording.setSavepoint(anyString())).thenReturn(mock(Savepoint.class));

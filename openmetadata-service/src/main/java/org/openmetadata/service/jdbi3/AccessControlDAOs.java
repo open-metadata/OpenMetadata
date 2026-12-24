@@ -1291,17 +1291,24 @@ public interface AccessControlDAOs {
 
     /**
      * Every change event is written through here, so none is stored with a masked field
-     * (ADR:2026-10-26-masked-fields-stay-out-of-change-events-and-version-history).
+     * (ADR:2026-10-26-masked-fields-stay-out-of-change-events-and-version-history). Inside a unit
+     * of work the event is written when the unit is about to commit
+     * (ADR:2026-12-24-a-unit-of-work-writes-its-change-events-last).
      */
     default void insert(String json) {
-      insertMaskedRow(ChangeEventMasking.masked(json));
+      String masked = ChangeEventMasking.masked(json);
+      UnitOfWork.current()
+          .ifPresentOrElse(
+              unit -> unit.writeEventsLast(List.of(masked)), () -> insertMaskedRow(masked));
     }
 
     default void insertBatch(List<String> jsons) {
       if (nullOrEmpty(jsons)) {
         return;
       }
-      insertMaskedRows(jsons.stream().map(ChangeEventMasking::masked).toList());
+      List<String> masked = jsons.stream().map(ChangeEventMasking::masked).toList();
+      UnitOfWork.current()
+          .ifPresentOrElse(unit -> unit.writeEventsLast(masked), () -> insertMaskedRows(masked));
     }
 
     /** Only for {@link #insert}: the event must already be masked. */
@@ -1313,7 +1320,7 @@ public interface AccessControlDAOs {
         connectionType = POSTGRES)
     void insertMaskedRow(@BindJson("json") String json);
 
-    /** Only for {@link #insertBatch}: the events must already be masked. */
+    /** Only for {@link #insertBatch} and {@link UnitOfWork}: the events must already be masked. */
     @Transaction
     @ConnectionAwareSqlBatch(
         value = "INSERT INTO change_event (json) VALUES (:json)",
