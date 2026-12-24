@@ -15,65 +15,34 @@ import {
   FieldTypes,
   getField,
 } from '@openmetadata/ui-core-components';
-import { AxiosError } from 'axios';
 import { kebabCase } from 'lodash';
-import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ENTITY_NAME_REGEX } from '../../../constants/regex.constants';
-import { searchRegistryReferences } from '../../../rest/aiRegistryAPI';
-import { showErrorToast } from '../../../utils/ToastUtils';
-import type { RegistryField, RegistryOption } from './RegistryAssetForm.types';
-import { referenceOption, registryFieldName } from './RegistryAssetForm.utils';
+import type { RegistryAssetType } from '../../../rest/aiRegistryAPI';
+import type { RegistryField } from './RegistryAssetForm.types';
+import { registryFieldName } from './RegistryAssetForm.utils';
+import { useRegistryReferences } from './useRegistryReferences';
 
 const MAX_INTEGER = 2_147_483_647;
+const NO_DOMAINS: string[] = [];
 
 export default function RegistryAssetField({
   field,
+  type,
+  domainFqns = NO_DOMAINS,
   disabled = false,
   onChoiceChange,
 }: {
   field: RegistryField;
+  type: RegistryAssetType;
+  /** Domains the asset is in, or will be saved with. */
+  domainFqns?: string[];
   disabled?: boolean;
   onChoiceChange?: (key: string) => void;
 }) {
   const { t } = useTranslation();
-  const [query, setQuery] = useState<string>();
-  const [options, setOptions] = useState<RegistryOption[]>([]);
-  const [loading, setLoading] = useState(false);
-  const { indices } = field;
-  useEffect(() => {
-    if (!indices || query === undefined || disabled) {
-      return;
-    }
-    const controller = new AbortController();
-    setLoading(true);
-    setOptions([]);
-    const timer = window.setTimeout(async () => {
-      try {
-        const refs = await searchRegistryReferences(
-          indices,
-          query,
-          controller.signal
-        );
-        if (!controller.signal.aborted) {
-          setOptions(refs.map(referenceOption));
-        }
-      } catch (error) {
-        if (!controller.signal.aborted) {
-          showErrorToast(AxiosError.from(error));
-        }
-      } finally {
-        if (!controller.signal.aborted) {
-          setLoading(false);
-        }
-      }
-    }, 200);
-
-    return () => {
-      controller.abort();
-      window.clearTimeout(timer);
-    };
-  }, [indices, query, disabled]);
+  const { brokenRule, loading, needsDomain, options, setQuery } =
+    useRegistryReferences(field, type, domainFqns, disabled);
   const name = registryFieldName(field);
   const label = t(`label.${field.label}`);
   const requiredMessage = t('label.field-required', { field: label });
@@ -98,6 +67,9 @@ export default function RegistryAssetField({
       entity: t('label.asset'),
     });
   }
+  if (needsDomain) {
+    config.placeholder = t('message.select-domain-to-add-data-product');
+  }
   if (field.path === 'name') {
     config.placeholder = t('label.enter-entity-name', {
       entity: t('label.asset'),
@@ -118,9 +90,6 @@ export default function RegistryAssetField({
       },
     };
   }
-  const lookupEmptyLabel = t(
-    loading ? 'label.loading' : 'label.no-results-found'
-  );
   const selectOptions = field.choices?.map((id) => ({
     id,
     label: field.kind === 'flags' ? t(`label.eu-risk-${kebabCase(id)}`) : id,
@@ -132,16 +101,25 @@ export default function RegistryAssetField({
   const selectionChange =
     onChoiceChange &&
     ((key: string | number | null) => onChoiceChange(String(key)));
+  const validateReferences = (value: unknown) => {
+    const broken = brokenRule(value);
+
+    return broken ? t(broken) : true;
+  };
   const renderInput = () => {
     switch (field.kind) {
       case 'reference':
       case 'references':
         config.type = FieldTypes.AUTOCOMPLETE;
+        config.rules = {
+          ...config.rules,
+          validate: validateReferences,
+        };
         config.props = {
           ...config.props,
           options,
           multiple: field.kind === 'references',
-          emptyStateLabel: lookupEmptyLabel,
+          isLoading: loading,
           filterOption: () => true,
           onFocus: () => setQuery((current) => current ?? ''),
           onSearchChange: setQuery,

@@ -4,7 +4,7 @@ import uuid
 import pytest
 from cassandra.cluster import Cluster, DCAwareRoundRobinPolicy
 from testcontainers.cassandra import CassandraContainer
-from testcontainers.core.waiting_utils import wait_for_logs
+from testcontainers.core.wait_strategies import LogMessageWaitStrategy
 
 from metadata.generated.schema.api.services.createDatabaseService import (
     CreateDatabaseServiceRequest,
@@ -15,8 +15,9 @@ from metadata.generated.schema.entity.services.databaseService import (
 
 
 class ReadyCassandraContainer(CassandraContainer):
-    def _connect(self):
-        wait_for_logs(self, "Startup complete", timeout=120)
+    def __init__(self) -> None:
+        super().__init__()
+        self.waiting_for(LogMessageWaitStrategy("Startup complete").with_startup_timeout(120))
 
 
 @pytest.fixture(scope="module")

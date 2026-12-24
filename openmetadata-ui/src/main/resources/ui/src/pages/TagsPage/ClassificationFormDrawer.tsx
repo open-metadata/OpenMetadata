@@ -11,11 +11,7 @@
  *  limitations under the License.
  */
 
-import {
-  Button,
-  SlideoutMenu,
-  Typography,
-} from '@openmetadata/ui-core-components';
+import { Button, Dialog, SlideoutMenu } from '@openmetadata/ui-core-components';
 import { isUndefined } from 'lodash';
 import { FC, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -47,6 +43,10 @@ const ClassificationFormDrawer: FC<ClassificationFormDrawerProps> = ({
     [onClose]
   );
 
+  const title = isEditing
+    ? t('label.edit-entity', { entity: t('label.classification') })
+    : t('label.adding-new-classification');
+
   return (
     <SlideoutMenu
       className="tw:z-999"
@@ -57,13 +57,9 @@ const ClassificationFormDrawer: FC<ClassificationFormDrawerProps> = ({
       {({ close }) => (
         <>
           <SlideoutMenu.Header data-testid="drawer-header" onClose={close}>
-            <Typography as="h4" data-testid="drawer-heading">
-              {isEditing
-                ? t('label.edit-entity', {
-                    entity: t('label.classification'),
-                  })
-                : t('label.adding-new-classification')}
-            </Typography>
+            <Dialog.Title data-testid="drawer-heading" size="text-lg">
+              {title}
+            </Dialog.Title>
           </SlideoutMenu.Header>
 
           <SlideoutMenu.Content>

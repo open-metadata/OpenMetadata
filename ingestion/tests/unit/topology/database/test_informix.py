@@ -13,10 +13,11 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
-from sqlalchemy import VARCHAR, cast, select
+from sqlalchemy import VARCHAR, Engine, cast, select
 from sqlalchemy import column as sa_column
 from sqlalchemy.engine.default import DefaultDialect
 from sqlalchemy.engine.url import make_url
+from sqlalchemy.pool import NullPool
 
 from metadata.generated.schema.entity.data.storedProcedure import StoredProcedureType
 from metadata.generated.schema.entity.data.table import Column, ColumnName, DataType, TableData
@@ -34,6 +35,7 @@ from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.database.column_type_parser import ColumnTypeParser
 from metadata.ingestion.source.database.informix.connection import (
     InformixConnection,
+    _use_committed_read,
     get_connection_args,
     get_connection_url,
 )
@@ -135,7 +137,9 @@ def config(**overrides) -> InformixConnectionConfig:
 class TestConnectionUrl:
     def test_url_carries_informixserver(self):
         """serverName is required by the schema because the driver demands it."""
-        assert get_connection_url(config()) == "informix://informix:in4mix@db.local:9088/spike?INFORMIXSERVER=informix"
+        assert get_connection_url(config(password="test-password")) == (
+            "informix://informix:test-password@db.local:9088/spike?INFORMIXSERVER=informix&IFX_LOCK_MODE_WAIT=30"
+        )
 
     def test_password_special_characters_are_escaped(self):
         """':' or '@' in a password silently truncates an unescaped URL."""
@@ -148,6 +152,19 @@ class TestConnectionUrl:
 
     def test_connection_options_are_appended(self):
         assert "DELIMIDENT=y" in get_connection_url(config(connectionOptions={"DELIMIDENT": "y"}))
+
+    @pytest.mark.parametrize(
+        ("options", "expected"),
+        [
+            ({}, {"IFX_LOCK_MODE_WAIT": "30"}),
+            ({"IFX_LOCK_MODE_WAIT": ""}, {"IFX_LOCK_MODE_WAIT": "30"}),
+            ({"IFX_LOCK_MODE_WAIT": "10"}, {"IFX_LOCK_MODE_WAIT": "10"}),
+            ({"ifx_lock_mode_wait": "0"}, {"ifx_lock_mode_wait": "0"}),
+        ],
+    )
+    def test_jdbc_lock_wait_defaults_only_when_unspecified(self, options, expected):
+        url = make_url(get_connection_url(config(connectionOptions=options)))
+        assert url.query == {"INFORMIXSERVER": "informix", **expected}
 
 
 CA_PEM = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----"
@@ -198,6 +215,24 @@ class TestSslPolicy:
         connection = config(sslMode=SslMode.require, connectionArguments={"IFX_LOCK_MODE_WAIT": "10"})
         assert get_connection_args(connection) == {"IFX_LOCK_MODE_WAIT": "10", "trust_server_certificate": True}
         assert connection.connectionArguments.root == {"IFX_LOCK_MODE_WAIT": "10"}
+
+
+def test_connection_survives_refused_committed_read(caplog):
+    cursor = MagicMock()
+    cursor.execute.side_effect = RuntimeError("isolation setting refused")
+    dbapi_connection = MagicMock()
+    dbapi_connection.cursor.return_value = cursor
+    engine = Engine(NullPool(lambda: dbapi_connection), DefaultDialect(), make_url("informix://"))
+    _use_committed_read(engine)
+
+    with caplog.at_level("WARNING"), engine.connect() as connection:
+        assert connection.connection.dbapi_connection is dbapi_connection
+        cursor.close.assert_called_once_with()
+
+    assert any(
+        "Could not set Committed Read" in message and "isolation setting refused" in message
+        for message in caplog.messages
+    )
 
 
 class TestTestConnection:

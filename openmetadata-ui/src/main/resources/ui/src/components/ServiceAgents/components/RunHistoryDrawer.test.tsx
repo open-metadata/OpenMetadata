@@ -309,20 +309,33 @@ describe('RunHistoryDrawer', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('should forward fetchRuns to useAgentRuns', () => {
-    const fetchRuns = jest.fn().mockResolvedValue([]);
-    render(
-      <RunHistoryDrawer
-        open
-        agent={agent}
-        fetchRuns={fetchRuns}
-        onClose={jest.fn()}
-        onOpenLogs={jest.fn()}
-        onRun={mockOnRun}
-      />
-    );
+  it('shows the run totals from a custom history source', async () => {
+    const { useAgentRuns: useActualAgentRuns } = jest.requireActual<
+      typeof import('../hooks/useAgentRuns')
+    >('../hooks/useAgentRuns');
+    const fetchRuns = async (): Promise<AgentRun[]> => [
+      { ...mockRuns[0], totals: { ...emptyTotals, records: 98, errors: 2 } },
+    ];
 
-    expect(useAgentRuns).toHaveBeenCalledWith(agent.fqn, true, fetchRuns);
+    await jest
+      .mocked(useAgentRuns)
+      .withImplementation(useActualAgentRuns, async () => {
+        render(
+          <RunHistoryDrawer
+            open
+            agent={agent}
+            fetchRuns={fetchRuns}
+            onClose={jest.fn()}
+            onOpenLogs={jest.fn()}
+            onRun={mockOnRun}
+          />
+        );
+
+        expect(
+          await screen.findByTestId('run-stat-processed')
+        ).toHaveTextContent('98');
+        expect(screen.getByTestId('run-stat-errors')).toHaveTextContent('2');
+      });
   });
 
   describe('header title', () => {
@@ -377,6 +390,7 @@ describe('RunHistoryDrawer', () => {
 
       expect(link).toHaveAttribute('href', agentLinkProps.href);
       expect(link).toHaveAttribute('target', '_blank');
+      expect(link).toHaveAttribute('rel', 'noopener noreferrer');
       expect(link).toHaveTextContent(agentLinkProps.label);
     });
   });

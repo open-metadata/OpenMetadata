@@ -242,6 +242,9 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
   /** The vote response carries the whole entity, so voting takes the same view as reading it. */
   protected Response updateVoteInternal(
       SecurityContext securityContext, UUID entityId, VoteRequest request) {
+    if (request == null || request.getUpdatedVoteType() == null) {
+      throw new BadRequestException("updatedVoteType is required");
+    }
     authorizeView(securityContext, entityId);
     return withViewableValues(
         securityContext,

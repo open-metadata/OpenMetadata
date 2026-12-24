@@ -12,6 +12,7 @@
 Helper module to handle data sampling for the profiler
 """
 
+import re
 from contextlib import closing
 from typing import Any, cast
 
@@ -57,8 +58,9 @@ class DatabricksSamplerInterface(SQASampler):
         label: Any = None,
     ):
         """Keep nested field access valid across sampling CTEs."""
-        if column is not None and "`.`" in str(column.name):
-            parent_name = str(column.name).split("`.`", maxsplit=1)[0].removeprefix("`")
+        # A quoted parent identifier can itself contain escaped backticks and dots.
+        if column is not None and (parent_match := re.match(r"`((?:[^`]|``)*)`\.`", str(column.name))):
+            parent_name = parent_match.group(1).replace("``", "`")
             column = cast("Column", selectable.c[parent_name.lower()])
 
         return super()._base_sample_query(selectable, column, label=label)

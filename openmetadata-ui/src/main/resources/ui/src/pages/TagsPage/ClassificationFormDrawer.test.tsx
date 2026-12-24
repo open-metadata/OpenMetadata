@@ -68,6 +68,15 @@ jest.mock('@openmetadata/ui-core-components', () => ({
       ),
     }
   ),
+  Dialog: {
+    Title: ({
+      children,
+      'data-testid': testId,
+    }: {
+      children: React.ReactNode;
+      'data-testid'?: string;
+    }) => <h2 data-testid={testId}>{children}</h2>,
+  },
   Button: ({
     children,
     onClick,

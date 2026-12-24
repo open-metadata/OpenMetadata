@@ -141,7 +141,8 @@ test.describe('Table Search', () => {
             page,
             'table',
             table1.entity.name,
-            table2.entity.name
+            table2.entity.displayName,
+            table1.entity.displayName
           );
         } finally {
           try {

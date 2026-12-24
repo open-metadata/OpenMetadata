@@ -30,6 +30,7 @@ export function OperatorSelect({
   return (
     <span className="tw:relative tw:flex-[0_0_148px]">
       <Select
+        aria-label={t('label.operator')}
         data-testid="relation-selector"
         size="sm"
         value={value}

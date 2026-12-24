@@ -10,8 +10,17 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { EntityType } from '../enums/entity.enum';
 import { ResourceEntity } from '../enums/permissions.enum';
 import type { RegistryAssetType } from '../rest/aiRegistryAPI';
+
+export const REGISTRY_ENTITY_TYPES: Record<RegistryAssetType, EntityType> = {
+  aiApplication: EntityType.AI_APPLICATION,
+  llmModel: EntityType.LLM_MODEL,
+  mcpServer: EntityType.MCP_SERVER,
+  promptTemplate: EntityType.PROMPT_TEMPLATE,
+  aiSkill: EntityType.AI_SKILL,
+};
 
 export const REGISTRY_RESOURCES: Record<RegistryAssetType, ResourceEntity> = {
   aiApplication: ResourceEntity.AI_APPLICATION,
