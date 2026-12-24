@@ -1011,23 +1011,22 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
   // id towards the same term under a compatible type qualifies.
   private void keepStoredMetadata(
       TermRelation relation, EntityReference term, List<StoredRelation> stored) {
-    if (!omitsMetadata(relation)) {
-      return;
+    if (omitsMetadata(relation)) {
+      stored.stream()
+          .filter(row -> row.otherTermId().equals(term.getId()))
+          .filter(row -> relation.getId().equals(row.metadata().getId()))
+          .filter(row -> presentsAs(row.metadata(), relation))
+          .findFirst()
+          .ifPresent(
+              row -> {
+                if (relation.getStatus() == null) {
+                  relation.setStatus(row.metadata().getStatus());
+                }
+                if (relation.getProvenance() == null) {
+                  relation.setProvenance(row.metadata().getProvenance());
+                }
+              });
     }
-    stored.stream()
-        .filter(row -> row.otherTermId().equals(term.getId()))
-        .filter(row -> relation.getId().equals(row.metadata().getId()))
-        .filter(row -> presentsAs(row.metadata(), relation))
-        .findFirst()
-        .ifPresent(
-            row -> {
-              if (relation.getStatus() == null) {
-                relation.setStatus(row.metadata().getStatus());
-              }
-              if (relation.getProvenance() == null) {
-                relation.setProvenance(row.metadata().getProvenance());
-              }
-            });
   }
 
   private void populateTermRelation(
@@ -1920,10 +1919,8 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
 
   private Optional<StoredRelation> storedByIdMatch(
       TermRelation added, List<StoredRelation> stored) {
-    if (added.getId() == null) {
-      return Optional.empty();
-    }
     return stored.stream()
+        .filter(row -> added.getId() != null)
         .filter(row -> row.otherTermId().equals(added.getTerm().getId()))
         .filter(row -> added.getId().equals(row.metadata().getId()))
         .filter(row -> presentsAs(row.metadata(), added))
