@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
@@ -22,6 +23,7 @@ import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipObject;
+import org.openmetadata.service.lineage.metrics.LineageMetrics;
 import org.openmetadata.service.lineage.model.ColumnMapping;
 import org.openmetadata.service.lineage.model.ColumnName;
 import org.openmetadata.service.lineage.model.EdgeEnds;
@@ -63,9 +65,8 @@ public final class LineageWriter {
    */
   public void report(final EdgeEnds ends, final LineageDetails details, final String author) {
     if (!isRollup(details)) {
-      final Pair pair = facts.pair(ends);
-      final List<StoredFact> stored = facts.lock(pair);
-      store(pair, FactDifference.ofReport(stored, fact(ends, details, author)), details);
+      final EdgeFact said = fact(ends, details, author);
+      change(ends, stored -> FactDifference.ofReport(stored, said), details);
     }
   }
 
@@ -92,18 +93,16 @@ public final class LineageWriter {
   public void reportInBatch(
       final EdgeEnds ends, final LineageDetails details, final String author) {
     if (!isRollup(details)) {
-      final Pair pair = facts.pair(ends);
-      final List<StoredFact> stored = facts.lock(pair);
-      store(pair, FactDifference.ofBatchedReport(stored, fact(ends, details, author)), details);
+      final EdgeFact said = fact(ends, details, author);
+      change(ends, stored -> FactDifference.ofBatchedReport(stored, said), details);
     }
   }
 
   /** As {@link #reportInBatch}, from a source that sees only some of the edge at a time. */
   public void addInBatch(final EdgeEnds ends, final LineageDetails details, final String author) {
     if (!isRollup(details)) {
-      final Pair pair = facts.pair(ends);
-      final List<StoredFact> stored = facts.lock(pair);
-      store(pair, FactDifference.ofBatchedAddition(stored, fact(ends, details, author)), details);
+      final EdgeFact said = fact(ends, details, author);
+      change(ends, stored -> FactDifference.ofBatchedAddition(stored, said), details);
     }
   }
 
@@ -114,13 +113,12 @@ public final class LineageWriter {
       final LineageDetails after,
       final String author) {
     if (!isRollup(after)) {
-      final Pair pair = facts.pair(ends);
-      final List<StoredFact> stored = facts.lock(pair);
       final Optional<EdgeFact> shown =
           isRollup(before)
               ? Optional.empty()
               : Optional.of(fact(ends, before, before.getUpdatedBy()));
-      store(pair, FactDifference.ofEdit(stored, shown, fact(ends, after, author)), after);
+      final EdgeFact edited = fact(ends, after, author);
+      change(ends, stored -> FactDifference.ofEdit(stored, shown, edited), after);
     }
   }
 
@@ -199,12 +197,23 @@ public final class LineageWriter {
         .forEach(node -> changeLog.record(removals.renameColumns(node, names, gone)));
   }
 
-  private void store(
+  private void change(
+      final EdgeEnds ends,
+      final Function<List<StoredFact>, FactDifference> compare,
+      final LineageDetails details) {
+    final Pair pair = LineageMetrics.timeWriteStep("resolve", () -> facts.pair(ends));
+    final List<StoredFact> stored = LineageMetrics.timeWriteStep("lock", () -> facts.lock(pair));
+    LineageMetrics.timeWriteStep("store", () -> store(pair, compare.apply(stored), details));
+  }
+
+  private boolean store(
       final Pair pair, final FactDifference difference, final LineageDetails details) {
     facts.apply(pair, difference, details == null ? null : details.getPipeline());
-    if (difference.changesTheEdge()) {
+    final boolean changed = difference.changesTheEdge();
+    if (changed) {
       changeLog.record(pair.nodes());
     }
+    return changed;
   }
 
   private EdgeFact fact(final EdgeEnds ends, final LineageDetails given, final String author) {

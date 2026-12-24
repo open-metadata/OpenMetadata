@@ -1,4 +1,4 @@
-package org.openmetadata.service.lineage.store;
+package org.openmetadata.service.lineage.sql;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 

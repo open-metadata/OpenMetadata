@@ -115,6 +115,7 @@ import org.openmetadata.service.util.CSVExportResponse;
 @Consumes(MediaType.APPLICATION_JSON)
 @Collection(name = "lineage")
 public class LineageResource {
+  private static final String FIELD_FACTS = "facts";
   private final LineageRepository dao;
   private final Authorizer authorizer;
   private final LineageHydrator hydrator;
@@ -1457,11 +1458,19 @@ public class LineageResource {
           UUID fromId,
       @Parameter(description = "Entity FQN", required = true, schema = @Schema(type = "string"))
           @PathParam("toId")
-          UUID toId) {
+          UUID toId,
+      @Parameter(
+              description =
+                  "`facts` adds what each source says about the edge, the one it is shown with first",
+              schema = @Schema(type = "string", example = "facts"))
+          @QueryParam("fields")
+          String fields) {
     EntitiesEdge stored = dao.getStoredEdge(fromId, toId);
     LineageEdgeAccess.authorizeEdge(
         authorizer, securityContext, stored, MetadataOperation.VIEW_BASIC);
-    return dao.getLineageEdge(stored);
+    return FIELD_FACTS.equals(fields)
+        ? dao.getLineageEdgeWithFacts(stored, getSubjectContext(securityContext))
+        : dao.getLineageEdge(stored);
   }
 
   @GET

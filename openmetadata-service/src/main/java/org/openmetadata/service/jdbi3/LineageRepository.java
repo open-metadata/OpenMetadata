@@ -39,6 +39,7 @@ import static org.openmetadata.service.search.SearchUtils.isConnectedVia;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.opencsv.CSVWriter;
 import jakarta.json.JsonPatch;
+import jakarta.ws.rs.ServiceUnavailableException;
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.io.StringWriter;
@@ -95,6 +96,7 @@ import org.openmetadata.service.cache.EntityCacheBypass;
 import org.openmetadata.service.csv.CsvAsyncJobArgs.ColumnImpactExportArgs;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
+import org.openmetadata.service.lineage.DirectLineage;
 import org.openmetadata.service.lineage.LineageEdgePipeline;
 import org.openmetadata.service.lineage.LineageGraphPruner;
 import org.openmetadata.service.lineage.LineageStores;
@@ -133,6 +135,7 @@ public class LineageRepository {
   private final CollectionDAO dao;
 
   private static final String EDGE_RESPONSE_KEY = "edge";
+  private static final String FACTS_RESPONSE_KEY = "facts";
 
   /**
    * The pipeline check for a write that leaves it to its caller: the MCP lineage tool links no
@@ -2174,11 +2177,36 @@ public class LineageRepository {
         stored.getFromEntity().getId(), stored.getToEntity().getId(), stored.getLineageDetails());
   }
 
+  /** As {@link #getLineageEdge(EntitiesEdge)}, with what each source says about the edge. */
+  public Response getLineageEdgeWithFacts(final EntitiesEdge stored, final SubjectContext caller) {
+    final List<LineageDetails> facts =
+        DirectLineage.reasons(caller, stored.getFromEntity(), stored.getToEntity())
+            .orElseThrow(
+                () ->
+                    new ServiceUnavailableException(
+                        "What each source says is read from the lineage tables, which this server"
+                            + " does not use. Set lineage.writeTables and lineage.readTables to"
+                            + " true."));
+    final LineageDetails edge =
+        requireDetails(
+            stored.getFromEntity().getId(),
+            stored.getToEntity().getId(),
+            stored.getLineageDetails());
+    return Response.ok(Map.of(EDGE_RESPONSE_KEY, edge, FACTS_RESPONSE_KEY, facts)).build();
+  }
+
   private static Response edgeResponse(UUID fromId, UUID toId, LineageDetails details) {
+    return Response.status(OK)
+        .entity(Map.of(EDGE_RESPONSE_KEY, requireDetails(fromId, toId, details)))
+        .build();
+  }
+
+  private static LineageDetails requireDetails(
+      final UUID fromId, final UUID toId, final LineageDetails details) {
     if (details == null) {
       throw new EntityNotFoundException(edgeNotFound(fromId, toId));
     }
-    return Response.status(OK).entity(Map.of(EDGE_RESPONSE_KEY, details)).build();
+    return details;
   }
 
   /**

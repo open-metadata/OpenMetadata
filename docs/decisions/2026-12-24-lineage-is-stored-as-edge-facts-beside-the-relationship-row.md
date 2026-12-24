@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-24 (initial)
 - **Deciders:** Mohit Yadav
-- **Guard:** `LineageTablesCopyMigrationIT`, `LineageFactsIT`, `FactDifferenceTest`, `SourceCodesTest`, and `openmetadata-ops.sh check-lineage` on a running installation
+- **Guard:** `LineageArchitectureTest`, `LineageTablesCopyMigrationIT`, `LineageFactsIT`, `FactDifferenceTest`, `SourceCodesTest`, and `openmetadata-ops.sh check-lineage` on a running installation
 - **Related:** ADR:2026-11-26-domain-lineage-rollup-writers-lock-guard-rows-in-one-order, ADR:2026-11-11-a-data-migration-carries-its-own-logic, ADR:2026-12-24-a-lineage-batch-states-what-it-replaces
 
 ## Context
@@ -60,3 +60,5 @@ in memory while it is compared.
   the tables behind. Run `check-lineage --repair` afterwards.
 - Code that writes or deletes an `UPSTREAM` row itself must call `LineageStores.writeTables`.
 - Revisit point 2 in the release that removes the old rows: the tables are then the truth.
+  `LineageArchitectureTest` lists the classes that still read or write them, and fails when a new
+  one starts to. The rows can go when the list is empty.

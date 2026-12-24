@@ -1,4 +1,4 @@
-package org.openmetadata.service.lineage.store;
+package org.openmetadata.service.lineage.sql;
 
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -8,6 +8,8 @@ import java.util.stream.Stream;
 import org.openmetadata.schema.api.lineage.LineageDirection;
 import org.openmetadata.service.lineage.model.LineageEdge;
 import org.openmetadata.service.lineage.sql.LineageTableDAOs.HistoryDAO.EdgeChange;
+import org.openmetadata.service.lineage.store.LineageEdgeStore;
+import org.openmetadata.service.lineage.store.LineageStoreType;
 
 /**
  * The edges as they were at an earlier time. The first change after that time says how an edge was

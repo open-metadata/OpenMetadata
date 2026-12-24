@@ -123,6 +123,7 @@ public final class LineageAnalysis {
     if (Boolean.TRUE.equals(query.getIncludeEdges())) {
       answer.setEdges(timer.time("edges", page.size(), () -> edgesAmong(page, found)));
     }
+    timer.logIfSlow(found.roots());
     return Boolean.TRUE.equals(query.getExplain()) ? answer.withSteps(timer.steps()) : answer;
   }
 

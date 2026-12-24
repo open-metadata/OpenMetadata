@@ -62,7 +62,11 @@ public final class LineageHealth {
   }
 
   void recordRead(final boolean failed, final Duration took) {
-    reads.record(failed, took.toMillis() > settings.getSlowReadMillis());
+    reads.record(failed, isSlowRead(took));
+  }
+
+  boolean isSlowRead(final Duration took) {
+    return took.toMillis() > settings.getSlowReadMillis();
   }
 
   /** A batch is slow when its edges are: a large one takes long however fast each edge is. */

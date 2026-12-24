@@ -59,6 +59,7 @@ public final class LineageMetrics {
           .toArray(Duration[]::new);
 
   private static final double[] WALK_BUCKETS = {10, 100, 1_000, 5_000, 10_000, 50_000};
+  private static final double[] HOP_BUCKETS = {1, 2, 3, 5, 10, 50, 100, 1_000};
 
   /** The goals for a lineage read name 200 ms, which the shared buckets do not have. */
   private static final Duration[] READ_BUCKETS =
@@ -165,6 +166,24 @@ public final class LineageMetrics {
     }
   }
 
+  /** One step of storing one edge, such as waiting for its lock. */
+  public static <T> T timeWriteStep(final String step, final Supplier<T> work) {
+    final LineageMetrics metrics = instance;
+    return metrics == null
+        ? work.get()
+        : Timer.builder("lineage_write_step_seconds")
+            .tag("step", step)
+            .serviceLevelObjectives(STEP_BUCKETS)
+            .register(metrics.registry)
+            .record(work);
+  }
+
+  /** Whether a read that took this long counts as a slow one. */
+  public static boolean isSlowRead(final Duration took) {
+    final LineageMetrics metrics = instance;
+    return metrics != null && metrics.health.isSlowRead(took);
+  }
+
   /** One hop of a walk, read from {@code store}. */
   static <T> T timeHop(final LineageStoreType store, final Supplier<T> hop) {
     final long started = System.nanoTime();
@@ -190,18 +209,17 @@ public final class LineageMetrics {
     }
   }
 
+  /** {@code hops} is how far from its start the walk got. */
   public static void recordWalk(
       final LineageStoreType store,
       final int assets,
+      final int hops,
       final Optional<LineageTruncation> cutShortBy) {
     final LineageMetrics metrics = instance;
     if (metrics != null) {
       metrics.health.recordWalk(cutShortBy.isPresent());
-      DistributionSummary.builder("lineage_walk_nodes")
-          .tag("store", label(store))
-          .serviceLevelObjectives(WALK_BUCKETS)
-          .register(metrics.registry)
-          .record(assets);
+      metrics.sizes("lineage_walk_nodes", store, WALK_BUCKETS).record(assets);
+      metrics.sizes("lineage_walk_hops", store, HOP_BUCKETS).record(hops);
       cutShortBy.ifPresent(
           limit ->
               metrics
@@ -209,6 +227,14 @@ public final class LineageMetrics {
                   .counter("lineage_walk_truncated_total", "reason", limit.value())
                   .increment());
     }
+  }
+
+  private DistributionSummary sizes(
+      final String name, final LineageStoreType store, final double[] buckets) {
+    return DistributionSummary.builder(name)
+        .tag("store", label(store))
+        .serviceLevelObjectives(buckets)
+        .register(registry);
   }
 
   /** Shows how full a cache is, for as long as the server runs. */

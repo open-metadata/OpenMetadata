@@ -3,7 +3,8 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-24 (initial)
 - **Deciders:** Mohit Yadav
-- **Guard:** `LineageWalkerTest`, `PathFinderTest`, `LineageBisectorTest`, `LineageImpactIT`
+- **Guard:** `LineageArchitectureTest`, `LineageWalkerTest`, `PathFinderTest`, `LineageBisectorTest`,
+  `LineageImpactIT`, `LineageFactsIT`
 - **Related:** ADR:2026-12-24-lineage-is-stored-as-edge-facts-beside-the-relationship-row,
   ADR:2026-12-24-lineage-is-cached-by-hop-and-follows-a-change-log
 
@@ -43,7 +44,8 @@ disagreed. Columns could only be followed on what the browser had already loaded
   walk reaches: about 1.3 seconds per 1,000 tables of 50 columns for a rule on tags, 0.2 for one on
   owners. Everyone else is answered as fast as an admin.
 - `GET /v1/lineage/{entity}/{id}` reads the tables too, so it shows every reason for an edge merged
-  into one, as the graph does.
+  into one, as the graph does. `GET /v1/lineage/getLineageEdge/{fromId}/{toId}?fields=facts` lists
+  what each source says about the edge.
 - **One answer holds at most 500,000 column mappings.** An edge between two wide tables has
   thousands, so a request that would show more is refused, never cut short: a mapping that is left
   out looks like one that is missing.

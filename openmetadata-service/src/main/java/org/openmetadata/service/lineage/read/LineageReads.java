@@ -14,10 +14,10 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.lineage.metrics.LineageMetrics;
 import org.openmetadata.service.lineage.model.LineageEdge;
 import org.openmetadata.service.lineage.model.LineageNode;
+import org.openmetadata.service.lineage.sql.PastEdgeStore;
 import org.openmetadata.service.lineage.store.LineageEdgeStore;
 import org.openmetadata.service.lineage.store.LineageNodeStore;
 import org.openmetadata.service.lineage.store.LineageStoreType;
-import org.openmetadata.service.lineage.store.PastEdgeStore;
 
 /** What every kind of lineage answer is made from, for one request. */
 public final class LineageReads {
@@ -87,7 +87,7 @@ public final class LineageReads {
   private static Walk walk(
       final LineageWalker walker, final LineageStoreType store, final WalkRequest request) {
     final Walk walk = walker.walk(request);
-    LineageMetrics.recordWalk(store, walk.depths().size(), walk.truncation());
+    LineageMetrics.recordWalk(store, walk.depths().size(), walk.deepest(), walk.truncation());
     return walk;
   }
 

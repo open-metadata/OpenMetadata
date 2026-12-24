@@ -2,6 +2,7 @@ package org.openmetadata.it.lineage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -59,6 +60,25 @@ class LineageFactsIT {
     report(edge, new LineageDetails().withSource(Source.VIEW_LINEAGE).withSqlQuery("newer"));
 
     assertEquals(List.of("2 newer alone 0", "3 query alone 0"), facts(edge));
+  }
+
+  @Test
+  void whatEachSourceSays_canBeAskedFor(final TestNamespace ns) {
+    final Tables edge = tables(ns);
+    report(edge, new LineageDetails().withSource(Source.QUERY_LINEAGE).withSqlQuery("query"));
+    report(edge, new LineageDetails().withSource(Source.MANUAL).withSqlQuery("person"));
+
+    final JsonNode answer =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .execute(
+                HttpMethod.GET,
+                "/v1/lineage/getLineageEdge/%s/%s?fields=facts"
+                    .formatted(edge.from().getId(), edge.to().getId()),
+                null,
+                JsonNode.class);
+
+    assertEquals(List.of("person", "query"), answer.get("facts").findValuesAsText("sqlQuery"));
   }
 
   @Test

@@ -27,6 +27,11 @@ public record Walk(
     return depths.get(nodeKey);
   }
 
+  /** How many hops the farthest asset is away. */
+  int deepest() {
+    return depths.values().stream().mapToInt(Integer::intValue).max().orElse(0);
+  }
+
   public boolean reached(final int nodeKey) {
     return depths.containsKey(nodeKey);
   }
