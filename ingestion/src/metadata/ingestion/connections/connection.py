@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Generic, TypeVar
 from metadata.core.connections.lifetime import Borrowed
 from metadata.core.connections.test_connection.constants import STEP_TIMEOUT_SECONDS
 from metadata.core.connections.test_connection.runner import TestConnectionRunner
+from metadata.core.connections.test_connection.scope import ProbeScope
 from metadata.generated.schema.entity.automations.workflow import (
     Workflow as AutomationWorkflow,
 )
@@ -55,6 +56,8 @@ class BaseConnection(ABC, Generic[S, C]):
 
     service_connection: S
     _client: C | None
+    # Set by an ingestion run's startup test connection; a standalone test uses the connection's own filters.
+    _probe_scope: ProbeScope | None = None
 
     # Per-step test-connection timeout used when the caller passes none. Connectors
     # with slower steps override this attribute instead of ``test_connection``.
@@ -95,6 +98,16 @@ class BaseConnection(ABC, Generic[S, C]):
     @abstractmethod
     def _get_client(self) -> C:
         """Build the client (engine, REST client, ...). Called once by ``client``."""
+
+    def scope_to(self, scope: ProbeScope) -> None:
+        """Probe what an ingestion run reads, instead of the connection's own filters.
+
+        ADR:2026-12-10-test-connection-probes-what-ingestion-reads"""
+        self._probe_scope = scope
+
+    def probe_scope(self) -> ProbeScope:
+        """The scope set by the ingestion run, else the connection's own filter patterns."""
+        return self._probe_scope or ProbeScope.of_connection(self.service_connection)
 
     def checks(self) -> "ChecksProvider":
         """

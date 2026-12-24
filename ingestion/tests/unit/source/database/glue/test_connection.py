@@ -603,7 +603,8 @@ def test_glue_source_probes_with_a_pipeline_only_schema_filter():
     }
     with (
         patch.object(GlueConnection, "_get_client", return_value=client),
-        patch(f"{SOURCE_MODULE}.GlueSource.test_connection"),
+        # Only the runner is stubbed: the source's own startup test hands its pipeline filters over.
+        patch("metadata.ingestion.source.database.database_service.run_test_connection"),
     ):
         source = GlueSource.create(source_config, MagicMock())
 

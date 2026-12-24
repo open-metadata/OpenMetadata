@@ -54,6 +54,8 @@ from metadata.ingestion.source.database.postgres.utils import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from metadata.core.connections.lifetime import Borrowed
     from metadata.core.connections.test_connection import ChecksProvider
     from metadata.core.connections.test_connection.classifier import Matcher
@@ -158,9 +160,15 @@ class PostgresChecks:
     # System schemas - skipped when auto-selecting a schema to probe.
     SYSTEM_SCHEMAS = frozenset({"information_schema", "pg_catalog", "pg_toast"})
 
-    def __init__(self, db: Borrowed[Engine], query_statement_source: str | None) -> None:
+    def __init__(
+        self,
+        db: Borrowed[Engine],
+        query_statement_source: str | None,
+        keep_schema: Callable[[str], bool] = lambda _: True,
+    ) -> None:
         self._db = db
         self.query_statement_source = query_statement_source
+        self._keep_schema = keep_schema
 
     @check(DatabaseStep.CheckAccess)
     def check_access(self) -> Evidence:
@@ -178,11 +186,11 @@ class PostgresChecks:
 
     @check(DatabaseStep.GetTables)
     def get_tables(self) -> Evidence:
-        return list_tables(self._db.client, None, self.SYSTEM_SCHEMAS)
+        return list_tables(self._db.client, None, self.SYSTEM_SCHEMAS, self._keep_schema)
 
     @check(DatabaseStep.GetViews)
     def get_views(self) -> Evidence:
-        return list_views(self._db.client, None, self.SYSTEM_SCHEMAS)
+        return list_views(self._db.client, None, self.SYSTEM_SCHEMAS, self._keep_schema)
 
     @check(DatabaseStep.GetTags)
     def get_tags(self) -> Evidence:
@@ -218,7 +226,9 @@ class PostgresConnection(BaseConnection[PostgresConnectionConfig, Engine]):
         return engine
 
     def checks(self) -> ChecksProvider:
+        scope, database = self.probe_scope(), self.service_connection.database
         return PostgresChecks(
             db=self.borrow(),
             query_statement_source=self.service_connection.queryStatementSource,
+            keep_schema=lambda schema: scope.keeps_schema(schema, database),
         )

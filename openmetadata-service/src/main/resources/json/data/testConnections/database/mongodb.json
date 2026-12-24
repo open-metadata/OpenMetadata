@@ -9,7 +9,8 @@
         "description": "Validate that we can properly reach the database and authenticate with the given credentials.",
         "errorMessage": "Failed to connect to mongoDB, please validate the credentials",
         "shortCircuit": true,
-        "mandatory": true
+        "mandatory": true,
+        "category": "ConnectionGate"
       },
       {
         "name": "GetDatabases",
@@ -19,7 +20,7 @@
       },
       {
         "name": "GetCollections",
-        "description": "List all the collection available within a randomly chosen database available to the user.",
+        "description": "List all the collection available within a database the filters keep, or the configured database.",
         "errorMessage": "Failed to fetch collection, please validate if the user has `listCollection` privilege on available databases",
         "mandatory": true
       }

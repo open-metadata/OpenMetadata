@@ -42,6 +42,7 @@ if TYPE_CHECKING:
 
     from metadata.core.connections.lifetime import Borrowed
     from metadata.core.connections.test_connection import ChecksProvider
+    from metadata.core.connections.test_connection.scope import ProbeScope
     from metadata.generated.schema.metadataIngestion.databaseServiceMetadataPipeline import (
         DatabaseServiceMetadataPipeline,
     )
@@ -149,6 +150,19 @@ class GlueFilters:
             schema=pipeline.schemaFilterPattern,
             table=pipeline.tableFilterPattern,
             service_name=service_name if pipeline.useFqnForFiltering else None,
+            database_name=connection.databaseName,
+        )
+
+    @classmethod
+    def from_scope(cls, scope: ProbeScope, connection: GlueConnectionConfig) -> GlueFilters:
+        """Glue's reading of the shared scope: a Glue database is a schema, and its
+        catalog ID (or ``databaseName``) is the database."""
+        # With databaseName set, ingestion labels every catalog with it and skips the database filter.
+        return cls(
+            database=None if connection.databaseName else scope.database,
+            schema=scope.schema,
+            table=scope.table,
+            service_name=scope.service_name,
             database_name=connection.databaseName,
         )
 
@@ -343,19 +357,11 @@ class GlueChecks:
 
 
 class GlueConnection(BaseConnection[GlueConnectionConfig, Any]):
-    _filters: GlueFilters | None = None
-
     def _get_client(self) -> Any:
         return AWSClient(self.service_connection.awsConfig).get_glue_client()
-
-    def scope_to(self, filters: GlueFilters) -> None:
-        """Probe what an ingestion run reads, instead of the connection's default filters.
-
-        ADR:2026-10-27-glue-test-connection-probes-what-ingestion-reads"""
-        self._filters = filters
 
     def checks(self) -> ChecksProvider:
         return GlueChecks(
             catalog=self.borrow(),
-            filters=self._filters or GlueFilters.of(self.service_connection),
+            filters=GlueFilters.from_scope(self.probe_scope(), self.service_connection),
         )

@@ -48,6 +48,7 @@ if TYPE_CHECKING:
     from metadata.core.connections.lifetime import Borrowed
     from metadata.core.connections.test_connection import ChecksProvider
     from metadata.core.connections.test_connection.classifier import Matcher
+    from metadata.generated.schema.type.filterPattern import FilterPattern
 
 
 def _contains_any(*tokens: str) -> Matcher:
@@ -160,8 +161,9 @@ class PowerBIChecks:
 
     errors = POWERBI_ERRORS
 
-    def __init__(self, powerbi: Borrowed[PowerBiClient]) -> None:
+    def __init__(self, powerbi: Borrowed[PowerBiClient], project_filter: FilterPattern | None = None) -> None:
         self._powerbi = powerbi
+        self._project_filter = project_filter
 
     def _client(self) -> PowerBiApiClient:
         return self._powerbi.client.api_client
@@ -176,7 +178,7 @@ class PowerBIChecks:
     @check(DashboardStep.GetDashboards)
     def get_dashboards(self) -> Evidence:
         return fetch_list(
-            lambda: self._client().test_fetch_dashboards(),
+            lambda: self._client().test_fetch_dashboards(self._project_filter),
             noun="dashboard",
             command="fetch dashboards",
             empty_caveat=Diagnosis(
@@ -203,4 +205,4 @@ class PowerBIConnection(BaseConnection[PowerBIConnectionConfig, PowerBiClient]):
         )
 
     def checks(self) -> ChecksProvider:
-        return PowerBIChecks(powerbi=self.borrow())
+        return PowerBIChecks(powerbi=self.borrow(), project_filter=self.probe_scope().project)
