@@ -162,7 +162,7 @@ const UnusedTablesDrawer = ({
           <Button
             color="secondary"
             data-testid="unused-show-more"
-            loading={isFetching}
+            isLoading={isFetching}
             size="sm"
             onClick={() => setLimit(limit + TABLES_PER_STEP)}>
             {t('label.show-more')}

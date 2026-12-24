@@ -262,7 +262,7 @@ const ImpactTable = ({
         isNumberBased: true,
         showPagination: (answer?.total ?? 0) > PAGE_SIZE_BASE,
         onShowSizeChange: paging.handlePageSizeChange,
-        pagesizeOptions: LIST_PAGE_SIZE_OPTIONS,
+        pageSizeOptions: LIST_PAGE_SIZE_OPTIONS,
         pagingHandler: ({ currentPage }: PagingHandlerParams) =>
           paging.handlePageChange(currentPage),
       }}
