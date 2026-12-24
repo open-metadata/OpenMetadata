@@ -25,8 +25,8 @@ export const CoreWrapIfAdditionalTemplate: FunctionComponent<
 > = ({
   id,
   label,
-  onKeyChange,
-  onDropPropertyClick,
+  onKeyRename,
+  onRemoveProperty,
   disabled,
   readonly,
   schema,
@@ -49,7 +49,7 @@ export const CoreWrapIfAdditionalTemplate: FunctionComponent<
             id={`${id}-key`}
             placeholder={t('label.key').toLowerCase()}
             value={keyValue}
-            onBlur={() => onKeyChange(keyValue)}
+            onBlur={() => onKeyRename(keyValue)}
             onChange={setKeyValue}
           />
         </div>
@@ -65,7 +65,7 @@ export const CoreWrapIfAdditionalTemplate: FunctionComponent<
           isDisabled={disabled || readonly}
           size="lg"
           tooltip={t('label.remove')}
-          onClick={onDropPropertyClick(label)}
+          onClick={onRemoveProperty}
         />
       </div>
     </div>

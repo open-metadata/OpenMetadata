@@ -46,7 +46,7 @@ const mockOnBlur = jest.fn();
 const mockOnFocus = jest.fn();
 
 const baseFieldProps: FieldProps = {
-  idSchema: { $id: 'root/authorizerConfiguration/adminPrincipals' },
+  fieldPathId: { $id: 'root/authorizerConfiguration/adminPrincipals', path: ['authorizerConfiguration', 'adminPrincipals'] },
   name: 'adminPrincipals',
   formData: [],
   schema: { type: 'array', items: { type: 'string' } },
@@ -57,7 +57,6 @@ const baseFieldProps: FieldProps = {
   onBlur: mockOnBlur,
   onFocus: mockOnFocus,
   rawErrors: [],
-  formContext: {},
   uiSchema: {},
   registry: {} as FieldProps['registry'],
 } as unknown as FieldProps;
@@ -115,9 +114,7 @@ describe('SsoConfigurationFormArrayFieldTemplate', () => {
     render(
       <SsoConfigurationFormArrayFieldTemplate
         {...baseFieldProps}
-        idSchema={{
-          $id: 'root/authenticationConfiguration/oidcConfiguration/scope',
-        }}
+        fieldPathId={{ $id: 'root/authenticationConfiguration/oidcConfiguration/scope', path: ['authenticationConfiguration', 'oidcConfiguration', 'scope'] }}
         name="scope"
         schema={{ type: 'string', title: 'Scope' }}
         uiSchema={{ 'ui:title': 'OIDC Request Scopes' }}
@@ -132,9 +129,7 @@ describe('SsoConfigurationFormArrayFieldTemplate', () => {
     render(
       <SsoConfigurationFormArrayFieldTemplate
         {...baseFieldProps}
-        idSchema={{
-          $id: 'root/authenticationConfiguration/additionalTrustedRedirectUris',
-        }}
+        fieldPathId={{ $id: 'root/authenticationConfiguration/additionalTrustedRedirectUris', path: ['authenticationConfiguration', 'additionalTrustedRedirectUris'] }}
         name="additionalTrustedRedirectUris"
         schema={{
           type: 'array',
@@ -187,9 +182,7 @@ describe('SsoConfigurationFormArrayFieldTemplate', () => {
     const enumFieldProps = {
       ...baseFieldProps,
       name: 'tokenValidationAlgorithm',
-      idSchema: {
-        $id: 'root/authenticationConfiguration/tokenValidationAlgorithm',
-      },
+      fieldPathId: { $id: 'root/authenticationConfiguration/tokenValidationAlgorithm', path: ['authenticationConfiguration', 'tokenValidationAlgorithm'] },
       schema: {
         type: 'array',
         items: { type: 'string', enum: ['RS256', 'RS384', 'RS512'] },
@@ -230,7 +223,7 @@ describe('SsoConfigurationFormArrayFieldTemplate', () => {
 
       fireEvent.keyDown(typeIn('jane.doe, john.smith'), { key: 'Enter' });
 
-      expect(mockOnChange).toHaveBeenLastCalledWith(['jane.doe', 'john.smith']);
+      expect(mockOnChange).toHaveBeenLastCalledWith(['jane.doe', 'john.smith'], expect.any(Array));
     });
 
     // Typing a list and clicking away must not save it as one entry: an Admin Principals
@@ -240,12 +233,12 @@ describe('SsoConfigurationFormArrayFieldTemplate', () => {
 
       fireEvent.blur(typeIn('jane.doe, john.smith'));
 
-      expect(mockOnChange).toHaveBeenLastCalledWith(['jane.doe', 'john.smith']);
+      expect(mockOnChange).toHaveBeenLastCalledWith(['jane.doe', 'john.smith'], expect.any(Array));
     });
 
     it('keeps a URL that contains a comma as one entry', () => {
       renderField({
-        idSchema: { $id: 'root/authenticationConfiguration/publicKeyUrls' },
+        fieldPathId: { $id: 'root/authenticationConfiguration/publicKeyUrls', path: ['authenticationConfiguration', 'publicKeyUrls'] },
         name: 'publicKeyUrls',
       });
 
@@ -255,14 +248,12 @@ describe('SsoConfigurationFormArrayFieldTemplate', () => {
 
       expect(mockOnChange).toHaveBeenLastCalledWith([
         'https://idp.example.com/keys?kid=a,b',
-      ]);
+      ], expect.any(Array));
     });
 
     it('saves OIDC scopes as one space-separated string', () => {
       renderField({
-        idSchema: {
-          $id: 'root/authenticationConfiguration/oidcConfiguration/scope',
-        },
+        fieldPathId: { $id: 'root/authenticationConfiguration/oidcConfiguration/scope', path: ['authenticationConfiguration', 'oidcConfiguration', 'scope'] },
         name: 'scope',
         formData: 'openid',
         schema: { type: 'string' },
@@ -270,7 +261,7 @@ describe('SsoConfigurationFormArrayFieldTemplate', () => {
 
       fireEvent.keyDown(typeIn('email, profile'), { key: 'Enter' });
 
-      expect(mockOnChange).toHaveBeenLastCalledWith('openid email profile');
+      expect(mockOnChange).toHaveBeenLastCalledWith('openid email profile', expect.any(Array));
     });
 
     it('removes an entry when its tag is cleared', () => {
@@ -285,21 +276,21 @@ describe('SsoConfigurationFormArrayFieldTemplate', () => {
 
       fireEvent.click(removeJane as HTMLElement);
 
-      expect(mockOnChange).toHaveBeenLastCalledWith(['john.smith']);
+      expect(mockOnChange).toHaveBeenLastCalledWith(['john.smith'], expect.any(Array));
     });
 
     it('clears the field error once the value changes', () => {
       const clearFieldError = jest.fn();
       renderField({
         formData: ['jane.doe@company.com, john.smith@company.com'],
-        formContext: { clearFieldError },
+        registry: { formContext: { clearFieldError } } as FieldProps['registry'],
       });
 
       fireEvent.click(
         screen.getByRole('button', { name: 'label.remove-entity' })
       );
 
-      expect(mockOnChange).toHaveBeenLastCalledWith([]);
+      expect(mockOnChange).toHaveBeenLastCalledWith([], expect.any(Array));
       expect(clearFieldError).toHaveBeenCalledWith(
         'root/authorizerConfiguration/adminPrincipals'
       );
@@ -307,7 +298,9 @@ describe('SsoConfigurationFormArrayFieldTemplate', () => {
 
     it('tells the docs panel which field has focus', () => {
       const handleFocus = jest.fn();
-      renderField({ formContext: { handleFocus } });
+      renderField({
+        registry: { formContext: { handleFocus } } as FieldProps['registry'],
+      });
 
       fireEvent.focus(screen.getByRole('combobox'));
 
@@ -341,7 +334,7 @@ describe('SsoConfigurationFormArrayFieldTemplate', () => {
           'admin',
           'jane.doe',
           'john.smith',
-        ])
+        ], expect.any(Array))
       );
     });
 
@@ -355,7 +348,7 @@ describe('SsoConfigurationFormArrayFieldTemplate', () => {
           'admin',
           'jane.doe',
           'john.smith',
-        ])
+        ], expect.any(Array))
       );
     });
   });

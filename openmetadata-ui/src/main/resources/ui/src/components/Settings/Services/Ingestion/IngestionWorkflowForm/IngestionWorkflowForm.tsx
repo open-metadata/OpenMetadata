@@ -97,6 +97,11 @@ const CoreArrayFieldTemplate = lazy(() =>
     '../../../../common/FormBuilderV1/templates/CoreArrayFieldTemplate'
   ).then((m) => ({ default: m.CoreArrayFieldTemplate }))
 );
+const CoreArrayFieldItemTemplate = lazy(() =>
+  import(
+    '../../../../common/FormBuilderV1/templates/CoreArrayFieldTemplate'
+  ).then((m) => ({ default: m.CoreArrayFieldItemTemplate }))
+);
 const CoreFieldErrorTemplate = lazy(() =>
   import(
     '../../../../common/FormBuilderV1/templates/CoreFieldErrorTemplate'
@@ -273,7 +278,9 @@ const IngestionWorkflowForm = forwardRef<
     typeof spacyModelValue === 'string' && spacyModelValue.trim() !== '';
 
   const uiSchema = useMemo(() => {
-    let commonSchema: UiSchema = { ...INGESTION_WORKFLOW_UI_SCHEMA };
+    let commonSchema: UiSchema<IngestionWorkflowData> = {
+      ...INGESTION_WORKFLOW_UI_SCHEMA,
+    };
     if (isElasticSearchPipeline) {
       commonSchema = {
         ...commonSchema,
@@ -507,6 +514,7 @@ const IngestionWorkflowForm = forwardRef<
         showErrorList={false}
         templates={{
           ArrayFieldTemplate: CoreArrayFieldTemplate,
+          ArrayFieldItemTemplate: CoreArrayFieldItemTemplate,
           FieldErrorTemplate: CoreFieldErrorTemplate,
           FieldTemplate: CoreFieldTemplate,
           ObjectFieldTemplate: IngestionObjectFieldTemplate,

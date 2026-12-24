@@ -344,7 +344,11 @@ const DynamicSampleConfig = ({
 };
 
 const ProfileSampleConfigField = (props: FieldProps<ProfileSampleConfig>) => {
-  const { formData, onChange } = props;
+  const { formData, fieldPathId, onChange: onFieldChange } = props;
+  const onChange = useCallback(
+    (value?: ProfileSampleConfig) => onFieldChange(value, fieldPathId.path),
+    [onFieldChange, fieldPathId.path]
+  );
   const { t } = useTranslation();
 
   const SAMPLE_CONFIG_TYPE_OPTIONS = useMemo(

@@ -103,7 +103,7 @@ const getBaseProps = (
 ) =>
   ({
     formData,
-    idSchema: { $id: id },
+    fieldPathId: { $id: id, path: id.split('/').slice(1) },
     name: 'type',
     onBlur: jest.fn(),
     onChange: jest.fn(),
@@ -144,7 +144,6 @@ const getBaseProps = (
           _currentSchema: unknown,
           data: Record<string, unknown>
         ) => data,
-        toIdSchema: () => ({ $id: 'root/type' }),
       },
     },
     schema,

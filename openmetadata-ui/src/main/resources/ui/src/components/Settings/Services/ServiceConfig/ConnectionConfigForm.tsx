@@ -47,7 +47,10 @@ import {
 } from '../../../../interface/service.interface';
 import { getPipelineServiceHostIp } from '../../../../rest/ingestionPipelineAPI';
 import i18n, { Transi18next } from '../../../../utils/i18next/LocalUtil';
-import { formatFormDataForSubmit } from '../../../../utils/JSONSchemaFormUtils';
+import {
+  formatFormDataForSubmit,
+  withTypeDiscriminators,
+} from '../../../../utils/JSONSchemaFormUtils';
 import {
   buildValidConfig,
   ConnectionSchemaResult,
@@ -208,7 +211,10 @@ const ConnectionConfigForm = forwardRef<
     };
 
     const connectionSchema = useMemo(
-      () => getSchemaWithSynthesizedAuthType(connSch.schema, t) as RJSFSchema,
+      () =>
+        withTypeDiscriminators(
+          getSchemaWithSynthesizedAuthType(connSch.schema, t)
+        ) as RJSFSchema,
       [connSch.schema, t]
     );
 

@@ -41,8 +41,9 @@ export const ObjectFieldTemplate: FunctionComponent<
 > = (props: ObjectFieldTemplateProps) => {
   const { t } = useTranslation();
 
-  const { formContext, idSchema, title, onAddClick, schema, properties } =
+  const { registry, fieldPathId, title, onAddProperty, schema, properties } =
     props;
+  const { formContext } = registry;
 
   const { advancedProperties, normalProperties } = properties.reduce(
     (propertyMap, currentProperty) => {
@@ -87,7 +88,7 @@ export const ObjectFieldTemplate: FunctionComponent<
           className={classNames('control-label', {
             'font-medium text-base-color text-md': !schema.additionalProperties,
           })}
-          id={`${idSchema.$id}__title`}>
+          id={`${fieldPathId.$id}__title`}>
           {title}
         </label>
       </Box>
@@ -102,7 +103,7 @@ export const ObjectFieldTemplate: FunctionComponent<
           {/* eslint-disable-next-line jsx-a11y/label-has-for -- caption, not a control */}
           <label
             className="font-medium text-base-color text-md"
-            id={`${idSchema.$id}__AdditionalProperties-label`}>
+            id={`${fieldPathId.$id}__AdditionalProperties-label`}>
             {t('label.additional-property-plural')}
           </label>
 
@@ -110,14 +111,14 @@ export const ObjectFieldTemplate: FunctionComponent<
             color="primary"
             data-testid={`add-item-${title}`}
             icon={Plus}
-            id={`${idSchema.$id}`}
+            id={`${fieldPathId.$id}`}
             tooltip={t('label.add')}
             onClick={() => {
-              onAddClick(schema)();
+              onAddProperty();
             }}
             onFocus={() => {
-              if (!isUndefined(formContext.handleFocus)) {
-                formContext.handleFocus(idSchema.$id);
+              if (!isUndefined(formContext?.handleFocus)) {
+                formContext?.handleFocus(fieldPathId.$id);
               }
             }}
           />

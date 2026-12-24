@@ -130,12 +130,11 @@ jest.mock('react-i18next', () => ({
 }));
 
 const baseFieldProps = {
-  idSchema: { $id: 'root/tags' },
+  fieldPathId: { $id: 'root/tags', path: ['tags'] },
   formData: [],
   disabled: false,
   readonly: false,
   schema: { type: 'array' as const },
-  formContext: {},
   onBlur: jest.fn(),
   rawErrors: [],
   label: 'Tags',
@@ -189,13 +188,13 @@ describe('CoreArrayField', () => {
     fireEvent.change(input, { target: { value: 'profile' } });
     fireEvent.keyDown(input, { key: 'Enter' });
 
-    expect(onChange).toHaveBeenCalledWith('openid email profile');
+    expect(onChange).toHaveBeenCalledWith('openid email profile', ['tags']);
 
     fireEvent.click(
       screen.getAllByRole('button', { name: 'label.remove-entity' })[0]
     );
 
-    expect(onChange).toHaveBeenLastCalledWith('email');
+    expect(onChange).toHaveBeenLastCalledWith('email', ['tags']);
   });
 
   it('adds a tag on Enter key', () => {
@@ -208,7 +207,7 @@ describe('CoreArrayField', () => {
     fireEvent.change(input, { target: { value: 'hello' } });
     fireEvent.keyDown(input, { key: 'Enter' });
 
-    expect(onChange).toHaveBeenCalledWith(['hello']);
+    expect(onChange).toHaveBeenCalledWith(['hello'], ['tags']);
   });
 
   it('renders existing tags and removes on click', () => {
@@ -231,7 +230,7 @@ describe('CoreArrayField', () => {
 
     fireEvent.click(removeButtons[0]);
 
-    expect(onChange).toHaveBeenCalledWith(['beta']);
+    expect(onChange).toHaveBeenCalledWith(['beta'], ['tags']);
   });
 
   it('shows hint text when there are errors', () => {
@@ -259,7 +258,7 @@ describe('CoreArrayField', () => {
     const handleFocus = jest.fn();
 
     render(
-      <CoreArrayField {...baseFieldProps} formContext={{ handleFocus }} />
+      <CoreArrayField {...baseFieldProps} registry={{ formContext: { handleFocus } } as FieldProps['registry']} />
     );
 
     fireEvent.focus(screen.getByRole('textbox'));

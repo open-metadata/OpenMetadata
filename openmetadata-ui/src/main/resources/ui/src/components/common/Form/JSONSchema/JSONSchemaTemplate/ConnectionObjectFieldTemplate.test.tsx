@@ -56,7 +56,8 @@ const field = (name: string) => ({
 
 const getProps = (id: string): ObjectFieldTemplateProps =>
   ({
-    idSchema: { $id: id },
+    fieldPathId: { $id: id, path: id.split('/').slice(1) },
+    registry: { formContext: {} },
     title: 'Snowflake',
     schema: {
       required: ['account', 'warehouse'],
@@ -91,11 +92,9 @@ const getSalesforceProps = (
   handleFocus = jest.fn()
 ): ObjectFieldTemplateProps =>
   ({
-    idSchema: { $id: 'root' },
+    fieldPathId: { $id: 'root', path: [] },
     title: 'Salesforce',
-    formContext: {
-      handleFocus,
-    },
+    registry: { formContext: { handleFocus } },
     schema: {
       properties: {
         type: { type: 'string' },
@@ -135,7 +134,8 @@ const getDatabaseConnectorProps = (
   );
 
   return {
-    idSchema: { $id: 'root' },
+    fieldPathId: { $id: 'root', path: [] },
+    registry: { formContext: {} },
     title: serviceType,
     schema,
     properties: propertyNames.map(field),

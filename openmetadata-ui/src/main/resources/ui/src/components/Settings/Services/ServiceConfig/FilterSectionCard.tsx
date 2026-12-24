@@ -369,9 +369,11 @@ export function FilterSectionCard({
               <BooleanFieldTemplate
                 {...({
                   formData: hasSystemExcludesEnabled,
-                  idSchema: {
+                  fieldPathId: {
                     $id: `${section.fieldName}-exclude-system-filters`,
+                    path: [],
                   },
+                  registry: {},
                   name: `${section.fieldName}-exclude-system-filters`,
                   schema: {
                     description: t(

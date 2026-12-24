@@ -106,12 +106,12 @@ describe('QueryBuilderWidget', () => {
       expect(lastProps().entityType).toBe(EntityType.TABLE);
     });
 
-    it('should let formContext override the schema entity type', () => {
+    it('should let the form context override the schema entity type', () => {
       // EntityType.ALL resolves to the DATA_ASSET index, so the provider has
       // to be on that index for the builder to mount at all.
       advanceSearchContext.searchIndex = SearchIndex.DATA_ASSET;
       renderWidget({
-        formContext: { entityType: EntityType.ALL },
+        registry: { formContext: { entityType: EntityType.ALL } } as Registry,
         schema: { ...baseProps.schema, entityType: EntityType.TABLE },
       });
 

@@ -21,19 +21,19 @@ const BooleanFieldTemplate = (props: FieldProps) => {
     <div className="design-boolean-field tw:flex tw:items-start tw:gap-3 tw:rounded-xl tw:py-1">
       <Toggle
         className="tw:mt-0.5 tw:flex-shrink-0"
-        id={props.idSchema.$id}
+        id={props.fieldPathId.$id}
         isSelected={props.formData ?? false}
         size="sm"
         onChange={(value) => {
-          props.onChange(value);
-          props.formContext?.handleFocus?.(props.idSchema.$id);
+          props.onChange(value, props.fieldPathId.path);
+          props.registry.formContext?.handleFocus?.(props.fieldPathId.$id);
         }}
       />
       <div className="tw:min-w-0 tw:flex-1">
         {/* eslint-disable-next-line jsx-a11y/label-has-for -- htmlFor-linked to Toggle (sibling container) */}
         <label
           className="tw:block tw:cursor-pointer tw:font-medium tw:leading-5 tw:text-primary"
-          htmlFor={props.idSchema.$id}>
+          htmlFor={props.fieldPathId.$id}>
           {title}
         </label>
         {props.schema.description && (

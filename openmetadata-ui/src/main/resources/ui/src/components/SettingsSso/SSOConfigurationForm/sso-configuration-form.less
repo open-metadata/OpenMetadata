@@ -172,7 +172,7 @@
   }
 
   // Ensure array field inputs and ALL inputs get proper focus styling
-  .rjsf .field-array input,
+  .rjsf .rjsf-field-array input,
   .rjsf input.form-control,
   .rjsf input[type='text'],
   .rjsf input[type='password'],
@@ -195,7 +195,7 @@
       outline: none;
     }
   }
-  .rjsf .form-group.field {
+  .rjsf .form-group.rjsf-field {
     margin-top: 0;
   }
   // Form label styling for configured SSO
@@ -382,7 +382,7 @@
 }
 
 // SSO-specific dropdown menu box-shadow and border radius
-.sso-configuration-form-card .rjsf .form-group.field {
+.sso-configuration-form-card .rjsf .form-group.rjsf-field {
   margin: 0;
 }
 
@@ -392,7 +392,7 @@
 }
 
 .sso-configuration-form-card .rjsf .array-item-label,
-.sso-configuration-form-card .rjsf .field-array .control-label {
+.sso-configuration-form-card .rjsf .rjsf-field-array .control-label {
   font-weight: var(--om-font-weight-medium);
   font-size: @font-size-base;
   color: @grey-900;
@@ -544,8 +544,12 @@
 // Error state styling for inputs and textareas
 .sso-configuration-form-card .rjsf .has-error input,
 .sso-configuration-form-card .rjsf .has-error textarea,
+.sso-configuration-form-card .rjsf .rjsf-field-error input,
+.sso-configuration-form-card .rjsf .rjsf-field-error textarea,
 .content-resizable-panel-container.sso-configured .rjsf .has-error input,
-.content-resizable-panel-container.sso-configured .rjsf .has-error textarea {
+.content-resizable-panel-container.sso-configured .rjsf .has-error textarea,
+.content-resizable-panel-container.sso-configured .rjsf .rjsf-field-error input,
+.content-resizable-panel-container.sso-configured .rjsf .rjsf-field-error textarea {
   border-color: @error-color !important;
 
   &:focus {

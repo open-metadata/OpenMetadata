@@ -30,8 +30,9 @@ const renderField = (props: Partial<FieldProps>) =>
     <CoreEnumMultiSelectField
       {...({
         name: 'entities',
-        idSchema: { $id: 'root/entities' },
+        fieldPathId: { $id: 'root/entities', path: ['entities'] },
         onChange: jest.fn(),
+        registry: {} as FieldProps['registry'],
         schema: {
           type: 'array',
           title: 'Entities',
@@ -76,7 +77,7 @@ describe('CoreEnumMultiSelectField', () => {
 
   it('reports focus to the form so its doc panel can follow the field', () => {
     const handleFocus = jest.fn();
-    renderField({ formData: [], formContext: { handleFocus } });
+    renderField({ formData: [], registry: { formContext: { handleFocus } } as FieldProps['registry'] });
 
     act(() => screen.getByRole('combobox').focus());
 
@@ -92,8 +93,9 @@ describe('CoreEnumMultiSelectField', () => {
   it('follows a value changed from outside the field', () => {
     const props = {
       name: 'entities',
-      idSchema: { $id: 'root/entities' },
+      fieldPathId: { $id: 'root/entities', path: ['entities'] },
       onChange: jest.fn(),
+      registry: {} as FieldProps['registry'],
       schema: {
         type: 'array',
         title: 'Entities',

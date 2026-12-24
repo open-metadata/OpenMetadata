@@ -12,7 +12,7 @@
  */
 
 import { removeSession } from '@analytics/session-utils';
-import { IChangeEvent } from '@rjsf/core';
+import Form, { IChangeEvent } from '@rjsf/core';
 import {
   CustomValidator,
   ErrorSchema,
@@ -173,7 +173,7 @@ export const useSsoConfiguration = ({
   managedPaths,
   isReadOnly = false,
   scrollContainer = '.resizable-first-panel > .overflow-y-auto',
-  errorSelector = '.field-error.has-error, .form-field-error',
+  errorSelector = '.rjsf-field-error, .field-error.has-error, .form-field-error',
 }: UseSsoConfigurationOptions) => {
   const { t } = useTranslation();
   const { setIsAuthenticated, setCurrentUser } = useApplicationStore();
@@ -212,6 +212,19 @@ export const useSsoConfiguration = ({
   const [passedTestLoginKey, setPassedTestLoginKey] = useState<string>();
   const testedPayloadKeyRef = useRef<string>();
   const fieldErrorsRef = useRef<ErrorSchema>({});
+  const formRef = useRef<Form<FormData>>(null);
+  // Bumped whenever the server names fields, so the form validates once it has re-rendered.
+  const [fieldErrorsVersion, setFieldErrorsVersion] = useState(0);
+
+  // RJSF 6 live-validates only on a change, so turning liveValidate on no longer
+  // shows the server's field errors. Validate after the re-render that turns it on:
+  // validating in the same event is overwritten by the state the form derives from
+  // its new props.
+  useEffect(() => {
+    if (fieldErrorsVersion > 0) {
+      formRef.current?.validateForm();
+    }
+  }, [fieldErrorsVersion]);
 
   // Helper function to setup configuration state - extracted to avoid redundancy
   const setupConfigurationState = useCallback(
@@ -418,6 +431,7 @@ export const useSsoConfiguration = ({
       if (fieldErrors.length > 0) {
         // Store in ref immediately - this is what customValidate will use
         fieldErrorsRef.current = parseValidationErrors(fieldErrors);
+        setFieldErrorsVersion((version) => version + 1);
 
         // Scroll to the first error field
         scrollToFirstError();
@@ -1198,6 +1212,7 @@ export const useSsoConfiguration = ({
     testLoginError,
     submitTestLoginCredentials,
     fieldErrorsRef,
+    formRef,
     schema,
     uiSchema,
     canChangeProvider,

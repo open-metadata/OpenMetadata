@@ -32,7 +32,7 @@ const SsoRolesSelectField = (props: FieldProps) => {
   const [roleOptions, setRoleOptions] = useState<
     { label: string; value: string }[]
   >([]);
-  const id = props.idSchema.$id;
+  const id = props.fieldPathId.$id;
   const value: string[] = props.formData ?? [];
   const hasError = props.rawErrors && props.rawErrors.length > 0;
 
@@ -92,12 +92,12 @@ const SsoRolesSelectField = (props: FieldProps) => {
 
   const handleChange = useCallback(
     (newValue: string[]) => {
-      props.onChange(newValue);
-      if (props.formContext?.clearFieldError) {
-        props.formContext.clearFieldError(props.idSchema.$id);
+      props.onChange(newValue, props.fieldPathId.path);
+      if (props.registry.formContext?.clearFieldError) {
+        props.registry.formContext.clearFieldError(props.fieldPathId.$id);
       }
     },
-    [props.onChange, props.formContext, props.idSchema.$id]
+    [props.onChange, props.registry.formContext, props.fieldPathId]
   );
 
   const handleBlur = useCallback(() => {
@@ -105,7 +105,7 @@ const SsoRolesSelectField = (props: FieldProps) => {
   }, [value, props.onBlur, id]);
 
   const handleFocus = () => {
-    props.formContext?.handleFocus?.(id);
+    props.registry.formContext?.handleFocus?.(id);
   };
 
   return (

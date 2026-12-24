@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { IdSchema } from '@rjsf/utils';
+import { FieldPathId } from '@rjsf/utils';
 
 export const MOCK_WORKFLOW_ARRAY_FIELD_TEMPLATE = {
   autofocus: false,
@@ -28,10 +28,10 @@ export const MOCK_WORKFLOW_ARRAY_FIELD_TEMPLATE = {
   rawErrors: undefined,
   readonly: false,
   required: false,
-  idSchema: {
+  fieldPathId: {
     $id: 'root/workflow-array-field-template',
-  } as IdSchema,
-  idSeparator: '/',
+    path: ['workflow-array-field-template'],
+  } as FieldPathId,
   schema: {
     description: 'this is array field',
     title: 'ArrayField',

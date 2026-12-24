@@ -14,7 +14,15 @@
 import {
   formatAdditionalProperties,
   formatFormDataForSubmit,
+  restoreClearedFields,
+  withTypeDiscriminators,
 } from './JSONSchemaFormUtils';
+import {
+  createSchemaUtils,
+  getDiscriminatorFieldFromSchema,
+  RJSFSchema,
+} from '@rjsf/utils';
+import validator from '@rjsf/validator-ajv8';
 
 describe('formatFormDataForSubmit', () => {
   it('drops map rows that were added but never filled in', () => {
@@ -113,5 +121,95 @@ describe('formatAdditionalProperties', () => {
     expect(formatAdditionalProperties({ newKey: null })).toEqual({
       newKey: null,
     });
+  });
+});
+
+describe('restoreClearedFields', () => {
+  it('puts back a cleared field the submitted data left out, through nested objects', () => {
+    const state = {
+      saslPassword: undefined,
+      authType: { password: undefined },
+      hostPort: 'h:1',
+    };
+
+    const restored = restoreClearedFields({ hostPort: 'h:1' }, state);
+
+    expect(restored).toEqual({ hostPort: 'h:1', authType: {} });
+    expect(restored).toHaveProperty('saslPassword', undefined);
+    expect(restored).toHaveProperty(['authType', 'password'], undefined);
+  });
+
+  it('keeps submitted values and adds nothing the form did not clear', () => {
+    const restored = restoreClearedFields(
+      { authType: { password: 'new' } },
+      { authType: { password: 'new' }, scheme: 'mysql' }
+    );
+
+    expect(restored).toStrictEqual({ authType: { password: 'new' } });
+  });
+});
+
+describe('withTypeDiscriminators', () => {
+  const option = (type: string) => ({
+    type: 'object',
+    properties: { type: { type: 'string', enum: [type] } },
+  });
+
+  it('marks type as the discriminator of a nested oneOf whose options name a type', () => {
+    const schema = {
+      properties: {
+        connection: { oneOf: [{ type: 'object' }, option('A'), option('B')] },
+      },
+    };
+
+    expect(withTypeDiscriminators(schema).properties.connection).toHaveProperty(
+      'discriminator',
+      { propertyName: 'type' }
+    );
+    expect(schema.properties.connection).not.toHaveProperty('discriminator');
+  });
+
+  it('still selects an option without a type for data that has none', () => {
+    const connection = withTypeDiscriminators({
+      oneOf: [
+        {
+          title: 'Api',
+          type: 'object',
+          properties: { provider: { type: 'string' } },
+          required: ['provider'],
+        },
+        option('A'),
+        option('B'),
+      ],
+    });
+    const root = { type: 'object', properties: { connection } } as RJSFSchema;
+    const schemaUtils = createSchemaUtils(validator, root);
+    const options = connection.oneOf as RJSFSchema[];
+    const discriminator = getDiscriminatorFieldFromSchema(
+      connection as RJSFSchema
+    );
+
+    expect(
+      schemaUtils.getClosestMatchingOption(
+        { provider: 'db' },
+        options,
+        0,
+        discriminator
+      )
+    ).toBe(0);
+    expect(
+      schemaUtils.getClosestMatchingOption(
+        { type: 'B', provider: 'db' },
+        options,
+        0,
+        discriminator
+      )
+    ).toBe(2);
+  });
+
+  it('leaves a oneOf alone when fewer than two options name a type', () => {
+    const schema = { oneOf: [{ type: 'object' }, option('A')] };
+
+    expect(withTypeDiscriminators(schema)).not.toHaveProperty('discriminator');
   });
 });

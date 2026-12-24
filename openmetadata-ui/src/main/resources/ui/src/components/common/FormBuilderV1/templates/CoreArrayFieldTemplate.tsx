@@ -13,7 +13,14 @@
 
 import { ButtonUtility, Typography } from '@openmetadata/ui-core-components';
 import { Plus, Trash01 } from '@openmetadata/ui-core-components/icons';
-import { ADDITIONAL_PROPERTY_FLAG, ArrayFieldTemplateProps } from '@rjsf/utils';
+import {
+  ADDITIONAL_PROPERTY_FLAG,
+  ArrayFieldItemTemplateProps,
+  ArrayFieldTemplateProps,
+  getTemplate,
+  getUiOptions,
+} from '@rjsf/utils';
+import { isObject } from 'lodash';
 import { Fragment, FunctionComponent, MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -23,27 +30,20 @@ import {
 
 // A list of objects, such as a connection's mapping rules: a titled section with
 // a divider above it, like the connection form's other full-width groups, and
-// one bordered card per item with its own heading and remove button.
+// one bordered card per item (drawn by CoreArrayFieldItemTemplate).
 const CoreObjectArrayFieldTemplate: FunctionComponent<
   ArrayFieldTemplateProps
-> = ({ title, canAdd, onAddClick, items, idSchema, schema, registry }) => {
+> = ({ title, canAdd, onAddClick, items, fieldPathId, schema, registry }) => {
   const { t } = useTranslation();
   const itemSchema = getArrayItemSchema(schema, registry);
   const description = schema.description ?? itemSchema?.description;
-  const itemTitle = (index: number) =>
-    itemSchema?.title
-      ? t('label.entity-number', {
-          entity: itemSchema.title,
-          number: index + 1,
-        })
-      : t('label.item-number', { number: index + 1 });
-  const titleId = `${idSchema.$id}__title`;
+  const titleId = `${fieldPathId.$id}__title`;
 
   return (
     <section
       aria-labelledby={titleId}
       className="tw:flex tw:w-full tw:min-w-0 tw:flex-col tw:gap-3 tw:border-t tw:border-secondary tw:pt-4 tw:in-[.connection-advanced-full-row]:border-t-0 tw:in-[.connection-advanced-full-row]:pt-0"
-      data-testid={`array-field-${idSchema.$id}`}>
+      data-testid={`array-field-${fieldPathId.$id}`}>
       <div className="tw:flex tw:items-start tw:justify-between tw:gap-4">
         <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-0.5">
           <Typography
@@ -65,7 +65,7 @@ const CoreObjectArrayFieldTemplate: FunctionComponent<
             color="primary"
             data-testid={`add-item-${title}`}
             icon={Plus}
-            id={`${idSchema.$id}`}
+            id={`${fieldPathId.$id}`}
             size="lg"
             tooltip={t('label.add-entity', { entity: title })}
             onClick={onAddClick}
@@ -80,36 +80,7 @@ const CoreObjectArrayFieldTemplate: FunctionComponent<
           {t('label.no-entity-added', { entity: title })}
         </Typography>
       )}
-      {items.map((element) => (
-        <div
-          className="tw:flex tw:flex-col tw:gap-3 tw:rounded-xl tw:border tw:border-secondary tw:p-4"
-          data-testid={`array-item-${element.index}`}
-          key={element.key}>
-          <div className="tw:flex tw:items-center tw:justify-between tw:gap-4">
-            <Typography
-              as="span"
-              className="tw:text-secondary"
-              size="text-sm"
-              weight="medium">
-              {itemTitle(element.index)}
-            </Typography>
-            {element.hasRemove && (
-              <ButtonUtility
-                data-testid={`remove-item-${element.index}`}
-                icon={Trash01}
-                size="sm"
-                tooltip={t('label.remove-entity', {
-                  entity: itemTitle(element.index),
-                })}
-                onClick={(event: MouseEvent<HTMLButtonElement>) =>
-                  element.onDropIndexClick(element.index)(event)
-                }
-              />
-            )}
-          </div>
-          {element.children}
-        </div>
-      ))}
+      {items}
     </section>
   );
 };
@@ -117,7 +88,7 @@ const CoreObjectArrayFieldTemplate: FunctionComponent<
 export const CoreArrayFieldTemplate: FunctionComponent<
   ArrayFieldTemplateProps
 > = (props) => {
-  const { title, canAdd, onAddClick, items, idSchema, schema, registry } =
+  const { title, canAdd, onAddClick, items, fieldPathId, schema, registry } =
     props;
   const { t } = useTranslation();
   if (hasObjectItems(schema, registry)) {
@@ -143,32 +114,92 @@ export const CoreArrayFieldTemplate: FunctionComponent<
             color="primary"
             data-testid={`add-item-${title}`}
             icon={Plus}
-            id={`${idSchema.$id}`}
+            id={`${fieldPathId.$id}`}
             tooltip={t('label.add-entity', { entity: title })}
             onClick={onAddClick}
           />
         )}
       </div>
-      {items.map((element, index) => (
-        <div
-          className={`tw:flex tw:w-full tw:items-center${
-            index > 0 ? ' tw:mt-2' : ''
-          }`}
-          key={element.key}>
-          <div className="tw:flex-1">{element.children}</div>
-          {element.hasRemove && (
+      {items}
+    </Fragment>
+  );
+};
+
+// RJSF 6 renders each array item through this template and hands the array
+// template the results. Under CoreArrayFieldTemplate, `schema` (the item's own
+// schema) picks the numbered card for an object item and the plain row for any
+// other; a form or field that brings its own array template gets the bare item,
+// as it drew its items itself before RJSF 6. The active array template is
+// resolved like RJSF does, so a field's `ui:ArrayFieldTemplate` counts.
+export const CoreArrayFieldItemTemplate: FunctionComponent<
+  ArrayFieldItemTemplateProps
+> = ({ children, buttonsProps, index, schema, registry, parentUiSchema }) => {
+  const { t } = useTranslation();
+  const { hasRemove, onRemoveItem } = buttonsProps;
+
+  const arrayTemplate =
+    registry &&
+    getTemplate(
+      'ArrayFieldTemplate',
+      registry,
+      getUiOptions(parentUiSchema, registry.globalUiOptions)
+    );
+
+  if (arrayTemplate !== CoreArrayFieldTemplate) {
+    return <>{children}</>;
+  }
+
+  if (schema.type === 'object' || isObject(schema.properties)) {
+    const itemTitle = schema.title
+      ? t('label.entity-number', { entity: schema.title, number: index + 1 })
+      : t('label.item-number', { number: index + 1 });
+
+    return (
+      <div
+        className="tw:flex tw:flex-col tw:gap-3 tw:rounded-xl tw:border tw:border-secondary tw:p-4"
+        data-testid={`array-item-${index}`}>
+        <div className="tw:flex tw:items-center tw:justify-between tw:gap-4">
+          <Typography
+            as="span"
+            className="tw:text-secondary"
+            size="text-sm"
+            weight="medium">
+            {itemTitle}
+          </Typography>
+          {hasRemove && (
             <ButtonUtility
-              className="tw:ml-2"
+              data-testid={`remove-item-${index}`}
               icon={Trash01}
               size="sm"
-              tooltip={t('label.remove')}
+              tooltip={t('label.remove-entity', { entity: itemTitle })}
               onClick={(event: MouseEvent<HTMLButtonElement>) =>
-                element.onDropIndexClick(element.index)(event)
+                onRemoveItem(event)
               }
             />
           )}
         </div>
-      ))}
-    </Fragment>
+        {children}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`tw:flex tw:w-full tw:items-center${
+        index > 0 ? ' tw:mt-2' : ''
+      }`}>
+      <div className="tw:flex-1">{children}</div>
+      {hasRemove && (
+        <ButtonUtility
+          className="tw:ml-2"
+          icon={Trash01}
+          size="sm"
+          tooltip={t('label.remove')}
+          onClick={(event: MouseEvent<HTMLButtonElement>) =>
+            onRemoveItem(event)
+          }
+        />
+      )}
+    </div>
   );
 };

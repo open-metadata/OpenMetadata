@@ -97,7 +97,7 @@ export const HintToggle: FC<{
 
 /** Booleans render as a full-width card: label and description left, toggle right. */
 export const AppToggleCardField = ({
-  idSchema,
+  fieldPathId,
   name,
   schema,
   formData,
@@ -109,7 +109,7 @@ export const AppToggleCardField = ({
 
   return (
     <Card
-      data-testid={`toggle-card-${getFieldName(idSchema.$id)}`}
+      data-testid={`toggle-card-${getFieldName(fieldPathId.$id)}`}
       size="sm"
       variant="muted">
       <Card.Content>
@@ -131,7 +131,7 @@ export const AppToggleCardField = ({
             aria-label={label}
             isDisabled={disabled || readonly}
             isSelected={Boolean(formData)}
-            onChange={onChange}
+            onChange={(isSelected) => onChange(isSelected, fieldPathId.path)}
           />
         </Box>
       </Card.Content>

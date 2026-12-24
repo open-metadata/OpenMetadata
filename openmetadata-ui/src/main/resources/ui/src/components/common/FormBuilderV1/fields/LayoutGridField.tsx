@@ -15,9 +15,9 @@ import { Typography } from '@openmetadata/ui-core-components';
 import {
   FieldProps,
   getUiOptions,
-  IdSchema,
   orderProperties,
   RJSFSchema,
+  toFieldPathId,
   UiSchema,
 } from '@rjsf/utils';
 import { get, merge } from 'lodash';
@@ -51,20 +51,22 @@ const LayoutGridField = (props: FieldProps) => {
     uiSchema = {},
     formData,
     errorSchema,
-    idSchema,
+    fieldPathId,
     disabled,
     readonly,
     hideError,
-    idPrefix,
-    idSeparator,
     onBlur,
     onFocus,
     registry,
   } = props;
-  const { fields, formContext, schemaUtils, globalUiOptions } = registry;
+  const { fields, globalFormOptions, schemaUtils, globalUiOptions } = registry;
   const { SchemaField } = fields;
   const schema = schemaUtils.retrieveSchema(rawSchema, formData);
-  const uiOptions = getUiOptions<LayoutGridOptions>(uiSchema, globalUiOptions);
+  // RJSF types `ui:options.rows` as a textarea's row count; this field keeps its grid rows there.
+  const uiOptions = getUiOptions(
+    uiSchema,
+    globalUiOptions
+  ) as unknown as LayoutGridOptions;
   const schemaProperties = (schema.properties ?? {}) as Record<
     string,
     RJSFSchema | boolean
@@ -102,25 +104,19 @@ const LayoutGridField = (props: FieldProps) => {
       get(uiSchema, propertyName, {}),
       customUiSchema
     );
-    const fieldIdSchema = get(idSchema, propertyName) as
-      | IdSchema<unknown>
-      | undefined;
-
-    if (!fieldIdSchema) {
-      return null;
-    }
 
     return (
       <div className={wrapperClassName} key={propertyName}>
         <SchemaField
           disabled={disabled}
           errorSchema={get(errorSchema, propertyName)}
-          formContext={formContext}
+          fieldPathId={toFieldPathId(
+            propertyName,
+            globalFormOptions,
+            fieldPathId
+          )}
           formData={get(formData, propertyName)}
           hideError={hideError}
-          idPrefix={idPrefix}
-          idSchema={fieldIdSchema}
-          idSeparator={idSeparator}
           name={propertyName}
           readonly={readonly}
           registry={registry}
@@ -131,19 +127,8 @@ const LayoutGridField = (props: FieldProps) => {
           schema={fieldSchema}
           uiSchema={fieldUiSchema}
           onBlur={onBlur}
-          onChange={(newValue, errorSchemaValue, fieldId) => {
-            props.onChange(
-              {
-                ...(formData as Record<string, unknown>),
-                [propertyName]: newValue,
-              },
-              errorSchemaValue,
-              fieldId
-            );
-          }}
-          onDropPropertyClick={() => () => undefined}
+          onChange={props.onChange}
           onFocus={onFocus}
-          onKeyChange={() => () => undefined}
         />
       </div>
     );

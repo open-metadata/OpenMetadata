@@ -27,7 +27,7 @@ export const ProfilerObjectFieldTemplate = <T,>(
 ) => {
   const { t } = useTranslation();
 
-  const { idSchema, title, onAddClick, schema, properties } = props;
+  const { fieldPathId, title, onAddProperty, schema, properties } = props;
 
   return (
     <Fragment>
@@ -41,7 +41,7 @@ export const ProfilerObjectFieldTemplate = <T,>(
           className={classNames('control-label', {
             'font-medium text-base-color text-md': !schema.additionalProperties,
           })}
-          id={`${idSchema.$id}__title`}>
+          id={`${fieldPathId.$id}__title`}>
           {title}
         </span>
 
@@ -50,10 +50,10 @@ export const ProfilerObjectFieldTemplate = <T,>(
             color="primary"
             data-testid={`add-item-${title}`}
             icon={Plus}
-            id={`${idSchema.$id}`}
+            id={`${fieldPathId.$id}`}
             tooltip={t('label.add-entity', { entity: title })}
             onClick={() => {
-              onAddClick(schema)();
+              onAddProperty();
             }}
           />
         )}

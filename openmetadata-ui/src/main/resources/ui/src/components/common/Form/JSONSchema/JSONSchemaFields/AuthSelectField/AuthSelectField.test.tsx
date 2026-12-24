@@ -128,7 +128,7 @@ const getProps = (
   ({
     formData,
     uiSchema,
-    idSchema: { $id: 'root/authType' },
+    fieldPathId: { $id: 'root/authType', path: ['authType'] },
     name: 'authType',
     onBlur: jest.fn(),
     onChange: onChangeSpy,
@@ -161,7 +161,6 @@ const getProps = (
         ) => data ?? {},
         retrieveSchema: (schema: unknown) => schema,
         sanitizeDataForNewSchema: sanitizeSpy,
-        toIdSchema: () => ({ $id: 'root/authType' }),
       },
     },
     schema,
@@ -204,6 +203,7 @@ describe('AuthSelectField', () => {
     });
     expect(onChangeSpy).toHaveBeenCalledWith(
       {},
+      ['authType'],
       undefined,
       'root/authType__oneof_select'
     );

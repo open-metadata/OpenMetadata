@@ -33,7 +33,7 @@ jest.mock('../../../../../constants/Services.constant', () => ({
 }));
 
 describe('ObjectFieldTemplate', () => {
-  const mockOnAddClick = jest.fn();
+  const mockOnAddProperty = jest.fn();
   const mockHandleFocus = jest.fn();
   const mockServiceUtil = serviceUtilClassBase as jest.Mocked<
     typeof serviceUtilClassBase
@@ -57,13 +57,12 @@ describe('ObjectFieldTemplate', () => {
     required: false,
     disabled: false,
     readonly: false,
-    idSchema: { $id: 'test-id' },
+    fieldPathId: { $id: 'test-id', path: [] },
     schema: {} as RJSFSchema,
     uiSchema: {},
     formData: {},
-    formContext: {},
-    registry: {} as ObjectFieldTemplateProps['registry'],
-    onAddClick: mockOnAddClick,
+    registry: { formContext: {} } as ObjectFieldTemplateProps['registry'],
+    onAddProperty: mockOnAddProperty,
   };
 
   beforeEach(() => {
@@ -264,11 +263,11 @@ describe('ObjectFieldTemplate', () => {
       ).not.toBeInTheDocument();
     });
 
-    it('should call onAddClick when add button is clicked', () => {
-      const mockOnAddClickFn = jest.fn(() => jest.fn());
+    it('should call onAddProperty when add button is clicked', () => {
+      const mockOnAddPropertyFn = jest.fn();
       const props = {
         ...propsWithAdditional,
-        onAddClick: mockOnAddClickFn,
+        onAddProperty: mockOnAddPropertyFn,
       };
 
       render(<ObjectFieldTemplate {...props} />);
@@ -276,7 +275,7 @@ describe('ObjectFieldTemplate', () => {
       const addButton = screen.getByTestId('add-item-Test Title');
       fireEvent.click(addButton);
 
-      expect(mockOnAddClickFn).toHaveBeenCalledWith(props.schema);
+      expect(mockOnAddPropertyFn).toHaveBeenCalled();
     });
 
     it('should apply additional-fields class when additionalProperties is true', () => {
@@ -294,9 +293,9 @@ describe('ObjectFieldTemplate', () => {
     it('should call handleFocus when add button is focused', () => {
       const propsWithFocus = {
         ...propsWithAdditional,
-        formContext: {
-          handleFocus: mockHandleFocus,
-        },
+        registry: {
+          formContext: { handleFocus: mockHandleFocus },
+        } as ObjectFieldTemplateProps['registry'],
       };
 
       render(<ObjectFieldTemplate {...propsWithFocus} />);

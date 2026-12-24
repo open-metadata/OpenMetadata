@@ -12,7 +12,7 @@
  */
 
 import { Toggle } from '@openmetadata/ui-core-components';
-import { FieldProps } from '@rjsf/utils';
+import { ADDITIONAL_PROPERTY_FLAG, FieldProps } from '@rjsf/utils';
 import { fireEvent, render, screen } from '@testing-library/react';
 import CoreBooleanField from './CoreBooleanField';
 
@@ -47,8 +47,7 @@ const baseProps = {
   formData: false,
   name: 'enableDebugLog',
   schema: { title: 'Enable Debug Log', type: 'boolean' as const },
-  idSchema: { $id: 'root/enableDebugLog' },
-  formContext: {},
+  fieldPathId: { $id: 'root/enableDebugLog', path: ['enableDebugLog'] },
   onChange: jest.fn(),
   registry: {} as FieldProps['registry'],
 } as unknown as FieldProps;
@@ -68,7 +67,7 @@ describe('CoreBooleanField', () => {
       <CoreBooleanField
         {...baseProps}
         name="verifyCerts"
-        schema={{ type: 'boolean', __additional_property: true }}
+        schema={{ type: 'boolean', [ADDITIONAL_PROPERTY_FLAG]: true }}
       />
     );
 
@@ -112,7 +111,7 @@ describe('CoreBooleanField', () => {
     render(
       <CoreBooleanField
         {...baseProps}
-        formContext={{ handleFocus }}
+        registry={{ formContext: { handleFocus } } as FieldProps['registry']}
         onChange={onChange}
       />
     );
@@ -120,7 +119,7 @@ describe('CoreBooleanField', () => {
     fireEvent.click(screen.getByRole('button'));
 
     expect(handleFocus).toHaveBeenCalledWith('root/enableDebugLog');
-    expect(onChange).toHaveBeenCalledWith(true);
+    expect(onChange).toHaveBeenCalledWith(true, ['enableDebugLog']);
   });
 
   it('reflects formData as isSelected', () => {

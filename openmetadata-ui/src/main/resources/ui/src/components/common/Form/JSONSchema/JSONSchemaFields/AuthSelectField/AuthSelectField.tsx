@@ -70,13 +70,11 @@ const AuthSelectField = (props: FieldProps) => {
     onChange,
     registry,
     uiSchema,
-    idSchema,
+    fieldPathId,
     errorSchema,
     disabled,
     readonly,
     required,
-    idPrefix,
-    idSeparator,
     onBlur,
     onFocus,
     name,
@@ -85,7 +83,6 @@ const AuthSelectField = (props: FieldProps) => {
     hideError,
     autofocus,
     rawErrors,
-    formContext,
   } = props;
 
   const { schemaUtils, fields } = registry;
@@ -146,18 +143,6 @@ const AuthSelectField = (props: FieldProps) => {
   const selectedSchema =
     safeSelectedOption >= 0 ? resolvedOptions[safeSelectedOption] ?? {} : {};
 
-  const selectedIdSchema = useMemo(
-    () =>
-      schemaUtils.toIdSchema(
-        selectedSchema,
-        idSchema.$id,
-        formData,
-        idPrefix ?? '',
-        idSeparator ?? '/'
-      ),
-    [selectedSchema, idSchema.$id, formData, idPrefix, idSeparator, schemaUtils]
-  );
-
   const recommendedTitle = (uiSchema?.['ui:options']?.recommended ??
     undefined) as string | undefined;
 
@@ -193,8 +178,9 @@ const AuthSelectField = (props: FieldProps) => {
       setSelectedOption(getSafeOptionIndex(newIndex, resolvedOptions.length));
       onChange(
         newFormData ?? undefined,
+        fieldPathId.path,
         undefined,
-        `${idSchema.$id}${schema.oneOf ? '__oneof_select' : '__anyof_select'}`
+        `${fieldPathId.$id}${schema.oneOf ? '__oneof_select' : '__anyof_select'}`
       );
     }
   };
@@ -209,13 +195,13 @@ const AuthSelectField = (props: FieldProps) => {
     <div
       className="tw:flex tw:flex-col tw:gap-4"
       data-testid="auth-select-field"
-      onFocusCapture={() => onFocus?.(idSchema.$id, formData)}>
+      onFocusCapture={() => onFocus?.(fieldPathId.$id, formData)}>
       {!hideLabel && fieldLabel && (
         <div className="tw:flex tw:items-center tw:gap-0.5">
           <Typography
             as="label"
             className="tw:text-secondary"
-            id={`${idSchema.$id}__title`}
+            id={`${fieldPathId.$id}__title`}
             size="text-sm"
             weight="medium">
             {fieldLabel}
@@ -300,13 +286,10 @@ const AuthSelectField = (props: FieldProps) => {
           autofocus={autofocus}
           disabled={disabled}
           errorSchema={errorSchema}
-          formContext={formContext}
+          fieldPathId={fieldPathId}
           formData={formData}
           hideError={hideError}
           hideLabel={hideLabel}
-          idPrefix={idPrefix}
-          idSchema={selectedIdSchema}
-          idSeparator={idSeparator}
           name={name}
           rawErrors={rawErrors}
           readonly={readonly}

@@ -41,7 +41,7 @@ const QueryBuilderWidget: FC<
   getQueryActions,
   label,
   readonly,
-  formContext,
+  registry,
 }) => {
   const {
     config,
@@ -51,7 +51,8 @@ const QueryBuilderWidget: FC<
   } = useAdvanceSearch();
 
   const entityType =
-    (formContext?.entityType ?? schema?.entityType) || EntityType.ALL;
+    (registry?.formContext?.entityType ?? schema?.entityType) ||
+    EntityType.ALL;
   const outputType = schema?.outputType ?? SearchOutputType.ElasticSearch;
   const showExploreLink = schema?.showExploreLink ?? true;
 

@@ -53,6 +53,7 @@ type MockFormBuilderProps = {
   onCancel: () => void;
   onChange: (event: { formData: MockFormData }) => void;
   onSubmit: (event: { formData: MockFormData }) => void;
+  schema?: Record<string, unknown>;
 };
 
 const ambiguousAuthSchema = {
@@ -93,6 +94,7 @@ const ambiguousAuthSchema = {
 };
 
 const mockTestConnectionProps = jest.fn();
+const mockFormBuilderSchema = jest.fn();
 
 jest.mock('../../../../utils/DatabaseServiceUtils', () => ({
   getDatabaseConfig: jest
@@ -126,6 +128,9 @@ jest.mock('../../../../utils/SearchServiceUtils', () => ({
 
 jest.mock('../../../../utils/JSONSchemaFormUtils', () => ({
   formatFormDataForSubmit: jest.fn(),
+  withTypeDiscriminators: jest.requireActual(
+    '../../../../utils/JSONSchemaFormUtils'
+  ).withTypeDiscriminators,
 }));
 
 jest.mock('../../../../utils/ServiceConnectionUtils', () => ({
@@ -166,9 +171,11 @@ jest.mock('../../../common/FormBuilderV1/FormBuilderV1', () => {
       onCancel,
       onChange,
       onSubmit,
+      schema,
     }: MockFormBuilderProps,
     ref: ForwardedRef<{ validateForm: () => boolean }>
   ) {
+    mockFormBuilderSchema(schema);
     React.useImperativeHandle(ref, () => ({
       validateForm: jest.fn().mockReturnValue(true),
     }));
@@ -470,6 +477,43 @@ describe('EmbeddedConnectionConfigForm', () => {
       expect.any(Function)
     );
     expect(getUISchemaWithAuthFieldsAsSelect).toHaveBeenCalled();
+  });
+
+  it('marks type as the discriminator of a connection oneOf, as the full form does', async () => {
+    const typed = (type: string) => ({
+      type: 'object',
+      properties: { type: { type: 'string', enum: [type] } },
+    });
+    const schema = {
+      type: 'object',
+      properties: {
+        connection: {
+          oneOf: [
+            { type: 'object', properties: { provider: { type: 'string' } } },
+            typed('Postgres'),
+            typed('Mysql'),
+          ],
+        },
+      },
+    };
+    (loadConnectionSchema as jest.Mock).mockResolvedValueOnce({
+      schema,
+      uiSchema: {},
+    });
+    (getSchemaWithSynthesizedAuthType as jest.Mock).mockReturnValueOnce(schema);
+    (getFilteredSchema as jest.Mock).mockImplementation(
+      (properties) => properties
+    );
+
+    await act(async () => {
+      render(<EmbeddedConnectionConfigForm {...mockProps} />);
+    });
+
+    (getFilteredSchema as jest.Mock).mockReturnValue({});
+
+    expect(
+      mockFormBuilderSchema.mock.lastCall?.[0]?.properties?.connection
+    ).toHaveProperty('discriminator', { propertyName: 'type' });
   });
 
   it('respects the parent submit disabled state', async () => {
