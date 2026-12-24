@@ -101,9 +101,12 @@ scan can publish without an ordinary profile. A failed ordinary write leaves the
 A timed-out query or upload may keep running. Its scan is reported as failed and cannot publish.
 The worker keeps its database session until it exits. The workflow allows up to `threadCount`
 outstanding system workers (at most 20, or one with automatic thread selection). While all are
-busy, the workflow writes ordinary metrics and queues up to 50 table references. It runs the
-waiting scans as workers finish. When the queue fills or the source ends, the workflow waits for
-capacity. If no worker finishes within `timeoutSeconds`, the workflow fails with the pending count.
+busy, the workflow writes ordinary metrics and stores table metadata for pending scans in a
+temporary file per database source. It runs those scans as workers finish and closes each file
+when drained or on shutdown. Temporary storage grows with the metadata of queued tables.
+At 50 pending database sources, when temporary storage is unavailable, or at the end of input,
+the workflow waits for a worker and logs the pending count periodically. A worker that never
+returns can delay completion indefinitely. An interrupted run needs a fresh scan.
 
 After an interruption or a lost response, replay the whole window with a new scan ID. Each event
 replaces the value for its table, operation timestamp and operation. Collectors must supply the

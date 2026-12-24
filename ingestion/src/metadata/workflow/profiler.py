@@ -63,7 +63,14 @@ class ProfilerWorkflow(IngestionWorkflow):
         self.steps = (profiler_processor, sink)
 
     def execute_internal(self) -> None:
-        processor, sink = self.steps
+        match self.steps:
+            case (ProfilerProcessor() as processor, Sink() as sink):
+                self._execute_profiler(processor, sink)
+            case _:
+                # Auto-classification shares this workflow and has its own processor chain.
+                super().execute_internal()
+
+    def _execute_profiler(self, processor: ProfilerProcessor, sink: Sink) -> None:
         for record in self.source.run():
             if record is not None:
                 response = processor.run(record)

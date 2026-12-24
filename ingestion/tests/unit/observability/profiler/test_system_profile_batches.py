@@ -10,7 +10,7 @@
 #  limitations under the License.
 from datetime import datetime, timezone
 from json import loads
-from threading import Event, current_thread
+from threading import Event, Thread, current_thread
 from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4
@@ -27,6 +27,7 @@ from metadata.profiler.metrics.system.exasol.system import get_metric_result
 from metadata.profiler.metrics.system.system import System
 from metadata.profiler.processor.core import Profiler
 from metadata.profiler.processor.processor import ProfilerProcessor
+from metadata.profiler.source.model import ProfilerSourceAndEntity
 from metadata.workflow.profiler import ProfilerWorkflow
 
 
@@ -59,12 +60,23 @@ class Dataset:
     __table__ = SimpleNamespace(name="foo")
 
 
-def make_record(client, events, *, thread_count=1, timeout_seconds=43200, metrics=(System, RowCount), collector=None):
+def make_record(
+    client,
+    events,
+    *,
+    thread_count=1,
+    timeout_seconds=43200,
+    metrics=(System, RowCount),
+    collector=None,
+    table_gate=None,
+):
     class SourceInterface(ExasolProfilerInterface):
         def get_columns(self):
             return []
 
         def _compute_table_metrics(self, *args, **kwargs):
+            if table_gate is not None:
+                assert table_gate.wait(timeout=15)
             return {"rowCount": 1}
 
     class CursorCollector:
@@ -106,7 +118,7 @@ def make_record(client, events, *, thread_count=1, timeout_seconds=43200, metric
         return Profiler(*metrics, profiler_interface=interface)
 
     source = SimpleNamespace(get_profiler_runner=get_profiler_runner)
-    return SimpleNamespace(entity=client.table, profiler_source=source)
+    return ProfilerSourceAndEntity.model_construct(entity=client.table, profiler_source=source)
 
 
 def profile(client, events, sink_type="metadata-rest", **kwargs):
@@ -154,9 +166,10 @@ def test_lazy_scan_waits_for_each_batch_before_reading_more(base_table, sink_typ
     assert not client.table_writes[0].get("systemProfile")
 
 
-def test_system_only_publishes_without_empty_table_write(base_table):
+@pytest.mark.parametrize("metrics", [(System,), (System, System)])
+def test_system_only_publishes_without_empty_table_write(base_table, metrics):
     client = ProfileClient(base_table)
-    assert not profile(client, events(1), metrics=(System,))
+    assert not profile(client, events(1), metrics=metrics)
     assert client.batches == [list(events(1))]
     assert client.completed == [1]
     assert not client.table_writes
@@ -212,12 +225,15 @@ def test_blocked_upload_defers_later_scans_without_repeating_table_writes(base_t
             return 0
         return put(path, **kwargs)
 
+    processor.source_config.timeoutSeconds = 1
+    record = make_record(client, list(events(1)), timeout_seconds=1)
+
     def records():
         try:
-            for index in range(4):
+            for index in range(55):
                 client.table = base_table.model_copy(update={"id": type(base_table.id)(root=uuid4())})
                 expected_ids.append(str(client.table.id.root))
-                yield make_record(client, events(1), timeout_seconds=1)
+                yield record.model_copy(update={"entity": client.table})
                 assert len(client.table_writes) == index + 1
                 assert len(uploads) == 1
         finally:
@@ -230,8 +246,8 @@ def test_blocked_upload_defers_later_scans_without_repeating_table_writes(base_t
     workflow.execute_internal()
 
     assert uploads == expected_ids
-    assert client.completed == [1, 1, 1]
-    assert len(client.table_writes) == 4
+    assert client.completed == [1] * 54
+    assert len(client.table_writes) == 55
     assert len(processor.status.failures) == 1
     assert "timed out" in processor.status.failures[0].error
 
@@ -358,3 +374,109 @@ def test_publication_and_ordinary_write_failures_are_both_reported(base_table):
     failures = profile(client, events(1))
     assert any("publication failed" in failure.error for failure in failures)
     assert any("ordinary write failed" in failure.error for failure in failures)
+
+
+def test_empty_system_only_is_a_successful_no_op(base_table):
+    client = ProfileClient(base_table)
+    assert not profile(client, iter(()), metrics=(System,))
+    assert not client.batches
+    assert not client.completed
+    assert not client.table_writes
+
+
+def test_failed_system_only_publication_is_not_counted_as_success(base_table):
+    client = ProfileClient(base_table)
+    response = create_processor(client).run(make_record(client, events(1), metrics=(System,)))
+    sink = MetadataRestSink.create({}, client)
+
+    def unavailable(*args, **kwargs):
+        raise TimeoutError("publication failed")
+
+    client.put = unavailable
+    assert sink.run(response) is None
+    assert len(sink.status.failures) == 1
+    assert "publication failed" in sink.status.failures[0].error
+    assert not sink.status.records
+
+
+def test_cancellation_stops_before_next_cursor_read(base_table):
+    client = ProfileClient(base_table)
+    stop = Event()
+
+    def cursor():
+        stop.set()
+        yield from events(1)
+        pytest.fail("cursor advanced after cancellation")
+
+    assert client.stage_system_profiles(base_table, cursor(), stop=stop) is None
+    assert not client.batches
+
+
+def test_ordinary_timeout_abandons_concurrent_upload(base_table):
+    client = ProfileClient(base_table)
+    processor = create_processor(client)
+    release = Event()
+    started = Event()
+    workers = []
+    put = client.put
+
+    def blocked_put(path, **kwargs):
+        if path.endswith("/0"):
+            workers.append(current_thread())
+            started.set()
+            assert release.wait(timeout=15)
+        return put(path, **kwargs)
+
+    client.put = blocked_put
+    record = make_record(client, events(1001), thread_count=2, timeout_seconds=1, table_gate=release)
+    caller = Thread(target=processor.run, args=(record,))
+    caller.start()
+    try:
+        assert started.wait(timeout=5)
+        caller.join(timeout=4)
+        assert not caller.is_alive()
+        assert processor.status.failures
+    finally:
+        release.set()
+        caller.join(timeout=5)
+        for worker in workers:
+            worker.join(timeout=5)
+
+    assert client.batches == [list(events(500))]
+    assert not client.completed
+
+
+def test_unavailable_temporary_storage_waits_and_runs_scan_inline(base_table, monkeypatch):
+    client = ProfileClient(base_table)
+    processor = create_processor(client)
+    sink = MetadataRestSink.create({}, client)
+    release = Event()
+    put = client.put
+    uploads = []
+
+    def blocked_put(path, **kwargs):
+        if path.endswith("/0"):
+            uploads.append(path)
+            assert release.wait(timeout=15)
+            return 0
+        return put(path, **kwargs)
+
+    def unavailable():
+        release.set()
+        raise OSError("no space left on device")
+
+    client.put = blocked_put
+    monkeypatch.setattr("metadata.profiler.processor.processor.TemporaryFile", unavailable)
+    try:
+        for _ in range(2):
+            sink.run(processor.run(make_record(client, events(1), timeout_seconds=1)))
+        assert release.is_set()
+    finally:
+        release.set()
+        processor.close()
+
+    assert len(uploads) == 2
+    assert len(client.table_writes) == 2
+    assert client.completed == [1]
+    assert len(processor.status.failures) == 1
+    assert "timed out" in processor.status.failures[0].error

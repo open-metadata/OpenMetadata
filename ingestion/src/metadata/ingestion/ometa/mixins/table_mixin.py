@@ -23,7 +23,6 @@ import math
 import traceback
 import uuid
 from collections.abc import Callable, Iterable
-from itertools import islice
 from threading import Event
 from typing import TypeVar
 
@@ -364,7 +363,12 @@ class OMetaTableMixin:
         rows = (SystemProfile.model_validate(row).model_dump(mode="json") for row in profiles)
         index = 0
         while not stop.is_set():
-            batch = list(islice(rows, SYSTEM_PROFILE_BATCH_SIZE))
+            batch = []
+            while len(batch) < SYSTEM_PROFILE_BATCH_SIZE and not stop.is_set():
+                try:
+                    batch.append(next(rows))
+                except StopIteration:
+                    break
             if stop.is_set():
                 break
             if not batch:

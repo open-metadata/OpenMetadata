@@ -1135,18 +1135,21 @@ class MetadataRestSink(Sink):  # pylint: disable=too-many-public-methods
             try:
                 self.metadata.publish_system_profiles(record.table, record.system_profile_scan)
             except Exception as exc:
-                self.status.failed(
-                    StackTraceError(
-                        name=record.table.fullyQualifiedName.root,
-                        error=f"Failed to publish system profiles: {exc}",
-                        stackTrace=traceback.format_exc(),
-                    )
+                failure = StackTraceError(
+                    name=record.table.fullyQualifiedName.root
+                    if record.table.fullyQualifiedName
+                    else record.table.name.root,
+                    error=f"Failed to publish system profiles: {exc}",
+                    stackTrace=traceback.format_exc(),
                 )
+                if record.profile is None:
+                    return Either(left=failure, right=None)
+                self.status.failed(failure)
 
         if record.profile is None:
-            return Either(right=record.table)
+            return Either(left=None, right=record.table)
 
-        for column in record.profile.columnProfile:
+        for column in record.profile.columnProfile or []:
             column.name = column.name.replace("`", "")
 
         table = self.metadata.ingest_profile_data(

@@ -123,6 +123,7 @@ class Profiler(Generic[TMetric]):
         self._table_results: dict[str, Any] = {}
         self._column_results: dict[str, Any] = {}
         self.defer_system = False
+        self._empty_system_scan = False
         self._system_results: SystemProfileScan | list[SystemProfile] | None = None
 
         # We will get columns from the property
@@ -215,7 +216,7 @@ class Profiler(Generic[TMetric]):
                 if attrs not in {"timestamp", "name", "executionSource"} and val is not None:
                     return profile
 
-        if self.defer_system or isinstance(self._system_results, SystemProfileScan):
+        if self.defer_system or self._empty_system_scan or isinstance(self._system_results, SystemProfileScan):
             return None
 
         raise RuntimeError(
@@ -353,7 +354,7 @@ class Profiler(Generic[TMetric]):
                     column=None,  # column name
                     table=self.table,  # table name
                 )
-                for system_metric in system_metrics
+                for system_metric in {metric.name(): metric for metric in system_metrics}.values()
             ]
 
         return []
@@ -456,6 +457,13 @@ class Profiler(Generic[TMetric]):
             system = self.profiler_interface.ometa_client.stage_system_profiles(
                 self.profiler_interface.table_entity, system
             )
+        self._empty_system_scan = (
+            bool(system_metrics)
+            and not table_metrics
+            and not column_metrics
+            and "system" in profile_results
+            and system is None
+        )
         self._system_results = system
 
     def process_deferred_system(self) -> ProfilerResponse | None:

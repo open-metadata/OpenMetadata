@@ -17,8 +17,10 @@ from collections import deque
 from collections.abc import Iterator
 from concurrent.futures import FIRST_COMPLETED, Future
 from concurrent.futures import wait as wait_for_workers
+from tempfile import TemporaryFile
 from typing import cast
 
+from metadata.generated.schema.entity.data.table import Table
 from metadata.generated.schema.entity.services.ingestionPipelines.status import (
     StackTraceError,
 )
@@ -35,8 +37,7 @@ from metadata.ingestion.api.steps import Processor
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.profiler.api.models import ProfilerProcessorConfig, ProfilerResponse
 from metadata.profiler.constants import MAX_THREADS
-from metadata.profiler.metrics.system.system import DEFAULT_SYSTEM_METRICS_BATCH_SIZE
-from metadata.profiler.processor.core import Profiler  # noqa: TC001
+from metadata.profiler.processor.core import Profiler
 from metadata.profiler.source.model import ProfilerSourceAndEntity
 from metadata.utils.dependency_injector.dependency_injector import (
     DependencyNotFoundError,
@@ -46,6 +47,37 @@ from metadata.utils.dependency_injector.dependency_injector import (
 from metadata.utils.logger import profiler_logger
 
 logger = profiler_logger()
+
+
+# Each database source owns a connection configuration and a temporary file.
+MAX_DEFERRED_SOURCES = 50
+
+
+class _DeferredScans:
+    """Keep one source per database and spool table snapshots without serializing credentials."""
+
+    def __init__(self, record: ProfilerSourceAndEntity):
+        self.source = record.profiler_source
+        self.file = TemporaryFile()  # noqa: SIM115 - closed on drain or processor shutdown
+        self.offset = 0
+        self.count = 0
+
+    def append(self, table: Table) -> None:
+        end = self.file.seek(0, 2)
+        try:
+            self.file.write(table.model_dump_json().encode() + b"\n")
+            self.file.flush()
+        except OSError:
+            self.file.truncate(end)
+            raise
+        self.count += 1
+
+    def pop(self) -> ProfilerSourceAndEntity:
+        self.file.seek(self.offset)
+        table = Table.model_validate_json(self.file.readline())
+        self.offset = self.file.tell()
+        self.count -= 1
+        return ProfilerSourceAndEntity.model_construct(profiler_source=self.source, entity=table)
 
 
 class ProfilerProcessor(Processor):
@@ -76,24 +108,50 @@ class ProfilerProcessor(Processor):
 
         self._staging_limit = max(1, min(self.source_config.threadCount or 1, MAX_THREADS))
         self._pending: set[Future] = set()
-        self._deferred: deque[ProfilerSourceAndEntity] = deque()
+        self._deferred: deque[_DeferredScans] = deque()
 
     def _staging_full(self) -> bool:
         self._pending = {future for future in self._pending if not future.done()}
         return len(self._pending) >= self._staging_limit
 
+    def _wait_for_capacity(self) -> None:
+        while self._staging_full():
+            done, _ = wait_for_workers(
+                self._pending, timeout=max(1, self.source_config.timeoutSeconds or 60), return_when=FIRST_COMPLETED
+            )
+            if not done:
+                logger.warning(
+                    "Still waiting for a profiler worker, %d scans queued", sum(scans.count for scans in self._deferred)
+                )
+
+    def _defer_system(self, record: ProfilerSourceAndEntity) -> bool:
+        if not isinstance(record.entity, Table):
+            return False
+        try:
+            if not self._deferred or self._deferred[-1].source is not record.profiler_source:
+                self._deferred.append(_DeferredScans(record))
+            self._deferred[-1].append(record.entity)
+        except OSError as exc:
+            if self._deferred and not self._deferred[-1].count:
+                self._deferred.pop().file.close()
+            logger.warning("Cannot queue system scan, waiting for a worker to run it inline: %s", exc)
+            self._wait_for_capacity()
+            return False
+        return True
+
     def drain_system_profiles(self, *, wait: bool) -> Iterator[ProfilerResponse]:
-        """Apply backpressure at one batch of waiting records and flush before workflow completion."""
+        """Wait for capacity only at the source limit or when finishing the workflow."""
         while self._deferred:
             if self._staging_full():
-                if not wait and len(self._deferred) < DEFAULT_SYSTEM_METRICS_BATCH_SIZE:
+                if not wait and len(self._deferred) < MAX_DEFERRED_SOURCES:
                     break
-                done, _ = wait_for_workers(
-                    self._pending, timeout=self.source_config.timeoutSeconds, return_when=FIRST_COMPLETED
-                )
-                if not done:
-                    raise TimeoutError(f"System profile workers still blocked with {len(self._deferred)} scans pending")
-            result = self._process(self._deferred.popleft(), system_only=True)
+                self._wait_for_capacity()
+                continue
+            scans = self._deferred[0]
+            record = scans.pop()
+            if not scans.count:
+                self._deferred.popleft().file.close()
+            result = self._process(record, system_only=True)
             if result.right is not None:
                 yield result.right
 
@@ -104,6 +162,12 @@ class ProfilerProcessor(Processor):
     def _run(self, record: ProfilerSourceAndEntity) -> Either[ProfilerResponse]:
         return self._process(record, system_only=False)
 
+    def _get_runner(self, record: ProfilerSourceAndEntity) -> Profiler:
+        runner = record.profiler_source.get_profiler_runner(record.entity, self.profiler_config)
+        if runner is None:
+            raise ValueError("Source did not provide a profiler runner")
+        return runner
+
     def _process(self, record: ProfilerSourceAndEntity, *, system_only: bool) -> Either[ProfilerResponse]:
         if not record.entity.columns:
             logger.warning(
@@ -113,17 +177,19 @@ class ProfilerProcessor(Processor):
 
         profiler_runner: Profiler | None = None
         try:
-            profiler_runner = record.profiler_source.get_profiler_runner(record.entity, self.profiler_config)
+            profiler_runner = self._get_runner(record)
             profiler_runner.profiler_interface.stage_system_profiles = (
                 self.config.sink is not None and self.config.sink.type.replace("_", "-") == "metadata-rest"
             )
             if system_only:
                 profile = profiler_runner.process_deferred_system()
             else:
-                if self._staging_full() and profiler_runner.metric_filter.system_metrics:
-                    # Keep the source record only. A fresh runner opens its session when capacity returns.
-                    self._deferred.append(record)
-                    profiler_runner.defer_system = True
+                if (
+                    self._staging_full()
+                    and profiler_runner.profiler_interface.stage_system_profiles
+                    and profiler_runner.metric_filter.system_metrics
+                ):
+                    profiler_runner.defer_system = self._defer_system(record)
                 profile = profiler_runner.process()
                 if profile.profile is None and profile.system_profile_scan is None:
                     profile = None
@@ -153,4 +219,5 @@ class ProfilerProcessor(Processor):
         return cls(config=config)
 
     def close(self) -> None:
-        """We are already closing the connections after each execution"""
+        while self._deferred:
+            self._deferred.popleft().file.close()

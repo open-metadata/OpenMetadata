@@ -526,11 +526,10 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
             metrics.sort(key=lambda metric: metric.metric_type == MetricTypes.System)
         stop_staging = threading.Event()
         pool = concurrent.futures.ThreadPoolExecutor(max_workers=thread_count)
+        futures = {}
         try:
-            futures = {
-                pool.submit(self.compute_metrics_in_thread, metric, stop_staging): metric.metric_type
-                for metric in metrics
-            }
+            for metric in metrics:
+                futures[pool.submit(self.compute_metrics_in_thread, metric, stop_staging)] = metric.metric_type
             system_failed = False
             for future, requested_type in futures.items():
                 if future.cancelled():
@@ -562,20 +561,21 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
                 except concurrent.futures.TimeoutError as exc:
                     if requested_type == MetricTypes.System and self.stage_system_profiles:
                         stop_staging.set()
-                        if not future.cancel():
-                            self.pending_staging.append(future)
                         system_failed = True
                         self.status.failed_profiler(
                             f"System profile staging timed out after {self.timeout_seconds} seconds",
                             traceback.format_exc(),
                         )
                         continue
-                    logger.debug(traceback.format_exc())
-                    logger.error(f"Operation was cancelled due to TimeoutError - {exc}")
-                    raise
+                    raise TimeoutError(
+                        f"{requested_type.value} metric timed out after {self.timeout_seconds} seconds"
+                    ) from exc
         finally:
-            # An in-flight PUT cannot be interrupted. Its result cannot reach the sink after timeout.
-            pool.shutdown(wait=not stop_staging.is_set(), cancel_futures=True)
+            # An ordinary metric can fail while another worker is using a live cursor or uploading.
+            stop_staging.set()
+            staging = self.stage_system_profiles and MetricTypes.System in futures.values()
+            pool.shutdown(wait=not staging, cancel_futures=True)
+            self.pending_staging.extend(future for future in futures if not future.done())
 
         if system_failed:
             profile_results.pop("system", None)
