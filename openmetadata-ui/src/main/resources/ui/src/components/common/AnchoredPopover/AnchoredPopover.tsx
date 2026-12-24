@@ -25,6 +25,8 @@ export interface SelectablePopoverProps {
 }
 
 interface AnchoredPopoverProps {
+  /** Names the popover's dialog; the anchor is not a react-aria trigger, so nothing else does. */
+  'aria-label': string;
   /** Caller-supplied trigger; any element, not necessarily pressable. */
   children: ReactNode;
   content: ReactNode;
@@ -45,6 +47,7 @@ interface AnchoredPopoverProps {
  * trigger) stop it from bubbling.
  */
 const AnchoredPopover = ({
+  'aria-label': ariaLabel,
   children,
   content,
   isOpen,
@@ -65,6 +68,7 @@ const AnchoredPopover = ({
         {children}
       </span>
       <Popover
+        aria-label={ariaLabel}
         className={className}
         containerClassName={containerClassName}
         isOpen={isOpen}

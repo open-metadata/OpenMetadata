@@ -113,6 +113,50 @@ describe('Test Searchbar Component', () => {
     expect(mockOnUserSearch).toHaveBeenCalledWith('test');
   });
 
+  it('shows the default placeholder and no label when neither is passed', () => {
+    const { container } = render(<Searchbar onSearch={jest.fn()} />);
+
+    expect(screen.getByTestId('searchbar')).toHaveAttribute(
+      'placeholder',
+      'label.search...'
+    );
+    expect(
+      container.querySelector('[data-testid="search-bar-container"] > span')
+    ).toBeNull();
+  });
+
+  it('declares its defaults without function-component defaultProps', () => {
+    const consoleError = jest.spyOn(console, 'error').mockImplementation();
+
+    // React warns once per component per module instance, so a fresh
+    // registry keeps earlier renders in this file from hiding the warning.
+    jest.isolateModules(() => {
+      const React = jest.requireActual<typeof import('react')>('react');
+      const { createRoot } =
+        jest.requireActual<typeof import('react-dom/client')>(
+          'react-dom/client'
+        );
+      const FreshSearchbar = jest.requireActual<
+        typeof import('./SearchBar.component')
+      >('./SearchBar.component').default;
+      const root = createRoot(document.createElement('div'));
+
+      React.act(() => {
+        root.render(
+          React.createElement(FreshSearchbar, { onSearch: jest.fn() })
+        );
+      });
+      React.act(() => root.unmount());
+    });
+
+    const defaultPropsWarnings = consoleError.mock.calls.filter((args) =>
+      String(args[0]).includes('Support for defaultProps')
+    );
+    consoleError.mockRestore();
+
+    expect(defaultPropsWarnings).toEqual([]);
+  });
+
   it('should update search value when searchValue prop changes', () => {
     const { rerender } = render(
       <Searchbar searchValue="initial" onSearch={mockOnUserSearch} />

@@ -1,5 +1,6 @@
 package org.openmetadata.it.tests;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -229,14 +230,12 @@ public class GlossaryTermRelationIT {
             .GET()
             .build();
 
-    HttpResponse<String> response = HTTP_CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
-
-    assertEquals(200, response.statusCode(), "Graph endpoint should return 200");
-
-    String responseBody = response.body();
-    LOG.info("Graph response: {}", responseBody);
-
-    JsonNode graphData = MAPPER.readTree(responseBody);
+    // Relations reach the graph after the request that stored them returns.
+    JsonNode graphData =
+        await("typed relations in the graph of glossary " + testGlossary.getId())
+            .atMost(Duration.ofSeconds(60))
+            .pollInterval(Duration.ofSeconds(1))
+            .until(() -> glossaryGraph(request), GlossaryTermRelationIT::hasTypedRelation);
 
     // Verify edges have correct relation types
     JsonNode edges = graphData.get("edges");
@@ -393,5 +392,19 @@ public class GlossaryTermRelationIT {
   @AfterAll
   static void disableRdf() {
     RdfTestUtils.disableServerRdf(enabledServerRdf);
+  }
+
+  private static JsonNode glossaryGraph(HttpRequest request) throws Exception {
+    HttpResponse<String> response = HTTP_CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
+    assertEquals(200, response.statusCode(), response.body());
+    return MAPPER.readTree(response.body());
+  }
+
+  private static boolean hasTypedRelation(JsonNode graph) {
+    Set<String> types = new HashSet<>();
+    graph.path("edges").forEach(edge -> types.add(edge.path("relationType").asText()));
+    return types.contains("calculatedFrom")
+        || types.contains("synonym")
+        || types.contains("broader");
   }
 }

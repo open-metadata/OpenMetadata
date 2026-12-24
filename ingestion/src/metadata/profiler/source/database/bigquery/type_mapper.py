@@ -13,6 +13,8 @@
 Type mapper for bigquery specific types
 """
 
+from sqlalchemy.types import NullType
+
 from metadata.generated.schema.entity.data.table import Column, DataType
 
 
@@ -34,7 +36,7 @@ def bigquery_type_mapper(_type_map: dict, col: Column):
         for child in col.children:
             if child.dataType != DataType.STRUCT:
                 if child.arrayDataType:
-                    type_ = _type_map.get(child.dataType)(item_type=child.arrayDataType)
+                    type_ = _type_map[child.dataType](item_type=_type_map.get(child.arrayDataType, NullType))
                 else:
                     type_ = _type_map.get(child.dataType)
                 structs.append((child.name.root, type_))

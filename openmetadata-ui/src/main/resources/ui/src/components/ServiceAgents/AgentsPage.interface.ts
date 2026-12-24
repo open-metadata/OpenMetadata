@@ -48,6 +48,7 @@ export interface Agent {
   id: string;
   fqn: string;
   pipelineType: PipelineType;
+  isDatabaseAutoClassification?: boolean;
   name: string;
   type: string;
   unit: string;
@@ -56,6 +57,7 @@ export interface Agent {
   pct: number;
   eta: number | null;
   assets: number;
+  restored?: number;
   target: number;
   errors: number;
   warnings: number;

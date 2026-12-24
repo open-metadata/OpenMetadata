@@ -35,10 +35,12 @@ def _update_dag_state(dag_id: str, paused: bool, message: str) -> Response:
         if not dag_model:
             return ApiResponse.not_found(f"DAG {dag_id} not found.")
 
+        # Reported so the server can tell a schedule it paused from one that was already paused.
+        was_paused = bool(dag_model.is_paused)
         dag_model.is_paused = paused
         session.commit()
 
-        return ApiResponse.success({"message": message})
+        return ApiResponse.success({"message": message, "wasPaused": was_paused})
 
 
 def enable_dag(dag_id: str) -> Response:
