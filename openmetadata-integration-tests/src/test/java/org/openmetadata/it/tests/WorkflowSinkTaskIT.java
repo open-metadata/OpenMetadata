@@ -1029,7 +1029,10 @@ public class WorkflowSinkTaskIT extends BaseWorkflowDefinitionIT {
               tag.getId(),
               MAPPER.readTree(
                   "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"updated to start the workflow\"}]"));
-      return awaitRunGone(client, workflowName, awaitOnlyInstanceEnded(client, workflowName));
+      return awaitRunGone(
+          client,
+          workflowName,
+          awaitInstanceEndedFor(client, workflowName, tag.getFullyQualifiedName()));
     } finally {
       hardDeleteWorkflow(client, created.get("id").asText());
     }
