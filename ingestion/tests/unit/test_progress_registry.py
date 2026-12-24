@@ -445,3 +445,13 @@ def test_explicit_nonreconcilable_total_keeps_growing_with_observed_count():
     assert registry.global_counters() == [("Table", 3, 1)]
     registry.track("Table")
     assert registry.global_counters() == [("Table", 4, 4)]
+
+
+def test_restored_assets_do_not_create_throughput():
+    registry = ProgressRegistry()
+    registry.set_total("Table", 100)
+    registry.track("Table", 98, restored=True)
+    assert registry.global_counters() == [("Table", 98, 100)]
+    assert registry.eta_seconds() is None
+    registry.track("Table")
+    assert registry.global_counters() == [("Table", 99, 100)]

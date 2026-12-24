@@ -30,6 +30,7 @@ from metadata.profiler.source.fetcher.fetcher_strategy import (
     FetcherStrategy,
     MessagingFetcherStrategy,
     StorageFetcherStrategy,
+    TableBatchFilter,
 )
 from metadata.profiler.source.model import ProfilerSourceAndEntity
 from metadata.utils.entity_utils import service_class
@@ -45,7 +46,9 @@ class EntityFetcher:
         global_profiler_config: Settings | None,
         status: Status,
         progress: ManualProgress,
-    ):
+        table_batch_filter: TableBatchFilter | None = None,
+    ) -> None:
+        self.table_batch_filter = table_batch_filter
         self.config = config
         self.metadata = metadata
         self.global_profiler_config = global_profiler_config
@@ -58,9 +61,11 @@ class EntityFetcher:
         service_type = service_class(self.config.source.type)
 
         if service_type is DatabaseService:
-            return DatabaseFetcherStrategy(
+            strategy = DatabaseFetcherStrategy(
                 self.config, self.metadata, self.global_profiler_config, self.status, self.progress
             )
+            strategy.table_batch_filter = self.table_batch_filter
+            return strategy
 
         if service_type is StorageService:
             return StorageFetcherStrategy(

@@ -15,11 +15,11 @@ Map Types to convert/cast azuresql related data types to relevant data types
 
 from typing import Any, ClassVar
 
-import sqlalchemy
 from sqlalchemy.sql.sqltypes import TypeEngine
 
 from metadata.generated.schema.entity.data.table import DataType
 from metadata.profiler.orm.converter.common import CommonMapTypes
+from metadata.profiler.orm.converter.mssql.converter import MssqlBit, MssqlMoney
 from metadata.profiler.orm.registry import CustomTypes
 
 
@@ -33,8 +33,8 @@ class AzureSqlMapTypes(CommonMapTypes):
 
     _TYPE_MAP_OVERRIDE = {  # noqa: RUF012
         DataType.TIMESTAMP: CustomTypes.TIMESTAMP.value,
-        DataType.MONEY: sqlalchemy.NUMERIC,
-        DataType.BIT: sqlalchemy.BOOLEAN,
+        DataType.MONEY: MssqlMoney,
+        DataType.BIT: MssqlBit,
     }
     _TYPE_MAP = {  # noqa: RUF012
         **CommonMapTypes._TYPE_MAP,

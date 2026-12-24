@@ -16,18 +16,23 @@ import { HelpCircle } from '../../../icons';
 import { Tooltip } from '@/components/base/tooltip/tooltip';
 
 export interface FormItemLabelProps {
+  /** Id of the label text, so a field can point `aria-labelledby` at it. */
+  id?: string;
   label: ReactNode;
   tooltip?: ReactNode;
   required?: boolean;
 }
 
 export const FormItemLabel = ({
+  id,
   label,
   tooltip,
   required = false,
 }: FormItemLabelProps) => (
   <span className="tw:inline-flex tw:items-center tw:gap-1 tw:text-sm tw:font-medium tw:text-secondary">
-    <span data-testid="form-item-label">{label}</span>
+    <span data-testid="form-item-label" id={id}>
+      {label}
+    </span>
     {required && <span className="tw:text-error-primary">*</span>}
     {tooltip && (
       <Tooltip

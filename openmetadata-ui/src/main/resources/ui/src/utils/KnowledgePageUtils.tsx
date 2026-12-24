@@ -26,6 +26,10 @@ import {
 } from '@openmetadata/ui-core-components/icons';
 import { RecentlyViewedData } from 'Models';
 import { Link } from 'react-router-dom';
+import {
+  ARTICLE_ANCHOR_PROPS,
+  QUICK_LINK_ANCHOR_PROPS,
+} from '../constants/KnowledgeCenter.constant';
 import { usePersistentStorage } from '../hooks/currentUserStore/useCurrentUserStore';
 import { useApplicationStore } from '../hooks/useApplicationStore';
 import contextCenterClassBase from './ContextCenterClassBase';
@@ -114,7 +118,7 @@ export const getLink = (knowledgePage: KnowledgePage, testIdPrefix: string) => {
         knowledgePage.displayName || knowledgePage.fullyQualifiedName
       }`}
       key={knowledgePage.id}
-      target={isQuickLink ? '_blank' : '_self'}
+      {...(isQuickLink ? QUICK_LINK_ANCHOR_PROPS : ARTICLE_ANCHOR_PROPS)}
       to={path}>
       <Box align="center" gap={2}>
         {isQuickLink ? (

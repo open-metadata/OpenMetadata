@@ -24,6 +24,7 @@ import { Team } from '../../../generated/entity/teams/team';
 import { getTypeByFQN } from '../../../rest/metadataTypeAPI';
 import { renderWithQueryClient } from '../../../test/unit/test-utils';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
+import CreatePlaceholder from '../EmptyPlaceholder/CreatePlaceholder';
 import { CustomPropertyTable } from './CustomPropertyTable';
 
 const mockCustomProperties = [
@@ -290,6 +291,30 @@ describe('Test CustomProperty Table Component', () => {
     );
 
     expect(noDataPlaceHolder).toBeInTheDocument();
+  });
+
+  it('opens the custom property docs in a new tab without an opener', async () => {
+    const openSpy = jest.spyOn(window, 'open').mockImplementation(() => null);
+    (getTypeByFQN as jest.Mock).mockImplementationOnce(() =>
+      Promise.resolve({ customProperties: [] })
+    );
+    await act(async () => {
+      renderWithQueryClient(
+        <CustomPropertyTable {...mockProp} entityType={EntityType.TABLE} />
+      );
+    });
+    await screen.findByText('CreatePlaceholder.component');
+
+    const { actions } = (CreatePlaceholder as jest.Mock).mock.calls.at(-1)[0];
+    actions[0].onPress();
+
+    expect(openSpy).toHaveBeenCalledWith(
+      expect.any(String),
+      '_blank',
+      'noopener,noreferrer'
+    );
+
+    openSpy.mockRestore();
   });
 
   it('Should not render no data placeholder if custom properties list is empty and isRenderedInRightPanel', async () => {

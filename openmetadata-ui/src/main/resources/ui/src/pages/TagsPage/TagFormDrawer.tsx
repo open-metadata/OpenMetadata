@@ -11,11 +11,7 @@
  *  limitations under the License.
  */
 
-import {
-  Button,
-  SlideoutMenu,
-  Typography,
-} from '@openmetadata/ui-core-components';
+import { Button, Dialog, SlideoutMenu } from '@openmetadata/ui-core-components';
 import { isUndefined } from 'lodash';
 import { FC, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -57,9 +53,9 @@ const TagFormDrawer: FC<TagFormDrawerProps> = ({
       {({ close }) => (
         <>
           <SlideoutMenu.Header data-testid="drawer-header" onClose={close}>
-            <Typography as="h4" data-testid="drawer-heading">
+            <Dialog.Title data-testid="drawer-heading" size="text-lg">
               {tagsFormHeader}
-            </Typography>
+            </Dialog.Title>
           </SlideoutMenu.Header>
 
           <SlideoutMenu.Content>

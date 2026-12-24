@@ -76,17 +76,12 @@ const FilePreviewModal = ({ file, isOpen, onClose }: FilePreviewModalProps) => {
       <Modal>
         <Dialog showCloseButton width={900} onClose={onClose}>
           <Dialog.Header className="tw:border-b tw:border-subtle tw:pb-4 tw:pr-12">
-            <Typography
+            <Dialog.Title
               ellipsis
-              as="h2"
-              className="tw:text-primary"
               data-testid="file-preview-title"
-              size="text-md"
-              slot="title"
-              title={dialogTitle}
-              weight="semibold">
+              title={dialogTitle}>
               {dialogTitle}
-            </Typography>
+            </Dialog.Title>
           </Dialog.Header>
           <Dialog.Content className="tw:min-h-[60vh] tw:max-h-[85vh] tw:overflow-auto">
             {renderBody()}

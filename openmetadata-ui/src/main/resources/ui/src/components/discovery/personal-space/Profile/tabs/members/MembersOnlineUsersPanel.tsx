@@ -354,6 +354,7 @@ const MembersOnlineUsersPanel: FC<MembersSubPanelProps> = () => {
             <Box align="center" direction="row" gap={2}>
               <Typography size="text-sm">{t('label.time-window')}:</Typography>
               <Select
+                aria-label={t('label.time-window')}
                 data-testid="time-window-select"
                 selectedKey={String(timeWindow)} // NOSONAR react-aria's controlled Select API; no non-deprecated alternative exists
                 size="sm"
