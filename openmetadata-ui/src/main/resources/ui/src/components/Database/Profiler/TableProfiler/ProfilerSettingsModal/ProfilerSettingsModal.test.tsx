@@ -208,6 +208,19 @@ describe('Test ProfilerSettingsModal component', () => {
     expect(mockOnVisibilityChange).toHaveBeenCalledWith(false);
   });
 
+  it('should render the floating drawer with its title', async () => {
+    await act(async () => {
+      render(<ProfilerSettingsModal {...mockProps} />);
+    });
+
+    expect(
+      screen.getByRole('dialog', { name: 'label.setting-plural' })
+    ).toHaveAttribute('data-variant', 'floating');
+    expect(screen.getByTestId('form-heading')).toHaveTextContent(
+      'label.setting-plural'
+    );
+  });
+
   it('should load initial profiler config', async () => {
     (getTableProfilerConfig as jest.Mock).mockResolvedValueOnce({
       ...MOCK_TABLE,
