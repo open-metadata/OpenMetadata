@@ -587,6 +587,26 @@ describe('CustomControls', () => {
     expect(mockOnSearchValueChange).toHaveBeenCalledWith('test search');
   });
 
+  it('keeps the filters when the view is switched', () => {
+    render(<CustomControlsComponent {...defaultProps} />, {
+      wrapper: Wrapper,
+    });
+    mockSetSelectedQuickFilters.mockClear();
+    fireEvent.click(screen.getByText('label.impact-analysis'));
+
+    expect(mockSetSelectedQuickFilters).not.toHaveBeenCalled();
+  });
+
+  it('uses the export of its host when it has one', () => {
+    const onExport = jest.fn();
+    render(<CustomControlsComponent {...defaultProps} onExport={onExport} />, {
+      wrapper: Wrapper,
+    });
+    fireEvent.click(screen.getByTestId('export-button'));
+
+    expect(onExport).toHaveBeenCalledTimes(1);
+  });
+
   it('shows clear filters button when filters are applied', () => {
     (useLineageStore as unknown as jest.Mock).mockImplementation(
       mockStoreImplementation({

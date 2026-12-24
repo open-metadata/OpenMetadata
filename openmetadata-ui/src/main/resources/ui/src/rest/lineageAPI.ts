@@ -15,12 +15,24 @@ import { EntityType } from '../enums/entity.enum';
 import { AddLineage } from '../generated/api/lineage/addLineage';
 import { HydrateLineageRequest } from '../generated/api/lineage/hydrateLineageRequest';
 import { HydrateLineageResponse } from '../generated/api/lineage/hydrateLineageResponse';
+import { ImpactOwners } from '../generated/api/lineage/impactOwners';
 import { LineageAggregationRequest } from '../generated/api/lineage/lineageAggregationRequest';
+import { LineageAnswer } from '../generated/api/lineage/lineageAnswer';
+import { LineageBisection } from '../generated/api/lineage/lineageBisection';
+import { LineageBisectRequest } from '../generated/api/lineage/lineageBisectRequest';
+import { LineageCompareRequest } from '../generated/api/lineage/lineageCompareRequest';
+import { LineageComparison } from '../generated/api/lineage/lineageComparison';
+import { LineagePaths } from '../generated/api/lineage/lineagePaths';
+import { LineagePathsRequest } from '../generated/api/lineage/lineagePathsRequest';
+import { LineageQuery } from '../generated/api/lineage/lineageQuery';
 import {
   LineageBand,
   LineageLens,
   LineageScene,
 } from '../generated/api/lineage/lineageScene';
+import { SavedLineageAnalyses } from '../generated/api/lineage/savedLineageAnalyses';
+import { SavedLineageAnalysis } from '../generated/api/lineage/savedLineageAnalysis';
+import { SaveLineageAnalysis } from '../generated/api/lineage/saveLineageAnalysis';
 import { LineageDirection } from '../generated/api/lineage/searchLineageRequest';
 import { AggregationRequest } from '../generated/search/aggregationRequest';
 import { LineageDetails } from '../generated/type/entityLineage';
@@ -466,3 +478,79 @@ export const getLineagePagingData = async (params: {
 
   return response.data;
 };
+
+const IMPACT_URL = '/lineage/impact';
+
+export const getLineageImpact = async (query: LineageQuery) => {
+  const response = await APIClient.post<LineageAnswer>(IMPACT_URL, query);
+
+  return response.data;
+};
+
+export const getLineageImpactCSV = async (query: LineageQuery) => {
+  const response = await APIClient.post<string>(`${IMPACT_URL}/csv`, query, {
+    responseType: 'text',
+  });
+
+  return response.data;
+};
+
+export const getLineagePaths = async (request: LineagePathsRequest) => {
+  const response = await APIClient.post<LineagePaths>(
+    `${IMPACT_URL}/paths`,
+    request
+  );
+
+  return response.data;
+};
+
+/** Which asset upstream of a broken one to check next, from what was found so far. */
+export const bisectLineage = async (request: LineageBisectRequest) => {
+  const response = await APIClient.post<LineageBisection>(
+    `${IMPACT_URL}/bisect`,
+    request
+  );
+
+  return response.data;
+};
+
+export const compareLineage = async (request: LineageCompareRequest) => {
+  const response = await APIClient.post<LineageComparison>(
+    `${IMPACT_URL}/compare`,
+    request
+  );
+
+  return response.data;
+};
+
+export const getLineageImpactOwners = async (query: LineageQuery) => {
+  const response = await APIClient.post<ImpactOwners>(
+    `${IMPACT_URL}/owners`,
+    query
+  );
+
+  return response.data;
+};
+
+export const getSavedLineageAnalyses = async () => {
+  const response = await APIClient.get<SavedLineageAnalyses>(
+    `${IMPACT_URL}/saved`
+  );
+
+  return response.data.data;
+};
+
+export const saveLineageAnalysis = async (analysis: SaveLineageAnalysis) => {
+  const response = await APIClient.post<SavedLineageAnalysis>(
+    `${IMPACT_URL}/saved`,
+    analysis
+  );
+
+  return response.data;
+};
+
+export const markLineageAnalysisSeen = (id: string) =>
+  APIClient.put(`${IMPACT_URL}/saved/${id}/seen`);
+
+export const deleteSavedLineageAnalysis = (id: string) =>
+  APIClient.delete(`${IMPACT_URL}/saved/${id}`);

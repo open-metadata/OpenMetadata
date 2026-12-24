@@ -1,15 +1,3 @@
-/*
- *  Copyright 2026 Collate.
- *  Licensed under the Apache License, Version 2.0 (the "License");
- *  you may not use this file except in compliance with the License.
- *  You may obtain a copy of the License at
- *  http://www.apache.org/licenses/LICENSE-2.0
- *  Unless required by applicable law or agreed to in writing, software
- *  distributed under the License is distributed on an "AS IS" BASIS,
- *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- *  See the License for the specific language governing permissions and
- *  limitations under the License.
- */
 /**
  * Several lineage edges in one request. Each edge is accepted or rejected on its own.
  */
@@ -17,7 +5,14 @@ export interface BulkLineageRequest {
     /**
      * The edges to store. An edge names its ends and its pipeline by id and type.
      */
-    edges:         EntitiesEdge[];
+    edges: EntitiesEdge[];
+    /**
+     * Keep what is stored for each edge and add to it: its columns, and its SQL and pipeline
+     * unless the batch gives new ones. For a source that reads one query at a time and so sees
+     * only some of an edge's columns each time. Without it an edge says what the batch says.
+     * Not together with replaceScope.
+     */
+    extend?:       boolean;
     replaceScope?: ReplaceScope;
 }
 

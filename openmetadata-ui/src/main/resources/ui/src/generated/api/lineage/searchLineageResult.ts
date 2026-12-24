@@ -1,15 +1,3 @@
-/*
- *  Copyright 2026 Collate.
- *  Licensed under the Apache License, Version 2.0 (the "License");
- *  you may not use this file except in compliance with the License.
- *  You may obtain a copy of the License at
- *  http://www.apache.org/licenses/LICENSE-2.0
- *  Unless required by applicable law or agreed to in writing, software
- *  distributed under the License is distributed on an "AS IS" BASIS,
- *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- *  See the License for the specific language governing permissions and
- *  limitations under the License.
- */
 /**
  * Search Lineage Response for the Lineage Request
  */
@@ -26,6 +14,11 @@ export interface SearchLineageResult {
      */
     downstreamEdges?: any;
     /**
+     * How many assets were met that the caller may not view. They are left out, and so is what
+     * lies behind them.
+     */
+    hiddenAssets?: number;
+    /**
      * Nodes in the lineage response.
      */
     nodes?: any;
@@ -34,7 +27,23 @@ export interface SearchLineageResult {
      */
     paginationInfo?: any;
     /**
+     * Set when the lineage is larger than what one request may read, so that something is
+     * missing: the limit that was reached.
+     */
+    truncatedBy?: TruncatedBy;
+    /**
      * Upstream Edges for the entity.
      */
     upstreamEdges?: any;
+}
+
+/**
+ * Set when the lineage is larger than what one request may read, so that something is
+ * missing: the limit that was reached.
+ */
+export enum TruncatedBy {
+    Busy = "busy",
+    EdgeLimit = "edgeLimit",
+    NodeLimit = "nodeLimit",
+    TimeLimit = "timeLimit",
 }
