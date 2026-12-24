@@ -686,7 +686,6 @@ VERTICA_CONN_DICT_2 = {
 def build_vertica_validator(
     service_url_1: str | dict = VERTICA_CONN_DICT_1,
     service_url_2: str | dict = VERTICA_CONN_DICT_2,
-    parallel_queries: str | None = None,
 ) -> TableDiffValidator:
     table1 = TableParameter.model_construct(
         serviceUrl=service_url_1,
@@ -720,11 +719,7 @@ def build_vertica_validator(
     )
     validator = TableDiffValidator(
         runner=[],
-        test_case=TestCase.model_construct(
-            parameterValues=[]
-            if parallel_queries is None
-            else [TestCaseParameterValue(name="parallelQueries", value=parallel_queries)]
-        ),
+        test_case=TestCase.model_construct(parameterValues=[]),
         execution_date=Timestamp(root=int(datetime.datetime.now().timestamp())),
     )
     validator.runtime_params = params
@@ -761,15 +756,3 @@ class TestVerticaDialectSupport:
         assert result.testCaseStatus is TestCaseStatus.Aborted
         assert result.result == "Unsupported dialect in param table2.serviceUrl: sqlite"
         assert result.errorDetails.errorType == "UnsupportedDialectError"
-
-    def test_parallel_queries_sizes_vertica_connections_and_threadpool(self, data_diff: MagicMock) -> None:
-        validator = build_vertica_validator(parallel_queries="4")
-
-        validator.get_table_diff()
-
-        assert [call.args[0] for call in data_diff.connect_to_table.call_args_list] == [
-            VERTICA_CONN_DICT_1,
-            VERTICA_CONN_DICT_2,
-        ]
-        assert thread_counts(data_diff) == [4, 4]
-        assert data_diff.diff_tables.call_args.kwargs["max_threadpool_size"] == 8

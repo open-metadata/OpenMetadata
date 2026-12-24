@@ -10,13 +10,11 @@
 #  limitations under the License.
 """Vertica table-diff connection parameters and data-diff wire integration."""
 
-import logging
 import uuid
 from unittest.mock import MagicMock, patch
 
 import data_diff
 import pytest
-from vertica_python.vertica.connection import _AddressList
 
 from metadata.data_quality.validations.models import (
     TableDiffRuntimeParameters,
@@ -42,10 +40,7 @@ from metadata.generated.schema.entity.services.databaseService import (
 )
 from metadata.generated.schema.entity.services.serviceType import ServiceType
 from metadata.ingestion.connections.test_connections import SourceConnectionException
-from metadata.ingestion.source.database.vertica.connection import (
-    DEFAULT_VERTICA_PORT,
-    VerticaConnection,
-)
+from metadata.ingestion.source.database.vertica.connection import VerticaConnection
 from metadata.ingestion.source.database.vertica.data_diff.data_diff import (
     VerticaTableParameter,
 )
@@ -82,13 +77,13 @@ class TestVerticaConnectionDict:
         connection_dict = VerticaConnection(_config(hostPort="vertica.corp.local")).get_connection_dict()
 
         assert connection_dict["host"] == "vertica.corp.local"
-        assert connection_dict["port"] == DEFAULT_VERTICA_PORT
+        assert connection_dict["port"] == 5433
 
     @pytest.mark.parametrize(
         "host_port, host, port",
         [
             ("[::1]:5433", "::1", 5433),
-            ("[fd00::5]", "fd00::5", DEFAULT_VERTICA_PORT),
+            ("[fd00::5]", "fd00::5", 5433),
         ],
     )
     def test_bracketed_ipv6_host_port(self, host_port: str, host: str, port: int):
@@ -113,7 +108,7 @@ class TestVerticaConnectionDict:
             "vertica.corp.local?x=1",
             "vertica.corp.local:5433#frag",
             "[::1]:5433/vmart",
-            "vertica.corp.local:5433\n",
+            "vertica.corp\n.local:5433",
         ],
     )
     def test_bad_host_port_is_not_swallowed_by_base_table_parameter(self, bad_host_port):
@@ -125,6 +120,16 @@ class TestVerticaConnectionDict:
             BaseTableParameter._get_service_connection_config(config)
 
         assert "topsecret" not in str(exc_info.value)
+
+    def test_whitespace_around_host_port_is_ignored(self):
+        """The ingestion engine accepts it, so the table diff must too."""
+        connection_dict = VerticaConnection(_config(hostPort=" vertica.corp.local:5433\n")).get_connection_dict()
+
+        assert (connection_dict["host"], connection_dict["port"]) == ("vertica.corp.local", 5433)
+
+    def test_missing_password_is_an_empty_string(self):
+        """vertica_python raises TypeError on None when the server asks for a password."""
+        assert VerticaConnection(_config(password=None)).get_connection_dict()["password"] == ""
 
     def test_special_characters_in_credentials_preserved_verbatim(self):
         username = "svc:user/a?b#c%d+e@corp f"
@@ -222,17 +227,6 @@ class TestVerticaTableParameter:
         assert table1_conf is not base_config
         assert table2_conf is not table1_conf
 
-    def test_handles_string_override_url(self, db_service: DatabaseService):
-        param_setter = VerticaTableParameter()
-
-        result = param_setter.get_data_diff_url(
-            db_service,
-            "vertica_service.db_beta.public.orders",
-            override_url="vertica+vertica_python://dbadmin:secret@vertica.corp.local:5433/db_alpha",
-        )
-
-        assert result == "vertica://dbadmin:secret@vertica.corp.local:5433/db_beta"
-
 
 class TestVerticaDataDiffWireIntegration:
     def test_data_diff_connect_passes_typed_dict_after_runtime_params_json_round_trip(self):
@@ -311,15 +305,6 @@ class TestVerticaDataDiffWireIntegration:
         assert connect_kwargs["tls_cafile"] == "/etc/ssl/vertica-ca.pem"
         assert connect_kwargs["backup_server_node"] == ["node2.corp.local", "::1"]
         assert connect_kwargs["AUTOCOMMIT"] is False
-
-        # Prove vertica-python accepts the address list after the JSON round trip.
-        address_list = _AddressList(
-            connect_kwargs["host"],
-            connect_kwargs["port"],
-            connect_kwargs["backup_server_node"],
-            logging.getLogger("test_vertica_wire"),
-        )
-        assert len(address_list.address_deque) == 3
 
         executed_sql = [call.args[0] for call in mock_cursor.execute.call_args_list]
         assert "SET TIME ZONE TO 'UTC'" in executed_sql

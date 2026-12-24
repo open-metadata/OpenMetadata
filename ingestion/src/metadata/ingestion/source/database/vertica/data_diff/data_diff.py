@@ -20,10 +20,8 @@ from metadata.utils import fqn
 class VerticaTableParameter(BaseTableParameter):
     """Vertica data_diff parameter setter.
 
-    VerticaConnection.database is optional at the service level, so
-    VerticaConnection.get_connection_dict may omit or hold a different database
-    than the compared table. Stamp the table's database onto a fresh copy so
-    multi-database diffs under one service stay isolated.
+    The service-level database is optional and can differ from the compared table's,
+    so the table's own database is set on the copy the base class returns.
     """
 
     def get_data_diff_url(
@@ -34,7 +32,6 @@ class VerticaTableParameter(BaseTableParameter):
     ) -> str | dict:
         source_url = super().get_data_diff_url(db_service, table_fqn, override_url)
         if isinstance(source_url, dict):
-            source_url = dict(source_url)
             _, database, _, _ = fqn.split(table_fqn)
             source_url["database"] = database
         return source_url
