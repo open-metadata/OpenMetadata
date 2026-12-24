@@ -29,6 +29,7 @@ import static org.mockito.Mockito.when;
 import static org.openmetadata.service.governance.workflows.Workflow.EXCEPTION_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.FAILURE_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.RESULT_VARIABLE;
+import static org.openmetadata.service.governance.workflows.Workflow.WORKFLOW_RUNTIME_EXCEPTION;
 
 import java.sql.SQLException;
 import java.time.Duration;
@@ -37,6 +38,7 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.flowable.bpmn.model.BpmnModel;
 import org.flowable.bpmn.model.EndEvent;
+import org.flowable.bpmn.model.ErrorEventDefinition;
 import org.flowable.bpmn.model.IntermediateCatchEvent;
 import org.flowable.bpmn.model.Process;
 import org.flowable.bpmn.model.SequenceFlow;
@@ -46,11 +48,13 @@ import org.flowable.bpmn.model.TimerEventDefinition;
 import org.flowable.engine.delegate.BpmnError;
 import org.flowable.engine.delegate.DelegateExecution;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.service.governance.workflows.BatchExecutionPlan.NodeMode;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.wait.WaitingStep.Pass;
 
 /** A node waits on a timer and runs its step again, each pass a short job of its own. */
 class WaitLoopTest {
   private static final String NODE = "Run-Metadata";
+  private static final String FAILED = NODE + "_failed";
 
   @Test
   void aStepThatWaitsKeepsTheNodeWaitingOnTheIntervalItAskedForWithNoResult() {
@@ -77,13 +81,15 @@ class WaitLoopTest {
   }
 
   @Test
-  void aStepThatFailsSendsTheNodeDownItsErrorPathAndFailsTheRun() {
+  void aStepThatFailsLeavesTheErrorToTheNextJobAndFailsTheRun() {
     DelegateExecution execution = executionAt(runNode(true));
     PassingStep step = PassingStep.failing(new IllegalStateException("broken"));
 
-    assertThrows(BpmnError.class, () -> step.execute(execution));
+    step.execute(execution);
+
     verify(execution).setVariable(eq("global_" + EXCEPTION_VARIABLE), anyString());
     verify(execution).setVariable("global_" + FAILURE_VARIABLE, true);
+    verify(execution.getParent()).setVariableLocal(FAILED, true);
     verify(execution.getParent(), never())
         .setVariableLocal(eq(NODE + "_" + NodeRun.WAITING), any());
   }
@@ -113,16 +119,25 @@ class WaitLoopTest {
     WaitLoop.add(node, run, end);
 
     assertTrue(run.isAsynchronous(), "each pass is a job of its own");
+    assertFalse(run.isExclusive(), "that job holds no lock while it calls another system");
+    assertTrue(run.isAsynchronousLeave(), "what follows runs in the next job");
+    assertTrue(run.isAsynchronousLeaveExclusive(), "which takes the run's lock");
+    EndEvent error = assertInstanceOf(EndEvent.class, node.getFlowElement(NODE + ".failed"));
+    ErrorEventDefinition raised =
+        assertInstanceOf(ErrorEventDefinition.class, error.getEventDefinitions().getFirst());
+    assertEquals(WORKFLOW_RUNTIME_EXCEPTION, raised.getErrorCode());
     IntermediateCatchEvent timer =
         assertInstanceOf(IntermediateCatchEvent.class, node.getFlowElement(NODE + ".wait"));
     TimerEventDefinition interval =
         assertInstanceOf(TimerEventDefinition.class, timer.getEventDefinitions().getFirst());
     assertEquals("${variables:get('Run-Metadata_waitInterval')}", interval.getTimeDuration());
     String waiting = "variables:get('Run-Metadata_waiting')";
+    String failed = "variables:exists('" + FAILED + "')";
     assertEquals(
         Map.of(
-            "Run-Metadata.run->Run-Metadata.wait", "${" + waiting + "}",
-            "Run-Metadata.run->Run-Metadata.end", "${!" + waiting + "}",
+            "Run-Metadata.run->Run-Metadata.wait", "${!" + failed + " && " + waiting + "}",
+            "Run-Metadata.run->Run-Metadata.end", "${!" + failed + " && !" + waiting + "}",
+            "Run-Metadata.run->Run-Metadata.failed", "${" + failed + "}",
             "Run-Metadata.wait->Run-Metadata.run", ""),
         flows(node));
   }
@@ -147,15 +162,33 @@ class WaitLoopTest {
     assertEquals(0, step.passes(), "the step started nothing it could not wait for");
   }
 
-  /** The migrate command moves only the runs of a version whose waiting node has no loop. */
+  /** What migrate moves the runs of, and what is refused at deploy. */
   @Test
-  void aDiagramIsMissingTheLoopOnlyWhenAWaitingStepHasNone() {
-    assertFalse(WaitLoop.isMissingIn(diagramOf(runNode(true))));
-    assertTrue(WaitLoop.isMissingIn(diagramOf(runNode(false))));
+  void aDiagramIsMissingAnOutsideStepOnlyWhenAStepThatWaitsOrRunsABatchIsNotOne() {
+    assertFalse(OutsideStep.isMissingIn(diagramOf(runNode(true))));
+    assertTrue(OutsideStep.isMissingIn(diagramOf(runNode(false))));
+    assertFalse(OutsideStep.isMissingIn(diagramOf(batchNode(true))));
+    assertTrue(OutsideStep.isMissingIn(diagramOf(batchNode(false))));
     ServiceTask other = task();
     other.setImplementation(Object.class.getName());
     node().addFlowElement(other);
-    assertFalse(WaitLoop.isMissingIn(diagramOf(other)), "a step that never waits needs no loop");
+    assertFalse(OutsideStep.isMissingIn(diagramOf(other)), "a step that does neither may stay in");
+  }
+
+  /** A batch action whose node was built with an outside step, or as before it. */
+  private static ServiceTask batchNode(boolean outside) {
+    NodeMode batch = new NodeMode(true, null);
+    SubProcess node = node();
+    ServiceTask action = task();
+    action.setImplementation(Object.class.getName());
+    batch.addTo(action);
+    EndEvent end = end();
+    node.addFlowElement(action);
+    node.addFlowElement(end);
+    if (outside) {
+      batch.connect(node, action, end);
+    }
+    return action;
   }
 
   private static BpmnModel diagramOf(ServiceTask step) {

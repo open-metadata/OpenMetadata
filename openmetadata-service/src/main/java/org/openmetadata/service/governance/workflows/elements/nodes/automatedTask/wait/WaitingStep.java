@@ -15,13 +15,11 @@ package org.openmetadata.service.governance.workflows.elements.nodes.automatedTa
 
 import static org.openmetadata.service.governance.workflows.Workflow.EXCEPTION_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.FAILURE_VARIABLE;
-import static org.openmetadata.service.governance.workflows.Workflow.WORKFLOW_RUNTIME_EXCEPTION;
 import static org.openmetadata.service.governance.workflows.WorkflowHandler.getProcessDefinitionKeyFromId;
 
 import java.time.Duration;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.exception.ExceptionUtils;
-import org.flowable.engine.delegate.BpmnError;
 import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.engine.delegate.JavaDelegate;
 import org.openmetadata.service.jdbi3.DeadlockRetry;
@@ -63,7 +61,7 @@ public abstract class WaitingStep implements JavaDelegate {
       // The error ends the run at its Error end event, so no failure branch runs. A periodic
       // batch's trigger reads this persisted flag, not the exception, to record the failure.
       run.variables().setGlobalVariable(FAILURE_VARIABLE, true);
-      throw new BpmnError(WORKFLOW_RUNTIME_EXCEPTION, failure.getMessage());
+      OutsideStep.fail(execution, failure.getMessage());
     }
   }
 

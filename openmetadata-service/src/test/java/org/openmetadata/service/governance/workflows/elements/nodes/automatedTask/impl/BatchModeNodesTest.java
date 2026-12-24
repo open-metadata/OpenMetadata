@@ -25,6 +25,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.flowable.bpmn.model.EndEvent;
+import org.flowable.bpmn.model.ServiceTask;
+import org.flowable.bpmn.model.SubProcess;
 import org.flowable.common.engine.api.delegate.Expression;
 import org.flowable.engine.delegate.BpmnError;
 import org.flowable.engine.delegate.DelegateExecution;
@@ -47,6 +50,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.workflows.FakeWorkflowUnit;
 import org.openmetadata.service.governance.workflows.WorkflowUnit;
+import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.wait.OutsideStep;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.GlossaryTermRepository;
 import org.openmetadata.service.resources.feeds.MessageParser;
@@ -280,26 +284,30 @@ class BatchModeNodesTest {
   }
 
   @Test
-  void actionFailingOnEveryEntityRaisesTheRuntimeError() {
-    givenTables("a", "b");
+  void actionFailingOnEveryEntityLeavesTheErrorToTheNextJob() {
+    givenStep(true);
+    List<String> batch = givenTables("a", "b");
     missing.addAll(List.of(fqnOf(0), fqnOf(1)));
     SetEntityAttributeImpl setAttribute = new SetEntityAttributeImpl();
     inject(setAttribute, "fieldNameExpr", expression("description"));
     injectBatchFields(setAttribute, true, null);
 
-    BpmnError error = assertThrows(BpmnError.class, () -> setAttribute.execute(execution));
+    setAttribute.execute(execution);
 
-    assertTrue(error.getMessage().contains("failed for 2 of 2 entities"), error.getMessage());
+    assertEquals(Boolean.TRUE, variables.get("node_failed"));
     assertEquals(Boolean.TRUE, variables.get("global_failure"));
+    assertEquals(batch, variables.get(ENTITY_LIST), "a batch that failed is left as it was read");
   }
 
   /**
    * The summary and the first entity's cause that a batch failing on every entity records stay in
-   * {@code global_exception}; the node raises the batch's runtime error as it is.
+   * {@code global_exception}; the node of a run deployed before batches ran outside raises the
+   * batch's runtime error as it is.
    */
   @ParameterizedTest
   @EnumSource(BatchAction.class)
   void actionFailingOnEveryEntityKeepsTheSummaryAndTheFirstCause(BatchAction batchAction) {
+    givenStep(false);
     givenTables("a", "b");
     missing.addAll(List.of(fqnOf(0), fqnOf(1)));
     JavaDelegate action = batchAction.create();
@@ -313,6 +321,28 @@ class BatchModeNodesTest {
     assertTrue(exception.startsWith(summary), exception);
     assertTrue(exception.contains(EntityNotFoundException.class.getName()), exception);
     assertTrue(exception.contains(fqnOf(0)), exception);
+  }
+
+  /** Puts the execution at a batch step deployed to run outside, or as before that. */
+  private void givenStep(boolean outside) {
+    SubProcess subProcess = new SubProcess();
+    subProcess.setId(NODE);
+    ServiceTask step = new ServiceTask();
+    step.setId("%s.task".formatted(NODE));
+    EndEvent end = new EndEvent();
+    end.setId("%s.end".formatted(NODE));
+    subProcess.addFlowElement(step);
+    subProcess.addFlowElement(end);
+    if (outside) {
+      OutsideStep.add(subProcess, step, end);
+    }
+    DelegateExecution node = mock(DelegateExecution.class);
+    when(node.getCurrentActivityId()).thenReturn(NODE);
+    doAnswer(set -> variables.put(set.getArgument(0), set.getArgument(1)))
+        .when(node)
+        .setVariableLocal(anyString(), any());
+    when(execution.getCurrentFlowElement()).thenReturn(step);
+    when(execution.getParent()).thenReturn(node);
   }
 
   /** The action nodes that wrap their work in a catch of their own. */

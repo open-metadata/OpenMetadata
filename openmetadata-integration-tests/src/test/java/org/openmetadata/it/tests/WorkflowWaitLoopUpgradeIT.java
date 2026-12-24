@@ -22,6 +22,7 @@ import static org.openmetadata.it.tests.ChangeRequestITSupport.awaitWorkflowInst
 import static org.openmetadata.it.tests.ChangeRequestITSupport.gatedGlossary;
 import static org.openmetadata.it.tests.ChangeRequestITSupport.patchDescription;
 import static org.openmetadata.it.tests.ChangeRequestITSupport.resolve;
+import static org.openmetadata.service.governance.workflows.Workflow.getFlowableElementId;
 
 import java.time.Duration;
 import java.util.List;
@@ -191,10 +192,12 @@ class WorkflowWaitLoopUpgradeIT {
     SubProcess node = (SubProcess) model.getMainProcess().getFlowElement(SINK);
     ServiceTask step = only(node, ServiceTask.class);
     StartEvent start = only(node, StartEvent.class);
+    node.removeFlowElement(getFlowableElementId(SINK, "failed"));
     EndEvent end = only(node, EndEvent.class);
     node.removeFlowElement(only(node, IntermediateCatchEvent.class).getId());
     node.getFlowElements().removeIf(SequenceFlow.class::isInstance);
     step.setAsynchronous(false);
+    step.setAsynchronousLeave(false);
     node.addFlowElement(legacyPause());
     node.addFlowElement(new SequenceFlow(start.getId(), LEGACY_PAUSE));
     node.addFlowElement(new SequenceFlow(LEGACY_PAUSE, step.getId()));

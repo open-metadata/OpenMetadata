@@ -63,7 +63,7 @@ public class SetEntityAttributeTask implements NodeInterface {
     subProcess.addFlowElement(endEvent);
 
     subProcess.addFlowElement(new SequenceFlow(startEvent.getId(), setEntityAttribute.getId()));
-    subProcess.addFlowElement(new SequenceFlow(setEntityAttribute.getId(), endEvent.getId()));
+    batchMode.connect(subProcess, setEntityAttribute, endEvent);
 
     if (config.getStoreStageStatus()) {
       attachWorkflowInstanceStageListeners(subProcess);

@@ -1109,6 +1109,18 @@ public class WorkflowSinkTaskIT extends BaseWorkflowDefinitionIT {
   private JsonNode endedInstanceOfRunOnTagUpdate(
       OpenMetadataClient client, EntityInterface<?> tag, String workflowName, String nodesAndEdges)
       throws Exception {
+    JsonNode created = createEventWorkflow(client, tag, workflowName, nodesAndEdges);
+    try {
+      describe(client, tag, "updated to start the workflow");
+      return awaitRunGone(client, workflowName, awaitOnlyInstanceEnded(client, workflowName));
+    } finally {
+      hardDeleteWorkflow(client, created.get("id").asText());
+    }
+  }
+
+  private JsonNode createEventWorkflow(
+      OpenMetadataClient client, EntityInterface<?> tag, String workflowName, String nodesAndEdges)
+      throws Exception {
     JsonNode created =
         MAPPER.readTree(
             executeWorkflowRequest(
@@ -1120,18 +1132,131 @@ public class WorkflowSinkTaskIT extends BaseWorkflowDefinitionIT {
                         workflowName, filterAdmittingOnly(tag), nodesAndEdges),
                     CreateWorkflowDefinition.class)));
     trackWorkflowFromJson(created);
-    try {
-      waitForWorkflowDeployment(client, workflowName);
-      client
-          .tags()
-          .patch(
-              tag.getId(),
-              MAPPER.readTree(
-                  "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"updated to start the workflow\"}]"));
-      return awaitRunGone(client, workflowName, awaitOnlyInstanceEnded(client, workflowName));
-    } finally {
-      hardDeleteWorkflow(client, created.get("id").asText());
-    }
+    waitForWorkflowDeployment(client, workflowName);
+    return created;
+  }
+
+  private static void describe(
+      OpenMetadataClient client, EntityInterface<?> tag, String description) throws Exception {
+    client
+        .tags()
+        .patch(
+            tag.getId(),
+            MAPPER.readTree(
+                "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"%s\"}]"
+                    .formatted(description)));
+  }
+
+  /**
+   * A sink that is still writing holds no lock on its entity or on the run's rows: an edit and a
+   * hard delete of the entity go through while it waits for its destination.
+   */
+  @Test
+  void test_anEntityIsEditedAndDeletedWhileItsSinkIsWriting() throws Exception {
+    withSink(
+        new BlockingSink(),
+        sink -> {
+          OpenMetadataClient client = SdkClients.adminClient();
+          EntityInterface<?> tag = createClassificationWithTags(client, "busyTag", 1).getFirst();
+          JsonNode workflow =
+              createEventWorkflow(client, tag, periodicWorkflowName("tBusy"), EVENT_SINK_NODES);
+          try {
+            describe(client, tag, "starts the workflow");
+            await("the sink to start writing")
+                .atMost(Duration.ofMinutes(2))
+                .pollInterval(Duration.ofMillis(500))
+                .until(sink::isWriting);
+
+            describe(client, tag, "edited while the sink writes");
+            executeWorkflowRequest(
+                client,
+                HttpMethod.DELETE,
+                "/v1/tags/%s?hardDelete=true&recursive=true".formatted(tag.getId()),
+                null);
+
+            assertEquals(0, sink.subBatchesWritten(), "the sink is still in its one write");
+          } finally {
+            sink.release();
+            hardDeleteWorkflow(client, workflow.get("id").asText());
+          }
+        });
+  }
+
+  /**
+   * A batch action after a sink runs in a job of the main workflow, whose run names the batch's
+   * first entity. The threads that write the batch lock each entity, so the job must not hold one.
+   */
+  @Test
+  void test_aBatchActionAfterASinkUpdatesEveryEntityOfTheBatch(TestNamespace ns) throws Exception {
+    withSink(
+        new CapturingSink(),
+        sink -> {
+          OpenMetadataClient client = SdkClients.adminClient();
+          List<Table> tables = indexedTables(client, ns, "afterSink");
+          JsonNode instance =
+              endedInstanceOfBatch(client, tables, "tAfterSink", SINK_THEN_SET_DESCRIPTION_NODES);
+
+          assertEquals(
+              WorkflowInstance.WorkflowStatus.FINISHED.value(),
+              instance.path("status").asText(),
+              instance.toString());
+          for (Table table : tables) {
+            assertEquals(
+                BATCH_DESCRIPTION,
+                client.tables().get(table.getId().toString()).getDescription(),
+                table.getName());
+          }
+        });
+  }
+
+  /** A batch action that fails on every entity ends the run at once: the sink after it never runs. */
+  @Test
+  void test_aBatchActionThatFailsOnEveryEntityEndsTheRun(TestNamespace ns) throws Exception {
+    withSink(
+        new CapturingSink(),
+        sink -> {
+          OpenMetadataClient client = SdkClients.adminClient();
+          List<Table> tables = indexedTables(client, ns, "allFail");
+          JsonNode instance =
+              endedInstanceOfBatch(client, tables, "tAllFail", FAILING_ACTION_THEN_SINK_NODES);
+
+          assertEquals(
+              WorkflowInstance.WorkflowStatus.FAILURE.value(),
+              instance.path("status").asText(),
+              instance.toString());
+          assertEquals(List.of(), sink.writtenFqns());
+        });
+  }
+
+  private List<Table> indexedTables(OpenMetadataClient client, TestNamespace ns, String name) {
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    List<Table> tables =
+        IntStream.range(0, 3)
+            .mapToObj(
+                i ->
+                    TableTestFactory.createWithName(
+                        ns, schema.getFullyQualifiedName(), "%s%d".formatted(name, i)))
+            .toList();
+    tables.forEach(
+        table ->
+            waitForEntityIndexedInSearch(
+                client, "table_search_index", table.getFullyQualifiedName()));
+    return tables;
+  }
+
+  /** Runs a periodic workflow once over the schema of {@code tables} and waits for its end. */
+  private JsonNode endedInstanceOfBatch(
+      OpenMetadataClient client, List<Table> tables, String name, String nodesAndEdges)
+      throws Exception {
+    String workflowName = periodicWorkflowName(name);
+    createPeriodicWorkflow(
+        client,
+        workflowName,
+        new BatchScope(
+            Entity.TABLE, "databaseSchema.id", tables.getFirst().getDatabaseSchema().getId()),
+        nodesAndEdges);
+    client.workflowDefinitions().trigger(workflowName);
+    return awaitOnlyInstanceEnded(client, workflowName);
   }
 
   /**
@@ -1146,27 +1271,10 @@ public class WorkflowSinkTaskIT extends BaseWorkflowDefinitionIT {
         new CapturingSink(),
         sink -> {
           OpenMetadataClient client = SdkClients.adminClient();
-          DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
-          List<Table> tables =
-              IntStream.range(0, 3)
-                  .mapToObj(
-                      i ->
-                          TableTestFactory.createWithName(
-                              ns, schema.getFullyQualifiedName(), "batchTable%d".formatted(i)))
-                  .toList();
-          tables.forEach(
-              table ->
-                  waitForEntityIndexedInSearch(
-                      client, "table_search_index", table.getFullyQualifiedName()));
-          String workflowName = periodicWorkflowName("tSetCert");
-          createPeriodicWorkflow(
-              client,
-              workflowName,
-              new BatchScope(Entity.TABLE, "databaseSchema.id", schema.getId()),
-              SET_DESCRIPTION_AND_CERTIFY_NODES);
-          client.workflowDefinitions().trigger(workflowName);
+          List<Table> tables = indexedTables(client, ns, "batchTable");
+          JsonNode instance =
+              endedInstanceOfBatch(client, tables, "tSetCert", SET_DESCRIPTION_AND_CERTIFY_NODES);
 
-          JsonNode instance = awaitOnlyInstanceEnded(client, workflowName);
           assertEquals(
               WorkflowInstance.WorkflowStatus.FINISHED.value(),
               instance.path("status").asText(),
@@ -1569,6 +1677,47 @@ public class WorkflowSinkTaskIT extends BaseWorkflowDefinitionIT {
         {"from": "batchSink", "to": "end"}
       ]"""
           .formatted(BATCH_DESCRIPTION, GOLD_CERTIFICATION, BLOCKING_SINK_TYPE);
+
+  /** One action and one batch sink, in the order the edges name them. */
+  private static final String ACTION_AND_BATCH_SINK_NODES =
+      """
+      "nodes": [
+        {"name": "start", "displayName": "Start", "type": "startEvent", "subType": "startEvent"},
+        {
+          "name": "setField",
+          "displayName": "Set Field",
+          "type": "automatedTask",
+          "subType": "setEntityAttributeTask",
+          "config": {"fieldName": "%1$s", "fieldValue": "%2$s"},
+          "inputNamespaceMap": {"relatedEntity": "global"}
+        },
+        {
+          "name": "batchSink",
+          "displayName": "Batch Sink",
+          "type": "automatedTask",
+          "subType": "sinkTask",
+          "config": {
+            "sinkType": "%3$s",
+            "sinkConfig": {"endpoint": "http://127.0.0.1:9/unused"},
+            "batchMode": true
+          }
+        },
+        {"name": "end", "displayName": "End", "type": "endEvent", "subType": "endEvent"}
+      ],
+      "edges": [
+        {"from": "start", "to": "%4$s"},
+        {"from": "%4$s", "to": "%5$s"},
+        {"from": "%5$s", "to": "end"}
+      ]""";
+
+  private static final String SINK_THEN_SET_DESCRIPTION_NODES =
+      ACTION_AND_BATCH_SINK_NODES.formatted(
+          "description", BATCH_DESCRIPTION, BLOCKING_SINK_TYPE, "batchSink", "setField");
+
+  /** No entity has the field the action sets, so it fails on each. */
+  private static final String FAILING_ACTION_THEN_SINK_NODES =
+      ACTION_AND_BATCH_SINK_NODES.formatted(
+          "unknownField", BATCH_DESCRIPTION, BLOCKING_SINK_TYPE, "setField", "batchSink");
 
   /** Rolls every glossary term of the batch back, deprecates it, and sends it to a sink. */
   private static final String ROLLBACK_AND_DEPRECATE_NODES =

@@ -5,7 +5,6 @@ import static org.openmetadata.service.governance.workflows.Workflow.EXCEPTION_V
 import static org.openmetadata.service.governance.workflows.Workflow.FAILURE_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAMESPACE;
 import static org.openmetadata.service.governance.workflows.Workflow.RESULT_VARIABLE;
-import static org.openmetadata.service.governance.workflows.Workflow.WORKFLOW_RUNTIME_EXCEPTION;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -17,11 +16,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.flowable.common.engine.api.delegate.Expression;
-import org.flowable.engine.delegate.BpmnError;
 import org.flowable.engine.delegate.DelegateExecution;
 import org.openmetadata.service.governance.workflows.BatchExecutionPlan;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
+import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.wait.OutsideStep;
 
 /**
  * The entities a node handles in a workflow that runs once per batch, see {@link
@@ -68,8 +67,7 @@ final class BatchEntities {
       NodeExecution node, Consumer<String> action, Runnable relatedEntityAction) {
     Optional<List<String>> batch = read(node);
     if (batch.isPresent()) {
-      apply(node.nodeName(), batch.get(), action)
-          .record(node.varHandler(), node.namespaces(), batch.get());
+      apply(node.nodeName(), batch.get(), action).record(node, batch.get());
     } else {
       relatedEntityAction.run();
     }
@@ -272,15 +270,16 @@ final class BatchEntities {
   /** What a batch action did: the entities it applied to, which stay in the batch. */
   record ActionOutcome(List<String> applied, Failures failures) {
     /**
-     * Records the failures and the remaining batch; raises the runtime error when the batch had
-     * entities and the action applied to none of them.
+     * Records the failures and the remaining batch; fails the node when the batch had entities and
+     * the action applied to none of them.
      */
-    void record(WorkflowVariableHandler varHandler, InputNamespaces namespaces, List<String> read) {
-      failures.record(varHandler);
+    void record(NodeExecution node, List<String> read) {
+      failures.record(node.varHandler());
       if (!read.isEmpty() && applied.isEmpty()) {
-        throw new BpmnError(WORKFLOW_RUNTIME_EXCEPTION, failures.summary());
+        OutsideStep.fail(node.execution(), failures.summary());
+      } else {
+        writeIfChanged(node.varHandler(), node.namespaces(), read, applied);
       }
-      writeIfChanged(varHandler, namespaces, read, applied);
     }
   }
 

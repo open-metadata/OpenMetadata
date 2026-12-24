@@ -10,12 +10,16 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.flowable.bpmn.model.FlowNode;
+import org.flowable.bpmn.model.SequenceFlow;
 import org.flowable.bpmn.model.ServiceTask;
+import org.flowable.bpmn.model.SubProcess;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.governance.workflows.elements.EdgeDefinition;
 import org.openmetadata.schema.governance.workflows.elements.NodeSubType;
 import org.openmetadata.schema.governance.workflows.elements.WorkflowNodeDefinitionInterface;
 import org.openmetadata.service.governance.workflows.elements.TriggerFactory;
+import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.wait.OutsideStep;
 import org.openmetadata.service.governance.workflows.flowable.builders.FieldExtensionBuilder;
 
 /**
@@ -124,6 +128,18 @@ public final class BatchExecutionPlan {
    */
   public record NodeMode(boolean batch, String continuingOutcome) {
     public static final NodeMode PER_ENTITY = new NodeMode(false, null);
+
+    /**
+     * Leads the node's service task to its end. A batch runs on threads of its own, each locking the
+     * entity it changes, so the step that waits for them runs as an {@link OutsideStep}.
+     */
+    public void connect(SubProcess node, ServiceTask serviceTask, FlowNode end) {
+      if (batch) {
+        OutsideStep.add(node, serviceTask, end);
+      } else {
+        node.addFlowElement(new SequenceFlow(serviceTask.getId(), end.getId()));
+      }
+    }
 
     /** Adds the batch fields to the node's service task; a per-entity node is left as it was. */
     public void addTo(ServiceTask serviceTask) {

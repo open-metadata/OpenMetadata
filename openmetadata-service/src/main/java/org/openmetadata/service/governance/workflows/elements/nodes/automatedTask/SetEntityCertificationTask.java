@@ -61,7 +61,7 @@ public class SetEntityCertificationTask implements NodeInterface {
     subProcess.addFlowElement(endEvent);
 
     subProcess.addFlowElement(new SequenceFlow(startEvent.getId(), setEntityCertification.getId()));
-    subProcess.addFlowElement(new SequenceFlow(setEntityCertification.getId(), endEvent.getId()));
+    batchMode.connect(subProcess, setEntityCertification, endEvent);
 
     if (config.getStoreStageStatus()) {
       attachWorkflowInstanceStageListeners(subProcess);

@@ -25,9 +25,10 @@ import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.jdbi3.UnitOfWork;
 
 /**
- * Moves the open runs of each workflow that were deployed before its nodes waited on a timer onto
- * a version where they do. Such a run's waiting node has no loop, so it would refuse the run with
- * "run it again".
+ * Moves the open runs of each workflow that were deployed before its nodes waited on a timer, or
+ * before its batch nodes ran outside, onto a version where they do. Such a run's waiting node has no
+ * loop, so it would refuse the run with "run it again", and its batch node would hold the lock the
+ * batch's own threads wait for.
  *
  * <p>The {@code migrate} command calls it after every versioned step, as it rebuilds the search
  * indexes: the version the runs move to is built by this server's code, which a versioned step may
@@ -64,7 +65,7 @@ public final class WaitLoopUpgrade {
     String workflow = definition.getFullyQualifiedName();
     Moved result = new Moved(0, 0);
     try {
-      List<String> runs = runsWithoutTheLoop(handler, workflow);
+      List<String> runs = runsOnOldVersions(handler, workflow);
       if (!runs.isEmpty()) {
         UnitOfWork.run(() -> handler.deployIfChanged(definition, false));
         result = moveToLatest(handler, workflow, runs);
@@ -76,7 +77,7 @@ public final class WaitLoopUpgrade {
     return result;
   }
 
-  private static List<String> runsWithoutTheLoop(WorkflowHandler handler, String workflow) {
+  private static List<String> runsOnOldVersions(WorkflowHandler handler, String workflow) {
     Map<String, List<String>> runsByVersion =
         handler
             .getRuntimeService()
@@ -89,7 +90,7 @@ public final class WaitLoopUpgrade {
                     ProcessInstance::getProcessDefinitionId,
                     Collectors.mapping(ProcessInstance::getId, Collectors.toList())));
     return runsByVersion.entrySet().stream()
-        .filter(version -> lacksLoop(handler, version.getKey()))
+        .filter(version -> isOld(handler, version.getKey()))
         .flatMap(version -> version.getValue().stream())
         .toList();
   }
@@ -104,7 +105,7 @@ public final class WaitLoopUpgrade {
             .singleResult()
             .getId();
     Moved result = new Moved(0, runs.size());
-    if (!lacksLoop(handler, latest)) {
+    if (!isOld(handler, latest)) {
       int moved = (int) runs.stream().filter(run -> move(handler, workflow, run, latest)).count();
       result = new Moved(moved, runs.size() - moved);
     }
@@ -117,8 +118,8 @@ public final class WaitLoopUpgrade {
     return result;
   }
 
-  private static boolean lacksLoop(WorkflowHandler handler, String version) {
-    return WaitLoop.isMissingIn(handler.getRepositoryService().getBpmnModel(version));
+  private static boolean isOld(WorkflowHandler handler, String version) {
+    return OutsideStep.isMissingIn(handler.getRepositoryService().getBpmnModel(version));
   }
 
   private static boolean move(

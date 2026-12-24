@@ -57,7 +57,7 @@ public class RollbackEntityTask implements NodeInterface {
     subProcess.addFlowElement(endEvent);
 
     subProcess.addFlowElement(new SequenceFlow(startEvent.getId(), rollbackEntityTask.getId()));
-    subProcess.addFlowElement(new SequenceFlow(rollbackEntityTask.getId(), endEvent.getId()));
+    batchMode.connect(subProcess, rollbackEntityTask, endEvent);
 
     if (config.getStoreStageStatus()) {
       attachWorkflowInstanceStageListeners(subProcess);

@@ -50,6 +50,16 @@ class JobsLockTheirSubjectFirstTest {
   }
 
   @Test
+  void aJobThatMayCallAnotherSystemLocksNothing() {
+    JobProcessorContext context = context(Phase.BEFORE_EXECUTE, "run-1");
+    when(((JobEntity) context.getJobEntity()).isExclusive()).thenReturn(false);
+
+    processor.process(context);
+
+    assertTrue(calls.isEmpty());
+  }
+
+  @Test
   void aJobBeingCreatedLocksNothing() {
     processor.process(context(Phase.BEFORE_CREATE, "run-1"));
 
@@ -85,6 +95,7 @@ class JobsLockTheirSubjectFirstTest {
   private static JobProcessorContext context(Phase phase, String processInstanceId) {
     JobEntity job = mock(JobEntity.class);
     when(job.getProcessInstanceId()).thenReturn(processInstanceId);
+    when(job.isExclusive()).thenReturn(true);
     JobProcessorContext context = mock(JobProcessorContext.class);
     when(context.getJobEntity()).thenReturn(job);
     when(context.isInPhase(phase)).thenReturn(true);

@@ -252,8 +252,10 @@ class SinkTaskDelegateTest {
     setupVariableAccess(null, false);
     when(execution.getVariable("global_relatedEntity")).thenReturn("<#E::table::test.fqn>");
 
-    // This will throw because Entity.getEntity is static
-    assertThrows(Exception.class, () -> delegate.execute(execution));
+    // The step fails because Entity.getEntity is static
+    delegate.execute(execution);
+
+    verify(node).setVariableLocal("process_failed", true);
   }
 
   /**
@@ -435,13 +437,14 @@ class SinkTaskDelegateTest {
 
     setupVariableAccess(null, false);
 
-    BpmnError error = assertThrows(BpmnError.class, () -> delegate.execute(execution));
-    assertNotNull(error);
-    // BpmnError wraps the exception - check it was thrown for the right reason
-    String errorMessage = error.getMessage() != null ? error.getMessage() : "";
+    delegate.execute(execution);
+
+    verify(node).setVariableLocal("process_failed", true);
+    ArgumentCaptor<Object> exception = ArgumentCaptor.forClass(Object.class);
+    verify(execution).setVariable(eq("global_exception"), exception.capture());
     assertTrue(
-        errorMessage.contains("No sink provider") || errorMessage.contains("unknownSink"),
-        "Expected error about missing sink provider, got: " + errorMessage);
+        String.valueOf(exception.getValue()).contains("No sink provider"),
+        "Expected error about missing sink provider, got: " + exception.getValue());
   }
 
   @Test
@@ -592,8 +595,9 @@ class SinkTaskDelegateTest {
   void aSinkThatThrowsIsPersistedAsAFailureForTheTriggerProcess() {
     givenUnregisteredSinkType();
 
-    assertThrows(BpmnError.class, () -> delegate.execute(execution));
+    delegate.execute(execution);
 
+    verify(node).setVariableLocal("process_failed", true);
     verify(execution).setVariable("global_failure", true);
     verify(execution).setVariable(eq("global_exception"), any());
   }
@@ -604,8 +608,9 @@ class SinkTaskDelegateTest {
     when(failureHandledByBranchExpr.getValue(execution)).thenReturn("true");
     givenUnregisteredSinkType();
 
-    assertThrows(BpmnError.class, () -> delegate.execute(execution));
+    delegate.execute(execution);
 
+    verify(node).setVariableLocal("process_failed", true);
     ArgumentCaptor<Object> persistedFailure = ArgumentCaptor.forClass(Object.class);
     verify(execution).setVariable(eq("global_failure"), persistedFailure.capture());
     verify(execution).setVariable(eq("global_exception"), any());
@@ -1005,7 +1010,9 @@ class SinkTaskDelegateTest {
               throw new IllegalStateException("provider bug");
             });
 
-    assertThrows(BpmnError.class, () -> runBatchWithLoader(broken, 250));
+    runBatchWithLoader(broken, 250);
+
+    verify(node).setVariableLocal("process_failed", true);
 
     for (Thread prefetchThread : loaderThreads) {
       prefetchThread.join(TimeUnit.SECONDS.toMillis(5));

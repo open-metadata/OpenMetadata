@@ -70,8 +70,7 @@ public class CheckChangeDescriptionTask implements NodeInterface {
 
     subProcess.addFlowElement(
         new SequenceFlow(startEvent.getId(), checkChangeDescriptionTask.getId()));
-    subProcess.addFlowElement(
-        new SequenceFlow(checkChangeDescriptionTask.getId(), endEvent.getId()));
+    batchMode.connect(subProcess, checkChangeDescriptionTask, endEvent);
 
     if (config.getStoreStageStatus()) {
       attachWorkflowInstanceStageListeners(subProcess);

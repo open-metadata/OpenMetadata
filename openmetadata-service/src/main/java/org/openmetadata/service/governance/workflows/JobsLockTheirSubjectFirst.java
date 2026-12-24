@@ -28,7 +28,8 @@ import org.openmetadata.schema.type.EntityReference;
  * job's transaction, once the engine has read the job and before it runs it. A job, a timer and a
  * user's step on the same entity then run one at a time, and none holds an engine row another one
  * waits for. A run about no single entity, such as a periodic batch trigger, takes no lock here; its
- * steps lock each entity as they reach it
+ * steps lock each entity as they reach it. Nor does the job of an {@code OutsideStep}, the only one
+ * that is not exclusive: it may call another system for minutes
  * (ADR:2026-12-21-workflow-steps-lock-a-guard-row-per-entity-first).
  */
 final class JobsLockTheirSubjectFirst implements JobProcessor {
@@ -49,7 +50,10 @@ final class JobsLockTheirSubjectFirst implements JobProcessor {
   @Override
   public void process(JobProcessorContext context) {
     // Every executable job is a Job; a history job carries no process instance.
-    String run = context.getJobEntity() instanceof Job job ? job.getProcessInstanceId() : null;
+    String run =
+        context.getJobEntity() instanceof Job job && job.isExclusive()
+            ? job.getProcessInstanceId()
+            : null;
     if (context.isInPhase(JobProcessorContext.Phase.BEFORE_EXECUTE) && run != null) {
       subjectOfRun.apply(run).ifPresent(lockSubject);
     }

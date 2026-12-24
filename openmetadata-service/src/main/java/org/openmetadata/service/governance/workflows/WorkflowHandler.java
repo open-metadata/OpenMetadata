@@ -97,6 +97,7 @@ import org.openmetadata.service.clients.pipeline.PipelineServiceClientFactory;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.exception.UnhandledServerException;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.impl.BatchParallelism;
+import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.wait.OutsideStep;
 import org.openmetadata.service.governance.workflows.elements.triggers.PeriodicBatchEntityTrigger;
 import org.openmetadata.service.governance.workflows.flowable.MainWorkflow;
 import org.openmetadata.service.governance.workflows.flowable.sql.SqlMapper;
@@ -503,6 +504,11 @@ public class WorkflowHandler {
     BpmnXMLConverter bpmnXMLConverter = new BpmnXMLConverter();
     BpmnModel main = workflow.getMainWorkflow().getModel();
     BpmnModel trigger = workflow.getTriggerWorkflow().getModel();
+    if (OutsideStep.isMissingIn(main)) {
+      throw new IllegalStateException(
+          "Workflow '%s' has a step that waits or runs a batch, but its node was not built with WaitLoop or OutsideStep"
+              .formatted(workflow.getMainWorkflow().getWorkflowName()));
+    }
     Workflow.fitSequenceFlowIds(main);
     Workflow.fitSequenceFlowIds(trigger);
     return new WorkflowBpmn(
