@@ -242,9 +242,6 @@ public class SearchIndexFieldLimitIT {
   @Test
   void testManyCustomPropertiesDoNotExplodeFieldCount(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
-    Rest5Client searchClient = TestSuiteBootstrap.createSearchClient();
-
-    int initialFieldCount = getFieldCount(searchClient, TABLE_INDEX);
 
     List<String> propNames = new ArrayList<>();
     for (int i = 0; i < NUM_CUSTOM_PROPERTIES; i++) {
@@ -265,19 +262,7 @@ public class SearchIndexFieldLimitIT {
     waitForExtensionToBeIndexed(
         client, table, List.of(propNames.getFirst(), propNames.get(propNames.size() - 1)));
 
-    int finalFieldCount = getFieldCount(searchClient, TABLE_INDEX);
-
-    int fieldIncrease = finalFieldCount - initialFieldCount;
-    assertTrue(
-        fieldIncrease < NUM_CUSTOM_PROPERTIES,
-        "Field count should not increase by number of custom properties. "
-            + "Initial: "
-            + initialFieldCount
-            + ", Final: "
-            + finalFieldCount
-            + ", Increase: "
-            + fieldIncrease
-            + ". With flattened extension type, increase should be minimal.");
+    assertNamesAreNotMapped(propNames);
   }
 
   /**
@@ -286,12 +271,11 @@ public class SearchIndexFieldLimitIT {
   @Test
   void testFieldCountStaysBoundedWithMultipleTables(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
-    Rest5Client searchClient = TestSuiteBootstrap.createSearchClient();
 
-    int initialFieldCount = getFieldCount(searchClient, TABLE_INDEX);
-
+    List<String> propNames = new ArrayList<>();
     for (int tableNum = 0; tableNum < 3; tableNum++) {
       String propName = ns.prefix("boundedProp_" + tableNum);
+      propNames.add(propName);
       addCustomProperty(client, propName);
       createdCustomPropertyNames.add(propName);
 
@@ -302,23 +286,11 @@ public class SearchIndexFieldLimitIT {
       updateTableExtension(client, table.getId().toString(), extension);
       waitForExtensionToBeIndexed(client, table, List.of(propName));
     }
-    int finalFieldCount = getFieldCount(searchClient, TABLE_INDEX);
-
-    int fieldIncrease = finalFieldCount - initialFieldCount;
-    assertTrue(
-        fieldIncrease < 10,
-        "Field count should stay bounded. Initial: "
-            + initialFieldCount
-            + ", Final: "
-            + finalFieldCount
-            + ", Increase: "
-            + fieldIncrease);
+    assertNamesAreNotMapped(propNames);
   }
 
   /**
-   * A field per column would grow the mapping until large tables can no longer be indexed. Looks for
-   * a name only this test uses instead of counting fields, because tests that run at the same time
-   * add fields of their own.
+   * A field per column would grow the mapping until large tables can no longer be indexed.
    */
   @Test
   void testColumnNamesDoNotBecomeMappedFields(TestNamespace ns) throws Exception {
@@ -341,14 +313,7 @@ public class SearchIndexFieldLimitIT {
         table.getId(),
         doc -> doc.path("columnNames").toString().contains(token + "_child"));
 
-    Response response =
-        TestSuiteBootstrap.createSearchClient()
-            .performRequest(new Request("GET", "/" + TABLE_INDEX + "/_mapping"));
-    String mapping =
-        new String(response.getEntity().getContent().readAllBytes(), StandardCharsets.UTF_8);
-
-    assertTrue(mapping.contains("\"columnNames\""), "Expected the table mapping: " + mapping);
-    assertFalse(mapping.contains(token), "Column names became mapped fields: " + mapping);
+    assertNamesAreNotMapped(List.of(token));
   }
 
   /**
@@ -358,9 +323,6 @@ public class SearchIndexFieldLimitIT {
   @Test
   void testComplexCustomPropertyTypesDoNotExplodeFieldCount(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
-    Rest5Client searchClient = TestSuiteBootstrap.createSearchClient();
-
-    int initialFieldCount = getFieldCount(searchClient, TABLE_INDEX);
 
     String stringPropName = ns.prefix("stringProp");
     String intPropName = ns.prefix("intProp");
@@ -405,19 +367,7 @@ public class SearchIndexFieldLimitIT {
         table,
         List.of(stringPropName, intPropName, entityRefPropName, timeIntervalPropName));
 
-    int finalFieldCount = getFieldCount(searchClient, TABLE_INDEX);
-
-    int fieldIncrease = finalFieldCount - initialFieldCount;
-    assertTrue(
-        fieldIncrease < 10,
-        "Complex custom property types should not cause field explosion. "
-            + "Initial: "
-            + initialFieldCount
-            + ", Final: "
-            + finalFieldCount
-            + ", Increase: "
-            + fieldIncrease
-            + ". Each complex type should be stored in flattened field, not as separate fields.");
+    assertNamesAreNotMapped(List.copyOf(extension.keySet()));
   }
 
   /**
@@ -714,39 +664,20 @@ public class SearchIndexFieldLimitIT {
     return input.replace("\\", "\\\\").replace("\"", "\\\"");
   }
 
-  private int getFieldCount(Rest5Client searchClient, String indexName) throws Exception {
-    Request request = new Request("GET", "/" + indexName + "/_mapping");
-    Response response = searchClient.performRequest(request);
-
-    String responseBody =
+  /**
+   * Looks for names only the calling test uses. Comparing field counts cannot work here, because
+   * tests that run at the same time add mapped fields of their own.
+   */
+  private void assertNamesAreNotMapped(List<String> names) throws Exception {
+    Response response =
+        TestSuiteBootstrap.createSearchClient()
+            .performRequest(new Request("GET", "/" + TABLE_INDEX + "/_mapping"));
+    String mapping =
         new String(response.getEntity().getContent().readAllBytes(), StandardCharsets.UTF_8);
-    JsonNode root = OBJECT_MAPPER.readTree(responseBody);
+    assertTrue(mapping.contains("\"columnNames\""), "Expected the table mapping: " + mapping);
 
-    return countFields(root);
-  }
-
-  private int countFields(JsonNode node) {
-    int count = 0;
-    if (node.isObject()) {
-      if (node.has("properties")) {
-        JsonNode properties = node.get("properties");
-        Iterator<String> fieldNames = properties.fieldNames();
-        while (fieldNames.hasNext()) {
-          count++;
-          String fieldName = fieldNames.next();
-          count += countFields(properties.get(fieldName));
-        }
-      }
-      if (node.has("fields")) {
-        JsonNode fields = node.get("fields");
-        Iterator<String> fieldNames = fields.fieldNames();
-        while (fieldNames.hasNext()) {
-          count++;
-          fieldNames.next();
-        }
-      }
-    }
-    return count;
+    List<String> mapped = names.stream().filter(mapping::contains).toList();
+    assertEquals(List.of(), mapped, "These names became mapped fields");
   }
 
   private JsonNode findExtensionMapping(JsonNode root) {
