@@ -17,6 +17,10 @@ import static org.openmetadata.service.governance.workflows.Workflow.EXCEPTION_V
 import static org.openmetadata.service.governance.workflows.Workflow.FAILURE_VARIABLE;
 import static org.openmetadata.service.governance.workflows.WorkflowHandler.getProcessDefinitionKeyFromId;
 
+import jakarta.ws.rs.WebApplicationException;
+import jakarta.ws.rs.core.Response;
+import java.net.SocketTimeoutException;
+import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.exception.ExceptionUtils;
@@ -50,7 +54,7 @@ public abstract class WaitingStep implements JavaDelegate {
       requireLoop(execution);
       run.record(pass(execution, run));
     } catch (RuntimeException failure) {
-      if (DeadlockRetry.isTransient(failure)) {
+      if (DeadlockRetry.isTransient(failure) || isRemoteFailure(failure)) {
         throw failure;
       }
       LOG.error(
@@ -63,6 +67,19 @@ public abstract class WaitingStep implements JavaDelegate {
       run.variables().setGlobalVariable(FAILURE_VARIABLE, true);
       OutsideStep.fail(execution, failure.getMessage());
     }
+  }
+
+  /** Another system answering 503 or timing out. */
+  private static boolean isRemoteFailure(Throwable failure) {
+    return ExceptionUtils.getThrowableList(failure).stream()
+        .anyMatch(
+            link ->
+                link instanceof SocketTimeoutException
+                    || link instanceof HttpTimeoutException
+                    || link instanceof WebApplicationException web
+                        && web.getResponse() != null
+                        && web.getResponse().getStatus()
+                            == Response.Status.SERVICE_UNAVAILABLE.getStatusCode());
   }
 
   // A run of a definition deployed before nodes waited on a timer has no loop: its node would end

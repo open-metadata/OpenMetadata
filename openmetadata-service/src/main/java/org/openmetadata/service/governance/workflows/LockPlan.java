@@ -23,7 +23,6 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
-import java.util.function.Supplier;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.service.Entity;
@@ -43,8 +42,7 @@ record LockPlan(List<EntityReference> subjects, List<UUID> tasks) {
   /**
    * Takes the locks and returns the tasks that exist, as committed now. A plan that would lock a new
    * subject once the unit holds a task row is refused before it waits: that order deadlocks against
-   * a unit that follows the rule. A refused lock fails the unit even where the caller catches it, so
-   * the attempt replays.
+   * a unit that follows the rule.
    */
   List<Task> take(UnitOfWork unit, WorkflowRows rows) {
     Map<String, List<String>> newSubjects = newSubjectsByType(unit);
@@ -72,8 +70,7 @@ record LockPlan(List<EntityReference> subjects, List<UUID> tasks) {
             .sorted()
             .toList();
     if (!unheld.isEmpty()) {
-      failsTheUnitIfRefused(unit, () -> rows.lockExistingSubjects(unheld))
-          .forEach(id -> unit.hold(row(type, id)));
+      rows.lockExistingSubjects(unheld).forEach(id -> unit.hold(row(type, id)));
     }
   }
 
@@ -91,31 +88,16 @@ record LockPlan(List<EntityReference> subjects, List<UUID> tasks) {
 
   private static void lockSubjects(
       UnitOfWork unit, WorkflowRows rows, String type, List<String> ids) {
-    failsTheUnitIfRefused(
-        unit,
-        () -> {
-          rows.lockSubjects(type, ids);
-          return null;
-        });
+    rows.lockSubjects(type, ids);
     ids.forEach(id -> unit.hold(row(type, id)));
   }
 
   // Read even when held: the caller needs the task as committed now, and the row costs one read.
   private List<Task> lockTasks(UnitOfWork unit, WorkflowRows rows) {
     List<String> ids = tasks.stream().map(UUID::toString).distinct().sorted().toList();
-    List<Task> locked =
-        ids.isEmpty() ? List.of() : failsTheUnitIfRefused(unit, () -> rows.lockTasks(ids));
+    List<Task> locked = ids.isEmpty() ? List.of() : rows.lockTasks(ids);
     ids.forEach(id -> unit.hold(row(Entity.TASK, id)));
     return locked;
-  }
-
-  private static <T> T failsTheUnitIfRefused(UnitOfWork unit, Supplier<T> lock) {
-    try {
-      return lock.get();
-    } catch (RuntimeException refused) {
-      unit.markRollbackOnly(refused);
-      throw refused;
-    }
   }
 
   private static String row(String type, String id) {

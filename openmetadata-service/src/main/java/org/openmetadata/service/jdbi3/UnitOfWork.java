@@ -15,14 +15,18 @@ package org.openmetadata.service.jdbi3;
 
 import io.micrometer.core.instrument.Metrics;
 import java.sql.SQLException;
+import java.sql.SQLTransactionRollbackException;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.transaction.TransactionException;
@@ -51,6 +55,19 @@ import org.openmetadata.service.util.PostCommitActionQueue;
  * statements wait at most the
  * pool's lock wait for a row (MySQL sets it on each connection the pool opens, Postgres with {@code
  * SET LOCAL} when the unit begins), and its replays stop at the budget's attempts and window.
+ *
+ * <p>The unit alone decides what a failure means, whatever the code in between caught or renamed,
+ * because the SQL logger reports the database's refusals to it:
+ *
+ * <ul>
+ *   <li>The database undid the whole transaction (a deadlock, a lost connection): it replays.
+ *   <li>A lock wait timed out, which undoes one statement: it replays if the step or the unit then
+ *       fails with any error, and commits if the code recovered.
+ *   <li>The connection was lost during the commit: it fails without a replay, since the commit may
+ *       have applied.
+ *   <li>Anything else, another system's failure included: inside a savepoint only that part is
+ *       undone; otherwise the unit fails.
+ * </ul>
  */
 @Slf4j
 public final class UnitOfWork {
@@ -63,7 +80,10 @@ public final class UnitOfWork {
   private final Set<String> heldRows = new HashSet<>();
   private Handle handle;
   private CollectionDAO dao;
+  private final List<Runnable> undos = new ArrayList<>();
   private Throwable rollbackCause;
+  private Throwable lockWait;
+  private boolean bodyFinished;
 
   private UnitOfWork() {}
 
@@ -103,9 +123,30 @@ public final class UnitOfWork {
     current().ifPresent(unit -> unit.markRollbackOnly(failure));
   }
 
-  /** The attempt fails at commit with {@code cause}, even when the body returns normally. */
+  /**
+   * Called by the SQL logger when a statement gave up waiting for a row. Only that statement was
+   * undone, so the unit replays only if what waited fails.
+   */
+  public static void recordLockWait(final SQLException failure) {
+    current().ifPresent(unit -> unit.lockWait = failure);
+  }
+
+  /**
+   * The attempt fails at commit with {@code cause}, even when the body returns normally. The first
+   * refusal of the database stays: what fails after it is only its consequence.
+   */
   public void markRollbackOnly(final Throwable cause) {
-    rollbackCause = cause;
+    if (!DeadlockRetry.isTransient(rollbackCause)) {
+      rollbackCause = cause;
+    }
+  }
+
+  /**
+   * Runs {@code undo} if a savepoint open now is rolled back, for state a step keeps outside the
+   * unit. It does not run when the whole unit fails.
+   */
+  public void onUndo(final Runnable undo) {
+    undos.add(undo);
   }
 
   /** Records {@code row} as locked by this unit's transaction; false when it already was. */
@@ -130,28 +171,77 @@ public final class UnitOfWork {
    * Runs {@code step} in a savepoint, for a caller that catches its failure and carries on. A
    * failure undoes the step's rows and the effects it queued, and the transaction stays usable
    * (Postgres aborts it otherwise). A failure that rolled back the whole transaction (a MySQL
-   * deadlock) leaves no savepoint, and the unit still fails the attempt. The rows the step locked
-   * count as no longer held: Postgres releases them with the savepoint.
+   * deadlock) leaves no savepoint, and the unit still fails the attempt; so does a step that failed
+   * after a lock wait timed out in it. The rows the step locked count as no longer held: Postgres
+   * releases them with the savepoint.
    */
   public <T> T savepoint(final Supplier<T> step) {
+    return inSavepoint(step, false);
+  }
+
+  /**
+   * Runs {@code work} the caller can do without: it catches the failure this rethrows and carries
+   * on. Like {@link #savepoint}, but a lock wait that timed out only loses this work, too. Outside
+   * a unit it just runs.
+   */
+  public static <T> T contained(final Supplier<T> work) {
+    final UnitOfWork open = CURRENT.get();
+    return open == null ? work.get() : open.inSavepoint(work, true);
+  }
+
+  public static void contained(final Runnable work) {
+    contained(
+        () -> {
+          work.run();
+          return null;
+        });
+  }
+
+  private <T> T inSavepoint(final Supplier<T> step, final boolean dispensable) {
     final String name = "om_step_" + SAVEPOINT_IDS.incrementAndGet();
     final AfterCommitEffects.Mark mark = effects.mark();
     final Set<String> heldBefore = Set.copyOf(heldRows);
+    final int undosBefore = undos.size();
+    final Throwable causeBefore = rollbackCause;
+    final Throwable lockWaitBefore = lockWait;
+    lockWait = null;
     handle.savepoint(name);
     final T result;
     try {
       result = step.get();
     } catch (RuntimeException | Error failure) {
+      final Throwable refusal = refusalBehind(failure, dispensable);
+      rollbackCause = causeBefore;
+      lockWait = lockWaitBefore;
+      if (refusal != null) {
+        markRollbackOnly(refusal);
+      }
       try {
         rollBackRows(name, failure);
       } finally {
         effects.rollbackTo(mark);
         heldRows.retainAll(heldBefore);
+        while (undos.size() > undosBefore) {
+          undos.removeLast().run();
+        }
       }
       throw failure;
     }
     handle.releaseSavepoint(name);
+    if (lockWait == null) {
+      lockWait = lockWaitBefore;
+    }
     return result;
+  }
+
+  /** The database's refusal {@code failure} comes from that takes a replay of the unit, or null. */
+  private Throwable refusalBehind(final Throwable failure, final boolean dispensable) {
+    return Stream.of(
+            Optional.ofNullable(rollbackCause), Optional.of(failure), Optional.ofNullable(lockWait))
+        .flatMap(Optional::stream)
+        .filter(dispensable ? DeadlockRetry::undidTransaction : DeadlockRetry::isTransient)
+        .findFirst()
+        .orElse(null);
   }
 
   private void rollBackRows(final String name, final Throwable failure) {
@@ -162,6 +252,12 @@ public final class UnitOfWork {
       handle.execute("RELEASE SAVEPOINT " + name);
     } catch (RuntimeException gone) {
       failure.addSuppressed(gone);
+      // No savepoint means no transaction: MySQL would commit the statements that follow alone.
+      markRollbackOnly(
+          new SQLTransactionRollbackException(
+              "The transaction ended before its savepoint: " + gone.getMessage(),
+              DeadlockRetry.SERIALIZATION_FAILURE,
+              gone));
     }
   }
 
@@ -170,10 +266,7 @@ public final class UnitOfWork {
     final long started = System.nanoTime();
     boolean committed = false;
     try {
-      final R result =
-          budget.execute(
-              () ->
-                  Entity.getCollectionDAO().inTransaction(attemptDao -> attempt(attemptDao, body)));
+      final R result = budget.execute(() -> commitOnce(body));
       committed = true;
       return result;
     } finally {
@@ -183,27 +276,61 @@ public final class UnitOfWork {
     }
   }
 
+  // The lost connection is only suppressed: as the cause it would read as a failure to replay.
+  private <R> R commitOnce(final Supplier<R> body) {
+    bodyFinished = false;
+    try {
+      return Entity.getCollectionDAO().inTransaction(attemptDao -> attempt(attemptDao, body));
+    } catch (RuntimeException failure) {
+      if (bodyFinished && DeadlockRetry.isConnectionLoss(failure)) {
+        final TransactionException unknown =
+            new TransactionException(
+                "The connection was lost during the commit, so this unit of work may be saved");
+        unknown.addSuppressed(failure);
+        throw unknown;
+      }
+      throw failure;
+    }
+  }
+
   private <R> R attempt(final CollectionDAO attemptDao, final Supplier<R> body) {
     dao = attemptDao;
     handle = attemptDao.getHandle();
     rollbackCause = null;
+    lockWait = null;
     heldRows.clear();
+    undos.clear();
     effects.reopenForAttempt();
     if (DatasourceConfig.getConnectionType() == ConnectionType.POSTGRES) {
       handle.execute("SET LOCAL lock_timeout = '" + budget.lockWait().toMillis() + "ms'");
     }
-    final R result = body.get();
-    failIfRolledBack();
+    final R result = runBody(body);
+    if (rollbackCause != null) {
+      throw rolledBack(rollbackCause);
+    }
+    bodyFinished = true;
     return result;
   }
 
-  private void failIfRolledBack() {
-    if (rollbackCause != null) {
-      throw new TransactionException(
-          "The database rolled back this unit of work's transaction, so it was not committed: "
-              + rollbackCause.getMessage(),
-          rollbackCause);
+  private <R> R runBody(final Supplier<R> body) {
+    try {
+      return body.get();
+    } catch (RuntimeException failure) {
+      final Throwable refusal = refusalBehind(failure, false);
+      if (refusal == null || DeadlockRetry.isTransient(failure)) {
+        throw failure;
+      }
+      final TransactionException replayed = rolledBack(refusal);
+      replayed.addSuppressed(failure);
+      throw replayed;
     }
+  }
+
+  private static TransactionException rolledBack(final Throwable cause) {
+    return new TransactionException(
+        "The database rolled back this unit of work's transaction, so it was not committed: "
+            + cause.getMessage(),
+        cause);
   }
 
   private void recordDuration(final long nanos) {

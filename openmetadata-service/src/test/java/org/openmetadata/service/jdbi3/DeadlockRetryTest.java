@@ -131,7 +131,7 @@ class DeadlockRetryTest {
   }
 
   @Test
-  void isTransientReplaysLockConflictsLostConnectionsAndBusySystems() {
+  void isTransientReplaysLockConflictsAndLostConnections() {
     assertTrue(DeadlockRetry.isTransient(deadlock()), "MySQL deadlock");
     assertTrue(
         DeadlockRetry.isTransient(new SQLException("Lock wait timeout exceeded", "40001", 1205)),
@@ -143,15 +143,33 @@ class DeadlockRetryTest {
         DeadlockRetry.isTransient(
             new RuntimeException(new SQLException("Communications link failure", "08S01"))),
         "a dropped connection");
-    assertTrue(
+  }
+
+  @Test
+  void anotherSystemsFailureIsNotTransientBecauseAReplayWouldCallItAgain() {
+    assertFalse(
         DeadlockRetry.isTransient(new RuntimeException(new SocketTimeoutException("read"))),
         "another system timing out");
-    assertTrue(
+    assertFalse(
         DeadlockRetry.isTransient(new HttpTimeoutException("request timed out")),
         "an HTTP client timing out");
-    assertTrue(
+    assertFalse(
         DeadlockRetry.isTransient(new ServiceUnavailableException()),
         "another system answering 503");
+  }
+
+  @Test
+  void aLockWaitTimeoutIsTheOnlyRefusalThatLeavesTheTransactionOpen() {
+    assertTrue(DeadlockRetry.undidTransaction(deadlock()), "a deadlock");
+    assertTrue(
+        DeadlockRetry.undidTransaction(new SQLException("link failure", "08S01")),
+        "a dropped connection");
+    assertFalse(
+        DeadlockRetry.undidTransaction(new SQLException("Lock wait timeout", "40001", 1205)),
+        "MySQL lock wait timeout");
+    assertFalse(
+        DeadlockRetry.undidTransaction(new SQLException("canceling statement", "55P03")),
+        "Postgres lock_timeout");
   }
 
   @Test
@@ -186,6 +204,9 @@ class DeadlockRetryTest {
         DeadlockRetry.rollsBackTransaction(rejectedAfterDeadlock),
         "the Postgres driver chains the deadlock into every statement it rejects afterwards");
     assertTrue(DeadlockRetry.isLockWaitTimeout(lockWaitTimeout), "MySQL errno 1205");
+    assertTrue(
+        DeadlockRetry.isLockWaitTimeout(new SQLException("canceling statement", "55P03")),
+        "Postgres lock_timeout");
     assertFalse(DeadlockRetry.isLockWaitTimeout(postgresDeadlock), "not a lock wait timeout");
   }
 }

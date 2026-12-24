@@ -100,7 +100,7 @@ class StepSavepointsTest {
   }
 
   @Test
-  void aPermanentFailureGoesOnToTheNodesErrorPathAndLeavesTheUnitAlone() {
+  void aPermanentFailureGoesOnToTheNodesErrorPath() {
     BpmnError refused = new BpmnError("workflowRuntimeException", "the entity is gone");
     JavaDelegate step = new RefusingStep(refused);
 
@@ -110,12 +110,11 @@ class StepSavepointsTest {
             () -> savepoints.handleInvocation(new JavaDelegateInvocation(step, execution)));
 
     assertSame(refused, thrown);
-    verify(unit, never()).markRollbackOnly(any());
     assertEquals(1.0, failures("permanent"));
   }
 
   @Test
-  void aTransientFailureFailsTheUnitEvenIfTheNodeCatchesIt() {
+  void aTransientFailureIsCountedApart() {
     BpmnError deadlocked = new BpmnError("workflowRuntimeException", "deadlock");
     deadlocked.initCause(new SQLTransactionRollbackException("Deadlock found", "40001", 1213));
     JavaDelegate step = new RefusingStep(deadlocked);
@@ -124,7 +123,6 @@ class StepSavepointsTest {
         BpmnError.class,
         () -> savepoints.handleInvocation(new JavaDelegateInvocation(step, execution)));
 
-    verify(unit).markRollbackOnly(deadlocked);
     assertEquals(1.0, failures("transient"));
   }
 

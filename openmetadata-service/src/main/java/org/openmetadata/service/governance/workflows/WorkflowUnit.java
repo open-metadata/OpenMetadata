@@ -233,7 +233,9 @@ public final class WorkflowUnit {
               return null;
             });
       } else {
-        deferred.add(() -> locked(work));
+        Runnable close = () -> locked(work);
+        deferred.add(close);
+        units.current().ifPresent(unit -> unit.onUndo(() -> deferred.remove(close)));
       }
     }
 

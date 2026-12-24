@@ -37,7 +37,6 @@ final class RecordingRows implements WorkflowRows {
   final Map<UUID, Task> tasks = new HashMap<>();
   final Map<UUID, EntityReference> subjects = new HashMap<>();
   final Set<String> existingSubjects = new HashSet<>();
-  RuntimeException refusal;
 
   /** A unit whose held rows behave as the real one's, without a database. */
   static UnitOfWork unitHolding() {
@@ -64,9 +63,6 @@ final class RecordingRows implements WorkflowRows {
   @Override
   public List<Task> lockTasks(List<String> ids) {
     statements.add("lock task " + ids);
-    if (refusal != null) {
-      throw refusal;
-    }
     return ids.stream().map(UUID::fromString).filter(tasks::containsKey).map(tasks::get).toList();
   }
 

@@ -16,9 +16,6 @@ import io.github.resilience4j.retry.Retry;
 import io.github.resilience4j.retry.RetryConfig;
 import io.micrometer.core.instrument.Metrics;
 import jakarta.ws.rs.ServiceUnavailableException;
-import jakarta.ws.rs.WebApplicationException;
-import java.net.SocketTimeoutException;
-import java.net.http.HttpTimeoutException;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.List;
@@ -83,19 +80,19 @@ public final class DeadlockRetry {
   private static final Retry RETRY = Retry.of("db-deadlock", CONFIG);
   private static final int MYSQL_LOCK_WAIT_TIMEOUT = 1205;
   private static final int MYSQL_DEADLOCK = 1213;
-  private static final String SERIALIZATION_FAILURE = "40001";
+  static final String SERIALIZATION_FAILURE = "40001";
   private static final String POSTGRES_DEADLOCK = "40P01";
   private static final String POSTGRES_LOCK_NOT_AVAILABLE = "55P03";
   private static final String CONNECTION_EXCEPTION_CLASS = "08";
   private static final String POOL_TAG = "pool";
+  private static final String LOCK_WAIT = "lock_wait";
+  private static final String CONNECTION = "connection";
   private static final List<Reason> REASONS =
       List.of(
-          new Reason("lock_wait", DeadlockRetry::isLockWaitLink),
+          new Reason(LOCK_WAIT, DeadlockRetry::isLockWaitLink),
           new Reason("deadlock", DeadlockRetry::isDeadlockLink),
-          new Reason("connection", DeadlockRetry::isConnectionLossLink),
-          new Reason("remote", DeadlockRetry::isRemoteFailureLink));
+          new Reason(CONNECTION, DeadlockRetry::isConnectionLossLink));
   private static final String DEADLOCK_MESSAGE = "Deadlock found when trying to get lock";
-  private static final int SERVICE_UNAVAILABLE = 503;
 
   static {
     RETRY
@@ -134,11 +131,21 @@ public final class DeadlockRetry {
   }
 
   /**
-   * {@code true} if replaying {@code failure} as a fresh transaction can succeed: a deadlock, a
-   * lock wait timeout, a dropped connection, or another system answering 503 or timing out.
+   * {@code true} if the database refused {@code failure}'s work and a fresh transaction can succeed:
+   * a deadlock, a lock wait timeout or a dropped connection. Another system's failure never counts:
+   * running the transaction again would call that system again.
    */
   public static boolean isTransient(Throwable failure) {
     return transientReason(failure).isPresent();
+  }
+
+  /** {@code true} if the refusal undid the whole transaction, not only one statement. */
+  static boolean undidTransaction(Throwable failure) {
+    return transientReason(failure).filter(reason -> !LOCK_WAIT.equals(reason)).isPresent();
+  }
+
+  static boolean isConnectionLoss(Throwable failure) {
+    return transientReason(failure).filter(CONNECTION::equals).isPresent();
   }
 
   private static Optional<String> transientReason(Throwable failure) {
@@ -165,14 +172,6 @@ public final class DeadlockRetry {
     return link instanceof SQLException sqlException
         && sqlException.getSQLState() != null
         && sqlException.getSQLState().startsWith(CONNECTION_EXCEPTION_CLASS);
-  }
-
-  private static boolean isRemoteFailureLink(Throwable link) {
-    return link instanceof SocketTimeoutException
-        || link instanceof HttpTimeoutException
-        || link instanceof WebApplicationException web
-            && web.getResponse() != null
-            && web.getResponse().getStatus() == SERVICE_UNAVAILABLE;
   }
 
   private record Reason(String tag, Predicate<Throwable> matches) {}
@@ -212,9 +211,9 @@ public final class DeadlockRetry {
     return errorCode == MYSQL_DEADLOCK || (rollbackState && errorCode != MYSQL_LOCK_WAIT_TIMEOUT);
   }
 
-  /** {@code true} if this statement's own error is a MySQL lock wait timeout. */
+  /** {@code true} if this statement's own error is a lock wait timeout, on MySQL or Postgres. */
   public static boolean isLockWaitTimeout(SQLException statementError) {
-    return statementError.getErrorCode() == MYSQL_LOCK_WAIT_TIMEOUT;
+    return isLockWaitLink(statementError);
   }
 
   /**

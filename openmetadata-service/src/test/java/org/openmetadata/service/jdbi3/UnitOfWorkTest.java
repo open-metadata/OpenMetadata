@@ -398,6 +398,248 @@ class UnitOfWorkTest {
         });
   }
 
+  @Test
+  void aLockWaitTheBodyRecoversFromCommits() throws SQLException {
+    AtomicInteger attempts = new AtomicInteger();
+
+    UnitOfWork.run(
+        () -> {
+          attempts.incrementAndGet();
+          UnitOfWork.recordLockWait(lockWait());
+        });
+
+    assertEquals(1, attempts.get());
+    verify(connection).commit();
+  }
+
+  @Test
+  void aLockWaitReplaysTheUnitThatThenFailsWithAnyError() throws SQLException {
+    AtomicInteger attempts = new AtomicInteger();
+
+    UnitOfWork.run(
+        () -> {
+          if (attempts.incrementAndGet() == 1) {
+            UnitOfWork.recordLockWait(lockWait());
+            throw new IllegalStateException("the step hid what refused it");
+          }
+        });
+
+    assertEquals(2, attempts.get());
+    verify(connection).commit();
+  }
+
+  @Test
+  void aStepThatFailsAfterALockWaitReplaysTheUnitEvenIfItsFailureIsCaught() {
+    AtomicInteger attempts = new AtomicInteger();
+
+    UnitOfWork.run(
+        () -> {
+          boolean first = attempts.incrementAndGet() == 1;
+          UnitOfWork unit = UnitOfWork.current().orElseThrow();
+          if (first) {
+            assertThrows(
+                IllegalStateException.class,
+                () -> unit.savepoint(() -> failAfter(() -> UnitOfWork.recordLockWait(lockWait()))));
+          }
+        });
+
+    assertEquals(2, attempts.get());
+  }
+
+  @Test
+  void aLockWaitBeforeAStepIsNotTheReasonTheStepFailed() {
+    AtomicInteger attempts = new AtomicInteger();
+
+    UnitOfWork.run(
+        () -> {
+          attempts.incrementAndGet();
+          UnitOfWork.recordLockWait(lockWait());
+          assertThrows(
+              IllegalStateException.class,
+              () -> UnitOfWork.current().orElseThrow().savepoint(() -> failAfter(() -> {})));
+        });
+
+    assertEquals(1, attempts.get());
+  }
+
+  @Test
+  void containedWorkThatWaitedForALockIsLostAndTheUnitCommits() throws SQLException {
+    AtomicInteger attempts = new AtomicInteger();
+
+    UnitOfWork.run(
+        () -> {
+          attempts.incrementAndGet();
+          assertThrows(
+              IllegalStateException.class,
+              () ->
+                  UnitOfWork.contained(
+                      () -> failAfter(() -> UnitOfWork.recordLockWait(lockWait()))));
+        });
+
+    assertEquals(1, attempts.get());
+    verify(connection).commit();
+  }
+
+  @Test
+  void containedWorkThatDeadlockedStillReplaysTheUnit() {
+    AtomicInteger attempts = new AtomicInteger();
+
+    UnitOfWork.run(
+        () -> {
+          if (attempts.incrementAndGet() == 1) {
+            assertThrows(
+                IllegalStateException.class,
+                () ->
+                    UnitOfWork.contained(
+                        () -> failAfter(() -> UnitOfWork.recordRollback(deadlock()))));
+          }
+        });
+
+    assertEquals(2, attempts.get());
+  }
+
+  @Test
+  void aCommandThatFailedInsideContainedWorkDoesNotFailTheUnit() throws SQLException {
+    UnitOfWork.run(
+        () -> {
+          UnitOfWork unit = UnitOfWork.current().orElseThrow();
+          assertThrows(
+              IllegalStateException.class,
+              () ->
+                  UnitOfWork.contained(
+                      () ->
+                          failAfter(
+                              () ->
+                                  unit.markRollbackOnly(new IllegalStateException("ended run")))));
+        });
+
+    verify(connection).commit();
+  }
+
+  @Test
+  void containedWorkOutsideAUnitJustRuns() {
+    assertEquals("done", UnitOfWork.contained(() -> "done"));
+  }
+
+  @Test
+  void aSavepointThatIsGoneMeansTheTransactionIsAndReplaysTheUnit() throws SQLException {
+    AtomicInteger attempts = new AtomicInteger();
+    doThrow(new SQLException("SAVEPOINT om_step_1 does not exist", "42000", 1305))
+        .doNothing()
+        .when(connection)
+        .rollback(any(Savepoint.class));
+
+    UnitOfWork.run(
+        () -> {
+          attempts.incrementAndGet();
+          assertThrows(
+              IllegalStateException.class, () -> UnitOfWork.contained(() -> failAfter(() -> {})));
+        });
+
+    assertEquals(2, attempts.get(), "what follows would commit without what came before");
+  }
+
+  @Test
+  void theFirstRefusalIsTheOneReported() {
+    ServiceUnavailableException busy =
+        assertThrows(
+            ServiceUnavailableException.class,
+            () ->
+                UnitOfWork.run(
+                    () -> {
+                      UnitOfWork.recordRollback(deadlock());
+                      UnitOfWork.current()
+                          .orElseThrow()
+                          .markRollbackOnly(new IllegalStateException("a consequence"));
+                    }));
+
+    assertTrue(busy.getCause().getMessage().contains("Deadlock found"));
+  }
+
+  @Test
+  void aConnectionLostDuringTheCommitIsNotReplayed() throws SQLException {
+    AtomicInteger attempts = new AtomicInteger();
+    AtomicInteger effects = new AtomicInteger();
+    doThrow(new SQLException("Communications link failure", "08S01")).when(connection).commit();
+
+    TransactionException unknown =
+        assertThrows(
+            TransactionException.class,
+            () ->
+                UnitOfWork.run(
+                    () -> {
+                      attempts.incrementAndGet();
+                      UnitOfWork.current().orElseThrow().afterCommit(effects::incrementAndGet);
+                    }));
+
+    assertEquals(1, attempts.get(), "the commit may have applied");
+    assertEquals(0, effects.get());
+    assertFalse(DeadlockRetry.isTransient(unknown), "no caller may replay it either");
+  }
+
+  @Test
+  void aConnectionLostBeforeTheCommitReplaysTheUnit() {
+    AtomicInteger attempts = new AtomicInteger();
+
+    UnitOfWork.run(
+        () -> {
+          if (attempts.incrementAndGet() == 1) {
+            throw new IllegalStateException(new SQLException("link failure", "08S01"));
+          }
+        });
+
+    assertEquals(2, attempts.get());
+  }
+
+  @Test
+  void anotherSystemsFailureIsNeverReplayed() {
+    AtomicInteger calls = new AtomicInteger();
+
+    assertThrows(
+        ServiceUnavailableException.class,
+        () ->
+            UnitOfWork.run(
+                () -> {
+                  calls.incrementAndGet();
+                  throw new ServiceUnavailableException();
+                }));
+
+    assertEquals(1, calls.get());
+  }
+
+  @Test
+  void onlyWhatARolledBackStepRegisteredIsUndone() {
+    List<String> undone = new ArrayList<>();
+
+    UnitOfWork.run(
+        () -> {
+          UnitOfWork unit = UnitOfWork.current().orElseThrow();
+          unit.onUndo(() -> undone.add("before the step"));
+          unit.savepoint(
+              () -> {
+                unit.onUndo(() -> undone.add("in a step that worked"));
+                return null;
+              });
+          assertThrows(
+              IllegalStateException.class,
+              () ->
+                  unit.savepoint(
+                      () -> failAfter(() -> unit.onUndo(() -> undone.add("in the failed step")))));
+        });
+
+    assertEquals(List.of("in the failed step"), undone);
+  }
+
+  private static Void failAfter(Runnable work) {
+    work.run();
+    throw new IllegalStateException("a step's write failed");
+  }
+
+  private static SQLException lockWait() {
+    return new SQLException(
+        "Lock wait timeout exceeded; try restarting transaction", "40001", 1205);
+  }
+
   private static SQLException deadlock() {
     return new SQLException(
         "Deadlock found when trying to get lock; try restarting transaction", "40001", 1213);

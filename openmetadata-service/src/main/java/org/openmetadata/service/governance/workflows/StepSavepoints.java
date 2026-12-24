@@ -26,9 +26,9 @@ import org.openmetadata.service.jdbi3.UnitOfWork;
  * Runs each workflow step, a service task's delegate or a user task's listener, in a savepoint of
  * its unit. A failed step leaves none of its writes. A permanent failure goes on to Flowable, which
  * takes the node's error path in the same transaction. A transient one (a deadlock, a lock wait, a
- * dropped connection) also fails the unit, even if the node catches it: a request replays the
- * unit, and Flowable retries a job three times and then keeps it as a dead-letter job. Execution
- * listeners take no error path and run as they are.
+ * dropped connection) also fails the unit, which hears of it from the database, even if the node
+ * catches it: a request replays the unit, and Flowable retries a job three times and then keeps it
+ * as a dead-letter job. Execution listeners take no error path and run as they are.
  */
 final class StepSavepoints implements DelegateInterceptor {
   static final String FAILURES = "workflow.step.failures";
@@ -62,17 +62,13 @@ final class StepSavepoints implements DelegateInterceptor {
             return null;
           });
     } catch (RuntimeException | Error failure) {
-      boolean transientFailure = DeadlockRetry.isTransient(failure);
-      if (transientFailure) {
-        unit.markRollbackOnly(failure);
-      }
       meters
           .counter(
               FAILURES,
               "step",
               step(invocation),
               "kind",
-              transientFailure ? "transient" : "permanent")
+              DeadlockRetry.isTransient(failure) ? "transient" : "permanent")
           .increment();
       throw failure;
     }

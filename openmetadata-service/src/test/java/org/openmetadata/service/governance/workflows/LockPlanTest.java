@@ -15,12 +15,9 @@ package org.openmetadata.service.governance.workflows;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.verify;
 
-import java.sql.SQLException;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -54,22 +51,6 @@ class LockPlanTest {
             "lock table [%s]".formatted(TABLE),
             "lock task [%s, %s]".formatted(FIRST, SECOND)),
         rows.statements);
-  }
-
-  @Test
-  void aRefusedLockFailsTheUnitEvenWhereTheCallerCatchesIt() {
-    rows.refusal =
-        new RuntimeException(
-            "lock refused",
-            new SQLException(
-                "Lock wait timeout exceeded; try restarting transaction", "40001", 1205));
-
-    RuntimeException thrown =
-        assertThrows(
-            RuntimeException.class, () -> new LockPlan(List.of(), List.of(FIRST)).take(unit, rows));
-
-    assertSame(rows.refusal, thrown);
-    verify(unit).markRollbackOnly(rows.refusal);
   }
 
   @Test

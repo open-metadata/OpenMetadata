@@ -19,13 +19,20 @@ import static org.mockito.Mockito.when;
 import io.micrometer.core.instrument.Metrics;
 import io.micrometer.core.instrument.Timer;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import jakarta.ws.rs.ServiceUnavailableException;
+import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.temporal.ChronoUnit;
 import java.util.concurrent.TimeUnit;
+import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.statement.StatementContext;
+import org.jdbi.v3.sqlobject.SqlObjectPlugin;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.CollectionDAO;
+import org.openmetadata.service.jdbi3.UnitOfWork;
 
 class OMSqlLoggerTest {
 
@@ -82,6 +89,40 @@ class OMSqlLoggerTest {
               .count());
     } finally {
       Metrics.removeRegistry(meters);
+    }
+  }
+
+  @Test
+  void aStatementFailsItsUnitOnlyWhenItsErrorUndidTheTransaction() throws SQLException {
+    SQLException deadlock = new SQLException("deadlock detected", "40P01");
+    SQLException lostConnection = new SQLException("Communications link failure", "08S01");
+    SQLException mysqlLockWait = new SQLException("Lock wait timeout exceeded", "40001", 1205);
+    SQLException postgresLockWait = new SQLException("canceling statement", "55P03");
+    SQLException duplicate = new SQLException("Duplicate entry", "23000", 1062);
+
+    assertTrue(failsItsUnit(deadlock));
+    assertTrue(failsItsUnit(lostConnection));
+    assertFalse(failsItsUnit(mysqlLockWait));
+    assertFalse(failsItsUnit(postgresLockWait));
+    assertFalse(failsItsUnit(duplicate));
+  }
+
+  /** Whether a unit that catches {@code error} and carries on is still refused at its commit. */
+  private static boolean failsItsUnit(SQLException error) throws SQLException {
+    StatementContext statement = mock(StatementContext.class);
+    Connection connection = mock(Connection.class);
+    when(connection.getAutoCommit()).thenReturn(true);
+    Jdbi previous = Entity.getJdbi();
+    Entity.setJdbi(Jdbi.create(() -> connection).installPlugin(new SqlObjectPlugin()));
+    Entity.setCollectionDAO(Entity.getJdbi().onDemand(CollectionDAO.class));
+    try {
+      UnitOfWork.run(() -> new OMSqlLogger().logException(statement, error));
+      return false;
+    } catch (ServiceUnavailableException refused) {
+      return true;
+    } finally {
+      Entity.setJdbi(previous);
+      Entity.setCollectionDAO(null);
     }
   }
 

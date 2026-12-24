@@ -133,13 +133,16 @@ public class OMSqlLogger implements SqlLogger {
 
   @Override
   public void logException(StatementContext context, SQLException exception) {
-    if (DeadlockRetry.rollsBackTransaction(exception)) {
-      recordDeadlock(extractDaoMethod(context.getRenderedSql()));
-      UnitOfWork.recordRollback(exception);
-    } else if (DeadlockRetry.isLockWaitTimeout(exception)) {
+    if (DeadlockRetry.isLockWaitTimeout(exception)) {
+      UnitOfWork.recordLockWait(exception);
       LOG.warn(
           "Lock wait timeout on {}; the database rolled back the statement",
           extractDaoMethod(context.getRenderedSql()));
+    } else if (DeadlockRetry.isTransient(exception)) {
+      UnitOfWork.recordRollback(exception);
+    }
+    if (DeadlockRetry.rollsBackTransaction(exception)) {
+      recordDeadlock(extractDaoMethod(context.getRenderedSql()));
     }
   }
 

@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
@@ -166,6 +167,26 @@ class WorkflowUnitTest {
     workflowUnit.task(TASK, null).ifUndecided(closed::add);
 
     assertEquals(1, closed.size(), "only the close asked after the failure ran");
+  }
+
+  @Test
+  void aCloseAskedForByAStepThatWasUndoneIsForgotten() {
+    storedTask(TaskEntityStatus.Open);
+    units.open = RecordingRows.unitHolding();
+    List<Runnable> undos = new ArrayList<>();
+    doAnswer(call -> undos.add(call.getArgument(0))).when(units.open).onUndo(any());
+    List<Task> closed = new ArrayList<>();
+
+    workflowUnit
+        .task(TASK, task(TaskEntityStatus.Open))
+        .requireUndecided(
+            resolving -> {
+              workflowUnit.task(TASK, null).ifUndecided(closed::add);
+              undos.forEach(Runnable::run);
+              return resolving;
+            });
+
+    assertTrue(closed.isEmpty(), "the change that asked for it never happened");
   }
 
   @Test
