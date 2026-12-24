@@ -26,6 +26,7 @@ import org.openmetadata.service.migration.utils.v212.LogicalTestSuitePipelineMig
 import org.openmetadata.service.migration.utils.v212.PipelineStatusTableMigration;
 import org.openmetadata.service.migration.utils.v212.RelationshipTypeRepair;
 import org.openmetadata.service.migration.utils.v212.ServiceAndDomainOwnersStrategyMigration;
+import org.openmetadata.service.migration.utils.v212.UniqueKeyReplicaIdentity;
 
 public class Migration extends MigrationProcessImpl {
 
@@ -85,5 +86,12 @@ public class Migration extends MigrationProcessImpl {
         getVersion(),
         PipelineStatusTableMigration.STEP_NAME,
         () -> PipelineStatusTableMigration.moveRuns(handle, POSTGRES));
+    // 2.0.11 fell back to the full row as replica identity on tables whose unique key had a
+    // nullable column, which doubles their WAL under logical replication.
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        UniqueKeyReplicaIdentity.STEP_NAME,
+        () -> UniqueKeyReplicaIdentity.applyOnPostgres(handle));
   }
 }

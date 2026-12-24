@@ -1,7 +1,7 @@
 # Every Postgres table has a primary key or a replica identity
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-08 (initial)
+- **Revisions:** v1 2026-12-08 (initial) · v2 2026-12-15 (unique keys replace `FULL` where their columns can be NOT NULL; native subscribers are not supported)
 - **Deciders:** Mohit Yadav
 - **Guard:** `PostgresReplicaIdentityIT`
 - **Related:** #40109; PRs #40121 (main), #40122 (2.1), #40120 (2.0); the closed #24497
@@ -41,3 +41,23 @@ upgrades stopped at the first migration that wrote to one of these tables.
   scratch tables that tests create, which therefore need a primary key too.
 - Revisit if the `FULL` WAL volume matters: a surrogate primary key on those time-series tables
   would replace it, at the cost of adding a column to large tables.
+
+## Amendment — 2026-12-15: unique keys replace FULL where their columns can be NOT NULL
+- `tag_usage`, `data_quality_data_time_series`, `query_cost_time_series`,
+  `test_case_resolution_status_time_series` and `entity_usage` got `FULL` only because a column of
+  their unique key was nullable. Every write sets those columns, so the data migration step
+  `UniqueKeyReplicaIdentity` (2.1.2 on main and 2.1, 2.0.12 on 2.0) makes them NOT NULL and the
+  unique key the identity. It adds a CHECK `NOT VALID`, validates it in its own statement under a
+  lock that lets reads and writes through, and `SET NOT NULL` then relies on it instead of
+  scanning again. A table whose key column already holds NULLs keeps `FULL`, and the step logs a
+  warning naming it.
+- `profiler_data_time_series` keeps `FULL`: its key includes `operation`, which only system
+  profiles set. `apps_extension_time_series`, `report_data_time_series` and `new_task_sequence`
+  keep it too, having no unique key.
+- A column of an index serving as replica identity cannot drop NOT NULL; Postgres rejects it. A
+  migration that needs to must first give the table another identity.
+- Logical decoding consumers (AWS DMS, Debezium) are supported; native Postgres subscribers,
+  including RDS blue/green deployments, are not. Postgres up to 17 does not publish generated
+  columns, so a subscriber cannot apply an update or delete on a table whose identity includes one,
+  and 93 tables have such a primary key (`id`, generated from `json`). `FULL` on a table with a
+  `json` column fails there as well, because `json` has no equality operator.
