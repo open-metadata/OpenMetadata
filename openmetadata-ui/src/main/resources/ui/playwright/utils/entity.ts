@@ -46,7 +46,7 @@ import {
   getEpochMillisForFutureDays,
   pickDateInCorePicker,
 } from './dateTime';
-import { searchAndClickOnOption } from './explore';
+import { openExploreQuickFilter, searchAndClickOnOption } from './explore';
 import {
   applyGlossaryPicker,
   glossaryWidgetTrigger,
@@ -2459,7 +2459,7 @@ export const checkItemNotExistsInQuickFilter = async (
   filterValue: string
 ) => {
   await sidebarClick(page, SidebarItem.EXPLORE);
-  await page.click(`[data-testid="search-dropdown-${filterLabel}"]`);
+  await openExploreQuickFilter(page, filterLabel);
   const testId = filterValue.toLowerCase();
 
   // testId should not be present
@@ -2547,7 +2547,7 @@ export const checkExploreSearchFilter = async (
 
   // Arm the wait before selecting: immediate-apply fires the query on the
   // option click; legacy mode fires it on the Update click below.
-  await page.getByTestId(`search-dropdown-${filterLabel}`).click();
+  await openExploreQuickFilter(page, filterLabel);
   await searchAndClickOnOption(
     page,
     {

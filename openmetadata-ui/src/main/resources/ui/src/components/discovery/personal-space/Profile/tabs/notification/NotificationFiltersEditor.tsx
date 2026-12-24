@@ -199,6 +199,7 @@ function NotificationFiltersEditor({
                   <Box align="start" direction="row" gap={2}>
                     <Box className="tw:flex-1">
                       <Select
+                        aria-label={t('label.filter')}
                         className="tw:w-full"
                         data-testid={`filter-select-${index}`}
                         isDisabled={isViewMode}

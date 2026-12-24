@@ -721,10 +721,6 @@ public class ContextMemoryConflictReviewIT {
     assertTrue(refused.getMessage().contains("record the conflict as disputes on the memory"));
   }
 
-  /**
-   * Not a custom task: TaskResourceIT creates and deletes a CustomTask form schema, and deleting one
-   * leaves it cached, so a custom task created after that is validated against the deleted schema.
-   */
   @Test
   void anotherTaskCannotBePatchedIntoAConflictReview(TestNamespace ns) {
     ContextMemory memory = pending(ns, "patched", shared().USER2_REF);

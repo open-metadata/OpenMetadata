@@ -14,19 +14,23 @@
 
 package org.openmetadata.it.tests;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.it.tests.ChangeRequestITSupport.*;
 
 import java.time.Duration;
+import java.util.Map;
 import java.util.UUID;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
-import org.openmetadata.it.bootstrap.SharedEntities;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.entity.data.Glossary;
@@ -35,26 +39,27 @@ import org.openmetadata.schema.governance.changeRequest.ChangeRequest;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequestStatus;
 import org.openmetadata.schema.governance.changeRequest.DecisionType;
 import org.openmetadata.schema.governance.changeRequest.DeliveryStatus;
+import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.approval.ChangeRequestRecoveryScheduler;
 import org.openmetadata.service.governance.approval.ChangeRequestService;
 
-// Each test deploys its own Enforce workflow, which receives the signals of every event on its
-// entity type, so the class runs alone instead of beside the shared-lane tests.
 @Execution(ExecutionMode.SAME_THREAD)
-@Isolated
+@ResourceLock(
+    value = SharedResourceLocks.GOVERNANCE_HOOK_WORKFLOWS,
+    mode = ResourceAccessMode.READ_WRITE)
 @ExtendWith(TestNamespaceExtension.class)
-class ChangeRequestLifecycleIT {
+class ChangeRequestLifecycleIT extends BaseWorkflowDefinitionIT {
   private Glossary gated(TestNamespace ns) {
-    Glossary glossary =
-        gatedGlossaryOwnedBy(ns, "dn", SharedEntities.get().USER2.getEntityReference());
+    Glossary glossary = gatedGlossaryOwnedBy(ns, "dn", user2().ref(), user1().ref());
     deployHookWorkflow(ns, "\"description\"", "", filterScopedTo(glossary.getFullyQualifiedName()));
     return glossary;
   }
 
   private ChangeRequest stage(Glossary glossary) {
     patchAs(
-        SdkClients.user2Client(),
+        user2().client(),
         glossary.getId(),
         "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"staged\"}]");
     return onlyPendingRequest(glossary.getId());
@@ -112,7 +117,7 @@ class ChangeRequestLifecycleIT {
                 .withRevisionNumber(1)
                 .withDigest(revision.getDigest())
                 .withDecision(DecisionType.APPROVE)
-                .withDecidedBy(SharedEntities.get().USER1.getName())
+                .withDecidedBy(user1().name())
                 .withDecidedAt(System.currentTimeMillis()));
     ChangeRequest approved =
         ChangeRequestService.get(request.getId()).withStatus(ChangeRequestStatus.APPROVED);
@@ -126,5 +131,39 @@ class ChangeRequestLifecycleIT {
                 ChangeRequestService.get(request.getId()).getStatus()
                     == ChangeRequestStatus.APPLIED);
     assertEquals("staged", descriptionOf(glossary.getId()));
+  }
+
+  @Test
+  void test_requestEndedBeforeItsTaskExistsLeavesNoOpenTask(TestNamespace ns) throws Exception {
+    Glossary glossary = reviewedGlossary(ns, "earlyEnd");
+    // Ended straight after submission, while delivery may still be creating the review task.
+    String overridden = submitDescription(glossary, "overridden at once");
+    override(SdkClients.adminClient(), overridden, 1, "published before review");
+    String withdrawn =
+        pendingRequestId(
+            patchEntityAs(user3().client(), glossary, descriptionPatch("gone")), user3().name());
+    user3()
+        .client()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.POST,
+            "/v1/changeRequests/%s/withdraw".formatted(withdrawn),
+            Map.of("expectedRevision", 1),
+            RequestOptions.builder().build());
+
+    assertEquals("Applied", changeRequest(overridden).get("status").asText());
+    assertEquals("Withdrawn", changeRequest(withdrawn).get("status").asText());
+    await("no review task left open for ended requests")
+        .during(Duration.ofSeconds(5))
+        .atMost(Duration.ofSeconds(90))
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(
+            () ->
+                assertTrue(
+                    listOpenApprovalTasks(
+                            SdkClients.adminClient(), glossary.getFullyQualifiedName())
+                        .getData()
+                        .isEmpty()));
+    assertEquals("overridden at once", currentDescriptionOf(glossary));
   }
 }

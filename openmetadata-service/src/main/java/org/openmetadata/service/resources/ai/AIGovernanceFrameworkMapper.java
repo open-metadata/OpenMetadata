@@ -34,6 +34,7 @@ public class AIGovernanceFrameworkMapper
         .withEnabled(create.getEnabled())
         .withStewards(create.getStewards())
         .withAssessmentCadence(create.getAssessmentCadence())
+        .withComplianceFramework(create.getComplianceFramework())
         .withAutoApply(create.getAutoApply())
         .withNextDeadline(create.getNextDeadline());
   }

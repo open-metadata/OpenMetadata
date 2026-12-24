@@ -138,6 +138,30 @@ describe('InputOutputPortsTab — permissions', () => {
     ).toBeInTheDocument();
   });
 
+  it('keeps the header add-port buttons outside the accordion toggle buttons', async () => {
+    setPortCounts(3, 3);
+    render(
+      <InputOutputPortsTab
+        {...defaultProps}
+        permissions={
+          { ...basePermissions, EditAll: true } as OperationPermission
+        }
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('input-port-count')).toHaveTextContent('(3)');
+    });
+
+    const addButtons = screen.getAllByTestId(/add-(input|output)-port-button/);
+
+    expect(addButtons).toHaveLength(2);
+
+    addButtons.forEach((button) => {
+      expect(button.parentElement?.closest('button')).toBeNull();
+    });
+  });
+
   it('hides the header add-port buttons when EditAll is denied', async () => {
     setPortCounts(3, 3);
     render(

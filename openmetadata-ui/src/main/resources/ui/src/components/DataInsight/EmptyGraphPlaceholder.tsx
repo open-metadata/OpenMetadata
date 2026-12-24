@@ -13,11 +13,14 @@
 
 import { Tooltip, Typography } from '@openmetadata/ui-core-components';
 import { Database } from '@openmetadata/ui-core-components/icons';
+import { AxiosError } from 'axios';
 import { ReactElement } from 'react';
 import { useTranslation } from 'react-i18next';
 import { DATA_INSIGHT_DOCS } from '../../constants/docs.constants';
+import { ClientErrors } from '../../enums/Axios.enum';
 import { Transi18next } from '../../utils/i18next/LocalUtil';
 import NoDataPlaceholder from '../common/EmptyPlaceholder/NoDataPlaceholder';
+import PermissionPlaceholder from '../common/EmptyPlaceholder/PermissionPlaceholder';
 
 export const EmptyGraphPlaceholder = ({ icon }: { icon?: ReactElement }) => {
   const { t } = useTranslation();
@@ -55,6 +58,28 @@ export const EmptyGraphPlaceholder = ({ icon }: { icon?: ReactElement }) => {
           </Typography>
         }
         icon={icon ?? <Database />}
+      />
+    </div>
+  );
+};
+
+/**
+ * Whether the API refused a chart for the caller. Charts that list individual assets or users are
+ * refused (403) to a caller whose search reads are filtered, so the panel must say so rather than
+ * look empty (#40585).
+ */
+export const isChartRefused = (error: unknown) =>
+  (error as AxiosError)?.response?.status === ClientErrors.FORBIDDEN;
+
+/** The panel for a chart the API refused for the caller, in place of "no data". */
+export const RefusedGraphPlaceholder = () => {
+  const { t } = useTranslation();
+
+  return (
+    <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+      <PermissionPlaceholder
+        data-testid="chart-refused-placeholder"
+        description={t('message.no-permission-to-view')}
       />
     </div>
   );

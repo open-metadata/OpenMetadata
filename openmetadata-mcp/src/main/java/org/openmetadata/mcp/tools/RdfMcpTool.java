@@ -38,6 +38,15 @@ import org.openmetadata.service.security.policyevaluator.OperationContext;
 /** Shared authorization, RDF readiness and admission guards for graph tools. */
 public abstract class RdfMcpTool<T> implements TypedMcpTool<T> {
 
+  /**
+   * The {@code warning} of a graph answer read under an access filter that was not exact
+   * (ADR:2026-12-22-graph-reads-say-when-the-access-filter-may-hide-rows).
+   */
+  static final String ACCESS_FILTER_INEXACT_WARNING =
+      "This answer may be incomplete for you: the access filter could not list your access"
+          + " exactly (for example the members of a large team), so some results you can view may"
+          + " be missing. It never includes results you cannot view.";
+
   private final Supplier<RdfRepository> repositorySupplier;
   protected final Function<AccessScope, RdfProjectionState> projectionStateResolver;
 
@@ -178,6 +187,11 @@ public abstract class RdfMcpTool<T> implements TypedMcpTool<T> {
     R result = guardedRead(securityContext, read);
     requireReadyProjection(scope);
     return result;
+  }
+
+  /** The answer's {@code warning}: null when every read behind it had an exact access filter. */
+  protected static String accessWarning(final boolean accessExact) {
+    return accessExact ? null : ACCESS_FILTER_INEXACT_WARNING;
   }
 
   /** Gives composed tools the caller's authorizer for downstream operations. */

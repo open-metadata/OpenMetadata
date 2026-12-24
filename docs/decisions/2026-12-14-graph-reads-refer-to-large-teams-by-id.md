@@ -1,7 +1,8 @@
 # Graph reads refer to large teams by id and a member digest
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-14 (initial)
+- **Revisions:** v1 2026-12-14 (initial) · v2 2026-12-22 (the plan's inexact flag reaches graph
+  callers)
 - **Deciders:** OpenMetadata maintainers (search, graph and access control)
 - **Guard:** `FusekiOwnerInTeamRendererTest`, `FusekiPolicyHeaderSizeTest`,
   `FusekiPolicyAstGoldenTest` (its fixture is parsed and evaluated by the Fuseki extension's
@@ -105,3 +106,11 @@ reference load of up to 20,000 users per team set, membership generation and pol
 Fuseki's expansion per team set and snapshot is not measured in this record; raising the 20,000 ceiling is a cost decision, not a correctness one. A
 protocol version above 2 is assumed to understand the leaf. SQL and search keep listing members
 as before.
+
+## Amendment
+
+v2 2026-12-22: the plan's flag now reaches graph callers. The store reports whether the plan it
+sent was exact, and the agent SELECT response and the MCP graph tools say when an answer may be
+incomplete (ADR:2026-12-22-graph-reads-say-when-the-access-filter-may-hide-rows). Fuseki's
+`X-OpenMetadata-Policy-Inexact` is still not read. The plain SPARQL, graph and insight
+endpoints are for administrators only, whose reads are not filtered.

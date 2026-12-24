@@ -1264,6 +1264,7 @@ export const TaskTabNew = ({
     computeWorkflowTaskAccess({
       isRequestApproval: task.type === TaskEntityType.RequestApproval,
       hasChangeRequest: Boolean(changeRequestId),
+      isStatusRequest: task.type === TaskEntityType.StatusUpdate,
       isAssignee,
       isPartOfAssigneeTeam: Boolean(isPartOfAssigneeTeam),
       hasEditAccess,

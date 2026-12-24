@@ -48,6 +48,8 @@ interface UseListingDataProps<T, SI extends SearchIndex> {
   searchKey?: string;
   /** Run the search as a natural-language query while the NLQ toggle is on. */
   enableNlq?: boolean;
+  /** Apply the URL's Custom Properties filter. */
+  enableCustomPropertyFilter?: boolean;
 }
 
 export const useListingData = <
@@ -73,6 +75,7 @@ export const useListingData = <
     onCustomAddClick,
     searchKey,
     enableNlq = false,
+    enableCustomPropertyFilter,
   } = props;
 
   const isNlqActive = useSearchStore(
@@ -85,14 +88,17 @@ export const useListingData = <
     filterKeys,
     filterConfigs,
     defaultPageSize: pageSize,
+    enableCustomPropertyFilter,
   });
   const {
     urlState,
     parsedFilters,
     setSearchQuery,
     setFilters,
+    setCustomPropertyFilter,
     setCurrentPage,
     setPageSize,
+    resetFilters,
     resetAll,
     resetPaging,
   } = urlStateHook;
@@ -144,6 +150,7 @@ export const useListingData = <
     searchIndex,
     transform,
     baseFilter,
+    customPropertyFilter: urlState.customPropertyFilter,
     pageSize: effectivePageSize,
     useNlq,
   });
@@ -180,6 +187,7 @@ export const useListingData = <
       effectivePage,
       urlState.searchQuery,
       urlState.filters,
+      urlState.customPropertyFilter,
       effectivePageSize,
     ]);
     if (signature === lastFetchedRef.current) {
@@ -196,6 +204,7 @@ export const useListingData = <
     effectivePage,
     urlState.searchQuery,
     urlState.filters,
+    urlState.customPropertyFilter,
     effectivePageSize,
     // `useNlq` is left out on purpose: flipping the NLQ toggle must not run a
     // query by itself. As on Explore, NLQ runs when the user submits.
@@ -205,7 +214,12 @@ export const useListingData = <
 
   useEffect(() => {
     selectionState.clearSelection();
-  }, [urlState.currentPage, urlState.searchQuery, urlState.filters]);
+  }, [
+    urlState.currentPage,
+    urlState.searchQuery,
+    urlState.filters,
+    urlState.customPropertyFilter,
+  ]);
   // Note: selectionState.clearSelection intentionally excluded - we always want the latest version
 
   const handleSearchChange = useCallback(
@@ -283,6 +297,8 @@ export const useListingData = <
     baseFilter,
     handleSearchChange,
     handleFilterChange,
+    handleCustomPropertyFilterChange: setCustomPropertyFilter,
+    handleClearFilters: resetFilters,
     handleClearAll: resetAll,
     handlePageChange,
     handlePageSizeChange,

@@ -22,6 +22,7 @@ const ContextEntryRow: FC<ContextEntryRowProps> = ({
   label,
   to,
   target = '_self',
+  rel,
   isLast,
   dataTestId,
   linkDataTestId,
@@ -35,6 +36,7 @@ const ContextEntryRow: FC<ContextEntryRowProps> = ({
       <Link
         className="no-underline w-max-95 truncate"
         data-testid={linkDataTestId}
+        rel={rel}
         target={target}
         to={to}>
         <Typography

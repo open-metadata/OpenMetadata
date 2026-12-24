@@ -285,6 +285,12 @@ class TestHelpers(TestCase):
         assert format_large_string_numbers(10000000000000000) == "10e15"
         assert format_large_string_numbers(100000000000000000) == "100e15"
         assert format_large_string_numbers(1000000000000000000) == "1e18"
+        # Values below 1 have no suffix; they must not wrap around to trillions.
+        assert format_large_string_numbers(0.5) == "0.5"
+        assert format_large_string_numbers(0.001) == "0.001"
+        assert format_large_string_numbers(0.999) == "0.999"
+        assert format_large_string_numbers(-0.5) == "-0.5"
+        assert format_large_string_numbers(0.00001) == "1e-05"
 
     def test_find_suggestion(self):
         """we can get one possible suggestion"""

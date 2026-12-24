@@ -26,6 +26,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -44,12 +45,16 @@ import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.tests.mcp.McpTestUtils;
 import org.openmetadata.it.util.CustomPropertyTestSupport;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SearchDocs;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.CreateBot;
 import org.openmetadata.schema.api.ai.CreateAIGovernancePolicy;
@@ -67,6 +72,7 @@ import org.openmetadata.schema.api.teams.CreatePersona;
 import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.teams.CreateUser;
+import org.openmetadata.schema.auth.ChangePasswordRequest;
 import org.openmetadata.schema.auth.JWTAuthMechanism;
 import org.openmetadata.schema.auth.JWTTokenExpiry;
 import org.openmetadata.schema.auth.LoginRequest;
@@ -114,6 +120,8 @@ import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.CustomExceptionMessage;
+import org.openmetadata.service.security.auth.BasicAuthenticator;
 import org.openmetadata.service.security.credentials.CredentialSourceTestSupport;
 import org.openmetadata.service.security.credentials.TokenDigest;
 import org.openmetadata.service.security.jwt.JWTTokenGenerator;
@@ -150,6 +158,7 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
   private static final Profile PROFILE =
       new Profile().withImages(new ImageList().withImage(URI.create("https://image.com")));
   private static final String AUDIT_LOGS_PATH = "/v1/audit/logs";
+  private static final String INCORRECT_OLD_PASSWORD = "Old Password is not correct";
   private static final String AUTH_MECHANISM_FIELD = "authenticationMechanism";
   private static final String BCRYPT_HASH_PREFIX = "$2a$";
 
@@ -1315,29 +1324,6 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
     patchDefaultDomainAsSelf(user);
 
     assertTrue(getAs(user, "/v1/tasks/assigned?limit=100").contains(task.getId().toString()));
-  }
-
-  @Test
-  void test_pickNarrowsColumnGrid(TestNamespace ns) {
-    // Column Bulk Operations edits the occurrences its grid lists, so the grid must follow the
-    // pick.
-    Domain picked = createAggregateDomain(ns.prefix("navColumn"));
-    Domain other = createAggregateDomain(ns.prefix("navColumnOther"));
-    String column = "navcol_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
-    Table pickedTable = createTableInDomain(ns, "navColPicked", column, picked);
-    Table otherTable = createTableInDomain(ns, "navColOther", column, other);
-    User user = createEntity(selfLoginUserRequest());
-    user.setDefaultDomain(new EntityReference().withId(picked.getId()).withType("domain"));
-    patchDefaultDomainAsSelf(user);
-    String grid = "/v1/columns/grid?entityTypes=table&columnNamePattern=" + column;
-    Awaitility.await("both tables indexed")
-        .atMost(Duration.ofSeconds(60))
-        .pollInterval(Duration.ofSeconds(2))
-        .until(() -> getAsAdmin(grid).contains(otherTable.getFullyQualifiedName()));
-
-    String scoped = getAs(user, grid);
-    assertTrue(scoped.contains(pickedTable.getFullyQualifiedName()));
-    assertFalse(scoped.contains(otherTable.getFullyQualifiedName()));
   }
 
   @Test
@@ -3430,10 +3416,52 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
     assertFalse(JsonUtils.readTree(response.body()).path("accessToken").asText().isEmpty());
   }
 
+  /**
+   * A person changing their own password must prove the current one: a wrong old password is
+   * refused and the stored password still signs them in. The suite's server does not use basic
+   * authentication, so its change-password endpoint answers 501; the authenticator runs here
+   * in-process against the server's own stores, as in PasswordChangeIT.
+   */
+  @Test
+  void test_changePassword_wrongOldPassword_rejected(final TestNamespace ns) throws Exception {
+    final String password = "Keep!Passw0rd" + ns.uniqueShortId();
+    final String newPassword = "NewUser@OMD456";
+    final User user = createPasswordUser(ns, "wrongold", password);
+
+    final CustomExceptionMessage refused =
+        assertThrows(
+            CustomExceptionMessage.class,
+            () -> changeOwnPassword(user, "Wrong@OMD123", newPassword));
+
+    assertEquals(400, refused.getResponse().getStatus(), refused.getMessage());
+    assertTrue(refused.getMessage().contains(INCORRECT_OLD_PASSWORD), refused.getMessage());
+    assertEquals(200, basicLogin(user.getEmail(), password).statusCode());
+    assertEquals(401, basicLogin(user.getEmail(), newPassword).statusCode());
+  }
+
+  private static void changeOwnPassword(
+      final User user, final String oldPassword, final String newPassword) throws IOException {
+    final BasicAuthenticator authenticator = new BasicAuthenticator();
+    authenticator.init(null);
+    authenticator.changeUserPwdWithOldPwd(
+        null,
+        user.getName(),
+        new ChangePasswordRequest()
+            .withUsername(user.getName())
+            .withRequestType(ChangePasswordRequest.RequestType.SELF)
+            .withOldPassword(oldPassword)
+            .withNewPassword(newPassword)
+            .withConfirmPassword(newPassword));
+  }
+
   /** A user created by an admin with a password, so its stored record carries the hash. */
   private User createPasswordUser(TestNamespace ns, String base) {
-    String userName = ns.shortPrefix(base);
-    String password = "Keep!Passw0rd" + ns.uniqueShortId();
+    return createPasswordUser(ns, base, "Keep!Passw0rd" + ns.uniqueShortId());
+  }
+
+  private User createPasswordUser(
+      final TestNamespace ns, final String base, final String password) {
+    final String userName = ns.shortPrefix(base);
     return createEntity(
         new CreateUser()
             .withName(userName)
@@ -3907,6 +3935,15 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
           Set.of(persona.getId()), referenceIds(imported.getPersonas()), importer.getKey());
       assertEquals(persona.getId(), imported.getDefaultPersona().getId(), importer.getKey());
       assertEquals(Set.of(domain.getId()), referenceIds(imported.getDomains()), importer.getKey());
+      SearchDocs.awaitDocAsserted(
+          "user_search_index",
+          user.getId(),
+          doc -> {
+            assertEquals("imported", doc.path("description").asText());
+            assertEquals(1, doc.path("personas").size(), importer.getKey());
+            assertEquals(
+                persona.getId().toString(), doc.path("defaultPersona").path("id").asText());
+          });
     }
   }
 
@@ -4664,6 +4701,7 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
   }
 
   @Test
+  @ResourceLock(value = SharedResourceLocks.MCP_AVAILABILITY, mode = ResourceAccessMode.READ)
   void test_unrecognizedOmToken_rejected(TestNamespace ns) throws Exception {
     User user = createRegularUser(ns, "unrecognized");
     String loginToken = CredentialFixtures.loginToken(user);

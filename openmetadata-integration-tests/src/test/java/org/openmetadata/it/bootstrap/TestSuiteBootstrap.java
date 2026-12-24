@@ -34,6 +34,7 @@ import java.io.IOException;
 import java.lang.reflect.Field;
 import java.net.ServerSocket;
 import java.net.URI;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Duration;
@@ -47,6 +48,7 @@ import org.apache.hc.client5.http.auth.AuthScope;
 import org.apache.hc.client5.http.auth.UsernamePasswordCredentials;
 import org.apache.hc.client5.http.impl.auth.BasicCredentialsProvider;
 import org.apache.hc.core5.http.HttpHost;
+import org.awaitility.Awaitility;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.sqlobject.SqlObjectPlugin;
 import org.jdbi.v3.sqlobject.SqlObjects;
@@ -73,6 +75,7 @@ import org.openmetadata.service.events.AuditExcludeFilterFactory;
 import org.openmetadata.service.events.AuditOnlyFilterFactory;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.jdbi3.CollectionDAO;
+import org.openmetadata.service.jdbi3.EntityRelationshipRepository;
 import org.openmetadata.service.jdbi3.HikariCPDataSourceFactory;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareAnnotationSqlLocator;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
@@ -189,6 +192,11 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
 
   @Override
   public void launcherSessionOpened(LauncherSession session) {
+    // Check Awaitility conditions immediately rather than sleeping one full pollInterval first.
+    Awaitility.setDefaultPollDelay(Duration.ZERO);
+    // The server shares this JVM: by default an await fails on an uncaught exception from any
+    // thread, so a background job of one test would fail whichever test is awaiting at the time.
+    Awaitility.doNotCatchUncaughtExceptionsByDefault();
     if (isEmbeddedBootstrapDisabled()) {
       LOG.info(
           "TestSuiteBootstrap: skipping embedded boot (JPW_MODE={} or skip.embedded.bootstrap=true)",
@@ -293,9 +301,23 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
     STALL_WATCHDOG =
         ServerStallWatchdog.forEmbeddedServer(
             stallProbe(),
-            Path.of(System.getProperty("integrationTests.diagnosticsDir", "target/ci-diagnostics")),
+            diagnosticsDir(),
             Duration.ofSeconds(Long.getLong("integrationTests.stallThresholdSeconds", 180)));
     STALL_WATCHDOG.start();
+  }
+
+  private static Path diagnosticsDir() {
+    return Path.of(System.getProperty("integrationTests.diagnosticsDir", "target/ci-diagnostics"));
+  }
+
+  /** Stopping the container removes it with its log, before CI collects the container logs. */
+  private static void saveSearchLog() {
+    try {
+      Files.createDirectories(diagnosticsDir());
+      Files.writeString(diagnosticsDir().resolve("search.log"), SEARCH_CONTAINER.getLogs());
+    } catch (IOException | RuntimeException e) {
+      LOG.warn("Could not save the search engine's log", e);
+    }
   }
 
   private static ServerStallWatchdog.DatabaseProbe stallProbe() {
@@ -345,24 +367,38 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
       mysql.withDatabaseName("openmetadata");
       mysql.withUsername("test");
       mysql.withPassword("test");
-      mysql.withCommand(
-          "mysqld",
-          "--max_allowed_packet=" + mysqlMaxAllowedPacket,
-          // The tag list query (TagDAO.listAfter) joins three tables and sorts by tag.name,
-          // tag.id; under the parallel-tests fork the tag table grows large and the default
-          // 256KB sort_buffer_size overflows with "Out of sort memory" (#27649). 8MB is plenty
-          // for an integration-test workload and well under the 4GB overall limit.
-          "--sort_buffer_size=8M",
-          // MySQL 8 turns the binary log on by default, in ROW format with FULL row images and a
-          // 30-day expiry, and keeps it in the datadir — the tmpfs below. That is a second,
-          // append-only copy of every write, kept for replication and point-in-time recovery that
-          // a throwaway single-node test database never uses.
-          "--skip-log-bin",
-          // A deadlock error only names the statement that lost. InnoDB can log both
-          // transactions and their locks, but writes the report as a Note, which the default
-          // error-log verbosity of 2 drops.
-          "--innodb_print_all_deadlocks=ON",
-          "--log_error_verbosity=3");
+      boolean mysqlDurable = Boolean.parseBoolean(System.getProperty("dbDurable", "false"));
+      LOG.info(
+          "MySQL durability (innodb_flush_log_at_trx_commit/innodb_doublewrite)={}",
+          mysqlDurable ? "on" : "off");
+      List<String> mysqlCmd = new ArrayList<>();
+      mysqlCmd.add("mysqld");
+      mysqlCmd.add("--max_allowed_packet=" + mysqlMaxAllowedPacket);
+      // The tag list query (TagDAO.listAfter) joins three tables and sorts by tag.name,
+      // tag.id; under the parallel-tests fork the tag table grows large and the default
+      // 256KB sort_buffer_size overflows with "Out of sort memory" (#27649). 8MB is plenty
+      // for an integration-test workload and well under the 4GB overall limit.
+      mysqlCmd.add("--sort_buffer_size=8M");
+      // Default 128MB buffer pool spills hot entity/relationship/Flowable pages on parallel IT
+      // runs; 512MB keeps working-set pages resident inside the 16GB CI runner budget.
+      mysqlCmd.add("--innodb_buffer_pool_size=512M");
+      // MySQL 8 turns the binary log on by default, in ROW format with FULL row images and a
+      // 30-day expiry, and keeps it in the datadir — the tmpfs below. That is a second,
+      // append-only copy of every write, kept for replication and point-in-time recovery that
+      // a throwaway single-node test database never uses.
+      mysqlCmd.add("--skip-log-bin");
+      if (!mysqlDurable) {
+        // Mirror PostgreSQL's dbDurable=false test-container setting: skip per-commit fsync and
+        // doublewrite buffer writes on throwaway tmpfs test data to remove artificial commit I/O.
+        mysqlCmd.add("--innodb_flush_log_at_trx_commit=0");
+        mysqlCmd.add("--innodb_doublewrite=OFF");
+      }
+      // A deadlock error only names the statement that lost. InnoDB can log both
+      // transactions and their locks, but writes the report as a Note, which the default
+      // error-log verbosity of 2 drops.
+      mysqlCmd.add("--innodb_print_all_deadlocks=ON");
+      mysqlCmd.add("--log_error_verbosity=3");
+      mysql.withCommand(mysqlCmd.toArray(String[]::new));
       mysql.withLogConsumer(
           new InnoDbDeadlockReportLogger(
               report -> LOG.warn("InnoDB deadlock report:{}{}", System.lineSeparator(), report)));
@@ -825,7 +861,10 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
             forceMigrations);
     SearchRepository searchRepository = new SearchRepository(getSearchConfig(), 50);
     Entity.setSearchRepository(searchRepository);
-    Entity.setCollectionDAO(jdbi.onDemand(CollectionDAO.class));
+    CollectionDAO collectionDAO = jdbi.onDemand(CollectionDAO.class);
+    Entity.setCollectionDAO(collectionDAO);
+    // The migrate command sets it too: seeding the default task workflows reads their owners.
+    Entity.setEntityRelationshipRepository(new EntityRelationshipRepository(collectionDAO));
     Entity.setJobDAO(jdbi.onDemand(JobDAO.class));
     Entity.setJdbi(jdbi);
     Entity.initializeRepositories(config, jdbi);
@@ -1003,6 +1042,7 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
 
     try {
       if (SEARCH_CONTAINER != null) {
+        saveSearchLog();
         SEARCH_CONTAINER.stop();
       }
     } catch (Exception e) {
@@ -1545,14 +1585,9 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
   // Parallel IT classes share one server and mostly one admin user, so the per-user tool-call
   // limit would refuse their calls (ADR:2026-12-15-mcp-limits-tool-calls-per-user). Unit tests
   // cover the limit itself.
-  // The OIDC sign-in client also takes its HTTP timeouts from this block
-  // (AuthenticationCodeFlowHandler). Before the block existed it ran on pac4j's defaults, 500 ms to
-  // connect and 5 s to read; the schema defaults of 30 s would let a stalled provider outlast the
-  // SSO tests' 30 s request timeout, so keep pac4j's values.
   private static void configureMcp(OpenMetadataApplicationConfig config) {
     if (config.getMcpConfiguration() == null) {
-      config.setMcpConfiguration(
-          new MCPConfiguration().withConnectTimeout(500).withReadTimeout(5000));
+      config.setMcpConfiguration(new MCPConfiguration());
     }
     config.getMcpConfiguration().setToolCallsPerMinute(0);
   }

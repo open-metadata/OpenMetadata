@@ -28,7 +28,6 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.awaitility.Awaitility;
-import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.CreateBot;
@@ -52,11 +51,13 @@ import org.openmetadata.schema.governance.changeRequest.ChangeRequestStatus;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.governance.workflows.WorkflowInstance;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.config.OpenMetadataConfig;
+import org.openmetadata.sdk.exceptions.ConflictException;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.services.classification.ClassificationService;
@@ -202,31 +203,31 @@ final class ChangeRequestITSupport {
             null);
   }
 
-  static Glossary gatedGlossary(TestNamespace ns) {
-    return gatedGlossary(ns, null);
+  static Glossary gatedGlossary(TestNamespace ns, EntityReference reviewer) {
+    return gatedGlossary(ns, null, reviewer);
   }
 
-  static Glossary gatedGlossary(TestNamespace ns, String displayName) {
+  static Glossary gatedGlossary(TestNamespace ns, String displayName, EntityReference reviewer) {
     CreateGlossary create =
         new CreateGlossary()
             .withName(ns.shortPrefix("pgl" + SEQUENCE.incrementAndGet()))
             .withDisplayName(displayName)
             .withDescription(PUBLISHED)
-            .withReviewers(List.of(SharedEntities.get().USER1.getEntityReference()));
+            .withReviewers(List.of(reviewer));
     return ns.trackRoot(Entity.GLOSSARY, SdkClients.adminClient().glossaries().create(create));
   }
 
-  // Reviewers = USER1 (the approver). Owners let a non-admin editor (USER2) patch the glossary, so
-  // the per-requester tests can drive two distinct editors, neither of whom is the reviewer.
+  // The reviewer approves. Owners let a non-admin editor patch the glossary, so the per-requester
+  // tests can drive two distinct editors, neither of whom is the reviewer.
   static Glossary gatedGlossaryOwnedBy(
-      TestNamespace ns, String displayName, EntityReference owner) {
+      TestNamespace ns, String displayName, EntityReference owner, EntityReference reviewer) {
     CreateGlossary create =
         new CreateGlossary()
             .withName(ns.shortPrefix("pgl" + SEQUENCE.incrementAndGet()))
             .withDisplayName(displayName)
             .withDescription(PUBLISHED)
             .withOwners(List.of(owner))
-            .withReviewers(List.of(SharedEntities.get().USER1.getEntityReference()));
+            .withReviewers(List.of(reviewer));
     return ns.trackRoot(Entity.GLOSSARY, SdkClients.adminClient().glossaries().create(create));
   }
 
@@ -270,6 +271,35 @@ final class ChangeRequestITSupport {
                 .withClassification(classificationName)
                 .withDescription("b"));
     return List.of(alpha.getFullyQualifiedName(), beta.getFullyQualifiedName());
+  }
+
+  // Two tags of one classification that is not mutually exclusive, so an entity may carry both.
+  static List<TagLabel> createTagLabels(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    ClassificationService classifications = new ClassificationService(admin.getHttpClient());
+    TagService tags = new TagService(admin.getHttpClient());
+    String classificationName = ns.shortPrefix("cls");
+    ns.trackRoot(
+        Entity.CLASSIFICATION,
+        classifications.create(
+            new CreateClassification()
+                .withName(classificationName)
+                .withDescription("Tags for change-request IT")));
+    return List.of("Sensitive", "PersonalData").stream()
+        .map(
+            name ->
+                tags.create(
+                    new CreateTag()
+                        .withName(name)
+                        .withClassification(classificationName)
+                        .withDescription(name)))
+        .map(
+            tag ->
+                new TagLabel()
+                    .withTagFQN(tag.getFullyQualifiedName())
+                    .withSource(TagLabel.TagSource.CLASSIFICATION)
+                    .withLabelType(TagLabel.LabelType.MANUAL))
+        .toList();
   }
 
   static String tagLabelJson(String tagFqn) {
@@ -336,14 +366,15 @@ final class ChangeRequestITSupport {
   }
 
   /** PUT /v1/glossaries with the glossary's own create request and a new description. */
-  static HttpResponse<String> rawPutDescription(Glossary glossary, String value)
+  static HttpResponse<String> rawPutDescription(
+      Glossary glossary, String value, EntityReference reviewer)
       throws IOException, InterruptedException {
     CreateGlossary create =
         new CreateGlossary()
             .withName(glossary.getName())
             .withDisplayName(glossary.getDisplayName())
             .withDescription(value)
-            .withReviewers(List.of(SharedEntities.get().USER1.getEntityReference()));
+            .withReviewers(List.of(reviewer));
     return sendAsAdmin("PUT", "/v1/glossaries", "application/json", JsonUtils.pojoToJson(create));
   }
 
@@ -428,13 +459,31 @@ final class ChangeRequestITSupport {
     return task.getPayload() == null ? "" : JsonUtils.pojoToJson(task.getPayload());
   }
 
-  static void resolve(UUID taskId, String transitionId, TaskResolutionType resolution) {
+  // The task row commits before the workflow run behind it, so a resolution sent in between gets a
+  // 409 that asks to retry. Any other conflict is the caller's to see.
+  static void resolve(
+      OpenMetadataClient reviewer,
+      UUID taskId,
+      String transitionId,
+      TaskResolutionType resolution) {
     ResolveTask resolve =
         new ResolveTask()
             .withTransitionId(transitionId)
             .withResolutionType(resolution)
             .withComment("pending-change IT");
-    SdkClients.user1Client().tasks().resolve(taskId.toString(), resolve);
+    Awaitility.await("resolution of task " + taskId)
+        .atMost(Duration.ofSeconds(60))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptionsMatching(
+            e ->
+                e instanceof ConflictException
+                    && e.getMessage().contains("The workflow is still preparing task"))
+        .until(
+            () -> {
+              reviewer.tasks().resolve(taskId.toString(), resolve);
+              return true;
+            });
   }
 
   static void awaitDescription(UUID glossaryId, String expected, String reason) {

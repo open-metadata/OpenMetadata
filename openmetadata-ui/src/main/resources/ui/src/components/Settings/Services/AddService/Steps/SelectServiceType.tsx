@@ -129,6 +129,7 @@ const SelectServiceType = ({
     <div>
       <div>
         <Select
+          aria-label={t('label.service-type')}
           className="tw:w-full"
           data-testid="service-category"
           id="serviceCategory"
