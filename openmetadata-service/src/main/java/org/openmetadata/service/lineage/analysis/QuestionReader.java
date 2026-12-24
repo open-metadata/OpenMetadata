@@ -40,8 +40,15 @@ import org.openmetadata.service.security.AuthorizationException;
 
 /** Looks up everything a query names, and checks that the caller may start where it starts. */
 final class QuestionReader {
-  /** As many assets as one search returns, so every kind of container stops at the same number. */
-  private static final int MAX_ASSETS_INSIDE = 10_000;
+  /** A column has the domains and data products of its table, and a document of its own. */
+  private static final String NOT_A_COLUMN =
+      "{\"query\":{\"bool\":{\"must_not\":[{\"term\":{\"entityType\":\"%s\"}}]}}}"
+          .formatted(Entity.TABLE_COLUMN);
+
+  /** The assets a root stands for. {@code cut} says that there are more. */
+  private record Starts(Collection<LineageNode> assets, boolean cut) {}
+
+  private static final Starts NOTHING_INSIDE = new Starts(List.of(), false);
 
   private final LineageReads reads;
   private final SqlColumnStore columns;
@@ -86,10 +93,13 @@ final class QuestionReader {
       throws IOException {
     final Set<LineageNode> assets = new LinkedHashSet<>();
     final Map<LineageNode, List<Integer>> changedColumns = new HashMap<>();
+    boolean cut = false;
     for (int i = 0; i < roots.size(); i++) {
       final List<String> names = listOrEmpty(query.getRoots().get(i).getColumns());
       if (names.isEmpty()) {
-        assets.addAll(standingFor(roots.get(i), visibility));
+        final Starts starts = standingFor(roots.get(i), visibility);
+        assets.addAll(starts.assets());
+        cut |= starts.cut();
       } else {
         final LineageNode asset = reads.nodeOf(roots.get(i));
         changedColumns.put(asset, columnKeys(asset, names));
@@ -99,6 +109,7 @@ final class QuestionReader {
         .assets(List.copyOf(assets))
         .columns(changedColumns)
         .carried(carriedBy(assets))
+        .startsCut(cut)
         .direction(query.getDirection())
         .maxDepth(Optional.ofNullable(query.getToDepth()).orElse(WalkRequest.ANY_DEPTH))
         .edges(edgeFilter(query.getEdges()))
@@ -115,32 +126,39 @@ final class QuestionReader {
   }
 
   /** The asset itself, and those inside it if it is a container. */
-  private Collection<LineageNode> standingFor(
-      final EntityReference root, final WalkVisibility visibility) throws IOException {
+  private Starts standingFor(final EntityReference root, final WalkVisibility visibility)
+      throws IOException {
     final LineageNode node = reads.nodeOf(root);
-    final Set<LineageNode> assets = new LinkedHashSet<>(List.of(node));
     final Set<String> types = AssetContainers.typesInside(root.getType());
-    if (!types.isEmpty()) {
-      visibility
-          .visible(reads.inside(node, MAX_ASSETS_INSIDE))
-          .forEach(
-              asset -> {
-                if (types.contains(asset.entityType())) {
-                  assets.add(asset);
-                }
-              });
-    } else if (Entity.DOMAIN.equals(root.getType())) {
-      assets.addAll(grouped("domains.id", root, visibility));
-    } else if (Entity.DATA_PRODUCT.equals(root.getType())) {
-      assets.addAll(grouped("dataProducts.id", root, visibility));
-    }
-    return assets;
+    final Starts inside =
+        switch (root.getType()) {
+          case Entity.DOMAIN -> grouped("domains.id", root, visibility);
+          case Entity.DATA_PRODUCT -> grouped("dataProducts.id", root, visibility);
+          default -> types.isEmpty() ? NOTHING_INSIDE : inside(node, types, visibility);
+        };
+    final Set<LineageNode> assets = new LinkedHashSet<>(List.of(node));
+    assets.addAll(inside.assets());
+    return new Starts(assets, inside.cut());
   }
 
-  private List<LineageNode> grouped(
+  private Starts inside(
+      final LineageNode container, final Set<String> types, final WalkVisibility visibility) {
+    final int most = reads.budget().maxNodes();
+    final List<Integer> found = reads.inside(container, most);
+    return new Starts(
+        visibility.visible(found).stream()
+            .filter(asset -> types.contains(asset.entityType()))
+            .toList(),
+        found.size() == most);
+  }
+
+  private Starts grouped(
       final String field, final EntityReference group, final WalkVisibility visibility)
       throws IOException {
-    return visibility.visible(reads.keysOf(documents.withValue(field, group.getId().toString())));
+    final Set<UUID> found =
+        documents.withValue(field, group.getId().toString(), NOT_A_COLUMN).keySet();
+    return new Starts(
+        visibility.visible(reads.keysOf(found)), found.size() == LineageDocuments.MOST_FOUND);
   }
 
   private List<LineageEdge> carriedBy(final Collection<LineageNode> assets) {

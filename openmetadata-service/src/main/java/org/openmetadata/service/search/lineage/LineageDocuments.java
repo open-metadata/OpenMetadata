@@ -27,8 +27,15 @@ public interface LineageDocuments {
   /** Those of these assets that a search filter matches. */
   Set<UUID> matching(Collection<UUID> ids, String queryFilter) throws IOException;
 
-  /** The assets whose {@code field} holds {@code value}, up to what one search returns. */
-  Set<UUID> withValue(String field, String value) throws IOException;
+  /** As many as one search returns. */
+  int MOST_FOUND = 10_000;
+
+  /**
+   * The names, by id, of what matches {@code queryFilter} and holds {@code value} in {@code field},
+   * up to {@link #MOST_FOUND}. The filter has to say what is looked for: a column, a test case and a tag
+   * have documents of their own, and those of a few wide tables' columns fill one search.
+   */
+  Map<UUID, String> withValue(String field, String value, String queryFilter) throws IOException;
 
   /** How many of some assets have each value of a field, and how many have none. */
   record ValueCounts(Map<String, Integer> byValue, int without) {}

@@ -48,6 +48,18 @@ public record Impact(
         truncation.or(other::truncation));
   }
 
+  /** The same, known to be incomplete. */
+  Impact cutBy(final LineageTruncation limit) {
+    return new Impact(
+        reached,
+        nodes,
+        edges,
+        columnEdges,
+        unmapped,
+        hidden,
+        truncation.or(() -> Optional.of(limit)));
+  }
+
   /** Only these of the reached assets. The edges stay: they say how the assets are reached. */
   public Impact only(final Collection<Integer> kept) {
     final Map<Integer, ReachedAsset> left = new HashMap<>(reached);

@@ -18,6 +18,7 @@ import org.openmetadata.it.util.DenyPolicyPrincipals;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.lineage.AddLineage;
 import org.openmetadata.schema.api.lineage.ImpactDifferenceKind;
 import org.openmetadata.schema.api.lineage.ImpactResult;
@@ -42,6 +43,7 @@ import org.openmetadata.schema.api.lineage.SavedLineageAnalysis;
 import org.openmetadata.schema.api.lineage.UnusedAssets;
 import org.openmetadata.schema.api.lineage.UnusedAssetsRequest;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.type.ColumnLineage;
 import org.openmetadata.schema.type.EntitiesEdge;
 import org.openmetadata.schema.type.EntityLineage;
@@ -135,7 +137,9 @@ class LineageImpactIT {
     final LineageQuery query = new LineageQuery().withRoots(List.of(root(root)));
     assertEquals(names(last, middle), sorted(namesIn(ask(query))));
 
-    SdkClients.adminClient().tables().delete(middle.getId().toString(), Map.of("hardDelete", "false"));
+    SdkClients.adminClient()
+        .tables()
+        .delete(middle.getId().toString(), Map.of("hardDelete", "false"));
     assertEquals(List.of(), namesIn(ask(query)));
 
     SdkClients.adminClient().tables().restore(middle.getId().toString());
@@ -295,6 +299,35 @@ class LineageImpactIT {
   }
 
   @Test
+  void aDomain_standsForTheAssetsInIt(final TestNamespace ns) {
+    final String schema = schema(ns);
+    final Domain domain =
+        SdkClients.adminClient()
+            .domains()
+            .create(
+                new CreateDomain()
+                    .withName(ns.prefix("sales"))
+                    .withDescription("Holds one table")
+                    .withDomainType(CreateDomain.DomainType.AGGREGATE));
+    final Table inside = table(ns, schema, "inside");
+    final Table outside = table(ns, schema, "outside");
+    link(inside, outside);
+    SdkClients.adminClient()
+        .tables()
+        .update(
+            inside.getId().toString(), inside.withDomains(List.of(domain.getEntityReference())));
+    final LineageRoot root = new LineageRoot().withType(Entity.DOMAIN).withId(domain.getId());
+
+    // Which assets a domain holds is read from search, which hears of it a moment later.
+    Awaitility.await("the domain leads to what its table leads to")
+        .atMost(Duration.ofSeconds(60))
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    names(outside), namesIn(ask(new LineageQuery().withRoots(List.of(root))))));
+  }
+
+  @Test
   void anAssetThatNothingReads_isListedAsUnused(final TestNamespace ns) {
     final String schema = schema(ns);
     final Table read = table(ns, schema, "read");
@@ -305,8 +338,7 @@ class LineageImpactIT {
     Awaitility.await("the unread table is listed")
         .atMost(Duration.ofSeconds(60))
         .untilAsserted(
-            () ->
-                assertEquals(List.of(unread.getFullyQualifiedName()), unusedIn(schema)));
+            () -> assertEquals(List.of(unread.getFullyQualifiedName()), unusedIn(schema)));
   }
 
   private static List<Object> unusedIn(final String schema) {

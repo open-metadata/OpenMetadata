@@ -63,7 +63,7 @@ const UnusedTables = ({ found }: { found: UnusedAssets }) => {
         </Alert>
       )}
       <Typography data-testid="unused-total" size="text-sm" weight="medium">
-        {`${t('label.total')}: ${found.total}`}
+        {`${t('label.total')}: ${found.total.toLocaleString()}`}
       </Typography>
       <ul className="tw:flex tw:flex-col tw:gap-2">
         {found.data.map((table) => (

@@ -1693,10 +1693,16 @@ public class OSLineageGraphBuilder
   }
 
   @Override
-  public Set<UUID> withValue(final String field, final String value) throws IOException {
-    return documents(Map.of(field, Set.of(value)), null, List.of(ID_FIELD), List.of()).stream()
-        .map(document -> UUID.fromString(document.get(ID_FIELD).toString()))
-        .collect(Collectors.toSet());
+  public Map<UUID, String> withValue(
+      final String field, final String value, final String queryFilter) throws IOException {
+    return documents(
+            Map.of(field, Set.of(value)), queryFilter, List.of(ID_FIELD, FQN_FIELD), List.of())
+        .stream()
+        .collect(
+            Collectors.toMap(
+                document -> UUID.fromString(document.get(ID_FIELD).toString()),
+                document -> String.valueOf(document.get(FQN_FIELD)),
+                (name, again) -> name));
   }
 
   @Override

@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.openmetadata.schema.api.lineage.ImpactResult;
+import org.openmetadata.schema.api.lineage.LineageTruncation;
 import org.openmetadata.schema.api.lineage.UnmappedEdges;
 import org.openmetadata.service.lineage.model.LineageColumn;
 import org.openmetadata.service.lineage.model.LineageEdge;
@@ -36,12 +37,14 @@ public final class ImpactAnalyzer {
   public Impact analyze(final ImpactQuestion question) {
     final Impact whole = question.assets().isEmpty() ? Impact.NONE : ofAssets(question);
     final Impact partial = question.columns().isEmpty() ? Impact.NONE : ofColumns(question);
-    return withoutRoots(whole.and(partial), question);
+    final Impact found = withoutRoots(whole.and(partial), question);
+    return question.startsCut() ? found.cutBy(LineageTruncation.NODE_LIMIT) : found;
   }
 
   private static Impact withoutRoots(final Impact impact, final ImpactQuestion question) {
+    final Set<Integer> roots = question.roots();
     return impact.only(
-        impact.reached().keySet().stream().filter(node -> !question.isRoot(node)).collect(toSet()));
+        impact.reached().keySet().stream().filter(node -> !roots.contains(node)).collect(toSet()));
   }
 
   private Impact ofAssets(final ImpactQuestion question) {

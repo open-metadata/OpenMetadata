@@ -156,7 +156,7 @@ final class WalkProgress {
   }
 
   private Set<Integer> reachedBy(final List<LineageEdge> hop, final Seen seen) {
-    final int room = request.budget().maxNodes() - depths.size();
+    final int room = Math.max(0, request.budget().maxNodes() - depths.size());
     final Set<Integer> found = unseenIn(hop);
     found.retainAll(seen.visible().keySet());
     if (found.size() > room) {

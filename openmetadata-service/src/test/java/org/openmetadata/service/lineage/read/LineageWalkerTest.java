@@ -103,6 +103,16 @@ class LineageWalkerTest {
   }
 
   @Test
+  void moreStartsThanTheBudget_areCutShortAndNotRefused() {
+    final DrawnGraph graph = DrawnGraph.of(pair(1, 2), pair(3, 4));
+    final WalkBudget oneAsset = new WalkBudget(1, 1_000, Duration.ofSeconds(1));
+
+    final Walk walk = walk(graph, down(1).starts(Map.of(1, 0, 3, 0)).budget(oneAsset).build());
+
+    assertEquals(Optional.of(LineageTruncation.NODE_LIMIT), walk.truncation());
+  }
+
+  @Test
   void moreEdgesThanTheBudget_stopTheWalkAndSaySo() {
     final DrawnGraph graph = DrawnGraph.of(pair(1, 2), pair(1, 3), pair(1, 4));
     final WalkBudget twoEdges = new WalkBudget(1_000, 2, Duration.ofSeconds(1));
