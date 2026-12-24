@@ -10,6 +10,7 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 import org.awaitility.Awaitility;
 import org.jdbi.v3.core.statement.StatementContext;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -48,6 +49,11 @@ class LineageEdgeQueryBudgetIT {
   private static final String TABLE_ROW_BY_NAME = "from table_entity where fqnhash = :name";
   private static final String TAGS_BY_PREFIX =
       "where tu.targetfqnhash_lower like lower(:targetfqnhash)";
+  private static final String ANCESTOR_RELATIONS =
+      "from entity_relationship where toid = :entityid and toentity = :entitytype";
+  private static final String PARENT_LOOKUP =
+      "from entity_relationship where toid = :toid and toentity = :toentity";
+  private static final String ENTITY_TAGS = "from tag_usage where targetfqnhash in (";
   private static final RequestOptions JSON_PATCH =
       RequestOptions.builder().header("Content-Type", "application/json-patch+json").build();
   private static final String DESCRIPTION_PATCH =
@@ -115,6 +121,78 @@ class LineageEdgeQueryBudgetIT {
 
     assertNamedEndsResolvedOnce(caller, budget);
     assertEquals(1, budget.storedEdgeReads());
+  }
+
+  /** Both ends inherit their owners and domains from one schema, and no policy here reads a tag. */
+  @Test
+  void getById_loadsTheSharedAncestorsOnceAndNoTags(TestNamespace ns) {
+    EdgeTables edge = createEdge(ns, Caller.INGESTION_BOT);
+
+    AncestorReads reads =
+        ancestorReads(edge, client -> send(client, HttpMethod.GET, edgeReadByIdPath(edge), null));
+
+    assertEquals(new AncestorReads(1, 0, 0), reads);
+  }
+
+  @Test
+  void getByName_loadsTheSharedAncestorsOnceAndNoTags(TestNamespace ns) {
+    EdgeTables edge = createEdge(ns, Caller.INGESTION_BOT);
+
+    AncestorReads reads =
+        ancestorReads(edge, client -> send(client, HttpMethod.GET, edgeReadByNamePath(edge), null));
+
+    assertEquals(new AncestorReads(1, 0, 0), reads);
+  }
+
+  /** The write reads both ends again under its lock, each on its own, on top of the one check. */
+  @Test
+  void putById_authorizesBothEndsOnOneAncestorLoad(TestNamespace ns) {
+    EdgeTables edge = createEdge(ns, Caller.INGESTION_BOT);
+    AddLineage rewrite = addLineage(edge, new LineageDetails().withSqlQuery("select 1"));
+
+    AncestorReads reads =
+        ancestorReads(edge, client -> send(client, HttpMethod.PUT, LINEAGE_PATH, rewrite));
+
+    assertEquals(new AncestorReads(3, 0, 0), reads);
+  }
+
+  /** dbt patches by id every edge that already exists. A patch reads neither end again. */
+  @Test
+  void patchById_authorizesBothEndsOnOneAncestorLoad(TestNamespace ns) {
+    EdgeTables edge = createEdge(ns, Caller.INGESTION_BOT);
+    String path = LINEAGE_PATH + "/table/" + edge.from().getId() + "/table/" + edge.to().getId();
+
+    AncestorReads reads = ancestorReads(edge, client -> patch(client, path, DESCRIPTION_PATCH));
+
+    assertEquals(new AncestorReads(1, 0, 0), reads);
+  }
+
+  @Test
+  void deleteByName_authorizesBothEndsOnOneAncestorLoad(TestNamespace ns) {
+    EdgeTables edge = createEdge(ns, Caller.INGESTION_BOT);
+    String path = LINEAGE_PATH + byNamePath(edge);
+
+    AncestorReads reads =
+        ancestorReads(edge, client -> send(client, HttpMethod.DELETE, path, null));
+
+    assertEquals(new AncestorReads(3, 0, 0), reads);
+  }
+
+  /** What a request reads of the ancestors: loads of the schema, parents of the service, tags. */
+  private record AncestorReads(int schemaLoads, int serviceParentLookups, int tagReads) {}
+
+  private static AncestorReads ancestorReads(
+      EdgeTables edge, Consumer<OpenMetadataClient> request) {
+    String schemaId = edge.from().getDatabaseSchema().getId().toString();
+    String serviceId = edge.from().getService().getId().toString();
+    try (SqlQueryCounter schemaLoads =
+            SqlQueryCounter.forRequests(ANCESTOR_RELATIONS, bound(schemaId));
+        SqlQueryCounter serviceParents =
+            SqlQueryCounter.forRequests(PARENT_LOOKUP, bound(serviceId));
+        SqlQueryCounter tagReads = SqlQueryCounter.forRequests(ENTITY_TAGS)) {
+      request.accept(Caller.INGESTION_BOT.client());
+      return new AncestorReads(schemaLoads.count(), serviceParents.count(), tagReads.count());
+    }
   }
 
   @ParameterizedTest

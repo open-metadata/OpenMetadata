@@ -35,6 +35,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.UnaryOperator;
+import org.openmetadata.schema.api.VoteRequest;
 import org.openmetadata.schema.api.ai.CreateLLMModel;
 import org.openmetadata.schema.api.data.RestoreEntity;
 import org.openmetadata.schema.entity.ai.LLMModel;
@@ -417,6 +418,31 @@ public class LLMModelResource extends EntityResource<LLMModel, LLMModelRepositor
           @PathParam("userId")
           UUID userId) {
     return deleteFollowerInternal(securityContext, id, userId);
+  }
+
+  @PUT
+  @Path("/{id}/vote")
+  @Operation(
+      operationId = "updateVoteForLLMModel",
+      summary = "Update the caller's vote on this LLM model",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content =
+                @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = ChangeEvent.class))),
+        @ApiResponse(responseCode = "404", description = "LLM model for instance {id} is not found")
+      })
+  public Response updateVote(
+      @Context UriInfo uriInfo,
+      @Context SecurityContext securityContext,
+      @Parameter(description = "Id of the LLM model", schema = @Schema(type = "UUID"))
+          @PathParam("id")
+          UUID id,
+      @Valid VoteRequest request) {
+    return updateVoteInternal(securityContext, id, request);
   }
 
   @GET

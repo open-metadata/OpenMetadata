@@ -195,6 +195,7 @@ const RenameHeaderInput: FC<RenameHeaderInputProps> = ({
   return (
     <Box align="center" direction="row" gap={2}>
       <Input
+        aria-label={t('label.display-name')}
         className="tw:text-lg tw:font-bold"
         data-testid="rename-input"
         ref={inputRef}
