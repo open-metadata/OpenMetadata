@@ -37,6 +37,8 @@ export interface CustomPropertyQuickFilterProps {
   /** The applied filter: the serialised Elasticsearch query, or '' for none. */
   value: string;
   onApply: (value: string) => void;
+  /** Set when the surrounding provider offers one entity type's properties only. */
+  entityType?: EntityType;
   /** Pass both to open the popover from elsewhere, e.g. the applied filter's edit button. */
   isOpen?: boolean;
   onOpenChange?: (isOpen: boolean) => void;
@@ -47,6 +49,7 @@ export interface CustomPropertyQuickFilterProps {
 const CustomPropertyQuickFilter = ({
   value: appliedValue,
   onApply,
+  entityType = EntityType.ALL,
   isOpen: controlledIsOpen,
   onOpenChange,
   placement = 'bottom start',
@@ -121,7 +124,7 @@ const CustomPropertyQuickFilter = ({
           direction="col">
           <QueryBuilder
             buttonPreset={CUSTOM_PROPERTY_FILTER_BUTTON_PRESET}
-            entityType={EntityType.ALL}
+            entityType={entityType}
             fields={fields}
             rootField={EntityReferenceFields.EXTENSION}
             showCountPreview={false}

@@ -69,6 +69,7 @@ export const useDomainListingData = ({
     nameLabelKey: 'label.domain',
     basePath: domainBasePath,
     enableNlq,
+    enableCustomPropertyFilter: true,
     pageSize,
     pageSizeOptions,
   });

@@ -416,7 +416,8 @@ describe('parseExploreQueryFilterParam', () => {
     ['a value that is not JSON', '{not json'],
     ['JSON that is neither', '{"some":"value"}'],
     ['a filter with no query', '{"query":null}'],
-    ['a list of values', ['{"query":{}}']],
+    ['a filter with an empty query', '{"query":{}}'],
+    ['a list of values', ['{"query":{"term":{"a":"b"}}}']],
   ])('reads nothing from %s', (_name, value) => {
     expect(parseExploreQueryFilterParam(value)).toEqual({});
   });

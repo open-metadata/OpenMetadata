@@ -27,6 +27,8 @@ import { showErrorToast } from '../../../../utils/ToastUtils';
 export interface DataFetchingConfig<T, SI extends SearchIndex> {
   searchIndex: SI;
   baseFilter?: string;
+  /** The applied Custom Properties filter, as `UrlState` holds it. */
+  customPropertyFilter?: string;
   pageSize?: number;
   transform: (data: SearchResponse<SearchIndexValue<SI>>) => T[];
   /** Use the NLQ endpoint instead of plain ES. Ignored for an empty term. */
@@ -62,6 +64,7 @@ export const useDataFetching = <
   const {
     searchIndex,
     baseFilter = '',
+    customPropertyFilter,
     pageSize = PAGE_SIZE_BASE,
     transform,
     useNlq = false,
@@ -69,8 +72,8 @@ export const useDataFetching = <
 
   const buildESQuery = useCallback(
     (filters: Record<string, string[]>): Record<string, unknown> =>
-      domainBuildESQuery(filters, baseFilter),
-    [baseFilter]
+      domainBuildESQuery(filters, baseFilter, customPropertyFilter),
+    [baseFilter, customPropertyFilter]
   );
 
   // Only the newest request may write state: NLQ is slower and more variable

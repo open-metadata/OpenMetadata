@@ -14,6 +14,7 @@ Source connection handler
 """
 
 from copy import deepcopy
+from typing import Any
 
 from sqlalchemy.engine import Engine
 
@@ -57,8 +58,19 @@ class PinotDBConnection(BaseConnection[PinotDBConnectionConfig, Engine]):
         return create_generic_db_connection(
             connection=connection_copy,
             get_connection_url_fn=self.get_connection_url,
-            get_connection_args_fn=get_connection_args_common,
+            get_connection_args_fn=self.get_connection_args,
         )
+
+    @staticmethod
+    def get_connection_args(connection: PinotDBConnectionConfig) -> dict[str, Any]:
+        args = get_connection_args_common(connection)
+        multistage = args.get("use_multistage_engine")
+        # Pinot treats nonempty strings, including "false", as enabling the engine.
+        if isinstance(multistage, str):
+            normalized = multistage.strip().lower()
+            if normalized in ("true", "false"):
+                args["use_multistage_engine"] = normalized == "true"
+        return args
 
     @staticmethod
     def get_connection_url(connection: PinotDBConnectionConfig) -> str:
