@@ -21,6 +21,7 @@ from typing import Any, cast
 from sqlalchemy import inspect
 
 from metadata.profiler.processor.runner import QueryRunner
+from metadata.utils.sqlalchemy_utils import compile_literal_sql
 
 FAILED_ROW_SAMPLE_SIZE = 50
 
@@ -77,7 +78,12 @@ class SQARowSamplerMixin:
             query = self.runner._select_from_sample(*cols)
             query = query.filter(_filter)
 
-        self._inspection_query = str(query.statement.compile(compile_kwargs={"literal_binds": True}))
+        bind = query.session.get_bind()
+        self._inspection_query = compile_literal_sql(
+            query.statement,
+            bind.dialect,
+            schema_translate_map=bind.get_execution_options().get("schema_translate_map"),
+        )
 
         rows = query.limit(FAILED_ROW_SAMPLE_SIZE).all()
         return [col.name for col in cols], [list(row) for row in rows]
