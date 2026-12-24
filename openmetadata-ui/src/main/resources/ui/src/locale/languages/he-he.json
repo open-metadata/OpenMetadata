@@ -1604,6 +1604,7 @@
     "filter": "סנן",
     "filter-audit-logs": "סנן יומני ביקורת",
     "filter-by-entity-type": "סנן לפי סוג ישות",
+    "filter-entity": "סנן {{entity}}",
     "filter-pattern": "תבנית סינון",
     "filter-pattern-plural": "תבניות סינון",
     "filter-plural": "סננים",

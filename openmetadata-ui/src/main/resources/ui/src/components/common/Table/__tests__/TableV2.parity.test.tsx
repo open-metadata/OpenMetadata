@@ -73,7 +73,7 @@ const coreAdapter: ParityAdapter = {
     return cell ? Number.parseFloat(cell.style.paddingLeft || '0') : 0;
   },
   openFilter: () => {
-    press(screen.getByLabelText('filter'));
+    press(screen.getByLabelText(/^label\.filter/));
   },
   queryPageSizeControl: () => screen.queryByTestId('rows-per-page-dropdown'),
   getSelectAllControl: () =>
@@ -1014,7 +1014,7 @@ describe('TableV2 — controlled column filters', () => {
       />
     );
 
-    press(screen.getByRole('button', { name: /filter/i }));
+    press(screen.getByRole('button', { name: /^label\.filter/ }));
     fireEvent.click(screen.getByTestId('filter-apply'));
 
     expect(onChange).toHaveBeenCalledTimes(1);
@@ -1044,7 +1044,7 @@ describe('TableV2 — controlled column filters', () => {
       />
     );
 
-    press(screen.getAllByRole('button', { name: /filter/i })[0]);
+    press(screen.getAllByRole('button', { name: /^label\.filter/ })[0]);
     fireEvent.click(screen.getAllByTestId('filter-apply')[0]);
 
     // Confirming the first column must not clear the second, untouched one.
@@ -1066,7 +1066,7 @@ describe('TableV2 — controlled column filters', () => {
       />
     );
 
-    press(screen.getByRole('button', { name: /filter/i }));
+    press(screen.getByRole('button', { name: /^label\.filter/ }));
     fireEvent.click(screen.getByTestId('filter-apply'));
 
     expect(
@@ -1086,11 +1086,175 @@ describe('TableV2 — controlled column filters', () => {
       />
     );
 
-    press(screen.getByRole('button', { name: /filter/i }));
+    press(screen.getByRole('button', { name: /^label\.filter/ }));
     fireEvent.click(screen.getByTestId('filter-apply'));
 
     expect(screen.getByText('bravo')).toBeInTheDocument();
     expect(screen.queryByText('alpha')).toBeNull();
+  });
+
+  it('names the column in the filter button and falls back without a text title', () => {
+    render(
+      <TableV2
+        columns={[
+          filterColumn(null),
+          {
+            ...filterColumn(null),
+            dataIndex: 'other',
+            key: 'other',
+            title: <span>Other</span>,
+          },
+        ]}
+        dataSource={ROWS}
+        pagination={false}
+        rowKey="name"
+      />
+    );
+
+    expect(
+      screen.getByRole('button', { name: 'label.filter-entity' })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'label.filter' })
+    ).toBeInTheDocument();
+  });
+
+  it('shows clear all only while a filter is active', () => {
+    render(
+      <TableV2
+        columns={[{ ...filterColumn(null), filteredValue: undefined }]}
+        dataSource={ROWS}
+        pagination={false}
+        rowKey="name"
+      />
+    );
+
+    expect(screen.queryByTestId('clear-all-filters')).toBeNull();
+
+    press(screen.getByRole('button', { name: /^label\.filter/ }));
+    fireEvent.click(screen.getByTestId('filter-apply'));
+
+    expect(screen.queryByText('alpha')).toBeNull();
+
+    press(screen.getByTestId('clear-all-filters'));
+
+    expect(screen.getByText('alpha')).toBeInTheDocument();
+    expect(screen.getByText('bravo')).toBeInTheDocument();
+    expect(screen.queryByTestId('clear-all-filters')).toBeNull();
+  });
+
+  it('reports every filterable column as null on clear all', () => {
+    const onChange = jest.fn();
+    render(
+      <TableV2
+        columns={[
+          filterColumn(['alpha']),
+          {
+            ...filterColumn(['bravo']),
+            dataIndex: 'other',
+            key: 'other',
+            title: 'Other',
+          },
+          { dataIndex: 'plain', key: 'plain', title: 'Plain' },
+        ]}
+        dataSource={ROWS}
+        pagination={false}
+        rowKey="name"
+        onChange={onChange}
+      />
+    );
+
+    press(screen.getByTestId('clear-all-filters'));
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange.mock.calls[0][1]).toEqual({ name: null, other: null });
+    expect(onChange.mock.calls[0][3]).toEqual(
+      expect.objectContaining({ action: 'filter' })
+    );
+  });
+
+  it('keeps a controlled filter the parent still applies after clear all', () => {
+    const onChange = jest.fn();
+    render(
+      <TableV2
+        columns={[
+          filterColumn(['alpha']),
+          {
+            ...filterColumn(null),
+            dataIndex: 'other',
+            filteredValue: undefined,
+            key: 'other',
+            title: 'Other',
+          },
+        ]}
+        dataSource={ROWS}
+        pagination={false}
+        rowKey="name"
+        onChange={onChange}
+      />
+    );
+
+    press(screen.getByTestId('clear-all-filters'));
+    press(screen.getAllByRole('button', { name: 'label.filter-entity' })[1]);
+    fireEvent.click(screen.getByTestId('filter-apply'));
+
+    expect(onChange.mock.calls.at(-1)?.[1]).toEqual({
+      name: ['alpha'],
+      other: ['bravo'],
+    });
+  });
+
+  it('carries the active filters when the sort changes', () => {
+    const onChange = jest.fn();
+    render(
+      <TableV2
+        columns={[
+          filterColumn(['alpha']),
+          {
+            dataIndex: 'count',
+            key: 'count',
+            sorter: true,
+            title: 'Count',
+          },
+        ]}
+        dataSource={ROWS}
+        pagination={false}
+        rowKey="name"
+        onChange={onChange}
+      />
+    );
+
+    fireEvent.click(screen.getByText('Count'));
+
+    expect(onChange.mock.calls[0][1]).toEqual({ name: ['alpha'] });
+    expect(onChange.mock.calls[0][2]).toEqual(
+      expect.objectContaining({ order: 'ascend' })
+    );
+    expect(
+      (onChange.mock.calls[0][3].currentDataSource as { name: string }[]).map(
+        (r) => r.name
+      )
+    ).toEqual(['alpha']);
+  });
+
+  it('carries the active filters when the page changes', () => {
+    const onChange = jest.fn();
+    render(
+      <TableV2
+        columns={[filterColumn(['alpha'])]}
+        dataSource={ROWS}
+        pagination={{ current: 1, pageSize: 10, total: 40 }}
+        rowKey="name"
+        onChange={onChange}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId('next'));
+
+    expect(onChange.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ current: 2 })
+    );
+    expect(onChange.mock.calls[0][1]).toEqual({ name: ['alpha'] });
   });
 });
 

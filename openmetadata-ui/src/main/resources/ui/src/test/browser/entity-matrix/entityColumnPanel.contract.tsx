@@ -416,12 +416,13 @@ export const describeColumnPanelFlows = (label: EntityLabel) => {
               .getByRole('columnheader', { name: /^Tags\b/ })
               .getByTestId('filter-icon')
           );
-          const dropdown = page.getByTestId('filter-dropdown');
+          const menu = page.getByTestId('drop-down-menu');
           await userEvent.click(
-            dropdown.getByText('Personal Data Personal', { exact: true })
+            menu.getByText('Personal Data Personal', { exact: true })
           );
+          await userEvent.keyboard('{Escape}');
 
-          await expect.element(dropdown).not.toBeInTheDocument();
+          await expect.element(menu).not.toBeInTheDocument();
         };
 
         expect(other).toBeTruthy();

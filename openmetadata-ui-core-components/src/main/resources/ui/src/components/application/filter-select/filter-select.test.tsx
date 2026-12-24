@@ -19,6 +19,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
+import { CheckboxContext } from 'react-aria-components';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { FilterSelect } from './filter-select';
@@ -252,6 +253,31 @@ describe('FilterSelect', () => {
       showSelectAll: true,
       nullOption: { value: 'OM_NULL_FIELD', label: 'No Service' },
     });
+
+    fireEvent.click(screen.getByLabelText('Select all'));
+
+    expect(onChange).toHaveBeenCalledWith([
+      'snowflake',
+      'bigquery',
+      'redshift',
+    ]);
+  });
+
+  it('select all works inside a slotted checkbox context, like a table header', () => {
+    const onChange = vi.fn();
+
+    render(
+      <CheckboxContext.Provider value={{ slots: { selection: {} } }}>
+        <FilterSelect
+          isOpen
+          showSelectAll
+          label="Service"
+          options={OPTIONS}
+          selectedValues={[]}
+          onChange={onChange}
+        />
+      </CheckboxContext.Provider>
+    );
 
     fireEvent.click(screen.getByLabelText('Select all'));
 

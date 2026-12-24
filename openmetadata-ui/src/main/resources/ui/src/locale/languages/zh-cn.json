@@ -1604,6 +1604,7 @@
     "filter": "过滤",
     "filter-audit-logs": "过滤审核日志",
     "filter-by-entity-type": "按实体类型过滤",
+    "filter-entity": "过滤{{entity}}",
     "filter-pattern": "过滤条件",
     "filter-pattern-plural": "过滤模式",
     "filter-plural": "过滤",

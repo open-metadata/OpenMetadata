@@ -1604,6 +1604,7 @@
     "filter": "篩選",
     "filter-audit-logs": "篩選稽核記錄",
     "filter-by-entity-type": "依實體類型篩選",
+    "filter-entity": "篩選 {{entity}}",
     "filter-pattern": "篩選模式",
     "filter-pattern-plural": "篩選模式",
     "filter-plural": "篩選器",

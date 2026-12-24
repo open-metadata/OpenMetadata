@@ -11,7 +11,6 @@
  *  limitations under the License.
  */
 import test, { expect, Page } from '@playwright/test';
-import { startCase } from 'lodash';
 import { getServiceSearchIndexMappings } from '../../constant/service';
 import { GlobalSettingOptions } from '../../constant/settings';
 import { ApiServiceClass } from '../../support/entity/service/ApiServiceClass';
@@ -38,16 +37,16 @@ const serviceCell = (page: Page, name: string) =>
     .or(page.getByRole('gridcell', { name }))
     .or(page.getByRole('cell', { name }));
 
-// The Type column filter is a TableV2 column filter: TableV2 wraps the
-// dropdown body in `data-testid="filter-dropdown"`. ColumnFilter renders core
-// checkboxes labelled with the start-cased value; the visible label is clicked
-// because the checkbox input itself is visually hidden.
-// Clicking a checkbox calls confirm() → applies the filter and closes the dropdown.
+// The Type column filter opens the shared FilterSelect menu, whose rows carry
+// the raw service type as their test id. It stays open across toggles, so the
+// helper closes it before the next step.
 const toggleServiceTypeFilter = async (page: Page, serviceType: string) => {
   await page.getByTestId('filter-icon').click();
-  const dropdown = page.getByTestId('filter-dropdown');
-  await expect(dropdown).toBeVisible();
-  await dropdown.getByText(startCase(serviceType), { exact: true }).click();
+  const menu = page.getByTestId('drop-down-menu');
+  await expect(menu).toBeVisible();
+  await menu.getByTestId(serviceType).click();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
 };
 
 test.describe('Service Listing', () => {

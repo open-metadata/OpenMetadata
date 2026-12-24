@@ -105,7 +105,6 @@ import {
 import Table from '../../common/Table/TableV2';
 import ToggleExpandButton from '../../common/ToggleExpandButton/ToggleExpandButton';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
-import { ColumnFilter } from '../../Database/ColumnFilter/ColumnFilter.component';
 import { getCustomPropertyColumns } from '../../Database/SchemaTable/ColumnCustomPropertyCell.utils';
 import TableDescription from '../../Database/TableDescription/TableDescription.component';
 import TableTags from '../../Database/TableTags/TableTags.component';
@@ -669,7 +668,6 @@ const TopicSchemaFields: FC<TopicSchemaFieldsProps> = ({
         filterIcon: columnFilterIcon,
         render: renderClassificationTags,
         filters: tagFilter.Classification,
-        filterDropdown: ColumnFilter,
         filteredValue: tagFilterState[TABLE_COLUMNS_KEYS.TAGS] ?? null,
       },
       {
@@ -680,7 +678,6 @@ const TopicSchemaFields: FC<TopicSchemaFieldsProps> = ({
         filterIcon: columnFilterIcon,
         render: renderGlossaryTags,
         filters: tagFilter.Glossary,
-        filterDropdown: ColumnFilter,
         filteredValue: tagFilterState[TABLE_COLUMNS_KEYS.GLOSSARY] ?? null,
       },
       ...customPropertyColumns,

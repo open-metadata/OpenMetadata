@@ -41,11 +41,14 @@
  */
 
 import {
+  Button,
   ButtonUtility,
+  FilterSelect,
   MUTED_TABLE_SURFACE_CLASSES,
   PaginationCardWithControls,
   Popover,
   Table as UntitledTable,
+  type FilterSelectOption,
 } from '@openmetadata/ui-core-components';
 import {
   ChevronDown,
@@ -53,7 +56,8 @@ import {
   Search,
 } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
-import { isEmpty, isEqual, noop } from 'lodash';
+import type { TFunction } from 'i18next';
+import { isEmpty, isEqual, noop, startCase } from 'lodash';
 import type { ComponentProps, MouseEvent } from 'react';
 import React, {
   forwardRef,
@@ -95,6 +99,7 @@ import type {
   TablePaginationConfig,
 } from './Table.interface';
 import {
+  ColumnFilterItem,
   TableColumnDropdownList,
   TableComponentProps,
 } from './Table.interface';
@@ -359,13 +364,100 @@ const renderColumnHeaderTitle = <T,>(
     resolveColumnTitle(col, propsColumns)
   );
 
+/** Names the column in its filter button when the column title is plain text. */
+const getFilterLabel = <T,>(col: ColumnType<T>, t: TFunction): string =>
+  typeof col.title === 'string' && col.title
+    ? t('label.filter-entity', { entity: col.title })
+    : t('label.filter');
+
+const toFilterOption = (filter: ColumnFilterItem): FilterSelectOption => {
+  const text = typeof filter.text === 'string' ? filter.text : undefined;
+
+  return {
+    value: String(filter.value),
+    label: filter.isDisplayLabel || !text ? filter.text : startCase(text),
+    textValue: text ?? String(filter.value),
+  };
+};
+
+const toFilterKeys = (
+  filters: ColumnFilterItem[],
+  values: string[]
+): React.Key[] =>
+  filters
+    .filter((filter) => values.includes(String(filter.value)))
+    .map((filter) => filter.value as React.Key);
+
+const stopHeaderEvent = (e: React.SyntheticEvent) => e.stopPropagation();
+
+/** Keeps clicks in a header control and its portalled menu from reaching the header's sort press. */
+const HeaderControlBoundary = ({ children }: { children: ReactNode }) => (
+  // eslint-disable-next-line jsx-a11y/no-static-element-interactions
+  <span
+    className="tw:inline-flex"
+    onClick={stopHeaderEvent}
+    onKeyDown={stopHeaderEvent}
+    onMouseDown={stopHeaderEvent}
+    onPointerDown={stopHeaderEvent}>
+    {children}
+  </span>
+);
+
+/** The column's filter options in the shared FilterSelect, anchored to the header's filter button. */
+const HeaderFilterSelect = ({
+  icon,
+  label,
+  filters,
+  selectedKeys,
+  isOpen,
+  emptyState,
+  onOpenChange,
+  onChange,
+}: {
+  icon: ReactNode;
+  label: string;
+  filters: ColumnFilterItem[];
+  selectedKeys: React.Key[];
+  isOpen: boolean;
+  emptyState: string;
+  onOpenChange: (open: boolean) => void;
+  onChange: (keys: React.Key[]) => void;
+}) => (
+  <HeaderControlBoundary>
+    <FilterSelect
+      hideCounts
+      searchable
+      showSelectAll
+      commitMode="immediate"
+      emptyState={emptyState}
+      isOpen={isOpen}
+      label={label}
+      options={filters.map(toFilterOption)}
+      selectedValues={selectedKeys.map(String)}
+      trigger={
+        <ButtonUtility
+          aria-label={label}
+          className="tw:ml-1"
+          data-testid="filter-trigger"
+          icon={icon}
+          size="xs"
+        />
+      }
+      onChange={(values) => onChange(toFilterKeys(filters, values))}
+      onOpenChange={onOpenChange}
+    />
+  </HeaderControlBoundary>
+);
+
 const HeaderFilterTrigger = ({
   icon,
+  label,
   isOpen,
   onOpenChange,
   children,
 }: {
   icon: ReactNode;
+  label: string;
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
   children: ReactNode;
@@ -373,15 +465,9 @@ const HeaderFilterTrigger = ({
   const triggerRef = useRef<HTMLButtonElement>(null);
 
   return (
-    // eslint-disable-next-line jsx-a11y/no-static-element-interactions
-    <span
-      className="tw:inline-flex"
-      onClick={(e) => e.stopPropagation()}
-      onKeyDown={(e) => e.stopPropagation()}
-      onMouseDown={(e) => e.stopPropagation()}
-      onPointerDown={(e) => e.stopPropagation()}>
+    <HeaderControlBoundary>
       <ButtonUtility
-        aria-label="filter"
+        aria-label={label}
         className="tw:ml-1"
         data-testid="filter-trigger"
         icon={icon}
@@ -391,7 +477,7 @@ const HeaderFilterTrigger = ({
       />
       {/* offset 8 is react-aria's default, which the filter opened at before core. */}
       <Popover
-        aria-label="filter"
+        aria-label={label}
         isOpen={isOpen}
         offset={8}
         placement="bottom right"
@@ -399,7 +485,7 @@ const HeaderFilterTrigger = ({
         onOpenChange={onOpenChange}>
         {children}
       </Popover>
-    </span>
+    </HeaderControlBoundary>
   );
 };
 
@@ -618,6 +704,7 @@ const recordMatchesActiveFilters = <T,>(
   });
 
 interface TableToolbarProps {
+  clearFilters?: ReactNode;
   columnCustomize: ReactNode;
   extraTableFilters?: ReactNode;
   extraTableFiltersClassName?: string;
@@ -627,6 +714,7 @@ interface TableToolbarProps {
 
 /** Search box and extra/customize-column filters row above the table. */
 const TableToolbar = ({
+  clearFilters,
   columnCustomize,
   extraTableFilters,
   extraTableFiltersClassName,
@@ -649,7 +737,7 @@ const TableToolbar = ({
           />
         </div>
       )}
-      {(extraTableFilters || columnCustomize) && (
+      {(clearFilters || extraTableFilters || columnCustomize) && (
         <div
           className={classNames(
             // min-w-0: else the row takes min-content width and overflows the clip.
@@ -657,6 +745,7 @@ const TableToolbar = ({
             extraTableFiltersClassName
           )}
           style={{ flex: 1 }}>
+          {clearFilters}
           {extraTableFilters}
           {columnCustomize}
         </div>
@@ -685,6 +774,7 @@ const TableToolbarSection = ({
     <div
       className={classNames('p-x-md', {
         'p-y-md':
+          toolbarProps.clearFilters ||
           toolbarProps.searchProps ||
           toolbarProps.extraTableFilters ||
           toolbarProps.columnCustomize,
@@ -1225,7 +1315,7 @@ const TableV2 = <T extends object>(
     [sortedDataSource, propsColumns, columnKeys]
   );
 
-  const filteredDataSource = useMemo((): T[] => {
+  const appliedFilterState = useMemo((): Record<string, React.Key[]> => {
     // Controlled columns override the draft — `filteredValue` is the state of
     // record wherever a call site provides it.
     const merged: Record<string, React.Key[]> = { ...filterState };
@@ -1235,32 +1325,63 @@ const TableV2 = <T extends object>(
       }
     });
 
-    return applyColumnFilters(merged);
-  }, [applyColumnFilters, filterState, controlledFilterState]);
+    return merged;
+  }, [filterState, controlledFilterState]);
+
+  const filteredDataSource = useMemo(
+    (): T[] => applyColumnFilters(appliedFilterState),
+    [applyColumnFilters, appliedFilterState]
+  );
+
+  const filterableColumnKeys = useMemo(
+    () =>
+      (rest.columns ?? []).flatMap((col, idx) => {
+        const c = col as ColumnType<T>;
+
+        return c.filters || c.filterDropdown
+          ? [String(c.key ?? c.dataIndex ?? idx)]
+          : [];
+      }),
+    [rest.columns]
+  );
 
   // AntD's `onChange` filter map: every filterable column keyed by
   // `key ?? dataIndex`, active columns carrying their keys and inactive ones
   // null — the filteredValue call sites read the next state off this argument.
+  // A controlled column the user never opened has no draft entry; its
+  // filteredValue must still be reported, or a parent syncing from this map
+  // clears the untouched filter.
+  const toFilterMap = useCallback(
+    (state: Record<string, React.Key[]>) => {
+      const filters: Record<string, FilterValue | null> = {};
+      const effective: Record<string, React.Key[]> = {};
+      filterableColumnKeys.forEach((key) => {
+        const keys = state[key] ?? controlledFilterState[key] ?? [];
+        effective[key] = keys;
+        filters[key] = keys.length ? (keys as FilterValue) : null;
+      });
+
+      return { filters, effective };
+    },
+    [filterableColumnKeys, controlledFilterState]
+  );
+
+  const currentFilters = useMemo(
+    () => toFilterMap(appliedFilterState).filters,
+    [toFilterMap, appliedFilterState]
+  );
+
+  const hasActiveFilters = useMemo(
+    () => Object.values(currentFilters).some(Boolean),
+    [currentFilters]
+  );
+
   const reportFilterChange = useCallback(
     (nextState: Record<string, React.Key[]>) => {
       if (!onTableChange) {
         return;
       }
-      const filters: Record<string, FilterValue | null> = {};
-      const effectiveNext: Record<string, React.Key[]> = {};
-      (rest.columns ?? []).forEach((col, idx) => {
-        const c = col as ColumnType<T>;
-        if (!c.filters && !c.filterDropdown) {
-          return;
-        }
-        const key = String(c.key ?? c.dataIndex ?? idx);
-        // A controlled column the user never opened has no draft entry — its
-        // filteredValue must still be reported, or a parent syncing from this
-        // map clears the untouched filter.
-        const keys = nextState[key] ?? controlledFilterState[key] ?? [];
-        effectiveNext[key] = keys;
-        filters[key] = keys.length ? (keys as FilterValue) : null;
-      });
+      const { filters, effective: effectiveNext } = toFilterMap(nextState);
       onTableChange(
         {} as TablePaginationConfig,
         filters,
@@ -1274,8 +1395,34 @@ const TableV2 = <T extends object>(
         } as TableCurrentDataSource<T>
       );
     },
-    [onTableChange, rest.columns, controlledFilterState, applyColumnFilters]
+    [onTableChange, toFilterMap, applyColumnFilters]
   );
+
+  const filterIconOf = useCallback(
+    (col: ColumnType<T>, filterKey: string): ReactNode =>
+      typeof col.filterIcon === 'function'
+        ? col.filterIcon(Boolean(effectiveFilterOf(filterKey).length))
+        : col.filterIcon ?? null,
+    [effectiveFilterOf]
+  );
+
+  const handleFilterSelectChange = useCallback(
+    (filterKey: string, keys: React.Key[]) => {
+      filterDraftRef.current = { ...filterDraftRef.current, [filterKey]: keys };
+      setFilterSelectedKeys(filterKey, keys);
+      reportFilterChange({ ...filterState, ...filterDraftRef.current });
+    },
+    [filterState, setFilterSelectedKeys, reportFilterChange]
+  );
+
+  const handleClearAllFilters = useCallback(() => {
+    const cleared = Object.fromEntries(
+      filterableColumnKeys.map((key) => [key, [] as React.Key[]])
+    );
+    filterDraftRef.current = {};
+    setFilterState({});
+    reportFilterChange(cleared);
+  }, [filterableColumnKeys, reportFilterChange]);
 
   const currentPage =
     clientPagination?.controlledCurrent ?? internalCurrentPage;
@@ -1294,7 +1441,7 @@ const TableV2 = <T extends object>(
           pageSize: clientPagination?.pageSize ?? DEFAULT_PAGE_SIZE,
           total: clientPagination?.serverTotal ?? filteredDataSource.length,
         } as TablePaginationConfig,
-        {} as Record<string, FilterValue | null>,
+        currentFilters,
         {} as SorterResult<T>,
         {
           currentDataSource: filteredDataSource,
@@ -1302,7 +1449,7 @@ const TableV2 = <T extends object>(
         } as TableCurrentDataSource<T>
       );
     },
-    [onTableChange, clientPagination, filteredDataSource]
+    [onTableChange, clientPagination, filteredDataSource, currentFilters]
   );
 
   /**
@@ -1324,7 +1471,7 @@ const TableV2 = <T extends object>(
           pageSize: size,
           total: clientPagination?.serverTotal ?? filteredDataSource.length,
         } as TablePaginationConfig,
-        {} as Record<string, FilterValue | null>,
+        currentFilters,
         {} as SorterResult<T>,
         {
           currentDataSource: filteredDataSource,
@@ -1332,7 +1479,7 @@ const TableV2 = <T extends object>(
         } as TableCurrentDataSource<T>
       );
     },
-    [clientPagination, onTableChange, filteredDataSource]
+    [clientPagination, onTableChange, filteredDataSource, currentFilters]
   );
 
   const pagedDataSource = useMemo((): T[] => {
@@ -1611,7 +1758,7 @@ const TableV2 = <T extends object>(
           pageSize: clientPagination?.pageSize ?? 10,
           total: filteredDataSource.length,
         } as TablePaginationConfig,
-        {} as Record<string, FilterValue | null>,
+        currentFilters,
         {
           column: clickedColumn,
           columnKey: reportedKey,
@@ -1619,7 +1766,7 @@ const TableV2 = <T extends object>(
           order: reportedOrder,
         } as SorterResult<T>,
         {
-          currentDataSource: (rest.dataSource ?? []) as T[],
+          currentDataSource: filteredDataSource,
           action: 'sort',
         } as TableCurrentDataSource<T>
       );
@@ -1627,13 +1774,13 @@ const TableV2 = <T extends object>(
     [
       onTableChange,
       propsColumns,
-      rest.dataSource,
-      filteredDataSource.length,
+      filteredDataSource,
       internalCurrentPage,
       clientPagination,
       effectiveSort,
       columnIds,
       columnKeys,
+      currentFilters,
     ]
   );
 
@@ -1784,6 +1931,17 @@ const TableV2 = <T extends object>(
       )}
       ref={ref}>
       <TableToolbarSection
+        clearFilters={
+          hasActiveFilters ? (
+            <Button
+              color="link-gray"
+              data-testid="clear-all-filters"
+              size="sm"
+              onPress={handleClearAllFilters}>
+              {t('label.clear-filter-plural')}
+            </Button>
+          ) : null
+        }
         columnCustomize={
           isCustomizeColumnEnable ? (
             <ColumnCustomizeDropdown
@@ -1969,61 +2127,73 @@ const TableV2 = <T extends object>(
                         )}
                         data-testid="column-header-content">
                         {renderColumnHeaderTitle(colType, propsColumns)}
-                        {Boolean(colType.filters || colType.filterDropdown) && (
-                          <HeaderFilterTrigger
-                            icon={
-                              typeof colType.filterIcon === 'function'
-                                ? colType.filterIcon(
-                                    Boolean(effectiveFilterOf(filterKey).length)
-                                  )
-                                : colType.filterIcon ?? null
-                            }
+                        {colType.filters ? (
+                          <HeaderFilterSelect
+                            emptyState={t('label.no-data-found')}
+                            filters={colType.filters}
+                            icon={filterIconOf(colType, filterKey)}
                             isOpen={openFilterKey === colKey}
+                            label={getFilterLabel(colType, t)}
+                            selectedKeys={effectiveFilterOf(filterKey)}
+                            onChange={(keys) =>
+                              handleFilterSelectChange(filterKey, keys)
+                            }
                             onOpenChange={(isOpen) =>
                               setOpenFilterKey(isOpen ? colKey : null)
-                            }>
-                            <div
-                              // Caps at ~264px and scrolls, like the filter
-                              // dropdown it replaced.
-                              className="tw:max-h-[264px] tw:max-w-80 tw:overflow-auto"
-                              data-testid="filter-dropdown"
-                              style={{ minWidth: '200px' }}>
-                              {typeof colType.filterDropdown === 'function'
-                                ? colType.filterDropdown({
-                                    prefixCls: '',
-                                    setSelectedKeys: (keys) => {
-                                      filterDraftRef.current = {
-                                        ...filterDraftRef.current,
-                                        [filterKey]: keys,
-                                      };
-                                      setFilterSelectedKeys(filterKey, keys);
-                                    },
-                                    selectedKeys: effectiveFilterOf(filterKey),
-                                    confirm: () => {
-                                      reportFilterChange({
-                                        ...filterState,
-                                        ...filterDraftRef.current,
-                                      });
-                                      setOpenFilterKey(null);
-                                    },
-                                    clearFilters: () => {
-                                      filterDraftRef.current = {
-                                        ...filterDraftRef.current,
-                                        [filterKey]: [],
-                                      };
-                                      clearFilterKeys(filterKey);
-                                      reportFilterChange({
-                                        ...filterState,
-                                        ...filterDraftRef.current,
-                                      });
-                                    },
-                                    filters: colType.filters,
-                                    visible: true,
-                                    close: () => setOpenFilterKey(null),
-                                  })
-                                : colType.filterDropdown}
-                            </div>
-                          </HeaderFilterTrigger>
+                            }
+                          />
+                        ) : (
+                          colType.filterDropdown && (
+                            <HeaderFilterTrigger
+                              icon={filterIconOf(colType, filterKey)}
+                              isOpen={openFilterKey === colKey}
+                              label={getFilterLabel(colType, t)}
+                              onOpenChange={(isOpen) =>
+                                setOpenFilterKey(isOpen ? colKey : null)
+                              }>
+                              <div
+                                // Caps at ~264px and scrolls, like the filter
+                                // dropdown it replaced.
+                                className="tw:max-h-[264px] tw:min-w-50 tw:max-w-80 tw:overflow-auto"
+                                data-testid="filter-dropdown">
+                                {typeof colType.filterDropdown === 'function'
+                                  ? colType.filterDropdown({
+                                      prefixCls: '',
+                                      setSelectedKeys: (keys) => {
+                                        filterDraftRef.current = {
+                                          ...filterDraftRef.current,
+                                          [filterKey]: keys,
+                                        };
+                                        setFilterSelectedKeys(filterKey, keys);
+                                      },
+                                      selectedKeys:
+                                        effectiveFilterOf(filterKey),
+                                      confirm: () => {
+                                        reportFilterChange({
+                                          ...filterState,
+                                          ...filterDraftRef.current,
+                                        });
+                                        setOpenFilterKey(null);
+                                      },
+                                      clearFilters: () => {
+                                        filterDraftRef.current = {
+                                          ...filterDraftRef.current,
+                                          [filterKey]: [],
+                                        };
+                                        clearFilterKeys(filterKey);
+                                        reportFilterChange({
+                                          ...filterState,
+                                          ...filterDraftRef.current,
+                                        });
+                                      },
+                                      filters: colType.filters,
+                                      visible: true,
+                                      close: () => setOpenFilterKey(null),
+                                    })
+                                  : colType.filterDropdown}
+                              </div>
+                            </HeaderFilterTrigger>
+                          )
                         )}
                       </div>
                       {rest.resizableColumns && (

@@ -94,15 +94,6 @@ jest.mock(
 );
 
 jest.mock(
-  '../../../components/Database/ColumnFilter/ColumnFilter.component',
-  () => ({
-    ColumnFilter: jest
-      .fn()
-      .mockImplementation(() => <div data-testid="column-filter" />),
-  })
-);
-
-jest.mock(
   '../../../components/common/EntityDescription/EntityAttachmentProvider/EntityAttachmentProvider',
   () => ({
     EntityAttachmentProvider: jest

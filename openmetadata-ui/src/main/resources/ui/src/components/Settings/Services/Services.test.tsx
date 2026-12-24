@@ -267,12 +267,6 @@ jest.mock(
       ))
 );
 
-jest.mock('../../Database/ColumnFilter/ColumnFilter.component', () => ({
-  __esModule: true,
-
-  default: jest.fn().mockImplementation(() => <p>ColumnFilter</p>),
-}));
-
 jest.mock('../../PageHeader/PageHeader.component', () =>
   jest
     .fn()

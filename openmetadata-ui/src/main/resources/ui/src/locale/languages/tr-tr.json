@@ -1604,6 +1604,7 @@
     "filter": "Filtre",
     "filter-audit-logs": "Denetim Günlüklerini Filtrele",
     "filter-by-entity-type": "Varlık Türüne Göre Filtrele",
+    "filter-entity": "{{entity}} Filtrele",
     "filter-pattern": "Filtre Deseni",
     "filter-pattern-plural": "Filtre kalıpları",
     "filter-plural": "Filtreler",

@@ -88,9 +88,6 @@ const mockUseGenericContextResult = {
 jest.mock('../../../Customization/GenericProvider/GenericContext', () => ({
   useGenericContext: jest.fn(() => mockUseGenericContextResult),
 }));
-jest.mock('../../../Database/ColumnFilter/ColumnFilter.component', () => ({
-  ColumnFilter: jest.fn(() => <div data-testid="column-filter">Filter</div>),
-}));
 jest.mock('../../../Database/TableDescription/TableDescription.component', () =>
   jest.fn(({ columnData, onClick }) => (
     <div

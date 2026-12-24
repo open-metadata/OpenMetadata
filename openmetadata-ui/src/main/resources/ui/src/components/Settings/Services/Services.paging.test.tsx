@@ -158,7 +158,9 @@ describe('Services search paging', () => {
     expect(await screen.findByTestId('service-name-airbyte')).toBeVisible();
 
     await user.click(screen.getByTestId('filter-trigger'));
-    await user.click(await screen.findByRole('checkbox', { name: 'Airbyte' }));
+    await user.click(
+      await screen.findByRole('menuitemcheckbox', { name: 'Airbyte' })
+    );
 
     await waitFor(() =>
       expect(mockSearchService).toHaveBeenLastCalledWith(

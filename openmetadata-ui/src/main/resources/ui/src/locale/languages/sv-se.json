@@ -1604,6 +1604,7 @@
     "filter": "Filter",
     "filter-audit-logs": "Filtrera granskningsloggar",
     "filter-by-entity-type": "Filtrera efter entitetstyp",
+    "filter-entity": "Filtrera {{entity}}",
     "filter-pattern": "Filtermönster",
     "filter-pattern-plural": "Filtermönster",
     "filter-plural": "Filter",

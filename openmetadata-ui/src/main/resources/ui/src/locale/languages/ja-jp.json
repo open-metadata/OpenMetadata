@@ -1604,6 +1604,7 @@
     "filter": "フィルター",
     "filter-audit-logs": "監査ログのフィルタリング",
     "filter-by-entity-type": "エンティティタイプによるフィルター",
+    "filter-entity": "{{entity}} をフィルター",
     "filter-pattern": "フィルターパターン",
     "filter-pattern-plural": "フィルターパターン",
     "filter-plural": "フィルター",
