@@ -3,6 +3,7 @@ package org.openmetadata.service.resources.lineage;
 import static org.openmetadata.service.security.DefaultAuthorizer.getSubjectContext;
 
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -10,10 +11,13 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.DefaultValue;
+import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
+import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
-import jakarta.ws.rs.ServiceUnavailableException;
+import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
@@ -24,11 +28,16 @@ import java.io.IOException;
 import org.openmetadata.schema.api.lineage.LineageAnswer;
 import org.openmetadata.schema.api.lineage.LineageBisectRequest;
 import org.openmetadata.schema.api.lineage.LineageBisection;
+import org.openmetadata.schema.api.lineage.LineageDirectCounts;
+import org.openmetadata.schema.api.lineage.LineageDirectCountsRequest;
+import org.openmetadata.schema.api.lineage.LineageOverview;
 import org.openmetadata.schema.api.lineage.LineagePaths;
 import org.openmetadata.schema.api.lineage.LineagePathsRequest;
 import org.openmetadata.schema.api.lineage.LineageQuery;
+import org.openmetadata.schema.api.lineage.OverviewBy;
 import org.openmetadata.service.lineage.analysis.ImpactCsv;
 import org.openmetadata.service.lineage.analysis.LineageAnalyses;
+import org.openmetadata.service.lineage.analysis.LineageOverviews;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.security.Authorizer;
 
@@ -72,7 +81,7 @@ public class LineageImpactResource {
     if (Boolean.TRUE.equals(query.getExplain())) {
       authorizer.authorizeAdmin(securityContext);
     }
-    return analyses(securityContext).analysis().answer(query);
+    return ask(securityContext, analyses -> analyses.analysis().answer(query));
   }
 
   @POST
@@ -91,7 +100,7 @@ public class LineageImpactResource {
       @Context final SecurityContext securityContext,
       @Valid @NotNull final LineagePathsRequest request)
       throws IOException {
-    return analyses(securityContext).analysis().paths(request);
+    return ask(securityContext, analyses -> analyses.analysis().paths(request));
   }
 
   @POST
@@ -111,7 +120,7 @@ public class LineageImpactResource {
       @Context final SecurityContext securityContext,
       @Valid @NotNull final LineageBisectRequest request)
       throws IOException {
-    return analyses(securityContext).faults().narrow(request);
+    return ask(securityContext, analyses -> analyses.faults().narrow(request));
   }
 
   @POST
@@ -130,18 +139,60 @@ public class LineageImpactResource {
   public Response export(
       @Context final SecurityContext securityContext, @Valid @NotNull final LineageQuery query)
       throws IOException {
-    final ImpactCsv csv = analyses(securityContext).analysis().csv(query);
+    final ImpactCsv csv = ask(securityContext, analyses -> analyses.analysis().csv(query));
     return Response.ok((StreamingOutput) csv::writeTo, CSV)
         .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"impact-analysis.csv\"")
         .build();
   }
 
-  private static LineageAnalyses analyses(final SecurityContext securityContext) {
-    return LineageAnalyses.as(getSubjectContext(securityContext))
-        .orElseThrow(
-            () ->
-                new ServiceUnavailableException(
-                    "Impact analysis reads the lineage tables, which this server does not use."
-                        + " Set lineage.writeTables and lineage.readTables to true."));
+  @POST
+  @Path("/counts")
+  @Operation(
+      operationId = "countDirectLineage",
+      summary = "Count direct neighbours of many assets",
+      description = "Answers in one request what a ranking or a coverage report needs.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "The counts, in the order of the ids",
+            content = @Content(schema = @Schema(implementation = LineageDirectCounts.class)))
+      })
+  public LineageDirectCounts count(
+      @Context final SecurityContext securityContext,
+      @Valid @NotNull final LineageDirectCountsRequest request)
+      throws IOException {
+    return ask(securityContext, analyses -> analyses.directCounts(request.getIds()));
+  }
+
+  @GET
+  @Path("/overview/{by}")
+  @Operation(
+      operationId = "getLineageOverview",
+      summary = "See how services, domains, data products or layers depend on each other",
+      description =
+          "Counts the edges between the assets of each two groups. It covers the whole catalog, so"
+              + " it is for admins; the lineage map shows everyone else what they may see.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "The groups and the edges between them",
+            content = @Content(schema = @Schema(implementation = LineageOverview.class)))
+      })
+  public LineageOverview overview(
+      @Context final SecurityContext securityContext,
+      @Parameter(description = "What to group the assets by") @PathParam("by") final OverviewBy by,
+      @Parameter(description = "Count again, even if the last count is only minutes old")
+          @QueryParam("refresh")
+          @DefaultValue("false")
+          final boolean refresh)
+      throws IOException {
+    authorizer.authorizeAdmin(securityContext);
+    return ask(securityContext, analyses -> LineageOverviews.by(by, refresh));
+  }
+
+  private static <T> T ask(
+      final SecurityContext securityContext, final LineageAnalyses.Question<T> question)
+      throws IOException {
+    return LineageAnalyses.ask(getSubjectContext(securityContext), question);
   }
 }

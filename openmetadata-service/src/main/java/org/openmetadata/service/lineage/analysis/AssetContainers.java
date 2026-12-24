@@ -1,5 +1,6 @@
 package org.openmetadata.service.lineage.analysis;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.openmetadata.service.Entity;
@@ -33,5 +34,10 @@ final class AssetContainers {
   /** The types of the assets inside, or none when the type is an asset of its own. */
   static Set<String> typesInside(final String entityType) {
     return ASSETS_INSIDE.getOrDefault(entityType, Set.of());
+  }
+
+  /** Every type that holds assets. */
+  static List<String> types() {
+    return List.copyOf(ASSETS_INSIDE.keySet());
   }
 }

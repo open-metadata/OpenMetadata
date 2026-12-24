@@ -24,14 +24,18 @@ import org.openmetadata.service.lineage.read.WalkVisibility.Seen;
 
 /** How far one walk has got. It belongs to the thread that walks. */
 final class WalkProgress {
+  // From here on a walk takes more than about 2 MB.
+  private static final int LARGE_NODES = 5_000;
+  private static final int LARGE_EDGES = 25_000;
+
   private final WalkRequest request;
   private final LongSupplier nanoClock;
-  private final long startedAt;
   private final Map<Integer, Integer> depths = new LinkedHashMap<>();
   private final Map<Integer, LineageNode> nodes = new HashMap<>();
   private final List<LineageEdge> edges = new ArrayList<>();
   private final Set<Integer> ends = new HashSet<>();
   private final Map<Integer, Set<Integer>> laterStarts;
+  private long startedAt;
   private Set<Integer> frontier;
   private int depth;
   private int edgesRead;
@@ -71,12 +75,26 @@ final class WalkProgress {
     return next;
   }
 
-  boolean canGoDeeper() {
+  boolean canGoDeeper(final LargeWalks.Turn turn) {
     final boolean more = truncation == null && !frontier.isEmpty() && depth < request.maxDepth();
     if (more && isOutOfTime()) {
       truncation = LineageTruncation.TIME_LIMIT;
+    } else if (more && isLarge() && !turnOf(turn)) {
+      truncation = LineageTruncation.BUSY;
     }
     return more && truncation == null;
+  }
+
+  private boolean isLarge() {
+    return depths.size() > LARGE_NODES || edges.size() > LARGE_EDGES;
+  }
+
+  // Waiting for others is not the walk's own time.
+  private boolean turnOf(final LargeWalks.Turn turn) {
+    final long asked = nanoClock.getAsLong();
+    final boolean taken = turn.take(request.budget().maxTime());
+    startedAt += nanoClock.getAsLong() - asked;
+    return taken;
   }
 
   // Only from the start: the edges a pipeline runs are one hop from it.

@@ -1952,6 +1952,7 @@ public class LineageRepository {
                   REMOVE_LINEAGE_SCRIPT, Collections.singletonMap("docUniqueId", uniqueValue)));
       invalidateLineageCacheForEdge(fromEntity, toEntity);
     } catch (Exception e) {
+      LineageMetrics.countFailedCopy();
       SearchIndexRetryQueue.enqueue(
           toEntity.getId() != null ? toEntity.getId().toString() : null,
           toEntity.getFullyQualifiedName(),

@@ -33,9 +33,17 @@ public final class LineageGraphs {
     this.caller = caller;
   }
 
-  /** Empty while lineage is read from search ({@code lineage.readTables}). */
-  public static Optional<LineageGraphs> as(final SubjectContext caller) {
-    return LineageStores.reads().map(reads -> new LineageGraphs(reads, caller));
+  /** A lineage graph, its counts or a page of it. */
+  @FunctionalInterface
+  public interface Question<T> {
+    T ask(LineageGraphs graphs) throws IOException;
+  }
+
+  /** The answer for {@code caller}, or empty while lineage is read from search. */
+  public static <T> Optional<T> ask(final SubjectContext caller, final Question<T> question)
+      throws IOException {
+    return LineageStores.ask(
+        caller != null && caller.isBot(), reads -> question.ask(new LineageGraphs(reads, caller)));
   }
 
   public SearchLineageResult graph(final SearchLineageRequest request) throws IOException {

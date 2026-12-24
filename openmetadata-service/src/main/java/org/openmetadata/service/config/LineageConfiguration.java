@@ -3,6 +3,7 @@ package org.openmetadata.service.config;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import lombok.Getter;
 import lombok.Setter;
@@ -31,6 +32,17 @@ public class LineageConfiguration {
   @JsonProperty
   @Min(1)
   private long maxWalkMillis = 2_000;
+
+  /** The share of the heap that lineage may keep in memory. 0 reads it from the database each time. */
+  @JsonProperty
+  @Min(0)
+  @Max(50)
+  private int cachePercent = 10;
+
+  /** How many requests may hold a lineage of thousands of assets at once. */
+  @JsonProperty
+  @Min(1)
+  private int maxLargeWalks = 4;
 
   /** The share of requests that may fail over 5 minutes before lineage is flagged. */
   @JsonProperty

@@ -81,6 +81,7 @@ public final class LineageAnalysis {
     final LineageAnswer answer =
         AnswerWriter.counts(impact)
             .withRoots(found.roots())
+            .withUnmappedEdges(found.question().columns().isEmpty() ? null : impact.unmapped())
             .withGroups(
                 timer.time(
                     "group",

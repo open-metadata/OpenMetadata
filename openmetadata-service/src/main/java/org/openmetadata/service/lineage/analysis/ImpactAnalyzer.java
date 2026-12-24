@@ -16,11 +16,9 @@ import org.openmetadata.service.lineage.model.LineageEdge;
 import org.openmetadata.service.lineage.model.LineageNode;
 import org.openmetadata.service.lineage.read.EdgeDetailsReader;
 import org.openmetadata.service.lineage.read.LineageReads;
-import org.openmetadata.service.lineage.read.LineageWalker;
 import org.openmetadata.service.lineage.read.MergedEdge;
 import org.openmetadata.service.lineage.read.Walk;
 import org.openmetadata.service.lineage.read.WalkVisibility;
-import org.openmetadata.service.lineage.sql.SqlColumnEdgeStore;
 import org.openmetadata.service.lineage.sql.SqlColumnStore;
 
 /**
@@ -31,12 +29,10 @@ import org.openmetadata.service.lineage.sql.SqlColumnStore;
 public final class ImpactAnalyzer {
   private final LineageReads reads;
   private final SqlColumnStore columnStore;
-  private final LineageWalker columnWalker;
 
   public ImpactAnalyzer(final LineageReads reads, final SqlColumnStore columnStore) {
     this.reads = reads;
     this.columnStore = columnStore;
-    this.columnWalker = new LineageWalker(new SqlColumnEdgeStore(), System::nanoTime);
   }
 
   public Impact analyze(final ImpactQuestion question) {
@@ -85,7 +81,7 @@ public final class ImpactAnalyzer {
 
   private Impact ofColumns(final ImpactQuestion question) {
     final Walk columns =
-        columnWalker.walk(
+        reads.walkColumns(
             question
                 .walkFrom(question.columns().values().stream().flatMap(List::stream).toList())
                 .visibility(keys -> assetsOf(keys, question.visibility()))

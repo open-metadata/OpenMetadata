@@ -77,6 +77,21 @@ public interface LineageTableDAOs {
 
   record ColumnRow(int columnKey, int nodeKey, String nameHash) {}
 
+  record GroupedNode(int nodeKey, UUID groupId) {}
+
+  record GroupedContainer(UUID containerId, String containerType, UUID groupId) {}
+
+  record NeighbourCount(int nodeKey, int neighbours) {}
+
+  record JoinedPair(int fromKey, int toKey) {}
+
+  final class JoinedPairMapper implements RowMapper<JoinedPair> {
+    @Override
+    public JoinedPair map(final ResultSet row, final StatementContext context) throws SQLException {
+      return new JoinedPair(row.getInt(1), row.getInt(2));
+    }
+  }
+
   /** Read by position: a walk reads up to 250,000 of these, and matching names costs more. */
   final class LineageEdgeMapper implements RowMapper<LineageEdge> {
     @Override
@@ -182,6 +197,42 @@ public interface LineageTableDAOs {
             + " FROM lineage_node WHERE entity_id IN (<ids>)")
     @RegisterRowMapper(LineageNodeMapper.class)
     List<LineageNode> readAssets(@BindList("ids") List<String> ids);
+
+    // The primary key
+    @SqlQuery(
+        "SELECT node_key, entity_id, entity_type, fqn, fqn_hash, sort_name, deleted"
+            + " FROM lineage_node WHERE node_key > :last ORDER BY node_key LIMIT :limit")
+    @RegisterRowMapper(LineageNodeMapper.class)
+    List<LineageNode> after(@Bind("last") int nodeKey, @Bind("limit") int limit);
+
+    /** The assets that have lineage and belong to a domain or data product of their own. */
+    // idx_er_relation_fromEntity_toId, then lineage_node_entity
+    @SqlQuery(
+        "SELECT n.node_key, r.fromId AS group_id FROM entity_relationship r"
+            + " JOIN lineage_node n ON n.entity_id = r.toId"
+            + " WHERE r.relation = :relation AND r.fromEntity = :groupType")
+    @RegisterConstructorMapper(GroupedNode.class)
+    List<GroupedNode> groupedBy(
+        @Bind("groupType") String groupType, @Bind("relation") int relation);
+
+    /** The schemas, databases, services and the like that belong to a domain of their own. */
+    // idx_er_relation_fromEntity_toId
+    @SqlQuery(
+        "SELECT toId AS container_id, toEntity AS container_type, fromId AS group_id"
+            + " FROM entity_relationship WHERE relation = :relation AND fromEntity = :groupType"
+            + " AND toEntity IN (<types>)")
+    @RegisterConstructorMapper(GroupedContainer.class)
+    List<GroupedContainer> containersIn(
+        @Bind("groupType") String groupType,
+        @Bind("relation") int relation,
+        @BindList("types") List<String> types);
+
+    /** The assets that have lineage and one of these tags. */
+    // The tag index of tag_usage, then lineage_node_fqn
+    @SqlQuery(
+        "SELECT DISTINCT n.node_key FROM tag_usage t JOIN lineage_node n ON n.fqn_hash = t.targetFQNHash"
+            + " WHERE t.tagFQNHash IN (<tags>)")
+    List<Integer> tagged(@BindList("tags") List<String> tagHashes);
 
     /** The assets inside a schema, database or service, or inside another asset. */
     // lineage_node_fqn
@@ -442,6 +493,34 @@ public interface LineageTableDAOs {
     List<ColumnFunction> functions(
         @BindList("edges") List<Long> edges, @BindList("columns") List<Integer> columns);
 
+    /** The pairs of assets an edge joins, in the order of their keys. */
+    // lineage_edge_fact, which holds all it reads
+    @SqlQuery(
+        "SELECT from_key, to_key FROM lineage_edge WHERE from_key >= :from"
+            + " AND (from_key > :from OR to_key > :to)"
+            + " GROUP BY from_key, to_key ORDER BY from_key, to_key LIMIT :limit")
+    @RegisterRowMapper(JoinedPairMapper.class)
+    List<JoinedPair> pairsAfter(
+        @Bind("from") int from, @Bind("to") int to, @Bind("limit") int limit);
+
+    /** How many assets that are not deleted each of these leads to. */
+    // lineage_edge_fact, by from_key, then the primary key of lineage_node
+    @SqlQuery(
+        "SELECT e.from_key AS node_key, COUNT(DISTINCT e.to_key) AS neighbours FROM lineage_edge e"
+            + " JOIN lineage_node n ON n.node_key = e.to_key"
+            + " WHERE e.from_key IN (<nodes>) AND n.deleted = FALSE GROUP BY e.from_key")
+    @RegisterConstructorMapper(NeighbourCount.class)
+    List<NeighbourCount> countLeaving(@BindList("nodes") List<Integer> nodes);
+
+    /** How many assets that are not deleted lead to each of these. */
+    // lineage_edge_upstream, then the primary key of lineage_node
+    @SqlQuery(
+        "SELECT e.to_key AS node_key, COUNT(DISTINCT e.from_key) AS neighbours FROM lineage_edge e"
+            + " JOIN lineage_node n ON n.node_key = e.from_key"
+            + " WHERE e.to_key IN (<nodes>) AND n.deleted = FALSE GROUP BY e.to_key")
+    @RegisterConstructorMapper(NeighbourCount.class)
+    List<NeighbourCount> countEntering(@BindList("nodes") List<Integer> nodes);
+
     /** The edges run by this pipeline that the same source also reported without one. */
     // lineage_edge_via, then lineage_edge_fact
     @SqlQuery(
@@ -590,6 +669,23 @@ public interface LineageTableDAOs {
 
   interface ChangeDAO {
     record NewChange(int nodeKey, long changedAt) {}
+
+    record Change(long changeId, int nodeKey) {}
+
+    @SqlQuery("SELECT COALESCE(MAX(change_id), 0) FROM lineage_change")
+    long last();
+
+    // The primary key
+    @SqlQuery(
+        "SELECT change_id, node_key FROM lineage_change WHERE change_id > :last"
+            + " ORDER BY change_id LIMIT :limit")
+    @RegisterConstructorMapper(Change.class)
+    List<Change> after(@Bind("last") long last, @Bind("limit") int limit);
+
+    // The primary key
+    @SqlQuery("SELECT change_id, node_key FROM lineage_change WHERE change_id IN (<ids>)")
+    @RegisterConstructorMapper(Change.class)
+    List<Change> find(@BindList("ids") List<Long> ids);
 
     @SqlUpdate("INSERT INTO lineage_change (node_key, changed_at) VALUES <changes>")
     void add(

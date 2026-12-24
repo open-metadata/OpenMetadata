@@ -58,8 +58,14 @@ public final class BulkLineageWriter {
                 replaced.getSource().value(),
                 new ReportedBatch(stored, rejected.stream().map(Rejected::edge).toList()),
                 caller.name()));
-    rejected.forEach(edge -> LineageMetrics.countRejected(edge.status().getStatusCode()));
+    rejected.forEach(BulkLineageWriter::count);
     return result(stored, rejected);
+  }
+
+  private static void count(final Rejected rejected) {
+    final LineageDetails details = rejected.edge().getLineageDetails();
+    LineageMetrics.countRejected(
+        details == null ? null : details.getSource(), rejected.status().getStatusCode());
   }
 
   private static void requireValid(final LineageReplaceScope scope, final Caller caller) {

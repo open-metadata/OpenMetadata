@@ -160,7 +160,7 @@
       "default": null
     },
     "unmappedEdges": {
-      "description": "Followed edges that record no columns.",
+      "description": "Followed edges that record no columns. Only set when columns were followed.",
       "type": "integer"
     },
     "hiddenAssets": {

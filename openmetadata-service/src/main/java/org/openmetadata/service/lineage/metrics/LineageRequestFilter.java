@@ -16,6 +16,7 @@ import java.util.Set;
 import org.openmetadata.schema.type.api.BulkOperationResult;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.lineage.metrics.LineageMetrics.Caller;
+import org.openmetadata.service.resources.lineage.LineageImpactResource;
 import org.openmetadata.service.resources.lineage.LineageResource;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
@@ -31,7 +32,7 @@ public final class LineageRequestFilter implements ContainerRequestFilter, Conta
   @Override
   public void filter(final ContainerRequestContext request) {
     final Class<?> matched = resource.getResourceClass();
-    if (matched != null && LineageResource.class.isAssignableFrom(matched)) {
+    if (matched != null && isLineage(matched)) {
       request.setProperty(STARTED, System.nanoTime());
     }
   }
@@ -49,6 +50,11 @@ public final class LineageRequestFilter implements ContainerRequestFilter, Conta
         LineageMetrics.recordRead(endpoint, caller, response.getStatus(), took);
       }
     }
+  }
+
+  private static boolean isLineage(final Class<?> resource) {
+    return LineageResource.class.isAssignableFrom(resource)
+        || LineageImpactResource.class.isAssignableFrom(resource);
   }
 
   private static int edgesIn(final ContainerResponseContext response) {

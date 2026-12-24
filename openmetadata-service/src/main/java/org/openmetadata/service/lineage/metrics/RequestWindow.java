@@ -6,8 +6,6 @@ import java.util.function.LongSupplier;
 
 /** How many requests ran, failed and were slow in each of the last few minutes. */
 final class RequestWindow {
-  static final int MINUTES = 10;
-
   /** Requests of a span of minutes. */
   record Totals(long requests, long failed, long slow) {
     static final Totals NONE = new Totals(0, 0, 0);
@@ -19,20 +17,31 @@ final class RequestWindow {
 
   private final LongSupplier clock;
   private final ReentrantLock lock = new ReentrantLock();
-  private final long[] minuteOf = new long[MINUTES];
-  private final Totals[] totals = new Totals[MINUTES];
+  private final long[] minuteOf;
+  private final Totals[] totals;
 
-  RequestWindow(final LongSupplier clock) {
+  RequestWindow(final LongSupplier clock, final int minutes) {
     this.clock = clock;
+    this.minuteOf = new long[minutes];
+    this.totals = new Totals[minutes];
   }
 
   void record(final boolean failed, final boolean slow) {
+    record(new Totals(1, failed ? 1 : 0, slow ? 1 : 0));
+  }
+
+  void record(final Totals requests) {
     lock.lock();
     try {
-      add(new Totals(1, failed ? 1 : 0, slow ? 1 : 0));
+      add(requests);
     } finally {
       lock.unlock();
     }
+  }
+
+  /** Every minute this window keeps. */
+  Totals all() {
+    return last(totals.length);
   }
 
   /** The current minute and those before it, {@code minutes} in all. */
@@ -45,17 +54,17 @@ final class RequestWindow {
     }
   }
 
-  private void add(final Totals request) {
+  private void add(final Totals requests) {
     final long minute = currentMinute();
-    final int slot = (int) (minute % MINUTES);
+    final int slot = (int) (minute % totals.length);
     final Totals before = minuteOf[slot] == minute ? totals[slot] : Totals.NONE;
     minuteOf[slot] = minute;
-    totals[slot] = before.plus(request);
+    totals[slot] = before.plus(requests);
   }
 
   private Totals sumSince(final long oldest) {
     Totals sum = Totals.NONE;
-    for (int slot = 0; slot < MINUTES; slot++) {
+    for (int slot = 0; slot < totals.length; slot++) {
       if (totals[slot] != null && minuteOf[slot] >= oldest) {
         sum = sum.plus(totals[slot]);
       }

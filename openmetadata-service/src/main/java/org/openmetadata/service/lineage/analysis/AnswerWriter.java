@@ -80,7 +80,6 @@ final class AnswerWriter {
         .withTotalColumns(
             impact.reached().values().stream().mapToInt(asset -> asset.columns().size()).sum())
         .withDepths(depths(impact))
-        .withUnmappedEdges(impact.unmapped())
         .withHiddenAssets(impact.hidden())
         .withTruncatedBy(impact.truncation().orElse(null));
   }

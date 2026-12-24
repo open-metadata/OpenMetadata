@@ -945,6 +945,10 @@ lineage:
   maxWalkNodes: ${LINEAGE_MAX_WALK_NODES:-50000}
   maxWalkEdges: ${LINEAGE_MAX_WALK_EDGES:-250000}
   maxWalkMillis: ${LINEAGE_MAX_WALK_MILLIS:-2000}
+  # How many requests may hold thousands of assets at once. The others wait, then get part of it.
+  maxLargeWalks: ${LINEAGE_MAX_LARGE_WALKS:-4}
+  # How much of the heap lineage may be kept in, in percent. 0 turns the cache off.
+  cachePercent: ${LINEAGE_CACHE_PERCENT:-10}
   # When the Health page and lineage_flag_level report a problem: more than failingPercent of requests
   # failed in 5 minutes, or more than 5% took longer than the limit in 10, and at least
   # flagAfterRequests were made.

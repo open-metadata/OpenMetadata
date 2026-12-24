@@ -6,17 +6,18 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Supplier;
 import org.openmetadata.schema.api.lineage.LineageDirection;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.lineage.metrics.LineageMetrics;
 import org.openmetadata.service.lineage.model.LineageEdge;
 import org.openmetadata.service.lineage.model.LineageNode;
 import org.openmetadata.service.lineage.sql.SqlNodeStore;
 import org.openmetadata.service.lineage.store.LineageEdgeStore;
 import org.openmetadata.service.lineage.store.LineageNodeStore;
+import org.openmetadata.service.lineage.store.LineageStoreType;
 
-/** What every kind of lineage answer is made from. */
+/** What every kind of lineage answer is made from, for one request. */
 public final class LineageReads {
   /** No row has it: the key of an asset that has no lineage. */
   private static final int NO_LINEAGE = 0;
@@ -24,23 +25,41 @@ public final class LineageReads {
   private final LineageEdgeStore edges;
   private final LineageNodeStore nodes;
   private final EdgeDetailsReader details;
+  private final LineageEdgeStore columnEdges;
   private final LineageWalker walker;
-  private final Supplier<WalkBudget> budget;
+  private final LineageWalker columnWalker;
+  private final WalkBudget budget;
 
   public LineageReads(
       final LineageEdgeStore edges,
+      final LineageEdgeStore columnEdges,
       final LineageNodeStore nodes,
       final EdgeDetailsReader details,
-      final Supplier<WalkBudget> budget) {
+      final WalkBudget budget,
+      final LargeWalks.Turn turn) {
     this.edges = edges;
+    this.columnEdges = columnEdges;
     this.nodes = nodes;
     this.details = details;
-    this.walker = new LineageWalker(edges, System::nanoTime);
+    this.walker = new LineageWalker(edges, turn, System::nanoTime);
+    this.columnWalker = new LineageWalker(columnEdges, turn, System::nanoTime);
     this.budget = budget;
   }
 
   public Walk walk(final WalkRequest request) {
-    return walker.walk(request);
+    return walk(walker, edges.type(), request);
+  }
+
+  /** As {@link #walk}, from column to column. The keys in the request and the answer are columns'. */
+  public Walk walkColumns(final WalkRequest request) {
+    return walk(columnWalker, columnEdges.type(), request);
+  }
+
+  private static Walk walk(
+      final LineageWalker walker, final LineageStoreType store, final WalkRequest request) {
+    final Walk walk = walker.walk(request);
+    LineageMetrics.recordWalk(store, walk.depths().size(), walk.truncation());
+    return walk;
   }
 
   public LineageEdgeStore edges() {
@@ -56,7 +75,7 @@ public final class LineageReads {
   }
 
   public WalkBudget budget() {
-    return budget.get();
+    return budget;
   }
 
   /** The asset as lineage knows it. One without lineage gets a key that leads nowhere. */

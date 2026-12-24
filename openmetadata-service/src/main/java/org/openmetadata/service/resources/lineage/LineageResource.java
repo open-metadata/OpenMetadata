@@ -540,9 +540,10 @@ public class LineageResource {
   private SearchLineageResult searchLineageGraph(
       SecurityContext securityContext, SubjectContext subjectContext, SearchLineageRequest request)
       throws IOException {
-    final Optional<LineageGraphs> tables = LineageGraphs.as(subjectContext);
-    return tables.isPresent()
-        ? tables.get().graph(request)
+    final Optional<SearchLineageResult> answer =
+        LineageGraphs.ask(subjectContext, graphs -> graphs.graph(request));
+    return answer.isPresent()
+        ? answer.get()
         : searchLineageGraphInSearch(securityContext, subjectContext, request);
   }
 
@@ -987,9 +988,10 @@ public class LineageResource {
             .withStartTime(startTime)
             .withEndTime(endTime);
     final SubjectContext subjectContext = getSubjectContext(securityContext);
-    final Optional<LineageGraphs> tables = LineageGraphs.as(subjectContext);
-    return tables.isPresent()
-        ? tables.get().counts(counted)
+    final Optional<LineagePaginationInfo> answer =
+        LineageGraphs.ask(subjectContext, graphs -> graphs.counts(counted));
+    return answer.isPresent()
+        ? answer.get()
         : countInSearch(securityContext, subjectContext, counted);
   }
 
@@ -1213,9 +1215,10 @@ public class LineageResource {
             .withIncludePaginationInfo(includePaginationInfo)
             .withStartTime(startTime)
             .withEndTime(endTime);
-    final Optional<LineageGraphs> tables = LineageGraphs.as(subjectContext);
-    return tables.isPresent()
-        ? tables.get().page(request)
+    final Optional<SearchLineageResult> answer =
+        LineageGraphs.ask(subjectContext, graphs -> graphs.page(request));
+    return answer.isPresent()
+        ? answer.get()
         : pageInSearch(securityContext, subjectContext, request);
   }
 

@@ -39,6 +39,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.cache.CacheBundle;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.lineage.LineageSceneCache;
+import org.openmetadata.service.lineage.metrics.LineageMetrics;
 import org.openmetadata.service.resources.tags.TagLabelUtil;
 import org.openmetadata.service.search.SearchIndexRetryQueue;
 import org.openmetadata.service.search.SearchRepository;
@@ -182,6 +183,7 @@ public class LineageUtil {
 
   private static void enqueueRetry(EntityReference toEntity, RuntimeException failure) {
     LOG.warn("Deferred lineage search write failed for {}; enqueuing retry", toEntity, failure);
+    LineageMetrics.countFailedCopy();
     if (toEntity != null) {
       SearchIndexRetryQueue.enqueue(
           toEntity.getId() == null ? null : toEntity.getId().toString(),
@@ -389,6 +391,7 @@ public class LineageUtil {
               new ImmutablePair<>(
                   REMOVE_LINEAGE_SCRIPT, Collections.singletonMap("docUniqueId", uniqueValue)));
     } catch (IOException | RuntimeException e) {
+      LineageMetrics.countFailedCopy();
       SearchIndexRetryQueue.enqueue(
           toEntity.getId() != null ? toEntity.getId().toString() : null,
           toEntity.getFullyQualifiedName(),
