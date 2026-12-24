@@ -19,6 +19,16 @@ import ProfileDetailsPanel from './ProfileDetailsPanel';
 
 const mockUseAuth = jest.fn();
 const mockUseApplicationStore = jest.fn();
+const mockGetContributions = jest.fn();
+
+jest.mock(
+  '../../../Settings/Applications/ApplicationsProvider/ApplicationsProvider',
+  () => ({
+    useApplicationsProvider: () => ({
+      getContributions: mockGetContributions,
+    }),
+  })
+);
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -158,6 +168,7 @@ const renderPanel = (
 
 describe('ProfileDetailsPanel', () => {
   beforeEach(() => {
+    mockGetContributions.mockReset().mockReturnValue([]);
     mockUseAuth.mockReturnValue({ isAdminUser: false });
     mockUseApplicationStore.mockReturnValue({
       currentUser: { name: 'harsh' },
@@ -183,6 +194,23 @@ describe('ProfileDetailsPanel', () => {
     expect(screen.getByTestId('persona-row')).toBeInTheDocument();
     expect(screen.getByTestId('default-persona-row')).toBeInTheDocument();
     expect(screen.getByTestId('domains-row')).toBeInTheDocument();
+  });
+
+  it('lists the personas the user inherits from teams, read-only', () => {
+    renderPanel({
+      inheritedPersonas: [
+        {
+          id: 'p1',
+          type: 'persona',
+          name: 'dataSeeker',
+          displayName: 'Data Seeker',
+        },
+      ],
+    });
+
+    expect(screen.getByTestId('inherited-personas')).toHaveTextContent(
+      'Data Seeker'
+    );
   });
 
   it('falls back to the user name and hides the email badge when they are missing', () => {
@@ -394,7 +422,7 @@ describe('ProfileDetailsPanel', () => {
   it('shows skeletons instead of the identity rows while loading', () => {
     renderPanel({}, true);
 
-    expect(screen.getAllByTestId('row-skeleton')).toHaveLength(3);
+    expect(screen.getAllByTestId('row-skeleton')).toHaveLength(4);
     expect(screen.queryByTestId('persona-row')).not.toBeInTheDocument();
     expect(screen.queryByTestId('domains-row')).not.toBeInTheDocument();
   });
@@ -440,5 +468,86 @@ describe('ProfileDetailsPanel', () => {
 
     expect(within(nameRow).getByText('John Doe')).toBeInTheDocument();
     expect(within(nameRow).queryByText('john.doe')).not.toBeInTheDocument();
+  });
+
+  describe('contributed security rows', () => {
+    const ContributedRow = ({
+      user: rowUser,
+      isSelf,
+    }: {
+      user: User;
+      isSelf: boolean;
+    }) => (
+      <div data-is-self={String(isSelf)} data-testid="contributed-security-row">
+        {rowUser.name}
+      </div>
+    );
+
+    it('renders nothing extra when no build contributes a row', () => {
+      renderPanel();
+
+      expect(mockGetContributions).toHaveBeenCalledWith(
+        'profile.security-rows'
+      );
+      expect(
+        screen.queryByTestId('contributed-security-row')
+      ).not.toBeInTheDocument();
+    });
+
+    it('renders a contributed row under the password row with the profile context', () => {
+      mockGetContributions.mockReturnValue([
+        { key: 'sessions', component: ContributedRow },
+      ]);
+      renderPanel();
+
+      const section = screen.getByTestId('profile-section-security');
+      const row = within(section).getByTestId('contributed-security-row');
+
+      expect(
+        within(section).getByTestId('change-password-row')
+      ).toBeInTheDocument();
+      expect(row).toHaveTextContent('harsh');
+      expect(row).toHaveAttribute('data-is-self', 'true');
+    });
+
+    it('shows the security section for a contributed row alone', () => {
+      mockUseApplicationStore.mockReturnValue({
+        currentUser: { name: 'harsh' },
+        authConfig: { provider: AuthProvider.Saml },
+      });
+      mockGetContributions.mockReturnValue([
+        { key: 'sessions', component: ContributedRow },
+      ]);
+      renderPanel();
+
+      expect(
+        screen.getByTestId('contributed-security-row')
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByTestId('change-password-row')
+      ).not.toBeInTheDocument();
+    });
+
+    it('leaves out a row whose condition does not hold', () => {
+      mockUseApplicationStore.mockReturnValue({
+        currentUser: { name: 'someone-else' },
+        authConfig: { provider: AuthProvider.Google },
+      });
+      const condition = jest.fn(({ isSelf }: { isSelf: boolean }) => isSelf);
+      mockGetContributions.mockReturnValue([
+        { key: 'sessions', component: ContributedRow, condition },
+      ]);
+      renderPanel();
+
+      expect(condition).toHaveBeenCalledWith(
+        expect.objectContaining({
+          isSelf: false,
+          authConfig: { provider: AuthProvider.Google },
+        })
+      );
+      expect(
+        screen.queryByTestId('profile-section-security')
+      ).not.toBeInTheDocument();
+    });
   });
 });

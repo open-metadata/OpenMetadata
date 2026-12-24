@@ -15,6 +15,7 @@ import { expect, test } from '@playwright/test';
 import { RDG_ACTIVE_CELL_SELECTOR } from '../../constant/bulkImportExport';
 import { LONG_ACTION_TIMEOUT } from '../../constant/common';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { VIEW_ONLY_RULE } from '../../constant/permission';
 import { PolicyClass } from '../../support/access-control/PoliciesClass';
 import { RolesClass } from '../../support/access-control/RolesClass';
@@ -24,6 +25,10 @@ import { openDeleteModal } from '../../utils/asyncDelete';
 import { selectOptionWithRetry, uuid } from '../../utils/common';
 import { setupUserWithPolicy } from '../../utils/permission';
 import { performUserLogin } from '../../utils/user';
+
+const BROWSER_TEST = migratedTo.browser(
+  'src/test/browser/metrics/MetricHierarchy.browser.test.tsx'
+);
 
 /**
  * Metric hierarchy is a relationship-based tree over flat fully qualified names, so these tests
@@ -221,320 +226,352 @@ const expectMetricImportStatus = async (page: Page) => {
 };
 
 test.describe('Metric Hierarchy', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
-  test('establishes a parent-child relationship without changing names', async ({
-    browser,
-  }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
-    const suffix = uuid();
-    const parentName = `pw-metric-parent-${suffix}`;
-    const childName = `pw-metric-child-${suffix}`;
+  test(
+    'establishes a parent-child relationship without changing names',
+    migratedTo.javaIT(
+      'MetricResourceIT#post_metricWithParent_establishesHierarchy'
+    ),
+    async ({ browser }) => {
+      const { apiContext, afterAction } = await performAdminLogin(browser);
+      const suffix = uuid();
+      const parentName = `pw-metric-parent-${suffix}`;
+      const childName = `pw-metric-child-${suffix}`;
 
-    try {
-      const parent = await createMetric(apiContext, parentName);
-      const child = await createMetric(apiContext, childName, parentName);
+      try {
+        const parent = await createMetric(apiContext, parentName);
+        const child = await createMetric(apiContext, childName, parentName);
 
-      expect(child.parent?.id).toBe(parent.id);
-      expect(child.fullyQualifiedName).toBe(childName);
+        expect(child.parent?.id).toBe(parent.id);
+        expect(child.fullyQualifiedName).toBe(childName);
 
-      const fetchedParent = await getMetric(apiContext, parent.id);
+        const fetchedParent = await getMetric(apiContext, parent.id);
 
-      expect(fetchedParent.childrenCount).toBe(1);
-      expect(fetchedParent.children).toHaveLength(1);
-      expect(fetchedParent.children?.[0].id).toBe(child.id);
-    } finally {
-      await afterAction();
+        expect(fetchedParent.childrenCount).toBe(1);
+        expect(fetchedParent.children).toHaveLength(1);
+        expect(fetchedParent.children?.[0].id).toBe(child.id);
+      } finally {
+        await afterAction();
+      }
     }
-  });
+  );
 
-  test('partitions the listing into roots and immediate children', async ({
-    browser,
-  }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
-    const suffix = uuid();
-    const parentName = `pw-metric-roots-${suffix}`;
-    const childName = `pw-metric-kid-${suffix}`;
-    const grandChildName = `pw-metric-grandkid-${suffix}`;
+  test(
+    'partitions the listing into roots and immediate children',
+    migratedTo.javaIT(
+      'MetricResourceIT#list_parentNull_returnsRootsOnly, MetricResourceIT#list_parentFqn_returnsImmediateChildrenOnly'
+    ),
+    async ({ browser }) => {
+      const { apiContext, afterAction } = await performAdminLogin(browser);
+      const suffix = uuid();
+      const parentName = `pw-metric-roots-${suffix}`;
+      const childName = `pw-metric-kid-${suffix}`;
+      const grandChildName = `pw-metric-grandkid-${suffix}`;
 
-    try {
-      const parent = await createMetric(apiContext, parentName);
-      const child = await createMetric(apiContext, childName, parentName);
-      const grandChild = await createMetric(
-        apiContext,
-        grandChildName,
-        childName
-      );
+      try {
+        const parent = await createMetric(apiContext, parentName);
+        const child = await createMetric(apiContext, childName, parentName);
+        const grandChild = await createMetric(
+          apiContext,
+          grandChildName,
+          childName
+        );
 
-      const roots = await listByParent(apiContext, 'null');
-      const rootIds = roots.data.map((m: { id: string }) => m.id);
+        const roots = await listByParent(apiContext, 'null');
+        const rootIds = roots.data.map((m: { id: string }) => m.id);
 
-      expect(rootIds).toContain(parent.id);
-      expect(rootIds).not.toContain(child.id);
+        expect(rootIds).toContain(parent.id);
+        expect(rootIds).not.toContain(child.id);
 
-      const children = await listByParent(apiContext, parentName);
-      const childIds = children.data.map((m: { id: string }) => m.id);
+        const children = await listByParent(apiContext, parentName);
+        const childIds = children.data.map((m: { id: string }) => m.id);
 
-      expect(childIds).toEqual([child.id]);
-      expect(childIds).not.toContain(grandChild.id);
-    } finally {
-      await afterAction();
+        expect(childIds).toEqual([child.id]);
+        expect(childIds).not.toContain(grandChild.id);
+      } finally {
+        await afterAction();
+      }
     }
-  });
+  );
 
-  test('rejects a cycle when reparenting', async ({ browser }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
-    const suffix = uuid();
-    const parentName = `pw-metric-cyc-a-${suffix}`;
-    const childName = `pw-metric-cyc-b-${suffix}`;
+  test(
+    'rejects a cycle when reparenting',
+    migratedTo.javaIT('MetricResourceIT#patch_metricDirectCycle_400'),
+    async ({ browser }) => {
+      const { apiContext, afterAction } = await performAdminLogin(browser);
+      const suffix = uuid();
+      const parentName = `pw-metric-cyc-a-${suffix}`;
+      const childName = `pw-metric-cyc-b-${suffix}`;
 
-    try {
-      const parent = await createMetric(apiContext, parentName);
-      const child = await createMetric(apiContext, childName, parentName);
+      try {
+        const parent = await createMetric(apiContext, parentName);
+        const child = await createMetric(apiContext, childName, parentName);
 
-      const response = await apiContext.patch(`/api/v1/metrics/${parent.id}`, {
-        data: [
+        const response = await apiContext.patch(
+          `/api/v1/metrics/${parent.id}`,
           {
-            op: 'add',
-            path: '/parent',
-            value: { id: child.id, type: 'metric' },
-          },
-        ],
-        headers: { 'Content-Type': 'application/json-patch+json' },
-      });
-
-      expect(response.status()).toBe(400);
-    } finally {
-      await afterAction();
-    }
-  });
-
-  test('moves the edge on reparent and keeps the fully qualified name', async ({
-    browser,
-  }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
-    const suffix = uuid();
-    const oldParentName = `pw-metric-old-${suffix}`;
-    const newParentName = `pw-metric-new-${suffix}`;
-    const childName = `pw-metric-moved-${suffix}`;
-
-    try {
-      const oldParent = await createMetric(apiContext, oldParentName);
-      const newParent = await createMetric(apiContext, newParentName);
-      const child = await createMetric(apiContext, childName, oldParentName);
-
-      const response = await apiContext.patch(`/api/v1/metrics/${child.id}`, {
-        data: [
-          {
-            op: 'replace',
-            path: '/parent',
-            value: { id: newParent.id, type: 'metric' },
-          },
-        ],
-        headers: { 'Content-Type': 'application/json-patch+json' },
-      });
-
-      expect(response.ok()).toBeTruthy();
-
-      const moved = await response.json();
-
-      expect(moved.fullyQualifiedName).toBe(childName);
-
-      const oldParentAfter = await getMetric(apiContext, oldParent.id);
-      const newParentAfter = await getMetric(apiContext, newParent.id);
-
-      expect(oldParentAfter.childrenCount).toBe(0);
-      expect(newParentAfter.childrenCount).toBe(1);
-    } finally {
-      await afterAction();
-    }
-  });
-
-  test('lists roots and reveals children on expand in the list page', async ({
-    browser,
-  }) => {
-    const { page, apiContext, afterAction } = await performAdminLogin(browser, {
-      navigate: true,
-    });
-    const suffix = uuid();
-    const parentName = `pw-metric-ui-parent-${suffix}`;
-    const childName = `pw-metric-ui-child-${suffix}`;
-    // Declared out here so the cleanup can still reach it.
-    let parentId: string | undefined;
-
-    try {
-      parentId = (await createMetric(apiContext, parentName)).id;
-      await createMetric(apiContext, childName, parentName);
-
-      const rootsRequest = page.waitForResponse((response) => {
-        const url = new URL(response.url());
-
-        return (
-          url.pathname.endsWith('/api/v1/metrics/hierarchy') &&
-          url.searchParams.get('offset') === '0'
+            data: [
+              {
+                op: 'add',
+                path: '/parent',
+                value: { id: child.id, type: 'metric' },
+              },
+            ],
+            headers: { 'Content-Type': 'application/json-patch+json' },
+          }
         );
-      });
-      await page.goto('/metrics');
-      await rootsRequest;
 
-      const searchResponse = waitForMetricHierarchySearch(page, parentName);
-      await page
-        .getByTestId('metric-search')
-        .getByRole('textbox')
-        .fill(parentName);
-      expect((await searchResponse).ok()).toBeTruthy();
-
-      // Metric variants remain collapsed until their parent is explicitly expanded.
-      await expect(page.getByText(parentName, { exact: true })).toBeVisible();
-      await expect(page.getByText(childName, { exact: true })).toBeHidden();
-
-      const parentRow = page.getByRole('row', {
-        name: new RegExp(parentName),
-      });
-      const metricsListUrl = page.url();
-
-      await parentRow.locator('label[slot="selection"]').click();
-      await expect(page).toHaveURL(metricsListUrl);
-      await expect(page.getByTestId('bulk-edit-metric')).toBeVisible();
-      await page.getByRole('button', { name: 'Clear' }).click();
-
-      await parentRow.getByTestId(`expand-${parentId}`).click();
-
-      await expect(page.getByText(childName, { exact: true })).toBeVisible();
-
-      await parentRow.getByRole('link', { name: parentName }).click();
-      await expect(page).toHaveURL(new RegExp(`/metric/${parentName}$`));
-      await expect(page.getByTestId('entity-header-title')).toBeVisible();
-    } finally {
-      if (parentId) {
-        await apiContext.delete(
-          `/api/v1/metrics/${parentId}?hardDelete=true&recursive=true`
-        );
+        expect(response.status()).toBe(400);
+      } finally {
+        await afterAction();
       }
-      await afterAction();
     }
-  });
+  );
 
-  test('switches list layouts and exercises group, search, filter, columns, and bulk controls', async ({
-    browser,
-  }) => {
-    const { page, apiContext, afterAction } = await performAdminLogin(browser, {
-      navigate: true,
-    });
-    const suffix = uuid();
-    const groupName = `pw-metric-group-ui-${suffix}`;
-    const rootName = `pw-metric-list-root-${suffix}`;
-    const childName = `pw-metric-list-child-${suffix}`;
-    let root: MetricResponse | undefined;
-    let group: MetricGroupResponse | undefined;
+  test(
+    'moves the edge on reparent and keeps the fully qualified name',
+    migratedTo.javaIT(
+      'MetricResourceIT#patch_metricReparent_movesEdgeAndKeepsFqn'
+    ),
+    async ({ browser }) => {
+      const { apiContext, afterAction } = await performAdminLogin(browser);
+      const suffix = uuid();
+      const oldParentName = `pw-metric-old-${suffix}`;
+      const newParentName = `pw-metric-new-${suffix}`;
+      const childName = `pw-metric-moved-${suffix}`;
 
-    try {
-      const createdGroup = await createMetricGroup(apiContext, groupName);
-      group = createdGroup;
-      root = await createMetric(
-        apiContext,
-        rootName,
-        undefined,
-        createdGroup.fullyQualifiedName
-      );
-      await createMetric(apiContext, childName, rootName);
-      await waitForMetricIndexed(apiContext, rootName);
+      try {
+        const oldParent = await createMetric(apiContext, oldParentName);
+        const newParent = await createMetric(apiContext, newParentName);
+        const child = await createMetric(apiContext, childName, oldParentName);
 
-      // Scope the paginated listing to this run's entities so the group is on page 1 and auto-expands.
-      const scopedHierarchyResponse = waitForMetricHierarchySearch(
-        page,
-        suffix
-      );
-      const groupMetricsResponse = page.waitForResponse((response) =>
-        response
-          .url()
-          .includes(`/api/v1/metricGroups/${createdGroup.id}/metrics`)
-      );
-      await page.goto('/metrics');
-      await page.getByTestId('metric-search').getByRole('textbox').fill(suffix);
-      await Promise.all([scopedHierarchyResponse, groupMetricsResponse]);
+        const response = await apiContext.patch(`/api/v1/metrics/${child.id}`, {
+          data: [
+            {
+              op: 'replace',
+              path: '/parent',
+              value: { id: newParent.id, type: 'metric' },
+            },
+          ],
+          headers: { 'Content-Type': 'application/json-patch+json' },
+        });
 
-      const groupToggle = page.getByTestId(`metric-group-${groupName}`);
-      await expect(groupToggle).toBeVisible();
-      await expect(page.getByText(rootName, { exact: true })).toBeVisible();
-      await expect(page.getByText(childName, { exact: true })).toBeHidden();
+        expect(response.ok()).toBeTruthy();
 
-      await page.getByTestId('metric-card-view-button').click();
-      await expect(page.getByTestId('metric-card-view')).toBeVisible();
-      await expect(
-        page.getByTestId(`metric-group-card-${groupName}`)
-      ).toBeVisible();
-      await groupToggle.click();
-      await expect(page.getByText(rootName, { exact: true })).toBeHidden();
-      await groupToggle.click();
-      await expect(page.getByText(rootName, { exact: true })).toBeVisible();
+        const moved = await response.json();
 
-      await page.getByTestId('metric-table-view-button').click();
-      await expect(page.getByRole('grid', { name: 'Metrics' })).toBeVisible();
-      await page.getByTestId(`expand-${root.id}`).click();
-      await expect(page.getByText(childName, { exact: true })).toBeVisible();
+        expect(moved.fullyQualifiedName).toBe(childName);
 
-      const rootRow = page.getByRole('row', { name: new RegExp(rootName) });
-      await rootRow.locator('label[slot="selection"]').click();
-      await expect(page.getByTestId('bulk-edit-metric')).toBeVisible();
-      await expect(page.getByTestId('bulk-delete-metric')).toBeVisible();
-      await page.getByRole('button', { name: 'Clear' }).click();
+        const oldParentAfter = await getMetric(apiContext, oldParent.id);
+        const newParentAfter = await getMetric(apiContext, newParent.id);
 
-      const searchResponse = waitForMetricHierarchySearch(page, rootName);
-      await page
-        .getByTestId('metric-search')
-        .getByRole('textbox')
-        .fill(rootName);
-      await searchResponse;
-      await expect(page.getByTestId('metric-name')).toHaveCount(1);
-      await expect(page.getByText(rootName, { exact: true })).toBeVisible();
-
-      const statusResponse = page.waitForResponse((response) => {
-        const url = new URL(response.url());
-
-        return (
-          url.pathname.endsWith('/api/v1/search/query') &&
-          decodeURIComponent(
-            url.searchParams.get('query_filter') ?? ''
-          ).includes('Approved')
-        );
-      });
-      // Keep the search scoped so the status filter runs on this root, not the whole seeded catalog.
-      await selectOptionWithRetry(
-        page.getByRole('button', { name: 'Status', exact: true }),
-        page.getByRole('menuitemradio', { name: 'Approved' })
-      );
-      await statusResponse;
-      await expect(rootRow.getByTestId('metric-status-pill')).toContainText(
-        'Approved'
-      );
-
-      const descriptionHeader = page
-        .getByRole('grid', { name: 'Metrics' })
-        .getByRole('columnheader', { name: 'Description' });
-      // Description is visible by default; prove it before hiding it so the
-      // absence check below cannot pass against an unrendered grid.
-      await expect(descriptionHeader).toBeVisible();
-
-      await selectOptionWithRetry(
-        page.getByTestId('column-dropdown'),
-        page.getByTestId('column-menu-item-description')
-      );
-
-      await expect(descriptionHeader).toHaveCount(0);
-      await expect(rootRow.getByTestId('metric-status-pill')).toBeVisible();
-    } finally {
-      if (root) {
-        await apiContext.delete(
-          `/api/v1/metrics/${root.id}?hardDelete=true&recursive=true`
-        );
+        expect(oldParentAfter.childrenCount).toBe(0);
+        expect(newParentAfter.childrenCount).toBe(1);
+      } finally {
+        await afterAction();
       }
-      if (group) {
-        await apiContext.delete(
-          `/api/v1/metricGroups/${group.id}?hardDelete=true&recursive=true`
-        );
-      }
-      await afterAction();
     }
-  });
+  );
+
+  test(
+    'lists roots and reveals children on expand in the list page',
+    BROWSER_TEST,
+    async ({ browser }) => {
+      const { page, apiContext, afterAction } = await performAdminLogin(
+        browser,
+        {
+          navigate: true,
+        }
+      );
+      const suffix = uuid();
+      const parentName = `pw-metric-ui-parent-${suffix}`;
+      const childName = `pw-metric-ui-child-${suffix}`;
+      // Declared out here so the cleanup can still reach it.
+      let parentId: string | undefined;
+
+      try {
+        parentId = (await createMetric(apiContext, parentName)).id;
+        await createMetric(apiContext, childName, parentName);
+
+        const rootsRequest = page.waitForResponse((response) => {
+          const url = new URL(response.url());
+
+          return (
+            url.pathname.endsWith('/api/v1/metrics/hierarchy') &&
+            url.searchParams.get('offset') === '0'
+          );
+        });
+        await page.goto('/metrics');
+        await rootsRequest;
+
+        const searchResponse = waitForMetricHierarchySearch(page, parentName);
+        await page
+          .getByTestId('metric-search')
+          .getByRole('textbox')
+          .fill(parentName);
+        expect((await searchResponse).ok()).toBeTruthy();
+
+        // Metric variants remain collapsed until their parent is explicitly expanded.
+        await expect(page.getByText(parentName, { exact: true })).toBeVisible();
+        await expect(page.getByText(childName, { exact: true })).toBeHidden();
+
+        const parentRow = page.getByRole('row', {
+          name: new RegExp(parentName),
+        });
+        const metricsListUrl = page.url();
+
+        await parentRow.locator('label[slot="selection"]').click();
+        await expect(page).toHaveURL(metricsListUrl);
+        await expect(page.getByTestId('bulk-edit-metric')).toBeVisible();
+        await page.getByRole('button', { name: 'Clear' }).click();
+
+        await parentRow.getByTestId(`expand-${parentId}`).click();
+
+        await expect(page.getByText(childName, { exact: true })).toBeVisible();
+
+        await parentRow.getByRole('link', { name: parentName }).click();
+        await expect(page).toHaveURL(new RegExp(`/metric/${parentName}$`));
+        await expect(page.getByTestId('entity-header-title')).toBeVisible();
+      } finally {
+        if (parentId) {
+          await apiContext.delete(
+            `/api/v1/metrics/${parentId}?hardDelete=true&recursive=true`
+          );
+        }
+        await afterAction();
+      }
+    }
+  );
+
+  test(
+    'switches list layouts and exercises group, search, filter, columns, and bulk controls',
+    BROWSER_TEST,
+    async ({ browser }) => {
+      const { page, apiContext, afterAction } = await performAdminLogin(
+        browser,
+        {
+          navigate: true,
+        }
+      );
+      const suffix = uuid();
+      const groupName = `pw-metric-group-ui-${suffix}`;
+      const rootName = `pw-metric-list-root-${suffix}`;
+      const childName = `pw-metric-list-child-${suffix}`;
+      let root: MetricResponse | undefined;
+      let group: MetricGroupResponse | undefined;
+
+      try {
+        const createdGroup = await createMetricGroup(apiContext, groupName);
+        group = createdGroup;
+        root = await createMetric(
+          apiContext,
+          rootName,
+          undefined,
+          createdGroup.fullyQualifiedName
+        );
+        await createMetric(apiContext, childName, rootName);
+        await waitForMetricIndexed(apiContext, rootName);
+
+        // Scope the paginated listing to this run's entities so the group is on page 1 and auto-expands.
+        const scopedHierarchyResponse = waitForMetricHierarchySearch(
+          page,
+          suffix
+        );
+        const groupMetricsResponse = page.waitForResponse((response) =>
+          response
+            .url()
+            .includes(`/api/v1/metricGroups/${createdGroup.id}/metrics`)
+        );
+        await page.goto('/metrics');
+        await page
+          .getByTestId('metric-search')
+          .getByRole('textbox')
+          .fill(suffix);
+        await Promise.all([scopedHierarchyResponse, groupMetricsResponse]);
+
+        const groupToggle = page.getByTestId(`metric-group-${groupName}`);
+        await expect(groupToggle).toBeVisible();
+        await expect(page.getByText(rootName, { exact: true })).toBeVisible();
+        await expect(page.getByText(childName, { exact: true })).toBeHidden();
+
+        await page.getByTestId('metric-card-view-button').click();
+        await expect(page.getByTestId('metric-card-view')).toBeVisible();
+        await expect(
+          page.getByTestId(`metric-group-card-${groupName}`)
+        ).toBeVisible();
+        await groupToggle.click();
+        await expect(page.getByText(rootName, { exact: true })).toBeHidden();
+        await groupToggle.click();
+        await expect(page.getByText(rootName, { exact: true })).toBeVisible();
+
+        await page.getByTestId('metric-table-view-button').click();
+        await expect(page.getByRole('grid', { name: 'Metrics' })).toBeVisible();
+        await page.getByTestId(`expand-${root.id}`).click();
+        await expect(page.getByText(childName, { exact: true })).toBeVisible();
+
+        const rootRow = page.getByRole('row', { name: new RegExp(rootName) });
+        await rootRow.locator('label[slot="selection"]').click();
+        await expect(page.getByTestId('bulk-edit-metric')).toBeVisible();
+        await expect(page.getByTestId('bulk-delete-metric')).toBeVisible();
+        await page.getByRole('button', { name: 'Clear' }).click();
+
+        const searchResponse = waitForMetricHierarchySearch(page, rootName);
+        await page
+          .getByTestId('metric-search')
+          .getByRole('textbox')
+          .fill(rootName);
+        await searchResponse;
+        await expect(page.getByTestId('metric-name')).toHaveCount(1);
+        await expect(page.getByText(rootName, { exact: true })).toBeVisible();
+
+        const statusResponse = page.waitForResponse((response) => {
+          const url = new URL(response.url());
+
+          return (
+            url.pathname.endsWith('/api/v1/search/query') &&
+            decodeURIComponent(
+              url.searchParams.get('query_filter') ?? ''
+            ).includes('Approved')
+          );
+        });
+        // Keep the search scoped so the status filter runs on this root, not the whole seeded catalog.
+        await selectOptionWithRetry(
+          page.getByRole('button', { name: 'Status', exact: true }),
+          page.getByRole('menuitemradio', { name: 'Approved' })
+        );
+        await statusResponse;
+        await expect(rootRow.getByTestId('metric-status-pill')).toContainText(
+          'Approved'
+        );
+
+        const descriptionHeader = page
+          .getByRole('grid', { name: 'Metrics' })
+          .getByRole('columnheader', { name: 'Description' });
+        // Description is visible by default; prove it before hiding it so the
+        // absence check below cannot pass against an unrendered grid.
+        await expect(descriptionHeader).toBeVisible();
+
+        await selectOptionWithRetry(
+          page.getByTestId('column-dropdown'),
+          page.getByTestId('column-menu-item-description')
+        );
+
+        await expect(descriptionHeader).toHaveCount(0);
+        await expect(rootRow.getByTestId('metric-status-pill')).toBeVisible();
+      } finally {
+        if (root) {
+          await apiContext.delete(
+            `/api/v1/metrics/${root.id}?hardDelete=true&recursive=true`
+          );
+        }
+        if (group) {
+          await apiContext.delete(
+            `/api/v1/metricGroups/${group.id}?hardDelete=true&recursive=true`
+          );
+        }
+        await afterAction();
+      }
+    }
+  );
 
   test('executes bulk edit and bulk delete for selected metrics', async ({
     browser,
@@ -749,142 +786,155 @@ test.describe('Metric Hierarchy', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
     }
   });
 
-  test('keeps Overview metadata visible while hiding edits from read-only users', async ({
-    browser,
-  }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
-    const readOnlyUser = new UserClass();
-    const readOnlyPolicy = new PolicyClass();
-    const readOnlyRole = new RolesClass();
-    const metricName = `pw-metric-read-only-overview-${uuid()}`;
-    let metric: MetricResponse | undefined;
-    let readOnlyAfterAction: (() => Promise<void>) | undefined;
-    let userCreated = false;
+  test(
+    'keeps Overview metadata visible while hiding edits from read-only users',
+    BROWSER_TEST,
+    async ({ browser }) => {
+      const { apiContext, afterAction } = await performAdminLogin(browser);
+      const readOnlyUser = new UserClass();
+      const readOnlyPolicy = new PolicyClass();
+      const readOnlyRole = new RolesClass();
+      const metricName = `pw-metric-read-only-overview-${uuid()}`;
+      let metric: MetricResponse | undefined;
+      let readOnlyAfterAction: (() => Promise<void>) | undefined;
+      let userCreated = false;
 
-    try {
-      const adminResponse = await apiContext.get('/api/v1/users/name/admin');
-      expect(adminResponse.ok()).toBeTruthy();
-      const admin = (await adminResponse.json()) as EntityReferenceResponse;
-      metric = await createMetric(
-        apiContext,
-        metricName,
-        undefined,
-        undefined,
-        [{ id: admin.id, name: admin.name, type: 'user' }]
-      );
-      await setupUserWithPolicy(
-        apiContext,
-        readOnlyUser,
-        readOnlyPolicy,
-        readOnlyRole,
-        VIEW_ONLY_RULE
-      );
-      userCreated = true;
-
-      const readOnlySession = await performUserLogin(browser, readOnlyUser);
-      readOnlyAfterAction = readOnlySession.afterAction;
-      await readOnlySession.page.goto(
-        `/metric/${encodeURIComponent(metric.fullyQualifiedName)}`,
-        { waitUntil: 'domcontentloaded' }
-      );
-
-      const { page: readOnlyPage } = readOnlySession;
-      await expect(readOnlyPage.getByTestId('entity-header-title')).toBeVisible(
-        { timeout: 60_000 }
-      );
-      const definitionCard = readOnlyPage.getByTestId('metric-definition-card');
-      await expect(definitionCard).toBeVisible();
-      await expect(
-        definitionCard.getByTestId('metric-definition-unit')
-      ).toContainText('Count');
-      await expect(
-        definitionCard.getByTestId('metric-definition-edit')
-      ).toHaveCount(0);
-    } finally {
       try {
-        await readOnlyAfterAction?.();
+        const adminResponse = await apiContext.get('/api/v1/users/name/admin');
+        expect(adminResponse.ok()).toBeTruthy();
+        const admin = (await adminResponse.json()) as EntityReferenceResponse;
+        metric = await createMetric(
+          apiContext,
+          metricName,
+          undefined,
+          undefined,
+          [{ id: admin.id, name: admin.name, type: 'user' }]
+        );
+        await setupUserWithPolicy(
+          apiContext,
+          readOnlyUser,
+          readOnlyPolicy,
+          readOnlyRole,
+          VIEW_ONLY_RULE
+        );
+        userCreated = true;
+
+        const readOnlySession = await performUserLogin(browser, readOnlyUser);
+        readOnlyAfterAction = readOnlySession.afterAction;
+        await readOnlySession.page.goto(
+          `/metric/${encodeURIComponent(metric.fullyQualifiedName)}`,
+          { waitUntil: 'domcontentloaded' }
+        );
+
+        const { page: readOnlyPage } = readOnlySession;
+        await expect(
+          readOnlyPage.getByTestId('entity-header-title')
+        ).toBeVisible({ timeout: 60_000 });
+        const definitionCard = readOnlyPage.getByTestId(
+          'metric-definition-card'
+        );
+        await expect(definitionCard).toBeVisible();
+        await expect(
+          definitionCard.getByTestId('metric-definition-unit')
+        ).toContainText('Count');
+        await expect(
+          definitionCard.getByTestId('metric-definition-edit')
+        ).toHaveCount(0);
       } finally {
         try {
-          if (metric) {
-            await apiContext.delete(
-              `/api/v1/metrics/${metric.id}?hardDelete=true&recursive=true`
-            );
-          }
+          await readOnlyAfterAction?.();
         } finally {
           try {
-            if (userCreated) {
-              await readOnlyUser.delete(apiContext);
+            if (metric) {
+              await apiContext.delete(
+                `/api/v1/metrics/${metric.id}?hardDelete=true&recursive=true`
+              );
             }
           } finally {
             try {
-              if (readOnlyRole.responseData?.id) {
-                await readOnlyRole.delete(apiContext);
+              if (userCreated) {
+                await readOnlyUser.delete(apiContext);
               }
             } finally {
               try {
-                if (readOnlyPolicy.responseData?.id) {
-                  await readOnlyPolicy.delete(apiContext);
+                if (readOnlyRole.responseData?.id) {
+                  await readOnlyRole.delete(apiContext);
                 }
               } finally {
-                await afterAction();
+                try {
+                  if (readOnlyPolicy.responseData?.id) {
+                    await readOnlyPolicy.delete(apiContext);
+                  }
+                } finally {
+                  await afterAction();
+                }
               }
             }
           }
         }
       }
     }
-  });
+  );
 
-  test('paginates top-level hierarchy results', async ({ browser }) => {
-    const { page, apiContext, afterAction } = await performAdminLogin(browser, {
-      navigate: true,
-    });
-    const suffix = uuid();
-    const metrics: MetricResponse[] = [];
+  test(
+    'paginates top-level hierarchy results',
+    migratedTo.browser(
+      'src/pages/MetricsPage/MetricListPage/MetricListPage.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      const { page, apiContext, afterAction } = await performAdminLogin(
+        browser,
+        {
+          navigate: true,
+        }
+      );
+      const suffix = uuid();
+      const metrics: MetricResponse[] = [];
 
-    try {
-      metrics.push(
-        ...(await Promise.all(
-          Array.from({ length: 21 }, (_, index) =>
-            createMetric(
-              apiContext,
-              `pw-metric-page-${String(index).padStart(2, '0')}-${suffix}`
+      try {
+        metrics.push(
+          ...(await Promise.all(
+            Array.from({ length: 21 }, (_, index) =>
+              createMetric(
+                apiContext,
+                `pw-metric-page-${String(index).padStart(2, '0')}-${suffix}`
+              )
+            )
+          ))
+        );
+        const firstPage = page.waitForResponse((response) =>
+          response.url().includes('/api/v1/metrics/hierarchy')
+        );
+        await page.goto('/metrics');
+        await firstPage;
+        await expect(page.getByTestId('metric-page-next')).toBeVisible();
+
+        const secondPage = page.waitForResponse((response) => {
+          const url = new URL(response.url());
+
+          return (
+            url.pathname.endsWith('/api/v1/metrics/hierarchy') &&
+            url.searchParams.get('offset') === '15'
+          );
+        });
+        await page.getByTestId('metric-page-next').click();
+        await secondPage;
+        await expect(page.getByTestId('metric-page-previous')).toBeEnabled();
+        await expect(
+          page.getByRole('navigation', { name: 'Page' })
+        ).toContainText('Page 2');
+      } finally {
+        await Promise.all(
+          metrics.map(({ id }) =>
+            apiContext.delete(
+              `/api/v1/metrics/${id}?hardDelete=true&recursive=true`
             )
           )
-        ))
-      );
-      const firstPage = page.waitForResponse((response) =>
-        response.url().includes('/api/v1/metrics/hierarchy')
-      );
-      await page.goto('/metrics');
-      await firstPage;
-      await expect(page.getByTestId('metric-page-next')).toBeVisible();
-
-      const secondPage = page.waitForResponse((response) => {
-        const url = new URL(response.url());
-
-        return (
-          url.pathname.endsWith('/api/v1/metrics/hierarchy') &&
-          url.searchParams.get('offset') === '15'
         );
-      });
-      await page.getByTestId('metric-page-next').click();
-      await secondPage;
-      await expect(page.getByTestId('metric-page-previous')).toBeEnabled();
-      await expect(
-        page.getByRole('navigation', { name: 'Page' })
-      ).toContainText('Page 2');
-    } finally {
-      await Promise.all(
-        metrics.map(({ id }) =>
-          apiContext.delete(
-            `/api/v1/metrics/${id}?hardDelete=true&recursive=true`
-          )
-        )
-      );
-      await afterAction();
+        await afterAction();
+      }
     }
-  });
+  );
 
   test('creates an In Review metric through the UI when a reviewer is selected', async ({
     browser,
@@ -989,70 +1039,79 @@ test.describe('Metric Hierarchy', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
     }
   });
 
-  test('refuses to delete a parent without recursive, then succeeds with it', async ({
-    browser,
-  }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
-    const suffix = uuid();
-    const parentName = `pw-metric-del-${suffix}`;
-    const childName = `pw-metric-delkid-${suffix}`;
+  test(
+    'refuses to delete a parent without recursive, then succeeds with it',
+    migratedTo.javaIT(
+      'MetricResourceIT#delete_metricWithChildren_400_thenRecursiveSucceeds'
+    ),
+    async ({ browser }) => {
+      const { apiContext, afterAction } = await performAdminLogin(browser);
+      const suffix = uuid();
+      const parentName = `pw-metric-del-${suffix}`;
+      const childName = `pw-metric-delkid-${suffix}`;
 
-    try {
-      const parent = await createMetric(apiContext, parentName);
-      await createMetric(apiContext, childName, parentName);
+      try {
+        const parent = await createMetric(apiContext, parentName);
+        await createMetric(apiContext, childName, parentName);
 
-      const blocked = await apiContext.delete(
-        `/api/v1/metrics/${parent.id}?hardDelete=true`
-      );
+        const blocked = await apiContext.delete(
+          `/api/v1/metrics/${parent.id}?hardDelete=true`
+        );
 
-      expect(blocked.status()).toBe(400);
+        expect(blocked.status()).toBe(400);
 
-      const allowed = await apiContext.delete(
-        `/api/v1/metrics/${parent.id}?hardDelete=true&recursive=true`
-      );
-
-      expect(allowed.ok()).toBeTruthy();
-    } finally {
-      await afterAction();
-    }
-  });
-
-  test('warns on the metric page that deleting a metric deletes its child metrics', async ({
-    browser,
-  }) => {
-    const { page, apiContext, afterAction } = await performAdminLogin(browser, {
-      navigate: true,
-    });
-    const suffix = uuid();
-    const parentName = `pw-metric-delwarn-parent-${suffix}`;
-    let parent: MetricResponse | undefined;
-
-    try {
-      parent = await createMetric(apiContext, parentName);
-      await createMetric(
-        apiContext,
-        `pw-metric-delwarn-child-${suffix}`,
-        parentName
-      );
-
-      await page.goto(`/metric/${parentName}`);
-      await openDeleteModal(page);
-
-      const deleteModal = page.getByTestId('delete-modal');
-
-      await expect(deleteModal).toContainText(
-        `Any child metrics under "${parentName}" will be soft deleted as well.`
-      );
-      await expect(deleteModal).toContainText(
-        `Any child metrics under "${parentName}" will be permanently deleted as well.`
-      );
-    } finally {
-      if (parent) {
-        await apiContext.delete(
+        const allowed = await apiContext.delete(
           `/api/v1/metrics/${parent.id}?hardDelete=true&recursive=true`
         );
+
+        expect(allowed.ok()).toBeTruthy();
+      } finally {
+        await afterAction();
       }
-      await afterAction();
     }
-  });
+  );
+
+  test(
+    'warns on the metric page that deleting a metric deletes its child metrics',
+    BROWSER_TEST,
+    async ({ browser }) => {
+      const { page, apiContext, afterAction } = await performAdminLogin(
+        browser,
+        {
+          navigate: true,
+        }
+      );
+      const suffix = uuid();
+      const parentName = `pw-metric-delwarn-parent-${suffix}`;
+      let parent: MetricResponse | undefined;
+
+      try {
+        parent = await createMetric(apiContext, parentName);
+        await createMetric(
+          apiContext,
+          `pw-metric-delwarn-child-${suffix}`,
+          parentName
+        );
+
+        await page.goto(`/metric/${parentName}`);
+        await openDeleteModal(page);
+
+        const deleteModal = page.getByTestId('delete-modal');
+
+        await expect(deleteModal).toContainText(
+          `Any child metrics under "${parentName}" will be soft deleted as well.`
+        );
+        await expect(deleteModal).toContainText(
+          `Any child metrics under "${parentName}" will be permanently deleted as well.`
+        );
+      } finally {
+        if (parent) {
+          await apiContext.delete(
+            `/api/v1/metrics/${parent.id}?hardDelete=true&recursive=true`
+          );
+        }
+        await afterAction();
+      }
+    }
+  );
 });

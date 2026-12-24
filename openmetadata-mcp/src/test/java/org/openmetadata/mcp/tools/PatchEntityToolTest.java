@@ -192,6 +192,7 @@ class PatchEntityToolTest {
     assertThat(result.get("relatedEntities"))
         .isEqualTo(List.of(Map.of("id", query.getId().toString(), "type", Entity.QUERY)));
     assertThat(memory.getRelatedEntities()).containsExactly(query);
+    ToolOutputSchemas.assertMatchesOutputSchema("patch_entity", result);
   }
 
   @Test
@@ -401,6 +402,21 @@ class PatchEntityToolTest {
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("entityType '" + entityType + "'")
         .hasMessageContaining("dedicated OpenMetadata REST PATCH API")
+        .hasMessageContaining("Nothing was changed");
+    verifyNoInteractions(authorizer);
+  }
+
+  @Test
+  void execute_refusesAChangeSetWithoutNamingAnEndpointItLacks() {
+    Map<String, Object> params = new HashMap<>();
+    params.put("entityType", "ontologyChangeSet");
+    params.put("fqn", "target");
+    params.put("patch", "[]");
+
+    assertThatThrownBy(() -> new PatchEntityTool().execute(authorizer, securityContext, params))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("A change set has no PATCH endpoint")
+        .hasMessageNotContaining("dedicated OpenMetadata REST PATCH API")
         .hasMessageContaining("Nothing was changed");
     verifyNoInteractions(authorizer);
   }

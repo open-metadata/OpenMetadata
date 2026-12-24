@@ -21,6 +21,7 @@
   prerequisite and **not** provided here).
 - **Baseline:** source rechecked on this branch 2026-09-16 (main tip; Java 21, Maven 3.9,
   Docker available). File/line references below are against that tree.
+- **See also:** ADR:2026-12-17-a-fuseki-without-the-policy-filter-is-reported-and-graph-reads-fail-closed (additional configuration error code).
 
 ## Context
 
@@ -290,6 +291,10 @@ itself fails closed to degraded when health cannot be read).
   Subquery/aggregate semantics are never rewritten to probe; unprovable shapes return
   `UNKNOWN`. Protective ceiling applies after OFFSET; explicit limits above the maximum
   are rejected.
+- **Amendment (2026-12-22).** A read whose access filter was not exact reports
+  `completeness.accessFilterExact: false`, and `UNKNOWN` when the server limit did not cut it, so
+  `UNKNOWN` is now produced:
+  ADR:2026-12-22-graph-reads-say-when-the-access-filter-may-hide-rows.
 - **Bounded response output:** the serialized response size is checked **before** any
   headers are committed, so overflow returns structured `RESULT_OUTPUT_LIMIT_EXCEEDED`
   rather than cut-off JSON or a committed 200; serialization memory is not bounded. The
@@ -384,7 +389,9 @@ Choices made while implementing that refine, but do not change, the decisions ab
   a SPARQL update, otherwise `QUERY_INVALID`.
 - **`UNKNOWN` completeness is not produced in v1.** The outer-result probe never rewrites
   subqueries, so every SELECT shape is provable as `COMPLETE` or `TRUNCATED`. The enum value stays
-  in the schema for future shapes.
+  in the schema for future shapes. (Amended 2026-12-22: it is now produced for an uncut read whose
+  access filter was not exact,
+  ADR:2026-12-22-graph-reads-say-when-the-access-filter-may-hide-rows.)
 - **Pre-resource errors.** `CatalogGenericExceptionMapper` delegates to `AgentSparqlTransport`
   only when the request path is `v1/rdf/sparql/agent`. Impersonation failures are raised as
   `ImpersonationDeniedException` (an `AuthorizationException`) and

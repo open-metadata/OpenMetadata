@@ -1,6 +1,8 @@
 package org.openmetadata.it.util;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -8,6 +10,9 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class TestNamespaceTest {
 
@@ -30,21 +35,20 @@ class TestNamespaceTest {
         identifiers.stream().allMatch(identifier -> identifier.length() == IDENTIFIER_LENGTH));
   }
 
+  // Every class in the JVM shares the counter, so this checks the suffix function directly over a
+  // window that does not start at zero, not through calls that other classes interleave with.
   @Test
   void shortPrefixesStayDistinctAcrossInvocationsOfTheSameMethod() {
     final int invocations = 65_536;
-    final Set<String> prefixes = ConcurrentHashMap.newKeySet(invocations);
+    final long firstCounter = 1_234_567L;
 
-    IntStream.range(0, invocations)
-        .parallel()
-        .forEach(
-            ignored -> {
-              final TestNamespace namespace = new TestNamespace("TestNamespaceTest");
-              namespace.setMethodId("parameterizedMethod");
-              prefixes.add(namespace.shortPrefix());
-            });
+    final long distinct =
+        IntStream.range(0, invocations)
+            .mapToObj(offset -> TestNamespace.shortPrefixSuffix(firstCounter + offset))
+            .distinct()
+            .count();
 
-    assertEquals(invocations, prefixes.size());
+    assertEquals(invocations, distinct);
   }
 
   @Test
@@ -63,5 +67,27 @@ class TestNamespaceTest {
                             .count()
                         > 1,
                     "Expected suffix position %d to vary".formatted(position)));
+  }
+
+  private static final Set<String> PARAMETERIZED_PREFIXES = ConcurrentHashMap.newKeySet();
+
+  @ParameterizedTest
+  @ValueSource(strings = {"first", "second"})
+  @ExtendWith(TestNamespaceExtension.class)
+  void parameterizedInvocationsReceiveDistinctPrefixes(
+      final String ignored, final TestNamespace ns) {
+    final String prefix = ns.prefix("table");
+    assertNotEquals("", prefix);
+    assertTrue(
+        PARAMETERIZED_PREFIXES.add(prefix),
+        "Each parameterized invocation must get a distinct prefix, duplicate: " + prefix);
+  }
+
+  @Test
+  void belongsToMatchesOnlyOwningTestClass() {
+    final TestNamespace namespace = new TestNamespace("TestNamespaceTest");
+    assertTrue(namespace.belongsTo(TestNamespaceTest.class));
+    assertFalse(namespace.belongsTo(NamespaceCleanupTest.class));
+    assertFalse(namespace.belongsTo(null));
   }
 }

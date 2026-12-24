@@ -15,6 +15,7 @@ import { Badge, Box, Card, Typography } from '@openmetadata/ui-core-components';
 import { Bell01 } from '@openmetadata/ui-core-components/icons';
 import { FC, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { getLandingIconColor } from '../../../../../../constants/LandingIcon.constants';
 import { usePermissionProvider } from '../../../../../../context/PermissionProvider/PermissionProvider';
 import { useAuth } from '../../../../../../hooks/authHooks';
 import {
@@ -22,7 +23,6 @@ import {
   NotificationSectionContribution,
 } from '../../../../../../utils/ExtensionPointTypes';
 import { useApplicationsProvider } from '../../../../../Settings/Applications/ApplicationsProvider/ApplicationsProvider';
-import { getLandingIconColor } from '../../components/LandingIcon.constants';
 import { NATIVE_NOTIFICATION_SECTIONS } from './nativeNotificationSections';
 import type {
   NotificationLandingCard,

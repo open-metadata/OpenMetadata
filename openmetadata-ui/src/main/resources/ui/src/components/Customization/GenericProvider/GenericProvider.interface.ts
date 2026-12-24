@@ -18,6 +18,7 @@ import { EntityReference } from '../../../generated/entity/type';
 import { Page } from '../../../generated/system/ui/page';
 import { WidgetConfig } from '../../../pages/CustomizablePage/CustomizablePage.interface';
 import { ChangeSummaryEntry } from '../../../rest/changeSummaryAPI';
+import { ColumnFieldUpdate } from '../../../utils/ColumnUpdateUtils.interface';
 import { ColumnOrTask } from '../../Database/ColumnDetailPanel/ColumnDetailPanel.interface';
 
 export interface GenericProviderProps<T extends Omit<EntityReference, 'type'>> {
@@ -60,5 +61,10 @@ export interface GenericContextType<T extends Omit<EntityReference, 'type'>> {
   openColumnDetailPanel: (column: ColumnOrTask) => void;
   closeColumnDetailPanel: () => void;
   setDisplayedColumns: (columns: ColumnOrTask[]) => void;
+  onColumnFieldUpdate: (
+    fqn: string,
+    update: ColumnFieldUpdate,
+    skipGlobalError?: boolean
+  ) => Promise<ColumnOrTask | undefined>;
   changeSummary?: Record<string, ChangeSummaryEntry>;
 }

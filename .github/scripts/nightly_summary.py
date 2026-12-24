@@ -34,7 +34,6 @@ class Job:
     team: str
     workloads: frozenset[str]
     after: frozenset[str] = frozenset()
-    mentions: bool = True
 
 
 TEAMS = {
@@ -110,21 +109,11 @@ JOBS = {
         JAVA_RUNS,
         frozenset({"integration-test-build"}),
     ),
-    "it-postgres-opensearch": Job(
-        "Java integration tests (PostgreSQL + OpenSearch)",
+    "it-postgres-opensearch-redis": Job(
+        "Java integration tests (PostgreSQL + OpenSearch + Redis)",
         "platform",
         JAVA_RUNS,
         frozenset({"integration-test-build"}),
-    ),
-    "it-postgres-elasticsearch-redis": Job(
-        "Java integration tests (PostgreSQL + Elasticsearch + Redis)",
-        "platform",
-        JAVA_RUNS,
-        frozenset({"integration-test-build"}),
-    ),
-    # Sonar results are reported to the team but do not need someone the same morning.
-    "maven-sonarcloud-ci": Job(
-        "Java Sonar analysis", "platform", JAVA_RUNS, mentions=False
     ),
 }
 
@@ -143,8 +132,6 @@ def expected_jobs(workload: str, ref: str, results: dict[str, str]) -> set[str]:
         )
     ):
         expected.remove("sonar-cloud-coverage-upload")
-    if ref != "refs/heads/main":
-        expected.discard("maven-sonarcloud-ci")
     return expected
 
 
@@ -165,7 +152,7 @@ def route(issues: dict[str, str], results: dict[str, str]) -> dict[str, dict]:
 
     def alert(team: str) -> dict:
         return alerts.setdefault(
-            team, {"failed": [], "incomplete": [], "not_run": [], "mention": False}
+            team, {"failed": [], "incomplete": [], "not_run": []}
         )
 
     for name, result in issues.items():
@@ -182,13 +169,21 @@ def route(issues: dict[str, str], results: dict[str, str]) -> dict[str, dict]:
             own["failed"].append(job.label)
         else:
             own["incomplete"].append(f"{job.label} ({result})")
-        own["mention"] = own["mention"] or job.mentions
     return alerts
 
 
-def slack_payload(
-    team: Team, alert: dict, heading: str, context: str, run_url: str
-) -> dict:
+def slack_payload(team_name: str, alert: dict, context: str, run_url: str) -> dict:
+    team = TEAMS[team_name]
+    failed = len(alert["failed"])
+    incomplete = len(alert["incomplete"])
+    if failed and incomplete:
+        outcome = f"{failed} failed, {incomplete} incomplete"
+    else:
+        count = failed + incomplete
+        jobs = "job" if count == 1 else "jobs"
+        status = "failed" if failed else "did not complete"
+        outcome = f"{count} {jobs} {status}"
+    heading = f"Nightly CI · {team_name.title()} · {outcome}"
     blocks = [
         {"type": "header", "text": {"type": "plain_text", "text": f"❌ {heading}"}},
         {"type": "context", "elements": [{"type": "plain_text", "text": context}]},
@@ -209,9 +204,7 @@ def slack_payload(
                     },
                 }
             )
-    link = f"<{run_url}|Open GitHub Actions run>"
-    if alert["mention"]:
-        link += f" · {team.mention}"
+    link = f"<{run_url}|Open GitHub Actions run> · {team.mention}"
     blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": link}})
     listed = alert["failed"] + alert["incomplete"] + alert["not_run"]
     return {
@@ -234,7 +227,7 @@ def main() -> None:
         if name in expected or result not in {"skipped", "missing"}
     }
     issues = {name: result for name, result in summary.items() if result != "success"}
-    heading = "Backend nightly failed" if issues else "Backend nightly passed"
+    heading = "Nightly CI failed" if issues else "Nightly CI passed"
     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as output:
         output.write(f"### {heading}\n\nWorkload: `{workload}`\n\n")
         output.write("| Job | Result |\n| --- | --- |\n")
@@ -248,7 +241,7 @@ def main() -> None:
     context = f"Workload: {workload} · Ref: {os.environ['GITHUB_REF_NAME']}"
     outputs = [f"failed={str(bool(issues)).lower()}"]
     for team_name, alert in route(issues, results).items():
-        payload = slack_payload(TEAMS[team_name], alert, heading, context, run_url)
+        payload = slack_payload(team_name, alert, context, run_url)
         path = Path(os.environ["RUNNER_TEMP"]) / f"nightly-slack-{team_name}.json"
         path.write_text(json.dumps(payload), encoding="utf-8")
         outputs.append(f"slack_{team_name}={path}")

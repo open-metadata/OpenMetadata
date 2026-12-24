@@ -27,6 +27,8 @@ export interface QueryBuilderButtonPreset {
   testIds: Record<QueryBuilderButtonKind, string>;
   // The rule's remove button; `secondary` matches a form whose other rows remove with a plain button.
   delRuleColor?: 'link-destructive' | 'secondary';
+  // The AND/OR tabs; defaults to `sm`.
+  conjunctionSize?: 'xs' | 'sm';
 }
 
 export interface QueryBuilderNode {
@@ -56,6 +58,8 @@ interface QueryBuilderCanvasContext {
   readonly: boolean;
   // False for a caller whose rules only ever combine one way.
   showConjunction: boolean;
+  // The `!group` every rule is pinned under, whose own Field control is not shown.
+  rootField?: string;
   // Each rule's position in render order, so a row can name itself.
   ruleIndexById: Record<string, number>;
   // A builder emptied to nothing leaves the user no way back, so the last remaining condition keeps no delete control

@@ -2,6 +2,7 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -20,23 +21,31 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.StreamSupport;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.factories.RecognizerTestFactory;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.AddTagToAssetsRequest;
 import org.openmetadata.schema.api.classification.CreateClassification;
 import org.openmetadata.schema.api.classification.CreateTag;
+import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.entity.classification.Classification;
 import org.openmetadata.schema.entity.classification.Tag;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.domains.Domain;
+import org.openmetadata.schema.search.AggregationRequest;
 import org.openmetadata.schema.type.AssetCertification;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
@@ -53,6 +62,7 @@ import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpClient;
 import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.cache.CacheBundle;
 import org.openmetadata.service.jdbi3.EntityRepository;
@@ -68,6 +78,44 @@ import org.openmetadata.service.resources.settings.SettingsCache;
  */
 @Execution(ExecutionMode.CONCURRENT)
 public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
+
+  private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("TagResourceIT");
+  private static volatile Classification sharedClassification;
+
+  @BeforeAll
+  static void createSharedClassification() {
+    final CreateClassification classificationRequest =
+        new CreateClassification()
+            .withName(CLASS_NAMESPACE.shortPrefix("shared_classification"))
+            .withDescription("Shared test classification for TagResourceIT");
+    sharedClassification =
+        CLASS_NAMESPACE.trackRoot(
+            Entity.CLASSIFICATION,
+            SdkClients.adminClient().classifications().create(classificationRequest));
+  }
+
+  @AfterAll
+  static void deleteSharedClassification() {
+    sharedClassification = null;
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private Classification resolveClassification(final TestNamespace ns) {
+    final Classification classification = sharedClassification;
+    return classification != null && ns.belongsTo(TagResourceIT.class)
+        ? classification
+        : createClassificationInNamespace(ns);
+  }
+
+  private static Classification createClassificationInNamespace(final TestNamespace ns) {
+    final CreateClassification classificationRequest =
+        new CreateClassification()
+            .withName("cls_" + ns.uniqueShortId())
+            .withDescription("Test classification for TagResourceIT");
+    return ns.trackRoot(
+        Entity.CLASSIFICATION,
+        SdkClients.adminClient().classifications().create(classificationRequest));
+  }
 
   // Disable tests that don't apply to Tags
   {
@@ -88,26 +136,20 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
   // ===================================================================
 
   @Override
-  protected CreateTag createMinimalRequest(TestNamespace ns) {
-    // Create classification first
-    Classification classification = createClassification(ns);
-
-    CreateTag request = new CreateTag();
+  protected CreateTag createMinimalRequest(final TestNamespace ns) {
+    final CreateTag request = new CreateTag();
     request.setName(ns.shortPrefix("tag"));
-    request.setClassification(classification.getFullyQualifiedName());
+    request.setClassification(resolveClassification(ns).getFullyQualifiedName());
     request.setDescription("Test tag created by integration test");
 
     return request;
   }
 
   @Override
-  protected CreateTag createRequest(String name, TestNamespace ns) {
-    // Create classification first
-    Classification classification = createClassification(ns);
-
-    CreateTag request = new CreateTag();
+  protected CreateTag createRequest(final String name, final TestNamespace ns) {
+    final CreateTag request = new CreateTag();
     request.setName(name);
-    request.setClassification(classification.getFullyQualifiedName());
+    request.setClassification(resolveClassification(ns).getFullyQualifiedName());
     request.setDescription("Test tag");
 
     return request;
@@ -666,6 +708,360 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
     assertFalse(fetched.getOwners().isEmpty());
   }
 
+  /**
+   * A tag's owner finds it among their assets: the user profile's My Data tab searches every index
+   * for documents whose {@code owners.id} is the user.
+   */
+  @Test
+  void patch_tagOwner_listsTheTagAmongTheOwnersAssets(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Classification classification = createClassification(ns);
+    Tag tag =
+        createEntity(
+            new CreateTag()
+                .withName(ns.shortPrefix("owned_tag"))
+                .withClassification(classification.getFullyQualifiedName())
+                .withDescription("Tag a user owns"));
+    UUID ownerId = testUser1().getId();
+
+    tag.setOwners(List.of(testUser1().getEntityReference()));
+    patchEntity(tag.getId().toString(), tag);
+
+    // testUser1 is shared and owns many assets; narrow to this tag so paging cannot hide it.
+    // `owners` is a nested field, so the owner term only matches inside a nested query, as the
+    // UI's getTermQuery sends it for the owner's My Data tab.
+    String ownedBy =
+        "{\"query\":{\"bool\":{\"must\":[{\"nested\":{\"path\":\"owners\",\"query\":{\"term\":"
+            + "{\"owners.id\":\""
+            + ownerId
+            + "\"}}}},{\"ids\":{\"values\":[\""
+            + tag.getId()
+            + "\"]}}]}}}";
+    ObjectMapper mapper = new ObjectMapper();
+    Awaitility.await("The owner's assets should include the tag")
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofMillis(500))
+        .untilAsserted(
+            () -> {
+              JsonNode hits =
+                  mapper
+                      .readTree(
+                          client
+                              .search()
+                              .query("*")
+                              .index("all")
+                              .queryFilter(ownedBy)
+                              .size(100)
+                              .execute())
+                      .path("hits")
+                      .path("hits");
+              assertTrue(
+                  StreamSupport.stream(hits.spliterator(), false)
+                      .anyMatch(
+                          hit ->
+                              tag.getId()
+                                  .toString()
+                                  .equals(hit.path("_source").path("id").asText())),
+                  "The tag should be listed among its owner's assets");
+            });
+  }
+
+  /** A tag created with a domain keeps it, as the Add Tag form's domain picker sends it. */
+  @Test
+  void post_tagWithDomain_keepsTheDomain(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Domain domain =
+        client
+            .domains()
+            .create(
+                new CreateDomain()
+                    .withName(ns.shortPrefix("tag_create_domain"))
+                    .withDomainType(CreateDomain.DomainType.AGGREGATE)
+                    .withDescription("Domain the new tag is created in"));
+    Classification classification = createClassification(ns);
+
+    Tag tag =
+        createEntity(
+            new CreateTag()
+                .withName(ns.shortPrefix("tag_with_domain"))
+                .withClassification(classification.getFullyQualifiedName())
+                .withDescription("Tag created with a domain")
+                .withDomains(List.of(domain.getFullyQualifiedName())));
+
+    Tag fetched = client.tags().get(tag.getId().toString(), "domains");
+    assertEquals(1, fetched.getDomains().size());
+    assertEquals(domain.getId(), fetched.getDomains().get(0).getId());
+    assertNotEquals(Boolean.TRUE, fetched.getDomains().get(0).getInherited());
+  }
+
+  /**
+   * The tier picker lists {@code /tags?parent=<classification>&disabled=false}: a tag disabled on
+   * its own drops out of that list and comes back once enabled again.
+   */
+  @Test
+  void list_disabledFalse_leavesOutADisabledTagUntilItIsEnabled(TestNamespace ns) {
+    Classification classification = createClassification(ns);
+    Tag kept =
+        createEntity(
+            new CreateTag()
+                .withName(ns.shortPrefix("tier_kept"))
+                .withClassification(classification.getFullyQualifiedName())
+                .withDescription("Enabled tag"));
+    Tag toggled =
+        createEntity(
+            new CreateTag()
+                .withName(ns.shortPrefix("tier_toggled"))
+                .withClassification(classification.getFullyQualifiedName())
+                .withDescription("Tag that is disabled and enabled again"));
+
+    toggled.setDisabled(true);
+    patchEntity(toggled.getId().toString(), toggled);
+    assertEquals(Set.of(kept.getId()), enabledTagIds(classification.getFullyQualifiedName()));
+
+    Tag disabled = getEntityByName(toggled.getFullyQualifiedName());
+    disabled.setDisabled(false);
+    patchEntity(disabled.getId().toString(), disabled);
+    assertEquals(
+        Set.of(kept.getId(), toggled.getId()),
+        enabledTagIds(classification.getFullyQualifiedName()));
+  }
+
+  private Set<UUID> enabledTagIds(String classificationFqn) {
+    return listEntities(
+            new ListParams()
+                .setParent(classificationFqn)
+                .addQueryParam("disabled", "false")
+                .setLimit(50))
+        .getData()
+        .stream()
+        .map(Tag::getId)
+        .collect(Collectors.toSet());
+  }
+
+  /**
+   * The certification picker searches the tag index for its classification with {@code disabled:
+   * false}: a tag disabled on its own, or every tag of a disabled classification, is left out, and
+   * each comes back once enabled again.
+   */
+  @Test
+  void search_pickerFilterLeavesOutDisabledTagsAndDisabledClassifications(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    ObjectMapper mapper = new ObjectMapper();
+    Classification classification = createClassification(ns);
+    Tag kept =
+        createEntity(
+            new CreateTag()
+                .withName(ns.shortPrefix("picker_kept"))
+                .withClassification(classification.getFullyQualifiedName())
+                .withDescription("Enabled tag"));
+    Tag toggled =
+        createEntity(
+            new CreateTag()
+                .withName(ns.shortPrefix("picker_toggled"))
+                .withClassification(classification.getFullyQualifiedName())
+                .withDescription("Tag that is disabled and enabled again"));
+    Set<UUID> both = Set.of(kept.getId(), toggled.getId());
+    awaitPickerTags(client, mapper, classification.getName(), both);
+
+    toggled.setDisabled(true);
+    patchEntity(toggled.getId().toString(), toggled);
+    awaitPickerTags(client, mapper, classification.getName(), Set.of(kept.getId()));
+
+    Tag disabled = getEntityByName(toggled.getFullyQualifiedName());
+    disabled.setDisabled(false);
+    patchEntity(disabled.getId().toString(), disabled);
+    awaitPickerTags(client, mapper, classification.getName(), both);
+
+    setClassificationDisabled(classification.getId().toString(), true);
+    awaitPickerTags(client, mapper, classification.getName(), Set.of());
+
+    setClassificationDisabled(classification.getId().toString(), false);
+    awaitPickerTags(client, mapper, classification.getName(), both);
+  }
+
+  private void awaitPickerTags(
+      OpenMetadataClient client, ObjectMapper mapper, String classificationName, Set<UUID> ids) {
+    String filter =
+        "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"classification.name.keyword\":\""
+            + classificationName
+            + "\"}},{\"term\":{\"disabled\":\"false\"}}]}}}";
+    Awaitility.await("The picker should list exactly the enabled tags")
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofMillis(500))
+        .untilAsserted(
+            () -> {
+              JsonNode hits =
+                  mapper
+                      .readTree(
+                          client
+                              .search()
+                              .query("*")
+                              .index("tag_search_index")
+                              .queryFilter(filter)
+                              .size(50)
+                              .execute())
+                      .path("hits")
+                      .path("hits");
+              Set<UUID> found =
+                  StreamSupport.stream(hits.spliterator(), false)
+                      .map(hit -> UUID.fromString(hit.path("_source").path("id").asText()))
+                      .collect(Collectors.toSet());
+              assertEquals(ids, found);
+            });
+  }
+
+  /**
+   * The Add Tag form takes a colon-separated name such as {@code ABC:DEF/SC:x}: the tag is created,
+   * read back by its FQN (as its page does) and edited, while a name with a double colon is refused.
+   */
+  @Test
+  void post_colonSeparatedName_isCreatedReadAndEdited_doubleColonIsRefused(TestNamespace ns) {
+    Classification classification = createClassification(ns);
+    String name = "ABC:DEF/SC:" + ns.shortPrefix("colon");
+
+    Tag tag =
+        createEntity(
+            new CreateTag()
+                .withName(name)
+                .withClassification(classification.getFullyQualifiedName())
+                .withDescription("Initial description for colon-separated tag"));
+    Tag fetched = getEntityByName(tag.getFullyQualifiedName());
+    assertEquals(name, fetched.getName());
+
+    fetched.setDescription("Updated description for colon-separated tag");
+    patchEntity(fetched.getId().toString(), fetched);
+    assertEquals(
+        "Updated description for colon-separated tag",
+        getEntityByName(tag.getFullyQualifiedName()).getDescription());
+
+    assertThrows(
+        InvalidRequestException.class,
+        () ->
+            createEntity(
+                new CreateTag()
+                    .withName("ABC::DEF" + ns.shortPrefix("colon"))
+                    .withClassification(classification.getFullyQualifiedName())
+                    .withDescription("Double colons are not allowed")));
+  }
+
+  /**
+   * The tag picker searches the tag index with what the user typed: a classification's display name
+   * finds that classification's tags, though their own names do not contain it.
+   */
+  @Test
+  void search_tagIndex_findsATagByItsClassificationDisplayName(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String displayName = ns.shortPrefix("ClsShown") + "Display";
+    Classification classification =
+        client
+            .classifications()
+            .create(
+                new CreateClassification()
+                    .withName(ns.shortPrefix("cls_display"))
+                    .withDisplayName(displayName)
+                    .withDescription("Classification found by display name"));
+    Tag tag =
+        createEntity(
+            new CreateTag()
+                .withName(ns.shortPrefix("found_by_cls"))
+                .withClassification(classification.getFullyQualifiedName())
+                .withDescription("Tag found by its classification display name"));
+    ObjectMapper mapper = new ObjectMapper();
+
+    Awaitility.await("The tag should be found by its classification display name")
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofMillis(500))
+        .untilAsserted(
+            () -> {
+              JsonNode hits =
+                  mapper
+                      .readTree(
+                          client
+                              .search()
+                              .query("*" + displayName + "*")
+                              .index("tag_search_index")
+                              .size(50)
+                              .execute())
+                      .path("hits")
+                      .path("hits");
+              assertTrue(
+                  StreamSupport.stream(hits.spliterator(), false)
+                      .anyMatch(
+                          hit ->
+                              tag.getId()
+                                  .toString()
+                                  .equals(hit.path("_source").path("id").asText())),
+                  "The tag should be among the hits");
+            });
+  }
+
+  /**
+   * A classification's tags table shows each tag's usage from one terms aggregation over every
+   * index, restricted to its tags' FQNs: a tagged table counts for its tag, an unused tag has no
+   * bucket.
+   */
+  @Test
+  void aggregate_tagUsage_countsTheTaggedAssetAndNotTheUnusedTag(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    ObjectMapper mapper = new ObjectMapper();
+    Classification classification = createClassification(ns);
+    Tag used = createTagUnder(classification, ns, "usage_used");
+    Tag unused = createTagUnder(classification, ns, "usage_unused");
+    createTableTaggedWith(ns, used, "usage_agg");
+    String fieldValue =
+        "("
+            + escapeRegex(used.getFullyQualifiedName())
+            + "|"
+            + escapeRegex(unused.getFullyQualifiedName())
+            + ")";
+    String body =
+        mapper.writeValueAsString(
+            new AggregationRequest()
+                .withIndex("all")
+                .withFieldName("tags.tagFQN")
+                .withFieldValue(fieldValue)
+                .withSize(2)
+                .withDeleted(false));
+
+    Awaitility.await("The used tag should have a usage bucket")
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofMillis(500))
+        .untilAsserted(
+            () -> {
+              JsonNode buckets =
+                  mapper
+                      .readTree(
+                          client
+                              .getHttpClient()
+                              .executeForString(
+                                  HttpMethod.POST,
+                                  "/v1/search/aggregate",
+                                  body,
+                                  RequestOptions.builder().build()))
+                      .path("aggregations")
+                      .path("sterms#tags.tagFQN")
+                      .path("buckets");
+              Map<String, Long> counts = new LinkedHashMap<>();
+              buckets.forEach(
+                  b ->
+                      counts.put(
+                          b.path("key").asText().toLowerCase(Locale.ROOT),
+                          b.path("doc_count").asLong()));
+              assertTrue(
+                  counts.getOrDefault(used.getFullyQualifiedName().toLowerCase(Locale.ROOT), 0L)
+                      >= 1,
+                  "Buckets: " + counts);
+              assertFalse(
+                  counts.containsKey(unused.getFullyQualifiedName().toLowerCase(Locale.ROOT)),
+                  "Buckets: " + counts);
+            });
+  }
+
+  private static String escapeRegex(String fqn) {
+    return fqn.toLowerCase(Locale.ROOT).replaceAll("([^a-z0-9_])", "\\\\$1");
+  }
+
   @Test
   void test_ownerInheritance(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
@@ -696,6 +1092,39 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
     assertEquals(1, fetchedTag.getOwners().size());
     assertEquals(testUser1().getId(), fetchedTag.getOwners().get(0).getId());
     assertTrue(fetchedTag.getOwners().get(0).getInherited(), "Owner should be marked as inherited");
+  }
+
+  /**
+   * An owner added to a classification after its tags exist shows on those tags too, as inherited:
+   * the tag page reads it from the tag.
+   */
+  @Test
+  void patch_classificationOwner_isInheritedByItsExistingTags(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Classification classification = createClassification(ns);
+    Tag tag =
+        createEntity(
+            new CreateTag()
+                .withName(ns.shortPrefix("owner_later"))
+                .withClassification(classification.getFullyQualifiedName())
+                .withDescription("Tag that exists before its classification has an owner"));
+
+    Classification withOwner =
+        client.classifications().get(classification.getId().toString(), "owners");
+    withOwner.setOwners(List.of(testUser1().getEntityReference()));
+    client.classifications().update(classification.getId().toString(), withOwner);
+
+    List<EntityReference> owners = client.tags().get(tag.getId().toString(), "owners").getOwners();
+    assertEquals(1, owners.size());
+    assertEquals(testUser1().getId(), owners.get(0).getId());
+    assertTrue(owners.get(0).getInherited(), "The owner is inherited from the classification");
+
+    Classification withoutOwner =
+        client.classifications().get(classification.getId().toString(), "owners");
+    withoutOwner.setOwners(List.of());
+    client.classifications().update(classification.getId().toString(), withoutOwner);
+
+    assertTrue(client.tags().get(tag.getId().toString(), "owners").getOwners().isEmpty());
   }
 
   @Test
@@ -913,8 +1342,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                 .withName("email_pattern_recognizer")
                 .withEnabled(true)
                 .withRecognizerConfig(
-                    new PredefinedRecognizer()
-                        .withName(PredefinedRecognizer.Name.EMAIL_RECOGNIZER))));
+                    RecognizerTestFactory.predefined(PredefinedRecognizer.Name.EMAIL_RECOGNIZER))));
 
     Tag tag = createEntity(createTag);
     Tag created = getEntityWithFields(tag.getId().toString(), "recognizers");
@@ -963,8 +1391,8 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                         .withName("us_ssn_recognizer")
                         .withEnabled(true)
                         .withRecognizerConfig(
-                            new PredefinedRecognizer()
-                                .withName(PredefinedRecognizer.Name.US_SSN_RECOGNIZER))));
+                            RecognizerTestFactory.predefined(
+                                PredefinedRecognizer.Name.US_SSN_RECOGNIZER))));
     SdkClients.adminClient()
         .getHttpClient()
         .execute(HttpMethod.PUT, "/v1/tags", explicitUpsert, Tag.class);
@@ -1002,10 +1430,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                 .withName("email_pattern_recognizer")
                 .withEnabled(true)
                 .withRecognizerConfig(
-                    new org.openmetadata.schema.type.PredefinedRecognizer()
-                        .withName(
-                            org.openmetadata.schema.type.PredefinedRecognizer.Name
-                                .EMAIL_RECOGNIZER))));
+                    RecognizerTestFactory.predefined(PredefinedRecognizer.Name.EMAIL_RECOGNIZER))));
 
     Tag emailTag = createEntity(createEmailTag);
 
@@ -1119,10 +1544,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                 .withName("email_recognizer")
                 .withEnabled(true)
                 .withRecognizerConfig(
-                    new org.openmetadata.schema.type.PredefinedRecognizer()
-                        .withName(
-                            org.openmetadata.schema.type.PredefinedRecognizer.Name
-                                .EMAIL_RECOGNIZER))));
+                    RecognizerTestFactory.predefined(PredefinedRecognizer.Name.EMAIL_RECOGNIZER))));
 
     Tag emailTag = createEntity(createEmailTag);
 
@@ -1209,10 +1631,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                 .withName("email_pattern_recognizer")
                 .withEnabled(true)
                 .withRecognizerConfig(
-                    new org.openmetadata.schema.type.PredefinedRecognizer()
-                        .withName(
-                            org.openmetadata.schema.type.PredefinedRecognizer.Name
-                                .EMAIL_RECOGNIZER))));
+                    RecognizerTestFactory.predefined(PredefinedRecognizer.Name.EMAIL_RECOGNIZER))));
 
     Tag emailTag = createEntity(createEmailTag);
 
@@ -1421,8 +1840,8 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                             new Recognizer()
                                 .withName("Recognizer_" + i)
                                 .withRecognizerConfig(
-                                    new PredefinedRecognizer()
-                                        .withName(PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
+                                    RecognizerTestFactory.predefined(
+                                        PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
                     .toList());
 
     Tag tag = createEntity(request);
@@ -1470,8 +1889,8 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                             new Recognizer()
                                 .withName("Recognizer_" + i)
                                 .withRecognizerConfig(
-                                    new PredefinedRecognizer()
-                                        .withName(PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
+                                    RecognizerTestFactory.predefined(
+                                        PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
                     .toList());
 
     Tag tag = createEntity(request);
@@ -1508,8 +1927,8 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                             new Recognizer()
                                 .withName("Recognizer_" + i)
                                 .withRecognizerConfig(
-                                    new PredefinedRecognizer()
-                                        .withName(PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
+                                    RecognizerTestFactory.predefined(
+                                        PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
                     .toList());
 
     Tag tag = createEntity(request);
@@ -1543,8 +1962,8 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                             new Recognizer()
                                 .withName("Recognizer_" + i)
                                 .withRecognizerConfig(
-                                    new PredefinedRecognizer()
-                                        .withName(PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
+                                    RecognizerTestFactory.predefined(
+                                        PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
                     .toList());
 
     Tag tag = createEntity(request);
@@ -1608,8 +2027,8 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                             new Recognizer()
                                 .withName("Recognizer_" + i)
                                 .withRecognizerConfig(
-                                    new PredefinedRecognizer()
-                                        .withName(PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
+                                    RecognizerTestFactory.predefined(
+                                        PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
                     .toList());
 
     Tag tag = createEntity(request);
@@ -1638,8 +2057,8 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                             new Recognizer()
                                 .withName("Recognizer_" + i)
                                 .withRecognizerConfig(
-                                    new PredefinedRecognizer()
-                                        .withName(PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
+                                    RecognizerTestFactory.predefined(
+                                        PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
                     .toList());
 
     Tag tag = createEntity(request);
@@ -1669,8 +2088,8 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                             new Recognizer()
                                 .withName("Recognizer_" + i)
                                 .withRecognizerConfig(
-                                    new PredefinedRecognizer()
-                                        .withName(PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
+                                    RecognizerTestFactory.predefined(
+                                        PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
                     .toList());
 
     Tag tag = createEntity(request);
@@ -1699,8 +2118,8 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                             new Recognizer()
                                 .withName("Recognizer_" + i)
                                 .withRecognizerConfig(
-                                    new PredefinedRecognizer()
-                                        .withName(PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
+                                    RecognizerTestFactory.predefined(
+                                        PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
                     .toList());
 
     Tag tag = createEntity(request);
@@ -2173,7 +2592,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
             originalTagFqn);
     Awaitility.await("Schema should be searchable by original tag FQN")
         .atMost(30, TimeUnit.SECONDS)
-        .pollInterval(1, TimeUnit.SECONDS)
+        .pollInterval(Duration.ofMillis(250))
         .untilAsserted(
             () -> {
               String resp =
@@ -2212,7 +2631,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
     // (name/FQN change must propagate to all referencing entities' certification field)
     Awaitility.await("Schema certification tagFQN should update after tag rename")
         .atMost(30, TimeUnit.SECONDS)
-        .pollInterval(1, TimeUnit.SECONDS)
+        .pollInterval(Duration.ofMillis(250))
         .untilAsserted(
             () -> {
               DatabaseSchema fetched =
@@ -2238,7 +2657,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
             newTagFqn);
     Awaitility.await("Schema should be searchable by new tag FQN after rename")
         .atMost(30, TimeUnit.SECONDS)
-        .pollInterval(1, TimeUnit.SECONDS)
+        .pollInterval(Duration.ofMillis(250))
         .untilAsserted(
             () -> {
               String resp =
@@ -2299,9 +2718,9 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
 
     UUID tagId = tag.getId();
     Awaitility.await("Tag search index should reflect inherited owner from classification")
-        .atMost(java.time.Duration.ofSeconds(30))
-        .pollDelay(java.time.Duration.ofMillis(500))
-        .pollInterval(java.time.Duration.ofSeconds(1))
+        .atMost(Duration.ofSeconds(30))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .untilAsserted(
             () -> {
@@ -2383,8 +2802,8 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
     UUID tableId = table.getId();
     String tagFqn = tag.getFullyQualifiedName();
     Awaitility.await("Tag should be removed from asset when dryRun=false")
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .atMost(Duration.ofSeconds(45))
         .untilAsserted(() -> assertFalse(tableHasTag(client, tableId, tagFqn)));
   }
@@ -2435,8 +2854,8 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
         .execute(HttpMethod.PUT, "/v1/tags/" + tag.getId() + "/assets/add", request, Void.class);
 
     Awaitility.await("Tag should be applied to asset when dryRun=false")
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .atMost(Duration.ofSeconds(45))
         .untilAsserted(
             () -> assertTrue(tableHasTag(client, table.getId(), tag.getFullyQualifiedName())));
@@ -2512,8 +2931,8 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
     UUID passTableId = passTable.getId();
     String addingTagFqn = addingTag.getFullyQualifiedName();
     Awaitility.await("lone passing asset must receive the adding tag (1 validation pass)")
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .atMost(Duration.ofSeconds(60))
         .untilAsserted(() -> assertTrue(tableHasTag(client, passTableId, addingTagFqn)));
     // The failing assets already carry the mutually-exclusive sibling, so they
@@ -2661,8 +3080,8 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
       OpenMetadataClient client, ObjectMapper mapper, String tableId, String expectedTagFqn) {
     Awaitility.await("table search doc carries tag " + expectedTagFqn)
         .atMost(Duration.ofSeconds(60))
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .untilAsserted(
             () -> {

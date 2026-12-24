@@ -61,7 +61,7 @@ class ODCSVersionedExportTest {
                         new RefreshFrequency()
                             .withInterval(24)
                             .withUnit(RefreshFrequency.Unit.HOUR)));
-    JsonNode doc = exporter.export(contract, version).requireValid();
+    JsonNode doc = exporter.export(contract, version, ODCSExportContext.EMPTY).requireValid();
     assertEquals(version, doc.path("apiVersion").asText());
     assertEquals(2, doc.path("customProperties").size());
     if (version.startsWith("v2")) {
@@ -98,7 +98,7 @@ class ODCSVersionedExportTest {
                                 new Column()
                                     .withName("sku")
                                     .withDataType(ColumnDataType.VARCHAR)))));
-    JsonNode doc = exporter.export(contract, version).requireValid();
+    JsonNode doc = exporter.export(contract, version, ODCSExportContext.EMPTY).requireValid();
     if (version.startsWith("v2")) {
       JsonNode columns = doc.at("/dataset/0/columns");
       assertEquals("TIMESTAMP", columns.get(0).path("physicalType").asText());
@@ -125,7 +125,8 @@ class ODCSVersionedExportTest {
               .withChildren(
                   List.of(new Column().withName("child").withDataType(ColumnDataType.INT)));
       DataContract contract = contract().withSchema(List.of(scalar));
-      JsonNode document = exporter.export(contract, version).requireValid();
+      JsonNode document =
+          exporter.export(contract, version, ODCSExportContext.EMPTY).requireValid();
       assertEquals(
           1,
           document
@@ -165,7 +166,9 @@ class ODCSVersionedExportTest {
       Column parent =
           new Column().withName("parent").withDataType(type).withChildren(List.of(scalar));
       JsonNode document =
-          exporter.export(contract().withSchema(List.of(parent)), version).requireValid();
+          exporter
+              .export(contract().withSchema(List.of(parent)), version, ODCSExportContext.EMPTY)
+              .requireValid();
       JsonNode property = document.at("/schema/0/properties/0");
       assertEquals(type.toString(), property.path("physicalType").asText());
       assertEquals(
@@ -195,7 +198,7 @@ class ODCSVersionedExportTest {
                         .withColumn("customer_id")
                         .withMetric(ODCSQualityRule.OdcsQualityMetric.NULL_VALUES)
                         .withMustBe(0.0)));
-    JsonNode doc = exporter.export(contract, version).requireValid();
+    JsonNode doc = exporter.export(contract, version, ODCSExportContext.EMPTY).requireValid();
     if (version.startsWith("v2")) {
       JsonNode rule = doc.at("/dataset/0/quality/0");
       assertEquals("columnValuesToBeNotNull", rule.path("templateName").asText());
@@ -225,7 +228,10 @@ class ODCSVersionedExportTest {
             .withMustBeLessOrEqualTo(5.0)
             .withUnit("percent");
     JsonNode doc =
-        exporter.export(contract().withOdcsQualityRules(List.of(rule)), version).requireValid();
+        exporter
+            .export(
+                contract().withOdcsQualityRules(List.of(rule)), version, ODCSExportContext.EMPTY)
+            .requireValid();
     JsonNode quality =
         version.startsWith("v2")
             ? doc.at("/dataset/0/quality/0")
@@ -251,7 +257,7 @@ class ODCSVersionedExportTest {
         .put("value", "retained");
     contract.setOdcsPreservedFields(ODCSPreservedFields.capture(source, baseline, "customers"));
     contract.setSchema(List.of(contract.getSchema().getLast(), contract.getSchema().getFirst()));
-    JsonNode doc = exporter.export(contract, version).requireValid();
+    JsonNode doc = exporter.export(contract, version, ODCSExportContext.EMPTY).requireValid();
     JsonNode property =
         version.startsWith("v2")
             ? find(doc.at("/dataset/0/columns"), "column", "customer_id")
@@ -288,7 +294,7 @@ class ODCSVersionedExportTest {
         .put("property", "identity")
         .put("value", "nested");
     contract.setOdcsPreservedFields(ODCSPreservedFields.capture(source, baseline, "customers"));
-    JsonNode doc = exporter.export(contract, version).requireValid();
+    JsonNode doc = exporter.export(contract, version, ODCSExportContext.EMPTY).requireValid();
     assertEquals(
         "literal",
         find(doc.at("/dataset/0/columns"), "column", "\"customer.id\"")
@@ -309,7 +315,7 @@ class ODCSVersionedExportTest {
     ObjectNode source = baseline.deepCopy();
     ((ObjectNode) source.at("/schema/0/properties/0")).put("physicalName", "source_id");
     contract.setOdcsPreservedFields(ODCSPreservedFields.capture(source, baseline, "customers"));
-    ODCSExportService.Result result = exporter.export(contract, version);
+    ODCSExportService.Result result = exporter.export(contract, version, ODCSExportContext.EMPTY);
     assertFalse(result.valid());
     assertTrue(result.issues().stream().anyMatch(issue -> issue.contains("physicalName")));
     assertTrue(contract.getOdcsPreservedFields().path("document").asText().contains("source_id"));
@@ -326,7 +332,7 @@ class ODCSVersionedExportTest {
                         .withName("quantities")
                         .withDataType(ColumnDataType.ARRAY)
                         .withArrayDataType(ColumnDataType.INT)));
-    JsonNode doc = exporter.export(contract, version).requireValid();
+    JsonNode doc = exporter.export(contract, version, ODCSExportContext.EMPTY).requireValid();
     assertEquals("INT", doc.at("/dataset/0/columns/0/items/physicalType").asText());
     assertEquals("integer", doc.at("/dataset/0/columns/0/items/logicalType").asText());
   }
@@ -344,7 +350,10 @@ class ODCSVersionedExportTest {
             .withMetric(ODCSQualityRule.OdcsQualityMetric.NULL_VALUES)
             .withMustBe(0.0);
     JsonNode doc =
-        exporter.export(contract().withOdcsQualityRules(List.of(rule)), version).requireValid();
+        exporter
+            .export(
+                contract().withOdcsQualityRules(List.of(rule)), version, ODCSExportContext.EMPTY)
+            .requireValid();
     JsonNode quality = doc.at("/schema/0/properties/0/quality/0");
     assertEquals("library", quality.path("type").asText());
     assertEquals("nullCount", quality.path("rule").asText());
@@ -355,7 +364,7 @@ class ODCSVersionedExportTest {
   @ParameterizedTest
   @ValueSource(strings = {"v2.2.2", "v2.2.1"})
   void unconstrainedNativeColumnsRemainNullableInTheLegacySchema(String version) {
-    JsonNode doc = exporter.export(contract(), version).requireValid();
+    JsonNode doc = exporter.export(contract(), version, ODCSExportContext.EMPTY).requireValid();
     assertFalse(
         find(doc.at("/dataset/0/columns"), "column", "customer_id").path("isNullable").asBoolean());
     assertTrue(
@@ -379,7 +388,7 @@ class ODCSVersionedExportTest {
                         .withType(ODCSQualityRule.Type.LIBRARY)
                         .withMetric(ODCSQualityRule.OdcsQualityMetric.NULL_VALUES)
                         .withMustBe(0.0)));
-    JsonNode doc = exporter.export(contract, version).requireValid();
+    JsonNode doc = exporter.export(contract, version, ODCSExportContext.EMPTY).requireValid();
     if (version.startsWith("v2")) {
       assertEquals(1, doc.at("/dataset/0/columns").size());
       assertEquals("VARCHAR", doc.at("/dataset/0/columns/0/physicalType").asText());
@@ -400,7 +409,7 @@ class ODCSVersionedExportTest {
     ((ObjectNode) source.at("/schema/0"))
         .set("properties", JSON.createObjectNode().put("futurePropertyMap", "retained"));
     contract.setOdcsPreservedFields(ODCSPreservedFields.capture(source, baseline, "customers"));
-    JsonNode document = exporter.export(contract, version).requireValid();
+    JsonNode document = exporter.export(contract, version, ODCSExportContext.EMPTY).requireValid();
     assertEquals(
         2,
         document
@@ -421,7 +430,7 @@ class ODCSVersionedExportTest {
     source.withArray("roles").add("bad role");
     source.withArray("slaProperties").add("bad SLA");
     contract.setOdcsPreservedFields(ODCSPreservedFields.capture(source, baseline, "customers"));
-    ODCSExportService.Result result = exporter.export(contract, version);
+    ODCSExportService.Result result = exporter.export(contract, version, ODCSExportContext.EMPTY);
     assertFalse(result.valid());
     assertFalse(result.issues().isEmpty());
   }
@@ -435,7 +444,10 @@ class ODCSVersionedExportTest {
             .withDescription("Review with the steward")
             .withType(null);
     JsonNode doc =
-        exporter.export(contract().withOdcsQualityRules(List.of(rule)), version).requireValid();
+        exporter
+            .export(
+                contract().withOdcsQualityRules(List.of(rule)), version, ODCSExportContext.EMPTY)
+            .requireValid();
     assertEquals("text", doc.at("/schema/0/quality/0/type").asText());
   }
 
@@ -454,7 +466,7 @@ class ODCSVersionedExportTest {
         ODCSPreservedFields.capture(
             source, ODCSExportService.nativeDocument(contract, List.of()), "customers"));
 
-    JsonNode doc = exporter.export(contract, version).requireValid();
+    JsonNode doc = exporter.export(contract, version, ODCSExportContext.EMPTY).requireValid();
     String table = version.startsWith("v2") ? "/dataset/0" : "/schema/0";
     assertEquals(2, doc.at(table + (version.startsWith("v2") ? "/columns" : "/properties")).size());
     assertEquals(1, doc.at(table + "/quality").size());
@@ -469,14 +481,17 @@ class ODCSVersionedExportTest {
     ObjectNode source =
         (ObjectNode)
             exporter
-                .export(contract.withOdcsQualityRules(List.of(rowCountRule())), sourceVersion)
+                .export(
+                    contract.withOdcsQualityRules(List.of(rowCountRule())),
+                    sourceVersion,
+                    ODCSExportContext.EMPTY)
                 .requireValid();
     contract.setOdcsQualityRules(null);
     ObjectNode baseline = (ObjectNode) ODCSExportService.nativeDocument(contract, List.of());
     contract.setOdcsPreservedFields(
         ODCSPreservedFields.capture(
             ODCSProfiles.adapter(sourceVersion).preservationView(source), baseline, "customers"));
-    JsonNode exported = exporter.export(contract, "v3.1.0").requireValid();
+    JsonNode exported = exporter.export(contract, "v3.1.0", ODCSExportContext.EMPTY).requireValid();
     assertEquals("rowCount", exported.at("/schema/0/quality/0/metric").asText());
     assertEquals(1, exported.at("/schema/0/quality/0/mustBeGreaterOrEqualTo").asInt());
   }
@@ -492,7 +507,7 @@ class ODCSVersionedExportTest {
         .add(JSON.valueToTree(rowCountRule()));
     contract.setOdcsPreservedFields(ODCSPreservedFields.capture(source, baseline, "customers"));
 
-    JsonNode doc = exporter.export(contract, version).requireValid();
+    JsonNode doc = exporter.export(contract, version, ODCSExportContext.EMPTY).requireValid();
     JsonNode quality =
         doc.at(version.startsWith("v2") ? "/dataset/0/quality" : "/schema/0/quality");
     assertEquals(1, quality.size());
@@ -512,7 +527,8 @@ class ODCSVersionedExportTest {
   void datasetDescriptionsUseTheShapeOfTheirPublishedPatchVersion(String version) {
     DataContract contract = contract();
     contract.getEntity().setDescription("Native table description");
-    JsonNode nativeDocument = exporter.export(contract, version).requireValid();
+    JsonNode nativeDocument =
+        exporter.export(contract, version, ODCSExportContext.EMPTY).requireValid();
     JsonNode nativeDescription = nativeDocument.at("/dataset/0/description");
     assertEquals(version.equals("v2.2.1"), nativeDescription.isArray());
     assertEquals(
@@ -526,7 +542,10 @@ class ODCSVersionedExportTest {
     ((ObjectNode) source.at("/schema/0")).put("description", "Imported table description");
     contract.setOdcsPreservedFields(ODCSPreservedFields.capture(source, baseline, "customers"));
     JsonNode preservedDescription =
-        exporter.export(contract, version).requireValid().at("/dataset/0/description");
+        exporter
+            .export(contract, version, ODCSExportContext.EMPTY)
+            .requireValid()
+            .at("/dataset/0/description");
     assertEquals(version.equals("v2.2.1"), preservedDescription.isArray());
     assertEquals(
         "Imported table description",
@@ -565,8 +584,12 @@ class ODCSVersionedExportTest {
 
   @Test
   void unpublishedAndUnknownProfilesAreNotAdvertisedAsSupported() {
-    assertThrows(IllegalArgumentException.class, () -> exporter.export(contract(), "v2.2.0"));
-    assertThrows(IllegalArgumentException.class, () -> exporter.export(contract(), "v3.2.0"));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> exporter.export(contract(), "v2.2.0", ODCSExportContext.EMPTY));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> exporter.export(contract(), "v3.2.0", ODCSExportContext.EMPTY));
   }
 
   private static JsonNode find(JsonNode entries, String key, String name) {

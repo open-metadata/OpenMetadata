@@ -32,7 +32,6 @@ import { UserTeamSelectableList } from '../../../common/UserTeamSelectableList/U
 import { ProfilerTabPath } from '../../../Database/Profiler/ProfilerDashboard/profilerDashboard.interface';
 import Severity from '../Severity/Severity.component';
 import TestCaseIncidentManagerStatus from '../TestCaseStatus/TestCaseIncidentManagerStatus.component';
-import './incident-manager.less';
 import { IncidentManagerPageHeaderProps } from './IncidentManagerPageHeader.interface';
 
 const HeaderField = ({
@@ -198,7 +197,7 @@ const IncidentManagerPageHeader = ({
   );
 
   return (
-    <div className="incident-manager-header w-full">
+    <div className="incident-manager-header tw:flex tw:w-full tw:flex-wrap tw:items-start tw:gap-3">
       <DomainLabel
         headerLayout
         showDashPlaceholder

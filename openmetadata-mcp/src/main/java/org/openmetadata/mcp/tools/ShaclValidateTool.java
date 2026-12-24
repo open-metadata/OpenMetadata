@@ -22,6 +22,7 @@ import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.RdfValidationService;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
+import org.openmetadata.service.security.listaccess.AccessScope;
 
 /** Runs SHACL validation against an entity subgraph or an explicitly requested full graph. */
 public class ShaclValidateTool extends RdfMcpTool<ShaclValidateTool.Result> {
@@ -75,6 +76,7 @@ public class ShaclValidateTool extends RdfMcpTool<ShaclValidateTool.Result> {
     RdfRepository repository = repository();
     Optional<String> entityUri = resolveEntityUri(parameters, repository.getBaseUri());
     requireExplicitFullGraph(parameters, entityUri);
+    AccessScope scope = callerScope(securityContext);
 
     int maxBytes =
         RdfBody.clamp(
@@ -86,7 +88,7 @@ public class ShaclValidateTool extends RdfMcpTool<ShaclValidateTool.Result> {
             securityContext,
             () ->
                 new RdfValidationService(repository)
-                    .validate(entityUri.orElse(null), parameters.optionalString("format")));
+                    .validate(entityUri.orElse(null), parameters.optionalString("format"), scope));
     RdfBody.Bounded report = RdfBody.bound(validation.report(), maxBytes);
 
     return new Result(

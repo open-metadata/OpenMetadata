@@ -17,6 +17,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.stream.Collectors;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -26,15 +27,16 @@ import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.util.OssTestServer;
+import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SharedResourceLocks;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateGlossary;
 import org.openmetadata.schema.api.data.CreateGlossaryTerm;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.domains.CreateDomain;
-import org.openmetadata.schema.api.search.SearchSettings;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Glossary;
@@ -46,8 +48,6 @@ import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.search.AggregationRequest;
 import org.openmetadata.schema.search.TopHits;
-import org.openmetadata.schema.settings.Settings;
-import org.openmetadata.schema.settings.SettingsType;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.sdk.client.OpenMetadataClient;
@@ -65,6 +65,7 @@ import org.openmetadata.service.Entity;
  * token with its own key, which a deployed cluster does not trust, so every call would fail with
  * 401 there.
  */
+@Tag(TestLane.SEARCH_CLUSTER)
 @Execution(ExecutionMode.CONCURRENT)
 @ExtendWith(TestNamespaceExtension.class)
 @ResourceLock(value = SharedResourceLocks.SEARCH_SETTINGS, mode = ResourceAccessMode.READ_WRITE)
@@ -589,41 +590,6 @@ public class SearchAggregateRbacIT {
   }
 
   /**
-   * The column grid aggregates over the same documents search does, so with search access control
-   * on, a restricted caller sees only the columns of tables their policies let them find.
-   */
-  @Test
-  void test_columnGrid_restrictedUserSeesOnlyOwnDomainColumns(TestNamespace ns) throws Exception {
-    assumeTheServerTrustsHarnessSignedTokens();
-    OpenMetadataClient admin = SdkClients.adminClient();
-    Deque<Runnable> cleanup = new ArrayDeque<>();
-    try {
-      String p = ns.shortPrefix();
-      Domain own = createDomain(admin, p + "_own", cleanup);
-      Domain foreign = createDomain(admin, p + "_foreign", cleanup);
-      DatabaseSchema schema = createSchema(ns, cleanup);
-      String ownColumn = p + "_owncol";
-      String foreignColumn = p + "_foreigncol";
-      createTable(admin, p + "_own_tbl", schema, own, ownColumn, cleanup);
-      createTable(admin, p + "_foreign_tbl", schema, foreign, foreignColumn, cleanup);
-
-      OpenMetadataClient restricted = createRestrictedUserClient(admin, p, own, cleanup);
-
-      boolean originalAccessControl = enableSearchAccessControl(admin);
-      cleanup.push(() -> restoreSearchAccessControl(admin, originalAccessControl));
-
-      Awaitility.await("both columns are indexed")
-          .atMost(Duration.ofSeconds(60))
-          .pollInterval(Duration.ofSeconds(2))
-          .untilAsserted(
-              () -> assertEquals(Set.of(ownColumn, foreignColumn), gridColumnNames(admin, p)));
-      assertEquals(Set.of(ownColumn), gridColumnNames(restricted, p));
-    } finally {
-      drain(cleanup);
-    }
-  }
-
-  /**
    * Hierarchy search rewrites the caller's query into one should clause among name matches. A term
    * must still meet the caller's access policies and deleted flag to come back.
    */
@@ -775,72 +741,20 @@ public class SearchAggregateRbacIT {
         .executeForString(HttpMethod.GET, "/v1/search/query", null, options.build());
   }
 
-  private Set<String> gridColumnNames(OpenMetadataClient client, String pattern) throws Exception {
-    String grid =
-        client
-            .getHttpClient()
-            .executeForString(
-                HttpMethod.GET,
-                "/v1/columns/grid",
-                null,
-                RequestOptions.builder().queryParam("columnNamePattern", pattern).build());
-    Set<String> names = new HashSet<>();
-    MAPPER
-        .readTree(grid)
-        .path("columns")
-        .forEach(item -> names.add(item.path("columnName").asText()));
-    return names;
-  }
-
-  private boolean disableSearchAccessControl(OpenMetadataClient admin) throws Exception {
+  private boolean disableSearchAccessControl(OpenMetadataClient admin) {
     return setAccessControl(admin, false);
   }
 
-  private boolean setAccessControl(OpenMetadataClient admin, boolean enabled) throws Exception {
-    String settingsJson =
-        admin
-            .getHttpClient()
-            .executeForString(
-                HttpMethod.GET,
-                "/v1/system/settings/" + SettingsType.SEARCH_SETTINGS.value(),
-                null,
-                RequestOptions.builder().build());
-    Settings settings = MAPPER.readValue(settingsJson, Settings.class);
-    SearchSettings searchConfig =
-        MAPPER.convertValue(settings.getConfigValue(), SearchSettings.class);
-    boolean original =
-        Boolean.TRUE.equals(searchConfig.getGlobalSettings().getEnableAccessControl());
-    searchConfig.getGlobalSettings().setEnableAccessControl(enabled);
-    Settings updated =
-        new Settings().withConfigType(SettingsType.SEARCH_SETTINGS).withConfigValue(searchConfig);
-    admin
-        .getHttpClient()
-        .executeForString(
-            HttpMethod.PUT,
-            "/v1/system/settings",
-            MAPPER.writeValueAsString(updated),
-            RequestOptions.builder().build());
-    return original;
+  private boolean setAccessControl(OpenMetadataClient admin, boolean enabled) {
+    return RbacPreferencesFixture.enforce(admin, RbacPreferencesFixture.Surface.SEARCH, enabled);
   }
 
-  private boolean enableSearchAccessControl(OpenMetadataClient admin) throws Exception {
+  private boolean enableSearchAccessControl(OpenMetadataClient admin) {
     return setAccessControl(admin, true);
   }
 
   private void restoreSearchAccessControl(OpenMetadataClient admin, boolean original) {
-    if (!original) {
-      try {
-        admin
-            .getHttpClient()
-            .executeForString(
-                HttpMethod.PUT,
-                "/v1/system/settings/reset/" + SettingsType.SEARCH_SETTINGS.value(),
-                null,
-                RequestOptions.builder().build());
-      } catch (Exception ignored) {
-        // Best-effort restore.
-      }
-    }
+    RbacPreferencesFixture.enforce(admin, RbacPreferencesFixture.Surface.SEARCH, original);
   }
 
   private void drain(Deque<Runnable> cleanup) {

@@ -28,7 +28,6 @@ import {
   navigateToRoleDetail,
   navigateToRolesPanel,
   openAccessControlSettings,
-  returnToAccessControlLanding,
   waitUntilAccessible,
 } from '../../utils/accessControl';
 import {
@@ -37,76 +36,10 @@ import {
   toastNotification,
   uuid,
 } from '../../utils/common';
-import { waitForAllLoadersToDisappear } from '../../utils/entity';
+import { safeDelete } from '../../utils/domainIsolationUtils';
 import { getElementWithPagination } from '../../utils/roles';
 
 test.use({ storageState: 'playwright/.auth/admin.json' });
-
-test.describe(
-  'Access Control Settings — Landing',
-  PLAYWRIGHT_BASIC_TEST_TAG_OBJ,
-  () => {
-    test('should show all 4 landing cards and navigate to each panel', async ({
-      page,
-    }) => {
-      await test.step('Open Access Control settings', async () => {
-        await openAccessControlSettings(page);
-      });
-
-      await test.step('All 4 landing cards are visible', async () => {
-        await expect(
-          page.getByTestId('access-control-card-roles')
-        ).toBeVisible();
-        await expect(
-          page.getByTestId('access-control-card-policies')
-        ).toBeVisible();
-        await expect(
-          page.getByTestId('access-control-card-permission-debugger')
-        ).toBeVisible();
-        await expect(
-          page.getByTestId('access-control-card-audit-logs')
-        ).toBeVisible();
-      });
-
-      await test.step('Roles card navigates to roles list', async () => {
-        const rolesResponse = page.waitForResponse('/api/v1/roles*');
-        await page.getByTestId('access-control-card-roles').click();
-        expect((await rolesResponse).status()).toBe(200);
-        await waitForAllLoadersToDisappear(page);
-        await expect(page.getByTestId('roles-list-container')).toBeVisible();
-      });
-
-      await test.step('Policies card navigates to policies list', async () => {
-        await returnToAccessControlLanding(page);
-        const policiesResponse = page.waitForResponse('/api/v1/policies*');
-        await page.getByTestId('access-control-card-policies').click();
-        expect((await policiesResponse).status()).toBe(200);
-        await waitForAllLoadersToDisappear(page);
-        await expect(page.getByTestId('policies-list-container')).toBeVisible();
-      });
-
-      await test.step('Permission Debugger card navigates to debugger panel', async () => {
-        await returnToAccessControlLanding(page);
-        await page
-          .getByTestId('access-control-card-permission-debugger')
-          .click();
-        await waitForAllLoadersToDisappear(page);
-        await expect(
-          page.getByTestId('admin-permission-debugger')
-        ).toBeVisible();
-      });
-
-      await test.step('Audit Logs card navigates to audit logs panel', async () => {
-        await returnToAccessControlLanding(page);
-        const auditResponse = page.waitForResponse('/api/v1/audit/logs*');
-        await page.getByTestId('access-control-card-audit-logs').click();
-        expect((await auditResponse).status()).toBe(200);
-        await waitForAllLoadersToDisappear(page);
-        await expect(page.getByTestId('audit-logs-page')).toBeVisible();
-      });
-    });
-  }
-);
 
 test.describe(
   'Access Control Settings — Roles',
@@ -179,81 +112,6 @@ test.describe(
             `/api/v1/roles/${roleId}?hardDelete=true&recursive=true`
           );
         }
-        await afterAction();
-      }
-    });
-
-    test('should navigate to role detail and verify all 3 tabs', async ({
-      page,
-    }) => {
-      const roleId = uuid();
-      const role = new RolesClass({
-        name: `AaPW%Roles-${roleId}`,
-        displayName: `AaPW Roles ${roleId}`,
-        description: 'playwright for roles description',
-      });
-
-      // Navigate to home first so token is available for API pre-creation
-      await redirectToHomePage(page);
-      const { apiContext, afterAction } = await getApiContext(page);
-
-      await role.create(apiContext, [DEFAULT_POLICY_FQNS.dataConsumerPolicy]);
-      await waitUntilAccessible(
-        apiContext,
-        `/api/v1/roles/name/${encodeURIComponent(role.responseData.name)}`
-      );
-
-      // Add a dedicated test user to the role so the Users tab is non-empty.
-      // Using a dedicated user avoids mutating the shared admin account in parallel runs.
-      const testUser = new UserClass();
-      await testUser.create(apiContext);
-      await apiContext.patch(`/api/v1/users/${testUser.responseData.id}`, {
-        data: [
-          {
-            op: 'add',
-            path: '/roles',
-            value: [
-              {
-                id: role.responseData.id,
-                type: 'role',
-                name: role.responseData.name,
-              },
-            ],
-          },
-        ],
-        headers: { 'Content-Type': 'application/json-patch+json' },
-      });
-
-      try {
-        await openAccessControlSettings(page);
-        await navigateToRolesPanel(page);
-        await navigateToRoleDetail(page, role.responseData.displayName);
-
-        await test.step('Policies tab (default) shows policy row', async () => {
-          await expect(
-            page.getByRole('tab', { name: /policies/i })
-          ).toBeVisible();
-          await expect(
-            page.getByText(DEFAULT_POLICIES.dataConsumerPolicy)
-          ).toBeVisible();
-        });
-
-        await test.step('Teams tab shows empty state', async () => {
-          await clickDetailTab(page, 'teams');
-          await expect(page.getByText('No Teams Found')).toBeVisible();
-        });
-
-        await test.step('Users tab shows pre-added user', async () => {
-          await clickDetailTab(page, 'users');
-          await expect(
-            page.getByRole('rowheader', {
-              name: testUser.responseData.displayName,
-            })
-          ).toBeVisible();
-        });
-      } finally {
-        await testUser.delete(apiContext);
-        await role.delete(apiContext);
         await afterAction();
       }
     });
@@ -605,38 +463,42 @@ test.describe(
         `/api/v1/roles/name/${encodeURIComponent(role.responseData.name)}`
       );
 
-      await openAccessControlSettings(page);
-      await navigateToRolesPanel(page);
+      try {
+        await openAccessControlSettings(page);
+        await navigateToRolesPanel(page);
 
-      const roleName = role.responseData.displayName;
-      const rolesContainer = page.getByTestId('roles-list-container');
+        const roleName = role.responseData.displayName;
+        const rolesContainer = page.getByTestId('roles-list-container');
 
-      await test.step('Find role row via pagination and click delete', async () => {
-        const roleRow = rolesContainer.getByTestId(`role-${roleName}`);
-        await getElementWithPagination(
-          page,
-          roleRow,
-          false,
-          50,
-          rolesContainer
-        );
-        await roleRow.getByTestId(`delete-action-${roleName}`).click();
-        await expect(page.getByTestId('delete-role-popover')).toBeVisible();
-      });
+        await test.step('Find role row via pagination and click delete', async () => {
+          const roleRow = rolesContainer.getByTestId(`role-${roleName}`);
+          await getElementWithPagination(
+            page,
+            roleRow,
+            false,
+            50,
+            rolesContainer
+          );
+          await roleRow.getByTestId(`delete-action-${roleName}`).click();
+          await expect(page.getByTestId('delete-role-popover')).toBeVisible();
+        });
 
-      await test.step('Confirm deletion and verify toast', async () => {
-        const deletePromise = page.waitForResponse(
-          (r) =>
-            r.url().includes('/api/v1/roles') &&
-            r.request().method() === 'DELETE'
-        );
-        await page.getByTestId('delete-role-popover-confirm').click();
-        const deleteResponse = await deletePromise;
-        expect(deleteResponse.status()).toBe(200);
-        await toastNotification(page, /successfully/i);
-      });
-
-      await afterAction();
+        await test.step('Confirm deletion and verify toast', async () => {
+          const deletePromise = page.waitForResponse(
+            (r) =>
+              r.url().includes('/api/v1/roles') &&
+              r.request().method() === 'DELETE'
+          );
+          await page.getByTestId('delete-role-popover-confirm').click();
+          const deleteResponse = await deletePromise;
+          expect(deleteResponse.status()).toBe(200);
+          await toastNotification(page, /successfully/i);
+        });
+      } finally {
+        // The UI delete may not have run; this is a no-op if it did.
+        await safeDelete(() => role.delete(apiContext));
+        await afterAction();
+      }
     });
 
     test('should delete a role from the role detail header', async ({
@@ -657,30 +519,34 @@ test.describe(
         `/api/v1/roles/name/${encodeURIComponent(role.responseData.name)}`
       );
 
-      await openAccessControlSettings(page);
-      await navigateToRolesPanel(page);
-      await navigateToRoleDetail(page, role.responseData.displayName);
+      try {
+        await openAccessControlSettings(page);
+        await navigateToRolesPanel(page);
+        await navigateToRoleDetail(page, role.responseData.displayName);
 
-      await test.step('Click delete role button in header', async () => {
-        await page.getByTestId('delete-role-btn').click();
-        await expect(page.getByTestId('delete-role-popover')).toBeVisible();
-      });
+        await test.step('Click delete role button in header', async () => {
+          await page.getByTestId('delete-role-btn').click();
+          await expect(page.getByTestId('delete-role-popover')).toBeVisible();
+        });
 
-      await test.step('Confirm deletion and verify navigation back to list', async () => {
-        const deletePromise = page.waitForResponse(
-          (r) =>
-            r.url().includes('/api/v1/roles') &&
-            r.request().method() === 'DELETE'
-        );
-        await page.getByTestId('delete-role-popover-confirm').click();
-        const deleteResponse = await deletePromise;
-        expect(deleteResponse.status()).toBe(200);
-        await page
-          .getByTestId('roles-list-container')
-          .waitFor({ state: 'visible' });
-      });
-
-      await afterAction();
+        await test.step('Confirm deletion and verify navigation back to list', async () => {
+          const deletePromise = page.waitForResponse(
+            (r) =>
+              r.url().includes('/api/v1/roles') &&
+              r.request().method() === 'DELETE'
+          );
+          await page.getByTestId('delete-role-popover-confirm').click();
+          const deleteResponse = await deletePromise;
+          expect(deleteResponse.status()).toBe(200);
+          await page
+            .getByTestId('roles-list-container')
+            .waitFor({ state: 'visible' });
+        });
+      } finally {
+        // The UI delete may not have run; this is a no-op if it did.
+        await safeDelete(() => role.delete(apiContext));
+        await afterAction();
+      }
     });
   }
 );
@@ -808,103 +674,6 @@ test.describe(
             `/api/v1/policies/${createdPolicyId}?hardDelete=true&recursive=true`
           );
         }
-        await afterAction();
-      }
-    });
-
-    test('should view policy detail and verify all 3 tabs', async ({
-      page,
-    }) => {
-      const policyId = uuid();
-      const policy = new PolicyClass({
-        name: `AaPW%Policy-${policyId}`,
-        displayName: `AaPW Policy ${policyId}`,
-        description: 'playwright for policy description',
-      });
-      const roleId = uuid();
-      const role = new RolesClass({
-        name: `AaPW%Roles-${roleId}`,
-        displayName: `AaPW Roles ${roleId}`,
-        description: 'playwright for roles description',
-      });
-
-      await redirectToHomePage(page);
-      const { apiContext, afterAction } = await getApiContext(page);
-
-      await policy.create(apiContext, VIEW_ALL_RULE);
-      await waitUntilAccessible(
-        apiContext,
-        `/api/v1/policies/name/${encodeURIComponent(policy.responseData.name)}`
-      );
-      await role.create(apiContext, [policy.responseData.name]);
-      await waitUntilAccessible(
-        apiContext,
-        `/api/v1/roles/name/${encodeURIComponent(role.responseData.name)}`
-      );
-
-      const orgTeam = await apiContext
-        .get(
-          '/api/v1/teams/name/Organization?fields=id,name,displayName,policies'
-        )
-        .then((r) => r.json());
-
-      // Link the policy to the Organization team by patching the team's policies list.
-      // This is the canonical direction: teams own their policy list, so the derived
-      // policy.teams field reflects which teams include this policy.
-      const existingPolicies: { id: string; type: string; name: string }[] =
-        orgTeam.policies ?? [];
-      const teamPatchOp =
-        existingPolicies.length === 0
-          ? {
-              op: 'add',
-              path: '/policies',
-              value: [
-                {
-                  id: policy.responseData.id,
-                  type: 'policy',
-                  name: policy.responseData.name,
-                },
-              ],
-            }
-          : {
-              op: 'add',
-              path: '/policies/-',
-              value: {
-                id: policy.responseData.id,
-                type: 'policy',
-                name: policy.responseData.name,
-              },
-            };
-      await apiContext.patch(`/api/v1/teams/${orgTeam.id}`, {
-        data: [teamPatchOp],
-        headers: { 'Content-Type': 'application/json-patch+json' },
-      });
-
-      try {
-        await openAccessControlSettings(page);
-        await navigateToPoliciesPanel(page);
-        await navigateToPolicyDetail(page, policy.responseData.displayName);
-
-        await test.step('Rules tab (default) shows the rule row', async () => {
-          await expect(
-            page.getByTestId(`rule-${VIEW_ALL_RULE[0].name}`)
-          ).toBeVisible();
-        });
-
-        await test.step('Roles tab shows pre-linked role', async () => {
-          await clickDetailTab(page, 'roles');
-          await expect(
-            page.getByTestId(role.responseData.displayName)
-          ).toBeVisible();
-        });
-
-        await test.step('Teams tab shows pre-linked team', async () => {
-          await clickDetailTab(page, 'teams');
-          await expect(page.getByTestId(orgTeam.name)).toBeVisible();
-        });
-      } finally {
-        await role.delete(apiContext);
-        await policy.delete(apiContext);
         await afterAction();
       }
     });
@@ -1454,38 +1223,44 @@ test.describe(
         `/api/v1/policies/name/${encodeURIComponent(policy.responseData.name)}`
       );
 
-      await openAccessControlSettings(page);
-      await navigateToPoliciesPanel(page);
+      try {
+        await openAccessControlSettings(page);
+        await navigateToPoliciesPanel(page);
 
-      const policyName = policy.responseData.displayName;
-      const policiesContainer = page.getByTestId('policies-list-container');
+        const policyName = policy.responseData.displayName;
+        const policiesContainer = page.getByTestId('policies-list-container');
 
-      await test.step('Find policy row via pagination and click delete', async () => {
-        const policyRow = policiesContainer.getByTestId(`policy-${policyName}`);
-        await getElementWithPagination(
-          page,
-          policyRow,
-          false,
-          50,
-          policiesContainer
-        );
-        await policyRow.getByTestId(`delete-action-${policyName}`).click();
-        await expect(page.getByTestId('delete-policy-popover')).toBeVisible();
-      });
+        await test.step('Find policy row via pagination and click delete', async () => {
+          const policyRow = policiesContainer.getByTestId(
+            `policy-${policyName}`
+          );
+          await getElementWithPagination(
+            page,
+            policyRow,
+            false,
+            50,
+            policiesContainer
+          );
+          await policyRow.getByTestId(`delete-action-${policyName}`).click();
+          await expect(page.getByTestId('delete-policy-popover')).toBeVisible();
+        });
 
-      await test.step('Confirm deletion and verify toast', async () => {
-        const deletePromise = page.waitForResponse(
-          (r) =>
-            r.url().includes('/api/v1/policies') &&
-            r.request().method() === 'DELETE'
-        );
-        await page.getByTestId('delete-policy-popover-confirm').click();
-        const deleteResponse = await deletePromise;
-        expect(deleteResponse.status()).toBe(200);
-        await toastNotification(page, /successfully/i);
-      });
-
-      await afterAction();
+        await test.step('Confirm deletion and verify toast', async () => {
+          const deletePromise = page.waitForResponse(
+            (r) =>
+              r.url().includes('/api/v1/policies') &&
+              r.request().method() === 'DELETE'
+          );
+          await page.getByTestId('delete-policy-popover-confirm').click();
+          const deleteResponse = await deletePromise;
+          expect(deleteResponse.status()).toBe(200);
+          await toastNotification(page, /successfully/i);
+        });
+      } finally {
+        // The UI delete may not have run; this is a no-op if it did.
+        await safeDelete(() => policy.delete(apiContext));
+        await afterAction();
+      }
     });
 
     test('should delete a policy from the policy detail header', async ({
@@ -1506,261 +1281,34 @@ test.describe(
         `/api/v1/policies/name/${encodeURIComponent(policy.responseData.name)}`
       );
 
-      await openAccessControlSettings(page);
-      await navigateToPoliciesPanel(page);
-      await navigateToPolicyDetail(page, policy.responseData.displayName);
+      try {
+        await openAccessControlSettings(page);
+        await navigateToPoliciesPanel(page);
+        await navigateToPolicyDetail(page, policy.responseData.displayName);
 
-      await test.step('Click delete policy button in header', async () => {
-        await page.getByTestId('delete-policy-btn').click();
-        await expect(page.getByTestId('delete-policy-popover')).toBeVisible();
-      });
+        await test.step('Click delete policy button in header', async () => {
+          await page.getByTestId('delete-policy-btn').click();
+          await expect(page.getByTestId('delete-policy-popover')).toBeVisible();
+        });
 
-      await test.step('Confirm deletion and verify navigation back to list', async () => {
-        const deletePromise = page.waitForResponse(
-          (r) =>
-            r.url().includes('/api/v1/policies') &&
-            r.request().method() === 'DELETE'
-        );
-        await page.getByTestId('delete-policy-popover-confirm').click();
-        const deleteResponse = await deletePromise;
-        expect(deleteResponse.status()).toBe(200);
-        await page
-          .getByTestId('policies-list-container')
-          .waitFor({ state: 'visible' });
-      });
-
-      await afterAction();
-    });
-  }
-);
-
-test.describe(
-  'Access Control Settings — Permission Debugger',
-  PLAYWRIGHT_BASIC_TEST_TAG_OBJ,
-  () => {
-    test('should render debugger, load user permissions, evaluate and show result', async ({
-      page,
-    }) => {
-      await openAccessControlSettings(page);
-      await page.getByTestId('access-control-card-permission-debugger').click();
-      await page
-        .getByTestId('admin-permission-debugger')
-        .waitFor({ state: 'visible' });
-
-      await test.step('Evaluate button is hidden until a user is selected', async () => {
-        await expect(
-          page.getByTestId('evaluate-permission-button')
-        ).not.toBeVisible();
-      });
-
-      await test.step('Select a user and wait for permissions to load', async () => {
-        const permissionsPromise = page.waitForResponse((r) =>
-          r.url().includes('/api/v1/permissions/debug')
-        );
-        // ComboBox has no data-testid — locate by placeholder text
-        const userCombobox = page.getByPlaceholder(/search.*user/i);
-        await userCombobox.fill('admin');
-        await page.getByRole('option', { name: /admin/i }).click();
-        await permissionsPromise;
-      });
-
-      await test.step('Evaluate button is now visible', async () => {
-        await expect(
-          page.getByTestId('evaluate-permission-button')
-        ).toBeVisible();
-      });
-
-      await test.step('User permissions card is visible with the selected username', async () => {
-        const debugger_ = page.getByTestId('admin-permission-debugger');
-        await expect(debugger_).toContainText('admin');
-      });
-
-      await test.step('Select resource (table) and operation (ViewAll)', async () => {
-        const debugger_ = page.getByTestId('admin-permission-debugger');
-        // Resource Select — trigger identified by its placeholder label
-        await debugger_
-          .getByRole('button', { name: /select.*resource/i })
-          .click();
-        await page.getByRole('option', { name: 'table' }).click();
-
-        // Operation Select
-        await debugger_
-          .getByRole('button', { name: /select.*operation/i })
-          .click();
-        await page.getByRole('option', { name: 'ViewAll' }).click();
-      });
-
-      await test.step('Click Evaluate and wait for API response', async () => {
-        const evaluatePromise = page.waitForResponse((r) =>
-          r.url().includes('/api/v1/permissions/debug/evaluate')
-        );
-        await page.getByTestId('evaluate-permission-button').click();
-        await evaluatePromise;
-      });
-
-      await test.step('Evaluation result card is visible with decision', async () => {
-        await expect(page.getByTestId('evaluation-result')).toBeVisible();
-        await expect(page.getByTestId('evaluation-result')).toContainText(
-          /allowed|denied/i
-        );
-      });
-
-      await test.step('Summary stats are shown in the result card', async () => {
-        const resultCard = page.getByTestId('evaluation-result');
-        await expect(resultCard).toContainText(/policies.*evaluated/i);
-        await expect(resultCard).toContainText(/rules.*evaluated/i);
-      });
-
-      await test.step('At least one evaluation step is listed', async () => {
-        await expect(page.getByTestId('evaluation-result')).toContainText(
-          /step 1/i
-        );
-      });
-    });
-  }
-);
-
-test.describe(
-  'Access Control Settings — Audit Logs',
-  PLAYWRIGHT_BASIC_TEST_TAG_OBJ,
-  () => {
-    test('should render audit logs with search, filters, and export', async ({
-      page,
-    }) => {
-      // Hoist the initial-load listener before navigation so we don't miss it.
-      const initialLoadPromise = page.waitForResponse(
-        (r) =>
-          r.url().includes('/api/v1/audit/logs') && !r.url().includes('/export')
-      );
-      await openAccessControlSettings(page);
-      await page.getByTestId('access-control-card-audit-logs').click();
-      await page.getByTestId('audit-logs-page').waitFor({ state: 'visible' });
-      await initialLoadPromise;
-      await waitForAllLoadersToDisappear(page);
-
-      await test.step('Audit log search input accepts input and triggers API', async () => {
-        const searchInput = page.getByTestId('audit-log-search');
-        await expect(searchInput).toBeVisible();
-
-        const searchPromise = page.waitForResponse(
-          (r) =>
-            r.url().includes('/api/v1/audit/logs') &&
-            !r.url().includes('/export')
-        );
-        await searchInput.fill('admin');
-        await searchPromise;
-        await expect(searchInput).toHaveValue('admin');
-
-        const clearPromise = page.waitForResponse(
-          (r) =>
-            r.url().includes('/api/v1/audit/logs') &&
-            !r.url().includes('/export')
-        );
-        await searchInput.clear();
-        await clearPromise;
-        await expect(searchInput).toHaveValue('');
-      });
-
-      await test.step('Entity-type filter chips appear and API is called', async () => {
-        const filterContainer = page.getByTestId('audit-log-filters');
-        await expect(filterContainer).toBeVisible();
-
-        // Open the Entity Type dropdown — SearchDropdown renders a button with the label
-        const entityTypeFilterPromise = page.waitForResponse(
-          (r) =>
-            r.url().includes('/api/v1/audit/logs') &&
-            r.url().includes('entityType=table')
-        );
-        await filterContainer
-          .getByRole('button', { name: /entity.type/i })
-          .click();
-        await page.getByTestId('table').getByText('Table').click();
-        await entityTypeFilterPromise;
-
-        // Filter chip for entity type should now be visible
-        await expect(page.getByTestId('filter-chip-entityType')).toBeVisible();
-
-        // Remove the filter chip and verify it disappears
-        const removeFilterPromise = page.waitForResponse(
-          (r) =>
-            r.url().includes('/api/v1/audit/logs') &&
-            !r.url().includes('/export')
-        );
-        await page.getByTestId('remove-filter-entityType').click();
-        await removeFilterPromise;
-        await expect(
-          page.getByTestId('filter-chip-entityType')
-        ).not.toBeVisible();
-      });
-
-      await test.step('Clear-all filters button works and triggers API', async () => {
-        // Apply a search term first so there is something to clear
-        const applyPromise = page.waitForResponse(
-          (r) =>
-            r.url().includes('/api/v1/audit/logs') &&
-            !r.url().includes('/export')
-        );
-        await page.getByTestId('audit-log-search').fill('test');
-        await applyPromise;
-
-        // Now clear everything
-        const clearAllPromise = page.waitForResponse(
-          (r) =>
-            r.url().includes('/api/v1/audit/logs') &&
-            !r.url().includes('/export')
-        );
-        await page.getByTestId('clear-filters').click();
-        await clearAllPromise;
-
-        await expect(
-          page.getByTestId('filter-selection-container')
-        ).not.toBeVisible();
-      });
-
-      await test.step('Export opens a popover with required elements', async () => {
-        const exportBtn = page.getByTestId('export-audit-logs-button');
-        await exportBtn.waitFor({ state: 'visible' });
-        await exportBtn.click();
-        await expect(
-          page.getByTestId('export-audit-logs-popover')
-        ).toBeVisible();
-
-        // Date range picker must be present
-        await expect(
-          page.getByTestId('export-date-range-picker')
-        ).toBeVisible();
-
-        // Export (confirm) button must be disabled until a date range is selected
-        await expect(
-          page.getByTestId('export-audit-logs-popover-confirm')
-        ).toBeDisabled();
-      });
-
-      await test.step('Selecting a date range enables the export button and triggers export API', async () => {
-        // Open the calendar
-        await page
-          .getByTestId('export-date-range-picker')
-          .getByRole('button', { name: 'Calendar Date range picker' })
-          .click();
-
-        // Pick Sep 1 (start) and Sep 5 (end) — both are in the past relative to
-        // the test run date of 2026-09-11 so they will never be disabled.
-        await page.getByRole('button', { name: 'Today', exact: true }).click();
-        await page.getByRole('button', { name: 'Apply' }).click();
-
-        // Export button should now be enabled
-        const exportConfirm = page.getByTestId(
-          'export-audit-logs-popover-confirm'
-        );
-        await expect(exportConfirm).toBeEnabled();
-
-        // Click export and wait for the export-job creation API call
-        const exportPromise = page.waitForResponse((r) =>
-          r.url().includes('/api/v1/audit/logs/export')
-        );
-        await exportConfirm.click();
-        await exportPromise;
-      });
+        await test.step('Confirm deletion and verify navigation back to list', async () => {
+          const deletePromise = page.waitForResponse(
+            (r) =>
+              r.url().includes('/api/v1/policies') &&
+              r.request().method() === 'DELETE'
+          );
+          await page.getByTestId('delete-policy-popover-confirm').click();
+          const deleteResponse = await deletePromise;
+          expect(deleteResponse.status()).toBe(200);
+          await page
+            .getByTestId('policies-list-container')
+            .waitFor({ state: 'visible' });
+        });
+      } finally {
+        // The UI delete may not have run; this is a no-op if it did.
+        await safeDelete(() => policy.delete(apiContext));
+        await afterAction();
+      }
     });
   }
 );

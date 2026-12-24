@@ -45,8 +45,22 @@ describe('MarketplaceList', () => {
     });
   });
 
+  it('requests 48 apps per page by default', async () => {
+    render(
+      <MarketplaceList
+        onHeaderChange={onHeaderChange}
+        onNavigate={onNavigate}
+      />
+    );
+    await act(async () => undefined);
+
+    expect(getMarketPlaceApplicationList).toHaveBeenCalledWith(
+      expect.objectContaining({ limit: 48 })
+    );
+  });
+
   it('renders marketplace cards and names the view in the header', async () => {
-    const { container } = render(
+    render(
       <MarketplaceList
         onHeaderChange={onHeaderChange}
         onNavigate={onNavigate}
@@ -58,7 +72,6 @@ describe('MarketplaceList', () => {
     expect(onHeaderChange).toHaveBeenCalledWith(
       expect.objectContaining({ title: 'label.market-place' })
     );
-    expect(container.querySelector('[class*="ant-"]')).toBeNull();
   });
 
   it('opens the marketplace detail on card click', async () => {

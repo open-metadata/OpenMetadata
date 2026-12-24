@@ -78,6 +78,7 @@ export const useLogAutoFollow = ({
   bodyRef,
   scrollerLabel,
   scrollToEnd,
+  cancelPendingScroll,
 }: UseLogAutoFollowParams): UseLogAutoFollowResult => {
   const [followTail, setFollowTail] = useState(isLive || follow);
   // Mirrors `followTail` for the scroll handler. The viewer scrolls itself in the
@@ -95,6 +96,18 @@ export const useLogAutoFollow = ({
     followTailRef.current = next;
     setFollowTail(next);
   }, []);
+
+  /**
+   * Hands the view to the user. A jump to the tail may still be settling, and
+   * would otherwise pull the view back down while the toggle reads "paused".
+   */
+  const pauseFollowing = useCallback(() => {
+    forwardGestureAtRef.current = 0;
+    if (followTailRef.current) {
+      cancelPendingScroll();
+    }
+    setFollow(false);
+  }, [cancelPendingScroll, setFollow]);
 
   // A run going live, or the modal being reopened, re-pins the view to the tail.
   useEffect(() => {
@@ -125,14 +138,13 @@ export const useLogAutoFollow = ({
   const toggleFollow = useCallback(() => {
     if (followTailRef.current) {
       viewerScrollAtRef.current = 0;
-      forwardGestureAtRef.current = 0;
-      setFollow(false);
+      pauseFollowing();
 
       return;
     }
 
     resumeFollowingTail();
-  }, [resumeFollowingTail, setFollow]);
+  }, [resumeFollowingTail, pauseFollowing]);
 
   // Wrapping and full-screen re-measure every row, so the tail moves out from
   // under the current offset. A followed log re-pins itself instead of letting
@@ -185,8 +197,7 @@ export const useLogAutoFollow = ({
         }
 
         // Leaving the tail withdraws any earlier request to be at it.
-        forwardGestureAtRef.current = 0;
-        setFollow(false);
+        pauseFollowing();
 
         return;
       }
@@ -201,7 +212,7 @@ export const useLogAutoFollow = ({
         beginFollowingFromTail();
       }
     },
-    [beginFollowingFromTail, setFollow]
+    [beginFollowingFromTail, pauseFollowing]
   );
 
   const trackScroll = useCallback(
@@ -304,8 +315,7 @@ export const useLogAutoFollow = ({
       // earlier request to be at the tail: without that, a snap-back landing
       // shortly after a resume would be read as still wanting to follow.
       viewerScrollAtRef.current = 0;
-      forwardGestureAtRef.current = 0;
-      setFollow(false);
+      pauseFollowing();
     };
 
     const noteForwardGesture = () => {
@@ -335,7 +345,7 @@ export const useLogAutoFollow = ({
       body.removeEventListener('wheel', handleWheel);
       body.removeEventListener('keydown', handleKeyDown);
     };
-  }, [open, isLive, bodyRef, setFollow]);
+  }, [open, isLive, bodyRef, pauseFollowing]);
 
   return {
     followTail,

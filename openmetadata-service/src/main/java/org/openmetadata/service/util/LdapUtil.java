@@ -14,6 +14,7 @@
 package org.openmetadata.service.util;
 
 import com.unboundid.ldap.sdk.LDAPConnectionOptions;
+import com.unboundid.util.ssl.AggregateTrustManager;
 import com.unboundid.util.ssl.HostNameSSLSocketVerifier;
 import com.unboundid.util.ssl.HostNameTrustManager;
 import com.unboundid.util.ssl.JVMDefaultTrustManager;
@@ -58,9 +59,13 @@ public class LdapUtil {
                 ldapConfiguration.getTrustStoreConfig().getHostNameConfig(),
                 HostNameConfig.class,
                 configType);
+        // Both must accept: a trusted issuer and one of the configured names.
         x509TrustManager =
-            new HostNameTrustManager(
-                hostNameConfig.getAllowWildCards(), hostNameConfig.getAcceptableHostNames());
+            new AggregateTrustManager(
+                true,
+                JVMDefaultTrustManager.getInstance(),
+                new HostNameTrustManager(
+                    hostNameConfig.getAllowWildCards(), hostNameConfig.getAcceptableHostNames()));
       }
       case JVM_DEFAULT -> {
         JVMDefaultConfig jvmDefaultConfig =

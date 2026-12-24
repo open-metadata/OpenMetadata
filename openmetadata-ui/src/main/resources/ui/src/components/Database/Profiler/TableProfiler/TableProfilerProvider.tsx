@@ -31,6 +31,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
+import { NO_DATA_PLACEHOLDER } from '../../../../constants/constants';
 import { DEFAULT_SORT_ORDER } from '../../../../constants/profiler.constant';
 import { TabSpecificField } from '../../../../enums/entity.enum';
 import { CustomMetric, Table } from '../../../../generated/entity/data/table';
@@ -166,7 +167,7 @@ export const TableProfilerProvider = ({
           entity: t('label.row'),
         }),
         key: 'row-count',
-        value: formatNumberWithComma(profile?.rowCount ?? 0),
+        value: formatNumberWithComma(profile?.rowCount),
         icon: RowCount,
       },
       {
@@ -188,7 +189,7 @@ export const TableProfilerProvider = ({
       {
         title: t('label.size'),
         key: 'size',
-        value: bytesToSize(profile?.sizeInByte ?? 0),
+        value: bytesToSize(profile?.sizeInByte),
         icon: Size,
       },
       {
@@ -198,9 +199,9 @@ export const TableProfilerProvider = ({
           ? DateTime.fromJSDate(new Date(profile?.createDateTime))
               .toUTC()
               .toLocaleString(DateTime.DATE_MED)
-          : '--',
+          : NO_DATA_PLACEHOLDER,
         extra: profile?.timestamp
-          ? `${t('label.last-updated')}: ${DateTime.fromJSDate(
+          ? `${t('label.last-profiled')}: ${DateTime.fromJSDate(
               new Date(profile?.timestamp)
             ).toLocaleString(DateTime.DATETIME_MED)}`
           : undefined,

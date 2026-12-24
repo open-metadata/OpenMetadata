@@ -115,6 +115,14 @@ interface ButtonGroupProps
   className?: string;
 }
 
+/**
+ * **What it is:** a segmented control of two to five options.
+ *
+ * **Use for** switching a view (grid / list) or a short range (7d / 30d / 90d). **Don't** build
+ * segmented filters from raw buttons.
+ *
+ * **In AI mode:** `size="sm"`, at the right end of a list toolbar.
+ */
 export const ButtonGroup = ({
   children,
   size = 'md',

@@ -21,6 +21,7 @@
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { Locator, page, userEvent } from 'vitest/browser';
+import { COLUMN_NODE_HEIGHT } from '../../../constants/Lineage.constants';
 import {
   entityConfig,
   EntityLabel,
@@ -43,7 +44,8 @@ import {
 import { scaled } from '../../../test/browser/timeouts';
 import { EntityExportModalProvider } from '../../Entity/EntityExportModalProvider/EntityExportModalProvider.component';
 
-// The data assets DataAssetLineage.spec.ts draws lineage for.
+// The data assets DataAssetLineage.spec.ts draws lineage for, and Chart,
+// which LineageRightPanel.spec.ts opens in the drawer too.
 const LINEAGE_TYPES: EntityLabel[] = [
   'Table',
   'Container',
@@ -60,6 +62,7 @@ const LINEAGE_TYPES: EntityLabel[] = [
   'File',
   'Spreadsheet',
   'Worksheet',
+  'Chart',
 ];
 
 const node = (doc: LineageDoc) =>
@@ -163,7 +166,13 @@ const SNOW = lineageTable(22, 'customers_snow', {
     type: 'databaseService',
   },
   domains: [
-    { name: 'PW_Domain_1', displayName: 'PW Domain 1', type: 'domain' },
+    {
+      id: '00000000-0000-4000-8000-0000000000d1',
+      name: 'PW_Domain_1',
+      fullyQualifiedName: 'PW_Domain_1',
+      displayName: 'PW Domain 1',
+      type: 'domain',
+    },
   ],
   ownerDisplayName: ['Aaron Johnson'],
   tags: [{ tagFQN: 'PII.Sensitive' }, { tagFQN: 'Tier.Tier1' }],
@@ -191,7 +200,13 @@ const TOPIC: LineageDoc = {
     type: 'messagingService',
   },
   domains: [
-    { name: 'PW_Domain_2', displayName: 'PW Domain 2', type: 'domain' },
+    {
+      id: '00000000-0000-4000-8000-0000000000d2',
+      name: 'PW_Domain_2',
+      fullyQualifiedName: 'PW_Domain_2',
+      displayName: 'PW Domain 2',
+      type: 'domain',
+    },
   ],
   ownerDisplayName: ['Bea Lin'],
   tags: [{ tagFQN: 'Tier.Tier3' }],
@@ -287,6 +302,12 @@ describe('Lineage canvas', () => {
       await expect
         .element(drawer().getByTestId('entity-header-title'))
         .toHaveTextContent(downstream.displayName ?? '');
+      await expect.element(drawer().getByTestId('overview-tab')).toBeVisible();
+
+      // Every lineage type carries custom properties (CUSTOM_PROPERTIES_TABS_SET).
+      await expect
+        .element(drawer().getByTestId('custom-properties-tab'))
+        .toBeVisible();
 
       await userEvent.click(drawer().getByTestId('drawer-close-icon'));
 
@@ -543,10 +564,12 @@ describe('Lineage canvas', () => {
         termFilter(field, key)
       );
 
+      const requestsBeforeClear = calls.canvas.length;
       await userEvent.click(page.getByRole('button', { name: /clear all/i }));
 
       await expect.poll(drawnNodes).toEqual(fqns(ALL));
-      expect(lastParam(calls.canvas, 'query_filter')).toBeFalsy();
+      // The unfiltered graph loaded on open is drawn again from the lineage cache.
+      expect(calls.canvas).toHaveLength(requestsBeforeClear);
     },
     scaled(90_000)
   );
@@ -802,6 +825,32 @@ describe('Lineage canvas', () => {
         expect(calls.puts.at(-1)?.edge.lineageDetails?.columnsLineage).toEqual(
           []
         );
+      },
+      scaled(90_000)
+    );
+
+    test(
+      'editable column rows keep the height column edges are placed at',
+      async () => {
+        await openCanvas({
+          downstream: [
+            { doc: tableWithColumns(43, 'orders_rows', ['id']), depth: 1 },
+          ],
+        });
+        await turnOnColumnLayer();
+        await userEvent.click(node(ROOT).getByTestId('lineage-filter-button'));
+        const column = page.getByTestId(`column-${ROOT_COLUMN}`);
+
+        await expect
+          .element(column.getByTestId('lineage-column-menu'))
+          .toBeInTheDocument();
+
+        // offsetHeight ignores the canvas zoom transform.
+        expect(
+          Math.abs(
+            (column.element() as HTMLElement).offsetHeight - COLUMN_NODE_HEIGHT
+          )
+        ).toBeLessThan(1.5);
       },
       scaled(90_000)
     );

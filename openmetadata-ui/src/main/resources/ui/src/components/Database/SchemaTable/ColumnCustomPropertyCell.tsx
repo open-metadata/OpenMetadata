@@ -14,7 +14,7 @@
 import { ButtonUtility } from '@openmetadata/ui-core-components';
 import { Edit01, Plus } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
-import { FC, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { NO_DATA_PLACEHOLDER } from '../../../constants/constants';
 import { Column } from '../../../generated/entity/data/table';
@@ -26,22 +26,33 @@ import { isPropertyValueEmpty } from '../../common/CustomPropertyTable/CustomPro
 import { CustomPropertyEditModal } from '../../common/CustomPropertyTable/CustomPropertyCard/CustomPropertyEditModal';
 import { getPropertyRenderer } from '../../common/CustomPropertyTable/CustomPropertyCard/CustomPropertyRenderers';
 
-export interface ColumnCustomPropertyCellProps {
-  property: CustomProperty;
-  record: Column;
-  hasEditPermissions: boolean;
-  onExtensionUpdate: (
-    record: Column,
-    updatedExtension: Column['extension']
-  ) => Promise<void>;
-}
+export type ExtensionUpdateHandler<T extends Pick<Column, 'extension'>> = (
+  record: T,
+  updatedExtension: T['extension']
+) => Promise<void>;
 
-export const ColumnCustomPropertyCell: FC<ColumnCustomPropertyCellProps> = ({
+/** Editable only with a handler, so an edit cannot look saved when nothing saves it. */
+export type ColumnCustomPropertyCellProps<
+  T extends Pick<Column, 'extension'> = Column
+> = {
+  property: CustomProperty;
+  record: T;
+} & (
+  | {
+      hasEditPermissions?: boolean;
+      onExtensionUpdate: ExtensionUpdateHandler<T>;
+    }
+  | { hasEditPermissions?: false; onExtensionUpdate?: undefined }
+);
+
+export const ColumnCustomPropertyCell = <
+  T extends Pick<Column, 'extension'> = Column
+>({
   property,
   record,
-  hasEditPermissions,
+  hasEditPermissions = false,
   onExtensionUpdate,
-}) => {
+}: ColumnCustomPropertyCellProps<T>) => {
   const { t } = useTranslation();
   const [isEditing, setIsEditing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -56,7 +67,7 @@ export const ColumnCustomPropertyCell: FC<ColumnCustomPropertyCellProps> = ({
   const handleSave = async (updatedValue: unknown) => {
     setIsSaving(true);
     try {
-      await onExtensionUpdate(
+      await onExtensionUpdate?.(
         record,
         buildUpdatedExtension(
           record.extension as Record<string, unknown> | undefined,

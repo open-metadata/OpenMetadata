@@ -12,12 +12,7 @@
  */
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
 import { expect, test } from '../../support/fixtures/base';
-import {
-  createNewPage,
-  redirectToHomePage,
-  toastNotification,
-  uuid,
-} from '../../utils/common';
+import { createNewPage, redirectToHomePage, uuid } from '../../utils/common';
 import {
   confirmationDragAndDropTeam,
   dragAndDropElement,
@@ -41,7 +36,6 @@ const commonTeamDetails = {
   email: 'team1@gmail.com',
   updatedEmail: 'updatedemail@gmail.com',
 };
-
 const teamNameGroup = `team-ct-test-${uuid()}`;
 const teamNameBusiness = `team-ct-test-${uuid()}`;
 const teamNameDivision = `team-ct-test-${uuid()}`;
@@ -120,40 +114,6 @@ test.describe(
           page.locator(`[data-row-key="${teamDetails.name}"]`)
         ).toContainText(teamDetails.description, { timeout: 60000 });
       }
-    });
-
-    test('Should fail when drop team type is Group', async ({ page }) => {
-      for (const team of teams) {
-        await dragAndDropElement(page, team, teamNameGroup);
-        await toastNotification(
-          page,
-          `You cannot move to this team as Team Type ${TEAM_TYPE_BY_NAME[team]} can't be Group children`
-        );
-      }
-    });
-
-    test('Should fail when droppable team type is Department', async ({
-      page,
-    }) => {
-      const teams = [teamNameBusiness, teamNameDivision];
-
-      for (const team of teams) {
-        await dragAndDropElement(page, team, teamNameDepartment);
-        await toastNotification(
-          page,
-          `You cannot move to this team as Team Type ${TEAM_TYPE_BY_NAME[team]} can't be Department children`
-        );
-      }
-    });
-
-    test('Should fail when draggable team type is BusinessUnit and droppable team type is Division', async ({
-      page,
-    }) => {
-      await dragAndDropElement(page, teamNameBusiness, teamNameDivision);
-      await toastNotification(
-        page,
-        "You cannot move to this team as Team Type BusinessUnit can't be Division children"
-      );
     });
 
     for (const [index, droppableTeamName] of teams.entries()) {

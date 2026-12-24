@@ -6,6 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -16,7 +19,9 @@ import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.ai.CreatePromptTemplate;
 import org.openmetadata.schema.entity.ai.PromptTemplate;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.fluent.PromptTemplates;
+import org.openmetadata.sdk.network.HttpMethod;
 
 @Execution(ExecutionMode.CONCURRENT)
 @ExtendWith(TestNamespaceExtension.class)
@@ -294,5 +299,35 @@ public class PromptTemplateResourceIT {
 
     assertNotNull(created.getFullyQualifiedName());
     assertTrue(created.getFullyQualifiedName().contains(created.getName()));
+  }
+
+  @Test
+  void patch_certificationIsStoredOnThePromptTemplate(TestNamespace ns) {
+    final PromptTemplate created =
+        PromptTemplates.create(createRequest(ns.prefix("certified"), "Certify {{this}}"));
+    final String path = "/v1/promptTemplates/" + created.getId();
+    final Map<String, Object> certification =
+        Map.of(
+            "tagLabel",
+            Map.of(
+                "tagFQN", "Certification.Gold",
+                "source", "Classification",
+                "labelType", "Manual",
+                "state", "Confirmed"),
+            "appliedDate",
+            1,
+            "expiryDate",
+            9999999999999L);
+    final var http = SdkClients.adminClient().getHttpClient();
+    http.execute(
+        HttpMethod.PATCH,
+        path,
+        JsonUtils.valueToTree(
+            List.of(Map.of("op", "add", "path", "/certification", "value", certification))),
+        JsonNode.class);
+
+    final JsonNode stored =
+        http.execute(HttpMethod.GET, path + "?fields=certification", null, JsonNode.class);
+    assertEquals("Certification.Gold", stored.at("/certification/tagLabel/tagFQN").asText());
   }
 }

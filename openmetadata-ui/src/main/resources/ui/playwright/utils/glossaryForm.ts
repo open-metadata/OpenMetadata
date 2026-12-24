@@ -106,17 +106,11 @@ export const getReferenceNameInput = (form: Locator, index: number) =>
 export const getReferenceUrlInput = (form: Locator, index: number) =>
   form.locator(`#url-${index}`);
 
-export const getMutuallyExclusiveAlert = (form: Locator) =>
+const getMutuallyExclusiveAlert = (form: Locator) =>
   form.getByTestId('form-item-alert');
 
-export const getMutuallyExclusiveToggle = (form: Locator) =>
+const getMutuallyExclusiveToggle = (form: Locator) =>
   form.getByTestId('mutually-exclusive-button');
-
-/** The owners / reviewers / domains picker; selected options render as chips in it. */
-export const getGlossaryFormOptionField = (
-  form: Locator,
-  field: GlossaryFormOptionField
-) => form.getByTestId(field);
 
 // Open
 
@@ -167,16 +161,6 @@ const escapeFqnForSelector = (fqn: string) =>
 
 const getTermRow = (page: Page, termFqn: string) =>
   page.locator(`[data-row-key="${escapeFqnForSelector(termFqn)}"]`);
-
-/** Opens the Add Glossary Term drawer from a term row's "+" action (child term). */
-export const openAddChildGlossaryTermForm = async (
-  page: Page,
-  parentFqn: string
-) => {
-  await getTermRow(page, parentFqn).getByTestId('add-classification').click();
-
-  return waitForGlossaryTermForm(page, 'Add Glossary Term');
-};
 
 /** Opens the Edit Glossary Term drawer from a row of the terms table. */
 export const openEditGlossaryTermForm = async (page: Page, termFqn: string) => {
@@ -280,20 +264,6 @@ export const addReferencesInGlossaryTermForm = async (
 
     await addButton.click();
     await getReferenceNameInput(form, index).fill(reference.name);
-    await getReferenceUrlInput(form, index).fill(reference.endpoint);
-  }
-};
-
-/** Overwrites the given fields of an existing reference row. */
-export const updateReferenceInGlossaryTermForm = async (
-  form: Locator,
-  index: number,
-  reference: Partial<GlossaryFormReference>
-) => {
-  if (!isUndefined(reference.name)) {
-    await getReferenceNameInput(form, index).fill(reference.name);
-  }
-  if (!isUndefined(reference.endpoint)) {
     await getReferenceUrlInput(form, index).fill(reference.endpoint);
   }
 };
@@ -518,15 +488,6 @@ export const saveGlossaryFormExpectingError = async (
   }
 };
 
-export const cancelGlossaryForm = async (
-  page: Page,
-  kind: GlossaryFormKind
-) => {
-  await page.getByTestId(DRAWER[kind].cancel).click();
-
-  await expect(getGlossaryFormDrawer(page, kind)).toBeHidden();
-};
-
 // Validation
 
 const getFormByKind = (page: Page, kind: GlossaryFormKind) =>
@@ -567,8 +528,6 @@ export const validateGlossaryFormRequiredFields = async (form: Locator) => {
     form.getByText(NAME_VALIDATION_ERROR, { exact: true })
   ).toBeVisible();
 };
-
-// End-to-end flows
 
 /** Opens, fills and saves the Add Glossary drawer; resolves the create response. */
 export const createGlossaryFromForm = async (

@@ -22,7 +22,7 @@ import {
 import { DataContract } from '../../../generated/entity/data/dataContract';
 import { ContractSemanticFormTab } from './ContractSemanticFormTab';
 
-jest.mock('../../../utils/DataContract/DataContractUtils', () => ({
+jest.mock('../../../utils/DataContract/DataContractSemanticRuleUtils', () => ({
   getSematicRuleFields: jest.fn(() => ({
     testField: {
       label: 'Test Field',

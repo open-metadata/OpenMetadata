@@ -754,7 +754,7 @@ class KafkaconnectSource(PipelineServiceSource):
         self,
         pipeline_details: KafkaConnectPipelineDetails,
         dataset_details: KafkaConnectDatasetDetails,
-    ) -> T | None:
+    ) -> Table | Container | None:
         """
         Get lineage dataset entity for a specific dataset configuration.
         """
@@ -766,23 +766,16 @@ class KafkaconnectSource(PipelineServiceSource):
                         return dataset_entity
 
                 if dataset_details.dataset_type == Container:
-                    # If storageServiceNames is configured, use it to build FQN directly
-                    for storageservicename in self.get_storage_service_names() or ["*"]:
-                        storage_entity = self.metadata.get_by_name(
-                            entity=dataset_details.dataset_type,
-                            fqn=fqn.build(
-                                metadata=self.metadata,
-                                entity_type=dataset_details.dataset_type,
-                                container_name=dataset_details.container_name,
-                                service_name=storageservicename,
-                                parent_container=dataset_details.parent_container
-                                if dataset_details.parent_container
-                                else None,
-                            ),
-                        )
+                    storage_entity = self._get_container_by_name(
+                        dataset_details.container_name, dataset_details.parent_container
+                    )
+                    if storage_entity:
+                        return storage_entity
 
-                        if storage_entity:
-                            return storage_entity
+                    # A container derived from one topic is that topic's own path: a prefix search
+                    # would land on a sibling topic sharing the prefix (orders -> orders_eu).
+                    if dataset_details.source_topic:
+                        return self._get_nearest_parent_container(dataset_details)
 
                     # Fallback: Try wildcard search for containers with topic name suffixes
                     # This handles cases where containers are ingested with topic names appended
@@ -811,6 +804,47 @@ class KafkaconnectSource(PipelineServiceSource):
             logger.debug(traceback.format_exc())
             logger.error(f"Unable to get dataset entity {exc}")
 
+        return None
+
+    def _get_container_by_name(self, container_name: str | None, parent_container: str | None) -> Container | None:
+        """
+        Exact container lookup in each configured storage service, or in any when none is configured.
+
+        The server quotes a bucket or path holding a dot (a dotted bucket, a dotted topic's path),
+        and the Container FQN builder joins its parts unquoted, so both are quoted here.
+        """
+        for storageservicename in self.get_storage_service_names() or ["*"]:
+            container_fqn = fqn.build(
+                metadata=self.metadata,
+                entity_type=Container,
+                container_name=fqn.quote_name(container_name) if container_name else container_name,
+                service_name=storageservicename,
+                parent_container=fqn.quote_name(parent_container) if parent_container else None,
+            )
+            storage_entity = self.metadata.get_by_name(entity=Container, fqn=container_fqn) if container_fqn else None
+            if storage_entity:
+                return storage_entity
+        return None
+
+    def _get_nearest_parent_container(self, dataset_details: KafkaConnectDatasetDetails) -> Container | None:
+        """
+        A sink writes below its path, so a catalog that models only a directory above it still
+        holds the data. Parents are matched by exact name, deepest first: a wildcard on a parent
+        would also match the containers of sibling paths. See
+        ADR:2026-12-09-kafkaconnect-topic-containers-resolve-by-exact-name.
+        """
+        parts = [part for part in (dataset_details.container_name or "").split("/") if part]
+        for depth in range(len(parts) - 1, 0, -1):
+            parent_path = "/".join(parts[:depth])
+            storage_entity = self._get_container_by_name(parent_path, dataset_details.parent_container)
+            if storage_entity:
+                logger.info(
+                    "Container '%s' not found, using its parent directory '%s': %s",
+                    dataset_details.container_name,
+                    parent_path,
+                    model_str(storage_entity.fullyQualifiedName),
+                )
+                return storage_entity
         return None
 
     def _get_entity_column_fqn(self, entity: T, column_name: str) -> str | None:
@@ -1697,8 +1731,8 @@ class KafkaconnectSource(PipelineServiceSource):
                 )
 
                 if is_container_dataset:
-                    # Storage sink: Create lineage for ALL topics → this container
-                    # Multiple topics write to the same container (many-to-one relationship)
+                    # Storage sink: a dataset resolved from one topic (source_topic) takes that
+                    # topic alone; any other container takes every topic of the connector.
                     logger.info(
                         f"Detected storage sink container dataset: container={dataset_details.container_name}, "
                         f"parent={dataset_details.parent_container}"
@@ -1733,9 +1767,10 @@ class KafkaconnectSource(PipelineServiceSource):
                         )
                         continue
 
-                    # Create lineage for each topic to the container
                     topics_processed = 0
                     for topic_name, topic_entity in topic_entities_map.items():
+                        if dataset_details.source_topic and topic_name != dataset_details.source_topic:
+                            continue
                         if topic_entity is None:
                             logger.debug(f"Skipping topic {topic_name} - entity not found in OpenMetadata")
                             continue
@@ -1925,8 +1960,10 @@ class KafkaconnectSource(PipelineServiceSource):
                     )
                     lineage_type = "STORAGE SINK" if is_storage_sink else "SINK"
                     logger.info(
-                        f"Creating {lineage_type} lineage: {matched_topic_entity.fullyQualifiedName.root if hasattr(matched_topic_entity.fullyQualifiedName, 'root') else matched_topic_entity.fullyQualifiedName} "
-                        f"→ {current_dataset_entity.fullyQualifiedName.root if hasattr(current_dataset_entity.fullyQualifiedName, 'root') else current_dataset_entity.fullyQualifiedName}"
+                        "Creating %s lineage: %s → %s",
+                        lineage_type,
+                        model_str(matched_topic_entity.fullyQualifiedName),
+                        model_str(current_dataset_entity.fullyQualifiedName),
                     )
                 else:
                     # SOURCE: table → topic
@@ -1935,8 +1972,9 @@ class KafkaconnectSource(PipelineServiceSource):
                         matched_topic_entity,
                     )
                     logger.info(
-                        f"Creating SOURCE lineage: {current_dataset_entity.fullyQualifiedName.root if hasattr(current_dataset_entity.fullyQualifiedName, 'root') else current_dataset_entity.fullyQualifiedName} "
-                        f"→ {matched_topic_entity.fullyQualifiedName.root if hasattr(matched_topic_entity.fullyQualifiedName, 'root') else matched_topic_entity.fullyQualifiedName}"
+                        "Creating SOURCE lineage: %s → %s",
+                        model_str(current_dataset_entity.fullyQualifiedName),
+                        model_str(matched_topic_entity.fullyQualifiedName),
                     )
 
                 # Build column-level lineage (best effort - don't fail entity-level lineage)

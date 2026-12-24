@@ -40,16 +40,13 @@ import {
   DataContract,
   SemanticsRule,
 } from '../../../generated/entity/data/dataContract';
-import {
-  getSematicRuleFields,
-  semanticRuleValidator,
-} from '../../../utils/DataContract/DataContractUtils';
+import { getSematicRuleFields } from '../../../utils/DataContract/DataContractSemanticRuleUtils';
+import { semanticRuleValidator } from '../../../utils/DataContract/DataContractUtils';
 import jsonLogicSearchClassBase from '../../../utils/JSONLogicSearchClassBase';
 import ExpandableCard from '../../common/ExpandableCard/ExpandableCard';
 import QueryBuilder from '../../common/QueryBuilder/QueryBuilder';
 import { SearchOutputType } from '../../Explore/AdvanceSearchProvider/AdvanceSearchProvider.interface';
 import { ContractFormStep } from '../ContractFormStep/ContractFormStep';
-import './contract-semantic-form-tab.less';
 
 interface ContractSemanticFormValues {
   semantics: SemanticsRule[];
@@ -198,13 +195,13 @@ export const ContractSemanticFormTab: React.FC<{
   });
 
   const renderCardTitle = (index: number) => (
-    <div className="semantic-form-item-title-container">
+    <div className="semantic-form-item-title-container tw:flex tw:w-full tw:items-center tw:justify-between tw:gap-3 tw:*:first:min-w-0 tw:*:first:flex-1 tw:*:first:overflow-hidden">
       <Box align="center" gap={6}>
         <FormField control={form.control} name={`semantics.${index}.enabled`}>
           {({ field }) => (
             <Toggle
               aria-label={t('label.enabled')}
-              className="enable-form-item"
+              className="enable-form-item tw:mb-0"
               isSelected={Boolean(field.value)}
               size="md"
               onChange={field.onChange}
@@ -212,10 +209,17 @@ export const ContractSemanticFormTab: React.FC<{
           )}
         </FormField>
         <Box className="tw:min-w-0" direction="col">
-          <Typography className="semantic-form-item-title">
+          <Typography
+            className="semantic-form-item-title tw:leading-8"
+            size="text-md"
+            weight="semibold">
             {semantics?.[index]?.name || t('label.untitled')}
           </Typography>
-          <Typography ellipsis className="semantic-form-item-description">
+          <Typography
+            ellipsis
+            className="semantic-form-item-description"
+            color="secondary"
+            size="text-sm">
             {semantics?.[index]?.description || t('label.no-description')}
           </Typography>
         </Box>
@@ -246,7 +250,7 @@ export const ContractSemanticFormTab: React.FC<{
 
     return (
       <>
-        <div className="semantic-form-item-content tw:flex tw:flex-col tw:gap-5">
+        <div className="semantic-form-item-content tw:p-5 tw:flex tw:flex-col tw:gap-5">
           {getField({
             // Keeps the antd-generated id the e2e suites target.
             id: `semantics_${index}_name`,
@@ -310,7 +314,7 @@ export const ContractSemanticFormTab: React.FC<{
           </FormField>
         </div>
 
-        <div className="semantic-form-item-actions">
+        <div className="semantic-form-item-actions tw:flex tw:justify-between tw:border-t tw:border-secondary tw:px-6 tw:py-4">
           <Button
             color="link-color"
             data-testid="add-new-rule-btn"
@@ -358,6 +362,7 @@ export const ContractSemanticFormTab: React.FC<{
       <HookForm form={form}>
         {fields.map((field, index) => (
           <ExpandableCard
+            bodyClassName={editingKey === index ? 'tw:p-0' : undefined}
             cardProps={{
               className: classNames('expandable-card m-t-md', {
                 'expanded-active-card': editingKey === index,
@@ -366,6 +371,7 @@ export const ContractSemanticFormTab: React.FC<{
             }}
             dataTestId={`contract-semantics-card-${index}`}
             defaultExpanded={editingKey === index}
+            hideHeader={editingKey === index}
             key={field.id}>
             {editingKey === index ? (
               renderEditor(index)

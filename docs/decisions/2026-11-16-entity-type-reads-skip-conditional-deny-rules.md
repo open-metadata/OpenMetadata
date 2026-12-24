@@ -1,7 +1,7 @@
 # Entity-type reads skip conditional deny rules
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-16 (initial)
+- **Revisions:** v1 2026-11-16 (initial) · v2 2026-12-10 (a request that checks every item it returns may use it)
 - **Deciders:** Platform team
 - **Guard:** `TypeCustomPropertiesPermissionIT`, `CompiledRuleTest` (`entityTypeRequest*`)
 - **Related:** open-metadata/OpenMetadata#37759, #17152, ADR:2026-11-03-read-handlers-authorize-like-the-entity-reads-they-mirror
@@ -38,3 +38,10 @@ breaking the Custom Properties tab for users who can read the asset's values.
   sub-resource.
 - A user with no matching allow still gets 403, because allow evaluation is unchanged.
 - `forEntityType` must never be used for a request that returns asset data.
+
+## Amendment
+
+v2 2026-12-10: a request that authorizes every entity it returns on that entity may also use
+`forEntityType` for its entry check, as the AI context search does
+(ADR:2026-12-10-ai-context-search-admits-callers-whose-view-is-conditioned-on-the-item). The rule
+above still holds for any request whose answer is not checked item by item.

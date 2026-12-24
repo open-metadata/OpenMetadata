@@ -77,7 +77,6 @@ def selected_workloads(tmp_path, entrypoint, event, payload, matches):
                 "java",
                 "java-unit",
                 "java-it",
-                "java-it-redis",
                 "python",
                 "static",
                 "ui",
@@ -147,7 +146,6 @@ def selected_workloads(tmp_path, entrypoint, event, payload, matches):
                 "java-operator",
                 "docker-smoke",
                 "java-it",
-                "java-it-redis",
                 "python",
                 "airflow-apis",
                 "static",
@@ -183,7 +181,6 @@ def selected_workloads(tmp_path, entrypoint, event, payload, matches):
                 "java-operator",
                 "docker-smoke",
                 "java-it",
-                "java-it-redis",
             },
         ),
     ],
@@ -216,6 +213,7 @@ def test_planner_uses_event_checkout_and_exports_every_workload(tmp_path):
     assert "ref" not in checkout["with"]
     assert select["outputs"]["ref"] == "${{ github.sha }}"
     outputs = workflow["on"]["workflow_call"]["outputs"]
+    assert outputs["ref"]["value"] == "${{ jobs.select.outputs.ref }}"
     # An output the script writes but the workflow does not export reads as ''
     # in every caller, so the job it selects would never run.
     _, written = run_plan(tmp_path, "pr", "workflow_dispatch", {}, "")
@@ -224,6 +222,37 @@ def test_planner_uses_event_checkout_and_exports_every_workload(tmp_path):
     for name in names:
         assert outputs[name]["value"] == "${{ jobs.select.outputs." + name + " }}"
         assert select["outputs"][name] == "${{ steps.workloads.outputs." + name + " }}"
+
+
+@pytest.mark.parametrize(
+    ("workflow", "job"),
+    [("ci-pr.yml", "py-tests-status"), ("ci-merge-queue.yml", "airflow-apis")],
+)
+def test_airflow_tests_use_the_workflow_event_revision(workflow, job):
+    config = yaml.safe_load((WORKFLOWS / workflow).read_text())
+    [checkout] = [
+        step
+        for step in config["jobs"][job]["steps"]
+        if step.get("uses", "").startswith("actions/checkout@")
+    ]
+    assert checkout["with"]["ref"] == "${{ needs.plan.outputs.ref }}"
+    assert any(
+        step.get("uses") == "./.github/actions/python-airflow-apis"
+        for step in config["jobs"][job]["steps"]
+    )
+
+
+def test_airflow_action_runs_and_reports_the_make_suite():
+    action = yaml.safe_load(
+        (ROOT / ".github/actions/python-airflow-apis/action.yml").read_text()
+    )
+    python, *suite, report = action["runs"]["steps"]
+    assert python["uses"] == "./.github/actions/setup-python"
+    assert all(step.get("uses") != python["uses"] for step in suite)
+    [tests] = [step for step in suite if step.get("id") == "tests"]
+    assert "make -C openmetadata-airflow-apis test" in tests["run"]
+    assert report["if"] == "${{ always() }}"
+    assert report["with"]["step-outcome"] == "${{ steps.tests.outcome }}"
 
 
 @pytest.fixture(scope="module")
@@ -242,9 +271,52 @@ def path_filters():
     [
         ("README.md", set(), set()),
         (
+            "ingestion/setup.py",
+            {"python", "static", "airflow-apis"},
+            {"python", "static", "airflow-apis"},
+        ),
+        (
+            "openmetadata-airflow-apis/runtime-constraints.txt",
+            {"static", "airflow-apis"},
+            {"static", "airflow-apis"},
+        ),
+        (
+            "ingestion/uv.lock",
+            {"python", "static", "airflow-apis"},
+            {"python", "static", "airflow-apis"},
+        ),
+        (
             "openmetadata-ui/pom.xml",
             {"checkstyle", "java"},
             {"checkstyle", "java"},
+        ),
+        # The poms of the modules the image build compiles select it: no other PR
+        # check resolves them with -Dmaven.test.skip=true.
+        (
+            "openmetadata-mcp/pom.xml",
+            {"checkstyle", "java", "java-unit", "docker-smoke"},
+            {
+                "checkstyle",
+                "java",
+                "java-unit",
+                "docker-smoke",
+                "java-it",
+                "python",
+                "static",
+            },
+        ),
+        (
+            "openmetadata-shaded-deps/opensearch-dep/pom.xml",
+            {"checkstyle", "java", "java-unit", "docker-smoke"},
+            {
+                "checkstyle",
+                "java",
+                "java-unit",
+                "docker-smoke",
+                "java-it",
+                "python",
+                "static",
+            },
         ),
         (
             "openmetadata-ui/src/main/resources/ui/package.json",
@@ -282,7 +354,7 @@ def path_filters():
         (
             "openmetadata-integration-tests/src/test/java/org/openmetadata/it/bootstrap/FusekiTestImage.java",
             {"checkstyle", "java"},
-            {"checkstyle", "java", "java-it", "java-it-redis"},
+            {"checkstyle", "java", "java-it"},
         ),
         (
             "openmetadata-spec/src/main/resources/json/schema/governance/workflows/workflowDefinition.json",
@@ -292,7 +364,6 @@ def path_filters():
                 "java",
                 "java-unit",
                 "java-it",
-                "java-it-redis",
                 "python",
                 "static",
                 "json-yaml",
@@ -303,12 +374,17 @@ def path_filters():
         (
             ".github/scripts/configure_docker_storage.sh",
             {"ci-rules"},
-            {"java-it", "java-it-redis", "python", "static", "ci-rules"},
+            {"java-it", "python", "static", "ci-rules"},
         ),
         (
             "docker/docker-compose-quickstart/docker-compose.yml",
             {"json-yaml", "quickstart-compose"},
             {"json-yaml"},
+        ),
+        (
+            "specs/tla/rbac/PolicyPushdownBounds.tla",
+            {"checkstyle", "java", "java-unit"},
+            {"checkstyle", "java", "java-unit"},
         ),
         (
             ".github/workflows/ci-pr.yml",
@@ -330,7 +406,6 @@ def path_filters():
                 "java-unit",
                 "docker-smoke",
                 "java-it",
-                "java-it-redis",
                 "python",
                 "static",
                 "json-yaml",
@@ -367,6 +442,24 @@ def test_changed_paths_select_expected_workloads(
         selected_workloads(queue, "merge-queue", "merge_group", {}, matches)
         == queue_jobs
     )
+
+
+def test_image_build_runs_for_every_pom_of_its_reactor(path_filters):
+    # python-backend lists the poms of the backend-only distribution reactor. The
+    # PR image build alone resolves them with -Dmaven.test.skip=true, so a reactor
+    # pom it does not run for can break that build with every PR check green.
+    reactor_poms = [
+        pattern
+        for pattern in path_filters["python-backend"]
+        if pattern.endswith("pom.xml")
+    ]
+    assert "openmetadata-mcp/pom.xml" in reactor_poms
+    missing = [
+        pom
+        for pom in reactor_poms
+        if not any(fnmatch(pom, pattern) for pattern in path_filters["docker-smoke"])
+    ]
+    assert not missing, missing
 
 
 def test_ci_rule_checks_run_only_files_whose_changes_select_them(path_filters):
@@ -425,30 +518,18 @@ def test_one_nightly_schedule_runs_java_without_waiting_for_python():
     assert workflow["on"]["schedule"] == [{"cron": "0 1 * * *"}]
 
     jobs = workflow["jobs"]
-    for name in ("integration-test-build", "maven-sonarcloud-ci"):
-        assert "needs" not in jobs[name]
-        assert "github.event_name == 'schedule'" in jobs[name]["if"]
-        assert "inputs.workload == 'java'" in jobs[name]["if"]
-    assert "github.ref == 'refs/heads/main'" in jobs["maven-sonarcloud-ci"]["if"]
+    build = jobs["integration-test-build"]
+    assert "needs" not in build
+    assert "github.event_name == 'schedule'" in build["if"]
+    assert "inputs.workload == 'java'" in build["if"]
     assert jobs["it-mysql-elasticsearch"]["needs"] == "integration-test-build"
     assert jobs["it-mysql-elasticsearch"]["with"]["store_database_version"] == "oldest"
 
     # Pushes to main no longer run integration tests, so the nightly runs the
-    # PostgreSQL profiles exactly as the merge queue does.
+    # PostgreSQL + OpenSearch + Redis profile exactly as the merge queue does.
     queue = yaml.load((WORKFLOWS / "ci-merge-queue.yml").read_text(), Loader=yaml.BaseLoader)["jobs"]
-    for name in ("it-postgres-opensearch", "it-postgres-elasticsearch-redis"):
+    for name in ("it-postgres-opensearch-redis",):
         assert jobs[name]["needs"] == "integration-test-build"
         assert jobs[name]["uses"] == queue[name]["uses"]
         assert jobs[name]["with"] == queue[name]["with"]
         assert jobs[name]["permissions"] == queue[name]["permissions"]
-
-    callers = set()
-    for path in WORKFLOWS.glob("*.y*ml"):
-        workflow = yaml.load(path.read_text(), Loader=yaml.BaseLoader)
-        for name, job in workflow["jobs"].items():
-            if any(
-                step.get("uses") == "./.github/actions/java-sonar"
-                for step in job.get("steps", [])
-            ):
-                callers.add((path.name, name))
-    assert callers == {("ci-nightly.yml", "maven-sonarcloud-ci")}

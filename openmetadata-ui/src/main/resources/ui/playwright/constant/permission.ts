@@ -89,6 +89,12 @@ export const DATA_STEWARD_RULES: PolicyRulesType[] = [
     ],
     effect: 'allow',
   },
+  {
+    name: 'DataStewardPolicy-EditPropertyValuesRule',
+    resources: ['glossaryTerm'],
+    operations: ['EditPropertyValues'],
+    effect: 'allow',
+  },
 ];
 
 export const DATA_CONSUMER_RULES: PolicyRulesType[] = [
@@ -183,10 +189,34 @@ export const ORGANIZATION_POLICY_RULES: PolicyRulesType[] = [
   {
     name: 'OrganizationPolicy-NoOwner-Rule',
     description:
-      'Allow any one to set the owner of an entity that has no owner set.',
+      'Allow anyone to set the owner of an unowned data asset discovered from a source system.',
     effect: 'allow',
     operations: ['EditOwners'],
-    resources: ['All'],
+    resources: [
+      'apiCollection',
+      'apiEndpoint',
+      'chart',
+      'container',
+      'dashboard',
+      'dashboardDataModel',
+      'database',
+      'databaseSchema',
+      'directory',
+      'file',
+      'llmModel',
+      'mcpServer',
+      'metric',
+      'mlmodel',
+      'pipeline',
+      'query',
+      'report',
+      'searchIndex',
+      'spreadsheet',
+      'storedProcedure',
+      'table',
+      'topic',
+      'worksheet',
+    ],
     condition: 'noOwner()',
   },
   {

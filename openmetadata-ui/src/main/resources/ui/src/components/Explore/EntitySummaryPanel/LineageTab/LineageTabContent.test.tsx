@@ -34,6 +34,7 @@ jest.mock('@openmetadata/ui-core-components/icons', () => ({
 
 // Mock react-i18next
 jest.mock('@openmetadata/ui-core-components', () => ({
+  Card: jest.requireActual('@openmetadata/ui-core-components').Card,
   EmptyPlaceholder: jest.requireActual('@openmetadata/ui-core-components')
     .EmptyPlaceholder,
   Tabs: jest.requireActual('@openmetadata/ui-core-components').Tabs,
@@ -153,15 +154,6 @@ jest.mock('../../../../assets/svg/upstream.svg', () => ({
   ReactComponent: (props: React.SVGProps<SVGSVGElement>) => (
     <svg data-testid="upstream-icon" {...props}>
       <title>UpstreamIcon</title>
-    </svg>
-  ),
-}));
-
-jest.mock('../../../../assets/svg/ic-task-empty.svg', () => ({
-  __esModule: true,
-  ReactComponent: (props: React.SVGProps<SVGSVGElement>) => (
-    <svg data-testid="no-data-icon" {...props}>
-      <title>NoDataIcon</title>
     </svg>
   ),
 }));
@@ -470,6 +462,19 @@ describe('LineageTabContent', () => {
       });
     });
 
+    it('should open lineage item links in a new tab without an opener', () => {
+      const { container } = render(<LineageTabContent {...defaultProps} />);
+
+      const links = container.querySelectorAll('.lineage-item-link');
+
+      expect(links.length).toBeGreaterThan(0);
+
+      links.forEach((link) => {
+        expect(link).toHaveAttribute('target', '_blank');
+        expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+      });
+    });
+
     it('should render service icon in lineage item header', () => {
       const { container } = render(<LineageTabContent {...defaultProps} />);
 
@@ -754,7 +759,7 @@ describe('LineageTabContent', () => {
 
       expect(getServiceLogo).toHaveBeenCalledWith(
         'Big query',
-        'service-icon-lineage'
+        'service-icon-lineage tw:size-3'
       );
     });
 
@@ -775,7 +780,10 @@ describe('LineageTabContent', () => {
 
       render(<LineageTabContent {...defaultProps} filter="upstream" />);
 
-      expect(getServiceLogo).toHaveBeenCalledWith('', 'service-icon-lineage');
+      expect(getServiceLogo).toHaveBeenCalledWith(
+        '',
+        'service-icon-lineage tw:size-3'
+      );
     });
   });
 

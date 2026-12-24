@@ -15,7 +15,10 @@ Data Sampler for the PII Workflow
 from __future__ import annotations
 
 import traceback
-from typing import TYPE_CHECKING, cast
+from collections import OrderedDict
+from typing import TYPE_CHECKING, Any, cast
+
+from pydantic import BaseModel
 
 from metadata.generated.schema.configuration.profilerConfiguration import (
     ProfilerConfiguration,
@@ -43,6 +46,7 @@ from metadata.sampler.entity_adapters import (
     adapter_for_pipeline,
 )
 from metadata.sampler.models import SampleData, SamplerResponse
+from metadata.utils.auto_classification_logging import AutoClassificationStage, stage
 from metadata.utils.dependency_injector.dependency_injector import (
     DependencyNotFoundError,
     Inject,
@@ -55,6 +59,9 @@ if TYPE_CHECKING:
     from metadata.sampler.sampler_interface import SamplerInterface
 
 logger = profiler_logger()
+
+# One shared connection per database the run touches; see ADR:2026-12-02-auto-classification-shares-one-sampler-engine-per-database.
+MAX_SHARED_CONNECTIONS = 32
 
 
 class SamplerProcessor(Processor):
@@ -94,6 +101,7 @@ class SamplerProcessor(Processor):
         self.service_type = _adapter.service_type
 
         self.sampler_class = import_sampler_class(self.service_type, source_type=self._interface_type)
+        self._connections: OrderedDict[str, Any] = OrderedDict()
 
         self._sample_data_config = None
         settings = self.metadata.get_profiler_config_settings()
@@ -131,6 +139,7 @@ class SamplerProcessor(Processor):
     def _run_for_entity(
         self, entity: object, entity_fqn: str, record: ProfilerSourceAndEntity, adapter: EntityAdapter
     ) -> Either[SamplerResponse]:
+        shared_key = None
         try:
             sampler_kwargs = adapter.build_sampler_kwargs(
                 self.config,
@@ -152,9 +161,14 @@ class SamplerProcessor(Processor):
                     ),
                     right=None,
                 )
-            sampler_interface: SamplerInterface = self.sampler_class.create(**sampler_kwargs)
+            shared_key = self._shared_connection_key(sampler_kwargs)
+            sampler_interface: SamplerInterface = self.sampler_class.create(
+                **self._with_shared_connection(sampler_kwargs, shared_key)
+            )
+            with stage(AutoClassificationStage.SAMPLE_FETCH):
+                data = sampler_interface.generate_sample_data(self._sample_data_config)
             sample_data = SampleData(
-                data=sampler_interface.generate_sample_data(self._sample_data_config),
+                data=data,
                 store=bool(
                     self.source_config.storeSampleData  # pyright: ignore[reportAttributeAccessIssue]
                     and (self._sample_data_config is None or self._sample_data_config.storeSampleData)
@@ -174,6 +188,7 @@ class SamplerProcessor(Processor):
                     f"Skipping sample collection for [{entity_fqn}]: {exc}",
                 )
                 return Either(left=None, right=None)
+            self._drop_shared_connection(shared_key)
             return Either(
                 left=StackTraceError(
                     name=entity_fqn,
@@ -193,5 +208,39 @@ class SamplerProcessor(Processor):
         config = parse_workflow_config_gracefully(config_dict)
         return cls(config=config, metadata=metadata)
 
+    @staticmethod
+    def _shared_connection_key(sampler_kwargs: dict) -> str | None:
+        """None when the entity must not share a connection: a custom sample query can
+        leave session state (USE CATALOG, USE DATABASE) that would redirect the next table."""
+        config = sampler_kwargs.get("service_connection_config")
+        if not isinstance(config, BaseModel) or getattr(sampler_kwargs.get("config"), "sample_query", None):
+            return None
+        return config.model_dump_json()
+
+    def _with_shared_connection(self, sampler_kwargs: dict, key: str | None) -> dict:
+        """Reuse one connection per database across entities: building one per entity
+        costs an engine, a credential lookup and a new warehouse session every time."""
+        if key is None:
+            return sampler_kwargs
+        connection = self._connections.pop(key, None) or self.sampler_class.build_connection(
+            sampler_kwargs["service_connection_config"]
+        )
+        if connection is None:
+            return sampler_kwargs
+        self._connections[key] = connection
+        if len(self._connections) > MAX_SHARED_CONNECTIONS:
+            self._connections.popitem(last=False)[1].dispose()
+        return {**sampler_kwargs, "connection": connection}
+
+    def _drop_shared_connection(self, key: str | None) -> None:
+        """After a failure the next entity builds a new engine: some dialects (Databricks)
+        never invalidate a dropped session, and engines built with a short-lived token
+        (RDS IAM, Azure AD) cannot open a replacement connection once it expires."""
+        connection = self._connections.pop(key, None) if key else None
+        if connection is not None:
+            connection.dispose()
+
     def close(self) -> None:
-        """Nothing to close"""
+        for connection in self._connections.values():
+            connection.dispose()
+        self._connections.clear()

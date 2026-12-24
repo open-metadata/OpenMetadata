@@ -13,7 +13,8 @@ Unit tests for Tag Processor
 """
 
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+from uuid import uuid4
 
 import pytest
 from dirty_equals import Contains, HasAttributes, IsFloat, IsInstance, IsUUID
@@ -42,10 +43,12 @@ from metadata.generated.schema.entity.classification.classification import (
     Classification,
 )
 from metadata.generated.schema.entity.classification.tag import Tag
-from metadata.generated.schema.entity.data.table import Column, ColumnName, DataType
+from metadata.generated.schema.entity.data.table import Column, ColumnName, DataType, Table
 from metadata.generated.schema.entity.services.connections.metadata.openMetadataConnection import (
     OpenMetadataConnection,
 )
+from metadata.generated.schema.entity.services.ingestionPipelines.ingestionPipeline import PipelineState, PipelineStatus
+from metadata.generated.schema.entity.services.serviceType import ServiceType
 from metadata.generated.schema.metadataIngestion.databaseServiceAutoClassificationPipeline import (
     DatabaseServiceAutoClassificationPipeline,
 )
@@ -81,6 +84,33 @@ from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.pii.algorithms.tag_scoring import ScoreTagsForColumnService
 from metadata.pii.models import ScoredTag
 from metadata.pii.tag_processor import TagProcessor
+from metadata.sampler.models import SamplerResponse
+from metadata.workflow.base import BaseWorkflow
+
+
+class _TagProcessorWorkflow(BaseWorkflow):
+    def __init__(self, config, processor, record):
+        self.processor = processor
+        self.record = record
+        self.result = None
+        super().__init__(config, config.workflowConfig, ServiceType.Database)
+
+    @classmethod
+    def create(cls, config_dict):
+        raise NotImplementedError
+
+    def post_init(self):
+        pass
+
+    def execute_internal(self):
+        if self.record is not None:
+            self.result = self.processor.run(self.record)
+
+    def get_failures(self):
+        return self.processor.status.failures
+
+    def workflow_steps(self):
+        return [self.processor]
 
 
 class TestTagProcessor:
@@ -204,9 +234,9 @@ class TestTagProcessor:
         assert tag_label.state is State.Suggested
         assert tag_label.labelType is LabelType.Generated
 
-    @pytest.mark.parametrize("malformed_spi", [True, False])
+    @pytest.mark.parametrize(("malformed_spi", "sample_table"), [(True, True), (True, False), (False, True)])
     def test_real_sdk_parsing_classifies_acct_num_beside_malformed_spi(
-        self, workflow_config, pii_classification, malformed_spi
+        self, workflow_config, pii_classification, malformed_spi, sample_table
     ) -> None:
         pattern = PatternFactory.create(name="acct-num", regex="ACCT_NUM", score=0.85)
         pii_recognizer = RecognizerFactory.create(
@@ -229,10 +259,18 @@ class TestTagProcessor:
         sdk = object.__new__(OpenMetadata)
         sdk.client = Mock()
         sdk._use_raw_data = False
-        sdk.client.get.side_effect = [
-            {"data": [pii_classification.model_dump(mode="json", exclude_none=True)], "paging": {"total": 1}},
-            {"data": [pii_tag.model_dump(mode="json", exclude_none=True), spi], "paging": {"total": 2}},
-        ]
+        pages = {
+            "/classifications": {
+                "data": [pii_classification.model_dump(mode="json", exclude_none=True)],
+                "paging": {"total": 1},
+            },
+            "/tags": {"data": [pii_tag.model_dump(mode="json", exclude_none=True), spi], "paging": {"total": 2}},
+        }
+
+        def get(path, **_kwargs):
+            return pages.get(path.split("?")[0])
+
+        sdk.client.get.side_effect = get
         workflow_config.source.sourceConfig.config.confidence = 80
         nlp_engine = Mock(spec=NlpEngine)
         nlp_engine.process_text.return_value = SimpleNamespace(tokens=[], tokens_indices=[], lemmas=[], entities=[])
@@ -250,8 +288,40 @@ class TestTagProcessor:
         column = Column(
             name=ColumnName(root="ACCT_NUM"), fullyQualifiedName="svc.db.table.ACCT_NUM", dataType=DataType.VARCHAR
         )
-        labels = processor.create_column_tag_labels(column, [])
-        assert [label.tagFQN.root for label in labels] == ["PII.PII"]
+        record = (
+            SamplerResponse(entity=Table(id=uuid4(), name="table", fullyQualifiedName="svc.db.table", columns=[column]))
+            if sample_table
+            else None
+        )
+        workflow_config.ingestionPipelineFQN = "svc.classification"
+        pipeline = SimpleNamespace(fullyQualifiedName=SimpleNamespace(root="svc.classification"))
+        with (
+            patch("metadata.workflow.base.create_ometa_client", return_value=sdk),
+            patch.object(sdk, "get_by_name", return_value=pipeline),
+            patch.object(sdk, "log_server_version"),
+        ):
+            workflow = _TagProcessorWorkflow(workflow_config, processor, record)
+            workflow.execute()
+
+        [status_upload] = [
+            call
+            for call in sdk.client.put.call_args_list
+            if call.args[0].endswith("/svc.classification/pipelineStatus") and call.kwargs.get("retries") == 0
+        ]
+        saved = PipelineStatus.model_validate_json(status_upload.kwargs["data"])
+        assert saved.pipelineState is PipelineState.success
+        (summary,) = saved.status.root
+        assert summary.records == int(sample_table)
+        assert summary.warnings == int(malformed_spi)
+        assert summary.errors == 0
+        assert not summary.failures
+        assert processor.status.warnings == (
+            [{"PII.SPI": "Could not load auto-classification tag PII.SPI. Review its definition."}]
+            if malformed_spi
+            else []
+        )
+        if sample_table:
+            assert [tag.tag_label.tagFQN.root for tag in workflow.result.column_tags] == ["PII.PII"]
 
     def test_skip_column_with_existing_pii_tag(self, processor: TagProcessor) -> None:
         """Test that columns with existing PII tags are skipped"""
@@ -778,3 +848,212 @@ class TestBuildTagLabel:
         assert tag_label.metadata is not None
         assert tag_label.metadata.recognizer is not None
         assert tag_label.metadata.recognizer.patterns is None
+
+
+class TestPerWorkflowSpacyModelOverride:
+    """Verify per-workflow spacyModel overrides across all auto-classification schemas."""
+
+    @pytest.mark.parametrize(
+        "pipeline_cls_path",
+        [
+            "metadata.generated.schema.metadataIngestion.databaseServiceAutoClassificationPipeline.DatabaseServiceAutoClassificationPipeline",
+            "metadata.generated.schema.metadataIngestion.storageServiceAutoClassificationPipeline.StorageServiceAutoClassificationPipeline",
+            "metadata.generated.schema.metadataIngestion.messagingServiceAutoClassificationPipeline.MessagingServiceAutoClassificationPipeline",
+        ],
+    )
+    def test_all_auto_classification_schemas_validate_spacy_model(self, pipeline_cls_path):
+        import importlib
+
+        from pydantic import ValidationError
+
+        module_name, cls_name = pipeline_cls_path.rsplit(".", 1)
+        pipeline_cls = getattr(importlib.import_module(module_name), cls_name)
+
+        default_cfg = pipeline_cls(classificationLanguage=ClassificationLanguage.fr)
+        assert default_cfg.spacyModel is None
+
+        override_cfg = pipeline_cls(classificationLanguage=ClassificationLanguage.fr, spacyModel="en_core_web_trf")
+        assert override_cfg.spacyModel == "en_core_web_trf"
+
+        for bad_value in ["", "../etc/passwd", "/opt/models/custom", "blank:en", "en_core_web_trf extra", "a" * 129]:
+            with pytest.raises(ValidationError):
+                pipeline_cls(classificationLanguage=ClassificationLanguage.fr, spacyModel=bad_value)
+
+    def test_override_applies_only_to_configured_french_workflow(self, pii_classification, monkeypatch):
+        from metadata.pii.algorithms import presidio_utils
+
+        presidio_utils.load_nlp_engine.cache_clear()
+        calls: list[tuple[ClassificationLanguage, str | None]] = []
+
+        def fake_load(language: ClassificationLanguage, model_name: str | None = None):
+            calls.append((language, model_name))
+            engine = Mock(spec=NlpEngine)
+            engine.get_supported_languages.return_value = [language.value]
+            return engine
+
+        monkeypatch.setattr("metadata.pii.tag_processor.load_nlp_engine_for_language", fake_load)
+
+        server_config = OpenMetadataConnection(
+            hostPort="http://localhost:8585/api",
+            authProvider="openmetadata",
+            securityConfig=OpenMetadataJWTClientConfig(jwtToken="test_token"),
+        )
+        manager = FakeClassificationManager((pii_classification, []))
+        metadata = Mock(spec=OpenMetadata)
+
+        override_workflow = OpenMetadataWorkflowConfig(
+            source=Source(
+                type="mysql",
+                serviceName="fr_uppercase",
+                sourceConfig=SourceConfig(
+                    config=DatabaseServiceAutoClassificationPipeline(
+                        classificationLanguage=ClassificationLanguage.fr,
+                        spacyModel="en_core_web_trf",
+                    )
+                ),
+            ),
+            workflowConfig=WorkflowConfig(openMetadataServerConfig=server_config),
+        )
+        default_workflow = OpenMetadataWorkflowConfig(
+            source=Source(
+                type="mysql",
+                serviceName="fr_default",
+                sourceConfig=SourceConfig(
+                    config=DatabaseServiceAutoClassificationPipeline(
+                        classificationLanguage=ClassificationLanguage.fr,
+                    )
+                ),
+            ),
+            workflowConfig=WorkflowConfig(openMetadataServerConfig=server_config),
+        )
+
+        override_processor = TagProcessor(config=override_workflow, metadata=metadata, classification_manager=manager)
+        default_processor = TagProcessor(config=default_workflow, metadata=metadata, classification_manager=manager)
+
+        assert override_processor.spacy_model == "en_core_web_trf"
+        assert default_processor.spacy_model is None
+        assert calls == [
+            (ClassificationLanguage.fr, "en_core_web_trf"),
+            (ClassificationLanguage.fr, None),
+        ]
+
+    def test_missing_workflow_spacy_model_disables_classification_cleanly(self, monkeypatch):
+        from metadata.pii.algorithms import presidio_utils
+        from metadata.pii.base_processor import UnavailableClassificationProcessor
+        from metadata.pii.processor_factory import create_pii_processor
+
+        presidio_utils.load_nlp_engine.cache_clear()
+        monkeypatch.setattr(presidio_utils.importlib.metadata, "entry_points", lambda **_: [])
+        monkeypatch.setattr(presidio_utils, "download", Mock(side_effect=AssertionError("must not download")))
+
+        server_config = OpenMetadataConnection(
+            hostPort="http://localhost:8585/api",
+            authProvider="openmetadata",
+            securityConfig=OpenMetadataJWTClientConfig(jwtToken="test_token"),
+        )
+        workflow = OpenMetadataWorkflowConfig(
+            source=Source(
+                type="mysql",
+                serviceName="fr_uppercase",
+                sourceConfig=SourceConfig(
+                    config=DatabaseServiceAutoClassificationPipeline(
+                        classificationLanguage=ClassificationLanguage.fr,
+                        spacyModel="en_core_web_trf",
+                    )
+                ),
+            ),
+            workflowConfig=WorkflowConfig(openMetadataServerConfig=server_config),
+        )
+        metadata = Mock(spec=OpenMetadata)
+        metadata.list_all_entities.return_value = []
+
+        processor = create_pii_processor(metadata, workflow, classification_filter=["PII"])
+
+        assert isinstance(processor, UnavailableClassificationProcessor)
+        assert processor.model_load_failure is not None
+        assert processor.model_load_failure.model_name == "en_core_web_trf"
+        assert processor.model_load_failure.phase == "configured_model_load"
+
+    def test_legacy_pii_processor_rejects_spacy_model_with_migration_guidance(self):
+        from metadata.generated.schema.metadataIngestion.workflow import Processor
+        from metadata.pii.processor import PIIProcessor
+        from metadata.pii.processor_factory import create_pii_processor
+
+        server_config = OpenMetadataConnection(
+            hostPort="http://localhost:8585/api",
+            authProvider="openmetadata",
+            securityConfig=OpenMetadataJWTClientConfig(jwtToken="test_token"),
+        )
+        workflow_with_override = OpenMetadataWorkflowConfig(
+            source=Source(
+                type="mysql",
+                serviceName="legacy_svc",
+                sourceConfig=SourceConfig(
+                    config=DatabaseServiceAutoClassificationPipeline(
+                        classificationLanguage=ClassificationLanguage.fr,
+                        spacyModel="en_core_web_trf",
+                    )
+                ),
+            ),
+            processor=Processor(type="pii-processor", config={}),
+            workflowConfig=WorkflowConfig(openMetadataServerConfig=server_config),
+        )
+        workflow_without_override = OpenMetadataWorkflowConfig(
+            source=Source(
+                type="mysql",
+                serviceName="legacy_svc",
+                sourceConfig=SourceConfig(
+                    config=DatabaseServiceAutoClassificationPipeline(
+                        classificationLanguage=ClassificationLanguage.en,
+                    )
+                ),
+            ),
+            processor=Processor(type="pii-processor", config={}),
+            workflowConfig=WorkflowConfig(openMetadataServerConfig=server_config),
+        )
+        metadata = Mock(spec=OpenMetadata)
+
+        with pytest.raises(ValueError, match=r"pii-processor.*spacyModel.*tag-pii-processor"):
+            create_pii_processor(metadata, workflow_with_override)
+
+        legacy_processor = create_pii_processor(metadata, workflow_without_override)
+        assert isinstance(legacy_processor, PIIProcessor)
+
+    def test_any_language_rejects_spacy_model_across_tag_processor_and_factory(self, pii_classification, monkeypatch):
+        from metadata.ingestion.api.parser import ParsingConfigurationError
+        from metadata.pii.algorithms import presidio_utils
+        from metadata.pii.processor_factory import create_pii_processor
+
+        presidio_utils.load_nlp_engine.cache_clear()
+        load_mock = Mock(side_effect=AssertionError("must not load models"))
+        monkeypatch.setattr("metadata.pii.tag_processor.load_nlp_engine_for_language", load_mock)
+        monkeypatch.setattr(presidio_utils, "download", Mock(side_effect=AssertionError("must not download")))
+
+        server_config = OpenMetadataConnection(
+            hostPort="http://localhost:8585/api",
+            authProvider="openmetadata",
+            securityConfig=OpenMetadataJWTClientConfig(jwtToken="test_token"),
+        )
+        manager = FakeClassificationManager((pii_classification, []))
+        metadata = Mock(spec=OpenMetadata)
+        workflow = OpenMetadataWorkflowConfig(
+            source=Source(
+                type="mysql",
+                serviceName="any_with_override",
+                sourceConfig=SourceConfig(
+                    config=DatabaseServiceAutoClassificationPipeline(
+                        classificationLanguage=ClassificationLanguage.any,
+                        spacyModel="en_core_web_trf",
+                    )
+                ),
+            ),
+            workflowConfig=WorkflowConfig(openMetadataServerConfig=server_config),
+        )
+
+        with pytest.raises(ValueError, match=r"spacyModel.*any"):
+            TagProcessor(config=workflow, metadata=metadata, classification_manager=manager)
+
+        with pytest.raises(ParsingConfigurationError, match=r"spacyModel.*any"):
+            create_pii_processor(metadata, workflow)
+
+        load_mock.assert_not_called()

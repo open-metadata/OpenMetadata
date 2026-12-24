@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.ws.rs.core.Response;
@@ -15,21 +16,43 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.stream.Collectors;
 import java.util.stream.StreamSupport;
 import org.apache.http.client.HttpResponseException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.openmetadata.it.util.ChangeEventLog;
+import org.openmetadata.it.util.ImpersonatingClients;
+import org.openmetadata.it.util.RbacPreferencesFixture;
+import org.openmetadata.it.util.SearchDocs;
+import org.openmetadata.it.util.SharedResourceLocks;
+import org.openmetadata.schema.api.ai.CreateAISkill;
 import org.openmetadata.schema.api.context.CreateContextMemory;
+import org.openmetadata.schema.api.data.ContextFilePassages;
 import org.openmetadata.schema.api.data.CreateContextFile;
 import org.openmetadata.schema.api.data.CreateFolder;
 import org.openmetadata.schema.api.data.MoveContextFileRequest;
+import org.openmetadata.schema.api.domains.CreateDataProduct;
+import org.openmetadata.schema.api.domains.CreateDomain;
+import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.api.tasks.ResolveTask;
+import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateTeam;
+import org.openmetadata.schema.api.teams.CreateUser;
+import org.openmetadata.schema.entity.ai.AISkill;
 import org.openmetadata.schema.entity.context.ContextMemory;
 import org.openmetadata.schema.entity.context.ContextMemorySourceType;
 import org.openmetadata.schema.entity.context.ContextMemoryStatus;
@@ -40,14 +63,38 @@ import org.openmetadata.schema.entity.context.MemoryVisibility;
 import org.openmetadata.schema.entity.data.ContextFile;
 import org.openmetadata.schema.entity.data.ContextFileSourceType;
 import org.openmetadata.schema.entity.data.ContextFileType;
+import org.openmetadata.schema.entity.data.Database;
+import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Folder;
 import org.openmetadata.schema.entity.data.ProcessingStatus;
+import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.domains.DataProduct;
+import org.openmetadata.schema.entity.domains.Domain;
+import org.openmetadata.schema.entity.policies.Policy;
+import org.openmetadata.schema.entity.policies.accessControl.Rule;
+import org.openmetadata.schema.entity.services.DatabaseService;
+import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.type.Column;
+import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.ApiException;
+import org.openmetadata.sdk.exceptions.ForbiddenException;
+import org.openmetadata.sdk.exceptions.InvalidRequestException;
+import org.openmetadata.sdk.fluent.DatabaseSchemas;
+import org.openmetadata.sdk.fluent.DatabaseServices;
+import org.openmetadata.sdk.fluent.Databases;
+import org.openmetadata.sdk.fluent.Tables;
+import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.sdk.services.domains.DataProductService;
+import org.openmetadata.sdk.services.domains.DomainService;
 import org.openmetadata.sdk.test.util.RestClient;
 import org.openmetadata.sdk.test.util.SdkClients;
 import org.openmetadata.sdk.test.util.TestNamespace;
@@ -55,6 +102,7 @@ import org.openmetadata.sdk.test.util.TestNamespaceExtension;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.jdbi3.ContextFileRepository;
+import org.openmetadata.service.util.ListCursors;
 import org.openmetadata.service.util.RequestEntityCache;
 
 @ExtendWith(TestNamespaceExtension.class)
@@ -64,6 +112,8 @@ class ContextFileIT {
   private static final String FOLDER_PATH = "v1/contextCenter/drive/folders";
   private static final String MEMORY_PATH = "v1/contextCenter/memories";
   private static final String TASK_PATH = "v1/tasks";
+  private static final String FILE_INDEX = "context_file_search_index";
+  private static final String TIER_1 = "Tier.Tier1";
 
   private ContextFile createFile(RestClient rest, CreateContextFile request)
       throws HttpResponseException {
@@ -73,6 +123,50 @@ class ContextFileIT {
   private ContextFile getFile(RestClient rest, UUID id, String fields)
       throws HttpResponseException {
     return rest.getById(FILE_PATH, id, fields, ContextFile.class);
+  }
+
+  @Test
+  void testPassageReadUsesLegacyTextWithoutContentSnapshot(TestNamespace ns) throws Exception {
+    final RestClient rest = RestClient.admin();
+    final ContextFile file =
+        createFile(rest, new CreateContextFile().withName(ns.prefix("legacy-text")));
+    final String secondChunk = "The legacy archive is in Oslo.";
+    final String text = "background ".repeat(380) + secondChunk;
+    rest.patch(
+        FILE_PATH,
+        file.getId(),
+        JsonUtils.pojoToJson(file),
+        file.withExtractedText(text),
+        ContextFile.class);
+
+    final String path = FILE_PATH + "/" + file.getId() + "/passages";
+    final ContextFilePassages result = rest.get(path + "/1", ContextFilePassages.class);
+    assertEquals(2, result.getPassageCount());
+    assertEquals(1, result.getPassages().getFirst().getIndex());
+    assertEquals(secondChunk, result.getPassages().getFirst().getText());
+    assertEquals(
+        404,
+        assertThrows(HttpResponseException.class, () -> rest.get(path + "/2", String.class))
+            .getStatusCode());
+  }
+
+  @Test
+  void testPassageQueryValidation(TestNamespace ns) throws Exception {
+    final RestClient rest = RestClient.admin();
+    final ContextFile file =
+        createFile(rest, new CreateContextFile().withName(ns.prefix("text-validation")));
+    final String path = FILE_PATH + "/" + file.getId();
+    for (String invalid :
+        List.of(
+            "/passages",
+            "/passages?q=%20",
+            "/passages?q=word&limit=11",
+            "/passages?q=word&limit=0",
+            "/passages/-1")) {
+      final HttpResponseException error =
+          assertThrows(HttpResponseException.class, () -> rest.get(path + invalid, String.class));
+      assertEquals(400, error.getStatusCode(), invalid);
+    }
   }
 
   private Folder createFolder(RestClient rest, CreateFolder request) throws HttpResponseException {
@@ -342,6 +436,58 @@ class ContextFileIT {
         assertTrue(body.contains("Invalid cursor for orderBy pagination"));
       }
     }
+  }
+
+  /** Soft-deleting a folder archives its files: out of search, listed in the archive. */
+  @Test
+  void testSoftDeletingAFolderArchivesItsFilesAndDropsThemFromSearch(TestNamespace ns)
+      throws HttpResponseException {
+    RestClient rest = RestClient.admin();
+    Folder folder = createFolder(rest, new CreateFolder().withName(ns.prefix("archived-folder")));
+    // Letters only: query_string reads '-' in a free-text query as NOT.
+    String displayName = "ArchivedFolderChild" + UUID.randomUUID().toString().replace("-", "");
+    ContextFile file =
+        createFile(
+            rest,
+            new CreateContextFile()
+                .withName(ns.prefix("archived-folder-child"))
+                .withDisplayName(displayName)
+                .withFolder(folder.getFullyQualifiedName())
+                .withProcessingStatus(ProcessingStatus.Uploaded));
+    String fileId = file.getId().toString();
+    awaitLiveSearchHit(rest, displayName, fileId, true);
+
+    rest.delete(FOLDER_PATH, folder.getId());
+
+    HttpResponseException live =
+        assertThrows(HttpResponseException.class, () -> getFile(rest, file.getId(), ""));
+    assertEquals(404, live.getStatusCode());
+    assertTrue(
+        listFileIds(rest, FILE_PATH + "?include=deleted&limit=1000").contains(fileId),
+        "the archive lists a file whose folder was deleted");
+    awaitLiveSearchHit(rest, displayName, fileId, false);
+  }
+
+  private void awaitLiveSearchHit(
+      RestClient rest, String displayName, String fileId, boolean expected) {
+    await()
+        .pollInterval(Duration.ofSeconds(1))
+        .atMost(Duration.ofSeconds(60))
+        .untilAsserted(
+            () -> {
+              try (Response response =
+                  rest.rawGet(
+                      "v1/search/query?index=contextFile&deleted=false&size=100&q="
+                          + encode(displayName))) {
+                String body = response.readEntity(String.class);
+                assertEquals(200, response.getStatus(), body);
+                boolean found = false;
+                for (JsonNode hit : JsonUtils.readTree(body).path("hits").path("hits")) {
+                  found |= fileId.equals(hit.path("_source").path("id").asText());
+                }
+                assertEquals(expected, found, body);
+              }
+            });
   }
 
   @Test
@@ -701,6 +847,973 @@ class ContextFileIT {
     ContextFile updated = rest.patch(FILE_PATH, file.getId(), original, file, ContextFile.class);
 
     assertEquals(ProcessingStatus.Processed, updated.getProcessingStatus());
+  }
+
+  @Test
+  void testDataProductsAreStored(TestNamespace ns) throws HttpResponseException {
+    RestClient rest = RestClient.admin();
+    DomainService domains = new DomainService(SdkClients.adminClient().getHttpClient());
+    DataProductService dataProducts =
+        new DataProductService(SdkClients.adminClient().getHttpClient());
+    Domain domain =
+        domains.create(
+            new CreateDomain()
+                .withName(ns.prefix("doc-domain"))
+                .withDomainType(CreateDomain.DomainType.AGGREGATE)
+                .withDescription("Domain of a document"));
+    DataProduct dataProduct =
+        dataProducts.create(
+            new CreateDataProduct()
+                .withName(ns.prefix("doc-dp"))
+                .withDomains(List.of(domain.getFullyQualifiedName()))
+                .withDescription("Data product of a document"));
+    ContextFile file =
+        createFile(
+            rest,
+            new CreateContextFile()
+                .withName(ns.prefix("dp-test"))
+                .withFileType(ContextFileType.Text)
+                .withProcessingStatus(ProcessingStatus.Uploaded));
+
+    String original = JsonUtils.pojoToJson(file);
+    file.withDomains(List.of(domain.getEntityReference()))
+        .withDataProducts(List.of(dataProduct.getEntityReference()));
+    rest.patch(FILE_PATH, file.getId(), original, file, ContextFile.class);
+
+    ContextFile fetched = getFile(rest, file.getId(), "domains,dataProducts");
+    assertEquals(1, fetched.getDataProducts().size());
+    assertEquals(dataProduct.getId(), fetched.getDataProducts().get(0).getId());
+  }
+
+  @Test
+  void testRelatedEntitiesLinkAFileToAnAsset(TestNamespace ns) throws HttpResponseException {
+    RestClient rest = RestClient.admin();
+    Table table = createTable(ns);
+    ContextFile linked = createFile(rest, uploadedFile(ns.prefix("linked")));
+    ContextFile unlinked = createFile(rest, uploadedFile(ns.prefix("unlinked")));
+    final AISkill skill =
+        rest.create(
+            "v1/aiSkills",
+            new CreateAISkill()
+                .withName(ns.shortPrefix("linkedSkill"))
+                .withInstructions("Use the linked document."),
+            AISkill.class);
+
+    String original = JsonUtils.pojoToJson(linked);
+    linked.setRelatedEntities(List.of(table.getEntityReference(), skill.getEntityReference()));
+    rest.patch(FILE_PATH, linked.getId(), original, linked, ContextFile.class);
+
+    ContextFile fetched = getFile(rest, linked.getId(), "relatedEntities");
+    assertEquals(
+        Set.of(table.getId(), skill.getId()),
+        fetched.getRelatedEntities().stream()
+            .map(EntityReference::getId)
+            .collect(Collectors.toSet()));
+    assertTrue(fetched.getVersion() > linked.getVersion(), "a link is a versioned change");
+    String byAsset = FILE_PATH + "?limit=100&relatedEntityId=" + table.getId();
+    List<String> expected = List.of(linked.getId().toString());
+    assertEquals(
+        expected, listFileIds(rest, FILE_PATH + "?limit=100&relatedEntityId=" + skill.getId()));
+    assertEquals(expected, listFileIds(rest, byAsset), "default listing");
+    assertEquals(expected, listFileIds(rest, byAsset + "&orderBy=DESC"), "updatedAt listing");
+    assertFalse(listFileIds(rest, byAsset).contains(unlinked.getId().toString()));
+  }
+
+  @Test
+  void testAnAssetListsOnlyTheLinkedFilesTheCallerMaySee(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    User owner = DriveTestUsers.createUser(ns, "o-linked");
+    User reader = DriveTestUsers.createUser(ns, "r-linked");
+    Table table = createTable(ns);
+    ContextFile privateFile =
+        createFile(
+            admin,
+            uploadedFile(ns.prefix("private-linked"))
+                .withOwners(List.of(owner.getEntityReference())));
+    String original = JsonUtils.pojoToJson(privateFile);
+    privateFile
+        .withShareConfig(new MemoryShareConfig().withVisibility(MemoryVisibility.PRIVATE))
+        .withRelatedEntities(List.of(table.getEntityReference()));
+    admin.patch(FILE_PATH, privateFile.getId(), original, privateFile, ContextFile.class);
+
+    String byAsset = FILE_PATH + "?limit=100&relatedEntityId=" + table.getId();
+    RestClient readerRest = RestClient.forUser(reader.getEmail(), new String[] {});
+    assertEquals(List.of(), listFileIds(readerRest, byAsset), "default listing");
+    assertEquals(List.of(), listFileIds(readerRest, byAsset + "&orderBy=DESC"), "ordered listing");
+    RestClient ownerRest = RestClient.forUser(owner.getEmail(), new String[] {});
+    assertEquals(List.of(privateFile.getId().toString()), listFileIds(ownerRest, byAsset));
+  }
+
+  /** Layout entry of a file private to someone else, and of one carrying the tag a rule denies. */
+  private static final String PRIVATE_KIND = "hid";
+
+  private static final String TAGGED_KIND = "tag";
+
+  /** Files of the layout the reader may not see are private to someone else. */
+  private static final String CURSOR_LAYOUT = "hid hid vis hid hid hid vis vis hid hid hid vis hid";
+
+  @Test
+  void testPagingTheDocumentListingNamesOnlyFilesTheCallerMaySee(final TestNamespace ns)
+      throws Exception {
+    assertTrue(ListCursors.sealsCursors(), "the test server seals cursors");
+    final CursorFixture fixture = cursorFixture(ns, CURSOR_LAYOUT);
+    for (final String order : List.of("", "&orderBy=DESC")) {
+      for (final int limit : List.of(1, 2, 3)) {
+        assertCursorsNameOnlySeenFiles(fixture, order, limit);
+      }
+    }
+  }
+
+  @Test
+  void testTheDocumentListingRefusesACursorItDidNotSeal(final TestNamespace ns) throws Exception {
+    final CursorFixture fixture = cursorFixture(ns, CURSOR_LAYOUT);
+    for (final String order : List.of("", "&orderBy=DESC")) {
+      final JsonNode first = readListing(fixture.reader(), fixture.path() + "&limit=2" + order);
+      final String plain = ListCursors.unseal(first.path("paging").path("after").asText());
+      try (Response response =
+          fixture
+              .reader()
+              .rawGet(fixture.path() + "&limit=2" + order + "&after=" + encode(plain))) {
+        assertEquals(400, response.getStatus(), "a plain cursor is refused" + order);
+      }
+    }
+  }
+
+  @Test
+  void testAnAdminPagesTheDocumentListingWithPlainCursors(final TestNamespace ns) throws Exception {
+    final CursorFixture fixture = cursorFixture(ns, CURSOR_LAYOUT);
+    for (final String order : List.of("", "&orderBy=DESC")) {
+      final JsonNode first = readListing(RestClient.admin(), fixture.path() + "&limit=5" + order);
+      final String after = first.path("paging").path("after").asText();
+      assertFalse(ListCursors.isSealed(after), "an admin's cursor is not sealed" + order);
+      final JsonNode second =
+          readListing(
+              RestClient.admin(), fixture.path() + "&limit=5" + order + "&after=" + encode(after));
+      assertEquals(5, second.path("data").size(), "an admin sees every file" + order);
+      assertEquals(
+          Set.copyOf(fixture.allIds()),
+          Set.copyOf(
+              idsOf(readListing(RestClient.admin(), fixture.path() + "&limit=100" + order))));
+    }
+  }
+
+  @Test
+  void testADocumentListingWithNothingToSeeEndsWithNoCursor(final TestNamespace ns)
+      throws Exception {
+    final CursorFixture fixture = cursorFixture(ns, "hid hid hid hid hid hid");
+    for (final String order : List.of("", "&orderBy=DESC")) {
+      final JsonNode page = readListing(fixture.reader(), fixture.path() + "&limit=2" + order);
+      assertEquals(0, page.path("data").size(), page.toString());
+      assertFalse(page.path("paging").hasNonNull("after"), page.toString());
+    }
+  }
+
+  @Test
+  void testTheDocumentListingBoundsItsLimit(final TestNamespace ns) throws Exception {
+    final CursorFixture fixture = cursorFixture(ns, "vis hid vis");
+    for (final String order : List.of("", "&orderBy=DESC")) {
+      try (Response response = fixture.reader().rawGet(fixture.path() + "&limit=-1" + order)) {
+        assertEquals(400, response.getStatus(), "a negative limit is refused" + order);
+      }
+      final JsonNode none = readListing(fixture.reader(), fixture.path() + "&limit=0" + order);
+      assertEquals(0, none.path("data").size(), none.toString());
+    }
+  }
+
+  /** Hidden by the file's own sharing (hid), by a tag rule (tag), or readable (vis). */
+  private static final String RULE_LAYOUT =
+      "tag hid vis tag tag hid vis vis hid tag tag vis hid tag hid";
+
+  @Test
+  @ResourceLock(value = SharedResourceLocks.RBAC_LIST_APIS, mode = ResourceAccessMode.READ_WRITE)
+  void testPagingTheDocumentListingForACallerUnderATagRuleNamesOnlyFilesItMaySee(
+      final TestNamespace ns) throws Exception {
+    final Runnable restoreListApis =
+        RbacPreferencesFixture.enforceUntilRestored(
+            SdkClients.adminClient(), RbacPreferencesFixture.Surface.LIST_APIS);
+    try {
+      final User restricted =
+          userSeeingOnlyDocuments(ns, "TagPaging", "matchAnyTag('" + TIER_1 + "')", List.of());
+      assertPagingNamesOnlySeenFiles(
+          cursorFixture(ns, RULE_LAYOUT, restricted), Set.of(PRIVATE_KIND, TAGGED_KIND));
+    } finally {
+      restoreListApis.run();
+    }
+  }
+
+  @Test
+  void testPagingTheDocumentListingForABotNamesOnlyFilesItMaySee(final TestNamespace ns)
+      throws Exception {
+    final CursorFixture fixture =
+        cursorFixture(ns, RULE_LAYOUT, DriveTestUsers.createUser(ns, "r-bot"));
+    final RestClient bot =
+        RestClient.forUser("ingestion-bot@open-metadata.org", new String[] {"bot"});
+    assertPagingNamesOnlySeenFiles(fixture.readBy(bot), Set.of(PRIVATE_KIND));
+  }
+
+  @Test
+  @ResourceLock(value = SharedResourceLocks.RBAC_LIST_APIS, mode = ResourceAccessMode.READ_WRITE)
+  void testPagingTheDocumentListingForABotActingAsTheReaderNamesOnlyTheReadersFiles(
+      TestNamespace ns) throws Exception {
+    final Runnable restoreListApis =
+        RbacPreferencesFixture.enforceUntilRestored(
+            SdkClients.adminClient(), RbacPreferencesFixture.Surface.LIST_APIS);
+    try {
+      final User restricted =
+          userSeeingOnlyDocuments(ns, "ActingAs", "matchAnyTag('" + TIER_1 + "')", List.of());
+      final CursorFixture fixture = cursorFixture(ns, RULE_LAYOUT, restricted);
+      final RestClient acting =
+          RestClient.forToken(ImpersonatingClients.impersonatingBotToken(ns.shortPrefix()))
+              .withHeader(ImpersonatingClients.IMPERSONATE_HEADER, restricted.getName());
+      final CursorFixture asReader = fixture.readBy(acting);
+      assertPagingNamesOnlySeenFiles(asReader, Set.of(PRIVATE_KIND, TAGGED_KIND));
+
+      final String plain = ListCursors.unseal(pagingOf(asReader, "&limit=2", "after"));
+      try (Response response = acting.rawGet(fixture.path() + "&limit=2&after=" + encode(plain))) {
+        assertEquals(400, response.getStatus(), "a plain cursor is refused");
+      }
+    } finally {
+      restoreListApis.run();
+    }
+  }
+
+  @Test
+  @ResourceLock(value = SharedResourceLocks.RBAC_LIST_APIS, mode = ResourceAccessMode.READ_WRITE)
+  void testHistoryKeepsTheVersionsOfAFileTheCallerMayReadNowWhateverItsRules(final TestNamespace ns)
+      throws Exception {
+    final Runnable restoreListApis =
+        RbacPreferencesFixture.enforceUntilRestored(
+            SdkClients.adminClient(), RbacPreferencesFixture.Surface.LIST_APIS);
+    try {
+      final RestClient admin = RestClient.admin();
+      final User owner = DriveTestUsers.createUser(ns, "o-history");
+      final User withRules =
+          userSeeingOnlyDocuments(ns, "HistoryRules", "matchAnyTag('" + TIER_1 + "')", List.of());
+      final User withoutRules = DriveTestUsers.createUser(ns, "r-history");
+      final ContextFile file =
+          createFile(
+              admin,
+              uploadedFile(ns.prefix("history")).withOwners(List.of(owner.getEntityReference())));
+      final long since = file.getUpdatedAt() - 1;
+      final ContextFile restricted =
+          shareWith(admin, file, new MemoryShareConfig().withVisibility(MemoryVisibility.PRIVATE));
+      final String restrictedJson = JsonUtils.pojoToJson(restricted);
+      final ContextFile described =
+          RestClient.forUser(owner.getEmail(), new String[] {})
+              .patch(
+                  FILE_PATH,
+                  restricted.getId(),
+                  restrictedJson,
+                  restricted.withDescription("written while private"),
+                  ContextFile.class);
+      assertNotEquals(restricted.getVersion(), described.getVersion());
+      shareWith(admin, described, new MemoryShareConfig().withVisibility(MemoryVisibility.ENTITY));
+
+      final String path =
+          FILE_PATH
+              + "/history?limit=500&startTs="
+              + since
+              + "&endTs="
+              + (System.currentTimeMillis() + 60_000);
+      final List<String> plainVersions =
+          versionsOf(
+              readListing(RestClient.forUser(withoutRules.getEmail(), new String[] {}), path),
+              file);
+      final List<String> ruleVersions =
+          versionsOf(
+              readListing(RestClient.forUser(withRules.getEmail(), new String[] {}), path), file);
+      assertTrue(plainVersions.contains(restricted.getVersion().toString()), plainVersions + "");
+      assertEquals(plainVersions, ruleVersions, "a caller with row rules reads the same history");
+    } finally {
+      restoreListApis.run();
+    }
+  }
+
+  private static ContextFile shareWith(
+      final RestClient admin, final ContextFile file, final MemoryShareConfig share)
+      throws HttpResponseException {
+    final String original = JsonUtils.pojoToJson(file);
+    file.withShareConfig(share);
+    return admin.patch(FILE_PATH, file.getId(), original, file, ContextFile.class);
+  }
+
+  private static List<String> versionsOf(final JsonNode history, final ContextFile file) {
+    final List<String> versions = new ArrayList<>();
+    history
+        .path("data")
+        .forEach(
+            snapshot -> {
+              if (file.getId().toString().equals(snapshot.path("id").asText())) {
+                versions.add(snapshot.path("version").asText());
+              }
+            });
+    return versions.stream().sorted().toList();
+  }
+
+  private static String pagingOf(
+      final CursorFixture fixture, final String query, final String cursor) {
+    final JsonNode page = readListing(fixture.reader(), fixture.path() + query);
+    final String value = page.path("paging").path(cursor).asText(null);
+    assertNotNull(value, page.toString());
+    return value;
+  }
+
+  /** Cursors, refill and total of the listing in both orders, for a caller who may not see all. */
+  private void assertPagingNamesOnlySeenFiles(
+      final CursorFixture fixture, final Set<String> hiddenKinds) {
+    assertTrue(ListCursors.sealsCursors(), "the test server seals cursors");
+    final CursorFixture seen = fixture.hiding(hiddenKinds);
+    for (final String order : List.of("", "&orderBy=DESC")) {
+      for (final int limit : List.of(1, 2)) {
+        assertCursorsNameOnlySeenFiles(seen, order, limit);
+      }
+      final JsonNode everything = readListing(seen.reader(), seen.path() + "&limit=100" + order);
+      assertEquals(
+          seen.seenIds().size(),
+          everything.path("paging").path("total").asInt(),
+          "the total counts only the files the caller may see" + order);
+    }
+  }
+
+  private void assertCursorsNameOnlySeenFiles(
+      final CursorFixture fixture, final String order, final int limit) {
+    final String base = fixture.path() + "&limit=" + limit + order;
+    final List<List<String>> pages = new ArrayList<>();
+    final List<String> befores = new ArrayList<>();
+    JsonNode page = readListing(fixture.reader(), base);
+    pages.add(idsOf(page));
+    befores.add(page.path("paging").path("before").asText(null));
+    while (page.path("paging").hasNonNull("after")) {
+      final String after = page.path("paging").path("after").asText();
+      assertCursorNamesNoHiddenFile(fixture, after);
+      page = readListing(fixture.reader(), base + "&after=" + encode(after));
+      pages.add(idsOf(page));
+      befores.add(page.path("paging").path("before").asText(null));
+    }
+    final int lastPage = pages.size() - (pages.getLast().isEmpty() ? 2 : 1);
+    for (int i = 0; i < lastPage; i++) {
+      assertEquals(limit, pages.get(i).size(), "page " + i + " is filled to the limit" + order);
+    }
+    final List<String> walked = pages.stream().flatMap(List::stream).toList();
+    assertEquals(
+        idsOf(readListing(fixture.reader(), fixture.path() + "&limit=100" + order)),
+        walked,
+        "paging forward by " + limit + order);
+    assertEquals(Set.copyOf(fixture.seenIds()), Set.copyOf(walked));
+
+    final int lastWithFiles = pages.size() - (pages.getLast().isEmpty() ? 2 : 1);
+    for (int i = lastWithFiles; i >= 1; i--) {
+      assertNotNull(befores.get(i), "page " + i + " offers the page before it" + order);
+      assertCursorNamesNoHiddenFile(fixture, befores.get(i));
+      page = readListing(fixture.reader(), base + "&before=" + encode(befores.get(i)));
+      assertEquals(pages.get(i - 1), idsOf(page), "paging back to page " + (i - 1) + order);
+    }
+  }
+
+  private static void assertCursorNamesNoHiddenFile(
+      final CursorFixture fixture, final String cursor) {
+    final String plain =
+        new String(
+            Base64.getUrlDecoder().decode(ListCursors.unseal(cursor)), StandardCharsets.UTF_8);
+    for (final String hidden : fixture.hiddenNamesAndIds()) {
+      assertFalse(
+          plain.contains(hidden), "cursor " + plain + " stands on a file the reader cannot see");
+    }
+  }
+
+  private static List<String> idsOf(final JsonNode page) {
+    final List<String> ids = new ArrayList<>();
+    page.path("data").forEach(node -> ids.add(node.path("id").asText()));
+    return ids;
+  }
+
+  private record CursorFixture(
+      RestClient reader,
+      String path,
+      List<String> allIds,
+      List<String> seenIds,
+      List<String> hiddenNamesAndIds,
+      List<LayoutFile> files) {
+    CursorFixture readBy(final RestClient other) {
+      return new CursorFixture(other, path, allIds, seenIds, hiddenNamesAndIds, files);
+    }
+
+    /** The fixture as a caller sees it who may not read the files of these kinds. */
+    CursorFixture hiding(final Set<String> kinds) {
+      final List<String> seen =
+          files.stream().filter(f -> !kinds.contains(f.kind())).map(LayoutFile::id).toList();
+      final List<String> hidden = new ArrayList<>();
+      files.stream()
+          .filter(f -> kinds.contains(f.kind()))
+          .forEach(
+              f -> {
+                hidden.add(f.id());
+                hidden.add(f.name());
+              });
+      return new CursorFixture(reader, path, allIds, seen, hidden, files);
+    }
+  }
+
+  private record LayoutFile(String id, String name, String kind) {}
+
+  /** Files linked to one asset, in name order; {@code hid} ones are private to someone else. */
+  private CursorFixture cursorFixture(final TestNamespace ns, final String layout)
+      throws Exception {
+    return cursorFixture(ns, layout, DriveTestUsers.createUser(ns, "r-cursor"));
+  }
+
+  /** As above; {@code tag} files carry the tag a rule can deny. */
+  private CursorFixture cursorFixture(
+      final TestNamespace ns, final String layout, final User reader) throws Exception {
+    final RestClient admin = RestClient.admin();
+    final User owner = DriveTestUsers.createUser(ns, "o-cursor");
+    final Table asset = createTable(ns);
+    final List<String> all = new ArrayList<>();
+    final List<LayoutFile> files = new ArrayList<>();
+    final String[] kinds = layout.split(" ");
+    for (int i = 0; i < kinds.length; i++) {
+      final boolean hid = kinds[i].equals(PRIVATE_KIND);
+      final CreateContextFile request =
+          uploadedFile(ns.prefix(String.format("c%02d-%s", i, kinds[i])))
+              .withOwners(List.of(owner.getEntityReference()));
+      if (kinds[i].equals(TAGGED_KIND)) {
+        request.withTags(List.of(classificationTag(TIER_1)));
+      }
+      final ContextFile file = createFile(admin, request);
+      final String original = JsonUtils.pojoToJson(file);
+      file.withRelatedEntities(List.of(asset.getEntityReference()));
+      if (hid) {
+        file.withShareConfig(new MemoryShareConfig().withVisibility(MemoryVisibility.PRIVATE));
+      }
+      admin.patch(FILE_PATH, file.getId(), original, file, ContextFile.class);
+      all.add(file.getId().toString());
+      files.add(new LayoutFile(file.getId().toString(), file.getName(), kinds[i]));
+    }
+    return new CursorFixture(
+            RestClient.forUser(reader.getEmail(), new String[] {}),
+            FILE_PATH + "?relatedEntityId=" + asset.getId(),
+            all,
+            List.of(),
+            List.of(),
+            files)
+        .hiding(Set.of(PRIVATE_KIND));
+  }
+
+  @Test
+  void testRelatedEntitiesEndpointsAddAndRemoveIdempotently(TestNamespace ns)
+      throws HttpResponseException {
+    RestClient rest = RestClient.admin();
+    Table table = createTable(ns);
+    ContextFile file = createFile(rest, uploadedFile(ns.prefix("link-endpoints")));
+    List<EntityReference> assets = List.of(table.getEntityReference());
+
+    ContextFile added = changeLinks(HttpMethod.PUT, file.getId(), assets);
+    ContextFile addedAgain = changeLinks(HttpMethod.PUT, file.getId(), assets);
+    assertEquals(1, added.getRelatedEntities().size());
+    assertEquals(table.getId(), added.getRelatedEntities().getFirst().getId());
+    assertEquals(added.getRelatedEntities().size(), addedAgain.getRelatedEntities().size());
+    assertEquals(added.getVersion(), addedAgain.getVersion(), "linking twice changes nothing");
+    assertNotNull(added.getOwners(), "the response carries the list row's fields");
+
+    ContextFile removed = changeLinks(HttpMethod.DELETE, file.getId(), assets);
+    ContextFile removedAgain = changeLinks(HttpMethod.DELETE, file.getId(), assets);
+    assertTrue(removed.getRelatedEntities().isEmpty());
+    assertTrue(removedAgain.getRelatedEntities().isEmpty());
+    assertEquals(
+        removed.getVersion(), removedAgain.getVersion(), "unlinking twice changes nothing");
+    assertTrue(getFile(rest, file.getId(), "relatedEntities").getRelatedEntities().isEmpty());
+  }
+
+  @Test
+  void testConcurrentLinkAndUnlinkCallsKeepEveryChange(TestNamespace ns) throws Exception {
+    List<Table> tables =
+        List.of(createTable(ns), createTable(ns), createTable(ns), createTable(ns));
+    ContextFile file = createFile(RestClient.admin(), uploadedFile(ns.prefix("concurrent-links")));
+    EntityReference unlinked = tables.getFirst().getEntityReference();
+    changeLinks(HttpMethod.PUT, file.getId(), List.of(unlinked));
+    List<Table> linked = tables.subList(1, tables.size());
+    List<Callable<ContextFile>> calls = new ArrayList<>();
+    calls.add(() -> changeLinks(HttpMethod.DELETE, file.getId(), List.of(unlinked)));
+    linked.forEach(
+        table ->
+            calls.add(
+                () ->
+                    changeLinks(
+                        HttpMethod.PUT, file.getId(), List.of(table.getEntityReference()))));
+    long since = System.currentTimeMillis();
+
+    ExecutorService pool = Executors.newFixedThreadPool(calls.size());
+    try {
+      for (Future<ContextFile> call : pool.invokeAll(calls)) {
+        call.get();
+      }
+    } finally {
+      pool.shutdown();
+    }
+
+    ContextFile stored = getFile(RestClient.admin(), file.getId(), "relatedEntities");
+    assertEquals(
+        linked.stream().map(Table::getId).collect(Collectors.toSet()),
+        Set.copyOf(linkedIds(stored)),
+        "no call may drop or bring back another call's link");
+    assertEquals(file.getVersion(), stored.getVersion(), "a link is not a new version");
+    assertEquals(
+        calls.size(),
+        ChangeEventLog.awaitUpdateAuthors(
+                Entity.CONTEXT_FILE,
+                file.getId(),
+                ContextFileRepository.FIELD_RELATED_ENTITIES,
+                since,
+                calls.size())
+            .size(),
+        "every link and unlink is still recorded as a change event");
+  }
+
+  @Test
+  void testRelatedEntitiesRejectAUser(TestNamespace ns) throws HttpResponseException {
+    RestClient rest = RestClient.admin();
+    User user = DriveTestUsers.createUser(ns, "not-an-asset");
+    ContextFile file = createFile(rest, uploadedFile(ns.prefix("user-link")));
+    String original = JsonUtils.pojoToJson(file);
+    file.setRelatedEntities(List.of(user.getEntityReference()));
+
+    HttpResponseException patched =
+        assertThrows(
+            HttpResponseException.class,
+            () -> rest.patch(FILE_PATH, file.getId(), original, file, ContextFile.class));
+    assertEquals(400, patched.getStatusCode());
+    try (Response linked =
+        rest.rawPut(
+            FILE_PATH + "/" + file.getId() + "/relatedEntities",
+            List.of(user.getEntityReference()))) {
+      assertEquals(400, linked.getStatus());
+    }
+  }
+
+  @Test
+  void testRelatedEntitiesEndpointsNeedEditAllOnTheFile(TestNamespace ns) throws Exception {
+    Table table = createTable(ns);
+    ContextFile file = createFile(RestClient.admin(), uploadedFile(ns.prefix("link-forbidden")));
+    User viewer = DriveTestUsers.createUser(ns, "link-viewer");
+    OpenMetadataClient viewerClient = userClient(viewer);
+    List<EntityReference> assets = List.of(table.getEntityReference());
+
+    assertThrows(
+        ForbiddenException.class,
+        () -> changeLinks(viewerClient, HttpMethod.PUT, file.getId(), assets));
+    assertThrows(
+        ForbiddenException.class,
+        () -> changeLinks(viewerClient, HttpMethod.DELETE, file.getId(), assets));
+    assertTrue(
+        getFile(RestClient.admin(), file.getId(), "relatedEntities")
+            .getRelatedEntities()
+            .isEmpty());
+  }
+
+  @Test
+  void testALinkToAnAssetTheCallerMayNotViewIsHiddenAndKept(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    User editor = userHidingUnownedTables(ns);
+    Table hidden = createTable(ns);
+    Table shown = createTable(ns);
+    SdkClients.adminClient().tables().patch(shown.getId(), ownedBy(editor));
+    ContextFile file =
+        createFile(
+            admin,
+            uploadedFile(ns.prefix("hidden-link"))
+                .withOwners(List.of(editor.getEntityReference())));
+    changeLinks(HttpMethod.PUT, file.getId(), List.of(hidden.getEntityReference()));
+    RestClient editorRest = RestClient.forUser(editor.getEmail(), new String[] {});
+    OpenMetadataClient editorClient = userClient(editor);
+
+    assertEquals(List.of(), linkedIds(getFile(editorRest, file.getId(), "relatedEntities")));
+    JsonNode listed =
+        readListing(
+            editorRest,
+            FILE_PATH + "?limit=100&fields=relatedEntities&relatedEntityId=" + hidden.getId());
+    assertEquals(1, listed.get("data").size(), "the file itself stays visible");
+    assertFalse(listed.get("data").get(0).toString().contains(hidden.getId().toString()));
+
+    ContextFile linked =
+        changeLinks(
+            editorClient, HttpMethod.PUT, file.getId(), List.of(shown.getEntityReference()));
+    assertEquals(List.of(shown.getId()), linkedIds(linked));
+    assertEquals(
+        Set.of(hidden.getId(), shown.getId()),
+        Set.copyOf(linkedIds(getFile(admin, file.getId(), "relatedEntities"))));
+
+    ContextFile unlinked =
+        changeLinks(
+            editorClient, HttpMethod.DELETE, file.getId(), List.of(shown.getEntityReference()));
+    assertEquals(List.of(), linkedIds(unlinked));
+    assertEquals(
+        List.of(hidden.getId()), linkedIds(getFile(admin, file.getId(), "relatedEntities")));
+  }
+
+  // Row-scoped listings apply only while list API enforcement is on
+  // (ADR:2026-12-04-rbac-preferences-hold-one-enforcement-toggle-per-surface).
+  @Test
+  @ResourceLock(value = SharedResourceLocks.RBAC_LIST_APIS, mode = ResourceAccessMode.READ_WRITE)
+  void testAnOwnerRuleLeavesOnlyOwnedDocumentsInEveryListing(TestNamespace ns) throws Exception {
+    Runnable restoreListApis =
+        RbacPreferencesFixture.enforceUntilRestored(
+            SdkClients.adminClient(), RbacPreferencesFixture.Surface.LIST_APIS);
+    try {
+      RestClient admin = RestClient.admin();
+      User reader = userSeeingOnlyDocuments(ns, "OwnedDocs", "!isOwner()", List.of());
+      Table asset = createTable(ns);
+      ContextFile owned =
+          createFile(
+              admin,
+              uploadedFile(ns.prefix("owned-doc"))
+                  .withOwners(List.of(reader.getEntityReference())));
+      ContextFile unowned = createFile(admin, uploadedFile(ns.prefix("unowned-doc")));
+      changeLinks(HttpMethod.PUT, owned.getId(), List.of(asset.getEntityReference()));
+      changeLinks(HttpMethod.PUT, unowned.getId(), List.of(asset.getEntityReference()));
+      RestClient readerRest = RestClient.forUser(reader.getEmail(), new String[] {});
+      String linkedToAsset = FILE_PATH + "?limit=100&relatedEntityId=" + asset.getId();
+
+      assertEquals(Set.of(owned.getId()), listedIds(readListing(readerRest, linkedToAsset)));
+      assertEquals(
+          Set.of(owned.getId()),
+          listedIds(readListing(readerRest, linkedToAsset + "&orderBy=DESC")),
+          "the ordered listing the Documents page and an asset page read is scoped the same way");
+      assertEquals(200, statusOf(readerRest, FILE_PATH + "/" + owned.getId()));
+      assertEquals(403, statusOf(readerRest, FILE_PATH + "/" + unowned.getId()));
+    } finally {
+      restoreListApis.run();
+    }
+  }
+
+  // Row-scoped listings apply only while list API enforcement is on
+  // (ADR:2026-12-04-rbac-preferences-hold-one-enforcement-toggle-per-surface).
+  @Test
+  @ResourceLock(value = SharedResourceLocks.RBAC_LIST_APIS, mode = ResourceAccessMode.READ_WRITE)
+  void testADomainRuleLeavesOnlyDocumentsInTheCallersDomain(TestNamespace ns) throws Exception {
+    Runnable restoreListApis =
+        RbacPreferencesFixture.enforceUntilRestored(
+            SdkClients.adminClient(), RbacPreferencesFixture.Surface.LIST_APIS);
+    try {
+      RestClient admin = RestClient.admin();
+      DomainService domains = new DomainService(SdkClients.adminClient().getHttpClient());
+      Domain mine = domains.create(aggregateDomain(ns.prefix("my-domain")));
+      Domain other = domains.create(aggregateDomain(ns.prefix("other-domain")));
+      User reader =
+          userSeeingOnlyDocuments(
+              ns, "DomainDocs", "!hasDomain()", List.of(mine.getFullyQualifiedName()));
+      Table asset = createTable(ns);
+      ContextFile inMine =
+          createFile(
+              admin,
+              uploadedFile(ns.prefix("mine-doc"))
+                  .withDomains(List.of(mine.getFullyQualifiedName())));
+      ContextFile inOther =
+          createFile(
+              admin,
+              uploadedFile(ns.prefix("other-doc"))
+                  .withDomains(List.of(other.getFullyQualifiedName())));
+      for (ContextFile file : List.of(inMine, inOther)) {
+        changeLinks(HttpMethod.PUT, file.getId(), List.of(asset.getEntityReference()));
+      }
+      RestClient readerRest = RestClient.forUser(reader.getEmail(), new String[] {});
+
+      assertEquals(
+          Set.of(inMine.getId()),
+          listedIds(
+              readListing(
+                  readerRest,
+                  FILE_PATH + "?limit=100&orderBy=DESC&relatedEntityId=" + asset.getId())));
+      assertEquals(403, statusOf(readerRest, FILE_PATH + "/" + inOther.getId()));
+    } finally {
+      restoreListApis.run();
+    }
+  }
+
+  @Test
+  void testRelatedEntitiesRejectKnowledgeEntities(TestNamespace ns) throws HttpResponseException {
+    RestClient rest = RestClient.admin();
+    ContextFile file = createFile(rest, uploadedFile(ns.prefix("knowledge-link")));
+    Folder folder = createFolder(rest, new CreateFolder().withName(ns.prefix("not-an-asset")));
+    ContextMemory memory = createExtractedMemory(rest, ns.prefix("not-an-asset-memory"), file);
+    EntityReference article = new EntityReference().withId(UUID.randomUUID()).withType("page");
+
+    for (EntityReference knowledge :
+        List.of(folder.getEntityReference(), memory.getEntityReference(), article)) {
+      InvalidRequestException refused =
+          assertThrows(
+              InvalidRequestException.class,
+              () -> changeLinks(HttpMethod.PUT, file.getId(), List.of(knowledge)));
+      assertTrue(
+          refused.getMessage().contains("can only be data assets, not " + knowledge.getType()),
+          refused.getMessage());
+    }
+  }
+
+  @Test
+  void testRelatedEntitiesRefuseAnAssetThatDoesNotExist(TestNamespace ns)
+      throws HttpResponseException {
+    RestClient rest = RestClient.admin();
+    ContextFile file = createFile(rest, uploadedFile(ns.prefix("missing-link")));
+    EntityReference missing =
+        new EntityReference().withId(UUID.randomUUID()).withType(Entity.TABLE);
+
+    ApiException linked =
+        assertThrows(
+            ApiException.class, () -> changeLinks(HttpMethod.PUT, file.getId(), List.of(missing)));
+    assertEquals(404, linked.getStatusCode());
+    String original = JsonUtils.pojoToJson(file);
+    file.setRelatedEntities(List.of(missing));
+    HttpResponseException patched =
+        assertThrows(
+            HttpResponseException.class,
+            () -> rest.patch(FILE_PATH, file.getId(), original, file, ContextFile.class));
+    assertEquals(404, patched.getStatusCode());
+    ContextFile unlinked = changeLinks(HttpMethod.DELETE, file.getId(), List.of(missing));
+    assertTrue(unlinked.getRelatedEntities().isEmpty(), "unlinking an unknown asset is a no-op");
+  }
+
+  @Test
+  void testTheSearchDocumentNeverNamesTheLinkedAssets(TestNamespace ns)
+      throws HttpResponseException {
+    Table table = createTable(ns);
+    ContextFile file = createFile(RestClient.admin(), uploadedFile(ns.prefix("search-link")));
+
+    ContextFile linked =
+        changeLinks(HttpMethod.PUT, file.getId(), List.of(table.getEntityReference()));
+
+    JsonNode doc =
+        SearchDocs.awaitDoc(
+            "context_file_search_index",
+            file.getId(),
+            indexed -> indexed.path("version").asDouble() == linked.getVersion());
+    assertFalse(doc.has("relatedEntities"));
+  }
+
+  @Test
+  void testLinkingKeepsTheSearchDocumentsGovernanceFields(TestNamespace ns) throws Exception {
+    RestClient rest = RestClient.admin();
+    User owner = DriveTestUsers.createUser(ns, "doc-owner");
+    Domain domain =
+        new DomainService(SdkClients.adminClient().getHttpClient())
+            .create(aggregateDomain(ns.prefix("indexed-domain")));
+    DataProduct dataProduct =
+        new DataProductService(SdkClients.adminClient().getHttpClient())
+            .create(
+                new CreateDataProduct()
+                    .withName(ns.prefix("indexed-dp"))
+                    .withDomains(List.of(domain.getFullyQualifiedName()))
+                    .withDescription("Data product of an indexed document"));
+    ContextFile file =
+        createFile(
+            rest,
+            uploadedFile(ns.prefix("indexed-link"))
+                .withOwners(List.of(owner.getEntityReference()))
+                .withDomains(List.of(domain.getFullyQualifiedName()))
+                .withTags(List.of(classificationTag("PII.Sensitive"), classificationTag(TIER_1))));
+    String original = JsonUtils.pojoToJson(file);
+    file.withDataProducts(List.of(dataProduct.getEntityReference()));
+    rest.patch(FILE_PATH, file.getId(), original, file, ContextFile.class);
+    EntityReference table = createTable(ns).getEntityReference();
+    GovernedDoc governed = new GovernedDoc(owner.getId(), domain.getId(), dataProduct.getId());
+    SearchDocs.awaitDoc(FILE_INDEX, file.getId(), governed::isIndexed);
+
+    changeLinks(HttpMethod.PUT, file.getId(), List.of(table));
+    governed.assertKeptAfter("linked", file.getId());
+    changeLinks(HttpMethod.DELETE, file.getId(), List.of(table));
+    governed.assertKeptAfter("unlinked", file.getId());
+  }
+
+  /** What a document's search doc must keep: its owner, domain, data product, tag and tier. */
+  private record GovernedDoc(UUID ownerId, UUID domainId, UUID dataProductId) {
+    boolean isIndexed(JsonNode doc) {
+      return !SearchDocs.refOf(doc.path("owners"), ownerId).isMissingNode()
+          && !SearchDocs.refOf(doc.path("domains"), domainId).isMissingNode()
+          && !SearchDocs.refOf(doc.path("dataProducts"), dataProductId).isMissingNode()
+          && SearchDocs.tagFqns(doc).contains("PII.Sensitive")
+          && TIER_1.equals(doc.path("tier").path("tagFQN").asText());
+    }
+
+    /**
+     * Search indexing runs on the request thread once the write commits, so the document read after
+     * the call returns is the one that call wrote. A later edit is no marker: a versioned write
+     * rebuilds the whole document from a fully loaded entity and would put the fields back.
+     */
+    void assertKeptAfter(String change, UUID fileId) {
+      JsonNode doc = SearchDocs.awaitDoc(FILE_INDEX, fileId, written -> true);
+      assertTrue(isIndexed(doc), "the " + change + " document lost a governance field: " + doc);
+    }
+  }
+
+  private static TagLabel classificationTag(String tagFqn) {
+    return new TagLabel()
+        .withTagFQN(tagFqn)
+        .withSource(TagLabel.TagSource.CLASSIFICATION)
+        .withLabelType(TagLabel.LabelType.MANUAL);
+  }
+
+  private static List<UUID> linkedIds(ContextFile file) {
+    return listOrEmpty(file.getRelatedEntities()).stream().map(EntityReference::getId).toList();
+  }
+
+  private static JsonNode readListing(RestClient rest, String path) {
+    try (Response response = rest.rawGet(path)) {
+      String body = response.readEntity(String.class);
+      assertEquals(200, response.getStatus(), body);
+      return JsonUtils.readTree(body);
+    }
+  }
+
+  private static OpenMetadataClient userClient(User user) {
+    return SdkClients.createClient(user.getName(), user.getEmail(), new String[] {});
+  }
+
+  /** A user denied every document the rule's condition refuses, as a row-level policy would. */
+  private static User userSeeingOnlyDocuments(
+      TestNamespace ns, String label, String denyCondition, List<String> domains) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Policy policy =
+        admin
+            .policies()
+            .create(
+                new CreatePolicy()
+                    .withName(ns.prefix(label))
+                    .withDescription("Denies the documents " + denyCondition + " refuses")
+                    .withRules(
+                        List.of(
+                            new Rule()
+                                .withName(label + "Rule")
+                                .withResources(List.of(Entity.CONTEXT_FILE))
+                                .withOperations(
+                                    List.of(
+                                        MetadataOperation.VIEW_ALL,
+                                        MetadataOperation.VIEW_BASIC,
+                                        MetadataOperation.EDIT_ALL))
+                                .withEffect(Rule.Effect.DENY)
+                                .withCondition(denyCondition))));
+    Role role =
+        admin
+            .roles()
+            .create(
+                new CreateRole()
+                    .withName(ns.prefix(label + "Role"))
+                    .withDescription("Role scoping documents by " + denyCondition)
+                    .withPolicies(List.of(policy.getFullyQualifiedName())));
+    String name = ("cf" + ns.uniqueShortId()).replaceAll("[^a-zA-Z0-9]", "").toLowerCase();
+    return admin
+        .users()
+        .create(
+            new CreateUser()
+                .withName(name)
+                .withEmail(name + "@test.openmetadata.org")
+                .withRoles(List.of(role.getId()))
+                .withDomains(domains));
+  }
+
+  private static CreateDomain aggregateDomain(String name) {
+    return new CreateDomain()
+        .withName(name)
+        .withDomainType(CreateDomain.DomainType.AGGREGATE)
+        .withDescription("Domain " + name);
+  }
+
+  private static Set<UUID> listedIds(JsonNode listing) {
+    return StreamSupport.stream(listing.get("data").spliterator(), false)
+        .map(row -> UUID.fromString(row.get("id").asText()))
+        .collect(Collectors.toSet());
+  }
+
+  private static int statusOf(RestClient rest, String path) {
+    try (Response response = rest.rawGet(path)) {
+      return response.getStatus();
+    }
+  }
+
+  /** A user who may not view a table it does not own, as a domain-only policy would hide it. */
+  private static User userHidingUnownedTables(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Policy policy =
+        admin
+            .policies()
+            .create(
+                new CreatePolicy()
+                    .withName(ns.prefix("HideUnownedTables"))
+                    .withDescription("Hides the tables the user does not own")
+                    .withRules(
+                        List.of(
+                            new Rule()
+                                .withName("hideUnownedTables")
+                                .withResources(List.of(Entity.TABLE))
+                                .withOperations(List.of(MetadataOperation.VIEW_ALL))
+                                .withEffect(Rule.Effect.DENY)
+                                .withCondition("!isOwner()"))));
+    Role role =
+        admin
+            .roles()
+            .create(
+                new CreateRole()
+                    .withName(ns.prefix("HideUnownedTablesRole"))
+                    .withDescription("Role hiding the tables the user does not own")
+                    .withPolicies(List.of(policy.getFullyQualifiedName())));
+    String name = ("cf" + ns.uniqueShortId()).replaceAll("[^a-zA-Z0-9]", "").toLowerCase();
+    return admin
+        .users()
+        .create(
+            new CreateUser()
+                .withName(name)
+                .withEmail(name + "@test.openmetadata.org")
+                .withRoles(List.of(role.getId())));
+  }
+
+  private static JsonNode ownedBy(User user) {
+    return JsonUtils.valueToTree(
+        List.of(
+            Map.of(
+                "op",
+                "add",
+                "path",
+                "/owners",
+                "value",
+                List.of(Map.of("id", user.getId().toString(), "type", Entity.USER)))));
+  }
+
+  /** A table to link, under short names: ShortStackFactory takes the other TestNamespace. */
+  private static Table createTable(TestNamespace ns) {
+    String tag = ns.uniqueShortId();
+    DatabaseService service =
+        DatabaseServices.builder()
+            .name("svc_" + tag)
+            .connection(
+                DatabaseServices.postgresConnection()
+                    .hostPort("localhost:5432")
+                    .username("test")
+                    .build())
+            .create();
+    Database database =
+        Databases.create().name("db_" + tag).in(service.getFullyQualifiedName()).execute();
+    DatabaseSchema schema =
+        DatabaseSchemas.create().name("sch_" + tag).in(database.getFullyQualifiedName()).execute();
+    return Tables.create()
+        .name("tbl_" + tag)
+        .inSchema(schema.getFullyQualifiedName())
+        .withColumns(List.of(new Column().withName("id").withDataType(ColumnDataType.STRING)))
+        .execute();
+  }
+
+  private static CreateContextFile uploadedFile(String name) {
+    return new CreateContextFile().withName(name).withProcessingStatus(ProcessingStatus.Uploaded);
+  }
+
+  private static ContextFile changeLinks(
+      HttpMethod method, UUID fileId, List<EntityReference> assets) {
+    return changeLinks(SdkClients.adminClient(), method, fileId, assets);
+  }
+
+  private static ContextFile changeLinks(
+      OpenMetadataClient client, HttpMethod method, UUID fileId, List<EntityReference> assets) {
+    return client
+        .getHttpClient()
+        .execute(
+            method, "/" + FILE_PATH + "/" + fileId + "/relatedEntities", assets, ContextFile.class);
   }
 
   @Test

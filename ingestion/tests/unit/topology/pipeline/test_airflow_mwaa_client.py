@@ -770,6 +770,7 @@ class TestMWAAClientGetDagRuns:
                     "dag_run_id": "run1",
                     "state": "success",
                     "logical_date": "2025-01-01T00:00:00+00:00",
+                    "queued_at": "2025-01-01T00:00:30+00:00",
                     "start_date": "2025-01-01T00:01:00+00:00",
                     "end_date": "2025-01-01T00:05:00+00:00",
                 },
@@ -800,6 +801,9 @@ class TestMWAAClientGetDagRuns:
         assert result[0].execution_date.year == 2025
         assert result[0].execution_date.month == 1
         assert result[0].execution_date.day == 1
+        assert result[0].queued_at.second == 30
+        assert result[0].start_date.minute == 1
+        assert result[0].end_date.minute == 5
 
         assert result[1].dag_run_id == "run2"
         assert result[1].state == "failed"

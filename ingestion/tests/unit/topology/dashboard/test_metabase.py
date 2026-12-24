@@ -17,6 +17,7 @@ import json
 import re
 from copy import deepcopy
 from types import SimpleNamespace
+from typing import ClassVar
 from unittest import TestCase
 from unittest.mock import MagicMock, patch
 
@@ -47,14 +48,14 @@ from metadata.generated.schema.type.basic import FullyQualifiedEntityName, Uuid
 from metadata.generated.schema.type.entityLineage import EntitiesEdge, LineageDetails
 from metadata.generated.schema.type.entityLineage import Source as LineageSource
 from metadata.generated.schema.type.entityReference import EntityReference
-from metadata.generated.schema.type.filterPattern import FilterPattern
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
+from metadata.ingestion.source.dashboard.metabase.client import MetabaseClient
 from metadata.ingestion.source.dashboard.metabase.metadata import MetabaseSource
 from metadata.ingestion.source.dashboard.metabase.models import (
     DatasetQuery,
     MetabaseChart,
-    MetabaseDashboard,
+    MetabaseCollection,
     MetabaseDashboardDetails,
     MetabaseDatabase,
     MetabaseDatabaseDetails,
@@ -309,49 +310,6 @@ class MetabaseUnitTest(TestCase):
         self.metabase.context.get().__dict__["dashboard_service"] = MOCK_DASHBOARD_SERVICE.fullyQualifiedName.root
         self.metabase.context.get().__dict__["project_name"] = "Test Collection"
         self.metabase.charts_dict = {str(chart.id): chart for chart in MOCK_CHARTS}
-
-    def _ingested_dashboards(self, fetch_failures=()):
-        """Run get_dashboard over dashboard 1 (chart 1) and dashboard 2 (chart 2); chart 3 is on no dashboard."""
-        charts = {
-            "1": MetabaseChart(name="chart1", id="1"),
-            "2": MetabaseChart(name="chart2", id="2"),
-            "3": MetabaseChart(name="chart3", id="3"),
-        }
-        self.metabase.charts_dict = charts
-        self.metabase.collections = []
-
-        def get_dashboard_details(dashboard_id, charts_dict, orphan_charts_id):
-            if dashboard_id == DEFAULT_DASHBOARD:
-                return MetabaseDashboardDetails(id=DEFAULT_DASHBOARD, card_ids=orphan_charts_id)
-            if dashboard_id in fetch_failures:
-                return None
-            charts_dict[dashboard_id].dashboard_ids.append(dashboard_id)
-            return MetabaseDashboardDetails(name=f"dashboard{dashboard_id}", id=dashboard_id, card_ids=[dashboard_id])
-
-        self.metabase.client = SimpleNamespace(
-            get_dashboards_list=lambda _: [
-                MetabaseDashboard(name="dashboard1", id="1"),
-                MetabaseDashboard(name="dashboard2", id="2"),
-            ],
-            get_dashboard_details=get_dashboard_details,
-        )
-        return {details.id: details.card_ids for details in self.metabase.get_dashboard() if details}
-
-    def test_orphan_charts_ingested_when_last_dashboard_is_filtered_out(self):
-        self.metabase.source_config.dashboardFilterPattern = FilterPattern(excludes=["dashboard2"])
-        dashboards = self._ingested_dashboards()
-        assert "3" in dashboards[DEFAULT_DASHBOARD]
-        assert "2" not in dashboards
-
-    def test_orphan_charts_ingested_when_last_dashboard_fetch_fails(self):
-        dashboards = self._ingested_dashboards(fetch_failures={"2"})
-        assert "3" in dashboards[DEFAULT_DASHBOARD]
-
-    def test_default_dashboard_only_when_some_chart_is_orphaned(self):
-        dashboards = self._ingested_dashboards()
-        assert dashboards == {"1": ["1"], "2": ["2"], DEFAULT_DASHBOARD: ["3"]}
-        self.metabase.charts_dict["3"].dashboard_ids.append("1")
-        assert DEFAULT_DASHBOARD not in {details.id for details in self.metabase.get_dashboard() if details}
 
     def test_dashboard_name(self):
         assert self.metabase.get_dashboard_name(MOCK_DASHBOARD_DETAILS) == MOCK_DASHBOARD_DETAILS.name
@@ -952,3 +910,80 @@ class TestMetabaseDirectChartLineage:
         )
         chart_lookups = [call for call in lookups.call_args_list if call.kwargs["entity"] is LineageChart]
         assert len(chart_lookups) == (1 if draws_chart_lineage else 0)
+
+
+class TestMetabaseDefaultDashboard:
+    """The `default` dashboard holds the questions no Metabase dashboard holds, whichever dashboards
+    the filters keep and in whatever order Metabase lists them."""
+
+    COLLECTION = MetabaseCollection(name="Analytics", id="7")
+    # `kept` holds questions 1 and 2, `excluded` holds 2 and 3, and question 4 is on no dashboard.
+    DASHBOARDS: ClassVar[dict[str, dict]] = {
+        "10": {"id": 10, "name": "kept", "collection_id": 7, "dashcards": [{"card": {"id": 1}}, {"card": {"id": 2}}]},
+        "11": {
+            "id": 11,
+            "name": "excluded",
+            "collection_id": 7,
+            "dashcards": [{"card": {"id": 2}}, {"card": {"id": 3}}],
+        },
+    }
+
+    @classmethod
+    def _source(cls, source_config: dict, order: list[str]) -> MetabaseSource:
+        config_dict = deepcopy(mock_config)
+        config_dict["source"]["sourceConfig"]["config"].update(source_config)
+        with (
+            patch("metadata.ingestion.source.dashboard.dashboard_service.run_test_connection"),
+            patch("metadata.ingestion.source.dashboard.dashboard_service.create_connection"),
+        ):
+            config = OpenMetadataWorkflowConfig.model_validate(config_dict)
+            source = MetabaseSource.create(
+                config_dict["source"],
+                OpenMetadata(config.workflowConfig.openMetadataServerConfig),
+            )
+        responses = {
+            "/collection/7/items?models=dashboard": {
+                "data": [{key: cls.DASHBOARDS[i][key] for key in ("id", "name", "collection_id")} for i in order]
+            },
+            **{f"/dashboard/{key}": value for key, value in cls.DASHBOARDS.items()},
+        }
+        client = MetabaseClient.__new__(MetabaseClient)
+        client.client = SimpleNamespace(get=lambda path: deepcopy(responses[path]))
+        source.client = client
+        source.collections = [cls.COLLECTION]
+        source.charts_dict = {
+            str(card): MetabaseChart(id=str(card), name=name)
+            for card, name in ((1, "Revenue Query"), (2, "Shared Query"), (3, "Excluded only"), (4, "Orphan Question"))
+        }
+        return source
+
+    @staticmethod
+    def _ingested(source: MetabaseSource) -> dict[str, list[str]]:
+        return {details.name or str(details.id): details.card_ids for details in source.get_dashboard()}
+
+    @pytest.mark.parametrize("order", [["10", "11"], ["11", "10"]], ids=["excluded-last", "excluded-first"])
+    def test_questions_on_an_excluded_dashboard_are_not_orphans(self, order):
+        source = self._source({"dashboardFilterPattern": {"excludes": ["^excluded$"]}}, order)
+        assert self._ingested(source) == {"kept": ["1", "2"], DEFAULT_DASHBOARD: ["4"]}
+
+    def test_no_default_dashboard_when_the_chart_filter_drops_every_orphan(self):
+        source = self._source({"chartFilterPattern": {"includes": [".*Query.*"]}}, ["10", "11"])
+        assert self._ingested(source) == {"kept": ["1", "2"], "excluded": ["2", "3"]}
+
+    def test_default_dashboard_holds_every_orphan_without_filters(self):
+        source = self._source({}, ["11", "10"])
+        assert self._ingested(source) == {"excluded": ["2", "3"], "kept": ["1", "2"], DEFAULT_DASHBOARD: ["4"]}
+
+    def test_orphan_charts_ingested_when_last_dashboard_fetch_fails(self):
+        source = self._source({}, ["10", "11"])
+        get = source.client.client.get
+
+        def get_with_failed_dashboard(path: str):
+            if path == "/dashboard/11":
+                raise ConnectionError("Unable to fetch the last dashboard")
+            return get(path)
+
+        with patch.object(source.client.client, "get", side_effect=get_with_failed_dashboard) as fetch:
+            assert self._ingested(source) == {"kept": ["1", "2"], DEFAULT_DASHBOARD: ["3", "4"]}
+
+        fetch.assert_any_call("/dashboard/11")

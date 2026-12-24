@@ -13,12 +13,13 @@
 import { useEffect, useRef, useState } from 'react';
 
 /**
- * Tracks which ends of a horizontally scrolling element hide content, so the
- * caller can draw an edge shadow there. Used where the scrollbar is hidden or
- * overlaid (macOS), and the shadow is the only sign that more content sits past
- * the edge: the card tab list and table custom property values.
+ * Tracks which ends of a scrolling element hide content, so the caller can
+ * draw an edge shadow there. Used where the scrollbar is hidden or overlaid
+ * (macOS), and the shadow is the only sign that more content sits past the
+ * edge: the card tab list, table custom property values (x) and the
+ * SlideoutMenu guide-variant body (y).
  */
-export const useOverflowEdges = (enabled: boolean) => {
+export const useOverflowEdges = (enabled: boolean, axis: 'x' | 'y' = 'x') => {
   const ref = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ start: false, end: false });
 
@@ -28,8 +29,12 @@ export const useOverflowEdges = (enabled: boolean) => {
       return;
     }
     const update = () => {
-      const start = el.scrollLeft > 1;
-      const end = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+      const [offset, size, scrollSize] =
+        axis === 'x'
+          ? [el.scrollLeft, el.clientWidth, el.scrollWidth]
+          : [el.scrollTop, el.clientHeight, el.scrollHeight];
+      const start = offset > 1;
+      const end = offset + size < scrollSize - 1;
       setEdges((prev) =>
         prev.start === start && prev.end === end ? prev : { start, end }
       );
@@ -58,7 +63,7 @@ export const useOverflowEdges = (enabled: boolean) => {
       childObserver.disconnect();
       el.removeEventListener('scroll', update);
     };
-  }, [enabled]);
+  }, [enabled, axis]);
 
   return { ref, edges };
 };

@@ -10,6 +10,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.config.source.SettingsChangeWatcher;
+import org.openmetadata.service.search.lineage.RedisLineageGraphCache;
 import org.openmetadata.service.security.credentials.Credentials;
 import org.openmetadata.service.security.policyevaluator.SubjectCache;
 
@@ -90,25 +91,11 @@ public class CacheBundle implements ConfiguredBundle<OpenMetadataApplicationConf
       cachedSearchLayer = new CachedSearchLayer(cacheProvider, keys, cacheConfig);
       cachedLineage = new CachedLineage(cacheProvider, keys, cacheConfig);
       notFoundCache = new NotFoundCache(cacheProvider, keys, cacheConfig);
-      // Register all id-keyed cache layers that participate in entity-write invalidation.
-      // Layers with type/fqn-keyed semantics (CachedReadBundle, AncestorsCache, etc.) keep
-      // their existing wiring for now — see .context/cache-improvements-design.md P1.3 for
-      // the full audit and the planned migration of those layers to the registry.
-      registerInvalidatable(cachedLineage);
-      registerInvalidatable(notFoundCache);
-      // The email->username mapping decides which principal a request runs as, so it has to drop
-      // on a user write made by any replica, not just this one.
-      registerInvalidatable(org.openmetadata.service.security.JwtFilter.emailIdentityInvalidator());
-      // Per-JVM caches behind Ask Collate's persona context. Both are keyed by data a peer's write
-      // changes, so without this a persona edit, a context regenerate, or a persona assignment is
-      // visible on the writing pod only, for up to that cache's TTL.
-      registerInvalidatable(org.openmetadata.service.aicontext.PersonaContextCache.invalidator());
-      // Resolves service tags/names/types/environments into the ids that the search-side service
-      // policy conditions compile into their query. A peer tagging a service has to drop this here
-      // too, or a Deny keyed on that tag keeps letting the service's assets through on this pod.
-      registerInvalidatable(
-          org.openmetadata.service.security.policyevaluator.ServiceAttributeResolver.invalidator());
+      registerRedisInvalidatables();
       cacheInvalidationPubSub = new CacheInvalidationPubSub(cacheConfig);
+      // Messages sent while this pod was not subscribed are lost, so it drops what a missed
+      // user-context signal would have (e.g. a domain delete); policies expire on their own TTL.
+      cacheInvalidationPubSub.setResubscribedHandler(SubjectCache::invalidateAllUserContexts);
       cacheInvalidationPubSub.setHandler(
           msg -> {
             try {
@@ -142,10 +129,11 @@ public class CacheBundle implements ConfiguredBundle<OpenMetadataApplicationConf
                 Credentials.nudgeFromPeer(msg.fqn());
                 return;
               }
-              // Non-entity signals ride this channel too (a persona context rebuild mutates no
-              // entity). Evicting entity caches for them would bump a write epoch and force a
-              // needless reload of an entity that did not change.
-              if (!CacheInvalidationPubSub.TYPE_PERSONA_CONTEXT.equals(msg.type())) {
+              // Non-entity signals ride this channel too (persona context rebuilds and team
+              // membership bumps mutate no entity row directly). Evicting entity caches for them
+              // would bump a write epoch and force a needless reload of an entity that did not
+              // change.
+              if (!CacheInvalidationPubSub.isSignal(msg.type())) {
                 org.openmetadata.service.jdbi3.EntityRepository.onRemoteCacheInvalidate(
                     msg.type(), msg.id(), msg.fqn());
                 if (msg.id() != null && cachedReadBundle != null) {
@@ -250,6 +238,28 @@ public class CacheBundle implements ConfiguredBundle<OpenMetadataApplicationConf
    * layers and call {@code invalidate(type, id, fqn)} on each. Idempotent — safe to call
    * multiple times for the same instance.
    */
+  static void registerRedisInvalidatables() {
+    // Register all cache layers that participate in entity-write invalidation when Redis is on.
+    // Layers with type/fqn-keyed semantics (CachedReadBundle, AncestorsCache, etc.) keep
+    // their existing wiring for now — see .context/cache-improvements-design.md P1.3 for
+    // the full audit and the planned migration of those layers to the registry.
+    registerInvalidatable(cachedLineage);
+    registerInvalidatable(RedisLineageGraphCache.invalidator());
+    registerInvalidatable(notFoundCache);
+    // The email->username mapping decides which principal a request runs as, so it has to drop
+    // on a user write made by any replica, not just this one.
+    registerInvalidatable(org.openmetadata.service.security.JwtFilter.emailIdentityInvalidator());
+    // Per-JVM caches behind Ask Collate's persona context. Both are keyed by data a peer's write
+    // changes, so without this a persona edit, a context regenerate, or a persona assignment is
+    // visible on the writing pod only, for up to that cache's TTL.
+    registerInvalidatable(org.openmetadata.service.aicontext.PersonaContextCache.invalidator());
+    // Resolves service tags/names/types/environments into the ids that the search-side service
+    // policy conditions compile into their query. A peer tagging a service has to drop this here
+    // too, or a Deny keyed on that tag keeps letting the service's assets through on this pod.
+    registerInvalidatable(
+        org.openmetadata.service.security.policyevaluator.ServiceAttributeResolver.invalidator());
+  }
+
   public static void registerInvalidatable(Invalidatable layer) {
     if (layer != null && !INVALIDATABLES.contains(layer)) {
       INVALIDATABLES.add(layer);

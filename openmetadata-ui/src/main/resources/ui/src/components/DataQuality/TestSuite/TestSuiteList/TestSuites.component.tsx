@@ -18,13 +18,9 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import { ChevronDown, Plus } from '@openmetadata/ui-core-components/icons';
-import { isEmpty } from 'lodash';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useDataQualityProvider } from '../../../../pages/DataQuality/DataQualityProvider';
-import { getDerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
-import { DEFAULT_ENTITY_PERMISSION } from '../../../../utils/PermissionsUtils';
-import PermissionPlaceholder from '../../../common/EmptyPlaceholder/PermissionPlaceholder';
 import { UserTeamSelectableList } from '../../../common/UserTeamSelectableList/UserTeamSelectableList.component';
 import PieChartSummaryPanel from '../../SummaryPannel/PieChartSummaryPanel.component';
 import { TestSuiteListPanel } from './TestSuiteListPanel.component';
@@ -35,11 +31,10 @@ export const TestSuites = () => {
   const { createActions } = useDataQualityProvider();
   const {
     subTab,
-    params,
+    hasActiveFilters,
     searchValue,
     selectedOwner,
     ownerFilterValue,
-    testSuitePermission,
     sortedData,
     isLoading,
     columnList,
@@ -58,21 +53,6 @@ export const TestSuites = () => {
     testCaseSummary,
   } = useTestSuitesListPage();
 
-  // testSuitePermission is a resource-level permission (usePermissionProvider().permissions.
-  // testSuite, threaded through useTestSuitesListPage/useTestSuitesData — the latter's own
-  // consumption of the raw object is out of this batch's scope and stays untouched). Itself
-  // OperationPermission-shaped, so it runs through getDerivedPermissionFlags exactly like an
-  // entity-level fetch (Task 8 Batch 3 DatabaseSchemaTable.tsx precedent). Falls back to
-  // DEFAULT_ENTITY_PERMISSION (all-false) to reproduce the old `?.` optional-chaining
-  // undefined-is-falsy behavior.
-  const testSuiteFlags = useMemo(
-    () =>
-      getDerivedPermissionFlags(
-        testSuitePermission ?? DEFAULT_ENTITY_PERMISSION
-      ),
-    [testSuitePermission]
-  );
-
   const emptyStateAction: EmptyPlaceholderAction | undefined = useMemo(() => {
     let action: EmptyPlaceholderAction | undefined;
     if (
@@ -90,19 +70,6 @@ export const TestSuites = () => {
 
     return action;
   }, [createActions?.canCreateBundleSuite, createActions?.onAddBundleSuite, t]);
-
-  if (!testSuiteFlags.hasViewAccess) {
-    return (
-      <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
-        <PermissionPlaceholder
-          data-testid="permission-error-placeholder"
-          permissionValue={t('label.view-entity', {
-            entity: t('label.test-suite'),
-          })}
-        />
-      </div>
-    );
-  }
 
   return (
     <Grid
@@ -143,7 +110,7 @@ export const TestSuites = () => {
           currentPage={currentPage}
           data={sortedData}
           emptyStateAction={emptyStateAction}
-          hasActiveFilters={!isEmpty(params)}
+          hasActiveFilters={hasActiveFilters}
           isLoading={isLoading}
           pageSize={pageSize}
           paging={paging}

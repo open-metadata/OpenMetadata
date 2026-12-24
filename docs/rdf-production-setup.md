@@ -42,7 +42,7 @@ materialize need separate sizing. See
 ## The Fuseki image
 
 Run the published `openmetadata/fuseki` image, pinned to an immutable `<version>-<commit>` tag
-(today `6.3.0-9e53975`). [rdf-fuseki-image-release.md](rdf-fuseki-image-release.md) lists the
+(today `6.3.0-6177fc4`). [rdf-fuseki-image-release.md](rdf-fuseki-image-release.md) lists the
 environment OpenMetadata needs, what readiness checks, and how to verify a deployment. In short:
 
 - **Fuseki 6.3.0 on Java 21**, downloaded and checked against its SHA-512 when the image is built,
@@ -173,9 +173,33 @@ rebuild time.
 ## Live write recovery
 
 The 2.0.2 migration creates the live queue and shared projection health tables for MySQL and
-PostgreSQL. Pending work survives server restarts and executor rejection. A failed operation stays
-at the head of the queue, with its attempt count and error recorded, and retries after 1, 2, 4, …,
-up to 60 seconds. Later operations wait so a failed add cannot be replayed after its matching delete.
+PostgreSQL, and the 2.2.0 migration adds the queue's `lane` column. Pending work survives server
+restarts and executor rejection.
+
+Each queued operation has a lane
+(ADR:2026-12-22-team-membership-graph-writes-have-their-own-lane):
+
+| `lane` | Lane | Operations |
+| --- | --- | --- |
+| `1` | Membership | A team-to-user membership edge, added or removed, and the delete of a team or a user |
+| `0` | Ordered | Every other operation |
+| `NULL` | Unknown | Queued before the 2.2.0 migration, or by an older server during a rolling upgrade |
+
+The writer applies one operation at a time: the oldest membership operation, if it is due and no
+operation of unknown lane is older than it; otherwise the oldest operation of the queue, once it is
+due. So a membership change does not wait behind a bulk write of other operations.
+
+A failed operation stays in the queue, with its attempt count and error recorded, and retries after
+1, 2, 4, …, up to 60 seconds. What waits for that retry depends on its lane:
+
+- A membership operation holds back every operation queued after it. Older ones are still applied.
+- An ordered operation, or one of unknown lane, holds back every operation queued after it, except
+  membership operations that no operation of unknown lane precedes.
+
+So a failed add cannot be replayed after its matching delete. An ordered operation that is applied
+after a newer team or user delete reads the current metadata, so it does not restore what the delete
+removed.
+
 A command that fails ten delivery attempts is moved to `rdf_live_write_dead_letter`, including its
 payload, attempt count, and error. Moving it, advancing the queue, and marking shared health degraded
 are one SQL transaction. Later commands can proceed while the skipped operation remains visible for
@@ -187,17 +211,24 @@ A crash after Jena commits but before SQL acknowledges causes replay; entity rec
 set-based relationship updates tolerate that repeated delivery. Recovery uses the current serving
 dataset and participates in the existing blue/green mutation journal.
 
-`GET /v1/rdf/status` reports `DEGRADED` after a failed live operation or when the oldest queued
-operation is at least 30 seconds old. Every server reads the same SQL state. Successful replay
-clears the queue condition automatically; it does not require an indexing-app run. Failures outside
+`GET /v1/rdf/status` reports `DEGRADED` when the oldest queued operation, or the oldest membership
+operation, has failed and waits for its retry or is at least 30 seconds old. Operations that storage
+maintenance holds back do not count. It also reports `DEGRADED` after a dead letter or a failure
+outside the queue. Every server reads the same SQL state. Successful replay clears the queue
+condition automatically; it does not require an indexing-app run. Dead letters and failures outside
 the durable queue remain recorded separately. Only a successful recreate run covering all entity
 types acknowledges those failures, and only those known before that run started.
 
-Inspect outstanding work without reading entity payloads:
+Inspect outstanding work without reading entity payloads. The first query shows the oldest
+operations. A failing membership operation can be queued behind thousands of healthy ordered ones, so
+the second lists the operations that failed at least once, wherever they are in the queue:
 
 ```sql
-SELECT id, createdAt, attempts, nextAttemptAt, lastError
+SELECT id, lane, createdAt, attempts, nextAttemptAt, lastError
 FROM rdf_live_write_queue ORDER BY id LIMIT 50;
+
+SELECT id, lane, createdAt, attempts, nextAttemptAt, lastError
+FROM rdf_live_write_queue WHERE attempts > 0 ORDER BY id LIMIT 50;
 
 SELECT failureVersion, repairedVersion, updatedAt, lastError
 FROM rdf_projection_health WHERE id = 'active';
@@ -224,19 +255,15 @@ current that are not. Older servers enqueue without recording
 `rdf_projection_health.enqueuedWatermark`. A 2.1.0 server that delivers or dead-letters such a
 write records its ID, but an older server that drains it removes the only trace of that write. An
 older server's blue/green promotion also switches datasets without assigning a new generation.
-Avoid blue/green rebuilds until every server runs 2.1.0, and refresh reasoning after the last older
-server stops.
+Avoid blue/green rebuilds until every server runs 2.1.0. Saved inference results can remain stale
+after a rolling upgrade.
 
-Planned for 2.2 and not yet built: reasoning runs in a reasoning provider, not in OpenMetadata or
-the Fuseki image (ADR:2026-11-23-reasoning-runs-in-an-external-provider-that-publishes-into-jena).
-OSS ships no provider, so reasoning readiness will report `DISABLED`. Collate provides one.
-A provider recomputes every derived fact in full, daily by default on the schedule set in
-`RdfInferenceApp`, and on demand. The on-demand triggers are an admin "refresh now", ontology
-activation and a blue/green promotion. There is no incremental maintenance, so answers can be up
-to one schedule interval old. Every answer carries `computedAt`, and `ReasoningFreshness` labels
-it `CURRENT` or `STALE` by comparing the live-write watermark the refresh captured with the
-current one. A refresh after the last older server stops is still the way to make results
-current after a rolling upgrade.
+The planned reasoning provider publishes derived facts into Fuseki
+(ADR:2026-11-23-reasoning-runs-in-an-external-provider-that-publishes-into-jena).
+OpenMetadata 2.2.0 retires scheduled and on-demand inference refreshes. The provider
+integration will define refresh triggers and which component holds the RDF maintenance
+exclusion. Each future refresh must hold that exclusion from submission until the job ends
+(ADR:2026-12-10-retire-the-rdf-inference-app-and-rule-api).
 
 ## Write throughput
 
@@ -253,8 +280,9 @@ transaction commits, then execute asynchronously. A database fence permits one l
 all servers, regardless of `ASYNC_MAX_CONCURRENT_RDF_WRITES`. Producers use a separate, short SQL
 transaction and do not wait for the triplestore. Each server holds at most one drain task and loads
 one pending operation at a time; reaching 1,000 pending operations no longer discards writes.
-Entity operations carry only type and ID. Replay reads current metadata without the entity cache,
-so it does not restore an old entity snapshot or copy service connection credentials into the queue.
+Entity operations carry only type and ID. Replay reads current metadata from the database, without
+the in-process or Redis entity caches, so it does not restore an old entity snapshot or copy service
+connection credentials into the queue.
 
 This adds a small SQL transaction per live hook and an entity read per replay. Measure ingestion
 request latency and queue lag under the expected load when comparing throughput.
@@ -479,7 +507,8 @@ every write of the run uses those immutable values. Live writes commit a mutatio
 Fuseki and route under the shared SQL fence. Promotion replays the journal into the completed
 snapshot, then atomically checks the final watermark and changes the pointer. Each pod consults
 that pointer when routing; there is no polling delay after cutover. Promotion also marks
-materialized inference rules dirty in the same transaction so their output can be rebuilt.
+stored inference rules dirty in the same transaction. Any inferred graphs in the retired
+dataset disappear when that dataset is cleared.
 
 The journal is bounded to 256 MiB or 100,000 mutations. Exhaustion or inability to capture a
 mutation fails the rebuild while allowing the live mutation to proceed against the serving graph.
@@ -550,8 +579,9 @@ writes to the serving dataset first, on every server. Queued live writes wait in
 applied once the pause ends; waiting does not count as a failed delivery attempt and does not mark
 the projection degraded. Other writes wait for the pause for up to `RDF_REQUEST_TIMEOUT_MS`, then
 get HTTP 503 with `Retry-After`. A write that times out while Fuseki compacts, whoever started the
-compaction, is retried the same way. Maintenance never overlaps a reindex or an inference run, and a
-server's first check runs five minutes after it starts.
+compaction, is retried the same way. Compaction holds both the reindex lock and the legacy
+inference lock. The legacy lock lets compaction defer to a materialization run on an older
+server during a rolling upgrade. A server's first check runs five minutes after it starts.
 `RDF_MAINTENANCE_MAX_DURATION_MINUTES` bounds how long a compaction, or the clear that starts a
 recreate run, may hold that pause. Both run under this budget rather than the per-request timeout:
 Fuseki cannot cancel a `CLEAR`, so a shorter budget would only abandon a clear that still completes.
@@ -660,21 +690,14 @@ credentials, and network reachability before increasing retries.
 
 ## Inference
 
-This section describes the in-process rule runs, which still run in this release. The plan for
-2.2, not yet built, is that OpenMetadata stops running rules itself and
-`RDF_MATERIALIZED_INFERENCE_ENABLED` becomes an ignored, deprecated setting. A reasoning provider
-will write each generation under `<baseUri>graph/inferred/<generation>/`, and a pointer graph will
-name the current one. Every such graph keeps the inferred prefix, so the asserted-only reads below
-stay unchanged. Each generation will add its size to the TDB2 database until the database is compacted
-(ADR:2026-11-23-reasoning-runs-in-an-external-provider-that-publishes-into-jena).
-
-Materialized inference is the only inference path. Set `RDF_MATERIALIZED_INFERENCE_ENABLED=true`, keep the asserted RDF rebuild current, and schedule `RdfInferenceApp`. Rules write to durable per-rule named graphs in Fuseki and expose dirty state, last materialization time, triple count, and error details through the inference status APIs. SPARQL queries see that output when they request `inferenceLevel=custom`.
+OpenMetadata 2.2.0 retires scheduled and on-demand inference runs and the `/v1/rdf/rules` admin API.
+Upgrades preserve the per-rule named graphs in Fuseki and their stored rule records. With
+`RDF_MATERIALIZED_INFERENCE_ENABLED=true`, SPARQL queries can read existing graphs using
+`inferenceLevel=custom`. The Ontology Explorer uses the stored records to explain previously
+inferred facts. Those facts reflect the last materialization and can become stale as source facts
+change. See ADR:2026-12-10-retire-the-rdf-inference-app-and-rule-api.
 
 `inferenceLevel=none`, the default, reads asserted data only. Fuseki's union default graph also holds the rule graphs (`<baseUri>graph/inferred/<rule>`), so while materialized inference is enabled OpenMetadata runs such a query with every other named graph as its dataset (`FROM` and `FROM NAMED`). The complete-lineage endpoint, the RDF insights and the agent SPARQL endpoint read asserted data the same way. A query that declares its own `FROM` or `FROM NAMED` runs as written. Each server reads the graph list from Fuseki and relists after its own write names a graph the list lacks, or after a blue/green promotion; a background refresh every two minutes picks up graphs created by another server or written to Fuseki directly, so those can be missing from `none` results until then. Inferred graphs are never included (ADR:2026-10-11-asserted-only-rdf-reads-name-every-non-inferred-graph). Jena evaluates a query over several `FROM` graphs through a read-only union view rather than TDB2's native union default graph, so expect `none` queries over large datasets to cost more than `custom` ones. Disabling materialized inference does not empty the rule graphs: clear `graph/inferred/*` first, or `none` queries include them again.
-
-A run recomputes the whole rule bundle whenever any rule is dirty, because rules read each other's conclusions; a requested rule name only has to exist. The run empties every rule graph, then applies the enabled rules in passes until a pass derives nothing new, so conclusions of facts removed since the last run disappear. While a run is in progress, `custom` queries see an incomplete closure. A run that needs more than 64 passes fails and leaves its rules dirty, as does any rule the store rejects. Changes that arrive during a run, whether graph writes or rule edits, keep the affected rules dirty for the next run. When a run runs out of passes after such changes, the growing input rather than the rules kept it from converging: it stops without recording an error, leaves every rule dirty, and ends `STOPPED` (`409` on demand).
-
-Only one run executes at a time across the cluster. A scheduled run that finds another in progress ends `STOPPED`; an on-demand `POST /v1/rdf/rules/materialize` returns `409`. The run holds a five-minute lease in `rdf_reindex_lock`, renewed every 30 seconds, so a server that stops mid-run blocks others for at most five minutes. A run whose lease another server takes over, for example after its renewals stalled past the expiry, stops at its next update and leaves the rule status to the run that took over, ending `STOPPED` (`409` on demand). A run that stops waiting for an update at `requestTimeoutMs` keeps its lease until it expires instead of releasing it, because Fuseki may still be applying that update; keep `arq:updateTimeout` well under five minutes so the update ends first. Deleting a rule empties its graph at once, or through the next run when one is in progress. The `transitive-lineage-closure` starter rule ships disabled, because it stores every ancestor/descendant pair; prefer `prov:wasDerivedFrom+` anchored to the assets in question. Stored rules that no longer pass validation are disabled before they next run, with the reason in their `lastError`.
 
 OpenMetadata no longer runs reasoners in its own process. `RDF_INFERENCE_ENABLED`, `RDF_DEFAULT_INFERENCE_LEVEL`, and `RDF_MAX_IN_MEMORY_INFERENCE_TRIPLES` are ignored, with a startup warning when `RDF_INFERENCE_ENABLED` is set, and SPARQL requests for `rdfs` or `owl` inference return `503`. Use SPARQL 1.1 property paths for request-specific traversal; they execute inside Fuseki without copying the graph.
 The complete-lineage endpoint intentionally does not impose a row limit on its property-path query.

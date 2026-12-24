@@ -59,6 +59,7 @@ test.describe(
   'User Approval Workflow - Context Center Article',
   { tag: ['@Governance', '@workflow'] },
   () => {
+    // Stays in Playwright: needs the real Flowable engine: a deployed approval workflow moving the article through review across two signed-in users
     test('Context Center article reviewer approval flow', async ({
       page,
       dataConsumerPage,

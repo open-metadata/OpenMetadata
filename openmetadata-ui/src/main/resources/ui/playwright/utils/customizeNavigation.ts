@@ -14,30 +14,12 @@ import { expect, Page } from '@playwright/test';
 import { SidebarItem, SIDEBAR_LIST_ITEMS } from '../constant/sidebar';
 import { PersonaClass } from '../support/persona/PersonaClass';
 
-const NAV_ITEMS = [
-  'Explore',
-  'Lineage',
-  'Observability',
-  'Data Quality',
-  'Incident Manager',
-  'Alerts',
-  'Insights',
-  'Data Marketplace',
-  'Govern',
-  'Glossary',
-  'Classification',
-  'Metrics',
-];
-
-export const checkDefaultStateForNavigationTree = async (page: Page) => {
-  for (const item of NAV_ITEMS) {
-    const navRow = page
-      .getByTestId('page-layout-v1')
-      .getByRole('row', { name: item, exact: true });
-
-    await expect(navRow).toBeVisible();
-    await expect(navRow.getByRole('switch')).toBeChecked();
-  }
+export const selectPersona = async (page: Page, persona: PersonaClass) => {
+  await page.getByTestId('dropdown-profile').click();
+  await page
+    .getByTestId('persona-label')
+    .getByText(persona.data.displayName)
+    .click();
 };
 
 export const validateLeftSidebarWithHiddenItems = async (
@@ -63,32 +45,23 @@ export const validateLeftSidebarWithHiddenItems = async (
         // Wait for dropdown to expand - wait for any child item of the parent to be visible
         // This confirms the dropdown has fully expanded before checking specific items
         // For Observability, wait for at least one of its children to be visible
-        const anyChildInDropdown = page
-          .locator(`[data-testid="left-sidebar"]`)
-          .locator(`[data-testid^="app-bar-item-"]`)
-          .first();
+        await expect(
+          page
+            .getByTestId('left-sidebar')
+            .locator(`[data-testid^="app-bar-item-"]`)
+            .filter({ visible: true })
+        ).not.toHaveCount(0);
 
-        await expect(anyChildInDropdown).toBeVisible(); // Ensure at least one child is visible before proceeding
-
-        const childElement = page
-          .locator(`[data-testid="app-bar-item-${items[1]}"]`)
-          .first();
+        // The submenu renders outside the sidebar, and a hidden item may stay
+        // mounted but invisible, so only visible copies count.
+        const visibleChild = page
+          .getByTestId(`app-bar-item-${items[1]}`)
+          .filter({ visible: true });
 
         if (hiddenItems.includes(items[1])) {
-          // For hidden items, they are filtered out from DOM entirely by filterHiddenNavigationItems
-          // Check if element exists in DOM
-          const elementCount = await childElement.count();
-
-          if (elementCount > 0) {
-            // If element exists, it should not be visible
-            await expect(childElement).not.toBeVisible();
-          }
-          // If count is 0, element doesn't exist (expected for hidden items filtered from DOM)
+          await expect(visibleChild).toHaveCount(0);
         } else {
-          // For visible items, wait for them to be visible (with timeout)
-          await childElement.waitFor({ state: 'visible', timeout: 5000 });
-
-          await expect(childElement).toBeVisible();
+          await expect(visibleChild).not.toHaveCount(0);
         }
 
         await page.click(`[data-testid="${items[0]}"]`);
@@ -108,12 +81,4 @@ export const validateLeftSidebarWithHiddenItems = async (
       }
     }
   }
-};
-
-export const selectPersona = async (page: Page, persona: PersonaClass) => {
-  await page.getByTestId('dropdown-profile').click();
-  await page
-    .getByTestId('persona-label')
-    .getByText(persona.data.displayName)
-    .click();
 };

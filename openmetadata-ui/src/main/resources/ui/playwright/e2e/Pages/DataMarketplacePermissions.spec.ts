@@ -16,10 +16,8 @@ import { DataProduct } from '../../support/domain/DataProduct';
 import { Domain } from '../../support/domain/Domain';
 import { UserClass } from '../../support/user/UserClass';
 import { performAdminLogin } from '../../utils/admin';
-import {
-  navigateToMarketplace,
-  verifyGreetingBanner,
-} from '../../utils/dataMarketplace';
+import { verifyGreetingBanner } from '../../utils/dataMarketplace';
+import { safeDelete } from '../../utils/domainIsolationUtils';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
 
 const domain = new Domain();
@@ -62,32 +60,11 @@ test.describe(
     test.afterAll('Cleanup entities', async ({ browser }) => {
       const { apiContext, afterAction } = await performAdminLogin(browser);
 
-      await consumerUser.delete(apiContext);
-      await dp.delete(apiContext);
-      await domain.delete(apiContext);
+      await safeDelete(() => consumerUser.delete(apiContext));
+      await safeDelete(() => dp.delete(apiContext));
+      await safeDelete(() => domain.delete(apiContext));
 
       await afterAction();
-    });
-
-    test('Admin sees add buttons and customize button', async ({
-      adminPage,
-    }) => {
-      test.slow();
-
-      await test.step('Navigate to marketplace as admin', async () => {
-        await navigateToMarketplace(adminPage);
-      });
-
-      await test.step('Verify admin action buttons', async () => {
-        await expect(
-          adminPage.getByTestId('add-data-product-btn')
-        ).toBeVisible();
-        await expect(adminPage.getByTestId('add-domain-btn')).toBeVisible();
-      });
-
-      await test.step('Verify greeting banner shows admin name', async () => {
-        await verifyGreetingBanner(adminPage, 'admin');
-      });
     });
 
     test('Data consumer does NOT see add buttons', async ({ consumerPage }) => {

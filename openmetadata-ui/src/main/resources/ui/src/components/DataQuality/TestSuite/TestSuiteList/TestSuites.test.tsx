@@ -603,14 +603,19 @@ describe('TestSuites component', () => {
     });
   });
 
-  it('should render no data placeholder, if there is no permission', async () => {
+  it('should render the empty state, not a permission screen, when the list API refuses a caller without a view grant', async () => {
     testSuitePermission[Operation.ViewAll] = false;
+    (getListTestSuitesBySearch as jest.Mock).mockRejectedValueOnce({
+      response: { status: 403 },
+    });
 
     render(<TestSuites />, { wrapper: MemoryRouter });
 
+    expect(await screen.findByTestId('empty-placeholder')).toBeInTheDocument();
+    expect(getListTestSuitesBySearch).toHaveBeenCalledTimes(1);
     expect(
-      await screen.findByTestId('permission-error-placeholder')
-    ).toBeInTheDocument();
+      screen.queryByTestId('permission-error-placeholder')
+    ).not.toBeInTheDocument();
   });
 
   it('should render table rows with name, tests, success and owner cells', async () => {
@@ -679,6 +684,100 @@ describe('TestSuites component', () => {
     expect(
       screen.queryByTestId('empty-placeholder-action-new-bundle-suite')
     ).not.toBeInTheDocument();
+  });
+
+  it('should show the no-data (not filtered) empty state when the URL only carries paging params', async () => {
+    // Reproduction for the paging-keys-treated-as-filters bug: a bookmarked/
+    // shared paginated URL with no filter keys must still render the true
+    // no-data placeholder ("No table suites yet"), not the filtered one.
+    mockLocation.search = '?currentPage=2&pageSize=15';
+    (getListTestSuitesBySearch as jest.Mock).mockImplementationOnce(() =>
+      Promise.resolve({ data: [], paging: { total: 0 } })
+    );
+
+    render(<TestSuites />);
+
+    expect(
+      await screen.findByText('message.no-table-suites-yet')
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText('message.no-matching-test-suites')
+    ).not.toBeInTheDocument();
+  });
+
+  it('should keep the New Bundle Suite CTA visible on the bundle sub-tab when the URL only carries paging params', async () => {
+    // The CTA must remain available exactly when a new user on an empty instance
+    // lands on a paginated URL — paging keys are not filters.
+    mockLocation.search = '?currentPage=2&pageSize=15';
+    (useParams as jest.Mock).mockReturnValue({
+      tab: 'test-cases',
+      subTab: 'bundle-suites',
+    });
+    mockDataQualityContext.createActions = {
+      canCreateBundleSuite: true,
+      onAddBundleSuite: mockOnAddBundleSuite,
+    };
+    (getListTestSuitesBySearch as jest.Mock).mockImplementationOnce(() =>
+      Promise.resolve({ data: [], paging: { total: 0 } })
+    );
+
+    render(<TestSuites />);
+
+    expect(
+      await screen.findByTestId('empty-placeholder-action-new-bundle-suite')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('message.no-bundle-suites-yet')
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText('message.no-matching-test-suites')
+    ).not.toBeInTheDocument();
+  });
+
+  it('should show the filtered empty state when a real filter is set alongside paging params', async () => {
+    // A genuine filter key keeps the filtered placeholder, even with paging
+    // params present — filters and paging must be evaluated independently.
+    mockLocation.search = '?searchValue=sales&currentPage=2&pageSize=15';
+    (getListTestSuitesBySearch as jest.Mock).mockImplementationOnce(() =>
+      Promise.resolve({ data: [], paging: { total: 0 } })
+    );
+
+    render(<TestSuites />);
+
+    expect(
+      await screen.findByText('message.no-matching-test-suites')
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText('message.no-table-suites-yet')
+    ).not.toBeInTheDocument();
+  });
+
+  it('should treat a malformed owner as no filter on an empty instance', async () => {
+    mockLocation.search = '?owner=bad';
+    mockDataQualityContext.createActions = {
+      canCreateBundleSuite: true,
+      onAddBundleSuite: mockOnAddBundleSuite,
+    };
+    (getListTestSuitesBySearch as jest.Mock)
+      .mockResolvedValueOnce({ data: [], paging: { total: 0 } })
+      .mockResolvedValueOnce({ data: [], paging: { total: 0 } });
+
+    const { unmount } = render(<TestSuites />);
+
+    expect(
+      await screen.findByText('message.no-table-suites-yet')
+    ).toBeInTheDocument();
+
+    unmount();
+    (useParams as jest.Mock).mockReturnValue({
+      tab: 'test-cases',
+      subTab: 'bundle-suites',
+    });
+    render(<TestSuites />);
+
+    expect(
+      await screen.findByTestId('empty-placeholder-action-new-bundle-suite')
+    ).toBeInTheDocument();
   });
 
   it('should not render pagination when there are no test suites', async () => {

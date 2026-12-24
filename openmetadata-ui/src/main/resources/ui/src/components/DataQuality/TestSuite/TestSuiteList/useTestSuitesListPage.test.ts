@@ -176,11 +176,10 @@ describe('useTestSuitesListPage', () => {
     expect(value.currentPage).toBe(1);
     expect(value.pageSize).toBe(10);
     expect(value.showPagination).toBe(false);
-    // tab/subTab default from useParams (mocked to {}) to the enum defaults;
-    // params reflects the (empty) parsed query string.
+    // tab/subTab default from useParams (mocked to {}) to the enum defaults.
     expect(value.tab).toBe(DataQualityPageTabs.TEST_CASES);
     expect(value.subTab).toBe(DataQualitySubTabs.TABLE_SUITES);
-    expect(value.params).toEqual({});
+    expect(value.hasActiveFilters).toBe(false);
   });
 
   it('should mark the name column as sortable in the column list', async () => {
@@ -230,7 +229,7 @@ describe('useTestSuitesListPage', () => {
     );
   });
 
-  it('should not fetch and should stop loading when view permission is absent', async () => {
+  it('should fetch without a resource-level view grant', async () => {
     (usePermissionProvider as jest.Mock).mockReturnValue({
       permissions: { testSuite: {} },
     });
@@ -240,7 +239,7 @@ describe('useTestSuitesListPage', () => {
 
       await waitFor(() => expect(result.current.isLoading).toBe(false));
 
-      expect(mockGetListTestSuitesBySearch).not.toHaveBeenCalled();
+      expect(mockGetListTestSuitesBySearch).toHaveBeenCalledTimes(1);
     } finally {
       (usePermissionProvider as jest.Mock).mockReturnValue({
         permissions: { testSuite: { ViewAll: true, ViewBasic: true } },

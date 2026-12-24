@@ -16,8 +16,11 @@ package org.openmetadata.service.cache;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
+import org.mockito.Mockito;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.jdbi3.ListFilter;
 
@@ -147,5 +150,42 @@ class ListCountCacheTest {
             .addQueryParam("root", "true")
             .addQueryParam("service", "aws_s3");
     assertEquals(ListCountCache.hashFilter(ab), ListCountCache.hashFilter(ba));
+  }
+
+  @Test
+  void disabledTtlAlwaysComputesTheCount() {
+    final CacheConfig config = new CacheConfig();
+    config.listCountTtlSeconds = 0;
+    final ListFilter filter = new ListFilter(Include.NON_DELETED);
+    try (MockedStatic<CacheBundle> bundle = Mockito.mockStatic(CacheBundle.class)) {
+      bundle.when(CacheBundle::getCacheProvider).thenReturn(new InMemoryCacheProvider());
+      bundle.when(CacheBundle::getCacheConfig).thenReturn(config);
+      assertEquals(1, ListCountCache.getOrCompute("table", filter, () -> 1));
+      assertEquals(2, ListCountCache.getOrCompute("table", filter, () -> 2));
+    }
+  }
+
+  @Test
+  void aCountScopedToTheCallerIsNeitherReadFromNorWrittenToTheSharedCache() {
+    final CacheProvider provider = new InMemoryCacheProvider();
+    ListFilter shared = new ListFilter(Include.NON_DELETED);
+    ListFilter scoped =
+        new ListFilter(Include.NON_DELETED) {
+          @Override
+          public boolean isScopedToCaller() {
+            return true;
+          }
+        };
+
+    try (MockedStatic<CacheBundle> bundle = Mockito.mockStatic(CacheBundle.class)) {
+      bundle.when(CacheBundle::getCacheProvider).thenReturn(provider);
+      bundle.when(CacheBundle::getCacheConfig).thenReturn(new CacheConfig());
+
+      assertEquals(999, ListCountCache.getOrCompute("table", shared, () -> 999));
+      assertEquals(7, ListCountCache.getOrCompute("table", scoped, () -> 7));
+      assertEquals(
+          999,
+          ListCountCache.getOrCompute("table", shared, () -> fail("Expected cached shared count")));
+    }
   }
 }

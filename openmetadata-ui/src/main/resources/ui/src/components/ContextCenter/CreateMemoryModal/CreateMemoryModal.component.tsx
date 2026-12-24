@@ -35,7 +35,7 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import {
-  Database01,
+  Database,
   Edit01,
   FileLock02,
   InfoCircle,
@@ -273,7 +273,7 @@ const LinkedAssetsReadOnly: FC<{
 
 const VISIBILITY_ICON_MAP = {
   Share07: <Share07 size={12} />,
-  Database01: <Database01 size={12} />,
+  Database: <Database size={12} />,
   FileLock02: <FileLock02 size={12} />,
 };
 
@@ -291,9 +291,9 @@ const MemoryModalHeader: FC<MemoryModalHeaderProps> = ({
     </div>
     <div className="tw:flex tw:flex-col tw:gap-0.5 tw:flex-1">
       <div className="tw:max-w-112">
-        <Typography ellipsis size="text-lg" weight="semibold">
+        <Dialog.Title ellipsis size="text-lg">
           {modalTitle}
-        </Typography>
+        </Dialog.Title>
       </div>
       {memoryToEdit?.owners?.[0]?.name && (
         <Box align="center" gap={1} wrap="wrap">
@@ -557,6 +557,7 @@ const MemoryVisibilityRow: FC<{
             {isEditingVisibility || !memoryToEdit ? (
               <div className="tw:flex tw:items-center tw:gap-2">
                 <Select
+                  aria-label={t('label.visibility')}
                   className="tw:flex-1"
                   data-testid="memory-visibility-select"
                   fontSize="sm"
@@ -1241,6 +1242,7 @@ const CreateMemoryModal: FC<CreateMemoryModalProps> = ({
     if (memoryTab === 'edit') {
       return (
         <TextArea
+          aria-label={t(MEMORY_LABEL_KEY)}
           data-testid="memory-content-input"
           placeholder={t(
             contextCenterClassBase.getMemoryPromptTranslationKey()
@@ -1277,7 +1279,6 @@ const CreateMemoryModal: FC<CreateMemoryModalProps> = ({
         <Dialog
           data-testid="memory-modal"
           showCloseButton={!decidingStatus}
-          title=""
           width={600}
           onClose={handleClose}>
           <Dialog.Content className="tw:p-0! tw:min-h-[92vh]">

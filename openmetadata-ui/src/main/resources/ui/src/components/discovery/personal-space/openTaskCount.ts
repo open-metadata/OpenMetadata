@@ -23,9 +23,9 @@ const OPEN_TASK_COUNT_STALE_TIME = 30 * 1000;
 export const openTaskCountQuery = (userId?: string) => ({
   queryKey: [...INBOX_OPEN_TASK_COUNT_QUERY_KEY, userId],
   queryFn: () =>
-    listMyVisibleTasks({ limit: 1, statusGroup: TaskStatusGroup.Open })
-      .then((res) => res.paging?.total ?? 0)
-      .catch(() => 0),
+    listMyVisibleTasks({ limit: 1, statusGroup: TaskStatusGroup.Open }).then(
+      (res) => res.paging?.total ?? 0
+    ),
   enabled: Boolean(userId),
   staleTime: OPEN_TASK_COUNT_STALE_TIME,
 });

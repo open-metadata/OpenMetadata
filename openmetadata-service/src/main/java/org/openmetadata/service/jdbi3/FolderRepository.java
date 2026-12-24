@@ -201,7 +201,11 @@ public class FolderRepository extends EntityRepository<Folder> {
         (ContextFileRepository)
             Entity.getEntityRepository(ContextFileRepository.CONTEXT_FILE_ENTITY);
     return fileRepo
-        .get(null, childIds, fileRepo.getFields(ContextFileResource.FIELDS), Include.NON_DELETED)
+        .get(
+            null,
+            childIds,
+            fileRepo.getFields(ContextFileResource.FOLDER_CONTENT_FIELDS),
+            Include.NON_DELETED)
         .stream()
         .sorted(Comparator.comparing(ContextFile::getName))
         .toList();

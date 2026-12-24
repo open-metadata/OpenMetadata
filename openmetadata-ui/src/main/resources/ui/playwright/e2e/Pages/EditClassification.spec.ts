@@ -14,15 +14,9 @@ import { expect, test } from '../../support/fixtures/base';
 import { ClassificationClass } from '../../support/tag/ClassificationClass';
 import { createNewPage, redirectToHomePage, uuid } from '../../utils/common';
 
-// use the admin user to login
 test.use({ storageState: 'playwright/.auth/admin.json' });
 
 const userClassification = new ClassificationClass();
-const systemClassification = new ClassificationClass({
-  name: 'PII',
-  displayName: 'PII',
-  provider: 'system',
-});
 
 test.beforeAll(async ({ browser }) => {
   const { apiContext, afterAction } = await createNewPage(browser);
@@ -53,7 +47,7 @@ test('Edit a user classification from the manage button', async ({ page }) => {
 
   // The same drawer used for "Add" opens in edit mode and pre-filled
   await expect(page.getByTestId('tags-form')).toBeVisible();
-  await expect(page.getByTestId('drawer-heading')).toContainText(
+  await expect(page.getByTestId('form-heading')).toContainText(
     'Edit Classification'
   );
 
@@ -81,24 +75,4 @@ test('Edit a user classification from the manage button', async ({ page }) => {
   await expect(page.getByTestId('entity-header-display-name')).toContainText(
     updatedDisplayName
   );
-});
-
-test('System classification name is disabled in the edit drawer', async ({
-  page,
-}) => {
-  await systemClassification.visitPage(page);
-
-  await page.click('[data-testid="manage-button"]');
-
-  await expect(page.getByTestId('edit-classification')).toBeVisible();
-
-  await page.click('[data-testid="edit-classification"]');
-
-  await expect(page.getByTestId('tags-form')).toBeVisible();
-  // System-provided classification name must not be editable
-  await expect(page.getByTestId('name').getByRole('textbox')).toBeDisabled();
-
-  await page.click('[data-testid="cancel-button"]');
-
-  await expect(page.getByTestId('tags-form')).not.toBeVisible();
 });

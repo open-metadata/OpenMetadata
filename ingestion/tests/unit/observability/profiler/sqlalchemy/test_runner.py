@@ -214,6 +214,29 @@ class RunnerTest(TestCase):
         self.raw_runner.profile_sample_query = None
 
 
+@pytest.mark.parametrize("method", ["select_first_from_table", "select_all_from_table"])
+@pytest.mark.parametrize(
+    "sample_query",
+    [
+        "DELETE FROM users",
+        "DROP TABLE users",
+        "SELECT name FROM users; DROP TABLE users",
+        "SELECT pg_read_file('/etc/passwd') AS name",
+        "WITH changed AS (UPDATE users SET age = 0 RETURNING *) SELECT name FROM changed",
+    ],
+)
+def test_select_from_unsafe_profile_query(method, sample_query):
+    from sqlalchemy.orm import Session
+
+    with Session(create_engine("sqlite://")) as session:
+        runner = QueryRunner(session, User, User, profile_sample_query=sample_query)
+
+        with pytest.raises(RuntimeError, match="SQL expression is not safe"):
+            getattr(runner, method)(Column(User.name.name))
+
+        assert not session.in_transaction()
+
+
 @pytest.mark.parametrize("raw_kind", ["table", "orm"])
 def test_table_reference_uses_raw_physical_table(raw_kind):
     from sqlalchemy import MetaData, Table

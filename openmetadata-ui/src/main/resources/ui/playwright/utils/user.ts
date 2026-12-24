@@ -254,16 +254,18 @@ export const editDisplayName = async (page: Page, editedUserName: string) => {
   await page.getByTestId('displayName-input').click();
   await page.keyboard.press('Control+A');
   await page.keyboard.type(editedUserName);
-  const saveResponse = page.waitForResponse('/api/v1/users/*');
+  const saveResponse = page.waitForResponse(
+    (response) =>
+      response.url().includes('/api/v1/users/') &&
+      response.request().method() === 'PATCH'
+  );
   await profileEditModal.getByRole('button', { name: 'Save' }).click();
-  await saveResponse;
+  expect((await saveResponse).ok()).toBeTruthy();
 
   await expect(profileEditModal).not.toBeVisible();
-
-  // Verify the updated display name
-  const userName = await page.textContent('[data-testid="user-display-name"]');
-
-  expect(userName).toContain(editedUserName);
+  await expect(page.getByTestId('user-display-name')).toContainText(
+    editedUserName
+  );
 };
 
 export const handleAdminUpdateDetails = async (

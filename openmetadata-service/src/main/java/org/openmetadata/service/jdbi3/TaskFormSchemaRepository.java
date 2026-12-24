@@ -109,6 +109,13 @@ public class TaskFormSchemaRepository extends EntityRepository<TaskFormSchema> {
   }
 
   @Override
+  protected void postDelete(TaskFormSchema schema, boolean hardDelete) {
+    super.postDelete(schema, hardDelete);
+    // Otherwise tasks of its type and category stay bound to the deleted schema.
+    schemaCache.clear();
+  }
+
+  @Override
   public void setFields(TaskFormSchema schema, Fields fields, RelationIncludes includes) {
     // No relational fields to set
   }
@@ -371,6 +378,8 @@ public class TaskFormSchemaRepository extends EntityRepository<TaskFormSchema> {
     return switch (suggestionType.trim().toLowerCase(Locale.ROOT)) {
       case "description" -> Optional.of("DescriptionSuggestion");
       case "tag" -> Optional.of("TagSuggestion");
+      case "tableconstraint" -> Optional.of("TableConstraintSuggestion");
+      case "testcase" -> Optional.of("TestCaseSuggestion");
       default -> Optional.empty();
     };
   }

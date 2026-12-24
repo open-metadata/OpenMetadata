@@ -11,8 +11,7 @@
  *  limitations under the License.
  */
 
-import { ChevronRight } from '@openmetadata/ui-core-components/icons';
-import ReactDOM from 'react-dom';
+import ReactDOMServer from 'react-dom/server';
 import type { MentionSuggestionsItem } from '../components/ActivityFeed/FeedEditor/FeedEditor.interface';
 import { EntityUrlMapType, ENTITY_URL_MAP } from '../constants/Feeds.constants';
 import { EntityType } from '../enums/entity.enum';
@@ -24,9 +23,7 @@ import { getRandomColor } from './ColorUtils';
 import { getEntityBreadcrumbs } from './EntityBreadcrumbPureUtils';
 import { getEntityPlaceHolder } from './EntityDisplayPureUtils';
 import { getEntityName } from './EntityNameUtils';
-import { ENTITY_LINK_SEPARATOR } from './EntityPureUtils';
 import { buildMentionLink } from './FeedUtilsPure';
-import { t } from './i18next/LocalUtil';
 import {
   getImageWithResolutionAndFallback,
   ImageQuality,
@@ -135,7 +132,8 @@ export const userMentionItemWithAvatar = (
 
   const { color, character } = getRandomColor(item.name);
 
-  ReactDOM.render(
+  // quill-mention reads the element as soon as it is returned, so the markup is filled in synchronously.
+  wrapper.innerHTML = ReactDOMServer.renderToStaticMarkup(
     <div className="d-flex gap-2">
       <div className="mention-profile-image">
         {profileUrl ? (
@@ -157,38 +155,8 @@ export const userMentionItemWithAvatar = (
       <span className="d-flex items-center truncate w-56">
         {getEntityName(item)}
       </span>
-    </div>,
-    wrapper
+    </div>
   );
 
   return wrapper;
-};
-
-/**
- * if entity field is columns::name::description
- * return columns > name > description
- */
-export const getEntityFieldDisplay = (entityField: string) => {
-  if (entityField && entityField.length) {
-    const entityFields = entityField.split(ENTITY_LINK_SEPARATOR);
-    const separator = (
-      <span className="p-x-xss">
-        <ChevronRight
-          className="tw:mt-1 tw:cursor-default tw:text-quaternary tw:align-middle tw:shrink-0"
-          size={14}
-        />
-      </span>
-    );
-
-    return entityFields.map((field, i) => {
-      return (
-        <span key={`field-${field}`}>
-          {t(`label.${field}`, { defaultValue: field })}
-          {i < entityFields.length - 1 ? separator : null}
-        </span>
-      );
-    });
-  }
-
-  return null;
 };

@@ -178,6 +178,8 @@ export const useAssetSelectionState = ({
   const [totalCount, setTotalCount] = useState(0);
 
   const [isSaveLoading, setIsSaveLoading] = useState<boolean>(false);
+  // True only while a successful save waits for search to index it.
+  const [isRefreshPending, setIsRefreshPending] = useState(false);
   const [assetJobResponse, setAssetJobResponse] = useState<CSVExportResponse>();
   // Mirrors the in-flight job id for the socket listener, which would otherwise
   // close over a stale `assetJobResponse`.
@@ -193,6 +195,11 @@ export const useAssetSelectionState = ({
     useState<QueryFilterInterface>();
   const [filters, setFilters] = useState<ExploreQuickFilterField[]>([]);
   const latestFetchIdRef = useRef(0);
+  // The wait for search to index a save; cleared on unmount so a closed page
+  // does not refetch its assets.
+  const saveDelayRef = useRef<ReturnType<typeof setTimeout>>();
+  // A save can answer after the picker closed; its page callbacks must not run.
+  const isUnmountedRef = useRef(false);
 
   const { socket } = useWebSocketConnector();
 
@@ -201,17 +208,20 @@ export const useAssetSelectionState = ({
   // alone decides which names match.
   const searchText = exactName ? '' : search;
 
+  // The quick filters count options against this too, so they offer only types the list can show.
+  const assetsFilter = useMemo(
+    () => getCombinedQueryFilterObject(queryFilter, assetsFilterFor(type)),
+    [queryFilter, type]
+  );
+
   const combinedQueryFilter = useMemo(
     () =>
       getCombinedQueryFilterObject(
-        getCombinedQueryFilterObject(
-          queryFilter,
-          quickFilterQuery,
-          assetsFilterFor(type)
-        ),
+        assetsFilter,
+        quickFilterQuery,
         exactName ? exactNameFilterFor(exactName) : undefined
       ),
-    [queryFilter, quickFilterQuery, type, exactName]
+    [assetsFilter, quickFilterQuery, exactName]
   );
 
   const fetchEntities = useCallback(
@@ -313,6 +323,15 @@ export const useAssetSelectionState = ({
   }, [type, entityFqn]);
 
   useEffect(() => {
+    isUnmountedRef.current = false;
+
+    return () => {
+      isUnmountedRef.current = true;
+      clearTimeout(saveDelayRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
     const dropdownItems = getAssetsPageQuickFilters(type);
 
     setFilters(
@@ -336,6 +355,10 @@ export const useAssetSelectionState = ({
   useEffect(() => {
     if (open) {
       fetchCurrentEntity().catch((err) => showErrorToast(err as AxiosError));
+    } else {
+      // A drawer stays mounted while closed, so a selection left from the last
+      // save or cancel would be sent again with the next one.
+      setSelectedItems(undefined);
     }
   }, [open, fetchCurrentEntity]);
 
@@ -394,14 +417,17 @@ export const useAssetSelectionState = ({
 
   const processSaveResponse = useCallback(
     async (res: unknown) => {
+      if (isUnmountedRef.current) {
+        return;
+      }
       if (isUndefined((res as CSVExportResponse).jobId)) {
         if ((res as BulkOperationResult).status === Status.Success) {
+          setIsRefreshPending(true);
           await new Promise((resolve) => {
-            setTimeout(() => {
-              resolve('');
-              onSave?.();
-            }, ES_UPDATE_DELAY);
+            saveDelayRef.current = setTimeout(resolve, ES_UPDATE_DELAY);
           });
+          setIsRefreshPending(false);
+          onSave?.();
           onCancel?.();
         } else {
           setFailedStatus(res as BulkOperationResult);
@@ -711,7 +737,8 @@ export const useAssetSelectionState = ({
   }, [socket, handleTerminalActivity]);
 
   return {
-    assetsFilter: assetsFilterFor(type),
+    assetsFilter,
+    activeFilter,
     activeEntity,
     search,
     setSearch,
@@ -724,6 +751,7 @@ export const useAssetSelectionState = ({
     selectedItems,
     isLoading,
     isSaveLoading,
+    isRefreshPending,
     assetJobResponse,
     aggregations,
     quickFilterQuery,

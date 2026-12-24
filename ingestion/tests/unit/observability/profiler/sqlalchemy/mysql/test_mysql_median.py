@@ -99,6 +99,20 @@ class TestMySQLMedianSQL:
 
         assert "`Signal`" in sql_string, f"Q3 (0.75): Table name should be escaped.\nGenerated SQL: {sql_string}"
 
+    @pytest.mark.parametrize("percentile", [0.25, 0.5, 0.75])
+    @pytest.mark.parametrize(
+        ("dimension_args", "expected_filter"),
+        [
+            ((), "FROM `Signal` WHERE value IS NOT NULL"),
+            (("customer_id",), "WHERE median_inner.`customer_id` = `Signal`.`customer_id` AND value IS NOT NULL"),
+        ],
+    )
+    def test_percentile_excludes_nulls_before_ranking(self, mysql_engine, percentile, dimension_args, expected_filter):
+        median_expr = MedianFn(Signal.value, "Signal", percentile, *dimension_args)
+        compiled = median_expr.compile(dialect=mysql_engine.dialect, compile_kwargs={"literal_binds": True})
+
+        assert f"{expected_filter} ) temp" in " ".join(str(compiled).split())
+
     def test_median_with_multiple_reserved_words(self, mysql_engine):
         """Test with various MySQL reserved words as table names"""
         reserved_words = ["Signal", "Order", "Group", "Select", "Create", "Table"]

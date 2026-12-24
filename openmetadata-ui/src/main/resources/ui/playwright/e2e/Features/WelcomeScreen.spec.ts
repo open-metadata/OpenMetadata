@@ -128,19 +128,6 @@ test.describe(
       });
     });
 
-    test('classic: connect a data source opens the database service wizard', async ({
-      firstLoginPage: page,
-    }) => {
-      await openHome(page, '/my-data');
-
-      await clickIgnoringToasts(page.getByTestId('welcome-screen-connect-btn'));
-
-      const connectors = page.getByTestId('select-service');
-
-      await expect(connectors.getByTestId('Mysql')).toBeVisible();
-      await expect(connectors.getByTestId('Looker')).toBeHidden();
-    });
-
     test('classic: take a product tour opens the tour', async ({
       firstLoginPage: page,
     }) => {

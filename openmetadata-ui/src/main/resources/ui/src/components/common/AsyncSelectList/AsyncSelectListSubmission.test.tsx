@@ -155,3 +155,33 @@ it('submits removal of the last selected tag even when no options are available'
     expect(screen.getByTestId('saved-tags')).toHaveTextContent('{"tags":[]}')
   );
 });
+
+describe('a typed search waiting on its debounce', () => {
+  beforeEach(() => jest.useFakeTimers());
+
+  afterEach(() => jest.useRealTimers());
+
+  it.each([
+    { when: 'runs while the list is mounted', unmountFirst: false },
+    { when: 'is dropped once the list unmounts', unmountFirst: true },
+  ])('$when', ({ unmountFirst }) => {
+    const fetchOptions = jest
+      .fn()
+      .mockResolvedValue({ data: [], paging: { total: 0 } });
+    const { unmount } = render(<AsyncSelectList fetchOptions={fetchOptions} />);
+
+    fireEvent.change(screen.getByRole('combobox'), {
+      target: { value: 'PII' },
+    });
+    if (unmountFirst) {
+      unmount();
+    }
+    act(() => {
+      jest.runOnlyPendingTimers();
+    });
+
+    expect(fetchOptions.mock.calls.map(([query]) => query)).toEqual(
+      unmountFirst ? [''] : ['', 'PII']
+    );
+  });
+});

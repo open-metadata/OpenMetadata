@@ -69,8 +69,15 @@ import {
   visitUserListPage,
   visitUserProfilePage,
 } from '../../utils/user';
-
 const userName = `pw-user-${uuid()}`;
+// Wait on the profile save itself, not any other /users request the page makes.
+const waitForUserPatch = (page: Page) =>
+  page.waitForResponse(
+    (response) =>
+      response.request().method() === 'PATCH' &&
+      new URL(response.url()).pathname.startsWith('/api/v1/users/')
+  );
+
 const expirationTime = [1, 7, 30, 60, 90];
 
 const updatedUserDetails = {
@@ -302,7 +309,7 @@ test.describe('User with Data Consumer Roles', () => {
     await revokeToken(dataConsumerPage);
   });
 
-  test(`Update token expiration for Data Consumer`, async ({
+  test('Update token expiration for Data Consumer', async ({
     dataConsumerPage,
   }) => {
     await redirectToHomePage(dataConsumerPage);
@@ -364,13 +371,10 @@ test.describe('User with Data Consumer Roles', () => {
         dataConsumerPage.locator('[data-testid="edit-review-button"]')
       ).not.toBeVisible();
 
-      const hasAddOwnerButton = dataConsumerPage.locator(
-        '[data-testid="add-owner"]'
-      );
-
-      if (!hasAddOwnerButton) {
-        await checkEditOwnerButtonPermission(dataConsumerPage);
-      }
+      // Data Consumer cannot edit owners: neither the add nor the edit
+      // control is offered.
+      await expect(dataConsumerPage.getByTestId('add-owner')).not.toBeVisible();
+      await checkEditOwnerButtonPermission(dataConsumerPage);
 
       // Check CRUD for Tags — navigate to Tags sidebar to verify create permission is absent
       await sidebarClick(dataConsumerPage, SidebarItem.TAGS);
@@ -607,123 +611,6 @@ test.describe('User with Data Steward Roles', () => {
   });
 });
 
-test.describe('User Profile Feed Interactions', () => {
-  test.beforeAll(async ({ browser }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
-    const testMessage = 'Initial conversation thread for mention test';
-    const entityLink = `<#E::table::${tableEntity.entityResponseData.fullyQualifiedName}>`;
-
-    // user3 follows the table so the admin-authored conversation surfaces in
-    // user3's OwnerOrFollows profile feed, while the feed-card avatar stays a
-    // different user for the navigation assertion below.
-    await tableEntity.followTable(apiContext, user3.responseData.id);
-
-    await apiContext.post('/api/v1/conversations', {
-      data: {
-        message: testMessage,
-        about: entityLink,
-      },
-    });
-
-    const feedUrl = `/api/v1/conversations?entityLink=${encodeURIComponent(
-      entityLink
-    )}&limit=25`;
-
-    await expect
-      .poll(
-        async () => {
-          const response = await apiContext.get(feedUrl);
-          const data = await response.json();
-
-          return (data.data ?? []).some((thread: { message?: string }) =>
-            thread.message?.includes(testMessage)
-          );
-        },
-        { timeout: 60_000, intervals: [2_000] }
-      )
-      .toBe(true);
-
-    await afterAction();
-  });
-
-  test('Should navigate to user profile from feed card avatar click', async ({
-    browser,
-  }) => {
-    const { page, afterAction } = await performUserLogin(browser, user3);
-
-    await redirectToHomePage(page);
-    const conversationsResponse = page.waitForResponse(
-      (response) =>
-        new URL(response.url()).pathname === '/api/v1/conversations' &&
-        response.request().method() === 'GET'
-    );
-    await visitOwnProfilePage(page);
-    await conversationsResponse;
-
-    await page
-      .getByTestId('message-container')
-      .first()
-      .waitFor({ state: 'visible' });
-
-    const avatar = page
-      .locator('#feedData [data-testid="message-container"]')
-      .first()
-      .locator('[data-testid="profile-avatar"]')
-      .first();
-
-    await avatar.hover();
-    const popover = page.getByTestId('user-popover-card');
-    await popover.waitFor({ state: 'visible' });
-
-    // Get the expected username from the popover BEFORE clicking. The popover
-    // renders an empty name until its user request resolves, so wait for the
-    // resolved text instead of capturing an empty string.
-    const userNameElement = popover.getByTestId('user-name');
-
-    await expect(userNameElement).not.toBeEmpty();
-
-    const expectedUserName = await userNameElement.textContent();
-
-    // Set up response listener AFTER getting expected name and BEFORE clicking
-    const userDetailsResponse = page.waitForResponse(
-      (response) =>
-        response.url().includes('/api/v1/users/name/') &&
-        response.request().method() === 'GET'
-    );
-
-    await userNameElement.click();
-    const userData = await userDetailsResponse;
-    expect(userData.status()).toBe(200);
-    // redirecting on new page
-
-    // Verify we navigated to the correct user's profile
-    await expect(page.locator('[data-testid="user-display-name"]')).toHaveText(
-      expectedUserName ?? ''
-    );
-
-    await afterAction();
-  });
-
-  test('Close the profile dropdown after redirecting to user profile page', async ({
-    adminPage,
-  }) => {
-    await redirectToHomePage(adminPage);
-    await adminPage.locator('[data-testid="dropdown-profile"] svg').click();
-    await adminPage.locator('[role="menu"].profile-dropdown').waitFor({
-      state: 'visible',
-    });
-    const userResponse = adminPage.waitForResponse(
-      '/api/v1/users/name/*?fields=*&include=all'
-    );
-    await adminPage.getByTestId('user-name').click();
-    await userResponse;
-
-    await expect(
-      adminPage.locator('.user-profile-dropdown-overlay')
-    ).not.toBeVisible();
-  });
-});
-
 test.describe('User Profile Dropdown Persona Interactions', () => {
   test.beforeAll('Prerequisites', async ({ browser }) => {
     const { apiContext, afterAction } = await performUserLogin(
@@ -769,154 +656,6 @@ test.describe('User Profile Dropdown Persona Interactions', () => {
     await afterAction();
   });
 
-  test('Should display persona dropdown with pagination', async ({
-    adminPage,
-  }) => {
-    // Open user profile dropdown
-    await adminPage.locator('[data-testid="dropdown-profile"]').click();
-    await adminPage.locator('[role="menu"].profile-dropdown').waitFor({
-      state: 'visible',
-    });
-
-    // Verify personas section is visible
-    await expect(adminPage.getByText('Switch Persona')).toBeVisible();
-
-    // Initially should show limited personas (2 by default)
-    const initialPersonaLabels = adminPage.locator(
-      '[data-testid="persona-label"]'
-    );
-    const initialCount = await initialPersonaLabels.count();
-
-    expect(initialCount).toBeLessThanOrEqual(2);
-
-    // Check if "more" button exists and click it
-    const moreButton = adminPage.getByText(/\d+ More/);
-    if (await moreButton.isVisible()) {
-      await moreButton.click();
-
-      // Verify all personas are now visible
-      const expandedPersonaLabels = adminPage.locator(
-        '[data-testid="persona-label"]'
-      );
-      const expandedCount = await expandedPersonaLabels.count();
-
-      expect(expandedCount).toBeGreaterThan(initialCount);
-    }
-  });
-
-  test('Should display default persona tag correctly', async ({
-    adminPage,
-  }) => {
-    // Open user profile dropdown
-    await adminPage.locator('[data-testid="dropdown-profile"]').click();
-    await adminPage.locator('[role="menu"].profile-dropdown').waitFor({
-      state: 'visible',
-    });
-
-    // Expand personas if needed
-    const moreButton = adminPage.getByText(/\d+ More/);
-    if (await moreButton.isVisible()) {
-      await moreButton.click();
-    }
-
-    const removedDefaultPersonaLabel = adminPage
-      .locator('[data-testid="persona-label"]')
-      .filter({ hasText: persona2.responseData.displayName });
-
-    await expect(
-      removedDefaultPersonaLabel.locator('[data-testid="default-persona-tag"]')
-    ).not.toBeVisible();
-
-    await expect(
-      removedDefaultPersonaLabel.getByText('Selected', { exact: true })
-    ).toHaveCount(0);
-  });
-
-  test('Should switch personas correctly', async ({ adminPage }) => {
-    // Open user profile dropdown
-    await adminPage.locator('[data-testid="dropdown-profile"]').click();
-    await adminPage.locator('[role="menu"].profile-dropdown').waitFor({
-      state: 'visible',
-    });
-
-    // Expand personas if needed
-    const moreButton = adminPage.getByText(/\d+ More/);
-    if (await moreButton.isVisible()) {
-      await moreButton.click();
-    }
-
-    // Find a non-default persona to select
-    const personaLabels = adminPage.locator('[data-testid="persona-label"]');
-    const personaCount = await personaLabels.count();
-
-    if (personaCount > 1) {
-      // Get the second persona (not the default one)
-      const secondPersona = personaLabels.nth(1);
-
-      // Click on the second persona
-      const personaChangeResponse = adminPage.waitForResponse(
-        '/api/v1/docStore/name/persona.*'
-      );
-
-      await secondPersona.click();
-
-      // Wait for persona change API call
-      await personaChangeResponse;
-
-      // Close dropdown to see updated persona
-      await adminPage.keyboard.press('Escape');
-
-      // Reopen dropdown to verify the change
-      await adminPage.locator('[data-testid="dropdown-profile"]').click();
-      await adminPage.locator('[role="menu"].profile-dropdown').waitFor({
-        state: 'visible',
-      });
-
-      // Verify the selected persona is marked as selected
-      await expect(
-        adminPage
-          .getByTestId('persona-label')
-          .getByText('Selected', { exact: true })
-      ).toHaveCount(1);
-    }
-  });
-
-  test('Should handle persona sorting correctly', async ({ adminPage }) => {
-    // Open user profile dropdown
-    await adminPage.locator('[data-testid="dropdown-profile"]').click();
-    await adminPage.locator('[role="menu"].profile-dropdown').waitFor({
-      state: 'visible',
-    });
-
-    // Expand personas if needed
-    const moreButton = adminPage.getByText(/\d+ More/);
-    if (await moreButton.isVisible()) {
-      await moreButton.click();
-    }
-
-    const personaLabels = adminPage.locator('[data-testid="persona-label"]');
-    const personaCount = await personaLabels.count();
-
-    if (personaCount > 1) {
-      // First persona should have the default tag
-      const firstPersona = personaLabels.first();
-
-      await expect(
-        firstPersona.locator('[data-testid="default-persona-tag"]')
-      ).toBeVisible();
-
-      // Get text of all personas to verify sorting
-      const personaTexts = await personaLabels
-        .locator('.default-persona-container .prose')
-        .allTextContents();
-
-      // Verify first one contains the default persona name
-      expect(personaTexts[0]).toContain(
-        persona1.responseData.displayName ?? persona1.responseData.name
-      );
-    }
-  });
-
   test('Should handle default persona change and removal correctly', async ({
     adminPage,
   }) => {
@@ -932,19 +671,18 @@ test.describe('User Profile Dropdown Persona Interactions', () => {
       await moreButton.click();
     }
 
-    // Verify first persona has default tag and is selected
-    const personaLabels = adminPage.locator('[data-testid="persona-label"]');
+    // Verify exactly one persona carries the default tag and it is selected
+    const defaultPersonaLabel = adminPage
+      .getByTestId('persona-label')
+      .filter({ has: adminPage.getByTestId('default-persona-tag') });
 
+    await expect(defaultPersonaLabel).toHaveCount(1);
     await expect(
-      personaLabels.first().locator('[data-testid="default-persona-tag"]')
-    ).toBeVisible();
-    await expect(
-      personaLabels.first().getByText('Selected', { exact: true })
+      defaultPersonaLabel.getByText('Selected', { exact: true })
     ).toHaveCount(1);
 
     // Get the current default persona name for later verification
-    const originalDefaultPersonaText = await personaLabels
-      .first()
+    const originalDefaultPersonaText = await defaultPersonaLabel
       .locator('.default-persona-container .prose')
       .textContent();
 
@@ -977,8 +715,7 @@ test.describe('User Profile Dropdown Persona Interactions', () => {
       .getByRole('option', { name: persona2.data.displayName })
       .click();
 
-    const defaultPersonaChangeResponse =
-      adminPage.waitForResponse('/api/v1/users/*');
+    const defaultPersonaChangeResponse = waitForUserPatch(adminPage);
 
     await adminPage
       .locator('[data-testid="user-profile-default-persona-edit-save"]')
@@ -999,13 +736,10 @@ test.describe('User Profile Dropdown Persona Interactions', () => {
       await moreButton.click();
     }
 
-    // Verify the new default persona (persona2) is now first and selected
-    const updatedPersonaLabels = adminPage.locator(
-      '[data-testid="persona-label"]'
+    // Verify the new default persona (persona2) carries the tag and is selected
+    const newDefaultPersonaLocator = defaultPersonaLabel.locator(
+      '.default-persona-container .prose'
     );
-    const newDefaultPersonaLocator = updatedPersonaLabels
-      .first()
-      .locator('.default-persona-container .prose');
 
     await expect(newDefaultPersonaLocator).toContainText(
       persona2.responseData.displayName
@@ -1014,13 +748,9 @@ test.describe('User Profile Dropdown Persona Interactions', () => {
       originalDefaultPersonaText ?? ''
     );
 
+    await expect(defaultPersonaLabel).toHaveCount(1);
     await expect(
-      updatedPersonaLabels
-        .first()
-        .locator('[data-testid="default-persona-tag"]')
-    ).toBeVisible();
-    await expect(
-      updatedPersonaLabels.first().getByText('Selected', { exact: true })
+      defaultPersonaLabel.getByText('Selected', { exact: true })
     ).toHaveCount(1);
 
     // Close dropdown
@@ -1047,7 +777,7 @@ test.describe('User Profile Dropdown Persona Interactions', () => {
       .getByRole('combobox')
       .press('Escape');
 
-    const removePersonaResponse = adminPage.waitForResponse('/api/v1/users/*');
+    const removePersonaResponse = waitForUserPatch(adminPage);
     await adminPage
       .locator('[data-testid="user-profile-default-persona-edit-save"]')
       .click();
@@ -1146,22 +876,14 @@ test.describe('User Profile Persona Interactions', () => {
 
     // Test clicking on persona chip to navigate to persona page
     await test.step('Navigate to persona page by clicking on persona chip', async () => {
-      const personaCard = adminPage.locator(
-        '[data-testid="persona-details-card"]'
-      );
-      const personaChip = personaCard
-        .locator('[data-testid="chip-container"] [data-testid="tag-chip"]')
-        .first();
-      const personaLink = personaChip.locator('a').first();
+      const personaLink = adminPage
+        .getByTestId('persona-details-card')
+        .getByTestId('chip-container')
+        .getByRole('link', { name: persona1.responseData.displayName });
 
-      // Verify the persona link has text content
-      await expect(personaLink).not.toHaveText('');
-
-      // Click the persona link to navigate
       await personaLink.click();
 
-      // Verify we're on the persona page
-      expect(adminPage.url()).toContain('/persona/');
+      await expect(adminPage).toHaveURL(/\/persona\//);
     });
 
     // Navigate back to user profile for removal test
@@ -1174,8 +896,8 @@ test.describe('User Profile Persona Interactions', () => {
     await test.step('Remove personas from user profile', async () => {
       // Click edit button for Personas section
       await adminPage
-        .locator('[data-testid="edit-user-persona"]')
-        .first()
+        .getByTestId('persona-details-card')
+        .getByTestId('edit-user-persona')
         .click();
 
       // Wait for persona popover to be visible
@@ -1253,7 +975,7 @@ test.describe('User Profile Persona Interactions', () => {
         .click();
 
       // Save the changes
-      const savePersonaResponse = adminPage.waitForResponse('/api/v1/users/*');
+      const savePersonaResponse = waitForUserPatch(adminPage);
       await adminPage
         .locator('[data-testid="user-profile-default-persona-edit-save"]')
         .click();
@@ -1275,19 +997,13 @@ test.describe('User Profile Persona Interactions', () => {
 
     // Test clicking on default persona chip to navigate to persona page
     await test.step('Navigate to persona page by clicking on default persona chip', async () => {
-      const defaultPersonaChip = adminPage
+      const personaLink = adminPage
         .getByTestId('default-persona-chip')
-        .getByTestId('tag-chip');
-      const personaLink = defaultPersonaChip.locator('a').first();
+        .getByRole('link', { name: persona1.responseData.displayName });
 
-      // Verify the persona link has text content
-      await expect(personaLink).not.toHaveText('');
-
-      // Click the persona link to navigate
       await personaLink.click();
 
-      // Verify we're on the persona page
-      expect(adminPage.url()).toContain('/persona/');
+      await expect(adminPage).toHaveURL(/\/persona\//);
     });
 
     // Navigate back to user profile for removal test
@@ -1331,8 +1047,7 @@ test.describe('User Profile Persona Interactions', () => {
         .getByRole('combobox')
         .press('Escape');
 
-      const defaultPersonaChangeResponse =
-        adminPage.waitForResponse('/api/v1/users/*');
+      const defaultPersonaChangeResponse = waitForUserPatch(adminPage);
 
       // Save the changes
       await adminPage

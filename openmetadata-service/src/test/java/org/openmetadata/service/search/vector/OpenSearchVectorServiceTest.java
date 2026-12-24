@@ -53,33 +53,56 @@ import os.org.opensearch.client.opensearch.generic.Response;
 class OpenSearchVectorServiceTest {
   private static final ObjectMapper MAPPER = new ObjectMapper();
 
+  private static final String COMPLETE_VECTOR_PAGE =
+      """
+      {
+        "timed_out": false,
+        "_shards": {"failed": 0},
+        "hits": {
+          "total": {"value": 1},
+          "hits": [
+            {"_id": "c1", "_score": 0.9, "_source": {"parentId": "p1", "chunkIndex": 0}}
+          ]
+        }
+      }
+      """;
+
   @Test
   void contentChangesReembedWhileFilterAndMappingChangesRestampStoredVectors() {
     ContextMemory memory = refreshableMemory();
     String fingerprint = VectorDocBuilder.computeFingerprintForEntity(memory);
+    String accessFp = VectorDocBuilder.computeAccessFingerprint(memory);
     int current = VectorDocBuilder.CHUNK_DOC_VERSION;
 
     assertEquals(
         AbstractVectorIndexService.ChunkRefresh.NONE,
-        refresh(memory, header(fingerprint, current, "Approved", "unanchored")));
+        refresh(
+            memory, header(fingerprint, current, "Approved", "unanchored", MEMORY_KIND, accessFp)));
     assertEquals(AbstractVectorIndexService.ChunkRefresh.REEMBED, refresh(memory, null));
     assertEquals(
         AbstractVectorIndexService.ChunkRefresh.REEMBED,
-        refresh(memory, header("stale", current, "Approved", "unanchored")));
+        refresh(memory, header("stale", current, "Approved", "unanchored", MEMORY_KIND, accessFp)));
     assertEquals(
         AbstractVectorIndexService.ChunkRefresh.RESTAMP,
-        refresh(memory, header(fingerprint, current - 1, "Approved", "unanchored")));
+        refresh(
+            memory,
+            header(fingerprint, current - 1, "Approved", "unanchored", MEMORY_KIND, accessFp)));
     assertEquals(
         AbstractVectorIndexService.ChunkRefresh.RESTAMP,
-        refresh(memory, header(fingerprint, current, "Deprecated", "unanchored")));
+        refresh(
+            memory,
+            header(fingerprint, current, "Deprecated", "unanchored", MEMORY_KIND, accessFp)));
     UUID anchorId = UUID.randomUUID();
     memory.setPrimaryEntity(new EntityReference().withId(anchorId).withType("table"));
     assertEquals(
         AbstractVectorIndexService.ChunkRefresh.RESTAMP,
-        refresh(memory, header(fingerprint, current, "Approved", "unanchored")));
+        refresh(
+            memory, header(fingerprint, current, "Approved", "unanchored", MEMORY_KIND, accessFp)));
     assertEquals(
         AbstractVectorIndexService.ChunkRefresh.NONE,
-        refresh(memory, header(fingerprint, current, "Approved", anchorId.toString())));
+        refresh(
+            memory,
+            header(fingerprint, current, "Approved", anchorId.toString(), MEMORY_KIND, accessFp)));
   }
 
   /**
@@ -90,21 +113,24 @@ class OpenSearchVectorServiceTest {
   void aNewKindRestampsTheChunksWithoutReembedding() {
     ContextMemory memory = refreshableMemory();
     String fingerprint = VectorDocBuilder.computeFingerprintForEntity(memory);
+    String accessFp = VectorDocBuilder.computeAccessFingerprint(memory);
     int current = VectorDocBuilder.CHUNK_DOC_VERSION;
 
     memory.withPinned(true);
     assertEquals(fingerprint, VectorDocBuilder.computeFingerprintForEntity(memory));
     assertEquals(
         AbstractVectorIndexService.ChunkRefresh.RESTAMP,
-        refresh(memory, header(fingerprint, current, "Approved", "unanchored")));
+        refresh(
+            memory, header(fingerprint, current, "Approved", "unanchored", MEMORY_KIND, accessFp)));
 
     memory.withPinned(false).withMemoryType(ContextMemoryType.PREFERENCE);
     assertEquals(
         AbstractVectorIndexService.ChunkRefresh.RESTAMP,
-        refresh(memory, header(fingerprint, current, "Approved", "unanchored")));
+        refresh(
+            memory, header(fingerprint, current, "Approved", "unanchored", MEMORY_KIND, accessFp)));
     assertEquals(
         AbstractVectorIndexService.ChunkRefresh.RESTAMP,
-        refresh(memory, header(fingerprint, current, "Approved", "unanchored", null)),
+        refresh(memory, header(fingerprint, current, "Approved", "unanchored", null, accessFp)),
         "a chunk stamped before the kind existed is restamped");
   }
 
@@ -112,10 +138,13 @@ class OpenSearchVectorServiceTest {
   void filterMetadataOnlyAppliesToMemoryChunks() {
     Table table = new Table().withId(UUID.randomUUID()).withName("orders");
     String fingerprint = VectorDocBuilder.computeFingerprintForEntity(table);
+    String accessFp = VectorDocBuilder.computeAccessFingerprint(table);
 
     assertEquals(
         AbstractVectorIndexService.ChunkRefresh.NONE,
-        refresh(table, header(fingerprint, VectorDocBuilder.CHUNK_DOC_VERSION, null, null, null)));
+        refresh(
+            table,
+            header(fingerprint, VectorDocBuilder.CHUNK_DOC_VERSION, null, null, null, accessFp)));
   }
 
   /**
@@ -416,19 +445,15 @@ class OpenSearchVectorServiceTest {
         entity, VectorDocBuilder.computeFingerprintForEntity(entity), header);
   }
 
-  /** A header stamped with the kind {@link #refreshableMemory} has. */
-  private static ChunkSetStore.ChunkHeader header(
-      String fingerprint, int docVersion, String status, String anchorId) {
-    return header(fingerprint, docVersion, status, anchorId, MEMORY_KIND);
-  }
-
   private static ChunkSetStore.ChunkHeader header(
       String fingerprint,
       int docVersion,
       String status,
       String anchorId,
-      ChunkSetStore.MemoryKind kind) {
-    return new ChunkSetStore.ChunkHeader(fingerprint, 1, docVersion, status, anchorId, kind);
+      ChunkSetStore.MemoryKind kind,
+      String accessFingerprint) {
+    return new ChunkSetStore.ChunkHeader(
+        fingerprint, 1, docVersion, status, anchorId, kind, accessFingerprint);
   }
 
   private static final ChunkSetStore.MemoryKind MEMORY_KIND =
@@ -472,12 +497,15 @@ class OpenSearchVectorServiceTest {
             .withAnswer("Yes, use upper case keywords.")
             .withEntityStatus(ContextMemoryStatus.APPROVED);
     String fingerprint = VectorDocBuilder.computeFingerprintForEntity(memory);
+    String accessFp = VectorDocBuilder.computeAccessFingerprint(memory);
     mockOpenSearchResponse(
         "{\"docs\":[{\"found\":true,\"_source\":{\"fingerprint\":\""
             + fingerprint
             + "\",\"chunkCount\":1,\"docVersion\":"
             + VectorDocBuilder.CHUNK_DOC_VERSION
-            + ",\"entityStatus\":\"Approved\",\"anchorId\":\"unanchored\""
+            + ",\"accessFingerprint\":\""
+            + accessFp
+            + "\",\"entityStatus\":\"Approved\",\"anchorId\":\"unanchored\""
             + ",\"memoryScope\":"
             + jsonString(ContextMemoryIndex.memoryScopeValue(memory))
             + ",\"memoryType\":"
@@ -486,7 +514,8 @@ class OpenSearchVectorServiceTest {
 
     vectorService.updateEntityEmbeddingChunks(memory, "chunkIndex");
 
-    // One read and nothing else: a header matching the memory's status, anchor and kind is current.
+    // One read and nothing else: a header matching the memory's status, anchor, kind, and access
+    // fingerprint is current.
     ArgumentCaptor<os.org.opensearch.client.opensearch.generic.Request> captor =
         ArgumentCaptor.forClass(os.org.opensearch.client.opensearch.generic.Request.class);
     verify(mockGenericClient).execute(captor.capture());
@@ -498,6 +527,7 @@ class OpenSearchVectorServiceTest {
             "fingerprint",
             "chunkCount",
             "docVersion",
+            VectorDocBuilder.ACCESS_FINGERPRINT_FIELD,
             ContextMemoryIndex.FIELD_STATUS,
             ContextMemoryIndex.FIELD_ANCHOR_ID,
             ContextMemoryIndex.FIELD_MEMORY_SCOPE,
@@ -624,6 +654,78 @@ class OpenSearchVectorServiceTest {
     assertEquals(1, results.hits.size());
     assertTrue(results.hits.get(0).containsKey("_score"), "Result should contain _score field");
     assertEquals(0.85, (double) results.hits.get(0).get("_score"), 0.001);
+  }
+
+  @Test
+  void completeSearchOmitsPartialAfterAnIncompleteSearch() throws IOException {
+    mockOpenSearchResponses(
+        COMPLETE_VECTOR_PAGE.replace("\"timed_out\": false", "\"timed_out\": true"),
+        COMPLETE_VECTOR_PAGE);
+
+    assertEquals(
+        Boolean.TRUE, vectorService.search("test query", Map.of(), 10, 0, 100, 0.0).getPartial());
+    DTOs.VectorSearchResponse complete =
+        vectorService.search("test query", Map.of(), 10, 0, 100, 0.0);
+
+    assertNull(complete.getPartial());
+    assertFalse(MAPPER.valueToTree(complete).has("partial"));
+  }
+
+  @Test
+  void timedOutSearchReportsPartialAndKeepsItsHits() throws IOException {
+    mockOpenSearchResponses(
+        COMPLETE_VECTOR_PAGE,
+        COMPLETE_VECTOR_PAGE.replace("\"timed_out\": false", "\"timed_out\": true"));
+
+    DTOs.VectorSearchResponse complete =
+        vectorService.search("test query", Map.of(), 10, 0, 100, 0.0);
+    DTOs.VectorSearchResponse timedOut =
+        vectorService.search("test query", Map.of(), 10, 0, 100, 0.0);
+
+    assertEquals(Boolean.TRUE, timedOut.getPartial());
+    assertEquals(complete.hits, timedOut.hits);
+    assertEquals(complete.totalHits, timedOut.totalHits);
+    assertEquals(complete.hasMore, timedOut.hasMore);
+  }
+
+  @Test
+  void searchWithAFailedShardReportsPartial() throws IOException {
+    mockOpenSearchResponse(COMPLETE_VECTOR_PAGE.replace("\"failed\": 0", "\"failed\": 1"));
+
+    DTOs.VectorSearchResponse response =
+        vectorService.search("test query", Map.of(), 10, 0, 100, 0.0);
+
+    assertEquals(Boolean.TRUE, response.getPartial());
+  }
+
+  @Test
+  void failedShardOnARefillPageReportsPartial() throws IOException {
+    String firstPage = COMPLETE_VECTOR_PAGE.replace("\"value\": 1", "\"value\": 2");
+    String refillPage =
+        firstPage.replace("\"failed\": 0", "\"failed\": 1").replace("\"p1\"", "\"p2\"");
+    mockOpenSearchResponses(firstPage, refillPage);
+
+    DTOs.VectorSearchResponse response =
+        vectorService.search("test query", Map.of(), 2, 0, 100, 0.0);
+
+    assertEquals(Boolean.TRUE, response.getPartial());
+    assertEquals(
+        List.of("p1", "p2"), response.hits.stream().map(hit -> hit.get("parentId")).toList());
+  }
+
+  @Test
+  void failedShardOnTheFirstPageStillReportsPartialAfterACompleteRefill() throws IOException {
+    String completePage = COMPLETE_VECTOR_PAGE.replace("\"value\": 1", "\"value\": 2");
+    mockOpenSearchResponses(
+        completePage.replace("\"failed\": 0", "\"failed\": 1"),
+        completePage.replace("\"p1\"", "\"p2\""));
+
+    DTOs.VectorSearchResponse response =
+        vectorService.search("test query", Map.of(), 2, 0, 100, 0.0);
+
+    assertEquals(Boolean.TRUE, response.getPartial());
+    assertEquals(
+        List.of("p1", "p2"), response.hits.stream().map(hit -> hit.get("parentId")).toList());
   }
 
   @Test
@@ -1098,11 +1200,59 @@ class OpenSearchVectorServiceTest {
         new ObjectMapper()
             .readTree((String) method.invoke(vectorService, MAPPER.createObjectNode()));
 
-    assertEquals(8, body.path("_meta").path("chunkDocVersion").asInt());
+    assertEquals(
+        VectorDocBuilder.CHUNK_DOC_VERSION, body.path("_meta").path("chunkDocVersion").asInt());
     assertEquals("keyword", body.path("properties").path("entityStatus").path("type").asText());
     assertEquals("keyword", body.path("properties").path("memoryScope").path("type").asText());
     assertEquals("keyword", body.path("properties").path("memoryType").path("type").asText());
     assertEquals("boolean", body.path("properties").path("pinned").path("type").asText());
+    assertEquals("keyword", body.path("properties").path("policyTags").path("type").asText());
+    assertEquals(
+        "keyword",
+        body.path("properties")
+            .path(VectorDocBuilder.ACCESS_FINGERPRINT_FIELD)
+            .path("type")
+            .asText());
+    assertEquals(
+        "keyword",
+        body.path("properties")
+            .path("domains")
+            .path("properties")
+            .path("id")
+            .path("type")
+            .asText());
+    assertEquals(
+        "keyword",
+        body.path("properties")
+            .path("domains")
+            .path("properties")
+            .path("fullyQualifiedName")
+            .path("type")
+            .asText());
+    assertEquals(
+        "keyword",
+        body.path("properties")
+            .path("owners")
+            .path("properties")
+            .path("type")
+            .path("type")
+            .asText());
+    assertEquals(
+        "keyword",
+        body.path("properties")
+            .path("reviewers")
+            .path("properties")
+            .path("id")
+            .path("type")
+            .asText());
+    assertEquals(
+        "keyword",
+        body.path("properties")
+            .path("service")
+            .path("properties")
+            .path("id")
+            .path("type")
+            .asText());
   }
 
   @Test

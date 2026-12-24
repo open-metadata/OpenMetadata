@@ -23,7 +23,6 @@ import java.util.function.Supplier;
 import org.openmetadata.schema.api.rdf.AgentSparqlCompleteness;
 import org.openmetadata.schema.api.rdf.AgentSparqlErrorCode;
 import org.openmetadata.schema.api.rdf.RdfProjectionState;
-import org.openmetadata.service.rdf.RdfProjectionStateResolver;
 import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.RdfSparqlService;
 import org.openmetadata.service.rdf.SparqlQueryExecutionGuard;
@@ -33,9 +32,9 @@ import org.openmetadata.service.rdf.agent.AgentSparqlException;
 import org.openmetadata.service.rdf.agent.AgentSparqlResult;
 import org.openmetadata.service.rdf.agent.AgentSparqlService;
 import org.openmetadata.service.rdf.federation.SparqlFederationGuard;
-import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
+import org.openmetadata.service.security.listaccess.AccessScope;
 
 /**
  * Executes bounded, read-only SPARQL queries for MCP clients.
@@ -66,7 +65,8 @@ public class SparqlQueryTool extends RdfMcpTool<SparqlQueryTool.Result> {
 
   SparqlQueryTool(
       Supplier<RdfRepository> repositorySupplier, GuardedQueryExecutor guardedQueryExecutor) {
-    this(repositorySupplier, guardedQueryExecutor, RdfProjectionStateResolver::resolveConfigured);
+    super(repositorySupplier);
+    this.guardedQueryExecutor = Objects.requireNonNull(guardedQueryExecutor);
   }
 
   SparqlQueryTool(
@@ -80,7 +80,8 @@ public class SparqlQueryTool extends RdfMcpTool<SparqlQueryTool.Result> {
   /**
    * {@code warning} carries {@link RdfSparqlService.QueryResult#warning()}, which the REST endpoint
    * surfaces as the {@code X-OpenMetadata-Inference-Warning} header, so a qualified answer is never
-   * presented as authoritative. Null when the query ran as asked.
+   * presented as authoritative. For a non-administrator it says when the answer may be incomplete
+   * because the access filter was not exact. Null when the query ran as asked.
    *
    * <p>{@code completeness} is set only for non-administrators, whose body is the agent JSON. It is
    * repeated here because that JSON carries it at the end, where a bounded body cuts first.
@@ -106,14 +107,23 @@ public class SparqlQueryTool extends RdfMcpTool<SparqlQueryTool.Result> {
     }
   }
 
-  /** Whether the rows are every row the submitted query selects, and why not when they are not. */
+  /**
+   * Whether the rows are every row the submitted query selects, and why not when they are not.
+   * {@code accessFilterExact} is false when the access filter may have left rows out, and null when
+   * it was exact.
+   */
   @JsonInclude(JsonInclude.Include.NON_NULL)
-  public record Completeness(String status, String reason) {
+  public record Completeness(String status, String reason, Boolean accessFilterExact) {
+
+    public Completeness(final String status, final String reason) {
+      this(status, reason, null);
+    }
 
     static Completeness of(final AgentSparqlCompleteness completeness) {
       return new Completeness(
           completeness.getStatus().value(),
-          completeness.getReason() == null ? null : completeness.getReason().value());
+          completeness.getReason() == null ? null : completeness.getReason().value(),
+          completeness.getAccessFilterExact());
     }
   }
 
@@ -123,15 +133,17 @@ public class SparqlQueryTool extends RdfMcpTool<SparqlQueryTool.Result> {
       throws IOException {
     McpToolParameters parameters = McpToolParameters.from(params);
     String sparql = parameters.requiredString("query");
-    return isAdministrator(securityContext)
-        ? executeAsAdministrator(securityContext, parameters, sparql)
-        : executeWithAgentProfile(securityContext, parameters, sparql);
+    AccessScope scope = callerScope(securityContext);
+    return scope.requiresUserPolicyPushdown()
+        ? executeWithAgentProfile(securityContext, parameters, sparql, scope)
+        : executeAsAdministrator(securityContext, parameters, sparql, scope);
   }
 
   private Result executeAsAdministrator(
       final CatalogSecurityContext securityContext,
       final McpToolParameters parameters,
-      final String sparql) {
+      final String sparql,
+      final AccessScope scope) {
     RdfSparqlService.ReadQuery query = RdfSparqlService.ReadQuery.parse(sparql);
     RdfRepository repository = repository();
     String inferenceLevel = parameters.optionalString(INFERENCE_LEVEL_PARAMETER);
@@ -141,9 +153,13 @@ public class SparqlQueryTool extends RdfMcpTool<SparqlQueryTool.Result> {
     RdfSparqlService.QueryResult queryResult =
         guardedQueryExecutor.execute(
             CommonUtils.principal(securityContext),
-            () ->
-                sparqlService.query(
-                    query, parameters.optionalString(FORMAT_PARAMETER), inferenceLevel));
+            ImpersonationContext.propagateResult(
+                () ->
+                    sparqlService.query(
+                        query,
+                        parameters.optionalString(FORMAT_PARAMETER),
+                        inferenceLevel,
+                        scope)));
     RdfBody.Bounded body = RdfBody.bound(queryResult.body(), maxBytes);
 
     return new Result(
@@ -158,11 +174,12 @@ public class SparqlQueryTool extends RdfMcpTool<SparqlQueryTool.Result> {
   private Result executeWithAgentProfile(
       final CatalogSecurityContext securityContext,
       final McpToolParameters parameters,
-      final String sparql) {
+      final String sparql,
+      final AccessScope scope) {
     RdfRepository repository = repository();
     AgentSparqlCaller caller =
-        AgentSparqlCaller.of(requirePrincipal(securityContext), serviceActor(securityContext));
-    AgentSparqlResult result = runAgentQuery(repository, caller, parameters, sparql);
+        AgentSparqlCaller.of(CommonUtils.principal(securityContext), serviceActor(securityContext));
+    AgentSparqlResult result = runAgentQuery(repository, caller, scope, parameters, sparql);
     RdfBody.Bounded body =
         RdfBody.bound(new String(result.body(), StandardCharsets.UTF_8), maxBytes(parameters));
 
@@ -172,8 +189,12 @@ public class SparqlQueryTool extends RdfMcpTool<SparqlQueryTool.Result> {
         body.value(),
         body.truncated(),
         body.byteCount(),
-        null,
+        accessWarning(hasExactAccess(result.completeness())),
         Completeness.of(result.completeness()));
+  }
+
+  private static boolean hasExactAccess(final AgentSparqlCompleteness completeness) {
+    return !Boolean.FALSE.equals(completeness.getAccessFilterExact());
   }
 
   /**
@@ -183,16 +204,17 @@ public class SparqlQueryTool extends RdfMcpTool<SparqlQueryTool.Result> {
   private AgentSparqlResult runAgentQuery(
       final RdfRepository repository,
       final AgentSparqlCaller caller,
+      final AccessScope scope,
       final McpToolParameters parameters,
       final String sparql) {
     AgentSparqlService service =
-        AgentSparqlService.forRepository(() -> repository, projectionStateSupplier);
+        AgentSparqlService.forRepository(() -> repository, projectionStateResolver);
     try {
       return AgentSparqlAudit.record(
           caller,
           () -> {
             requireAgentProfileOptions(parameters);
-            return service.execute(caller.effectiveUser(), sparql);
+            return service.execute(caller.effectiveUser(), sparql, scope);
           });
     } catch (AgentSparqlException failure) {
       throw AgentSparqlToolErrors.toToolException(failure);
@@ -225,13 +247,6 @@ public class SparqlQueryTool extends RdfMcpTool<SparqlQueryTool.Result> {
           "'%s' must be '%s' unless you are an administrator; got '%s'"
               .formatted(name, allowed, requested));
     }
-  }
-
-  private static String requirePrincipal(final CatalogSecurityContext securityContext) {
-    if (securityContext.getUserPrincipal() == null) {
-      throw new AuthorizationException("An authenticated principal is required");
-    }
-    return CommonUtils.principal(securityContext);
   }
 
   /**

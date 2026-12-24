@@ -2030,6 +2030,9 @@ export const installVisualData = async (
       (collection.startsWith('dataQuality/') && suffix === 'search/list');
     const isMetricHierarchy =
       collection === 'metrics' && suffix === 'hierarchy';
+    // The metrics list reads health for all of its rows in one batched call.
+    const isMetricObservabilitySummary =
+      collection === 'metrics' && suffix === 'observability/summary';
     // Otherwise a typo such as user/columns looks like a valid empty table.
     const isColumnRead =
       childPath === 'columns' &&
@@ -2051,7 +2054,10 @@ export const installVisualData = async (
     // Validate the route before the deliberate failure state; otherwise an
     // unmodeled child read can masquerade as the expected error feedback.
     if (
-      (!selected && !isListRead && !isMetricHierarchy) ||
+      (!selected &&
+        !isListRead &&
+        !isMetricHierarchy &&
+        !isMetricObservabilitySummary) ||
       (childPath &&
         !isColumnRead &&
         !isSampleRead &&
@@ -2086,6 +2092,23 @@ export const installVisualData = async (
       return;
     }
 
+    if (isMetricObservabilitySummary) {
+      // Same answer as the single-metric read below, once per requested metric
+      // the fixture knows; the server omits ids it cannot return.
+      const requestedIds = (url.searchParams.get('ids') ?? '').split(',');
+      await route.fulfill({
+        json: data
+          .filter(({ id }) => requestedIds.includes(id))
+          .map(({ id, name, fullyQualifiedName }) => ({
+            metric: { id, name, fullyQualifiedName, type: 'metric' },
+            health: Health.Unknown,
+            reasonCode: ReasonCode.NoLinkedAssets,
+            rollupReason: ReasonCode.NoLinkedAssets,
+          })),
+      });
+
+      return;
+    }
     if (isMetricHierarchy) {
       await route.fulfill({
         json: pageOf(

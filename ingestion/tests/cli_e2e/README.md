@@ -6,7 +6,8 @@
 variables for sensitive information in case of external resources. On each test, the YAML file will be modified by the `build_yaml` method which will create
 a copy of the file and prepare it for the tests. This way, we avoid adding (and maintaining) an extra YAML for each test.
 
-2. The `{connector}` name must be added to the default connector list in `.github/workflows/ci-nightly.yml`
+2. The `{connector}` name must be added to the default connector list in `.github/workflows/py-cli-e2e-tests-v1.yml`.
+New connectors should get a v2 suite instead (`tests/cli_e2e_v2`), which `ci-nightly.yml` runs.
 
 ```yaml
 

@@ -23,14 +23,16 @@ VERSIONS = {
     # gadget and CVE-2026-54183 Variables unmasked in the UI (both need 3.3.1);
     # CVE-2026-86473 logout ignores a presented Authorization bearer token, leaving it
     # revocable only by expiry, and CVE-2026-75158 the asset events API returns events for
-    # every Dag with no per-Dag authorization filter (both need 3.3.2)
-    "airflow": "apache-airflow==3.3.2",
+    # every Dag with no per-Dag authorization filter (both need 3.3.2);
+    # CVE-2026-101031 and CVE-2026-68982 (both need 3.4.0, which requires Python 3.11)
+    "airflow": 'apache-airflow==3.4.0; python_version >= "3.11"',
+    "airflow-py310": 'apache-airflow==3.3.2; python_version < "3.11"',
     "adlfs": "adlfs>=2023.1.0",
     "aiobotocore": "aiobotocore~=3.9.2",
     # authlib >=1.6.9 required for: CVE-2026-27962 (critical, JWS JWK header injection),
     # CVE-2026-28490 (RSA1_5 Bleichenbacher), CVE-2026-28498 (OIDC hash fail-open),
-    # CVE-2026-28802 (alg:none bypass).
-    "authlib": "authlib>=1.6.9",
+    # CVE-2026-28802 (alg:none bypass); >=1.9.1 for CVE-2026-114615 and CVE-2026-114616.
+    "authlib": "authlib>=1.9.1",
     "avro": "avro>=1.11.4,<1.12",
     "boto3": "boto3>=1.43.101,<2",
     "cloud-sql-python-connector-pymysql": "cloud-sql-python-connector[pymysql]>=1.0.0,<2.0.0",
@@ -104,6 +106,7 @@ VERSIONS = {
     "kafka-connect": "kafka-connect-py==0.10.11",
     "griffe2md": "griffe2md~=1.2",
     "factory-boy": "factory-boy~=3.3.3",
+    "testcontainers": "testcontainers~=4.15.0",
     "rarfile": "rarfile~=4.2",
     "py7zr": "py7zr~=1.1.3",
     "brotli": "Brotli>=1.2.1",  # CVE-2026-111497; py7zr only requires >=1.2.0
@@ -244,7 +247,7 @@ base_requirements = {
     "oauthlib>=4.0.1",  # GHSA-3jp2-3mrg-2vxc: device-code grant issues a token for any device_code
     # The fixes below need Python 3.11, so the Python 3.10 fork keeps the vulnerable releases.
     'dnspython>=2.9.2; python_version >= "3.11"',  # GHSA-45c3-73f7-pv4m: name decompression CPU DoS; CVE-2026-128089
-    'filelock>=4.2.1; python_version >= "3.11"',  # GHSA-v4x8-3wr5-3wq8: ReadWriteLock follows planted symlinks
+    'filelock>=4.3.0; python_version >= "3.11"',  # GHSA-v4x8-3wr5-3wq8 (symlinks); GHSA-jcf5-mpj4-xfg8 (ReadWriteLock removes unrelated empty dirs)
 }
 
 plugins: dict[str, set[str]] = {
@@ -252,6 +255,7 @@ plugins: dict[str, set[str]] = {
         VERSIONS["opentelemetry-exporter-otlp"],
         "attrs",
         VERSIONS["airflow"],
+        VERSIONS["airflow-py310"],
         VERSIONS["pygtrie"],
         # Transitive floor pins for Airflow 3.x stack — Dependabot CVEs.
         "apache-airflow-providers-http>=6.0.0",  # CVE-2025-69219 unsafe pickle RCE
@@ -357,11 +361,13 @@ plugins: dict[str, set[str]] = {
     "doris": {VERSIONS["pydoris"]},
     "starrocks": {VERSIONS["pymysql"]},
     "druid": {"pydruid>=0.6.5"},
+    "duckdb": {"duckdb>=1.1.0,<3", "duckdb-engine~=0.17"},
     "dynamodb": {VERSIONS["boto3"]},
     "elasticsearch": {
         VERSIONS["elasticsearch"],
     },  # also requires requests-aws4auth which is in base
     "opensearch": {VERSIONS["opensearch"]},
+    "solr": {},  # uses requests, which is in base
     "exasol": {
         "sqlalchemy_exasol>=7.1.1,<8",
     },
@@ -415,7 +421,7 @@ plugins: dict[str, set[str]] = {
     "mcp": {"mcp~=2.3"},
     # >=3.13.0 closes CVE-2026-2635 (default creds) + CVE-2026-8147 (missing authz);
     # retains the CVE-2026-4137 (insecure tmp dir) fix from the prior >=3.11.1 floor.
-    "mlflow": {"mlflow-skinny>=3.13.0,<3.15"},
+    "mlflow": {"mlflow-skinny>=3.18.0,<3.19"},  # 3.18 fixes CVE-2026-150441 and supports Python 3.10.
     "mongo": {VERSIONS["mongo"], VERSIONS["pandas"], VERSIONS["numpy"]},
     "cassandra": {VERSIONS["cassandra"]},
     "couchbase": {"couchbase~=4.1"},
@@ -452,6 +458,7 @@ plugins: dict[str, set[str]] = {
     },
     "prefect": {},  # uses requests
     "qliksense": {"websocket-client~=1.6.1"},
+    "purview": {VERSIONS["msal"]},
     "presto": {*COMMONS["hive"], DATA_DIFF["presto"]},
     "pymssql": {"pymssql~=2.3.9"},
     "questdb": {"psycopg2-binary"},
@@ -541,7 +548,7 @@ test_unit = {
     "dirty-equals",
     "faker==37.1.0",  # The version needs to be fixed to prevent flaky tests!
     # TODO: Remove once no unit test requires testcontainers
-    "testcontainers",
+    VERSIONS["testcontainers"],
     VERSIONS["factory-boy"],
     *plugins["exasol"],
     *plugins["mcp"],
@@ -557,6 +564,7 @@ test = {
     # Install Airflow as it's not part of `all` plugin
     VERSIONS["opentelemetry-exporter-otlp"],
     VERSIONS["airflow"],
+    VERSIONS["airflow-py310"],
     VERSIONS["pygtrie"],
     "boto3-stubs",
     "mypy-boto3-glue",
@@ -596,7 +604,7 @@ test = {
     VERSIONS["pydoris"],
     VERSIONS["starrocks"],
     *plugins["vertica"],
-    "testcontainers~=4.8.0",
+    VERSIONS["testcontainers"],
     # S3 client for the S3Proxy-backed object-storage test containers
     "minio==7.2.5",
     *plugins["mlflow"],
@@ -611,6 +619,7 @@ test = {
     *plugins["pgspider"],
     *plugins["clickhouse"],
     *plugins["databend"],
+    *plugins["duckdb"],
     *plugins["dagster"],
     *plugins["oracle"],
     *plugins["mssql"],

@@ -265,14 +265,17 @@ describe('CustomMetricFormDrawer', () => {
 
     const toggle = await screen.findByTestId('show-hint-toggle');
     // The drawer caps its panel at the given width; the form sits in a Grid column.
-    const drawerPanel = () => screen.getByRole('dialog').parentElement;
+    const drawerWidth = () =>
+      screen
+        .getByRole('dialog')
+        .parentElement?.style.getPropertyValue('--slideout-width');
     const formColumn = () =>
       screen.getByTestId('custom-metric-form').parentElement;
 
     expect(
       screen.getByTestId('custom-metric-profile-preview')
     ).toBeInTheDocument();
-    expect(drawerPanel()).toHaveStyle({ maxWidth: '80vw' });
+    expect(drawerWidth()).toBe('80vw');
     expect(formColumn()).toHaveStyle({ gridColumn: 'span 14' });
 
     await user.click(toggle);
@@ -280,7 +283,7 @@ describe('CustomMetricFormDrawer', () => {
     expect(
       screen.queryByTestId('custom-metric-profile-preview')
     ).not.toBeInTheDocument();
-    expect(drawerPanel()).toHaveStyle({ maxWidth: '60vw' });
+    expect(drawerWidth()).toBe('60vw');
     expect(formColumn()).toHaveStyle({ gridColumn: 'span 24' });
 
     await user.click(toggle);
@@ -288,7 +291,7 @@ describe('CustomMetricFormDrawer', () => {
     expect(
       screen.getByTestId('custom-metric-profile-preview')
     ).toBeInTheDocument();
-    expect(drawerPanel()).toHaveStyle({ maxWidth: '80vw' });
+    expect(drawerWidth()).toBe('80vw');
     expect(formColumn()).toHaveStyle({ gridColumn: 'span 14' });
   });
 

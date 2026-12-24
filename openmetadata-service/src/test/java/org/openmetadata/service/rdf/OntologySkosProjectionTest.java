@@ -13,6 +13,8 @@ import java.net.URI;
 import java.util.List;
 import java.util.Set;
 import org.apache.jena.rdf.model.Model;
+import org.apache.jena.rdf.model.Property;
+import org.apache.jena.rdf.model.RDFNode;
 import org.apache.jena.rdf.model.Resource;
 import org.apache.jena.vocabulary.RDF;
 import org.apache.jena.vocabulary.SKOS;
@@ -20,6 +22,8 @@ import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.type.OntologyExpression;
 import org.openmetadata.schema.type.OntologyExpressionKind;
+import org.openmetadata.schema.type.OntologyTextAnnotation;
+import org.openmetadata.schema.type.OntologyTextAnnotation.Predicate;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.rdf.OntologyReleaseExportFixture.Sealed;
 
@@ -92,6 +96,76 @@ class OntologySkosProjectionTest {
                 RDF.type, actual.createResource(OntologySkosProjection.SKOSXL_NAMESPACE + "Label"))
             .toList()
             .size());
+  }
+
+  @Test
+  void languageTagsReachSkosAndSkosXlLiteralForms() {
+    final var concept = OntologyReleaseExportFixture.concept("Tree", "Tree");
+    concept.setTextAnnotations(
+        Set.of(
+            new OntologyTextAnnotation()
+                .withPredicate(OntologyTextAnnotation.Predicate.RDFS_LABEL)
+                .withValue("Arbre")
+                .withLanguage("fr")));
+    final var sealed = OntologyReleaseExportFixture.seal(List.of(concept));
+    final var graph = new OntologySkosProjection(true).build(sealed.release(), sealed.members());
+    final var french = graph.createLiteral("Arbre", "fr");
+    final var subject = graph.createResource(concept.getIri().toString());
+    assertEquals(List.of(french), graph.listObjectsOfProperty(subject, SKOS.prefLabel).toList());
+    assertTrue(
+        graph.contains(
+            null,
+            graph.createProperty(OntologySkosProjection.SKOSXL_NAMESPACE + "literalForm"),
+            french));
+  }
+
+  @Test
+  void emitsOnePreferredLabelPerLanguageAndRetainsOtherLabelsAsAlternatives() {
+    final var concept = OntologyReleaseExportFixture.concept("Tree", "Tree");
+    concept.setTextAnnotations(
+        Set.of(
+            annotation(Predicate.SKOS_PREF_LABEL, "Tree", "en"),
+            annotation(Predicate.RDFS_LABEL, "Arbor", "EN"),
+            annotation(Predicate.SKOS_ALT_LABEL, "Tree", "en"),
+            annotation(Predicate.RDFS_LABEL, "Arbre", "fr"),
+            annotation(Predicate.RDFS_LABEL, "Woody plant", null),
+            annotation(Predicate.RDFS_LABEL, "Plant", null)));
+    final var sealed = OntologyReleaseExportFixture.seal(List.of(concept));
+    final Model graph = new OntologySkosProjection(true).build(sealed.release(), sealed.members());
+    final var subject = graph.createResource(concept.getIri().toString());
+    assertLabels(
+        subject,
+        SKOS.prefLabel,
+        Set.of(
+            graph.createLiteral("Tree", "en"),
+            graph.createLiteral("Arbre", "fr"),
+            graph.createLiteral("Plant")));
+    assertLabels(
+        subject,
+        SKOS.altLabel,
+        Set.of(graph.createLiteral("Arbor", "EN"), graph.createLiteral("Woody plant")));
+  }
+
+  private static OntologyTextAnnotation annotation(
+      Predicate predicate, String value, String language) {
+    return new OntologyTextAnnotation()
+        .withPredicate(predicate)
+        .withValue(value)
+        .withLanguage(language);
+  }
+
+  private static void assertLabels(Resource subject, Property property, Set<RDFNode> expected) {
+    final Model graph = subject.getModel();
+    final var extended =
+        graph.createProperty(OntologySkosProjection.SKOSXL_NAMESPACE + property.getLocalName());
+    final var form = graph.createProperty(OntologySkosProjection.SKOSXL_NAMESPACE + "literalForm");
+    assertEquals(expected, graph.listObjectsOfProperty(subject, property).toSet());
+    assertEquals(
+        expected,
+        graph
+            .listObjectsOfProperty(subject, extended)
+            .mapWith(node -> node.asResource().getRequiredProperty(form).getObject())
+            .toSet());
   }
 
   @Test

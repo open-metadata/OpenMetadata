@@ -21,7 +21,7 @@ import {
   Typography,
   type SelectItemType,
 } from '@openmetadata/ui-core-components';
-import { Database01, Search } from '@openmetadata/ui-core-components/icons';
+import { Database, Search } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { isEmpty, startCase } from 'lodash';
 import { useEffect, useMemo, useState } from 'react';
@@ -129,6 +129,7 @@ const SelectServiceType = ({
     <div>
       <div>
         <Select
+          aria-label={t('label.service-type')}
           className="tw:w-full"
           data-testid="service-category"
           id="serviceCategory"
@@ -163,7 +164,7 @@ const SelectServiceType = ({
               <NoDataPlaceholder
                 data-testid="no-data-placeholder"
                 description={t('message.no-connectors-available-for-service')}
-                icon={<Database01 />}
+                icon={<Database />}
               />
             </div>
           </div>

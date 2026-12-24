@@ -17,7 +17,7 @@ import {
   Skeleton,
   Table,
 } from '@openmetadata/ui-core-components';
-import { Database01 } from '@openmetadata/ui-core-components/icons';
+import { Database as DatabaseIcon } from '@openmetadata/ui-core-components/icons';
 import { isEmpty, split, toLower } from 'lodash';
 import { DateTime } from 'luxon';
 import { DateRangeObject } from 'Models';
@@ -315,7 +315,7 @@ const DimensionalityTab = () => {
               i18nKey="message.no-dimension-description"
             />
           }
-          icon={<Database01 />}
+          icon={<DatabaseIcon />}
         />
       </div>
     );
@@ -329,6 +329,7 @@ const DimensionalityTab = () => {
             {`${t('label.select-dimension')}:`}
           </p>
           <Select
+            aria-label={t('label.select-dimension')}
             className="tw:min-w-37.5 tw:h-8"
             data-testid="dimension-select"
             fontSize="xs"
@@ -378,6 +379,7 @@ const DimensionalityTab = () => {
                   {(col) => (
                     <Table.Head
                       id={col.id}
+                      isRowHeader={col.id === 'dimensionValue'}
                       key={col.id}
                       label={col.label}
                       tooltip={col.tooltip}

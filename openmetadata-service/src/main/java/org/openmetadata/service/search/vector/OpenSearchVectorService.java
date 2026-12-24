@@ -15,6 +15,7 @@ import os.org.opensearch.client.opensearch.OpenSearchClient;
 import os.org.opensearch.client.opensearch.generic.Body;
 import os.org.opensearch.client.opensearch.generic.Requests;
 import os.org.opensearch.client.opensearch.generic.Response;
+import os.org.opensearch.client.transport.httpclient5.ResponseException;
 
 /**
  * The OpenSearch dialect of the vector index: the {@code knn_vector} mapping and the {@code knn}
@@ -35,22 +36,36 @@ public class OpenSearchVectorService extends AbstractVectorIndexService {
   /** {@code cleanup} is what the chunk index is checked against, and runs its cleanups. */
   public OpenSearchVectorService(
       OpenSearchClient client, EmbeddingClient embeddingClient, ChunkIndexCleanup cleanup) {
-    this(client, embeddingClient, VectorSearchMemoryAccess::readableAnchorIds, cleanup);
+    this(
+        client,
+        embeddingClient,
+        VectorSearchMemoryAccess::readableAnchorIds,
+        VectorSearchRbacFilter::forOpenSearch,
+        cleanup);
   }
 
   OpenSearchVectorService(
       OpenSearchClient client,
       EmbeddingClient embeddingClient,
       Function<VectorSearchParameters, Set<String>> readableAnchors) {
-    this(client, embeddingClient, readableAnchors, ChunkIndexCleanup.forCluster());
+    this(client, embeddingClient, readableAnchors, ignored -> null, ChunkIndexCleanup.forCluster());
+  }
+
+  OpenSearchVectorService(
+      OpenSearchClient client,
+      EmbeddingClient embeddingClient,
+      Function<VectorSearchParameters, Set<String>> readableAnchors,
+      Function<VectorSearchParameters, String> rbacFilter) {
+    this(client, embeddingClient, readableAnchors, rbacFilter, ChunkIndexCleanup.forCluster());
   }
 
   private OpenSearchVectorService(
       OpenSearchClient client,
       EmbeddingClient embeddingClient,
       Function<VectorSearchParameters, Set<String>> readableAnchors,
+      Function<VectorSearchParameters, String> rbacFilter,
       ChunkIndexCleanup cleanup) {
-    super(embeddingClient, readableAnchors, Clock.systemUTC(), cleanup);
+    super(embeddingClient, readableAnchors, rbacFilter, Clock.systemUTC(), cleanup);
     this.client = client;
   }
 
@@ -80,8 +95,12 @@ public class OpenSearchVectorService extends AbstractVectorIndexService {
 
   @Override
   protected String buildKnnQueryClause(
-      float[] vector, VectorSearchParameters parameters, Set<String> readableAnchorIds) {
-    return VectorSearchQueryBuilder.buildQueryClause(vector, parameters, readableAnchorIds);
+      float[] vector,
+      VectorSearchParameters parameters,
+      Set<String> readableAnchorIds,
+      String rbacFilterJson) {
+    return VectorSearchQueryBuilder.buildQueryClause(
+        vector, parameters, readableAnchorIds, rbacFilterJson);
   }
 
   @Override
@@ -99,6 +118,10 @@ public class OpenSearchVectorService extends AbstractVectorIndexService {
     try (Response response = client.generic().execute(builder.build())) {
       return new RawResponse(
           response.getStatus(), response.getBody().map(this::readBody).orElse(null));
+    } catch (ResponseException failure) {
+      // The client throws every status but 400, 401, 403, 404 and 405 (e.g. 409, 5xx); its message
+      // carries the body, so it is handed back as a response like the Elasticsearch client does.
+      return new RawResponse(failure.status(), failure.getMessage());
     }
   }
 
@@ -136,8 +159,18 @@ public class OpenSearchVectorService extends AbstractVectorIndexService {
 
   @Override
   protected String buildKnnSearch(
-      float[] vector, VectorSearchParameters parameters, Set<String> readableAnchorIds) {
-    return VectorSearchQueryBuilder.build(vector, parameters, readableAnchorIds);
+      float[] vector,
+      VectorSearchParameters parameters,
+      Set<String> readableAnchorIds,
+      String rbacFilterJson) {
+    return VectorSearchQueryBuilder.build(vector, parameters, readableAnchorIds, rbacFilterJson);
+  }
+
+  @Override
+  protected String buildFileAnchorProbe(
+      float[] vector, VectorSearchParameters parameters, String rbacFilterJson) {
+    return VectorSearchQueryBuilder.buildOpenSearchFileAnchorProbe(
+        vector, parameters, rbacFilterJson);
   }
 
   @Override

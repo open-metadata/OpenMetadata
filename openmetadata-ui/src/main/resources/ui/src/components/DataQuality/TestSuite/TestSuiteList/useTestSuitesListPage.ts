@@ -45,7 +45,7 @@ export const useTestSuitesListPage = () => {
   const paging = usePaging();
 
   const {
-    params,
+    hasActiveFilters,
     searchValue,
     owner,
     selectedOwner,
@@ -65,7 +65,6 @@ export const useTestSuitesListPage = () => {
     owner,
     ownerFilterValue,
     subTab,
-    testSuitePermission,
     currentPage: paging.currentPage,
     pageSize: paging.pageSize,
     handlePageChange: paging.handlePageChange,
@@ -80,7 +79,7 @@ export const useTestSuitesListPage = () => {
     // tab + URL-driven filters
     tab,
     subTab,
-    params,
+    hasActiveFilters,
     searchValue,
     selectedOwner,
     ownerFilterValue,

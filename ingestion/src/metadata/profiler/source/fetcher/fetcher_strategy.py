@@ -14,7 +14,8 @@ Entity Fetcher Strategy
 
 import traceback
 from abc import ABC, abstractmethod
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
+from datetime import datetime, timezone
 from typing import Any, cast
 
 from pydantic import BaseModel
@@ -58,8 +59,11 @@ from metadata.utils.logger import profiler_logger
 
 logger = profiler_logger()
 
-FIELDS = ["tableProfilerConfig", "columns", "customMetrics", "tags"]
+FIELDS = ["tableProfilerConfig", "columns", "customMetrics"]
 CONTAINER_FIELDS = ["dataModel", "tags"]
+
+# The callback tracks recovered tables and returns the fresh tables and recovered count.
+TableBatchFilter = Callable[[list[Table]], tuple[list[Table], int]]
 
 
 class RegexFilter(BaseModel):
@@ -111,13 +115,13 @@ class FetcherStrategy(ABC):
         self.progress = progress
 
     def filter_classifications(self, entity: EntityInterfaceWithTags) -> bool:
-        """Given a list of entities, filter out entities that do not match the classification filter pattern
+        """Check whether an entity should be filtered out by the classification filter pattern.
 
         Args:
-            entities (List[EntityInterfaceWithTags]): List of entities to filter implemnenting the `tags` attribute
+            entity (EntityInterfaceWithTags): Entity whose tags are evaluated.
 
-        Raises:
-            NotImplementedError: Must be implemented by subclass
+        Returns:
+            bool: True if the entity is filtered out and recorded in the status, False otherwise.
         """
         classification_filter_pattern = getattr(self.source_config, "classificationFilterPattern", None)
         if not classification_filter_pattern:
@@ -144,6 +148,8 @@ class FetcherStrategy(ABC):
 
 class DatabaseFetcherStrategy(FetcherStrategy):
     """Database fetcher strategy"""
+
+    table_batch_filter: TableBatchFilter | None = None
 
     def __init__(
         self,
@@ -188,15 +194,14 @@ class DatabaseFetcherStrategy(FetcherStrategy):
             raise ValueError("serviceName must be provided in the source configuration")
 
         params = self._build_database_params()
-        databases = self.metadata.list_all_entities(
-            entity=Database,
-            params=params,
-        )
-
         count = 0
-        for database in databases:
-            count += 1
-            yield database
+        try:
+            for database in self.metadata.list_all_entities(entity=Database, params=params):
+                count += 1
+                yield database
+        except Exception:
+            self.progress.mark_inventory_incomplete(Table.__name__)
+            raise
 
         if count == 0:
             raise ValueError(
@@ -275,9 +280,18 @@ class DatabaseFetcherStrategy(FetcherStrategy):
     def _get_table_entities(self, database: Database) -> Iterable[Table]:
         """Given a database, get all table entities"""
         params = self._build_table_params(database)
+        classification_filter = self.source_config.classificationFilterPattern
+        has_classification_filter = bool(
+            classification_filter and (classification_filter.includes or classification_filter.excludes)
+        )
+        fields = (
+            [*FIELDS, "tags"]
+            if has_classification_filter or getattr(self.source_config, "enableAutoClassification", False)
+            else FIELDS
+        )
         tables = self.metadata.list_all_entities(
             entity=Table,
-            fields=FIELDS,
+            fields=fields,
             params=params,
             skip_on_failure=True,
             on_skip=self._record_unparseable_table,
@@ -288,7 +302,7 @@ class DatabaseFetcherStrategy(FetcherStrategy):
         for table in tables:
             if has_deferred and self._filter_deferred_excludes(table):
                 continue
-            if self.source_config.classificationFilterPattern and self.filter_classifications(table):
+            if has_classification_filter and self.filter_classifications(table):
                 continue
             if self._filter_views(table):
                 continue
@@ -307,9 +321,12 @@ class DatabaseFetcherStrategy(FetcherStrategy):
     def _seed_table_total(self, database: Database, db_fqn: str) -> None:
         """Seed this database's server-side-filtered table count so % and ETA
         have an immediate denominator. A failure only skips the seed — the
-        scope still reconciles to the observed count."""
+        scope still reconciles to the observed count. The optional estimate opts
+        out of GET-only gateway retries to avoid delaying discovery."""
         try:
-            total = self.metadata.list_entities(entity=Table, params=self._build_table_params(database), limit=1).total
+            total = self.metadata.list_entities(
+                entity=Table, params=self._build_table_params(database), limit=1, retry_safe_get=False
+            ).total
         except Exception as exc:
             logger.debug(f"Could not seed table total for `{db_fqn}`: {exc}")
             total = None
@@ -337,6 +354,7 @@ class DatabaseFetcherStrategy(FetcherStrategy):
         except Exception:
             # Tables listed before a paging failure are still profiled, as when they
             # were handed over one at a time.
+            self.progress.mark_inventory_incomplete(Table.__name__)
             if batch:
                 yield batch
             raise
@@ -345,10 +363,13 @@ class DatabaseFetcherStrategy(FetcherStrategy):
 
     def fetch(self) -> Iterator[Either[ProfilerSourceAndEntity]]:
         """Fetch database entity"""
+        table_batch_filter = self.table_batch_filter
+        run_started_at = datetime.now(timezone.utc)
         for database in self._get_database_entities():
             db_fqn = getattr(database.fullyQualifiedName, "root", None) or str(database.name.root)
             self._seed_table_total(database, db_fqn)
             observed = 0
+            listing_started = False
             try:
                 profiler_source = profiler_source_factory.create(
                     self.config.source.type.lower(),
@@ -357,8 +378,16 @@ class DatabaseFetcherStrategy(FetcherStrategy):
                     self.metadata,
                     self.global_profiler_config,
                 )
+                profiler_source.run_started_at = run_started_at
 
-                for batch in self._batched(self._get_table_entities(database)):
+                listing_started = True
+                for discovered_batch in self._batched(self._get_table_entities(database)):
+                    batch, recovered = (
+                        table_batch_filter(discovered_batch)
+                        if table_batch_filter is not None
+                        else (discovered_batch, 0)
+                    )
+                    observed += recovered
                     registered_batch = TABLE_BATCH_WINDOW.register(
                         [table.fullyQualifiedName.root for table in batch if table.fullyQualifiedName]
                     )
@@ -376,10 +405,15 @@ class DatabaseFetcherStrategy(FetcherStrategy):
                     finally:
                         TABLE_BATCH_WINDOW.discard(registered_batch)
             except Exception as exc:
+                if listing_started:
+                    self.progress.mark_inventory_incomplete(Table.__name__)
+                    error = f"Incomplete table discovery for database `{db_fqn}` after discovering {observed} tables: [{exc}]"
+                else:
+                    error = f"Error listing source and entities for database due to [{exc}]"
                 yield Either(
                     left=StackTraceError(
                         name=db_fqn,
-                        error=f"Error listing source and entities for database due to [{exc}]",
+                        error=error,
                         stackTrace=traceback.format_exc(),
                     ),
                     right=None,

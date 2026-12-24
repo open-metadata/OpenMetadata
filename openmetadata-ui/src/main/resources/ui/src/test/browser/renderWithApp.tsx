@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { http, HttpResponse } from 'msw';
 import { ReactNode, useState } from 'react';
 import { RouterProvider } from 'react-aria-components';
 import { DndProvider } from 'react-dnd';
@@ -19,28 +20,33 @@ import {
   BrowserRouter,
   Route,
   Routes,
-  useHref,
   useLocation,
   useNavigate,
 } from 'react-router-dom';
 import { render } from 'vitest-browser-react';
 import AuthenticatedAppRouter from '../../components/AppRouter/AuthenticatedAppRouter';
+import AppModeRoutes from '../../components/platform/ai-shell/AppModeRoutes/AppModeRoutes';
 import ApplicationsProvider from '../../components/Settings/Applications/ApplicationsProvider/ApplicationsProvider';
+import { AI_APP_MODE } from '../../constants/appMode.constants';
 import AirflowStatusProvider from '../../context/AirflowStatusProvider/AirflowStatusProvider';
 import AsyncDeleteProvider from '../../context/AsyncDeleteProvider/AsyncDeleteProvider';
 import PermissionProvider from '../../context/PermissionProvider/PermissionProvider';
 import RuleEnforcementProvider from '../../context/RuleEnforcementProvider/RuleEnforcementProvider';
 import { ThemeProvider as UntitledUIThemeProvider } from '../../context/UntitledUIThemeProvider/theme-provider';
 import { User } from '../../generated/entity/teams/user';
+import { usePersistentStorage } from '../../hooks/currentUserStore/useCurrentUserStore';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
+import { useAppModeStore } from '../../hooks/useAppMode';
+import { useRouterHref } from '../../hooks/useRouterHref';
 import { ADMIN_USER } from './fixtures/user';
+import { worker } from './msw';
 
 /** Same bridge AuthenticatedApp uses so react-aria links/menus navigate via the router. */
 const AriaRouterBridge = ({ children }: { children: ReactNode }) => {
   const navigate = useNavigate();
 
   return (
-    <RouterProvider navigate={navigate} useHref={useHref}>
+    <RouterProvider navigate={navigate} useHref={useRouterHref}>
       {children}
     </RouterProvider>
   );
@@ -114,6 +120,9 @@ export const renderWithApp = (
     <AppProviders>
       <Routes>
         <Route element={ui} path={path} />
+        {/* A link the test follows off the page lands here instead of
+            warning "No routes matched location"; currentUrl() asserts it. */}
+        <Route element={null} path="*" />
       </Routes>
     </AppProviders>
   );
@@ -124,6 +133,11 @@ export interface RenderAppOptions {
   router?: ReactNode;
   /** Extra providers a distribution's app adds around the router. */
   wrap?: (app: ReactNode) => ReactNode;
+  /**
+   * Mount as a user who has never opened AI mode, so the AI shell opens its
+   * intro video. Off by default: that modal makes the rest of the page inert.
+   */
+  isFirstAiModeVisit?: boolean;
 }
 
 /**
@@ -137,8 +151,14 @@ export const renderApp = (
   {
     router = <AuthenticatedAppRouter />,
     wrap = (app) => app,
+    isFirstAiModeVisit = false,
   }: RenderAppOptions = {}
 ) => {
+  if (!isFirstAiModeVisit) {
+    usePersistentStorage
+      .getState()
+      .setUserPreference(user.name, { hasSeenAiModeIntroVideo: true });
+  }
   useApplicationStore.setState({
     currentUser: user,
     isAuthenticated: true,
@@ -159,6 +179,33 @@ export const renderApp = (
       )}
     </AppProviders>
   );
+};
+
+/**
+ * Renders the signed-in app in AI mode: the app-mode shell (`AppModeRoutes`)
+ * in place of the classic routes, as AppRouter does when the stored mode is AI.
+ * Serves what the shell's sidebar reads (the signed-in user, the server
+ * version); a test's own handlers, added later, take precedence. setup.ts
+ * resets the mode after each test.
+ *
+ * `mountApp` (app-mode/appMode.tsx) is for tests of the shell itself: it
+ * mounts the whole AppRouter as the admin and needs `serveShellChrome`. This
+ * mounts only the AI shell, for any user, so a page test serves just its page.
+ */
+export const renderAiApp = (
+  url: string,
+  user: User = ADMIN_USER,
+  options: Omit<RenderAppOptions, 'router'> = {}
+) => {
+  worker.use(
+    http.get('/api/v1/users/name/:name', () => HttpResponse.json(user)),
+    http.get('/api/v1/system/version', () =>
+      HttpResponse.json({ version: '1.12.0' })
+    )
+  );
+  useAppModeStore.setState({ currentMode: AI_APP_MODE });
+
+  return renderApp(url, user, { ...options, router: <AppModeRoutes /> });
 };
 
 export const currentUrl = () =>

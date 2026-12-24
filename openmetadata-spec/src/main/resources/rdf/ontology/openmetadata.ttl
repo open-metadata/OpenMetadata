@@ -818,6 +818,11 @@ om:AiGovernancePolicy a owl:Class ;
     rdfs:comment "An organizational policy for AI and LLM usage, such as model approval, data access, bias thresholds or cost control." ;
     rdfs:subClassOf om:Entity .
 
+om:AiSkill a owl:Class ;
+    rdfs:label "AI Skill" ;
+    rdfs:comment "Reusable Markdown instructions and supporting files that an agent can load to perform a task." ;
+    rdfs:subClassOf om:Entity .
+
 om:App a owl:Class ;
     rdfs:label "App" ;
     rdfs:comment "An installed OpenMetadata application, with its configuration, schedule and bot." ;
@@ -930,6 +935,11 @@ om:OntologyRelease a owl:Class ;
     rdfs:comment "A sealed, immutable version of an ontology's content, reviewed through the approval workflow before it is activated." ;
     rdfs:subClassOf om:Entity .
 
+om:OntologyShape a owl:Class ;
+    rdfs:label "Ontology Shape" ;
+    rdfs:comment "A set of constraints on the properties of one class of an ontology, held with the ontology and kept out of its releases." ;
+    rdfs:subClassOf om:Entity .
+
 om:Page a owl:Class ;
     rdfs:label "Page" ;
     rdfs:comment "A knowledge page in the Knowledge Center: an article or quick link, possibly with sub-pages." ;
@@ -985,7 +995,7 @@ om:createdBy a owl:ObjectProperty ;
     om:projectionStatus om:Stored ;
     rdfs:label "created by" ;
     rdfs:comment "Two forms. As a literal, the name of the user or bot who created the entity in OpenMetadata (the createdBy field). As an edge it comes from CREATED relationships and points from the creating user to what was created, for example user om:createdBy task: read it as created." ;
-    schema:domainIncludes om:Chart, om:Container, om:Dashboard, om:DashboardDataModel,
+    schema:domainIncludes om:AiSkill, om:Chart, om:Container, om:Dashboard, om:DashboardDataModel,
         om:DataContract, om:Database, om:DatabaseSchema, om:MLModel,
         om:Metric, om:Pipeline, om:Query, om:Role,
         om:Table, om:Team, om:Topic, om:User ;
@@ -1834,8 +1844,8 @@ om:source a owl:ObjectProperty ;
     om:projectionStatus om:Stored ;
     rdfs:label "source" ;
     rdfs:subPropertyOf dct:source ;
-    rdfs:comment "Its meaning depends on the entity type. On om:LearningResource: where the resource lives, as JSON text. On om:AiGovernanceFramework: where the framework definition comes from." ;
-    schema:domainIncludes om:AiGovernanceFramework, om:LearningResource .
+    rdfs:comment "On om:LearningResource, where the resource lives, as JSON text. On om:AiGovernanceFramework, where the framework definition comes from. On om:AiSkill, the provenance of the skill definition as JSON text." ;
+    schema:domainIncludes om:AiGovernanceFramework, om:AiSkill, om:LearningResource .
 
 #################################################################
 # Datatype Properties
@@ -1854,6 +1864,13 @@ om:serviceType a owl:DatatypeProperty ;
     rdfs:label "service type" ;
     rdfs:comment "The technology of a service, such as Snowflake, Looker, Kafka or Airflow." ;
     rdfs:subPropertyOf dct:type ;
+    rdfs:domain om:Service ;
+    rdfs:range xsd:string .
+
+om:serviceEnvironment a owl:DatatypeProperty ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "service environment" ;
+    rdfs:comment "The environment a service runs in, such as Production or Staging, from its service attributes. Access policies that match on service environment read it." ;
     rdfs:domain om:Service ;
     rdfs:range xsd:string .
 
@@ -2116,13 +2133,6 @@ om:portDataAsset a owl:ObjectProperty ;
     rdfs:comment "Data asset exposed through this port" ;
     rdfs:domain [ a owl:Class ; owl:unionOf ( om:InputPort om:OutputPort ) ] ;
     rdfs:range om:DataAsset .
-
-om:lifecycleStage a owl:DatatypeProperty ;
-    om:projectionStatus om:Stored ;
-    rdfs:label "lifecycle stage" ;
-    rdfs:comment "Current lifecycle stage (IDEATION, DESIGN, DEVELOPMENT, TESTING, PRODUCTION, DEPRECATED, RETIRED)" ;
-    rdfs:domain om:DataProduct ;
-    rdfs:range xsd:string .
 
 om:hasSLA a owl:ObjectProperty ;
     om:projectionStatus om:InferenceOnly ;
@@ -2519,93 +2529,78 @@ om:ExtensionProperty a owl:Class ;
 <http://purl.org/dc/terms/created> a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "created" ;
-    rdfs:comment "On a lineage details node (om:LineageDetails), when the lineage edge was first recorded, in Unix epoch milliseconds (xsd:long)." ;
+    rdfs:comment "On a lineage details node (om:LineageDetails), when the lineage edge was first recorded, as xsd:dateTime (the same instant as prov:startedAtTime)." ;
     schema:domainIncludes om:LineageDetails .
 
 <http://purl.org/dc/terms/description> a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "description" ;
     rdfs:comment "The description written for the entity in OpenMetadata, usually Markdown. On a tag node it is the description carried by a tag label, and on om:LineageDetails it describes the lineage edge. Read it for business meaning when names are ambiguous." ;
-    schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:APIService,
-        om:AiFrameworkControl, om:AiGovernanceFramework, om:AiGovernancePolicy, om:App,
-        om:AppMarketPlaceDefinition, om:AuditReport, om:Bot, om:Chart,
-        om:Classification, om:Container, om:ContextFile, om:ContextFileContent,
-        om:ContextMemory, om:Dashboard, om:DashboardDataModel, om:DashboardService,
-        om:DataContract, om:DataProduct, om:Database, om:DatabaseSchema,
-        om:DatabaseService, om:Directory, om:Document, om:Domain,
-        om:DriveService, om:File, om:Folder, om:Glossary,
-        om:GlossaryTerm, om:IngestionPipeline, om:LLMModel, om:LLMService,
-        om:LearningResource, om:LineageDetails, om:MLModel, om:MLModelService,
-        om:McpServer, om:McpService, om:MessagingService, om:MetadataService,
-        om:Metric, om:MetricGroup, om:NotificationTemplate, om:Ontology,
-        om:OntologyAxiom, om:OntologyChangeSet, om:OntologyConcept, om:OntologyProperty,
-        om:OntologyRelease, om:Page, om:Persona, om:Pipeline,
-        om:PipelineService, om:Policy, om:PromptTemplate, om:Query,
-        om:RelationshipType, om:Report, om:Role, om:SearchIndex,
-        om:SearchService, om:SecurityService, om:Spreadsheet, om:StorageService,
-        om:StoredProcedure, om:Table, om:Tag, om:Team,
-        om:TestConnectionDefinition, om:Topic, om:Type, om:User,
-        om:Workflow, om:Worksheet .
+    schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:APIService, om:AiFrameworkControl,
+        om:AiGovernanceFramework, om:AiGovernancePolicy, om:AiSkill, om:App, om:AppMarketPlaceDefinition,
+        om:AuditReport, om:Bot, om:Chart, om:Classification, om:Container, om:ContextFile,
+        om:ContextFileContent, om:ContextMemory, om:Dashboard, om:DashboardDataModel,
+        om:DashboardService, om:DataContract, om:DataProduct, om:Database, om:DatabaseSchema,
+        om:DatabaseService, om:Directory, om:Document, om:Domain, om:DriveService, om:File,
+        om:Folder, om:Glossary, om:GlossaryTerm, om:IngestionPipeline, om:LLMModel, om:LLMService,
+        om:LearningResource, om:LineageDetails, om:MLModel, om:MLModelService, om:McpServer,
+        om:McpService, om:MessagingService, om:MetadataService, om:Metric, om:MetricGroup,
+        om:NotificationTemplate, om:Ontology, om:OntologyAxiom, om:OntologyChangeSet,
+        om:OntologyConcept, om:OntologyProperty, om:OntologyRelease, om:OntologyShape, om:Page,
+        om:Persona, om:Pipeline, om:PipelineService, om:Policy, om:PromptTemplate, om:Query,
+        om:RelationshipType, om:Report, om:Role, om:SearchIndex, om:SearchService,
+        om:SecurityService, om:Spreadsheet, om:StorageService, om:StoredProcedure, om:Table, om:Tag,
+        om:Team, om:TestConnectionDefinition, om:Topic, om:Type, om:User, om:Workflow, om:Worksheet .
 
 <http://purl.org/dc/terms/hasVersion> a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "hasVersion" ;
     rdfs:comment "The entity's OpenMetadata metadata version, a decimal that grows with every change (0.1, 0.2, then 1.0 after a major change). dcat:version carries the same number." ;
-    schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:APIService,
-        om:AiFrameworkControl, om:AiGovernanceFramework, om:AiGovernancePolicy, om:App,
-        om:AppMarketPlaceDefinition, om:AuditReport, om:Bot, om:Chart,
-        om:Classification, om:Container, om:ContextFile, om:ContextFileContent,
-        om:ContextMemory, om:Dashboard, om:DashboardDataModel, om:DashboardService,
-        om:DataContract, om:DataProduct, om:Database, om:DatabaseSchema,
-        om:DatabaseService, om:Directory, om:Document, om:Domain,
-        om:DriveService, om:File, om:Folder, om:Glossary,
-        om:GlossaryTerm, om:IngestionPipeline, om:LLMModel, om:LLMService,
-        om:LearningResource, om:MLModel, om:MLModelService, om:McpServer,
-        om:McpService, om:MessagingService, om:MetadataService, om:Metric,
-        om:MetricGroup, om:NotificationTemplate, om:Ontology, om:OntologyAxiom,
-        om:OntologyChangeSet, om:OntologyConcept, om:OntologyProperty, om:OntologyRelease,
-        om:Page, om:Persona, om:Pipeline, om:PipelineService,
-        om:Policy, om:PromptTemplate, om:Query, om:RelationshipType,
-        om:Report, om:Role, om:SearchIndex, om:SearchService,
-        om:SecurityService, om:Spreadsheet, om:StorageService, om:StoredProcedure,
-        om:Table, om:Tag, om:Team, om:TestConnectionDefinition,
-        om:Topic, om:Type, om:User, om:Workflow,
-        om:Worksheet .
+    schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:APIService, om:AiFrameworkControl,
+        om:AiGovernanceFramework, om:AiGovernancePolicy, om:AiSkill, om:App, om:AppMarketPlaceDefinition,
+        om:AuditReport, om:Bot, om:Chart, om:Classification, om:Container, om:ContextFile,
+        om:ContextFileContent, om:ContextMemory, om:Dashboard, om:DashboardDataModel,
+        om:DashboardService, om:DataContract, om:DataProduct, om:Database, om:DatabaseSchema,
+        om:DatabaseService, om:Directory, om:Document, om:Domain, om:DriveService, om:File,
+        om:Folder, om:Glossary, om:GlossaryTerm, om:IngestionPipeline, om:LLMModel, om:LLMService,
+        om:LearningResource, om:MLModel, om:MLModelService, om:McpServer, om:McpService,
+        om:MessagingService, om:MetadataService, om:Metric, om:MetricGroup, om:NotificationTemplate,
+        om:Ontology, om:OntologyAxiom, om:OntologyChangeSet, om:OntologyConcept,
+        om:OntologyProperty, om:OntologyRelease, om:OntologyShape, om:Page, om:Persona, om:Pipeline,
+        om:PipelineService, om:Policy, om:PromptTemplate, om:Query, om:RelationshipType, om:Report,
+        om:Role, om:SearchIndex, om:SearchService, om:SecurityService, om:Spreadsheet,
+        om:StorageService, om:StoredProcedure, om:Table, om:Tag, om:Team,
+        om:TestConnectionDefinition, om:Topic, om:Type, om:User, om:Workflow, om:Worksheet .
 
 <http://purl.org/dc/terms/modified> a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "modified" ;
-    rdfs:comment "When the entity last changed in OpenMetadata, as xsd:dateTime. On om:LineageDetails it is the lineage edge's last update, in Unix epoch milliseconds (xsd:long)." ;
-    schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:APIService,
-        om:AiFrameworkControl, om:AiGovernanceFramework, om:AiGovernancePolicy, om:App,
-        om:AppMarketPlaceDefinition, om:AuditReport, om:Bot, om:Chart,
-        om:Classification, om:Container, om:ContextFile, om:ContextFileContent,
-        om:ContextMemory, om:Dashboard, om:DashboardDataModel, om:DashboardService,
-        om:DataContract, om:DataProduct, om:Database, om:DatabaseSchema,
-        om:DatabaseService, om:Directory, om:Document, om:Domain,
-        om:DriveService, om:File, om:Folder, om:Glossary,
-        om:GlossaryTerm, om:IngestionPipeline, om:LLMModel, om:LLMService,
-        om:LearningResource, om:LineageDetails, om:MLModel, om:MLModelService,
-        om:McpServer, om:McpService, om:MessagingService, om:MetadataService,
-        om:Metric, om:MetricGroup, om:NotificationTemplate, om:Ontology,
-        om:OntologyAxiom, om:OntologyChangeSet, om:OntologyConcept, om:OntologyProperty,
-        om:OntologyRelease, om:Page, om:Persona, om:Pipeline,
-        om:PipelineService, om:Policy, om:PromptTemplate, om:Query,
-        om:RelationshipType, om:Report, om:Role, om:SearchIndex,
-        om:SearchService, om:SecurityService, om:Spreadsheet, om:StorageService,
-        om:StoredProcedure, om:Table, om:Tag, om:Task,
-        om:Team, om:TestCase, om:TestConnectionDefinition, om:Topic,
-        om:Type, om:User, om:Workflow, om:Worksheet .
+    rdfs:comment "When the entity last changed in OpenMetadata, as xsd:dateTime. On om:LineageDetails it is the lineage edge's last update, also as xsd:dateTime (the same instant as prov:endedAtTime)." ;
+    schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:APIService, om:AiFrameworkControl,
+        om:AiGovernanceFramework, om:AiGovernancePolicy, om:AiSkill, om:App, om:AppMarketPlaceDefinition,
+        om:AuditReport, om:Bot, om:Chart, om:Classification, om:Container, om:ContextFile,
+        om:ContextFileContent, om:ContextMemory, om:Dashboard, om:DashboardDataModel,
+        om:DashboardService, om:DataContract, om:DataProduct, om:Database, om:DatabaseSchema,
+        om:DatabaseService, om:Directory, om:Document, om:Domain, om:DriveService, om:File,
+        om:Folder, om:Glossary, om:GlossaryTerm, om:IngestionPipeline, om:LLMModel, om:LLMService,
+        om:LearningResource, om:LineageDetails, om:MLModel, om:MLModelService, om:McpServer,
+        om:McpService, om:MessagingService, om:MetadataService, om:Metric, om:MetricGroup,
+        om:NotificationTemplate, om:Ontology, om:OntologyAxiom, om:OntologyChangeSet,
+        om:OntologyConcept, om:OntologyProperty, om:OntologyRelease, om:OntologyShape, om:Page,
+        om:Persona, om:Pipeline, om:PipelineService, om:Policy, om:PromptTemplate, om:Query,
+        om:RelationshipType, om:Report, om:Role, om:SearchIndex, om:SearchService,
+        om:SecurityService, om:Spreadsheet, om:StorageService, om:StoredProcedure, om:Table, om:Tag,
+        om:Task, om:Team, om:TestCase, om:TestConnectionDefinition, om:Topic, om:Type, om:User,
+        om:Workflow, om:Worksheet .
 
 <http://purl.org/dc/terms/publisher> a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "publisher" ;
     rdfs:comment "Who provides the definition (the provider field): system for definitions OpenMetadata ships and seeds, user for ones people created." ;
-    schema:domainIncludes om:App, om:Bot, om:Classification, om:Glossary,
-        om:GlossaryTerm, om:IngestionPipeline, om:MetadataService, om:Metric,
-        om:MetricGroup, om:NotificationTemplate, om:Ontology, om:OntologyAxiom,
-        om:OntologyChangeSet, om:OntologyConcept, om:OntologyProperty, om:OntologyRelease,
-        om:Policy, om:RelationshipType, om:Role, om:Tag .
+    schema:domainIncludes om:App, om:Bot, om:Classification, om:Glossary, om:GlossaryTerm, om:IngestionPipeline,
+        om:MetadataService, om:Metric, om:MetricGroup, om:NotificationTemplate, om:Ontology,
+        om:OntologyAxiom, om:OntologyChangeSet, om:OntologyConcept, om:OntologyProperty,
+        om:OntologyRelease, om:OntologyShape, om:Policy, om:RelationshipType, om:Role, om:Tag .
 
 <http://rdfs.org/ns/void#entities> a rdf:Property ;
     om:projectionStatus om:Stored ;
@@ -2632,27 +2627,22 @@ om:ExtensionProperty a owl:Class ;
     om:projectionStatus om:Stored ;
     rdfs:label "label" ;
     rdfs:comment "The entity's name (the name field), the last segment of its fully qualified name. Use om:fullyQualifiedName to identify an entity exactly and skos:prefLabel for the name people see." ;
-    schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:APIService,
-        om:AiFrameworkControl, om:AiGovernanceFramework, om:AiGovernancePolicy, om:App,
-        om:AppMarketPlaceDefinition, om:AuditReport, om:Bot, om:Chart,
-        om:Classification, om:Column, om:Container, om:ContextFile,
-        om:ContextFileContent, om:ContextMemory, om:Dashboard, om:DashboardDataModel,
-        om:DashboardService, om:DataContract, om:DataProduct, om:Database,
-        om:DatabaseSchema, om:DatabaseService, om:Directory, om:Document,
-        om:Domain, om:DriveService, om:File, om:Folder,
-        om:Glossary, om:GlossaryTerm, om:IngestionPipeline, om:LLMModel,
-        om:LLMService, om:LearningResource, om:MLModel, om:MLModelService,
-        om:McpServer, om:McpService, om:MessagingService, om:MetadataService,
-        om:Metric, om:MetricGroup, om:NotificationTemplate, om:Ontology,
-        om:OntologyAxiom, om:OntologyChangeSet, om:OntologyConcept, om:OntologyProperty,
-        om:OntologyRelease, om:Page, om:Persona, om:Pipeline,
-        om:PipelineService, om:Policy, om:PromptTemplate, om:Query,
-        om:RelationshipType, om:Report, om:Role, om:SearchIndex,
-        om:SearchService, om:SecurityService, om:Spreadsheet, om:StorageService,
-        om:StoredProcedure, om:Table, om:Tag, om:Team,
-        om:TestConnectionDefinition, om:TestDefinition, om:TestResultValue, om:TestSuite,
-        om:Topic, om:Type,
-        om:User, om:Workflow, om:Worksheet .
+    schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:APIService, om:AiFrameworkControl,
+        om:AiGovernanceFramework, om:AiGovernancePolicy, om:AiSkill, om:App, om:AppMarketPlaceDefinition,
+        om:AuditReport, om:Bot, om:Chart, om:Classification, om:Column, om:Container,
+        om:ContextFile, om:ContextFileContent, om:ContextMemory, om:Dashboard,
+        om:DashboardDataModel, om:DashboardService, om:DataContract, om:DataProduct, om:Database,
+        om:DatabaseSchema, om:DatabaseService, om:Directory, om:Document, om:Domain,
+        om:DriveService, om:File, om:Folder, om:Glossary, om:GlossaryTerm, om:IngestionPipeline,
+        om:LLMModel, om:LLMService, om:LearningResource, om:MLModel, om:MLModelService,
+        om:McpServer, om:McpService, om:MessagingService, om:MetadataService, om:Metric,
+        om:MetricGroup, om:NotificationTemplate, om:Ontology, om:OntologyAxiom,
+        om:OntologyChangeSet, om:OntologyConcept, om:OntologyProperty, om:OntologyRelease,
+        om:OntologyShape, om:Page, om:Persona, om:Pipeline, om:PipelineService, om:Policy,
+        om:PromptTemplate, om:Query, om:RelationshipType, om:Report, om:Role, om:SearchIndex,
+        om:SearchService, om:SecurityService, om:Spreadsheet, om:StorageService, om:StoredProcedure,
+        om:Table, om:Tag, om:Team, om:TestConnectionDefinition, om:TestDefinition,
+        om:TestResultValue, om:TestSuite, om:Topic, om:Type, om:User, om:Workflow, om:Worksheet .
 
 <http://www.w3.org/2000/01/rdf-schema#seeAlso> a rdf:Property ;
     om:projectionStatus om:Stored ;
@@ -2700,26 +2690,21 @@ om:ExtensionProperty a owl:Class ;
     om:projectionStatus om:Stored ;
     rdfs:label "prefLabel" ;
     rdfs:comment "The entity's display name (displayName), the name shown in the UI. It may be absent or differ from rdfs:label." ;
-    schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:APIService,
-        om:AiFrameworkControl, om:AiGovernanceFramework, om:AiGovernancePolicy, om:App,
-        om:AppMarketPlaceDefinition, om:AuditReport, om:Bot, om:Chart,
-        om:Classification, om:Container, om:ContextFile, om:ContextFileContent,
-        om:ContextMemory, om:Dashboard, om:DashboardDataModel, om:DashboardService,
-        om:DataContract, om:DataProduct, om:Database, om:DatabaseSchema,
-        om:DatabaseService, om:Directory, om:Document, om:Domain,
-        om:DriveService, om:File, om:Folder, om:Glossary,
-        om:GlossaryTerm, om:IngestionPipeline, om:LLMModel, om:LLMService,
-        om:LearningResource, om:MLModel, om:MLModelService, om:McpServer,
-        om:McpService, om:MessagingService, om:MetadataService, om:Metric,
-        om:MetricGroup, om:NotificationTemplate, om:Ontology, om:OntologyAxiom,
-        om:OntologyChangeSet, om:OntologyConcept, om:OntologyProperty, om:OntologyRelease,
-        om:Page, om:Persona, om:Pipeline, om:PipelineService,
-        om:Policy, om:PromptTemplate, om:Query, om:RelationshipType,
-        om:Report, om:Role, om:SearchIndex, om:SearchService,
-        om:SecurityService, om:Spreadsheet, om:StorageService, om:StoredProcedure,
-        om:Table, om:Tag, om:Team, om:TestConnectionDefinition,
-        om:Topic, om:Type, om:User, om:Workflow,
-        om:Worksheet .
+    schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:APIService, om:AiFrameworkControl,
+        om:AiGovernanceFramework, om:AiGovernancePolicy, om:AiSkill, om:App, om:AppMarketPlaceDefinition,
+        om:AuditReport, om:Bot, om:Chart, om:Classification, om:Container, om:ContextFile,
+        om:ContextFileContent, om:ContextMemory, om:Dashboard, om:DashboardDataModel,
+        om:DashboardService, om:DataContract, om:DataProduct, om:Database, om:DatabaseSchema,
+        om:DatabaseService, om:Directory, om:Document, om:Domain, om:DriveService, om:File,
+        om:Folder, om:Glossary, om:GlossaryTerm, om:IngestionPipeline, om:LLMModel, om:LLMService,
+        om:LearningResource, om:MLModel, om:MLModelService, om:McpServer, om:McpService,
+        om:MessagingService, om:MetadataService, om:Metric, om:MetricGroup, om:NotificationTemplate,
+        om:Ontology, om:OntologyAxiom, om:OntologyChangeSet, om:OntologyConcept,
+        om:OntologyProperty, om:OntologyRelease, om:OntologyShape, om:Page, om:Persona, om:Pipeline,
+        om:PipelineService, om:Policy, om:PromptTemplate, om:Query, om:RelationshipType, om:Report,
+        om:Role, om:SearchIndex, om:SearchService, om:SecurityService, om:Spreadsheet,
+        om:StorageService, om:StoredProcedure, om:Table, om:Tag, om:Team,
+        om:TestConnectionDefinition, om:Topic, om:Type, om:User, om:Workflow, om:Worksheet .
 
 <http://www.w3.org/ns/dcat#byteSize> a rdf:Property ;
     om:projectionStatus om:Stored ;
@@ -2737,26 +2722,21 @@ om:ExtensionProperty a owl:Class ;
     om:projectionStatus om:Stored ;
     rdfs:label "version" ;
     rdfs:comment "The entity's OpenMetadata metadata version as a number, the same value as dct:hasVersion." ;
-    schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:APIService,
-        om:AiFrameworkControl, om:AiGovernanceFramework, om:AiGovernancePolicy, om:App,
-        om:AppMarketPlaceDefinition, om:AuditReport, om:Bot, om:Chart,
-        om:Classification, om:Container, om:ContextFile, om:ContextFileContent,
-        om:ContextMemory, om:Dashboard, om:DashboardDataModel, om:DashboardService,
-        om:DataContract, om:DataProduct, om:Database, om:DatabaseSchema,
-        om:DatabaseService, om:Directory, om:Document, om:Domain,
-        om:DriveService, om:File, om:Folder, om:Glossary,
-        om:GlossaryTerm, om:IngestionPipeline, om:LLMModel, om:LLMService,
-        om:LearningResource, om:MLModel, om:MLModelService, om:McpServer,
-        om:McpService, om:MessagingService, om:MetadataService, om:Metric,
-        om:MetricGroup, om:NotificationTemplate, om:Ontology, om:OntologyAxiom,
-        om:OntologyChangeSet, om:OntologyConcept, om:OntologyProperty, om:OntologyRelease,
-        om:Page, om:Persona, om:Pipeline, om:PipelineService,
-        om:Policy, om:PromptTemplate, om:Query, om:RelationshipType,
-        om:Report, om:Role, om:SearchIndex, om:SearchService,
-        om:SecurityService, om:Spreadsheet, om:StorageService, om:StoredProcedure,
-        om:Table, om:Tag, om:Task, om:Team,
-        om:TestCase, om:TestConnectionDefinition, om:Topic, om:Type,
-        om:User, om:Workflow, om:Worksheet .
+    schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:APIService, om:AiFrameworkControl,
+        om:AiGovernanceFramework, om:AiGovernancePolicy, om:AiSkill, om:App, om:AppMarketPlaceDefinition,
+        om:AuditReport, om:Bot, om:Chart, om:Classification, om:Container, om:ContextFile,
+        om:ContextFileContent, om:ContextMemory, om:Dashboard, om:DashboardDataModel,
+        om:DashboardService, om:DataContract, om:DataProduct, om:Database, om:DatabaseSchema,
+        om:DatabaseService, om:Directory, om:Document, om:Domain, om:DriveService, om:File,
+        om:Folder, om:Glossary, om:GlossaryTerm, om:IngestionPipeline, om:LLMModel, om:LLMService,
+        om:LearningResource, om:MLModel, om:MLModelService, om:McpServer, om:McpService,
+        om:MessagingService, om:MetadataService, om:Metric, om:MetricGroup, om:NotificationTemplate,
+        om:Ontology, om:OntologyAxiom, om:OntologyChangeSet, om:OntologyConcept,
+        om:OntologyProperty, om:OntologyRelease, om:OntologyShape, om:Page, om:Persona, om:Pipeline,
+        om:PipelineService, om:Policy, om:PromptTemplate, om:Query, om:RelationshipType, om:Report,
+        om:Role, om:SearchIndex, om:SearchService, om:SecurityService, om:Spreadsheet,
+        om:StorageService, om:StoredProcedure, om:Table, om:Tag, om:Task, om:Team, om:TestCase,
+        om:TestConnectionDefinition, om:Topic, om:Type, om:User, om:Workflow, om:Worksheet .
 
 <http://www.w3.org/ns/dqv#computedOn> a rdf:Property ;
     om:projectionStatus om:InferenceOnly ;
@@ -2807,26 +2787,21 @@ om:ExtensionProperty a owl:Class ;
     om:projectionStatus om:Stored ;
     rdfs:label "invalidatedAtTime" ;
     rdfs:comment "Present only on a soft-deleted entity: its last update time, which is when it was deleted." ;
-    schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:APIService,
-        om:AiFrameworkControl, om:AiGovernanceFramework, om:AiGovernancePolicy, om:App,
-        om:AppMarketPlaceDefinition, om:AuditReport, om:Bot, om:Chart,
-        om:Classification, om:Container, om:ContextFile, om:ContextFileContent,
-        om:ContextMemory, om:Dashboard, om:DashboardDataModel, om:DashboardService,
-        om:DataContract, om:DataProduct, om:Database, om:DatabaseSchema,
-        om:DatabaseService, om:Directory, om:Document, om:Domain,
-        om:DriveService, om:File, om:Folder, om:Glossary,
-        om:GlossaryTerm, om:IngestionPipeline, om:LLMModel, om:LLMService,
-        om:LearningResource, om:MLModel, om:MLModelService, om:McpServer,
-        om:McpService, om:MessagingService, om:MetadataService, om:Metric,
-        om:MetricGroup, om:NotificationTemplate, om:Ontology, om:OntologyAxiom,
-        om:OntologyChangeSet, om:OntologyConcept, om:OntologyProperty, om:OntologyRelease,
-        om:Page, om:Persona, om:Pipeline, om:PipelineService,
-        om:Policy, om:PromptTemplate, om:Query, om:RelationshipType,
-        om:Report, om:Role, om:SearchIndex, om:SearchService,
-        om:SecurityService, om:Spreadsheet, om:StorageService, om:StoredProcedure,
-        om:Table, om:Tag, om:Task, om:Team,
-        om:TestCase, om:TestConnectionDefinition, om:Topic, om:Type,
-        om:User, om:Workflow, om:Worksheet .
+    schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:APIService, om:AiFrameworkControl,
+        om:AiGovernanceFramework, om:AiGovernancePolicy, om:AiSkill, om:App, om:AppMarketPlaceDefinition,
+        om:AuditReport, om:Bot, om:Chart, om:Classification, om:Container, om:ContextFile,
+        om:ContextFileContent, om:ContextMemory, om:Dashboard, om:DashboardDataModel,
+        om:DashboardService, om:DataContract, om:DataProduct, om:Database, om:DatabaseSchema,
+        om:DatabaseService, om:Directory, om:Document, om:Domain, om:DriveService, om:File,
+        om:Folder, om:Glossary, om:GlossaryTerm, om:IngestionPipeline, om:LLMModel, om:LLMService,
+        om:LearningResource, om:MLModel, om:MLModelService, om:McpServer, om:McpService,
+        om:MessagingService, om:MetadataService, om:Metric, om:MetricGroup, om:NotificationTemplate,
+        om:Ontology, om:OntologyAxiom, om:OntologyChangeSet, om:OntologyConcept,
+        om:OntologyProperty, om:OntologyRelease, om:OntologyShape, om:Page, om:Persona, om:Pipeline,
+        om:PipelineService, om:Policy, om:PromptTemplate, om:Query, om:RelationshipType, om:Report,
+        om:Role, om:SearchIndex, om:SearchService, om:SecurityService, om:Spreadsheet,
+        om:StorageService, om:StoredProcedure, om:Table, om:Tag, om:Task, om:Team, om:TestCase,
+        om:TestConnectionDefinition, om:Topic, om:Type, om:User, om:Workflow, om:Worksheet .
 
 <http://www.w3.org/ns/prov#startedAtTime> a rdf:Property ;
     om:projectionStatus om:Stored ;
@@ -2855,24 +2830,20 @@ om:ExtensionProperty a owl:Class ;
     om:projectionStatus om:Stored ;
     rdfs:label "wasAttributedTo" ;
     rdfs:comment "An owner of the entity, the PROV-O mirror of om:hasOwner: a user or team that owns it." ;
-    schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:APIService,
-        om:AiFrameworkControl, om:AiGovernanceFramework, om:AiGovernancePolicy, om:App,
-        om:AppMarketPlaceDefinition, om:AuditReport, om:Chart, om:Classification,
-        om:Container, om:ContextFile, om:ContextMemory, om:Dashboard,
-        om:DashboardDataModel, om:DashboardService, om:DataContract, om:DataProduct,
-        om:Database, om:DatabaseSchema, om:DatabaseService, om:Directory,
-        om:Domain, om:DriveService, om:File, om:Folder,
-        om:Glossary, om:GlossaryTerm, om:IngestionPipeline, om:LLMModel,
-        om:LLMService, om:LearningResource, om:MLModel, om:MLModelService,
-        om:McpServer, om:McpService, om:MessagingService, om:MetadataService,
-        om:Metric, om:MetricGroup, om:Ontology, om:OntologyAxiom,
-        om:OntologyChangeSet, om:OntologyConcept, om:OntologyProperty, om:OntologyRelease,
-        om:Page, om:Pipeline, om:PipelineService, om:Policy,
-        om:PromptTemplate, om:Query, om:RelationshipType, om:Report,
-        om:SearchIndex, om:SearchService, om:SecurityService, om:Spreadsheet,
-        om:StorageService, om:StoredProcedure, om:Table, om:Tag,
-        om:Team, om:TestConnectionDefinition, om:Topic, om:Workflow,
-        om:Worksheet .
+    schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:APIService, om:AiFrameworkControl,
+        om:AiGovernanceFramework, om:AiGovernancePolicy, om:AiSkill, om:App, om:AppMarketPlaceDefinition,
+        om:AuditReport, om:Chart, om:Classification, om:Container, om:ContextFile, om:ContextMemory,
+        om:Dashboard, om:DashboardDataModel, om:DashboardService, om:DataContract, om:DataProduct,
+        om:Database, om:DatabaseSchema, om:DatabaseService, om:Directory, om:Domain,
+        om:DriveService, om:File, om:Folder, om:Glossary, om:GlossaryTerm, om:IngestionPipeline,
+        om:LLMModel, om:LLMService, om:LearningResource, om:MLModel, om:MLModelService,
+        om:McpServer, om:McpService, om:MessagingService, om:MetadataService, om:Metric,
+        om:MetricGroup, om:Ontology, om:OntologyAxiom, om:OntologyChangeSet, om:OntologyConcept,
+        om:OntologyProperty, om:OntologyRelease, om:OntologyShape, om:Page, om:Pipeline,
+        om:PipelineService, om:Policy, om:PromptTemplate, om:Query, om:RelationshipType, om:Report,
+        om:SearchIndex, om:SearchService, om:SecurityService, om:Spreadsheet, om:StorageService,
+        om:StoredProcedure, om:Table, om:Tag, om:Team, om:TestConnectionDefinition, om:Topic,
+        om:Workflow, om:Worksheet .
 
 <http://www.w3.org/ns/prov#wasDerivedFrom> a rdf:Property ;
     om:projectionStatus om:Stored ;
@@ -2963,6 +2934,13 @@ om:allowDelete a rdf:Property ;
     rdfs:comment "Its meaning depends on the entity type. On om:Policy: Some system policies can't be deleted. On om:Role: Some system roles can't be deleted." ;
     schema:domainIncludes om:Policy, om:Role ;
     rdfs:range xsd:boolean .
+
+om:allowedTools a rdf:Property ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "allowed tools" ;
+    rdfs:comment "JSON array of tool names declared by an AI skill." ;
+    rdfs:domain om:AiSkill ;
+    rdfs:range xsd:string .
 
 om:allowEdit a rdf:Property ;
     om:projectionStatus om:Stored ;
@@ -3145,11 +3123,46 @@ om:automationResponse a rdf:Property ;
     rdfs:domain om:Workflow ;
     rdfs:range xsd:string .
 
+om:functionalSyntax a rdf:Property ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "functionalSyntax" ;
+    rdfs:comment "The OWL axiom in Functional Syntax." ;
+    rdfs:domain om:OntologyAxiom ;
+    rdfs:range xsd:string .
+
+om:textAnnotations a rdf:Property ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "textAnnotations" ;
+    rdfs:comment "Text annotations with their predicates and language tags, serialized as JSON." ;
+    schema:domainIncludes om:OntologyConcept, om:OntologyProperty ;
+    rdfs:range xsd:string .
+
 om:axiomType a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "axiomType" ;
     rdfs:comment "Kind of ontology axiom, such as SUBCLASS_OF, EQUIVALENT_CLASS, DISJOINT_WITH or CLASS_ASSERTION." ;
     rdfs:domain om:OntologyAxiom ;
+    rdfs:range xsd:string .
+
+om:constraints a rdf:Property ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "constraints" ;
+    rdfs:comment "Constraints a shape places on the properties of its target class, in authored order. Set on om:OntologyShape. The value is the field's JSON, serialized as a string." ;
+    rdfs:domain om:OntologyShape ;
+    rdfs:range xsd:string .
+
+om:severity a rdf:Property ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "severity" ;
+    rdfs:comment "How serious a violation of a shape is. Set on om:OntologyShape." ;
+    rdfs:domain om:OntologyShape ;
+    rdfs:range xsd:string .
+
+om:targetConcept a rdf:Property ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "targetConcept" ;
+    rdfs:comment "Full IRI of the class a shape applies to. Set on om:OntologyShape." ;
+    rdfs:domain om:OntologyShape ;
     rdfs:range xsd:string .
 
 om:baseModel a rdf:Property ;
@@ -3171,7 +3184,7 @@ om:belongsToDomain a rdf:Property ;
     rdfs:label "belongsToDomain" ;
     rdfs:comment "A domain the entity belongs to (its domain or domains field); for a data product, the domains it is published in. Follow it to scope a question to a business area, or walk it backwards from an om:Domain to list its assets." ;
     schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:APIService,
-        om:AiFrameworkControl, om:AiGovernanceFramework, om:AiGovernancePolicy, om:App,
+        om:AiFrameworkControl, om:AiGovernanceFramework, om:AiGovernancePolicy, om:AiSkill, om:App,
         om:AppMarketPlaceDefinition, om:AuditReport, om:Bot, om:Chart,
         om:Classification, om:Container, om:ContextFile, om:ContextMemory,
         om:Dashboard, om:DashboardDataModel, om:DashboardService, om:DataProduct,
@@ -3255,11 +3268,11 @@ om:certificationAppliedAt a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "certificationAppliedAt" ;
     rdfs:comment "When the entity's certification was applied, in Unix epoch milliseconds." ;
-    schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:Chart,
+    schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:AiSkill, om:Chart,
         om:Container, om:Dashboard, om:DashboardDataModel, om:DataProduct,
         om:Database, om:DatabaseSchema, om:Directory, om:Domain,
         om:File, om:LLMModel, om:MLModel, om:McpServer,
-        om:Metric, om:MetricGroup, om:Pipeline, om:SearchIndex,
+        om:Metric, om:MetricGroup, om:Pipeline, om:PromptTemplate, om:SearchIndex,
         om:Spreadsheet, om:StoredProcedure, om:Table, om:Topic,
         om:Worksheet .
 
@@ -3267,11 +3280,11 @@ om:certificationExpiresAt a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "certificationExpiresAt" ;
     rdfs:comment "When the entity's certification expires, in Unix epoch milliseconds. Compare it with the current time to tell whether the certification still holds." ;
-    schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:Chart,
+    schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:AiSkill, om:Chart,
         om:Container, om:Dashboard, om:DashboardDataModel, om:DataProduct,
         om:Database, om:DatabaseSchema, om:Directory, om:Domain,
         om:File, om:LLMModel, om:MLModel, om:McpServer,
-        om:Metric, om:MetricGroup, om:Pipeline, om:SearchIndex,
+        om:Metric, om:MetricGroup, om:Pipeline, om:PromptTemplate, om:SearchIndex,
         om:Spreadsheet, om:StoredProcedure, om:Table, om:Topic,
         om:Worksheet .
 
@@ -3329,6 +3342,13 @@ om:completedAt a rdf:Property ;
     rdfs:label "completedAt" ;
     rdfs:comment "When job execution finished (success or failure). Set on om:AuditReport." ;
     rdfs:domain om:AuditReport .
+
+om:complianceFramework a rdf:Property ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "complianceFramework" ;
+    rdfs:comment "Links this framework entity to the closed ComplianceFramework enum stored on each aiCompliance.complianceRecords[] entry of an AI asset. The coverage and readiness joins match asset records back to this framework by this enum rather than by the free-form entity name. Set on om:AiGovernanceFramework." ;
+    rdfs:domain om:AiGovernanceFramework ;
+    rdfs:range xsd:string .
 
 om:complianceRequirements a rdf:Property ;
     om:projectionStatus om:Stored ;
@@ -3445,7 +3465,7 @@ om:createdAt a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "createdAt" ;
     rdfs:comment "Its meaning depends on the entity type. On om:DataContract: Timestamp in Unix epoch time milliseconds corresponding to when the data contract was created. On most other entity types: Timestamp in Unix epoch time milliseconds corresponding to when this entity was created in OpenMetadata." ;
-    schema:domainIncludes om:Chart, om:Container, om:Dashboard, om:DashboardDataModel,
+    schema:domainIncludes om:AiSkill, om:Chart, om:Container, om:Dashboard, om:DashboardDataModel,
         om:DataContract, om:Database, om:DatabaseSchema, om:MLModel,
         om:Metric, om:Pipeline, om:Query, om:Role,
         om:Table, om:Team, om:Topic, om:User .
@@ -3795,14 +3815,14 @@ om:entityStatus a rdf:Property ;
     rdfs:label "entityStatus" ;
     rdfs:comment "Lifecycle status of the entity, such as Draft, In Review, Approved, Deprecated or Archived; context memories add statuses such as Superseded and Invalidated. Filter on Approved for governed content." ;
     schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:APIService,
-        om:Chart, om:Classification, om:Container, om:ContextMemory,
+        om:AiSkill, om:Chart, om:Classification, om:Container, om:ContextMemory,
         om:Dashboard, om:DashboardDataModel, om:DashboardService, om:DataContract,
         om:DataProduct, om:Database, om:DatabaseSchema, om:DatabaseService,
         om:Directory, om:Domain, om:File, om:Glossary,
         om:GlossaryTerm, om:LLMModel, om:MLModel, om:MLModelService,
         om:McpServer, om:MessagingService, om:MetadataService, om:Metric,
         om:MetricGroup, om:OntologyRelease, om:Page, om:Pipeline,
-        om:PipelineService, om:Query, om:RelationshipType, om:Report,
+        om:PipelineService, om:PromptTemplate, om:Query, om:RelationshipType, om:Report,
         om:SearchIndex, om:SearchService, om:Spreadsheet, om:StorageService,
         om:StoredProcedure, om:Table, om:Tag, om:Topic,
         om:Worksheet ;
@@ -4070,11 +4090,11 @@ om:hasCertification a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "hasCertification" ;
     rdfs:comment "The entity's certification tag, for example Certification.Gold. om:certificationLevel, om:certificationAppliedAt and om:certificationExpiresAt on the entity give its level and validity window." ;
-    schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:Chart,
+    schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:AiSkill, om:Chart,
         om:Container, om:Dashboard, om:DashboardDataModel, om:DataProduct,
         om:Database, om:DatabaseSchema, om:Directory, om:Domain,
         om:File, om:LLMModel, om:MLModel, om:McpServer,
-        om:Metric, om:MetricGroup, om:Pipeline, om:SearchIndex,
+        om:Metric, om:MetricGroup, om:Pipeline, om:PromptTemplate, om:SearchIndex,
         om:Spreadsheet, om:StoredProcedure, om:Table, om:Topic,
         om:Worksheet .
 
@@ -4149,13 +4169,13 @@ om:hasDataProduct a rdf:Property ;
     rdfs:label "hasDataProduct" ;
     rdfs:comment "A data product the entity is part of (its dataProducts field). Walk it backwards from an om:DataProduct to list the product's assets." ;
     schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:APIService,
-        om:Chart, om:Container, om:Dashboard, om:DashboardDataModel,
+        om:AiSkill, om:Chart, om:Container, om:ContextFile, om:Dashboard, om:DashboardDataModel,
         om:DashboardService, om:Database, om:DatabaseSchema, om:DatabaseService,
         om:Directory, om:DriveService, om:File, om:Glossary,
         om:GlossaryTerm, om:LLMModel, om:LLMService, om:MLModel,
         om:MLModelService, om:McpServer, om:McpService, om:MessagingService,
         om:Metric, om:MetricGroup, om:Page, om:Pipeline,
-        om:PipelineService, om:SearchIndex, om:SearchService, om:SecurityService,
+        om:PipelineService, om:PromptTemplate, om:SearchIndex, om:SearchService, om:SecurityService,
         om:Spreadsheet, om:StorageService, om:StoredProcedure, om:Table,
         om:Tag, om:Topic, om:Type, om:Workflow,
         om:Worksheet .
@@ -4198,7 +4218,7 @@ om:hasExtension a rdf:Property ;
     rdfs:label "hasExtension" ;
     rdfs:comment "The entity's custom property values (its extension field), as one om:Extension node whose om:hasExtensionProperty entries each carry an om:extensionKey and an om:extensionValue." ;
     schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:AiFrameworkControl,
-        om:AiGovernanceFramework, om:AiGovernancePolicy, om:AuditReport, om:Chart,
+        om:AiGovernanceFramework, om:AiGovernancePolicy, om:AiSkill, om:AuditReport, om:Chart,
         om:Container, om:Dashboard, om:DashboardDataModel, om:DataContract,
         om:DataProduct, om:Database, om:DatabaseSchema, om:Directory,
         om:Domain, om:File, om:Glossary, om:GlossaryTerm,
@@ -4235,7 +4255,7 @@ om:hasFollower a rdf:Property ;
     rdfs:label "hasFollower" ;
     rdfs:comment "A user who follows the entity (its followers field)." ;
     schema:domainIncludes om:AIApplication, om:APIEndpoint, om:APIService, om:AiGovernancePolicy,
-        om:Chart, om:Container, om:ContextFile, om:Dashboard,
+        om:AiSkill, om:Chart, om:Container, om:ContextFile, om:Dashboard,
         om:DashboardDataModel, om:DashboardService, om:DataProduct, om:Database,
         om:DatabaseSchema, om:DatabaseService, om:Directory, om:Domain,
         om:DriveService, om:File, om:Folder, om:IngestionPipeline,
@@ -4273,7 +4293,7 @@ om:hasLifeCycle a rdf:Property ;
     rdfs:label "hasLifeCycle" ;
     rdfs:comment "The entity's lifecycle node (om:LifeCycle): when it was created, last updated and last accessed in its source system, and by whom. Use it to judge whether an asset is still in use." ;
     schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:AiFrameworkControl,
-        om:AiGovernanceFramework, om:AiGovernancePolicy, om:Chart, om:Container,
+        om:AiGovernanceFramework, om:AiGovernancePolicy, om:AiSkill, om:Chart, om:Container,
         om:Dashboard, om:DashboardDataModel, om:Database, om:DatabaseSchema,
         om:Directory, om:File, om:LLMModel, om:MLModel,
         om:McpServer, om:Pipeline, om:PromptTemplate, om:SearchIndex,
@@ -4576,23 +4596,19 @@ om:impersonatedBy a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "impersonatedBy" ;
     rdfs:comment "The bot that made the entity's last change on behalf of a user, when that change was impersonated." ;
-    schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:APIService,
-        om:App, om:AppMarketPlaceDefinition, om:Bot, om:Chart,
-        om:Classification, om:Container, om:ContextMemory, om:Dashboard,
-        om:DashboardDataModel, om:DashboardService, om:DataContract, om:DataProduct,
-        om:Database, om:DatabaseSchema, om:DatabaseService, om:Directory,
-        om:Document, om:Domain, om:DriveService, om:File,
-        om:Glossary, om:GlossaryTerm, om:IngestionPipeline, om:LLMModel,
-        om:LearningResource, om:MLModel, om:MLModelService, om:McpServer,
-        om:MessagingService, om:MetadataService, om:Metric, om:MetricGroup,
+    schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:APIService, om:AiSkill, om:App,
+        om:AppMarketPlaceDefinition, om:Bot, om:Chart, om:Classification, om:Container,
+        om:ContextMemory, om:Dashboard, om:DashboardDataModel, om:DashboardService, om:DataContract,
+        om:DataProduct, om:Database, om:DatabaseSchema, om:DatabaseService, om:Directory,
+        om:Document, om:Domain, om:DriveService, om:File, om:Glossary, om:GlossaryTerm,
+        om:IngestionPipeline, om:LLMModel, om:LearningResource, om:MLModel, om:MLModelService,
+        om:McpServer, om:MessagingService, om:MetadataService, om:Metric, om:MetricGroup,
         om:NotificationTemplate, om:Ontology, om:OntologyAxiom, om:OntologyConcept,
-        om:OntologyProperty, om:OntologyRelease, om:Page, om:Persona,
-        om:Pipeline, om:PipelineService, om:Policy, om:Query,
-        om:RelationshipType, om:Report, om:Role, om:SearchIndex,
-        om:SearchService, om:SecurityService, om:Spreadsheet, om:StorageService,
-        om:StoredProcedure, om:Table, om:Tag, om:Team,
-        om:TestConnectionDefinition, om:Topic, om:Type, om:User,
-        om:Workflow, om:Worksheet ;
+        om:OntologyProperty, om:OntologyRelease, om:OntologyShape, om:Page, om:Persona, om:Pipeline,
+        om:PipelineService, om:Policy, om:PromptTemplate, om:Query, om:RelationshipType, om:Report, om:Role,
+        om:SearchIndex, om:SearchService, om:SecurityService, om:Spreadsheet, om:StorageService,
+        om:StoredProcedure, om:Table, om:Tag, om:Team, om:TestConnectionDefinition, om:Topic,
+        om:Type, om:User, om:Workflow, om:Worksheet ;
     rdfs:range xsd:string .
 
 om:includeRedacted a rdf:Property ;
@@ -4606,26 +4622,21 @@ om:incrementalChangeDescription a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "incrementalChangeDescription" ;
     rdfs:comment "JSON of the change that produced the entity's current version: fields added, updated and deleted. It is one step, not the history; the entity version APIs keep the history." ;
-    schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:APIService,
-        om:AiFrameworkControl, om:AiGovernanceFramework, om:AiGovernancePolicy, om:App,
-        om:AppMarketPlaceDefinition, om:AuditReport, om:Bot, om:Chart,
-        om:Classification, om:Container, om:ContextFile, om:ContextFileContent,
-        om:ContextMemory, om:Dashboard, om:DashboardDataModel, om:DashboardService,
-        om:DataContract, om:DataProduct, om:Database, om:DatabaseSchema,
-        om:DatabaseService, om:Directory, om:Document, om:Domain,
-        om:DriveService, om:File, om:Folder, om:Glossary,
-        om:GlossaryTerm, om:IngestionPipeline, om:LLMModel, om:LLMService,
-        om:LearningResource, om:MLModel, om:MLModelService, om:McpServer,
-        om:McpService, om:MessagingService, om:MetadataService, om:Metric,
-        om:MetricGroup, om:NotificationTemplate, om:Ontology, om:OntologyAxiom,
-        om:OntologyChangeSet, om:OntologyConcept, om:OntologyProperty, om:OntologyRelease,
-        om:Page, om:Persona, om:Pipeline, om:PipelineService,
-        om:Policy, om:PromptTemplate, om:Query, om:RelationshipType,
-        om:Report, om:Role, om:SearchIndex, om:SearchService,
-        om:SecurityService, om:Spreadsheet, om:StorageService, om:StoredProcedure,
-        om:Table, om:Tag, om:Team, om:TestConnectionDefinition,
-        om:Topic, om:Type, om:User, om:Workflow,
-        om:Worksheet ;
+    schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:APIService, om:AiFrameworkControl,
+        om:AiGovernanceFramework, om:AiGovernancePolicy, om:App, om:AppMarketPlaceDefinition,
+        om:AuditReport, om:Bot, om:Chart, om:Classification, om:Container, om:ContextFile,
+        om:ContextFileContent, om:ContextMemory, om:Dashboard, om:DashboardDataModel,
+        om:DashboardService, om:DataContract, om:DataProduct, om:Database, om:DatabaseSchema,
+        om:DatabaseService, om:Directory, om:Document, om:Domain, om:DriveService, om:File,
+        om:Folder, om:Glossary, om:GlossaryTerm, om:IngestionPipeline, om:LLMModel, om:LLMService,
+        om:LearningResource, om:MLModel, om:MLModelService, om:McpServer, om:McpService,
+        om:MessagingService, om:MetadataService, om:Metric, om:MetricGroup, om:NotificationTemplate,
+        om:Ontology, om:OntologyAxiom, om:OntologyChangeSet, om:OntologyConcept,
+        om:OntologyProperty, om:OntologyRelease, om:OntologyShape, om:Page, om:Persona, om:Pipeline,
+        om:PipelineService, om:Policy, om:PromptTemplate, om:Query, om:RelationshipType, om:Report,
+        om:Role, om:SearchIndex, om:SearchService, om:SecurityService, om:Spreadsheet,
+        om:StorageService, om:StoredProcedure, om:Table, om:Tag, om:Team,
+        om:TestConnectionDefinition, om:Topic, om:Type, om:User, om:Workflow, om:Worksheet ;
     rdfs:range xsd:string .
 
 om:index a rdf:Property ;
@@ -4633,6 +4644,13 @@ om:index a rdf:Property ;
     rdfs:label "index" ;
     rdfs:comment "Position/index of the worksheet in the spreadsheet. Set on om:Worksheet." ;
     rdfs:domain om:Worksheet .
+
+om:inferredCardinality a rdf:Property ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "inferredCardinality" ;
+    rdfs:comment "For a foreign key without a declared relationshipType, the join cardinality inferred from the child table's unique keys: ONE_TO_ONE when the foreign-key columns cover a unique key of the child table, or MANY_TO_ONE otherwise. Never emitted when om:relationshipType is declared." ;
+    rdfs:domain om:TableConstraint ;
+    rdfs:range xsd:string .
 
 om:ingestedAt a rdf:Property ;
     om:projectionStatus om:Stored ;
@@ -4724,24 +4742,20 @@ om:isDeleted a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "isDeleted" ;
     rdfs:comment "True when the entity is soft-deleted (the deleted field)." ;
-    schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:APIService,
-        om:AiFrameworkControl, om:AiGovernanceFramework, om:AiGovernancePolicy, om:App,
-        om:AppMarketPlaceDefinition, om:AuditReport, om:Bot, om:Chart,
-        om:Classification, om:Container, om:ContextFile, om:ContextFileContent,
-        om:ContextMemory, om:Dashboard, om:DashboardDataModel, om:DashboardService,
-        om:DataContract, om:Database, om:DatabaseSchema, om:DatabaseService,
-        om:Directory, om:DriveService, om:File, om:Folder,
-        om:Glossary, om:GlossaryTerm, om:IngestionPipeline, om:LLMModel,
-        om:LLMService, om:LearningResource, om:MLModel, om:MLModelService,
-        om:McpServer, om:McpService, om:MessagingService, om:MetadataService,
-        om:Metric, om:MetricGroup, om:NotificationTemplate, om:Ontology,
-        om:OntologyAxiom, om:OntologyChangeSet, om:OntologyConcept, om:OntologyProperty,
-        om:OntologyRelease, om:Pipeline, om:PipelineService, om:Policy,
-        om:PromptTemplate, om:RelationshipType, om:Report, om:Role,
-        om:SearchIndex, om:SearchService, om:SecurityService, om:Spreadsheet,
-        om:StorageService, om:StoredProcedure, om:Table, om:Tag,
-        om:Team, om:TestConnectionDefinition, om:Topic, om:User,
-        om:Workflow, om:Worksheet ;
+    schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:APIService, om:AiFrameworkControl,
+        om:AiGovernanceFramework, om:AiGovernancePolicy, om:AiSkill, om:App, om:AppMarketPlaceDefinition,
+        om:AuditReport, om:Bot, om:Chart, om:Classification, om:Container, om:ContextFile,
+        om:ContextFileContent, om:ContextMemory, om:Dashboard, om:DashboardDataModel,
+        om:DashboardService, om:DataContract, om:Database, om:DatabaseSchema, om:DatabaseService,
+        om:Directory, om:DriveService, om:File, om:Folder, om:Glossary, om:GlossaryTerm,
+        om:IngestionPipeline, om:LLMModel, om:LLMService, om:LearningResource, om:MLModel,
+        om:MLModelService, om:McpServer, om:McpService, om:MessagingService, om:MetadataService,
+        om:Metric, om:MetricGroup, om:NotificationTemplate, om:Ontology, om:OntologyAxiom,
+        om:OntologyChangeSet, om:OntologyConcept, om:OntologyProperty, om:OntologyRelease,
+        om:OntologyShape, om:Pipeline, om:PipelineService, om:Policy, om:PromptTemplate,
+        om:RelationshipType, om:Report, om:Role, om:SearchIndex, om:SearchService,
+        om:SecurityService, om:Spreadsheet, om:StorageService, om:StoredProcedure, om:Table, om:Tag,
+        om:Team, om:TestConnectionDefinition, om:Topic, om:User, om:Workflow, om:Worksheet ;
     rdfs:range xsd:boolean .
 
 om:isDeployed a rdf:Property ;
@@ -4783,7 +4797,7 @@ om:isHidden a rdf:Property ;
 om:isJoinable a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "isJoinable" ;
-    rdfs:comment "Can any user join this team during sign up? Value of true indicates yes, and false no. Set on om:Team." ;
+    rdfs:comment "Can users join or leave this team on their own? When false, only an admin (by editing the user) or someone allowed to edit the team's users (by editing the team) can add or remove members. Set on om:Team." ;
     rdfs:domain om:Team ;
     rdfs:range xsd:boolean .
 
@@ -4955,6 +4969,13 @@ om:manifest a rdf:Property ;
     rdfs:label "manifest" ;
     rdfs:comment "Top-level inventory included in the pack. Set on om:AuditReport. The value is the field's JSON, serialized as a string." ;
     rdfs:domain om:AuditReport ;
+    rdfs:range xsd:string .
+
+om:mappingSource a rdf:Property ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "mappingSource" ;
+    rdfs:comment "The one database whose tables the classes of an ontology bind. Set on om:Ontology. The value is the reference's JSON, serialized as a string." ;
+    rdfs:domain om:Ontology ;
     rdfs:range xsd:string .
 
 om:maximumMessageSize a rdf:Property ;
@@ -5154,8 +5175,8 @@ om:ontology a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "ontology" ;
     rdfs:comment "The ontology that owns a concept, property, axiom, change set or release, as the reference's JSON text." ;
-    schema:domainIncludes om:OntologyAxiom, om:OntologyChangeSet, om:OntologyConcept, om:OntologyProperty,
-        om:OntologyRelease ;
+    schema:domainIncludes om:OntologyAxiom, om:OntologyChangeSet, om:OntologyConcept, om:OntologyProperty, om:OntologyRelease,
+        om:OntologyShape ;
     rdfs:range xsd:string .
 
 om:operations a rdf:Property ;
@@ -5564,8 +5585,8 @@ om:regulatoryCompliance a rdf:Property ;
 om:relatedEntities a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "relatedEntities" ;
-    rdfs:comment "Its meaning depends on the entity type. On om:ContextMemory: Additional related entities this memory applies to. On om:Page: Related Entities for the Knowledge Page. The value is the JSON of the referenced entities as a string, not a graph edge." ;
-    schema:domainIncludes om:ContextMemory, om:Page ;
+    rdfs:comment "Its meaning depends on the entity type. On om:ContextFile: Data assets this file is about. Lists the file on those assets' pages. On om:ContextMemory: Additional related entities this memory applies to. On om:Page: Related Entities for the Knowledge Page. The value is the JSON of the referenced entities as a string, not a graph edge." ;
+    schema:domainIncludes om:ContextFile, om:ContextMemory, om:Page ;
     rdfs:range xsd:string .
 
 om:relationshipType a rdf:Property ;
@@ -5681,9 +5702,9 @@ om:reviewers a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "reviewers" ;
     rdfs:comment "A user or team that reviews this entity (its reviewers field), on entity types whose context does not map the field to om:hasReviewer." ;
-    schema:domainIncludes om:AIApplication, om:LLMModel, om:LearningResource, om:McpServer,
+    schema:domainIncludes om:AIApplication, om:AiSkill, om:LLMModel, om:LearningResource, om:McpServer,
         om:Metric, om:Ontology, om:OntologyRelease, om:Page,
-        om:RelationshipType .
+        om:PromptTemplate, om:RelationshipType .
 
 om:rootMemory a rdf:Property ;
     om:projectionStatus om:Stored ;
@@ -5709,8 +5730,8 @@ om:runningOn a rdf:Property ;
 om:runtime a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "runtime" ;
-    rdfs:comment "Its meaning depends on the entity type. On om:App: Execution Configuration. On om:AppMarketPlaceDefinition: If app type is live, user can provide additional runtime context." ;
-    schema:domainIncludes om:App, om:AppMarketPlaceDefinition ;
+    rdfs:comment "On om:AiSkill, the agent runtime supported by the skill. On om:App, the execution configuration. On om:AppMarketPlaceDefinition, the additional runtime context for a live app." ;
+    schema:domainIncludes om:AiSkill, om:App, om:AppMarketPlaceDefinition ;
     rdfs:range xsd:string .
 
 om:safetyMetrics a rdf:Property ;
@@ -5860,7 +5881,7 @@ om:sourceHash a rdf:Property ;
     rdfs:label "sourceHash" ;
     rdfs:comment "Hash of the entity's source metadata, computed by ingestion to detect changes between runs." ;
     schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:AiFrameworkControl,
-        om:AiGovernanceFramework, om:AiGovernancePolicy, om:Chart, om:Container,
+        om:AiGovernanceFramework, om:AiGovernancePolicy, om:AiSkill, om:Chart, om:Container,
         om:Dashboard, om:DashboardDataModel, om:Database, om:DatabaseSchema,
         om:Directory, om:File, om:LLMModel, om:MLModel,
         om:McpServer, om:Pipeline, om:PromptTemplate, om:SearchIndex,
@@ -6077,6 +6098,13 @@ om:tagFQN a rdf:Property ;
     schema:domainIncludes om:Tag ;
     rdfs:range xsd:string .
 
+om:policyTagFQN a owl:DatatypeProperty ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "policy tag FQN" ;
+    rdfs:comment "Fully qualified name of a tag that access policies match on, written once per tag directly on the entity, including the entity's nested child tags such as column tags. Use om:hasTag to browse an asset's tags; this literal exists so access checks need no traversal." ;
+    rdfs:domain om:Entity ;
+    rdfs:range xsd:string .
+
 om:tagSource a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "tagSource" ;
@@ -6215,6 +6243,13 @@ om:transportType a rdf:Property ;
     rdfs:label "transportType" ;
     rdfs:comment "Transport protocol used by the MCP server. Set on om:McpServer. One of: Stdio, SSE, StreamableHTTP." ;
     rdfs:domain om:McpServer ;
+    rdfs:range xsd:string .
+
+om:trigger a rdf:Property ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "trigger" ;
+    rdfs:comment "Description of when an agent should load an AI skill." ;
+    rdfs:domain om:AiSkill ;
     rdfs:range xsd:string .
 
 om:triggeredBy a rdf:Property ;
@@ -6558,6 +6593,13 @@ om:isIdentifier a rdf:Property ;
     rdfs:domain om:OntologyProperty ;
     rdfs:range xsd:boolean .
 
+om:isDisplayName a rdf:Property ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "isDisplayName" ;
+    rdfs:comment "Whether a DATA property supplies the display name of its class. Set on om:OntologyProperty." ;
+    rdfs:domain om:OntologyProperty ;
+    rdfs:range xsd:boolean .
+
 om:abstract a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "abstract" ;
@@ -6579,6 +6621,10 @@ om:unitAnnotation a owl:AnnotationProperty ;
 om:identifierIntent a owl:AnnotationProperty ;
     rdfs:label "identifier intent" ;
     rdfs:comment "Authored identifier intent, without asserting functionality, an OWL key or source-data uniqueness." .
+
+om:displayNameIntent a owl:AnnotationProperty ;
+    rdfs:label "display name intent" ;
+    rdfs:comment "Marks a data property whose value names its class's instances, without asserting functionality or source-data uniqueness." .
 
 om:tableSharding a owl:DatatypeProperty ;
     om:projectionStatus om:Stored ;

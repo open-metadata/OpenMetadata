@@ -108,6 +108,7 @@ const MoreNavPopover: React.FC<MoreNavPopoverProps> = ({ items, variant }) => {
           onClick={() => setOpen((prev) => !prev)}
         />
         <Popover
+          aria-label={t('label.more')}
           className="tw:overflow-hidden"
           containerClassName={POPOVER_CONTAINER_CLASS}
           isOpen={open}
@@ -128,7 +129,7 @@ const MoreNavPopover: React.FC<MoreNavPopoverProps> = ({ items, variant }) => {
       <Tooltip arrow placement="right" title={t('label.more')}>
         <TooltipTrigger
           aria-label={t('label.more')}
-          className={classNames('ask-rail__item', {
+          className={classNames('ask-rail__item', 'ask-rail__item--more', {
             'ask-rail__item--active': hasActiveItem || open,
           })}
           data-testid="ask-rail-item-more">

@@ -128,6 +128,8 @@ export type ListTestDefinitionsParams = ListParams & {
   /** One of `displayName`, `entityType`, `testPlatforms`. */
   sortField?: string;
   sortOrder?: 'asc' | 'desc';
+  /** Also return each listed definition's permissions in `entityPermissions`, keyed by id. */
+  includePermissions?: boolean;
 };
 
 export type ListTestCaseResultsParams = Omit<
@@ -375,15 +377,25 @@ export const getTestCaseDimensionResultsByFqn = async (
 export const getListTestDefinitions = async (
   params?: ListTestDefinitionsParams
 ) => {
-  const response = await APIClient.get<{
-    data: TestDefinition[];
-    paging: Paging;
-  }>(testDefinitionUrl, {
-    params,
-  });
+  const response = await APIClient.get<PagingResponse<TestDefinition[]>>(
+    testDefinitionUrl,
+    { params }
+  );
 
   return response.data;
 };
+export const getTestDefinitionByName = async (
+  name: string,
+  params?: Pick<ListParams, 'fields' | 'include'>
+) => {
+  const response = await APIClient.get<TestDefinition>(
+    `${testDefinitionUrl}/name/${getEncodedFqn(name)}`,
+    { params }
+  );
+
+  return response.data;
+};
+
 export const getTestDefinitionById = async (
   id: string,
   params?: Pick<ListParams, 'fields' | 'include'>

@@ -51,15 +51,16 @@ export const getElementWithPagination = async (
   for (let currentPage = 0; currentPage < maxPages; currentPage++) {
     // Use waitFor with a short timeout so transient render delays after
     // a page-turn don't cause isVisible() to return false prematurely.
-    try {
-      await locator.waitFor({ state: 'visible', timeout: 2_000 });
+    const isVisible = await locator
+      .waitFor({ state: 'visible', timeout: 2_000 })
+      .then(() => true)
+      .catch(() => false);
+    if (isVisible) {
       if (click) {
         await locator.click();
       }
 
       return;
-    } catch {
-      // Element not visible on this page — paginate forward.
     }
 
     const nextBtn = scope.getByTestId('next').filter({ visible: true });

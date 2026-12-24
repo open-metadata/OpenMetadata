@@ -34,16 +34,12 @@ test.describe.serial('Data Insight Report Application', () => {
     async ({ browser }) => {
       const { apiContext, afterAction } = await createNewPage(browser);
       try {
-        await apiContext.get('/api/v1/apps/name/DataInsightsReportApplication');
-
         await apiContext.delete(
           '/api/v1/apps/name/DataInsightsReportApplication?hardDelete=true'
         );
-      } catch {
-        // Do Nothing
+      } finally {
+        await afterAction();
       }
-
-      await afterAction();
     }
   );
 
@@ -51,7 +47,7 @@ test.describe.serial('Data Insight Report Application', () => {
     await redirectToHomePage(page);
 
     const appsResponse = page.waitForResponse(
-      `/api/v1/apps?limit=12&include=non-deleted`
+      `/api/v1/apps?limit=48&include=non-deleted`
     );
 
     await settingClick(page, GlobalSettingOptions.APPLICATIONS);

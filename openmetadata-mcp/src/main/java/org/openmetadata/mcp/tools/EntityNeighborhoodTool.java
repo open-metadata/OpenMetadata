@@ -25,8 +25,12 @@ import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.mcp.util.ResponseBudget;
 import org.openmetadata.schema.api.rdf.RdfProjectionState;
+import org.openmetadata.schema.exception.JsonParsingException;
 import org.openmetadata.service.rdf.RdfRepository;
+import org.openmetadata.service.rdf.storage.AccessFilterExactness;
+import org.openmetadata.service.rdf.storage.SparqlReadResult;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
+import org.openmetadata.service.security.listaccess.AccessScope;
 
 /** Returns the bounded n-hop RDF neighborhood of an entity. */
 @Slf4j
@@ -64,8 +68,10 @@ public class EntityNeighborhoodTool extends RdfMcpTool<EntityNeighborhoodTool.Ne
   /**
    * Typed neighborhood payload serialized by the MCP transport. {@code truncated} / {@code
    * byteCount} describe {@code triples}: a depth-3 hub entity can serialize past the dispatch cap,
-   * which would otherwise replace the whole response with a data-less stub.
+   * which would otherwise replace the whole response with a data-less stub. {@code warning} is
+   * omitted when both reads were exact.
    */
+  @JsonInclude(JsonInclude.Include.NON_NULL)
   public record Neighborhood(
       String entityUri,
       int depth,
@@ -73,7 +79,8 @@ public class EntityNeighborhoodTool extends RdfMcpTool<EntityNeighborhoodTool.Ne
       String triples,
       List<Edge> edges,
       boolean truncated,
-      int byteCount) {
+      int byteCount,
+      String warning) {
     public Neighborhood {
       triples = Objects.requireNonNullElse(triples, "");
       edges = List.copyOf(edges);
@@ -88,24 +95,19 @@ public class EntityNeighborhoodTool extends RdfMcpTool<EntityNeighborhoodTool.Ne
     McpEntityReference entity = McpEntityReference.required(parameters);
     int depth = clamp(parameters.integer("depth", DEFAULT_DEPTH), MIN_DEPTH, MAX_DEPTH);
     int limit = clamp(parameters.integer("limit", DEFAULT_LIMIT), MIN_LIMIT, MAX_LIMIT);
+    AccessScope scope = callerScope(securityContext);
     RdfRepository repository = repository();
-    requireReadyProjectionForNonAdmin(securityContext);
-
-    return queryNeighborhood(
-        securityContext, repository, entity.uri(repository.getBaseUri()), depth, limit);
+    String entityUri = entity.uri(repository.getBaseUri());
+    // Both reads share one admission slot so the guard cannot reject the summary after the
+    // CONSTRUCT.
+    GraphRead read =
+        guardedGraphRead(
+            securityContext, scope, () -> readGraph(repository, entityUri, depth, limit, scope));
+    return neighborhoodResult(entityUri, depth, limit, read);
   }
 
-  private Neighborhood queryNeighborhood(
-      CatalogSecurityContext securityContext,
-      RdfRepository repository,
-      String entityUri,
-      int depth,
-      int limit) {
-    // guardedRead sits outside the wrapping below: a capacity or timeout rejection carries its own
-    // 429/503 classification and must not be flattened into a generic "query failed". Both reads
-    // share one admission slot so a busy guard cannot reject the summary after the CONSTRUCT ran.
-    GraphRead read =
-        guardedRead(securityContext, () -> readGraph(repository, entityUri, depth, limit));
+  private static Neighborhood neighborhoodResult(
+      String entityUri, int depth, int limit, GraphRead read) {
     RdfBody.Bounded bounded = RdfBody.bound(read.triples(), RdfBody.maxBytes());
     return new Neighborhood(
         entityUri,
@@ -114,23 +116,32 @@ public class EntityNeighborhoodTool extends RdfMcpTool<EntityNeighborhoodTool.Ne
         bounded.value(),
         fitEdges(read.edges(), bounded.value().length()),
         bounded.truncated(),
-        bounded.byteCount());
+        bounded.byteCount(),
+        accessWarning(read.accessExact()));
   }
 
-  private record GraphRead(String triples, List<Edge> edges) {}
+  private record GraphRead(String triples, List<Edge> edges, boolean accessExact) {}
 
   private static GraphRead readGraph(
-      RdfRepository repository, String entityUri, int depth, int limit) {
+      RdfRepository repository, String entityUri, int depth, int limit, AccessScope scope) {
+    SparqlReadResult triples = runConstruct(repository, entityUri, depth, limit, scope);
+    SparqlReadResult edges = readEdges(repository, entityUri, limit, scope);
     return new GraphRead(
-        runConstruct(repository, entityUri, depth, limit),
-        fetchEdges(repository, entityUri, limit));
+        triples.body(),
+        parseEdgeSummary(edges.body(), entityUri),
+        triples.exact() && edges.exact());
   }
 
-  private static String runConstruct(
-      RdfRepository repository, String entityUri, int depth, int limit) {
+  private static SparqlReadResult runConstruct(
+      RdfRepository repository, String entityUri, int depth, int limit, AccessScope scope) {
     try {
-      return repository.executeSparqlQuery(
-          buildConstructQuery(entityUri, repository.getBaseUri(), depth, limit), "text/turtle");
+      return AccessFilterExactness.observe(
+          scope,
+          () ->
+              repository.executeSparqlQueryDirect(
+                  buildConstructQuery(entityUri, repository.getBaseUri(), depth, limit),
+                  "text/turtle",
+                  scope));
     } catch (RuntimeException exception) {
       throw new IllegalStateException("Neighborhood query failed for " + entityUri, exception);
     }
@@ -147,21 +158,30 @@ public class EntityNeighborhoodTool extends RdfMcpTool<EntityNeighborhoodTool.Ne
         : edges.subList(0, ResponseBudget.fitWithin(edges, remaining).count());
   }
 
+  private static SparqlReadResult readEdges(
+      RdfRepository repository, String entityUri, int limit, AccessScope scope) {
+    return AccessFilterExactness.observe(
+        scope,
+        () ->
+            repository.executeSparqlQueryDirect(
+                buildSelectQuery(entityUri, repository.getBaseUri(), limit),
+                "application/sparql-results+json",
+                scope));
+  }
+
   /**
    * Returns the direct adjacency as a convenient summary. The CONSTRUCT payload remains the
-   * authoritative multi-hop graph, so a SELECT failure does not discard it.
+   * authoritative multi-hop graph when a successful SELECT response cannot be parsed.
    */
-  private static List<Edge> fetchEdges(RdfRepository repository, String entityUri, int limit) {
+  private static List<Edge> parseEdgeSummary(String selectJson, String entityUri) {
+    List<Edge> edges;
     try {
-      String selectJson =
-          repository.executeSparqlQuery(
-              buildSelectQuery(entityUri, repository.getBaseUri(), limit),
-              "application/sparql-results+json");
-      return parseEdges(selectJson);
-    } catch (RuntimeException exception) {
-      LOG.warn("Unable to build the direct-edge summary for {}", entityUri, exception);
-      return List.of();
+      edges = parseEdges(selectJson);
+    } catch (JsonParsingException exception) {
+      LOG.warn("Unable to parse the direct-edge summary for {}", entityUri, exception);
+      edges = List.of();
     }
+    return edges;
   }
 
   /**

@@ -30,10 +30,9 @@ PYTHON = CONNECTORS | {
 }
 JAVA_SETUPS = (
     "it-mysql-elasticsearch",
-    "it-postgres-opensearch",
-    "it-postgres-elasticsearch-redis",
+    "it-postgres-opensearch-redis",
 )
-JAVA = {"integration-test-build", *JAVA_SETUPS, "maven-sonarcloud-ci"}
+JAVA = {"integration-test-build", *JAVA_SETUPS}
 INGESTION_ON_DUTY = "<!subteam^S0AH093PEQL>"
 PLATFORM_ON_DUTY = "<!subteam^S0AH9J9UQ2V>"
 
@@ -57,6 +56,11 @@ def sections(payload):
         for block in payload["blocks"]
         if block["type"] == "section" and block["text"]["text"].startswith("*")
     }
+
+
+def assert_alert_heading(payload, heading):
+    assert payload["blocks"][0]["text"]["text"] == f"❌ {heading}"
+    assert payload["text"].startswith(f"{heading}: ")
 
 
 @pytest.fixture
@@ -124,19 +128,34 @@ def test_every_team_has_a_slack_step():
         assert f"${{{{ steps.summary.outputs.slack_{team} }}}}" in paths, team
 
 
+
+def test_slack_alerts_default_to_main_and_can_be_toggled_per_run():
+    workflow = yaml.safe_load(WORKFLOW.read_text())
+    toggle = workflow[True]["workflow_dispatch"]["inputs"]["slack_notify"]
+    assert (toggle["options"], toggle["default"]) == (["auto", "always", "never"], "auto")
+    job = workflow["jobs"]["nightly-status"]
+    assert job["env"]["SLACK_NOTIFY"] == (
+        "${{ inputs.slack_notify == 'always' || "
+        "(inputs.slack_notify != 'never' && github.ref == 'refs/heads/main') }}"
+    )
+    slack_steps = [step for step in job["steps"] if "payload-file-path" in step.get("with", {})]
+    assert slack_steps
+    assert all("env.SLACK_NOTIFY == 'true'" in step["if"] for step in slack_steps)
+
 @pytest.mark.parametrize(
     ("workload", "selected", "ref"),
     [
         ("all", PYTHON | JAVA, "refs/heads/main"),
         ("python", PYTHON, "refs/heads/main"),
         ("java", JAVA, "refs/heads/main"),
-        ("java", JAVA - {"maven-sonarcloud-ci"}, "refs/heads/example"),
+        ("java", JAVA, "refs/heads/example"),
         ("connectors", CONNECTORS, "refs/heads/main"),
     ],
 )
 def test_nightly_selected_workload_can_pass(report, workload, selected, ref):
     status, summary, payloads = report(workload, selected, ref=ref)
     assert status == "false"
+    assert summary.splitlines()[0] == "### Nightly CI passed"
     assert summary.count("| success |") == len(selected)
     assert payloads == {}
 
@@ -144,9 +163,11 @@ def test_nightly_selected_workload_can_pass(report, workload, selected, ref):
 def test_python_failure_alerts_ingestion_only(report):
     status, summary, payloads = report("all", PYTHON | JAVA, {"python-unit": "failure"})
     assert status == "true"
+    assert summary.splitlines()[0] == "### Nightly CI failed"
     assert "| Python unit tests | failure |" in summary
     assert set(payloads) == {"ingestion"}
     payload = payloads["ingestion"]
+    assert_alert_heading(payload, "Nightly CI · Ingestion · 1 job failed")
     assert payload["channel"] == "C03EYBDDX17"
     assert sections(payload) == {"*Failed*": ["• Python unit tests"]}
     assert "https://github.com/example/project/actions/runs/123" in payload["text"]
@@ -172,8 +193,7 @@ def test_java_failure_alerts_platform_and_lists_skipped_jobs(report):
         "*Failed*": ["• Java integration runtime build"],
         "*Did not run*": [
             f"• Java integration tests (MySQL + Elasticsearch){after}",
-            f"• Java integration tests (PostgreSQL + OpenSearch){after}",
-            f"• Java integration tests (PostgreSQL + Elasticsearch + Redis){after}",
+            f"• Java integration tests (PostgreSQL + OpenSearch + Redis){after}",
         ],
     }
     assert PLATFORM_ON_DUTY in json.dumps(payload)
@@ -194,6 +214,7 @@ def test_backend_failure_alerts_platform_for_the_python_jobs_it_skipped(report):
     )
     assert status == "true"
     assert set(payloads) == {"platform"}
+    assert_alert_heading(payloads["platform"], "Nightly CI · Platform · 1 job failed")
     listed = sections(payloads["platform"])
     assert listed["*Failed*"] == ["• Backend image build"]
     assert len(listed["*Did not run*"]) == len(skipped)
@@ -201,23 +222,32 @@ def test_backend_failure_alerts_platform_for_the_python_jobs_it_skipped(report):
     assert PLATFORM_ON_DUTY in json.dumps(payloads["platform"])
 
 
-def test_java_sonar_failure_is_reported_without_a_mention(report):
-    status, summary, payloads = report("java", JAVA, {"maven-sonarcloud-ci": "failure"})
-    assert status == "true"
-    assert set(payloads) == {"platform"}
-    assert "Java Sonar analysis" in payloads["platform"]["text"]
-    assert "subteam" not in json.dumps(payloads["platform"])
-    assert "Python workload selection" not in summary
+def test_java_sonar_no_longer_runs_in_ci():
+    # ADR:2026-12-02-java-sonar-analysis-no-longer-runs-in-ci
+    assert "maven-sonarcloud-ci" not in workflow_jobs()
+    assert "maven-sonarcloud-ci" not in load_summary().JOBS
+    assert not (ROOT / ".github/actions/java-sonar").exists()
 
 
 def test_failures_in_both_teams_alert_each_team(report):
     status, _, payloads = report(
         "all",
         PYTHON | JAVA,
-        {"python-unit": "failure", "it-mysql-elasticsearch": "failure"},
+        {
+            "python-unit": "failure",
+            "python-operator": "cancelled",
+            "it-mysql-elasticsearch": "failure",
+        },
     )
     assert status == "true"
-    assert sections(payloads["ingestion"]) == {"*Failed*": ["• Python unit tests"]}
+    assert_alert_heading(
+        payloads["ingestion"], "Nightly CI · Ingestion · 1 failed, 1 incomplete"
+    )
+    assert_alert_heading(payloads["platform"], "Nightly CI · Platform · 1 job failed")
+    assert sections(payloads["ingestion"]) == {
+        "*Failed*": ["• Python unit tests"],
+        "*Did not complete*": ["• Ingestion operator image smoke test (cancelled)"],
+    }
     assert INGESTION_ON_DUTY in json.dumps(payloads["ingestion"])
     assert sections(payloads["platform"]) == {
         "*Failed*": ["• Java integration tests (MySQL + Elasticsearch)"]
@@ -232,6 +262,9 @@ def test_unexpected_skip_alerts_the_owner_of_the_skipped_job(report):
     assert status == "true"
     assert "| Connector CLI E2E tests | skipped |" in summary
     assert set(payloads) == {"ingestion"}
+    assert_alert_heading(
+        payloads["ingestion"], "Nightly CI · Ingestion · 1 job did not complete"
+    )
     assert sections(payloads["ingestion"]) == {
         "*Did not complete*": ["• Connector CLI E2E tests (skipped)"]
     }

@@ -13,11 +13,16 @@
 Validate entity fetcher filtering strategies
 """
 
+import json
 import uuid
+from collections.abc import Iterator
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
+import requests
 
 from metadata.generated.schema.entity.data.database import Database
 from metadata.generated.schema.entity.data.table import (
@@ -48,6 +53,7 @@ from metadata.generated.schema.metadataIngestion.workflow import (
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.tagLabel import TagLabel
 from metadata.ingestion.api.status import Status
+from metadata.ingestion.api.step import Step
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.progress.modes import ManualProgress
 from metadata.ingestion.progress.registry import ProgressRegistry
@@ -56,6 +62,7 @@ from metadata.profiler.metrics.system.system import (
     TABLE_BATCH_WINDOW,
 )
 from metadata.profiler.source.fetcher.fetcher_strategy import DatabaseFetcherStrategy
+from metadata.profiler.source.metadata import OpenMetadataSource
 from metadata.profiler.source.profiler_source_interface import ProfilerSourceInterface
 
 VIEW = Table(
@@ -412,6 +419,36 @@ class TestGetDatabaseEntities:
 
 class TestGetTableEntities:
     """Validate _get_table_entities generator, param passing, and client-side filters"""
+
+    @pytest.mark.parametrize(
+        ("source_config", "include_tags"),
+        [
+            ({}, False),
+            ({"classificationFilterPattern": {"includes": [], "excludes": []}}, False),
+            ({"classificationFilterPattern": {"includes": ["PII.*"]}}, True),
+            ({"classificationFilterPattern": {"excludes": ["PII.*"]}}, True),
+            ({"type": "AutoClassification", "includeViews": True}, True),
+            ({"type": "AutoClassification", "includeViews": True, "enableAutoClassification": False}, False),
+        ],
+    )
+    def test_requests_tags_only_when_needed(self, source_config, include_tags):
+        fetcher = _make_fetcher(source_config)
+        ometa = object.__new__(OpenMetadata)
+        ometa._use_raw_data = False
+        ometa.client = MagicMock()
+        ometa.client.get.return_value = {
+            "data": [SALARY_TABLE.model_dump(mode="json", exclude_none=True)],
+            "paging": {"total": 1},
+        }
+        fetcher.metadata = ometa
+
+        list(fetcher._get_table_entities(PROD_DB))
+
+        fields = parse_qs(urlsplit(ometa.client.get.call_args.kwargs["path"]).query)["fields"][0].split(",")
+        expected = ["tableProfilerConfig", "columns", "customMetrics"]
+        if include_tags:
+            expected.append("tags")
+        assert fields == expected
 
     def test_schema_and_table_includes_sent_as_regex(self):
         """With schemaFilterPattern=finance and tableFilterPattern=orders,
@@ -839,6 +876,24 @@ class TestFetch:
     """Validate end-to-end fetch() pipeline across multiple databases"""
 
     @patch("metadata.profiler.source.fetcher.fetcher_strategy.profiler_source_factory")
+    @patch("metadata.profiler.source.fetcher.fetcher_strategy.datetime")
+    def test_fetch_reuses_the_run_start_across_databases(self, clock, factory):
+        before_midnight = datetime(2026, 1, 1, 23, 59, tzinfo=timezone.utc)
+        after_midnight = datetime(2026, 1, 2, tzinfo=timezone.utc)
+        clock.now.side_effect = [before_midnight, after_midnight]
+        factory.create.side_effect = [MagicMock(spec=ProfilerSourceInterface), MagicMock(spec=ProfilerSourceInterface)]
+        fetcher = _make_fetcher({})
+        fetcher.metadata.list_all_entities.side_effect = [
+            iter([PROD_DB, STAGING_DB]),
+            iter([ORDERS_TABLE]),
+            iter([CUSTOMERS_TABLE]),
+        ]
+
+        results = [result.right for result in fetcher.fetch()]
+
+        assert [result.profiler_source.run_started_at for result in results] == [before_midnight, before_midnight]
+
+    @patch("metadata.profiler.source.fetcher.fetcher_strategy.profiler_source_factory")
     def test_fetch_iterates_databases_and_tables_with_correct_params(self, mock_factory):
         """fetch() should iterate over each database from _get_database_entities,
         then for each database call _get_table_entities with the right params.
@@ -1008,6 +1063,8 @@ class TestFetchTableBatches:
     def test_finished_fetcher_does_not_leave_a_batch_for_a_later_run(self, mock_factory, close_early):
         mock_factory.create.return_value = MagicMock(spec=ProfilerSourceInterface)
         fetcher = self._snowflake_fetcher(batch_size=2)
+        registry = ProgressRegistry()
+        fetcher.progress = ManualProgress(registry)
         fetcher.metadata.list_all_entities.side_effect = [iter([PROD_DB]), iter([ORDERS_TABLE])]
         records = fetcher.fetch()
         next(records)
@@ -1020,6 +1077,7 @@ class TestFetchTableBatches:
             list(records)
 
         assert TABLE_BATCH_WINDOW.batch_for(table_fqn) is None
+        assert registry.global_counters() == [("Table", 1, 1)]
 
     @staticmethod
     def _listing(tables, listed, error=None):
@@ -1210,3 +1268,209 @@ class TestDatabaseFetcherProgress:
         assert "connection failed for db1" in errors[0].left.error
         assert registry.global_counters() == [("Table", 2, 2)]
         assert registry.assets_ingested() == 2
+
+
+@pytest.mark.parametrize(
+    "faults,seed_status,expected_count,incomplete",
+    [
+        (1, None, 7, False),
+        (10, None, 4, True),
+        (10, 502, 4, True),
+        (0, 502, 7, False),
+        (0, 503, 7, False),
+        (0, 504, 7, False),
+        (0, None, 7, False),
+    ],
+)
+def test_discovery_recovers_or_reports_incomplete_inventory(faults, seed_status, expected_count, incomplete):
+    """Use the real paginator and response retry loop across two databases."""
+    fetcher = TestFetchTableBatches._snowflake_fetcher(batch_size=10)
+    metadata = OpenMetadata(
+        OpenMetadataConnection(
+            hostPort="http://localhost:8585/api",
+            enableVersionValidation=False,
+            securityConfig={"jwtToken": "fake.jwt.token"},
+        ),
+    )
+    fetcher.metadata = metadata
+    registry = ProgressRegistry()
+    fetcher.progress = ManualProgress(registry)
+    fetcher.table_batch_filter = lambda tables: (tables, 0)
+    trace = []
+    tables = {
+        db.fullyQualifiedName.root: [
+            Table(
+                id=uuid.uuid4(),
+                name=f"t{i}",
+                fullyQualifiedName=f"{db.fullyQualifiedName.root}.public.t{i}",
+                columns=[],
+            )
+            for i in range(count)
+        ]
+        for db, count in [(PROD_DB, 5), (STAGING_DB, 2)]
+    }
+    remaining_faults = faults
+
+    def response(method, url, **opts):
+        nonlocal remaining_faults
+        query = parse_qs(urlsplit(str(url)).query)
+        database = (opts.get("params") or {}).get("database")
+        limit = int(query["limit"][0])
+        cursor = query.get("after", [None])[0]
+        fields = query.get("fields", [None])[0]
+        trace.append((method, database, limit, fields, cursor))
+        result = requests.Response()
+        result.url = str(url)
+        result.status_code = 200
+        if urlsplit(str(url)).path.endswith("/databases"):
+            payload = {
+                "data": [db.model_dump(mode="json", exclude_none=True) for db in [PROD_DB, STAGING_DB]],
+                "paging": {"total": 2},
+            }
+        elif (limit == 1 and seed_status) or (
+            database == "my_service.prod" and cursor == "cursor-2" and remaining_faults > 0
+        ):
+            if limit != 1:
+                remaining_faults -= 1
+            result.status_code = seed_status if limit == 1 else 502
+            result._content = f"<html><body>Bad Gateway: error code {result.status_code}</body></html>".encode()
+            return result
+        else:
+            rows = tables[database]
+            offset = {None: 0, "cursor-2": 2, "cursor-3": 4}[cursor]
+            page = rows[:1] if limit == 1 else rows[offset : offset + 2]
+            paging = {"total": len(rows)}
+            if limit != 1 and offset + 2 < len(rows):
+                paging["after"] = "cursor-2" if offset == 0 else "cursor-3"
+            payload = {"data": [t.model_dump(mode="json", exclude_none=True) for t in page], "paging": paging}
+        result._content = json.dumps(payload).encode()
+        return result
+
+    source = OpenMetadataSource.__new__(OpenMetadataSource)
+    Step.__init__(source)
+    source._iter = fetcher.fetch
+    fetcher.status = source.status
+    with (
+        patch.object(metadata.client._session, "request", side_effect=response),
+        patch("metadata.ingestion.ometa.client.time.sleep") as sleep,
+        patch(
+            "metadata.profiler.source.fetcher.fetcher_strategy.profiler_source_factory.create",
+            return_value=MagicMock(spec=ProfilerSourceInterface),
+        ),
+    ):
+        records = []
+        for record in source.run():
+            if record is not None:
+                if incomplete and not records:
+                    assert registry.global_counters() == [("Table", 1, None)]
+                    assert registry.eta_seconds() is None
+                records.append(record)
+
+    expected = tables["my_service.prod"][:2] if incomplete else tables["my_service.prod"]
+    expected += tables["my_service.staging"]
+    assert [r.entity.id for r in records] == [t.id for t in expected]
+    assert len({r.entity.id.root for r in records}) == expected_count
+    assert len(source.status.records) == expected_count
+    assert registry.assets_ingested() == expected_count
+    assert registry.global_counters() == [("Table", expected_count, None if incomplete else expected_count)]
+    full_requests = [request for request in trace if request[1] == "my_service.prod" and request[2] != 1]
+    assert [request[4] for request in full_requests] == (
+        [None] + ["cursor-2"] * (4 if incomplete else faults + 1) + ([] if incomplete else ["cursor-3"])
+    )
+    assert all(
+        r[:4] == ("GET", "my_service.prod", 100, "tableProfilerConfig,columns,customMetrics") for r in full_requests
+    )
+    assert all(
+        TABLE_BATCH_WINDOW.batch_for(t.fullyQualifiedName.root) is None for rows in tables.values() for t in rows
+    )
+    if incomplete:
+        assert len(source.status.failures) == 1
+        error = source.status.failures[0]
+        assert error.name == "my_service.prod"
+        assert "incomplete" in error.error.lower()
+        assert "after discovering 2 tables" in error.error
+        assert "502" in error.error
+        assert "Table 4/" not in registry.render_cli()
+        assert registry.eta_seconds() is None
+    else:
+        assert not source.status.failures
+    seed_attempts = 4 if seed_status in {503, 504} else 1
+    for db in tables:
+        assert len([request for request in trace if request[1] == db and request[2] == 1]) == seed_attempts
+    seed_delays = [30, 60, 90] if seed_status in {503, 504} else []
+    page_delays = [30, 60, 90] if incomplete else [30 * attempt for attempt in range(1, faults + 1)]
+    assert [call.args[0] for call in sleep.call_args_list] == seed_delays + page_delays + seed_delays
+
+
+def test_classification_reconciles_live_estimate_after_client_side_filtering() -> None:
+    strategy = get_db_fetcher(DatabaseServiceAutoClassificationPipeline(includeViews=False))
+    registry = ProgressRegistry()
+    strategy.progress = ManualProgress(registry)
+    strategy.metadata = MagicMock()
+    strategy.metadata.list_entities.return_value = SimpleNamespace(total=2)
+    strategy.metadata.list_all_entities.side_effect = [iter([PROD_DB]), iter([TABLE, VIEW])]
+    strategy.table_batch_filter = lambda tables: (tables, 0)
+    with patch(
+        "metadata.profiler.source.fetcher.fetcher_strategy.profiler_source_factory.create",
+        return_value=MagicMock(spec=ProfilerSourceInterface),
+    ):
+        records = strategy.fetch()
+        assert next(records).right.entity == TABLE
+        assert registry.global_counters() == [("Table", 1, 2)]
+        assert list(records) == []
+    assert registry.global_counters() == [("Table", 1, 1)]
+    assert registry.assets_ingested() == 1
+
+
+def test_classification_keeps_rolling_estimates_across_databases() -> None:
+    strategy, registry, _ = _multi_db_strategy_with_progress(
+        {"svc.db1": (3, [ORDERS_TABLE, CUSTOMERS_TABLE]), "svc.db2": (4, [EMPLOYEES_TABLE])}
+    )
+    strategy.table_batch_filter = lambda tables: (tables, 0)
+    with patch(
+        "metadata.profiler.source.fetcher.fetcher_strategy.profiler_source_factory.create",
+        return_value=MagicMock(spec=ProfilerSourceInterface),
+    ):
+        records = strategy.fetch()
+        assert next(records).right.entity == ORDERS_TABLE
+        assert registry.global_counters() == [("Table", 1, 3)]
+        assert next(records).right.entity == CUSTOMERS_TABLE
+        assert next(records).right.entity == EMPLOYEES_TABLE
+        assert registry.global_counters() == [("Table", 3, 6)]
+        assert list(records) == []
+    assert registry.global_counters() == [("Table", 3, 3)]
+    assert registry.assets_ingested() == 3
+
+
+@pytest.mark.parametrize("listed_database", [False, True])
+def test_classification_keeps_inventory_unknown_after_database_listing_failure(listed_database: bool) -> None:
+    source = OpenMetadataSource.__new__(OpenMetadataSource)
+    Step.__init__(source)
+    source.config = get_db_fetcher(DatabaseServiceAutoClassificationPipeline()).config
+    source.metadata = MagicMock()
+    source.metadata.list_entities.return_value = SimpleNamespace(total=2)
+    filtered = []
+
+    def select_batch(tables: list[Table]) -> tuple[list[Table], int]:
+        filtered.extend(tables)
+        return tables, 0
+
+    def databases() -> Iterator[Database]:
+        if listed_database:
+            yield PROD_DB
+        raise RuntimeError("Database listing interrupted")
+
+    source.table_batch_filter = select_batch
+    source.metadata.list_all_entities.side_effect = lambda entity, **_: (
+        databases() if entity is Database else iter([TABLE])
+    )
+    with patch(
+        "metadata.profiler.source.fetcher.fetcher_strategy.profiler_source_factory.create",
+        return_value=MagicMock(spec=ProfilerSourceInterface),
+    ):
+        records = [record for record in source.run() if record is not None]
+    assert [record.entity for record in records] == filtered == ([TABLE] if listed_database else [])
+    assert len(source.status.failures) == 1
+    registry = source.progress_tracking.registry
+    assert registry.global_counters() == [("Table", len(records), None)]
+    assert registry.eta_seconds() is None

@@ -36,9 +36,9 @@ import org.apache.commons.codec.digest.DigestUtils;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -48,6 +48,7 @@ import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.context.ApproveExtractedMemories;
@@ -127,7 +128,8 @@ import org.openmetadata.service.search.vector.client.EmbeddingUnavailableExcepti
 import org.openmetadata.service.util.RequestEntityCache;
 
 /** Persistent sources and queue rows, scripting only the document-provider boundary. */
-@Isolated("Installs the document provider and page worker for the embedded server")
+// Installs the document provider and page worker for the embedded server
+@Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class ContextMemoryExtractionIT {
   private static final String PAGES = "v1/contextCenter/pages";
@@ -655,6 +657,66 @@ class ContextMemoryExtractionIT {
 
     awaitChips(ns, shared, copy, Set.of());
     assertEquals(Set.of(copy.getId()), sourceIds(shared));
+  }
+
+  @Test
+  void permanentlyDeletingAPageRemovesItFromItsDecidedMemoryInSearch(TestNamespace ns)
+      throws Exception {
+    Page source = page(ns, "Decided fact " + ns.shortPrefix());
+    ContextMemory memory = decidedMemory(ns, source.getEntityReference());
+    awaitIndexedSource(ns, memory, source.getId(), Include.NON_DELETED);
+
+    RestClient.admin().delete(PAGES, source.getId());
+
+    awaitSourceRemovedFromSearch(ns, memory, source.getId(), Include.NON_DELETED);
+  }
+
+  @Test
+  void permanentlyDeletingAFileRefreshesAnArchivedDecidedMemory(TestNamespace ns) throws Exception {
+    ContextFile source = file(ns, "archived-source", "Archived fact " + ns.shortPrefix());
+    ContextMemory memory = decidedMemory(ns, source.getEntityReference());
+    RestClient.admin().delete(MEMORIES, memory.getId());
+    awaitIndexedSource(ns, memory, source.getId(), Include.DELETED);
+
+    permanentlyDelete(source);
+
+    awaitSourceRemovedFromSearch(ns, memory, source.getId(), Include.DELETED);
+  }
+
+  private ContextMemory decidedMemory(TestNamespace ns, EntityReference source) {
+    ContextMemory memory =
+        pill("Manually corrected fact " + ns.shortPrefix(), source, ContextMemorySourceType.MANUAL);
+    memoryRepository().create(null, memory);
+    return ns.trackRoot(Entity.CONTEXT_MEMORY, memory);
+  }
+
+  private void awaitIndexedSource(
+      TestNamespace ns, ContextMemory memory, UUID sourceId, Include include) {
+    await()
+        .atMost(Duration.ofSeconds(60))
+        .untilAsserted(
+            () -> {
+              JsonNode hit = listedMemory(ns, memory, include, sourceId);
+              assertNotNull(hit, "the memory is found when filtering by its live source");
+              assertEquals(sourceId.toString(), hit.path("sourceEntity").path("id").asText());
+            });
+  }
+
+  private void awaitSourceRemovedFromSearch(
+      TestNamespace ns, ContextMemory memory, UUID sourceId, Include include) {
+    await()
+        .atMost(Duration.ofSeconds(60))
+        .untilAsserted(
+            () -> {
+              JsonNode hit = listedMemory(ns, memory, include);
+              assertNotNull(hit, "the decided memory survives the source deletion");
+              assertEquals(include == Include.DELETED, hit.path("deleted").asBoolean());
+              assertEquals(sourceId.toString(), hit.path("primaryEntity").path("id").asText());
+              assertTrue(hit.path("primaryEntity").path("deleted").asBoolean());
+              assertTrue(hit.path("sourceEntity").path("id").isMissingNode());
+              assertTrue(hit.path("sourceFile").path("id").isMissingNode());
+              assertNull(listedMemory(ns, memory, include, sourceId));
+            });
   }
 
   /** The run's own memories are never created; the ones the file had go to the Archive with it. */
@@ -2465,11 +2527,17 @@ class ContextMemoryExtractionIT {
 
   /** The memory as the search-backed listing shows it, or null; an offset selects that listing. */
   private JsonNode listedMemory(TestNamespace ns, ContextMemory memory, Include include) {
+    return listedMemory(ns, memory, include, null);
+  }
+
+  private JsonNode listedMemory(
+      TestNamespace ns, ContextMemory memory, Include include, UUID assetId) {
     String path =
         "v1/contextCenter/memories?offset=0&limit=25&q="
             + ns.shortPrefix()
             + "&include="
-            + include.value();
+            + include.value()
+            + (assetId == null ? "" : "&assets=" + assetId);
     try (Response response = RestClient.admin().rawGet(path)) {
       assertEquals(200, response.getStatus());
       JsonNode data = JsonUtils.readTree(response.readEntity(String.class)).path("data");

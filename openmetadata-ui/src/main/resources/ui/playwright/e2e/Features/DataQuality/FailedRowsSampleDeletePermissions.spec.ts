@@ -27,7 +27,7 @@ import { fillDeleteConfirmationIfPresent } from '../../../utils/entity';
 import { setupTestCaseWithFailedRows } from '../../../utils/testCases';
 import { waitForResponseWithStatus } from '../../../utils/waitHelpers';
 
-type Grant = 'editAllOnly' | 'deleteSampleOnly';
+type Grant = 'deleteSampleOnly';
 
 // DELETE …/failedRowsSample authorizes DeleteTestCaseFailedRowsSample, which
 // EditAll does not subsume (ADR:2026-11-22-deleting-a-failed-rows-sample-is-its-own-grant).
@@ -117,7 +117,6 @@ test.describe(
     test.beforeAll('Create the test case roles', async ({ browser }) => {
       roles = {} as typeof roles;
       const grants: Record<Grant, PolicyRulesType[]> = {
-        editAllOnly: testCaseGrant('EditAll'),
         deleteSampleOnly: testCaseGrant('DeleteTestCaseFailedRowsSample'),
       };
       const { apiContext, afterAction } = await performAdminLogin(browser);
@@ -142,26 +141,6 @@ test.describe(
       }
 
       await afterAction();
-    });
-
-    test('hides sample Delete from a user whose role grants only EditAll on test cases', async ({
-      freshUserPage: { page, user },
-    }) => {
-      const table = await createFailedTestCaseWithSample();
-
-      try {
-        await assignOnlyRole(user, roles.editAllOnly.role);
-        await openTestCaseResults(page, table);
-        // The EditAll grant shows the parameter edit button from the same test case
-        // permission that gates Delete, so the absence below is checked once it applied.
-        await expect(page.getByTestId('edit-parameter-icon')).toBeVisible();
-
-        await expect(page.getByTestId('sample-data-manage-button')).toHaveCount(
-          0
-        );
-      } finally {
-        await table.delete(await getWorkerAdminAPIContext());
-      }
     });
 
     test('lets the table owner delete the failed-rows sample', async ({

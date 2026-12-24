@@ -10,8 +10,9 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { render, screen } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { TABLE_COLUMNS_KEYS } from '../../../../constants/TableKeys.constants';
 import { OperationPermission } from '../../../../context/PermissionProvider/PermissionProvider.interface';
 import {
   Column,
@@ -22,9 +23,13 @@ import {
 } from '../../../../generated/entity/data/worksheet';
 import { LabelType, State } from '../../../../generated/type/tagLabel';
 import { ENTITY_PERMISSIONS } from '../../../../mocks/Permissions.mock';
+import Table from '../../../common/Table/TableV2';
 import WorksheetColumnsTable from './WorksheetColumnsTable';
 
 jest.mock('../../../../utils/EntityNameUtils', () => ({
+  hasDistinctDisplayName: jest.requireActual(
+    '../../../../utils/EntityNameUtils'
+  ).hasDistinctDisplayName,
   getEntityName: jest.fn((entity) => entity?.displayName || entity?.name),
 }));
 jest.mock('../../../../utils/TableTags/TableTags.utils', () => ({
@@ -620,4 +625,105 @@ describe('WorksheetColumnsTable', () => {
       false
     );
   });
+});
+
+describe('WorksheetColumnsTable column search', () => {
+  const lastTableProps = () => (Table as jest.Mock).mock.calls.at(-1)[0];
+  const rowNames = () =>
+    lastTableProps().dataSource.map((column: Column) => column.name);
+
+  beforeEach(() => {
+    mockUseGenericContextResult.data = mockWorksheetDetails;
+    mockUseGenericContextResult.permissions = ENTITY_PERMISSIONS;
+  });
+
+  it('keeps the parent of a nested match, expands it and highlights the match', () => {
+    renderWorksheetColumnsTable();
+
+    expect(rowNames()).toEqual(['id', 'name', 'email']);
+    expect(lastTableProps().searchProps.searchValue).toBe('');
+
+    act(() => lastTableProps().searchProps.onSearch('domain'));
+
+    expect(rowNames()).toEqual(['email']);
+    expect(lastTableProps().searchProps.searchValue).toBe('domain');
+    expect(lastTableProps().expandable.expandedRowKeys).toEqual([
+      'test-service.test-spreadsheet.test-worksheet.email',
+    ]);
+    expect(
+      mockUseGenericContextResult.setDisplayedColumns
+    ).toHaveBeenLastCalledWith(lastTableProps().dataSource);
+
+    const [nameColumn] = lastTableProps().columns;
+    const { container } = render(
+      nameColumn.render('domain', lastTableProps().dataSource[0].children[0])
+    );
+
+    expect(container.querySelector('.text-highlighter')).toHaveTextContent(
+      'domain'
+    );
+  });
+
+  it('shows the no-results placeholder when nothing matches', () => {
+    renderWorksheetColumnsTable();
+
+    act(() => lastTableProps().searchProps.onSearch('no-such-column'));
+
+    expect(rowNames()).toEqual([]);
+
+    render(lastTableProps().locale.emptyText);
+
+    expect(screen.getByTestId('search-error-placeholder')).toBeInTheDocument();
+  });
+});
+
+describe('WorksheetColumnsTable name column', () => {
+  beforeEach(() => {
+    mockUseGenericContextResult.data = mockWorksheetDetails;
+    mockUseGenericContextResult.permissions = ENTITY_PERMISSIONS;
+  });
+
+  const renderNameCell = (column: Column) => {
+    renderWorksheetColumnsTable();
+    const { columns } = (Table as jest.Mock).mock.calls.at(-1)[0];
+    const nameColumn = columns.find(
+      (c: { key: string }) => c.key === TABLE_COLUMNS_KEYS.NAME
+    );
+
+    const { container } = render(
+      <MemoryRouter>{nameColumn.render(column.name, column, 0)}</MemoryRouter>
+    );
+
+    return within(container);
+  };
+
+  it('shows the column name under a display name that differs from it', () => {
+    const cell = renderNameCell({
+      name: 'order_id',
+      displayName: 'Order ID',
+      dataType: DataType.Int,
+    });
+
+    expect(cell.getByTestId('column-display-name')).toHaveTextContent(
+      'Order ID'
+    );
+    expect(cell.getByTestId('column-name')).toHaveTextContent('order_id');
+  });
+
+  it.each([
+    ['equal to the name', 'order_id'],
+    ['blank', '   '],
+  ])(
+    'shows the column name once when the display name is %s',
+    (_, displayName) => {
+      const cell = renderNameCell({
+        name: 'order_id',
+        displayName,
+        dataType: DataType.Int,
+      });
+
+      expect(cell.getByTestId('column-name')).toHaveTextContent('order_id');
+      expect(cell.queryByTestId('column-display-name')).not.toBeInTheDocument();
+    }
+  );
 });

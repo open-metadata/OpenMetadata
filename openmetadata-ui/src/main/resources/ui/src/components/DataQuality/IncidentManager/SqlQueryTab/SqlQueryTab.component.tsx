@@ -29,7 +29,6 @@ import { getDiffDisplayValue } from '../../../../utils/EntityDiffUtils';
 import { getChangedEntityStatus } from '../../../../utils/EntityVersionUtilsPure';
 import withSuspenseFallback from '../../../AppRouter/withSuspenseFallback';
 import Loader from '../../../common/Loader/Loader';
-import '../TestCaseResultTab/test-case-result-tab.style.less';
 
 const QueryViewer = withSuspenseFallback(
   lazy(() => import('../../../common/QueryViewer/QueryViewer.component'))
@@ -63,7 +62,7 @@ const SqlQueryTab = () => {
     const status = getChangedEntityStatus(oldValue, newValue);
 
     return (
-      <div className="m-t-sm version-sql-expression-container">
+      <div className="tw:mt-3 tw:whitespace-pre-wrap tw:rounded-sm tw:bg-utility-gray-100 tw:p-3 tw:font-mono">
         {getDiffDisplayValue({
           oldValue,
           newValue,

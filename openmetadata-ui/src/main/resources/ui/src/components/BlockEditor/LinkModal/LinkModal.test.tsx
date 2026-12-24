@@ -56,6 +56,28 @@ describe('LinkModal', () => {
     );
   });
 
+  it('does not submit a form the editor sits in', async () => {
+    // The modal is portalled, but React still bubbles its submit to the
+    // editor's own form (a notification template drawer, for one).
+    const outerSubmit = jest.fn((e: React.FormEvent) => e.preventDefault());
+    render(
+      <form onSubmit={outerSubmit}>
+        <LinkModal {...defaultProps} />
+      </form>
+    );
+
+    fireEvent.change(screen.getByRole('textbox'), {
+      target: { value: 'https://x.com' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'label.save' }));
+
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith({ href: 'https://x.com' })
+    );
+
+    expect(outerSubmit).not.toHaveBeenCalled();
+  });
+
   it('should call onCancel when the cancel button is clicked', () => {
     render(<LinkModal {...defaultProps} />);
 
