@@ -16,6 +16,7 @@ package org.openmetadata.service.jdbi3;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -24,6 +25,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.api.data.GlossaryTermRelationGraphEdge;
 import org.openmetadata.schema.api.data.OntologyAssetCluster;
+import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.RelationshipType;
 import org.openmetadata.schema.type.EntityReference;
@@ -36,6 +38,20 @@ import org.openmetadata.service.jdbi3.OntologyDAO.OntologyRelationRow;
 import org.openmetadata.service.search.InheritedFieldEntitySearch.GlossaryTermAssetBucket;
 
 class GlossaryTermRepositoryOntologyTest {
+
+  @Test
+  void storedTermLookupFallsBackToGlossaryForParentlessTerm() {
+    Glossary glossary = new Glossary().withFullyQualifiedName("Ontology");
+    GlossaryTerm parentless =
+        term("Child").withGlossary(new EntityReference().withFullyQualifiedName("Ontology"));
+    GlossaryTerm parent = term("Parent");
+
+    assertEquals("Ontology", GlossaryTermRepository.storedTermBaseFqn(parentless, null, glossary));
+    assertEquals("Ontology", GlossaryTermRepository.storedTermBaseFqn(parentless, null, null));
+    assertEquals(
+        "Ontology.Parent", GlossaryTermRepository.storedTermBaseFqn(parentless, parent, glossary));
+    assertNull(GlossaryTermRepository.storedTermBaseFqn(parentless, new GlossaryTerm(), glossary));
+  }
 
   @Test
   void excludesTermsWithoutAnAuthorizedAssetBucket() {

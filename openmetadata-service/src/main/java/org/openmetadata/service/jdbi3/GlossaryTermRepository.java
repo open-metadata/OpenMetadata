@@ -1087,7 +1087,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     // Validate glossary
     Glossary glossary = Entity.getEntity(entity.getGlossary(), "reviewers", Include.NON_DELETED);
     entity.setGlossary(glossary.getEntityReference());
-    requireParentInGlossary(entity, parentTerm, update);
+    requireParentInGlossary(entity, parentTerm, glossary, update);
     validateHierarchy(entity);
     propertyGuard.checkOnPrepare(entity, update);
     // Validate related terms
@@ -1112,10 +1112,11 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
    * glossary. Checked when a term is created or a write sets its parent or glossary; a term already
    * stored under a parent from another glossary stays editable.
    */
-  private void requireParentInGlossary(GlossaryTerm term, GlossaryTerm parentTerm, boolean update) {
+  private void requireParentInGlossary(
+      GlossaryTerm term, GlossaryTerm parentTerm, Glossary glossary, boolean update) {
     boolean otherGlossary =
         parentTerm != null && !parentTerm.getGlossary().getId().equals(term.getGlossary().getId());
-    if (otherGlossary && (!update || placementChanges(term, parentTerm))) {
+    if (otherGlossary && (!update || placementChanges(term, parentTerm, glossary))) {
       throw new IllegalArgumentException(
           "Parent term %s is in glossary %s, not in the term's glossary %s"
               .formatted(
@@ -1140,11 +1141,26 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
 
   // Whether the write gives the stored term a different parent or glossary; a term with no stored
   // row is being created.
-  private static boolean placementChanges(GlossaryTerm term, GlossaryTerm parentTerm) {
-    GlossaryTerm stored = storedTerm(term, parentTerm, null);
+  private static boolean placementChanges(
+      GlossaryTerm term, GlossaryTerm parentTerm, Glossary glossary) {
+    GlossaryTerm stored = storedTerm(term, parentTerm, glossary);
     return stored == null
         || !Objects.equals(refId(stored.getParent()), refId(term.getParent()))
         || !Objects.equals(refId(stored.getGlossary()), refId(term.getGlossary()));
+  }
+
+  // The name a stored term is filed under starts at its parent, or at its glossary for a
+  // parentless term. A parent without a name gives no base rather than the glossary root,
+  // which would look up a different, root-level term with the same name.
+  static String storedTermBaseFqn(GlossaryTerm term, GlossaryTerm parentTerm, Glossary glossary) {
+    String baseFqn = parentTerm == null ? null : parentTerm.getFullyQualifiedName();
+    if (parentTerm == null && baseFqn == null) {
+      baseFqn = glossary == null ? null : glossary.getFullyQualifiedName();
+    }
+    if (parentTerm == null && baseFqn == null && term.getGlossary() != null) {
+      baseFqn = term.getGlossary().getFullyQualifiedName();
+    }
+    return baseFqn;
   }
 
   // A PUT is prepared with a fresh id, so the stored term is also looked up by the name the write
@@ -1156,10 +1172,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
             ? null
             : Entity.getEntityOrNull(GLOSSARY_TERM, term.getId(), "parent", Include.ALL);
     if (stored == null) {
-      final String baseFqn =
-          parentTerm != null
-              ? parentTerm.getFullyQualifiedName()
-              : glossary == null ? null : glossary.getFullyQualifiedName();
+      final String baseFqn = storedTermBaseFqn(term, parentTerm, glossary);
       GlossaryTerm named =
           baseFqn == null
               ? null
