@@ -1584,13 +1584,6 @@ om:portDataAsset a owl:ObjectProperty ;
     rdfs:domain [ a owl:Class ; owl:unionOf ( om:InputPort om:OutputPort ) ] ;
     rdfs:range om:DataAsset .
 
-om:lifecycleStage a owl:DatatypeProperty ;
-    om:projectionStatus om:Stored ;
-    rdfs:label "lifecycle stage" ;
-    rdfs:comment "Current lifecycle stage (IDEATION, DESIGN, DEVELOPMENT, TESTING, PRODUCTION, DEPRECATED, RETIRED)" ;
-    rdfs:domain om:DataProduct ;
-    rdfs:range xsd:string .
-
 om:hasSLA a owl:ObjectProperty ;
     om:projectionStatus om:InferenceOnly ;
     rdfs:comment "Not emitted by the metadata projection. Retained for custom inference or externally supplied ontology data; there is no built-in derivation for this property." ;

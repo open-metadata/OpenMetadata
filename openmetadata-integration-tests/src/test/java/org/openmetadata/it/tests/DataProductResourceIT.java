@@ -13,6 +13,7 @@ import static org.openmetadata.it.bootstrap.SharedEntities.*;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
 import java.time.Duration;
 import java.time.OffsetDateTime;
@@ -88,6 +89,7 @@ import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
+import org.openmetadata.service.Entity;
 
 /**
  * Integration tests for DataProduct entity operations.
@@ -4875,6 +4877,105 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
     assertEquals(
         dataProduct.getUpdatedAt(),
         OffsetDateTime.parse(updated.asText()).toInstant().toEpochMilli());
+  }
+
+  @Test
+  void exportToODPSYaml_takesItsStatusFromTheEntityStatus(TestNamespace ns) throws Exception {
+    DataProduct product = createEntity(createRequest(ns.prefix("odps_status"), ns));
+    GovernanceWorkflowActions.moveToStage(
+        Entity.DATA_PRODUCT, product.getId(), EntityStatus.DEPRECATED);
+
+    JsonNode doc =
+        new YAMLMapper()
+            .readTree(
+                getOdps(
+                    "/v1/dataProducts/%s/odps/yaml".formatted(product.getId()),
+                    "application/yaml"));
+
+    assertEquals(
+        "sunset",
+        doc.path("product").path("details").path("en").path("status").asText(),
+        "a Deprecated product exports the ODPS status sunset");
+  }
+
+  @Test
+  void get_doesNotReturnTheRemovedLifecycleStage(TestNamespace ns) {
+    DataProduct product = createEntity(createRequest(ns.prefix("odps_no_stage"), ns));
+
+    JsonNode stored =
+        JsonUtils.readTree(
+            SdkClients.adminClient()
+                .getHttpClient()
+                .executeForString(HttpMethod.GET, "/v1/dataProducts/" + product.getId(), null));
+
+    assertFalse(stored.has("lifecycleStage"), "lifecycleStage was removed from data products");
+  }
+
+  @Test
+  void replaceFromODPSJson_ofAnExportKeepsTheStoredEntityStatus(TestNamespace ns) {
+    String domainFqn = getOrCreateDomain(ns).getFullyQualifiedName();
+    DataProduct product = createEntity(createRequest(ns.prefix("odps_replace"), ns));
+    GovernanceWorkflowActions.moveToStage(
+        Entity.DATA_PRODUCT, product.getId(), EntityStatus.DEPRECATED);
+
+    JsonNode replaced =
+        sendOdpsJson(
+            HttpMethod.PUT,
+            "/v1/dataProducts/odps?strategy=replace&domain=" + domainFqn,
+            exportOdpsJsonByName(product));
+
+    assertEquals(product.getId().toString(), replaced.path("id").asText());
+    assertEquals(
+        EntityStatus.DEPRECATED,
+        storedEntityStatus(product.getId().toString()),
+        "replacing a product with its own export keeps its entityStatus");
+    assertEquals(
+        "sunset",
+        JsonUtils.readTree(exportOdpsJsonByName(product))
+            .path("product")
+            .path("details")
+            .path("en")
+            .path("status")
+            .asText(),
+        "the product still exports sunset after the round trip");
+  }
+
+  @Test
+  void importFromODPSJson_ignoresTheStatusTheDocumentCarries(TestNamespace ns) {
+    String domainFqn = getOrCreateDomain(ns).getFullyQualifiedName();
+    DataProduct source = createEntity(createRequest(ns.prefix("odps_import_src"), ns));
+    String newName = "odps-imported-" + UUID.randomUUID().toString().substring(0, 8);
+    ObjectNode doc = (ObjectNode) JsonUtils.readTree(exportOdpsJsonByName(source));
+    ObjectNode details = (ObjectNode) doc.path("product").path("details").path("en");
+    details.put("productID", newName).put("name", newName).put("status", "production");
+
+    JsonNode imported =
+        sendOdpsJson(HttpMethod.POST, "/v1/dataProducts/odps?domain=" + domainFqn, doc.toString());
+
+    assertNotEquals(source.getId().toString(), imported.path("id").asText());
+    assertEquals(newName, imported.path("name").asText());
+    assertEquals(
+        EntityStatus.UNPROCESSED,
+        storedEntityStatus(imported.path("id").asText()),
+        "an ODPS status of production leaves the imported product Unprocessed, not Approved");
+  }
+
+  private static String exportOdpsJsonByName(DataProduct product) {
+    return SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.GET,
+            "/v1/dataProducts/name/" + product.getFullyQualifiedName() + "/odps",
+            null);
+  }
+
+  private static JsonNode sendOdpsJson(HttpMethod method, String path, String json) {
+    return JsonUtils.readTree(
+        SdkClients.adminClient().getHttpClient().executeForString(method, path, json));
+  }
+
+  private static EntityStatus storedEntityStatus(String id) {
+    return SdkClients.adminClient().dataProducts().get(id).getEntityStatus();
   }
 
   private static ODPSProductDetails.OdpsType odpsType(ODPSDataProduct odps) {
