@@ -173,9 +173,33 @@ rebuild time.
 ## Live write recovery
 
 The 2.0.2 migration creates the live queue and shared projection health tables for MySQL and
-PostgreSQL. Pending work survives server restarts and executor rejection. A failed operation stays
-at the head of the queue, with its attempt count and error recorded, and retries after 1, 2, 4, …,
-up to 60 seconds. Later operations wait so a failed add cannot be replayed after its matching delete.
+PostgreSQL, and the 2.2.0 migration adds the queue's `lane` column. Pending work survives server
+restarts and executor rejection.
+
+Each queued operation has a lane
+(ADR:2026-12-22-team-membership-graph-writes-have-their-own-lane):
+
+| `lane` | Lane | Operations |
+| --- | --- | --- |
+| `1` | Membership | A team-to-user membership edge, added or removed, and the delete of a team or a user |
+| `0` | Ordered | Every other operation |
+| `NULL` | Unknown | Queued before the 2.2.0 migration, or by an older server during a rolling upgrade |
+
+The writer applies one operation at a time: the oldest membership operation, if it is due and no
+operation of unknown lane is older than it; otherwise the oldest operation of the queue, once it is
+due. So a membership change does not wait behind a bulk write of other operations.
+
+A failed operation stays in the queue, with its attempt count and error recorded, and retries after
+1, 2, 4, …, up to 60 seconds. What waits for that retry depends on its lane:
+
+- A membership operation holds back every operation queued after it. Older ones are still applied.
+- An ordered operation, or one of unknown lane, holds back every operation queued after it, except
+  membership operations that no operation of unknown lane precedes.
+
+So a failed add cannot be replayed after its matching delete. An ordered operation that is applied
+after a newer team or user delete reads the current metadata, so it does not restore what the delete
+removed.
+
 A command that fails ten delivery attempts is moved to `rdf_live_write_dead_letter`, including its
 payload, attempt count, and error. Moving it, advancing the queue, and marking shared health degraded
 are one SQL transaction. Later commands can proceed while the skipped operation remains visible for
@@ -187,17 +211,24 @@ A crash after Jena commits but before SQL acknowledges causes replay; entity rec
 set-based relationship updates tolerate that repeated delivery. Recovery uses the current serving
 dataset and participates in the existing blue/green mutation journal.
 
-`GET /v1/rdf/status` reports `DEGRADED` after a failed live operation or when the oldest queued
-operation is at least 30 seconds old. Every server reads the same SQL state. Successful replay
-clears the queue condition automatically; it does not require an indexing-app run. Failures outside
+`GET /v1/rdf/status` reports `DEGRADED` when the oldest queued operation, or the oldest membership
+operation, has failed and waits for its retry or is at least 30 seconds old. Operations that storage
+maintenance holds back do not count. It also reports `DEGRADED` after a dead letter or a failure
+outside the queue. Every server reads the same SQL state. Successful replay clears the queue
+condition automatically; it does not require an indexing-app run. Dead letters and failures outside
 the durable queue remain recorded separately. Only a successful recreate run covering all entity
 types acknowledges those failures, and only those known before that run started.
 
-Inspect outstanding work without reading entity payloads:
+Inspect outstanding work without reading entity payloads. The first query shows the oldest
+operations. A failing membership operation can be queued behind thousands of healthy ordered ones, so
+the second lists the operations that failed at least once, wherever they are in the queue:
 
 ```sql
-SELECT id, createdAt, attempts, nextAttemptAt, lastError
+SELECT id, lane, createdAt, attempts, nextAttemptAt, lastError
 FROM rdf_live_write_queue ORDER BY id LIMIT 50;
+
+SELECT id, lane, createdAt, attempts, nextAttemptAt, lastError
+FROM rdf_live_write_queue WHERE attempts > 0 ORDER BY id LIMIT 50;
 
 SELECT failureVersion, repairedVersion, updatedAt, lastError
 FROM rdf_projection_health WHERE id = 'active';
@@ -249,8 +280,9 @@ transaction commits, then execute asynchronously. A database fence permits one l
 all servers, regardless of `ASYNC_MAX_CONCURRENT_RDF_WRITES`. Producers use a separate, short SQL
 transaction and do not wait for the triplestore. Each server holds at most one drain task and loads
 one pending operation at a time; reaching 1,000 pending operations no longer discards writes.
-Entity operations carry only type and ID. Replay reads current metadata without the entity cache,
-so it does not restore an old entity snapshot or copy service connection credentials into the queue.
+Entity operations carry only type and ID. Replay reads current metadata from the database, without
+the in-process or Redis entity caches, so it does not restore an old entity snapshot or copy service
+connection credentials into the queue.
 
 This adds a small SQL transaction per live hook and an entity read per replay. Measure ingestion
 request latency and queue lag under the expected load when comparing throughput.

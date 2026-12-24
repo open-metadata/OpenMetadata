@@ -82,11 +82,6 @@ export interface DataProduct {
      */
     incrementalChangeDescription?: ChangeDescription;
     /**
-     * Current lifecycle stage of the data product. Driven by the governance workflow — not
-     * directly user-editable.
-     */
-    lifecycleStage?: LifecycleStage;
-    /**
      * A unique name of the Data Product
      */
     name: string;
@@ -512,22 +507,6 @@ export enum EntityStatus {
     InReview = "In Review",
     Rejected = "Rejected",
     Unprocessed = "Unprocessed",
-}
-
-/**
- * Current lifecycle stage of the data product. Driven by the governance workflow — not
- * directly user-editable.
- *
- * Lifecycle stage of the data product
- */
-export enum LifecycleStage {
-    Deprecated = "DEPRECATED",
-    Design = "DESIGN",
-    Development = "DEVELOPMENT",
-    Ideation = "IDEATION",
-    Production = "PRODUCTION",
-    Retired = "RETIRED",
-    Testing = "TESTING",
 }
 
 /**

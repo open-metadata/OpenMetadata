@@ -27,6 +27,7 @@ import static org.openmetadata.csv.CsvUtil.addOwners;
 import static org.openmetadata.csv.CsvUtil.addReviewers;
 import static org.openmetadata.csv.CsvUtil.addTagLabels;
 import static org.openmetadata.csv.CsvUtil.addTermRelations;
+import static org.openmetadata.service.Entity.FIELD_DOMAINS;
 import static org.openmetadata.service.Entity.GLOSSARY;
 import static org.openmetadata.service.Entity.GLOSSARY_TERM;
 import static org.openmetadata.service.search.SearchClient.GLOBAL_SEARCH_ALIAS;
@@ -49,7 +50,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.csv.CSVPrinter;
@@ -435,6 +438,14 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
     private final Glossary glossary;
     private final Set<String> validRelationTypeNames;
     private Map<UUID, String> propertyCells = Map.of();
+    // The terms this import moves or renames, by the fully qualified name they had before.
+    private final Map<String, GlossaryTerm> movedTerms = new HashMap<>();
+    // Ids by each path a term had when the file first moved one, or was given by a row since.
+    // A row may name a parent by any of these.
+    private final Map<String, UUID> termIdsByOldFqn = new HashMap<>();
+    // The data products of the stored terms in the next rows, read together.
+    private Map<UUID, List<EntityReference>> dataProducts = Map.of();
+    private int rowsReadAhead = 0;
     // True while no row of this import can have anything to keep or check; computed on the first
     // row and dropped as soon as a row names a property.
     private Boolean withoutProperties;
@@ -463,6 +474,9 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
     protected void createEntity(CSVPrinter printer, List<CSVRecord> csvRecords) throws IOException {
       GlossaryTermRepository repository =
           (GlossaryTermRepository) Entity.getEntityRepository(GLOSSARY_TERM);
+      if (recordIndex >= rowsReadAhead) {
+        readDataProductsAhead(repository, csvRecords);
+      }
       CSVRecord csvRecord = getNextRecord(printer, csvRecords);
       if (csvRecord == null) return;
       if (duplicateNameRows == null) {
@@ -481,8 +495,6 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
             csvRecord);
         return;
       }
-      GlossaryTerm glossaryTerm = new GlossaryTerm().withGlossary(glossary.getEntityReference());
-      String glossaryTermFqn = termFqn(glossary.getFullyQualifiedName(), csvRecord);
 
       // TODO add header
       // Handle parent GlossaryTerm with dependency resolution
@@ -490,14 +502,25 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
       String parentFqn = csvRecord.get(0);
       if (!nullOrEmpty(parentFqn)) {
         try {
-          GlossaryTerm parentTerm =
-              getEntityWithDependencyResolution(GLOSSARY_TERM, parentFqn, "", Include.NON_DELETED);
+          GlossaryTerm parentTerm = findParentTerm(parentFqn);
+          parentFqn = parentTerm.getFullyQualifiedName();
           parentRef = parentTerm.getEntityReference();
         } catch (EntityNotFoundException ex) {
           // Fall back to regular lookup
           parentRef = getEntityReference(printer, csvRecord, 0, GLOSSARY_TERM);
         }
       }
+
+      String glossaryTermFqn =
+          termFqn(glossary.getFullyQualifiedName(), parentFqn, csvRecord.get(1));
+      GlossaryTerm glossaryTerm =
+          repository.startImportRow(
+              new GlossaryTerm()
+                  .withGlossary(glossary.getEntityReference())
+                  .withName(csvRecord.get(1))
+                  .withFullyQualifiedName(glossaryTermFqn),
+              dataProducts);
+      String storedFqn = glossaryTerm.getFullyQualifiedName();
 
       glossaryTerm
           .withParent(parentRef)
@@ -515,13 +538,14 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
           .withOwners(getOwners(printer, csvRecord, 9))
           .withEntityStatus(getTermStatus(printer, csvRecord))
           .withStyle(getStyle(csvRecord))
-          .withDomains(getDomains(printer, csvRecord, 13))
+          .withDomains(getDomainsForRules(printer, csvRecord, glossaryTerm))
           .withExtension(getExtension(printer, csvRecord, 14));
 
       // Validate to catch logical errors for both dry run and actual import
       if (processRecord) {
         try {
-          repository.validateForDryRun(glossaryTerm, dryRunCreatedEntities);
+          repository.validateForDryRun(glossaryTerm, storedFqn, dryRunCreatedEntities);
+          requireParentNotBelowTerm(parentFqn, storedFqn);
         } catch (Exception ex) {
           importFailure(printer, ex.getMessage(), csvRecord);
           processRecord = false;
@@ -552,7 +576,163 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
 
       if (processRecord) {
         createEntity(printer, csvRecord, glossaryTerm, GLOSSARY_TERM);
+        if (isAccepted(glossaryTermFqn)) {
+          recordMove(storedFqn, glossaryTerm);
+        }
       }
+    }
+
+    private void readDataProductsAhead(
+        GlossaryTermRepository repository, List<CSVRecord> csvRecords) {
+      rowsReadAhead = Math.min(recordIndex + DEFAULT_BATCH_SIZE, csvRecords.size());
+      List<String> fqns =
+          csvRecords.subList(recordIndex, rowsReadAhead).stream()
+              .filter(row -> row.size() == HEADERS.size() && !nullOrEmpty(row.get(1)))
+              .map(
+                  row ->
+                      termFqn(
+                          glossary.getFullyQualifiedName(),
+                          storedParentFqn(row.get(0)),
+                          row.get(1)))
+              .toList();
+      dataProducts = repository.getDataProductsByTerm(fqns);
+    }
+
+    private void recordMove(String storedFqn, GlossaryTerm term) {
+      String fqn = term.getFullyQualifiedName();
+      movedTerms.remove(fqn);
+      if (!storedFqn.equals(fqn)) {
+        if (termIdsByOldFqn.isEmpty()) {
+          Entity.getEntityRepository(GLOSSARY_TERM)
+              .getDao()
+              .listDescendantIdFqnByPrefix(glossary.getFullyQualifiedName())
+              .forEach(stored -> termIdsByOldFqn.put(stored.fqn, stored.id));
+        }
+        movedTerms.put(storedFqn, term);
+        termIdsByOldFqn.put(fqn, term.getId());
+      }
+    }
+
+    // A row that failed or is held for approval moves nothing.
+    private boolean isAccepted(String fqn) {
+      return Boolean.TRUE.equals(importResult.getDryRun())
+          ? dryRunCreatedEntities.containsKey(fqn)
+          : pendingEntityFQNs.contains(fqn);
+    }
+
+    // Rules check data products against the domains a term has or inherits. The import drops the
+    // inherited ones again before it writes the term.
+    private List<EntityReference> getDomainsForRules(
+        CSVPrinter printer, CSVRecord csvRecord, GlossaryTerm term) {
+      boolean mayInherit =
+          processRecord && nullOrEmpty(csvRecord.get(13)) && !nullOrEmpty(term.getDataProducts());
+      return getDomains(
+          printer, csvRecord, 13, mayInherit ? inheritedDomains(term.getParent()) : null);
+    }
+
+    private List<EntityReference> inheritedDomains(EntityReference parentRef) {
+      List<EntityReference> domains;
+      if (parentRef == null) {
+        Glossary stored =
+            Entity.getEntity(glossary.getEntityReference(), FIELD_DOMAINS, Include.NON_DELETED);
+        domains = stored.getDomains();
+      } else {
+        // A row of this file may not be stored yet, so it has not inherited either.
+        String parentFqn = parentRef.getFullyQualifiedName();
+        GlossaryTerm parent =
+            movedTerms.getOrDefault(parentFqn, dryRunCreatedEntities.get(parentFqn));
+        if (parent == null) {
+          parent =
+              getEntityWithDependencyResolution(
+                  GLOSSARY_TERM, parentFqn, "parent,domains", Include.NON_DELETED);
+        }
+        // What the stored parent inherits may change with a row that moves one of its ancestors.
+        List<EntityReference> ownDomains =
+            listOrEmpty(parent.getDomains()).stream()
+                .filter(domain -> !Boolean.TRUE.equals(domain.getInherited()))
+                .toList();
+        domains = ownDomains.isEmpty() ? inheritedDomains(parent.getParent()) : ownDomains;
+      }
+      return listOrEmpty(domains).stream()
+          .map(domain -> JsonUtils.deepCopy(domain, EntityReference.class).withInherited(true))
+          .toList();
+    }
+
+    // Each of two rows can be possible alone and still put their terms under each other.
+    private void requireParentNotBelowTerm(String parentFqn, String storedFqn) {
+      if (!nullOrEmpty(parentFqn)) {
+        String plannedParentFqn = plannedFqn(parentFqn);
+        if (FullyQualifiedName.isParent(plannedParentFqn, plannedFqn(storedFqn))) {
+          throw new IllegalArgumentException(
+              CatalogExceptionMessage.invalidGlossaryTermMove(storedFqn, plannedParentFqn));
+        }
+      }
+    }
+
+    private GlossaryTerm findParentTerm(String parentFqn) {
+      return findByAnyPath(
+          GLOSSARY_TERM,
+          parentFqn,
+          fqn -> getEntityWithDependencyResolution(GLOSSARY_TERM, fqn, "", Include.NON_DELETED));
+    }
+
+    @Override
+    protected EntityReference getEntityReferenceByName(String type, String fqn) {
+      return findByAnyPath(type, fqn, path -> super.getEntityReferenceByName(type, path));
+    }
+
+    // A file that moves a term usually still names the old path in its other rows.
+    private <R> R findByAnyPath(String type, String fqn, Function<String, R> find) {
+      R found;
+      try {
+        found = find.apply(fqn);
+      } catch (EntityNotFoundException ex) {
+        String currentFqn = GLOSSARY_TERM.equals(type) ? currentFqn(fqn) : fqn;
+        if (currentFqn.equals(fqn)) {
+          throw ex;
+        }
+        found = find.apply(currentFqn);
+      }
+      return found;
+    }
+
+    // A preview stores nothing, so every term is still at the path it had before the file.
+    private String storedParentFqn(String parentFqn) {
+      boolean isUnmoved = nullOrEmpty(parentFqn) || Boolean.TRUE.equals(importResult.getDryRun());
+      return isUnmoved ? parentFqn : currentFqn(parentFqn);
+    }
+
+    private String currentFqn(String fqn) {
+      return follow(
+          fqn, termIdsByOldFqn.keySet(), oldFqn -> storedFqn(termIdsByOldFqn.get(oldFqn)));
+    }
+
+    // The path a term has once the rows read so far are written.
+    private String plannedFqn(String fqn) {
+      return follow(
+          fqn, movedTerms.keySet(), oldFqn -> movedTerms.get(oldFqn).getFullyQualifiedName());
+    }
+
+    // Replaces the closest known term on the path, then does so with the result again: the rest of
+    // the path may name another moved term.
+    private static String follow(String fqn, Set<String> known, UnaryOperator<String> newFqnOf) {
+      Set<String> seen = new HashSet<>();
+      String current = fqn;
+      while (seen.add(current)) {
+        String closest = current;
+        while (closest != null && !known.contains(closest)) {
+          closest = FullyQualifiedName.getParentFQN(closest);
+        }
+        if (closest != null) {
+          current = newFqnOf.apply(closest) + current.substring(closest.length());
+        }
+      }
+      return current;
+    }
+
+    private String storedFqn(UUID termId) {
+      return Entity.getEntityReferenceById(GLOSSARY_TERM, termId, Include.ALL)
+          .getFullyQualifiedName();
     }
 
     /**
@@ -574,7 +754,9 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
           rowsByFqnByName
               .computeIfAbsent(
                   csvRecord.get(1).toLowerCase(Locale.ROOT), n -> new LinkedHashMap<>())
-              .computeIfAbsent(termFqn(glossaryFqn, csvRecord), fqn -> new ArrayList<>())
+              .computeIfAbsent(
+                  termFqn(glossaryFqn, csvRecord.get(0), csvRecord.get(1)),
+                  fqn -> new ArrayList<>())
               .add(csvRecord.getRecordNumber());
         }
       }
@@ -597,10 +779,11 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
           .toList();
     }
 
-    private static String termFqn(final String glossaryFqn, final CSVRecord csvRecord) {
-      return nullOrEmpty(csvRecord.get(0))
-          ? FullyQualifiedName.build(glossaryFqn, csvRecord.get(1))
-          : FullyQualifiedName.add(csvRecord.get(0), csvRecord.get(1));
+    private static String termFqn(
+        final String glossaryFqn, final String parentFqn, final String name) {
+      return nullOrEmpty(parentFqn)
+          ? FullyQualifiedName.build(glossaryFqn, name)
+          : FullyQualifiedName.add(parentFqn, name);
     }
 
     private boolean isWithoutProperties(GlossaryTermRepository repository) {
@@ -620,7 +803,34 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
       }
       return created != null
           ? created.getEntityReference()
-          : Entity.getEntityReferenceByName(type, fqn, Include.ALL);
+          : findByAnyPath(
+              type, fqn, path -> Entity.getEntityReferenceByName(type, path, Include.ALL));
+    }
+
+    // Found by id: a moved term is not stored under the path its row gives it yet, and the batch
+    // may have stored some of its rows before it failed.
+    @Override
+    protected EntityInterface<?> writeAlone(
+        EntityRepository<EntityInterface<?>> repository, EntityInterface<?> entity) {
+      GlossaryTermRepository terms =
+          (GlossaryTermRepository) Entity.getEntityRepository(GLOSSARY_TERM);
+      EntityInterface<?> written = entity;
+      if (terms.isStored(entity.getId())) {
+        terms.updateEachForImport(
+            List.of((GlossaryTerm) entity), importedBy, ImpersonationContext.getImpersonatedBy());
+      } else {
+        written = super.writeAlone(repository, entity);
+      }
+      return written;
+    }
+
+    // As in a batch, a row that leaves the cell empty does not take away a relation that the row
+    // of the other term names.
+    @Override
+    protected void afterWritingAlone(List<EntityInterface<?>> written) {
+      GlossaryTermRepository terms =
+          (GlossaryTermRepository) Entity.getEntityRepository(GLOSSARY_TERM);
+      written.forEach(term -> terms.storeTermRelations((GlossaryTerm) term));
     }
 
     /**
@@ -723,7 +933,8 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
             getEntityReference(printer, csvRecord, fieldNumber, GLOSSARY_TERM, termFqn);
         if (termRef != null) {
           // By name, not id: an earlier row's term may not be in the DB yet (e.g. dry-run id)
-          GlossaryTerm resolvedTerm = (GlossaryTerm) getEntityByName(GLOSSARY_TERM, termFqn);
+          GlossaryTerm resolvedTerm =
+              (GlossaryTerm) getEntityByName(GLOSSARY_TERM, termRef.getFullyQualifiedName());
           if (resolvedTerm.getEntityStatus() != null
               && resolvedTerm.getEntityStatus() != EntityStatus.APPROVED) {
             importFailure(

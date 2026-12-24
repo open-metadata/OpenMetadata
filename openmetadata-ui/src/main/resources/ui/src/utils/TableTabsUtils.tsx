@@ -397,7 +397,6 @@ export const getTableDetailPageBaseTabs = ({
     {
       label: (
         <TabsLabel
-          isBeta
           id={EntityTabs.KNOWLEDGE_GRAPH}
           name={get(
             labelMap,

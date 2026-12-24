@@ -29,7 +29,10 @@ import {
   MetricGranularity,
   MetricType,
 } from '../../../generated/entity/data/metric';
+import { User } from '../../../generated/entity/teams/user';
 import { TagSource } from '../../../generated/type/tagLabel';
+import { usePersistentStorage } from '../../../hooks/currentUserStore/useCurrentUserStore';
+import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useMetricHierarchy } from '../../../hooks/useMetricHierarchy';
 import {
   deleteMetricAsync,
@@ -658,6 +661,9 @@ describe('MetricListPage', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     localStorage.clear();
+    // The Customize menu saves its choice per user.
+    useApplicationStore.setState({ currentUser: { name: 'alice' } as User });
+    usePersistentStorage.setState({ preferences: {} });
     window.matchMedia = jest.fn().mockReturnValue({ matches: false });
     mockGetResourcePermission.mockResolvedValue({
       ViewAll: true,

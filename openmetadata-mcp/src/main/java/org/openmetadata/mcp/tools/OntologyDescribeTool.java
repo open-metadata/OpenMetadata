@@ -23,6 +23,8 @@ import org.openmetadata.service.rdf.OntologyDocument;
 import org.openmetadata.service.rdf.RdfIriValidator;
 import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.RdfSerializationFormat;
+import org.openmetadata.service.rdf.storage.AccessFilterExactness;
+import org.openmetadata.service.rdf.storage.SparqlReadResult;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.listaccess.AccessScope;
@@ -61,7 +63,8 @@ public class OntologyDescribeTool extends RdfMcpTool<OntologyDescribeTool.Result
       String mediaType,
       String body,
       boolean truncated,
-      int byteCount) {
+      int byteCount,
+      String warning) {
     public Result {
       body = Objects.requireNonNullElse(body, "");
     }
@@ -129,7 +132,8 @@ public class OntologyDescribeTool extends RdfMcpTool<OntologyDescribeTool.Result
         entry.document().mediaType(),
         body.value(),
         body.truncated(),
-        body.byteCount());
+        body.byteCount(),
+        null);
   }
 
   private static String requireNoResource(String term, String resource) {
@@ -150,7 +154,8 @@ public class OntologyDescribeTool extends RdfMcpTool<OntologyDescribeTool.Result
         ontology.mediaType(),
         body.value(),
         body.truncated(),
-        body.byteCount());
+        body.byteCount(),
+        null);
   }
 
   private Result describe(
@@ -163,10 +168,10 @@ public class OntologyDescribeTool extends RdfMcpTool<OntologyDescribeTool.Result
     // The guard call stays outside any catch: QueryCapacityException and QueryTimeoutException
     // carry their own 429/503 classification, and folding them into an IllegalStateException here
     // would report a busy or slow triplestore as an opaque server error.
-    String response =
+    SparqlReadResult response =
         guardedGraphRead(
             securityContext, scope, () -> runDescribe(repository, resource, format, scope));
-    RdfBody.Bounded body = RdfBody.bound(response, maxBytes);
+    RdfBody.Bounded body = RdfBody.bound(response.body(), maxBytes);
     return new Result(
         "describe",
         resource,
@@ -174,14 +179,18 @@ public class OntologyDescribeTool extends RdfMcpTool<OntologyDescribeTool.Result
         format.mediaType(),
         body.value(),
         body.truncated(),
-        body.byteCount());
+        body.byteCount(),
+        accessWarning(response.exact()));
   }
 
-  private static String runDescribe(
+  private static SparqlReadResult runDescribe(
       RdfRepository repository, String resource, RdfSerializationFormat format, AccessScope scope) {
     try {
-      return repository.executeSparqlQueryDirect(
-          "DESCRIBE <" + resource + ">", format.mediaType(), scope);
+      return AccessFilterExactness.observe(
+          scope,
+          () ->
+              repository.executeSparqlQueryDirect(
+                  "DESCRIBE <" + resource + ">", format.mediaType(), scope));
     } catch (RuntimeException exception) {
       throw new IllegalStateException("Ontology DESCRIBE failed for " + resource, exception);
     }
