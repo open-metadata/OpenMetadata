@@ -143,6 +143,7 @@ import {
   getLineageDomainScope,
 } from '../../../utils/Lineage/LineageUtils';
 import { applyEntityUpdateToLineage } from '../../../utils/Lineage/nodeDetailsUpdate.utils';
+import { withUnseenSql } from '../../../utils/Lineage/storedEdge.utils';
 import tableClassBase from '../../../utils/TableClassBase';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import { useEntityExportModalProvider } from '../../Entity/EntityExportModalProvider/EntityExportModalProvider.component';
@@ -2025,11 +2026,17 @@ export const Lineage = ({
   );
 
   const onEdgeDetailsUpdate = useCallback(
-    async (updatedEdgeDetails: AddLineage) => {
-      const { description, sqlQuery } =
-        updatedEdgeDetails.edge.lineageDetails ?? {};
+    async (editedEdgeDetails: AddLineage) => {
+      const shownSql =
+        useLineageStore.getState().selectedEdge?.data?.edge?.sqlQuery;
 
       try {
+        // No SQL here means it was cleared, unless there was none to see.
+        const updatedEdgeDetails = shownSql
+          ? editedEdgeDetails
+          : await withUnseenSql(editedEdgeDetails);
+        const { description, sqlQuery } =
+          updatedEdgeDetails.edge.lineageDetails ?? {};
         await updateLineageEdge(updatedEdgeDetails);
         void invalidateLineageQueries();
         bumpLineageMutationTick();

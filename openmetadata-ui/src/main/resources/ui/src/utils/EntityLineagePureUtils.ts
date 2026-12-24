@@ -51,6 +51,7 @@ import {
 } from './EntityLineageNodeUtils';
 import { getEntityName } from './EntityNameUtils';
 import { t } from './i18next/LocalUtil';
+import { withUnseenSql } from './Lineage/storedEdge.utils';
 import { jsonToCSV } from './StringUtils';
 import { showErrorToast } from './ToastUtils';
 
@@ -88,7 +89,7 @@ export const dragHandle = (event: ReactMouseEvent) => {
 
 export const addLineageHandler = async (edge: AddLineage): Promise<void> => {
   try {
-    await addLineage(edge);
+    await addLineage(await withUnseenSql(edge));
     void invalidateLineageQueries();
   } catch (err) {
     showErrorToast(

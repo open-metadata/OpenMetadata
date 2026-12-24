@@ -57,6 +57,9 @@ import {
 jest.mock('../rest/miscAPI', () => ({
   addLineage: jest.fn(),
 }));
+jest.mock('../rest/lineageAPI', () => ({
+  getLineageEdgeDetails: jest.fn(),
+}));
 
 import { get, isEqual, uniqWith } from 'lodash';
 import {
