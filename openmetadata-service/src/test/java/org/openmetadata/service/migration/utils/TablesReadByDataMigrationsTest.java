@@ -31,7 +31,8 @@ import org.openmetadata.service.jdbi3.locator.ConnectionType;
  * platform code it calls reads tables those later versions create. The earlier version's SQL
  * creates them too (e.g. 2.0.5 creates custom_property_reference, which 2.1.0 introduced). A
  * database already past the earlier version gets them from the later one instead, so both copies
- * must define the same table.
+ * must define the same table
+ * (ADR:2026-12-24-tables-an-older-data-migration-reads-are-created-in-its-own-sql).
  */
 class TablesReadByDataMigrationsTest {
 
