@@ -1877,7 +1877,7 @@
                 "type": "string"
               },
               "source": {
-                "description": "What the edge was read from, such as DbtLineage for a dbt manifest. Leave it out when you worked the edge out yourself: it is stored as AILineage. Manual is stored as AILineage too, because it stands for an edge a person drew.",
+                "description": "Lineage type describes how a lineage was created.",
                 "type": "string",
                 "enum": [
                   "Manual",
@@ -1890,10 +1890,9 @@
                   "OpenLineage",
                   "ExternalTableLineage",
                   "CrossDatabaseLineage",
-                  "DashboardChartLineage",
-                  "AILineage"
+                  "DashboardChartLineage"
                 ],
-                "default": "AILineage"
+                "default": "Manual"
               },
               "tempLineageTables": {
                 "description": "Lineage path through temporary/intermediate tables. Each element represents a hop with fromEntity and toEntity fields.",

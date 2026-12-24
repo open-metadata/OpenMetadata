@@ -178,7 +178,6 @@ export interface ColumnLineage {
  * The source of every edge in the batch.
  */
 export enum Source {
-    AILineage = "AILineage",
     ChildAssets = "ChildAssets",
     CrossDatabaseLineage = "CrossDatabaseLineage",
     DashboardChartLineage = "DashboardChartLineage",

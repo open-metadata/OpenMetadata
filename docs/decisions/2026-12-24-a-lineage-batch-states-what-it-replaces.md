@@ -28,8 +28,9 @@ each edge. A run that stops in between loses lineage, and a reader in between se
 - **An edge of a batch replaces only the fact it names**, so one batch can report two pipelines
   between the same assets. The single `PUT` still replaces whatever its source said about the pair.
 
-500 edges take about half a minute at the speed of single writes, which is what a client waits for
-one response.
+500 small edges take 5 to 10 seconds, which a client can wait for in one response. An edge between
+tables of thousands of columns takes up to a second, so a client that sends those uses smaller
+batches.
 
 ## Consequences
 

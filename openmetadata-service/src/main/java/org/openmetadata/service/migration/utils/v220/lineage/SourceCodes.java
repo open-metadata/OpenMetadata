@@ -40,8 +40,7 @@ final class SourceCodes {
           Map.entry("OpenLineage", 8),
           Map.entry("ExternalTableLineage", 9),
           Map.entry("CrossDatabaseLineage", 10),
-          Map.entry("DashboardChartLineage", 11),
-          Map.entry("AILineage", 12));
+          Map.entry("DashboardChartLineage", 11));
 
   private SourceCodes() {}
 

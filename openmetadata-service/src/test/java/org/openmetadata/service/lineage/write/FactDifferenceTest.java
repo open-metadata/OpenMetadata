@@ -69,13 +69,13 @@ class FactDifferenceTest {
   }
 
   @Test
-  void anAiAgent_replacesNothingItDidNotSay() {
+  void aPerson_replacesNothingABotReported() {
     final StoredFact bots = stored(1, fact(LineageSource.UNATTRIBUTED, "bot"));
-    final EdgeFact guess = fact(LineageSource.AI, "guess");
+    final EdgeFact drawn = fact(LineageSource.MANUAL, "drawn");
 
     assertEquals(
-        new FactDifference(Set.of(), List.of(), Optional.of(guess)),
-        FactDifference.ofReport(List.of(bots), guess));
+        new FactDifference(Set.of(), List.of(), Optional.of(drawn)),
+        FactDifference.ofReport(List.of(bots), drawn));
   }
 
   @Test

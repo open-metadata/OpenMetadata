@@ -31,7 +31,7 @@ be searched by reading every edge, and names go stale when a container moves.
      because the UI saves an edit by sending the whole edge.
 4. **Who drew a Manual edge is stored** (`UNATTRIBUTED` or `MANUAL`), from the authenticated caller
    and not from the `updatedBy` a client can send. Facts of one pair rank: a person's, then the
-   connector seen last, then an AI agent's (`AILineage`).
+   connector seen last.
 5. **The numbers of `LineageSource` are the stored format.** They are never reused or changed.
 6. **`lineage_change` names the assets whose neighbours changed**, not the edge: an edge that is
    gone cannot say what it joined. It is written before anything reads it, so that during a later
@@ -41,11 +41,18 @@ be searched by reading every edge, and names go stale when a container moves.
 
 The 2.2.0 migration fills the tables. Copying, repairing and checking are one operation
 (`LineageRowCopier`): make the tables say what the rows say, and report what differed.
+It reads the rows in pages of at most 500 rows and 8 MB of JSON. The limit on size is the one that
+matters: an edge between two tables of 5,000 columns is close to 1 MB, and takes tens of times that
+in memory while it is compared.
 
 ## Consequences
 
 - A changed edge costs about 1 to 2 ms more to write, and an unchanged one up to 1 ms.
-- The upgrade copies about 1,500 edges a second on MySQL and 2,500 on PostgreSQL.
+- The upgrade copies about 1,500 small edges a second on MySQL and 2,500 on PostgreSQL. With wide
+  tables the column mappings decide: about 12,000 a second. 26,000 edges with 3 million mappings took
+  three to four minutes and fit a 512 MB heap.
+- Deleting is slower in proportion to the edges that go: removing a table with 10,000 consumers took
+  19 seconds instead of 3.
 - An older server that still writes during a rolling upgrade, or `lineage.writeTables: false`, leaves
   the tables behind. Run `check-lineage --repair` afterwards.
 - Code that writes or deletes an `UPSTREAM` row itself must call `LineageStores.writeTables`.

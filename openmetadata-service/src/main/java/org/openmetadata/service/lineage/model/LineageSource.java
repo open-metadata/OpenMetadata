@@ -25,8 +25,7 @@ public enum LineageSource {
   OPEN_LINEAGE(8, LineageDetails.Source.OPEN_LINEAGE),
   EXTERNAL_TABLE(9, LineageDetails.Source.EXTERNAL_TABLE_LINEAGE),
   CROSS_DATABASE(10, LineageDetails.Source.CROSS_DATABASE_LINEAGE),
-  DASHBOARD_CHART(11, LineageDetails.Source.DASHBOARD_CHART_LINEAGE),
-  AI(12, LineageDetails.Source.AI_LINEAGE);
+  DASHBOARD_CHART(11, LineageDetails.Source.DASHBOARD_CHART_LINEAGE);
 
   private static final Map<Integer, LineageSource> BY_CODE =
       Arrays.stream(values()).collect(Collectors.toMap(LineageSource::code, Function.identity()));
@@ -65,8 +64,8 @@ public enum LineageSource {
     return shownAs == other.shownAs;
   }
 
-  /** Whether metadata read from a system said so, rather than a person or an AI agent. */
+  /** Whether metadata read from a system said so, rather than a person. */
   public boolean isConnector() {
-    return this != UNATTRIBUTED && this != MANUAL && this != AI;
+    return this != UNATTRIBUTED && this != MANUAL;
   }
 }

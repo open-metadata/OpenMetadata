@@ -175,7 +175,6 @@ export interface ColumnLineage {
  * Lineage type describes how a lineage was created.
  */
 export enum Source {
-    AILineage = "AILineage",
     ChildAssets = "ChildAssets",
     CrossDatabaseLineage = "CrossDatabaseLineage",
     DashboardChartLineage = "DashboardChartLineage",
