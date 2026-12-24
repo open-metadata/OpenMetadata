@@ -412,6 +412,38 @@ public class TestDefinitionResourceIT extends BaseEntityIT<TestDefinition, Creat
     return client.testDefinitions().list(params);
   }
 
+  // ===================================================================
+  // SUPPORTED SERVICE FILTER — issue #36431
+  // ===================================================================
+
+  @Test
+  void list_supportedServiceFilterIncludesTableDiffForVertica_200_OK() {
+    Set<String> verticaNames =
+        fullyQualifiedNamesOf(
+            listBySupportedService(SdkClients.adminClient(), "Vertica").getData());
+
+    assertTrue(
+        verticaNames.contains("tableDiff"),
+        "tableDiff must be returned when filtering by supportedService=Vertica");
+
+    Set<String> sqliteNames =
+        fullyQualifiedNamesOf(listBySupportedService(SdkClients.adminClient(), "SQLite").getData());
+
+    assertFalse(
+        sqliteNames.contains("tableDiff"),
+        "tableDiff does not support SQLite, so returning it would mean the filter stopped discriminating");
+  }
+
+  private static ListResponse<TestDefinition> listBySupportedService(
+      OpenMetadataClient client, String supportedService) {
+    ListParams params =
+        new ListParams()
+            .setLimit(ENTITY_TYPE_FILTER_LIMIT)
+            .addFilter("supportedService", supportedService);
+
+    return client.testDefinitions().list(params);
+  }
+
   private OpenMetadataClient createNonAdminClient(TestNamespace ns) {
     String name = ns.shortPrefix("etfilter");
     String email = name + "@test.openmetadata.org";
