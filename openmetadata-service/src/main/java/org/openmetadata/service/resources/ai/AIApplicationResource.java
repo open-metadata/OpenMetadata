@@ -605,11 +605,13 @@ public class AIApplicationResource extends EntityResource<AIApplication, AIAppli
     return restoreEntity(uriInfo, securityContext, restore.getId());
   }
 
-  /** Covers create and PUT. */
+  /** Covers create and PUT. A PUT that omits the knowledge bases keeps the stored ones. */
   @Override
   protected void authorizeCreateOrUpdate(
       SecurityContext securityContext, AIApplication application, AIApplication stored) {
-    KnowledgeBaseLineageAuthorizer.authorize(authorizer, securityContext, stored, application);
+    if (application.getKnowledgeBases() != null) {
+      KnowledgeBaseLineageAuthorizer.authorize(authorizer, securityContext, stored, application);
+    }
   }
 
   @Override

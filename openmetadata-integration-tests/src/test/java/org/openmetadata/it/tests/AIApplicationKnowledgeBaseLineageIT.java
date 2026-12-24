@@ -23,10 +23,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.ServerCaches;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.ai.CreateAIApplication;
@@ -43,11 +45,12 @@ import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.type.Edge;
 import org.openmetadata.schema.type.EntitiesEdge;
+import org.openmetadata.schema.type.EntityLineage;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.schema.type.MetadataOperation;
-import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.ForbiddenException;
@@ -55,8 +58,6 @@ import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
-import org.openmetadata.service.jdbi3.EntityRepository;
 
 /**
  * The server keeps one lineage edge from every knowledge base an AI application lists into the
@@ -164,14 +165,12 @@ public class AIApplicationKnowledgeBaseLineageIT {
   void anApplicationMissingItsEdgeGetsItAtItsNextSave(TestNamespace ns) {
     Table policies = table(ns, schema(ns), "policies");
     AIApplication application = application(ns, "assistant", policies.getEntityReference());
-    Entity.getCollectionDAO()
-        .relationshipDAO()
-        .delete(
-            policies.getId(),
-            Entity.TABLE,
-            application.getId(),
-            Entity.AI_APPLICATION,
-            Relationship.UPSTREAM.ordinal());
+    SdkClients.adminClient()
+        .lineage()
+        .deleteLineage(
+            Entity.TABLE + ":" + policies.getId(),
+            Entity.AI_APPLICATION + ":" + application.getId());
+    assertEquals(Map.of(), edgeSources(application));
 
     AIApplication fetched =
         SdkClients.adminClient().aiApplications().get(application.getId().toString());
@@ -317,7 +316,7 @@ public class AIApplicationKnowledgeBaseLineageIT {
     assertEquals(Map.of(), edgeSources(application));
   }
 
-  /** PATCH skips schema validation, so an added knowledge base with no type is refused. */
+  /** An added knowledge base with no type names no asset to authorize, so it is refused. */
   @Test
   void aKnowledgeBaseWithoutATypeIsRefused(TestNamespace ns) {
     Table policies = table(ns, schema(ns), "policies");
@@ -375,20 +374,35 @@ public class AIApplicationKnowledgeBaseLineageIT {
     assertEquals(Map.of(policies.getId(), SERVER_SOURCE), edgeSources(application));
   }
 
+  /** A PUT that omits the list keeps the stored one, so it changes no lineage to authorize. */
+  @Test
+  void aPutThatOmitsTheKnowledgeBasesKeepsThemWithoutEditLineage(TestNamespace ns)
+      throws Exception {
+    Table policies = table(ns, schema(ns), "policies");
+    AIApplication application = application(ns, "assistant", policies.getEntityReference());
+    List<Rule> rules = new ArrayList<>(applicationRules(ns));
+    rules.add(
+        rule(ns, "denyapp", Entity.AI_APPLICATION, List.of(MetadataOperation.EDIT_LINEAGE))
+            .withEffect(Rule.Effect.DENY));
+    OpenMetadataClient caller = clientFor(ns, "omitter", rules);
+
+    caller
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PUT,
+            "/v1/aiApplications",
+            create(application.getName()).withDescription("sent without the list"),
+            null);
+
+    assertEquals(Map.of(policies.getId(), SERVER_SOURCE), edgeSources(application));
+  }
+
   /** Only an entry a write adds must be complete, so one stored earlier blocks no other change. */
   @Test
-  @SuppressWarnings("unchecked")
   void anIncompleteKnowledgeBaseStoredEarlierBlocksNoOtherChange(TestNamespace ns) {
     Table policies = table(ns, schema(ns), "policies");
     AIApplication application = application(ns, "assistant");
-    EntityRepository<AIApplication> repository =
-        (EntityRepository<AIApplication>) Entity.getEntityRepository(Entity.AI_APPLICATION);
-    AIApplication stored = repository.getDao().findEntityById(application.getId());
-    stored.setKnowledgeBases(
-        List.of(new EntityReference().withType(Entity.TABLE).withFullyQualifiedName("legacy")));
-    repository.getDao().update(stored);
-    EntityRepository.invalidateCacheForEntity(
-        Entity.AI_APPLICATION, application.getId(), application.getFullyQualifiedName());
+    storeIncompleteKnowledgeBase(application);
 
     patch(
         SdkClients.adminClient(),
@@ -398,6 +412,29 @@ public class AIApplicationKnowledgeBaseLineageIT {
             + "\",\"type\":\"table\"}}]");
 
     assertEquals(Map.of(policies.getId(), SERVER_SOURCE), edgeSources(application));
+  }
+
+  /** The API refuses such an entry, so only SQL can leave one, as a server before the rule did. */
+  private static void storeIncompleteKnowledgeBase(AIApplication application) {
+    String entry = "[{\"type\":\"table\",\"fullyQualifiedName\":\"legacy\"}]";
+    String update =
+        "mysql".equalsIgnoreCase(System.getProperty("databaseType", "postgres"))
+            ? "UPDATE ai_application_entity SET json = JSON_SET(json, '$.knowledgeBases',"
+                + " CAST(:entry AS JSON)) WHERE id = :id"
+            : "UPDATE ai_application_entity SET json = jsonb_set(json, '{knowledgeBases}',"
+                + " CAST(:entry AS jsonb)) WHERE id = :id";
+    TestSuiteBootstrap.getJdbi()
+        .useHandle(
+            handle ->
+                assertEquals(
+                    1,
+                    handle
+                        .createUpdate(update)
+                        .bind("entry", entry)
+                        .bind("id", application.getId().toString())
+                        .execute()));
+    ServerCaches.evict(
+        Entity.AI_APPLICATION, application.getId(), application.getFullyQualifiedName());
   }
 
   private static void patch(OpenMetadataClient client, String path, String patch) {
@@ -482,25 +519,25 @@ public class AIApplicationKnowledgeBaseLineageIT {
   private static Map<UUID, LineageDetails.Source> edgeSources(AIApplication application) {
     return edges(application).stream()
         .collect(
-            Collectors.toMap(
-                EntityRelationshipRecord::getId,
-                edge -> JsonUtils.readValue(edge.getJson(), LineageDetails.class).getSource()));
+            Collectors.toMap(Edge::getFromEntity, edge -> edge.getLineageDetails().getSource()));
   }
 
   private static LineageDetails details(AIApplication application, Table knowledgeBase) {
-    EntityRelationshipRecord edge =
+    Edge edge =
         edges(application).stream()
-            .filter(record -> record.getId().equals(knowledgeBase.getId()))
+            .filter(candidate -> candidate.getFromEntity().equals(knowledgeBase.getId()))
             .findFirst()
             .orElse(null);
     assertNotNull(edge, "an edge from the knowledge base to the application is expected");
-    return JsonUtils.readValue(edge.getJson(), LineageDetails.class);
+    return edge.getLineageDetails();
   }
 
-  private static List<EntityRelationshipRecord> edges(AIApplication application) {
-    return Entity.getCollectionDAO()
-        .relationshipDAO()
-        .findFrom(application.getId(), Entity.AI_APPLICATION, Relationship.UPSTREAM.ordinal());
+  private static List<Edge> edges(AIApplication application) {
+    String lineage =
+        SdkClients.adminClient()
+            .lineage()
+            .getEntityLineage(Entity.AI_APPLICATION, application.getId().toString(), "1", "0");
+    return JsonUtils.readValue(lineage, EntityLineage.class).getUpstreamEdges();
   }
 
   private static String schema(TestNamespace ns) {

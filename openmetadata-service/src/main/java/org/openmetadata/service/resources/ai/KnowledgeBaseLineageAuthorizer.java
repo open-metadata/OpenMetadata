@@ -40,9 +40,9 @@ import org.openmetadata.service.util.JsonPatchUtils;
  * it adds needs EditLineage too, as {@code PUT} and {@code DELETE /v1/lineage} need on an edge's
  * ends. Taking one off the list needs nothing on that asset, so a knowledge base since deleted can
  * still leave. A reference counts as listed only with the same ID and type, so giving a listed ID
- * another type is an addition. An added reference must carry both, as a PATCH skips the schema
- * check; entries already stored are left as they are. Shared by {@link AIApplicationResource} and
- * the MCP {@code create_entity} tool so both refuse the same writes.
+ * another type is an addition. An added reference must carry both, as this runs before a PATCH's
+ * schema check; entries already stored are left as they are. Shared by {@link
+ * AIApplicationResource} and the MCP {@code create_entity} tool so both refuse the same writes.
  * ADR:2026-12-09-the-server-draws-lineage-from-an-ai-applications-knowledge-bases
  */
 public final class KnowledgeBaseLineageAuthorizer {
