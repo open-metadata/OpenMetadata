@@ -70,7 +70,11 @@ import org.openmetadata.playwright.ui.UiSession;
 import org.openmetadata.playwright.ui.UiSessionExtension;
 import org.openmetadata.playwright.ui.pages.LineageMapPage;
 import org.openmetadata.schema.api.lineage.LineageBand;
+import org.openmetadata.schema.api.lineage.LineageDirection;
 import org.openmetadata.schema.api.lineage.LineageLens;
+import org.openmetadata.schema.api.lineage.LineagePathsRequest;
+import org.openmetadata.schema.api.lineage.LineageQuery;
+import org.openmetadata.schema.api.lineage.LineageRoot;
 import org.openmetadata.schema.api.lineage.LineageScene;
 import org.openmetadata.schema.api.lineage.LineageSceneNode;
 import org.openmetadata.sdk.network.HttpMethod;
@@ -121,6 +125,10 @@ class LineageScenePerformanceScaleIT {
   private static final String PLATFORM_LINEAGE_PATH = "/v1/lineage/getPlatformLineage";
   private static final String DOWNSTREAM_LINEAGE_PATH = "/v1/lineage/getLineage/Downstream";
   private static final String PAGINATION_INFO_PATH = "/v1/lineage/getPaginationInfo";
+  private static final String IMPACT_PATH = "/v1/lineage/impact";
+  private static final String IMPACT_PATHS_PATH = "/v1/lineage/impact/paths";
+  private static final String SERVICE_OVERVIEW_PATH = "/v1/lineage/impact/overview/service";
+  private static final int IMPACT_PAGE_SIZE = 50;
   private static final String LINEAGE_EDGE_PATH =
       "/v1/lineage/getLineageEdge/table/name/%s/table/name/%s";
   private static final String TABLE_ENTITY_TYPE = "table";
@@ -509,6 +517,7 @@ class LineageScenePerformanceScaleIT {
     scenarios.addAll(focusedScenarios());
     scenarios.addAll(legacyScenarios());
     scenarios.addAll(otherLineageApiScenarios());
+    scenarios.addAll(impactScenarios());
     return List.copyOf(scenarios);
   }
 
@@ -618,6 +627,69 @@ class LineageScenePerformanceScaleIT {
             "lineage-edge-by-name",
             iteration -> requestGet(hubEdgePath.get(), RequestOptions.builder().build()),
             OTHER_API_P95_LIMIT_MS));
+  }
+
+  /**
+   * Impact analysis from the hub, as deep as its lineage goes: every asset, one column, the ways to
+   * one asset, and the count behind the service views, made anew each time.
+   */
+  private List<Scenario> impactScenarios() {
+    final String hubFqn = graph.focusPoints().hubTableFqn();
+    final LineageRoot hub =
+        new LineageRoot().withType(TABLE_ENTITY_TYPE).withFullyQualifiedName(hubFqn);
+    final Supplier<LineageRoot> column =
+        onFirstUse(
+            () ->
+                new LineageRoot()
+                    .withType(TABLE_ENTITY_TYPE)
+                    .withFullyQualifiedName(hubFqn)
+                    .withColumns(List.of(firstColumnOf(hubFqn))));
+    final Supplier<LineageRoot> consumer =
+        onFirstUse(
+            () ->
+                new LineageRoot()
+                    .withType(TABLE_ENTITY_TYPE)
+                    .withFullyQualifiedName(firstDownstreamTableOf(hubFqn)));
+    return List.of(
+        impact("impact-hub-asset", IMPACT_PATH, () -> downstreamOf(hub)),
+        impact("impact-hub-column", IMPACT_PATH, () -> downstreamOf(column.get())),
+        impact(
+            "impact-hub-paths",
+            IMPACT_PATHS_PATH,
+            () -> new LineagePathsRequest().withQuery(downstreamOf(hub)).withTo(consumer.get())),
+        otherApi(
+            "impact-service-overview",
+            SERVICE_OVERVIEW_PATH,
+            RequestOptions.builder().queryParam("refresh", "true").build()));
+  }
+
+  private Scenario impact(final String id, final String path, final Supplier<Object> question) {
+    return new Scenario(
+        id,
+        iteration ->
+            server
+                .sdk()
+                .getHttpClient()
+                .executeForString(HttpMethod.POST, path, question.get(), null),
+        OTHER_API_P95_LIMIT_MS);
+  }
+
+  private static LineageQuery downstreamOf(final LineageRoot root) {
+    return new LineageQuery()
+        .withRoots(List.of(root))
+        .withDirection(LineageDirection.DOWNSTREAM)
+        .withLimit(IMPACT_PAGE_SIZE);
+  }
+
+  private String firstColumnOf(final String tableFqn) {
+    return readTree(
+            server
+                .sdk()
+                .getHttpClient()
+                .executeForString(
+                    HttpMethod.GET, "/v1/tables/name/" + tableFqn + "?fields=columns", null, null))
+        .at("/columns/0/fullyQualifiedName")
+        .asText();
   }
 
   private Scenario otherApi(final String id, final String path, final RequestOptions options) {

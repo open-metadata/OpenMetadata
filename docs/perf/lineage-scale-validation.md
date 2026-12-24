@@ -30,6 +30,9 @@ reports p50/p95/p99/max.
 | `lineage-downstream-depth3` | `GET /v1/lineage/getLineage/Downstream`, the paged directional search |
 | `lineage-pagination-info` | `GET /v1/lineage/getPaginationInfo` over three hops each way |
 | `lineage-edge-by-name` | `GET /v1/lineage/getLineageEdge/...`, the edge panel's call, on the hub's first real downstream edge |
+| `impact-hub-asset`, `impact-hub-column` | `POST /v1/lineage/impact`: everything downstream of the hub, and of its first column, to any depth |
+| `impact-hub-paths` | `POST /v1/lineage/impact/paths`: the ways from the hub to one of its consumers |
+| `impact-service-overview` | `GET /v1/lineage/impact/overview/service?refresh=true`: every edge counted by service, as the service views and the map do |
 | `lineage-map-first-render-cold` | browser navigate → graph ready |
 
 ### Exploration scenarios
