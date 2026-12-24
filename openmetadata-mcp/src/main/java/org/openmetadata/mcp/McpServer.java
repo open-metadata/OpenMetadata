@@ -150,15 +150,15 @@ public class McpServer implements McpServerProvider {
   /**
    * Advertises only the features this server can actually handle.
    *
-   * <p>Clients trust what we advertise and call it. If we claim a capability we have no handler for,
-   * the call comes back as MethodNotFound. So: no logging, because there is no logging/setLevel
-   * handler (VSCode used to call it), and no resources, because no resources are registered here.
-   * The resources flag would also advertise resources/subscribe, which protocol 2026-07-28 has
-   * replaced with subscriptions/listen. listChanged is false: a stateless server cannot send
-   * notifications/tools/list_changed, so a client sees a changed list when it lists again.
+   * <p>The stateless server can serve resource templates, but cannot send notifications or
+   * support subscriptions. Clients discover availability changes by listing again.
    */
   protected McpSchema.ServerCapabilities buildServerCapabilities() {
-    return McpSchema.ServerCapabilities.builder().tools(false).prompts(false).build();
+    return McpSchema.ServerCapabilities.builder()
+        .tools(false)
+        .prompts(false)
+        .resources(false, false)
+        .build();
   }
 
   /**
@@ -233,6 +233,10 @@ public class McpServer implements McpServerProvider {
         // tools accept looser shapes on purpose, see
         // ADR:2026-11-06-mcp-tool-arguments-are-coerced-by-tools-not-validated-by-the-sdk.
         .validateToolInputs(false)
+        // By default the SDK checks each tool on another thread through Reactor's filterWhen, which
+        // can silently drop a tool from tools/list.
+        // ADR:2026-12-22-mcp-calls-run-on-the-request-thread
+        .immediateExecution(true)
         .addToolFilter(toolFilter(mcpConfig))
         .build();
   }
@@ -493,7 +497,14 @@ public class McpServer implements McpServerProvider {
   // rather than let the exception take down the whole /mcp endpoint.
   private void registerTool(McpStatelessSyncServer server, McpSchema.Tool tool) {
     try {
-      server.addTool(getTool(tool));
+      var specification = getTool(tool);
+      server.addTool(specification);
+      if (AiSkillResource.DETAILS_TOOL.equals(tool.name())
+          && server.getServerCapabilities().resources() != null) {
+        for (AiSkillResource resource : AiSkillResource.values()) {
+          server.addResourceTemplate(resource.template(specification));
+        }
+      }
     } catch (IllegalArgumentException e) {
       LOG.error("[MCP] Skipping tool '{}': {}", tool.name(), e.getMessage());
     }
@@ -642,9 +653,9 @@ public class McpServer implements McpServerProvider {
   }
 
   /**
-   * The SDK runs each callback on a Reactor bounded-elastic worker that outlives the call, so the
-   * entity cache and impersonation state a call leaves on its thread would otherwise answer the
-   * next call that lands there. A servlet filter cannot clear them: it runs on a different thread.
+   * Each callback runs on the pooled thread that serves its request, so the entity cache and
+   * impersonation state a call leaves there would otherwise answer the next request that lands on
+   * it.
    *
    * <p>The SDK answers an exception that is not an {@link McpError} with -32603 and the
    * exception's own message. A token the server could not confirm becomes an {@link McpError} that
@@ -664,9 +675,9 @@ public class McpServer implements McpServerProvider {
           .message(CredentialUnavailableException.CLIENT_MESSAGE)
           .build();
     } catch (VirtualMachineError | LinkageError e) {
-      // Reactor treats these as fatal: it drops them on the worker instead of failing the call, so
-      // the request waiting for the reply would hold its thread until the server restarts. The
-      // name is logged because a stack overflow's trace keeps only the deepest frames.
+      // Reactor treats these as fatal and does not turn them into a reply; off the request thread
+      // it drops them, and the waiting request would hang. The name is logged because a stack
+      // overflow's trace keeps only the deepest frames.
       LOG.error("MCP callback {} failed", name, e);
       throw McpError.builder(McpSchema.ErrorCodes.INTERNAL_ERROR)
           .message("The server could not complete this call")

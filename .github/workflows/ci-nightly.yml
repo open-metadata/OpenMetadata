@@ -23,7 +23,7 @@ on:
       connectors:
         description: CLI E2E connectors as a JSON array (subset of the default list)
         type: string
-        default: &default-connectors '["mysql", "postgres", "bigquery", "oracle", "snowflake", "mssql", "redshift", "exasol", "metabase", "redash", "powerbi", "tableau", "dbt_redshift", "hive", "dbt_cloud"]'
+        default: &default-connectors '["mysql", "postgres", "bigquery", "oracle", "snowflake", "mssql", "redshift", "exasol", "metabase", "redash", "powerbi", "tableau", "dbt_redshift", "hive", "dbt_cloud", "datalake_s3", "athena", "quicksight"]'
       slack_notify:
         description: "Alert on-duty on Slack: auto = only on main, always, never"
         type: choice
@@ -237,56 +237,139 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     if: ${{ github.event_name == 'schedule' || inputs.workload == 'all' || inputs.workload == 'java' }}
+    permissions:
+      contents: read
+      packages: read
+      # Finds the timings artifact main's nightly uploaded.
+      actions: read
+    outputs:
+      timings-artifact: ${{ steps.timings.outputs.artifact }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      # One timings artifact for the whole run, so every profile's plan job splits the same runners
+      # from the same data and the run stays within its cap. With none found, both plan from the
+      # checked-in timings.
+      - name: Pin the shard timings
+        id: timings
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          artifact=$(bash .github/scripts/java_it_timings_artifact.sh latest) ||
+            echo "::warning::Could not look up the timings artifact; planning uses the checked-in timings."
+          echo "artifact=${artifact:-}" >> "$GITHUB_OUTPUT"
       - name: Build the Java integration test runtime
         uses: ./.github/actions/java-integration-build
         with:
           # The maven_profile of each it-* job below; a test keeps the two in step.
-          profiles: '["mysql-elasticsearch", "postgres-opensearch", "cache-tests"]'
+          profiles: '["mysql-elasticsearch", "postgres-os-redis"]'
 
   it-mysql-elasticsearch:
     needs: integration-test-build
     permissions:
       contents: read
       checks: write
+      # The plan job downloads the pinned timings artifact.
+      actions: read
     uses: ./.github/workflows/reusable-java-integration-lanes.yml
     with:
       profile_label: mysql-elasticsearch
       maven_profile: mysql-elasticsearch
       artifact_name: java-it-build-${{ github.run_id }}
-      lanes_json: '["parallel","global-state","multi-node","retry-queue","rdf"]'
+      timings_artifact: ${{ needs.integration-test-build.outputs.timings-artifact }}
       store_database_version: oldest
 
-  # The merge queue runs these two only when Java paths change, and pushes to
-  # main do not run them, so the nightly is their daily run on main.
-  it-postgres-opensearch:
+  # The merge queue runs this profile only when Java paths change, and pushes to
+  # main do not run it, so the nightly is its daily run on main.
+  it-postgres-opensearch-redis:
     needs: integration-test-build
     permissions:
       contents: read
       checks: write
+      # The plan job downloads the pinned timings artifact.
+      actions: read
     uses: ./.github/workflows/reusable-java-integration-lanes.yml
     with:
-      profile_label: postgres-opensearch
-      maven_profile: postgres-opensearch
+      profile_label: postgres-opensearch-redis
+      maven_profile: postgres-os-redis
       artifact_name: java-it-build-${{ github.run_id }}
-      lanes_json: '["parallel","global-state","multi-node","retry-queue","rdf"]'
+      timings_artifact: ${{ needs.integration-test-build.outputs.timings-artifact }}
 
-  it-postgres-elasticsearch-redis:
-    needs: integration-test-build
+  # Feeds tonight's class times to the shard planner. They go out as this run's java-it-timings
+  # artifact, which later runs download, so no workflow token writes to the repository
+  # (ADR:2026-12-20-java-it-shard-counts-follow-a-time-budget-and-refreshed-timings).
+  refresh-it-timings:
+    name: Refresh Java IT timings
+    needs: [it-mysql-elasticsearch, it-postgres-opensearch-redis]
+    if: >-
+      !cancelled() &&
+      github.ref == 'refs/heads/main' &&
+      needs.it-mysql-elasticsearch.result != 'skipped' &&
+      needs.it-postgres-opensearch-redis.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # One refresh at a time, so each starts from the artifact the previous one uploaded.
+    concurrency:
+      group: refresh-java-it-timings
+      cancel-in-progress: false
     permissions:
       contents: read
-      checks: write
-    uses: ./.github/workflows/reusable-java-integration-lanes.yml
-    with:
-      profile_label: postgres-elasticsearch-redis
-      maven_profile: cache-tests
-      artifact_name: java-it-build-${{ github.run_id }}
-      lanes_json: '["parallel","global-state","multi-node","retry-queue"]'
+      # Downloads the timings the previous nightly uploaded.
+      actions: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Download MySQL and Elasticsearch reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: java-it-reports-mysql-elasticsearch-*-${{ github.run_id }}-*
+          path: ${{ runner.temp }}/reports/mysql-elasticsearch
+      - name: Download PostgreSQL, OpenSearch and Redis reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: java-it-reports-postgres-opensearch-redis-*-${{ github.run_id }}-*
+          path: ${{ runner.temp }}/reports/postgres-opensearch-redis
+      - name: Refresh the timings
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          timings="$RUNNER_TEMP/it-timings.json"
+          reports="$RUNNER_TEMP/reports"
+          # A profile with no reports is skipped by the script rather than failing the refresh.
+          mkdir -p "$reports/mysql-elasticsearch" "$reports/postgres-opensearch-redis"
+          # A failed lookup or download fails the refresh: starting over from the checked-in
+          # timings would drop every sample since they were seeded.
+          artifact=$(bash .github/scripts/java_it_timings_artifact.sh latest)
+          if [[ -n "$artifact" ]]; then
+            bash .github/scripts/java_it_timings_artifact.sh fetch "$artifact" "$timings"
+          else
+            # First refresh, or the last one expired: start from the checked-in timings.
+            cp .github/java-tests/it-timings.json "$timings"
+          fi
+          python3 .github/scripts/refresh_java_it_timings.py \
+            --reports "mysql-elasticsearch=$reports/mysql-elasticsearch" \
+            --reports "postgres-opensearch-redis=$reports/postgres-opensearch-redis" \
+            --current "$timings" \
+            --output "$timings" \
+            --source-run-id "$RUN_ID" \
+            --summary "$RUNNER_TEMP/timings-summary.md"
+          cat "$RUNNER_TEMP/timings-summary.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the timings
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: java-it-timings
+          path: ${{ runner.temp }}/it-timings.json
+          retention-days: 90
+          # A rerun of this job replaces its own upload rather than failing on the name.
+          overwrite: true
+          if-no-files-found: error
 
   nightly-status:
     name: Nightly status
@@ -304,8 +387,7 @@ jobs:
       - sonar-cloud-coverage-upload
       - integration-test-build
       - it-mysql-elasticsearch
-      - it-postgres-opensearch
-      - it-postgres-elasticsearch-redis
+      - it-postgres-opensearch-redis
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

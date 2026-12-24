@@ -29,6 +29,7 @@ import es.co.elastic.clients.transport.rest5_client.low_level.Rest5ClientBuilder
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.security.KeyStoreException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -38,6 +39,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import javax.net.ssl.SSLContext;
@@ -81,6 +83,8 @@ import org.openmetadata.service.search.SearchResultListMapper;
 import org.openmetadata.service.search.SearchSortFilter;
 import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryBuilderFactory;
 import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryDsl;
+import org.openmetadata.service.search.lineage.LineageVisibility;
+import org.openmetadata.service.search.lineage.RedisLineageGraphCache;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.search.queries.QueryBuilderFactory;
 import org.openmetadata.service.search.queries.SearchQueryDsl;
@@ -172,7 +176,7 @@ public class ElasticSearchClient implements SearchClient {
     entityRelationshipGraphBuilder = new ESEntityRelationshipGraphBuilder(newClient);
     this.nlqService = nlqService;
     indexManager = new ElasticSearchIndexManager(newClient, clusterAlias);
-    entityManager = new ElasticSearchEntityManager(newClient);
+    entityManager = new ElasticSearchEntityManager(newClient, rbacConditionEvaluator);
     genericManager = new ElasticSearchGenericManager(newClient);
     aggregationManager = new ElasticSearchAggregationManager(newClient, rbacConditionEvaluator);
     dataInsightAggregatorManager =
@@ -376,6 +380,11 @@ public class ElasticSearchClient implements SearchClient {
   }
 
   @Override
+  public Optional<String> waitForPrimaryShards(String indexName, Duration timeout) {
+    return indexManager.waitForPrimaryShards(indexName, timeout);
+  }
+
+  @Override
   public void forceMerge(String indexName, int maxNumSegments) {
     indexManager.forceMerge(indexName, maxNumSegments);
   }
@@ -422,6 +431,14 @@ public class ElasticSearchClient implements SearchClient {
   }
 
   @Override
+  public LineageVisibility.Graph searchScopedLineageGraph(
+      SearchLineageRequest request,
+      BiFunction<SearchLineageResult, Set<String>, LineageVisibility> resolveVisibility)
+      throws IOException {
+    return ensureLineageBuilder().searchScopedLineageGraph(request, resolveVisibility);
+  }
+
+  @Override
   public Response searchWithNLQ(SearchRequest request, AccessScope scope) {
     return searchManager.searchWithNLQ(request, scope);
   }
@@ -436,6 +453,12 @@ public class ElasticSearchClient implements SearchClient {
   public SearchLineageResult searchLineageWithDirection(SearchLineageRequest lineageRequest)
       throws IOException {
     return ensureLineageBuilder().searchLineageWithDirection(lineageRequest);
+  }
+
+  @Override
+  public SearchLineageResult walkLineage(SearchLineageRequest request, int nodeLimit)
+      throws IOException {
+    return ensureLineageBuilder().walkLineage(request, nodeLimit);
   }
 
   @Override
@@ -469,9 +492,21 @@ public class ElasticSearchClient implements SearchClient {
   }
 
   @Override
+  public LineagePaginationInfo getLineagePaginationInfo(
+      SearchLineageRequest counted, LineageVisibility visibility) throws IOException {
+    return ensureLineageBuilder().getLineagePaginationInfo(counted, visibility);
+  }
+
+  @Override
   public SearchLineageResult searchLineageByEntityCount(EntityCountLineageRequest request)
       throws IOException {
     return ensureLineageBuilder().searchLineageByEntityCount(request);
+  }
+
+  @Override
+  public SearchLineageResult searchLineageByEntityCount(
+      EntityCountLineageRequest request, LineageVisibility visibility) throws IOException {
+    return ensureLineageBuilder().searchLineageByEntityCount(request, visibility);
   }
 
   @Override
@@ -502,10 +537,12 @@ public class ElasticSearchClient implements SearchClient {
 
   @Override
   public void invalidateLineageCache(String fqn) {
-    if (lineageGraphBuilder == null) {
-      return;
+    ESLineageGraphBuilder builder = lineageGraphBuilder;
+    if (builder != null) {
+      builder.invalidateLineageCacheForFqn(fqn);
+    } else {
+      RedisLineageGraphCache.invalidator().invalidate(null, null, fqn);
     }
-    lineageGraphBuilder.invalidateLineageCacheForFqn(fqn);
   }
 
   @Override
@@ -620,9 +657,7 @@ public class ElasticSearchClient implements SearchClient {
               while (hasMoreResults) {
                 List<EntityReference> entities =
                     ReindexingUtil.findReferenceInElasticSearchAcrossAllIndexes(
-                        matchingKey,
-                        ReindexingUtil.escapeDoubleQuotes(sourceRef.getFullyQualifiedName()),
-                        from);
+                        matchingKey, sourceRef.getFullyQualifiedName(), from);
 
                 reindexEntities(entities);
 
@@ -769,6 +804,29 @@ public class ElasticSearchClient implements SearchClient {
   @Override
   public BulkResponse bulkElasticSearch(List<BulkOperation> operations) throws IOException {
     return newClient.bulk(b -> b.operations(operations).refresh(Refresh.True));
+  }
+
+  @Override
+  public void writeRebuildBatch(String indexName, Map<String, Map<String, Object>> documents)
+      throws IOException {
+    final List<BulkOperation> operations =
+        documents.entrySet().stream()
+            .map(
+                doc ->
+                    BulkOperation.of(
+                        op ->
+                            op.index(
+                                i -> i.index(indexName).id(doc.getKey()).document(doc.getValue()))))
+            .toList();
+    final BulkResponse response = newClient.bulk(b -> b.operations(operations));
+    if (response.items().size() != operations.size()) {
+      throw new IOException("Incomplete bulk acknowledgement for " + indexName);
+    }
+    for (final var item : response.items()) {
+      if (item.error() != null) {
+        throw new IOException("Could not index " + item.id() + ": " + item.error().reason());
+      }
+    }
   }
 
   @Override
@@ -1150,10 +1208,11 @@ public class ElasticSearchClient implements SearchClient {
       int limit,
       int from,
       int size,
-      boolean deleted)
+      boolean deleted,
+      AccessScope scope)
       throws IOException {
     return entityManager.getSchemaEntityRelationship(
-        schemaFqn, queryFilter, includeSourceFields, offset, limit, from, size, deleted);
+        schemaFqn, queryFilter, includeSourceFields, offset, limit, from, size, deleted, scope);
   }
 
   @Override

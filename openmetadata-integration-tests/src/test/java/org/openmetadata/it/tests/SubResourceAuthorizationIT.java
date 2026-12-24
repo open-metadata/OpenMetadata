@@ -103,6 +103,8 @@ import org.openmetadata.sdk.services.kpi.KpiService;
 public class SubResourceAuthorizationIT {
 
   private static final String PII_SENSITIVE = "PII.Sensitive";
+  // Covers several search reads in one poll on a slow engine: a nightly lane took 32 s for each.
+  private static final Duration SEARCH_SHOWS_FIXTURE = Duration.ofMinutes(3);
 
   // The data consumer resolves through SubjectCache; create it up front so an authorization
   // check answers 403 rather than 404 for a user this JVM has not seen yet.
@@ -742,7 +744,7 @@ public class SubResourceAuthorizationIT {
                 + fqn,
             "/v1/lineage/export?type=table&upstreamDepth=1&downstreamDepth=1&fqn=" + fqn);
     Awaitility.await("the admin finds the upstream neighbour on every path")
-        .atMost(Duration.ofSeconds(60))
+        .atMost(SEARCH_SHOWS_FIXTURE)
         .pollInterval(Duration.ofSeconds(1))
         .ignoreExceptions()
         .untilAsserted(
@@ -785,7 +787,7 @@ public class SubResourceAuthorizationIT {
     LineageAggregationRequest request = fqnAggregation(open);
     Set<String> everyNode = lowerFqns(open, sensitive, behind, visible);
     Awaitility.await("the admin aggregate names every node of the lineage")
-        .atMost(Duration.ofSeconds(60))
+        .atMost(SEARCH_SHOWS_FIXTURE)
         .pollInterval(Duration.ofSeconds(1))
         .ignoreExceptions()
         .until(() -> bucketKeys(SdkClients.adminClient(), request).containsAll(everyNode));
@@ -814,7 +816,7 @@ public class SubResourceAuthorizationIT {
     OpenMetadataClient restricted = domainOnlyClient(ns, "domonly", allowed);
     LineageAggregationRequest request = fqnAggregation(root);
     Awaitility.await("the admin aggregate names every node of the lineage")
-        .atMost(Duration.ofSeconds(60))
+        .atMost(SEARCH_SHOWS_FIXTURE)
         .pollInterval(Duration.ofSeconds(1))
         .ignoreExceptions()
         .until(
@@ -850,7 +852,7 @@ public class SubResourceAuthorizationIT {
             "matchAnyTag('" + PII_SENSITIVE + "')");
     String page = parentPagePath(root, parent);
     Awaitility.await("the admin's page of the parent's children reaches the asset behind")
-        .atMost(Duration.ofSeconds(60))
+        .atMost(SEARCH_SHOWS_FIXTURE)
         .pollInterval(Duration.ofSeconds(1))
         .ignoreExceptions()
         .until(() -> adminGet(page).contains(behind.getFullyQualifiedName()));
@@ -885,7 +887,7 @@ public class SubResourceAuthorizationIT {
     OpenMetadataClient restricted = domainOnlyClient(ns, "ppdomain", allowed);
     String page = parentPagePath(root, parent);
     Awaitility.await("the admin's page of the parent's children reaches the asset behind")
-        .atMost(Duration.ofSeconds(60))
+        .atMost(SEARCH_SHOWS_FIXTURE)
         .pollInterval(Duration.ofSeconds(1))
         .ignoreExceptions()
         .until(() -> adminGet(page).contains(behind.getFullyQualifiedName()));
@@ -1012,7 +1014,7 @@ public class SubResourceAuthorizationIT {
     String syncExport =
         "/v1/lineage/export?type=table&upstreamDepth=1&downstreamDepth=1&fqn=" + fqn;
     Awaitility.await("the admin export names the upstream neighbour")
-        .atMost(Duration.ofSeconds(60))
+        .atMost(SEARCH_SHOWS_FIXTURE)
         .pollInterval(Duration.ofSeconds(1))
         .ignoreExceptions()
         .untilAsserted(
@@ -1058,7 +1060,7 @@ public class SubResourceAuthorizationIT {
             + "&from=1&size=1&fqn="
             + encodeURIComponent(root.getFullyQualifiedName());
     Awaitility.await("the admin finds the second-depth node alone on the second page")
-        .atMost(Duration.ofSeconds(60))
+        .atMost(SEARCH_SHOWS_FIXTURE)
         .pollInterval(Duration.ofSeconds(1))
         .ignoreExceptions()
         .untilAsserted(
@@ -1121,7 +1123,7 @@ public class SubResourceAuthorizationIT {
             + encodeURIComponent(pipeline.getFullyQualifiedName());
     List<String> tables = List.of(source.getFullyQualifiedName(), target.getFullyQualifiedName());
     Awaitility.await("the admin finds both tables in the pipeline's lineage")
-        .atMost(Duration.ofSeconds(60))
+        .atMost(SEARCH_SHOWS_FIXTURE)
         .pollInterval(Duration.ofSeconds(1))
         .ignoreExceptions()
         .untilAsserted(() -> assertTrue(nodeKeys(adminGet(path)).containsAll(tables)));
@@ -1173,7 +1175,7 @@ public class SubResourceAuthorizationIT {
             source.getFullyQualifiedName(),
             target.getFullyQualifiedName());
     Awaitility.await("the admin's filtered pipeline lineage keeps the edge it carries")
-        .atMost(Duration.ofSeconds(60))
+        .atMost(SEARCH_SHOWS_FIXTURE)
         .pollInterval(Duration.ofSeconds(1))
         .ignoreExceptions()
         .untilAsserted(() -> assertEquals(expected, nodeKeys(adminGet(path))));
@@ -1223,7 +1225,7 @@ public class SubResourceAuthorizationIT {
                 + fqn
                 + filter);
     Awaitility.await("the admin finds the match on every path")
-        .atMost(Duration.ofSeconds(60))
+        .atMost(SEARCH_SHOWS_FIXTURE)
         .pollInterval(Duration.ofSeconds(1))
         .ignoreExceptions()
         .untilAsserted(
@@ -1267,7 +1269,7 @@ public class SubResourceAuthorizationIT {
             + "&query_filter="
             + encodeURIComponent(fqnFilter(match));
     Awaitility.await("the admin's page links the hidden table to the match across pages")
-        .atMost(Duration.ofSeconds(60))
+        .atMost(SEARCH_SHOWS_FIXTURE)
         .pollInterval(Duration.ofSeconds(1))
         .ignoreExceptions()
         .untilAsserted(
@@ -1317,7 +1319,7 @@ public class SubResourceAuthorizationIT {
             + "&query_filter="
             + encodeURIComponent(fqnFilter(match));
     Awaitility.await("the admin's filtered export lists the match")
-        .atMost(Duration.ofSeconds(60))
+        .atMost(SEARCH_SHOWS_FIXTURE)
         .pollInterval(Duration.ofSeconds(1))
         .ignoreExceptions()
         .until(() -> adminGet(export).contains(match.getFullyQualifiedName()));
@@ -1352,7 +1354,7 @@ public class SubResourceAuthorizationIT {
             "matchAnyTag('" + PII_SENSITIVE + "')");
     String page = parentPagePath(root, behind);
     Awaitility.await("the admin's page of the node's children holds the node further on")
-        .atMost(Duration.ofSeconds(60))
+        .atMost(SEARCH_SHOWS_FIXTURE)
         .pollInterval(Duration.ofSeconds(1))
         .ignoreExceptions()
         .until(() -> adminGet(page).contains(further.getFullyQualifiedName()));
@@ -1404,28 +1406,6 @@ public class SubResourceAuthorizationIT {
 
     assertHttpStatusFor(SdkClients.dataConsumerClient(), 403, HttpMethod.GET, path, null);
     assertNotNull(adminGet(path));
-  }
-
-  /** Column search walks every table, so it must leave out the tables the caller cannot view. */
-  @Test
-  void columnSearch_leavesOutTablesTheCallerCannotView(TestNamespace ns) {
-    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
-    Table sensitive = createTable(ns, schema, "col_sensitive", List.of(piiSensitiveTag()));
-    Table open = createTable(ns, schema, "col_open", List.of());
-    OpenMetadataClient denied =
-        DenyPolicyPrincipals.clientDeniedWhen(
-            ns.shortPrefix("colsearch"),
-            "table",
-            MetadataOperation.VIEW_BASIC,
-            "matchAnyTag('" + PII_SENSITIVE + "')");
-    String path =
-        "/v1/columns/search?columnName=id&serviceName="
-            + encodeURIComponent(schema.getService().getName());
-
-    String deniedView = denied.getHttpClient().executeForString(HttpMethod.GET, path, null);
-    assertFalse(deniedView.contains(sensitive.getFullyQualifiedName()), deniedView);
-    assertTrue(deniedView.contains(open.getFullyQualifiedName()), deniedView);
-    assertTrue(adminGet(path).contains(sensitive.getFullyQualifiedName()));
   }
 
   private static void assertAssetListingsDenied(

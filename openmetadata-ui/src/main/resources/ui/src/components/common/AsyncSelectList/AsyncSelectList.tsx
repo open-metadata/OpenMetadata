@@ -316,6 +316,7 @@ const AsyncSelectList: FC<AsyncSelectListProps> = ({
       })}
       ref={containerRef}>
       <Autocomplete
+        aria-label={placeholder ?? t('label.tag-plural')}
         // eslint-disable-next-line jsx-a11y/no-autofocus -- callers opt in, e.g. the bulk-edit cell editor
         autoFocus={autoFocus || open}
         data-testid="tag-selector"
@@ -353,7 +354,16 @@ const AsyncSelectList: FC<AsyncSelectListProps> = ({
         {(item) => {
           if (item.id === EMPTY_OPTION_ID) {
             return (
-              <Autocomplete.Item isDisabled id={EMPTY_OPTION_ID}>
+              <Autocomplete.Item
+                isDisabled
+                id={EMPTY_OPTION_ID}
+                textValue={
+                  isLoading
+                    ? t('label.loading')
+                    : t('label.no-entity-available', {
+                        entity: t('label.tag-plural'),
+                      })
+                }>
                 {isLoading ? (
                   <Loader size="small" />
                 ) : (
@@ -369,7 +379,10 @@ const AsyncSelectList: FC<AsyncSelectListProps> = ({
 
           if (item.id === CONTENT_LOADING_OPTION_ID) {
             return (
-              <Autocomplete.Item isDisabled id={CONTENT_LOADING_OPTION_ID}>
+              <Autocomplete.Item
+                isDisabled
+                id={CONTENT_LOADING_OPTION_ID}
+                textValue={t('label.loading')}>
                 <Loader size="small" />
               </Autocomplete.Item>
             );

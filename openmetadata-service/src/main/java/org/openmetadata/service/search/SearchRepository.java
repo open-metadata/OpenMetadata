@@ -23,7 +23,6 @@ import static org.openmetadata.service.Entity.QUERY;
 import static org.openmetadata.service.Entity.RAW_COST_ANALYSIS_REPORT_DATA;
 import static org.openmetadata.service.Entity.WEB_ANALYTIC_ENTITY_VIEW_REPORT_DATA;
 import static org.openmetadata.service.Entity.WEB_ANALYTIC_USER_ACTIVITY_REPORT_DATA;
-import static org.openmetadata.service.search.SearchClient.ADD_DOMAINS_SCRIPT;
 import static org.openmetadata.service.search.SearchClient.ADD_FOLLOWERS_SCRIPT;
 import static org.openmetadata.service.search.SearchClient.CASCADE_CERTIFICATION_SCRIPT;
 import static org.openmetadata.service.search.SearchClient.CASCADE_SERVICE_STYLE_SCRIPT;
@@ -85,6 +84,7 @@ import java.io.UncheckedIOException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
@@ -108,16 +108,20 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.apache.commons.lang3.tuple.Pair;
+import org.jdbi.v3.core.JdbiException;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.EntityTimeSeriesInterface;
 import org.openmetadata.schema.analytics.ReportData;
@@ -154,6 +158,7 @@ import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.UsageDetails;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -172,9 +177,11 @@ import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.CustomPropertyReferences;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.QueryRepository;
+import org.openmetadata.service.jdbi3.TestCaseRepository;
 import org.openmetadata.service.monitoring.RequestLatencyContext;
 import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.search.InheritedFieldPropagationCheck.Origin;
+import org.openmetadata.service.search.PropagationDescriptor.PropagationType;
 import org.openmetadata.service.search.capability.EntityIndexCapability;
 import org.openmetadata.service.search.capability.EntityIndexCapabilityRegistry;
 import org.openmetadata.service.search.elasticsearch.ElasticSearchClient;
@@ -188,11 +195,14 @@ import org.openmetadata.service.search.indexes.SearchIndex;
 import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
 import org.openmetadata.service.search.lineage.LineageDomainFilter;
 import org.openmetadata.service.search.lineage.LineageFilterClassifier;
+import org.openmetadata.service.search.lineage.LineageVisibility;
+import org.openmetadata.service.search.lineage.LineageWalkQueryMatcher;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.search.nlq.NLQServiceFactory;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
 import org.openmetadata.service.search.opensearch.OpenSearchEmbeddingMappings;
 import org.openmetadata.service.search.scripts.SoftDeleteScript;
+import org.openmetadata.service.search.security.ContextMemorySearchEvidence;
 import org.openmetadata.service.search.security.FieldVisibility;
 import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
 import org.openmetadata.service.search.vector.ChildChunkAccessRefresh;
@@ -224,6 +234,8 @@ public class SearchRepository {
   private static final Duration MAPPED_FIELD_CACHE_TTL = Duration.ofMinutes(1);
   private static final int NON_NESTED_OWNER_CACHE_MAX_SIZE = 100;
   private static final Duration NON_NESTED_OWNER_CACHE_TTL = Duration.ofSeconds(30);
+  private static final ContextMemorySearchEvidence MEMORY_EVIDENCE =
+      new ContextMemorySearchEvidence(Entity::getAuthorizer);
 
   private volatile SearchClient searchClient;
   private volatile GatewayBinding gatewayBinding;
@@ -238,6 +250,14 @@ public class SearchRepository {
   // not reach; the children's chunks are rewritten from the entities instead.
   private final ChildChunkAccessRefresh childChunkAccess =
       ChildChunkAccessRefresh.forServer(this::vectorServiceForChunkRefresh);
+  // Rewrites the owners and domains of a parent's descendants from the catalog, off the request
+  // thread (ADR:2026-12-16-inherited-owners-and-domains-in-search-follow-the-nearest-source).
+  private final InheritedReferenceReconciler inheritedReferences =
+      InheritedReferenceReconciler.forServer(this::reconcileInheritedReferences);
+  // The lookup of the repository of an entity type that the inherited reference work reads the
+  // catalog through; one provider for the reconcile, the moved assets and the list propagation.
+  private final Function<String, EntityRepository<?>> inheritedReferenceRepositories;
+  private final InheritedReferenceListPropagation inheritedReferenceLists;
   private final Cache<String, Boolean> mappedFieldCache =
       Caffeine.newBuilder()
           .maximumSize(MAPPED_FIELD_CACHE_MAX_SIZE)
@@ -532,6 +552,34 @@ public class SearchRepository {
    */
   private final Map<String, String> activeStagedIndices = new ConcurrentHashMap<>();
 
+  /**
+   * The staged indexes the running reindex records in its job, as last read by this server's
+   * {@code StagedIndexRoutingRefresher}, keyed like {@link #activeStagedIndices}. Every server
+   * writes to them, not only the one coordinating the run. A snapshot older than {@link
+   * #CLUSTER_STAGED_TTL_MILLIS} is ignored, so a server that can no longer read the job stops
+   * writing to indexes that may be gone. Bounded by the number of entity types.
+   * ADR:2026-12-16-live-writes-reach-both-the-live-and-the-staged-index-on-every-server
+   */
+  private volatile ClusterStagedIndices clusterStagedIndices = ClusterStagedIndices.NONE;
+
+  static final long CLUSTER_STAGED_TTL_MILLIS = 30_000;
+
+  /**
+   * Staged indexes this server unregistered after promoting or dropping them. The job still lists
+   * them until the run ends, so without this the cluster-wide snapshot would send writes back to an
+   * index that is now live under another name, or deleted. Bounded: a run has one per entity type.
+   */
+  private final Cache<String, Boolean> retiredStagedIndices =
+      Caffeine.newBuilder().maximumSize(512).build();
+
+  record ClusterStagedIndices(Map<String, String> byCanonical, long readAt) {
+    static final ClusterStagedIndices NONE = new ClusterStagedIndices(Map.of(), 0);
+
+    Map<String, String> current(long now) {
+      return now - readAt <= CLUSTER_STAGED_TTL_MILLIS ? byCanonical : Map.of();
+    }
+  }
+
   private final String language;
 
   @Getter @Setter public SearchIndexFactory searchIndexFactory = new SearchIndexFactory();
@@ -590,6 +638,19 @@ public class SearchRepository {
           "votes",
           "pipelineStatus");
 
+  // The table's update of its column documents that retries on a version conflict runs again over
+  // every document the query still matches, so it leaves a document alone whose updatedAt is newer
+  // than the table state it carries, as a newer write of the same table put there in between.
+  private static final String NEWER_COLUMN_DOCUMENT_KEPT_UPDATE_SCRIPT =
+      """
+      if (params.updatedAt != null && ctx._source.updatedAt != null
+          && ctx._source.updatedAt > params.updatedAt) {
+        ctx.op = 'noop';
+      } else {
+      """
+          + DEFAULT_UPDATE_SCRIPT
+          + "}";
+
   /**
    * A follow or unfollow changes the document's follower set, not its list: a repeated follow adds
    * nothing, and follows by different users commute, because each write applies only its own
@@ -604,6 +665,8 @@ public class SearchRepository {
           + " if (!ctx._source.followers.contains(follower)) { ctx._source.followers.add(follower); } }";
 
   private static final String TESTS = "tests";
+  private static final String PROPAGATE_INHERITED_DOMAINS = "propagateInheritedDomainsToChildren";
+  private static final String RECONCILE_MOVED_ASSETS = "reconcileMovedAssets";
   private static final String TEST_SUITES_REVISION = "testSuitesRevision";
   private static final String TESTS_REVISION = "testsRevision";
   private static final RelationshipRevisionSpec TEST_CASE_RELATIONSHIP_REVISION =
@@ -636,6 +699,21 @@ public class SearchRepository {
   private volatile boolean vectorServiceInitialized = false;
 
   public SearchRepository(ElasticSearchConfiguration config, int maxDBConnections) {
+    this(config, maxDBConnections, Entity::getEntityRepository);
+  }
+
+  /**
+   * @param inheritedReferenceRepositories the repository of an entity type, through which the
+   *     reconcile of inherited owners and domains and the moves of assets between domains read the
+   *     catalog
+   */
+  public SearchRepository(
+      final ElasticSearchConfiguration config,
+      final int maxDBConnections,
+      final Function<String, EntityRepository<?>> inheritedReferenceRepositories) {
+    this.inheritedReferenceRepositories = inheritedReferenceRepositories;
+    this.inheritedReferenceLists =
+        new InheritedReferenceListPropagation(this, inheritedReferenceRepositories);
     this.maxDBConnections = maxDBConnections;
     searchConfiguration = config;
     searchClient = buildSearchClient(searchConfiguration);
@@ -1209,6 +1287,7 @@ public class SearchRepository {
     if (canonical == null) {
       return;
     }
+    retiredStagedIndices.put(stagedIndex, Boolean.TRUE);
     if (activeStagedIndices.remove(canonical, stagedIndex)) {
       LOG.info(
           "Cleared staged-index routing for canonical index '{}' (entity '{}', was '{}')",
@@ -1216,6 +1295,61 @@ public class SearchRepository {
           entityType,
           stagedIndex);
     }
+  }
+
+  /**
+   * Replaces the cluster-wide staged indexes with those the running reindex job records, as
+   * {@code entityType -> staged index}; an empty map when no reindex is running.
+   */
+  public void syncClusterStagedIndices(Map<String, String> stagedByEntityType) {
+    Map<String, String> byCanonical = new HashMap<>();
+    stagedByEntityType.forEach(
+        (entityType, staged) -> {
+          String canonical = canonicalIndexFor(entityType);
+          if (canonical != null
+              && staged != null
+              && staged.startsWith(canonical + "_rebuild_")
+              && retiredStagedIndices.getIfPresent(staged) == null) {
+            byCanonical.put(canonical, staged);
+          }
+        });
+    clusterStagedIndices =
+        new ClusterStagedIndices(Map.copyOf(byCanonical), System.currentTimeMillis());
+  }
+
+  private String stagedIndexFor(String canonicalIndexName) {
+    String staged = activeStagedIndices.get(canonicalIndexName);
+    return staged != null
+        ? staged
+        : clusterStagedIndices.current(System.currentTimeMillis()).get(canonicalIndexName);
+  }
+
+  private Set<String> allStagedIndices() {
+    Set<String> staged = new LinkedHashSet<>(activeStagedIndices.values());
+    staged.addAll(clusterStagedIndices.current(System.currentTimeMillis()).values());
+    return staged;
+  }
+
+  /**
+   * Every index a live write to this entity's index must reach: the canonical index, and the
+   * staged index a reindex is building for it, if any. Writing to both keeps search current while
+   * a long reindex runs, and keeps the write if the staged index is then dropped rather than
+   * promoted; a write to only one of them is lost from the other.
+   */
+  public List<String> getWriteIndexNames(IndexMapping indexMapping) {
+    return indexMapping == null
+        ? List.of()
+        : writeIndexesFor(indexMapping.getIndexName(clusterAlias));
+  }
+
+  /** {@link #getWriteIndexNames(IndexMapping)} for a resolved canonical index name. */
+  public List<String> writeIndexesFor(String canonicalIndexName) {
+    List<String> targets = List.of();
+    if (canonicalIndexName != null) {
+      final String staged = stagedIndexFor(canonicalIndexName);
+      targets = staged == null ? List.of(canonicalIndexName) : List.of(canonicalIndexName, staged);
+    }
+    return targets;
   }
 
   private String canonicalIndexFor(String entityType) {
@@ -1249,7 +1383,7 @@ public class SearchRepository {
     if (canonicalIndexName == null) {
       return null;
     }
-    String staged = activeStagedIndices.get(canonicalIndexName);
+    String staged = stagedIndexFor(canonicalIndexName);
     return staged != null ? staged : canonicalIndexName;
   }
 
@@ -1283,19 +1417,52 @@ public class SearchRepository {
    */
   public List<String> getWriteFanoutTargets(String aliasOrIndex) {
     if (aliasOrIndex == null) {
-      return new ArrayList<>(activeStagedIndices.values());
+      return new ArrayList<>(allStagedIndices());
     }
     List<String> targets = new ArrayList<>();
     targets.add(aliasOrIndex);
     if (isKnownCanonicalIndex(aliasOrIndex)) {
-      String staged = activeStagedIndices.get(aliasOrIndex);
+      String staged = stagedIndexFor(aliasOrIndex);
       if (staged != null) {
         targets.add(staged);
       }
     } else {
-      targets.addAll(activeStagedIndices.values());
+      targets.addAll(allStagedIndices());
     }
     return targets;
+  }
+
+  /**
+   * The given aliases or indexes, and the staged indexes an update-by-query rooted on them must
+   * also reach. A staged index carries no alias until it is promoted, so a query sent to an alias
+   * alone misses it, and the documents it changed come back unchanged once the staged index is
+   * served. Just the given names when no reindex is running.
+   */
+  private List<String> withStagedIndexes(Collection<String> aliasesOrIndexes) {
+    final Set<String> targets = new LinkedHashSet<>();
+    aliasesOrIndexes.forEach(name -> targets.addAll(getWriteFanoutTargets(name)));
+    return List.copyOf(targets);
+  }
+
+  /**
+   * Submits a child update to every target, and on failure queues the matched entity for a retry
+   * instead of failing the caller, as the single-index update does.
+   */
+  private void updateChildrenOrRetryLater(
+      List<String> targets,
+      Pair<String, String> fieldAndValue,
+      Pair<String, Map<String, Object>> updates) {
+    try {
+      searchClient.updateChildren(targets, fieldAndValue, updates);
+    } catch (IOException | RuntimeException e) {
+      SearchIndexRetryQueue.enqueue(
+          null, fieldAndValue.getValue(), SearchIndexRetryQueue.failureReason("updateChildren", e));
+      LOG.error("Failed to update children in {}", targets, e);
+    }
+  }
+
+  private List<String> globalAliasAndStagedIndexes() {
+    return withStagedIndexes(List.of(getIndexOrAliasName(GLOBAL_SEARCH_ALIAS)));
   }
 
   private boolean isKnownCanonicalIndex(String name) {
@@ -1337,6 +1504,7 @@ public class SearchRepository {
   }
 
   private static final String PIPELINE_RUN_INDEX = "pipelineStatus";
+  private static final String TABLE_ID = "table.id";
 
   // A query cost record carries the query's SQL, so a deny rule on the query must reach its cost
   // records too; they are indexed separately, so search RBAC treats them as a child of the query.
@@ -1516,7 +1684,9 @@ public class SearchRepository {
       SearchIndex index =
           searchIndexFactory.buildIndex(entityType, withFieldsLoadedOnWrite(entityType, entity));
       String doc = JsonUtils.pojoToJson(index.buildSearchIndexDoc());
-      searchClient.createEntity(getWriteIndexName(indexMapping), entityId, doc);
+      for (String writeIndex : getWriteIndexNames(indexMapping)) {
+        searchClient.createEntity(writeIndex, entityId, doc);
+      }
 
       if (Entity.TABLE.equals(entityType)) {
         indexTableColumns((Table) entity);
@@ -1603,7 +1773,9 @@ public class SearchRepository {
 
     if (!docs.isEmpty()) {
       try {
-        searchClient.createEntities(getWriteIndexName(columnIndexMapping), docs);
+        for (String writeIndex : getWriteIndexNames(columnIndexMapping)) {
+          searchClient.createEntities(writeIndex, docs);
+        }
       } catch (Exception e) {
         LOG.error(
             "Issue bulk indexing columns for table [{}]: {}",
@@ -1625,7 +1797,7 @@ public class SearchRepository {
 
     try {
       searchClient.deleteEntityByFields(
-          List.of(getWriteIndexName(columnIndexMapping)),
+          getWriteIndexNames(columnIndexMapping),
           List.of(new ImmutablePair<>("table.id", table.getId().toString())));
     } catch (Exception e) {
       LOG.error(
@@ -1665,7 +1837,7 @@ public class SearchRepository {
       if (columnIndexMapping != null) {
         try {
           searchClient.deleteEntityByFields(
-              List.of(getWriteIndexName(columnIndexMapping)),
+              getWriteIndexNames(columnIndexMapping),
               List.of(new ImmutablePair<>(columnParentField, entity.getId().toString())));
         } catch (Exception e) {
           LOG.error(
@@ -1717,7 +1889,7 @@ public class SearchRepository {
       Pipeline loaded = PipelineExecutionIndex.withAccessFields(pipeline.getEntityReference());
       String pipelineId = loaded.getId().toString();
       searchClient.updateChildren(
-          List.of(getWriteIndexName(runIndex)),
+          getWriteIndexNames(runIndex),
           new ImmutablePair<>("pipelineId", pipelineId),
           new ImmutablePair<>(
               RESTAMP_RUNS_SCRIPT,
@@ -1750,7 +1922,7 @@ public class SearchRepository {
     }
     try {
       searchClient.updateChildren(
-          List.of(getWriteIndexName(runIndex)),
+          getWriteIndexNames(runIndex),
           "pipelineId",
           List.copyOf(byPipeline.keySet()),
           new ImmutablePair<>(RESTAMP_RUNS_SCRIPT, Map.of("byPipeline", byPipeline)));
@@ -1788,7 +1960,7 @@ public class SearchRepository {
     if (costIndex != null) {
       try {
         searchClient.updateChildren(
-            List.of(getWriteIndexName(costIndex)),
+            getWriteIndexNames(costIndex),
             new ImmutablePair<>("query.id", query.getId().toString()),
             new ImmutablePair<>(
                 RESTAMP_COST_RECORDS_SCRIPT, costRecordAccessFields(List.of(query.getId()))));
@@ -1817,7 +1989,7 @@ public class SearchRepository {
     if (costIndex != null) {
       try {
         searchClient.updateChildren(
-            List.of(getWriteIndexName(costIndex)),
+            getWriteIndexNames(costIndex),
             "query.id",
             queryIds.stream().map(UUID::toString).toList(),
             new ImmutablePair<>(RESTAMP_COST_RECORDS_SCRIPT, costRecordAccessFields(queryIds)));
@@ -1863,11 +2035,24 @@ public class SearchRepository {
       // Only inherited fields changed - use efficient update. A column cannot be followed and its
       // entry carries no followers, so a follow or unfollow leaves the column entries alone
       // (ADR:2026-12-16-column-search-documents-carry-no-followers).
-      updateTableColumnsInheritedFields(table);
+      written =
+          updateTableColumnsInheritedFields(table, changesInheritedReferences(changeDescription));
     } else {
       written = false;
     }
     return written && columnIndexMappingIfEnabled() != null;
+  }
+
+  /**
+   * An owner or domain change of the table. A reconcile page of its database, schema or service
+   * writes those fields onto the same column documents, from a read of the table that may predate
+   * the change.
+   */
+  private boolean changesInheritedReferences(ChangeDescription changeDescription) {
+    return changeDescription != null
+        && !InheritedReferenceListPropagation.referenceFields(
+                Entity.TABLE, changedFieldNames(changeDescription).collect(Collectors.toSet()))
+            .isEmpty();
   }
 
   /**
@@ -1940,86 +2125,127 @@ public class SearchRepository {
         .map(FieldChange::getName);
   }
 
-  private void updateTableColumnsInheritedFields(Table table) {
-    IndexMapping columnIndexMapping = columnIndexMappingIfEnabled();
-    if (columnIndexMapping == null) {
-      return;
+  // Returns whether the columns were written from the table by the update. When it fails they are
+  // upserted from the table, a write whose failures go to the retry queue rather than to this
+  // caller, so they are not reported as written: the change's reconcile writes their owners and
+  // domains from a read of the table, and its propagation writes the other fields.
+  private boolean updateTableColumnsInheritedFields(Table table, boolean retriesConflicts) {
+    boolean written = true;
+    final IndexMapping columnIndexMapping = columnIndexMappingIfEnabled();
+    if (columnIndexMapping != null) {
+      try {
+        writeColumnInheritedFields(
+            getWriteIndexNames(columnIndexMapping),
+            table.getId().toString(),
+            columnInheritedFields(table),
+            retriesConflicts);
+
+        LOG.debug(
+            "Efficiently updated inherited fields for columns of table [{}]",
+            table.getFullyQualifiedName());
+      } catch (Exception e) {
+        LOG.error(
+            "Issue updating inherited fields for columns of table [{}]: {}. Falling back to upserting them.",
+            table.getFullyQualifiedName(),
+            e.getMessage());
+        upsertTableColumns(table);
+        written = false;
+      }
+    }
+    return written;
+  }
+
+  // The change leaves the column tree as it is, so each column document is overwritten by its
+  // deterministic id rather than deleted and indexed again, so a failed write leaves the older
+  // documents in place, where the reconcile and the propagation can match them, until the retry
+  // queue processes the column ids that write queued.
+  private void upsertTableColumns(Table table) {
+    try {
+      indexTableColumns(table);
+    } catch (Exception fallbackEx) {
+      LOG.error(
+          "Fallback column upsert also failed for [{}]", table.getFullyQualifiedName(), fallbackEx);
+    }
+  }
+
+  private Map<String, Object> columnInheritedFields(Table table) {
+    // Build the inherited fields update map
+    Map<String, Object> inheritedFields = new HashMap<>();
+
+    // Update table reference fields
+    Map<String, Object> tableRef = new HashMap<>();
+    tableRef.put("id", table.getId().toString());
+    tableRef.put("name", table.getName());
+    tableRef.put(
+        "displayName",
+        table.getDisplayName() != null && !table.getDisplayName().isBlank()
+            ? table.getDisplayName()
+            : table.getName());
+    tableRef.put("fullyQualifiedName", table.getFullyQualifiedName());
+    tableRef.put("description", table.getDescription());
+    tableRef.put("deleted", table.getDeleted());
+    tableRef.put("type", Entity.TABLE);
+    inheritedFields.put("table", tableRef);
+
+    // Update inherited fields from table
+    inheritedFields.put("deleted", table.getDeleted() != null && table.getDeleted());
+    inheritedFields.put("updatedAt", table.getUpdatedAt());
+    inheritedFields.put("updatedBy", table.getUpdatedBy());
+    inheritedFields.put("version", table.getVersion());
+
+    if (table.getService() != null) {
+      inheritedFields.put("service", SearchIndexUtils.toEntityRefMap(table.getService()));
+    }
+    if (table.getDatabase() != null) {
+      inheritedFields.put("database", SearchIndexUtils.toEntityRefMap(table.getDatabase()));
+    }
+    if (table.getDatabaseSchema() != null) {
+      inheritedFields.put(
+          "databaseSchema", SearchIndexUtils.toEntityRefMap(table.getDatabaseSchema()));
+    }
+    if (table.getServiceType() != null) {
+      inheritedFields.put("serviceType", table.getServiceType().toString());
+    }
+    if (table.getOwners() != null) {
+      inheritedFields.put("owners", buildEntityRefListWithDisplayName(table.getOwners()));
+    }
+    if (table.getDomains() != null) {
+      inheritedFields.put("domains", buildEntityRefListWithDisplayName(table.getDomains()));
     }
 
-    try {
-      // Build the inherited fields update map
-      Map<String, Object> inheritedFields = new HashMap<>();
+    int totalVotes =
+        nullOrEmpty(table.getVotes())
+            ? 0
+            : Math.max(table.getVotes().getUpVotes() - table.getVotes().getDownVotes(), 0);
+    inheritedFields.put("totalVotes", totalVotes);
+    return inheritedFields;
+  }
 
-      // Update table reference fields
-      Map<String, Object> tableRef = new HashMap<>();
-      tableRef.put("id", table.getId().toString());
-      tableRef.put("name", table.getName());
-      tableRef.put(
-          "displayName",
-          table.getDisplayName() != null && !table.getDisplayName().isBlank()
-              ? table.getDisplayName()
-              : table.getName());
-      tableRef.put("fullyQualifiedName", table.getFullyQualifiedName());
-      tableRef.put("description", table.getDescription());
-      tableRef.put("deleted", table.getDeleted());
-      tableRef.put("type", Entity.TABLE);
-      inheritedFields.put("table", tableRef);
-
-      // Update inherited fields from table
-      inheritedFields.put("deleted", table.getDeleted() != null && table.getDeleted());
-      inheritedFields.put("updatedAt", table.getUpdatedAt());
-      inheritedFields.put("updatedBy", table.getUpdatedBy());
-      inheritedFields.put("version", table.getVersion());
-
-      if (table.getService() != null) {
-        inheritedFields.put("service", SearchIndexUtils.toEntityRefMap(table.getService()));
-      }
-      if (table.getDatabase() != null) {
-        inheritedFields.put("database", SearchIndexUtils.toEntityRefMap(table.getDatabase()));
-      }
-      if (table.getDatabaseSchema() != null) {
-        inheritedFields.put(
-            "databaseSchema", SearchIndexUtils.toEntityRefMap(table.getDatabaseSchema()));
-      }
-      if (table.getServiceType() != null) {
-        inheritedFields.put("serviceType", table.getServiceType().toString());
-      }
-      if (table.getOwners() != null) {
-        inheritedFields.put("owners", buildEntityRefListWithDisplayName(table.getOwners()));
-      }
-      if (table.getDomains() != null) {
-        inheritedFields.put("domains", buildEntityRefListWithDisplayName(table.getDomains()));
-      }
-
-      int totalVotes =
-          nullOrEmpty(table.getVotes())
-              ? 0
-              : Math.max(table.getVotes().getUpVotes() - table.getVotes().getDownVotes(), 0);
-      inheritedFields.put("totalVotes", totalVotes);
-
-      // Use updateChildren to efficiently update all columns for this table
+  /**
+   * One update-by-query over the table's column documents. It runs in the background and skips a
+   * document a concurrent write changed after the task read it, unless it {@code retriesConflicts}:
+   * then it runs here and retries such documents. An owner or domain change needs the retry: a
+   * database, schema or service reconcile page that read the table before the change and writes
+   * these documents in between would otherwise keep its older value on them, and the table's own
+   * reconcile writes them only when this write did not (ADR:2026-12-16-inherited-owners-and-domains-in-search-follow-the-nearest-source).
+   */
+  private void writeColumnInheritedFields(
+      List<String> columnIndexes,
+      String tableId,
+      Map<String, Object> inheritedFields,
+      boolean retriesConflicts)
+      throws IOException {
+    if (retriesConflicts) {
       searchClient.updateChildren(
-          List.of(getWriteIndexName(columnIndexMapping)),
-          new ImmutablePair<>("table.id", table.getId().toString()),
+          columnIndexes,
+          TABLE_ID,
+          List.of(tableId),
+          new ImmutablePair<>(NEWER_COLUMN_DOCUMENT_KEPT_UPDATE_SCRIPT, inheritedFields));
+    } else {
+      searchClient.updateChildren(
+          columnIndexes,
+          new ImmutablePair<>(TABLE_ID, tableId),
           new ImmutablePair<>(DEFAULT_UPDATE_SCRIPT, inheritedFields));
-
-      LOG.debug(
-          "Efficiently updated inherited fields for columns of table [{}]",
-          table.getFullyQualifiedName());
-    } catch (Exception e) {
-      LOG.error(
-          "Issue updating inherited fields for columns of table [{}]: {}. Falling back to full reindex.",
-          table.getFullyQualifiedName(),
-          e.getMessage());
-      try {
-        deleteTableColumns(table);
-        indexTableColumns(table);
-      } catch (Exception fallbackEx) {
-        LOG.error(
-            "Fallback column reindex also failed for [{}]",
-            table.getFullyQualifiedName(),
-            fallbackEx);
-      }
     }
   }
 
@@ -2086,7 +2312,8 @@ public class SearchRepository {
           return;
         }
         List<EntityInterface<?>> indexed = new ArrayList<>(entities);
-        if (!loadFieldsOnWriteOrRetry(entityType, indexed, "createEntitiesIndex")) {
+        if (!loadFieldsOnWriteOrRetry(
+            entityType, indexed, "createEntitiesIndex", this::withFieldsLoadedOnWrite)) {
           return;
         }
         IndexMapping indexMapping = entityIndexMap.get(entityType);
@@ -2112,7 +2339,9 @@ public class SearchRepository {
           return;
         }
 
-        searchClient.createEntities(getWriteIndexName(indexMapping), docs);
+        for (String writeIndex : getWriteIndexNames(indexMapping)) {
+          searchClient.createEntities(writeIndex, docs);
+        }
 
         if (Entity.TABLE.equals(entityType)) {
           indexColumnsForTables(entities);
@@ -2131,7 +2360,7 @@ public class SearchRepository {
       return;
     }
 
-    String indexName = getWriteIndexName(columnIndexMapping);
+    List<String> indexNames = getWriteIndexNames(columnIndexMapping);
     List<Map<String, String>> allColumnDocs = new ArrayList<>();
 
     for (EntityInterface<?> entity : entities) {
@@ -2150,7 +2379,9 @@ public class SearchRepository {
           allColumnDocs.add(Collections.singletonMap(columnId, doc));
 
           if (allColumnDocs.size() >= COLUMN_BATCH_SIZE) {
-            searchClient.createEntities(indexName, allColumnDocs);
+            for (String indexName : indexNames) {
+              searchClient.createEntities(indexName, allColumnDocs);
+            }
             allColumnDocs.clear();
           }
         } catch (Exception e) {
@@ -2165,7 +2396,9 @@ public class SearchRepository {
 
     if (!allColumnDocs.isEmpty()) {
       try {
-        searchClient.createEntities(indexName, allColumnDocs);
+        for (String indexName : indexNames) {
+          searchClient.createEntities(indexName, allColumnDocs);
+        }
       } catch (Exception e) {
         LOG.error("Issue bulk indexing columns: {}", e.getMessage());
       }
@@ -2196,8 +2429,14 @@ public class SearchRepository {
       try {
         IndexMapping indexMapping = entityIndexMap.get(entityType);
         SearchIndex index = searchIndexFactory.buildIndex(entityType, entity);
-        String doc = JsonUtils.pojoToJson(index.buildSearchIndexDoc());
-        searchClient.createTimeSeriesEntity(getWriteIndexName(indexMapping), entityId, doc);
+        Map<String, Object> document = index.buildSearchIndexDoc();
+        String doc = JsonUtils.pojoToJson(document);
+        for (String writeIndex : getWriteIndexNames(indexMapping)) {
+          searchClient.createTimeSeriesEntity(writeIndex, entityId, doc);
+        }
+        if (Entity.TEST_CASE_RESULT.equals(entityType)) {
+          TestCaseResultDomains.afterResultWrite(this, entityId, document);
+        }
       } catch (Exception ie) {
         SearchIndexRetryQueue.enqueue(
             entityId,
@@ -2227,8 +2466,12 @@ public class SearchRepository {
         SearchIndex elasticSearchIndex =
             searchIndexFactory.buildIndex(entityType, entityTimeSeries);
         Map<String, Object> doc = elasticSearchIndex.buildSearchIndexDoc();
-        searchClient.updateEntity(
-            getWriteIndexName(indexMapping), entityId, doc, DEFAULT_UPDATE_SCRIPT);
+        for (String writeIndex : getWriteIndexNames(indexMapping)) {
+          searchClient.updateEntity(writeIndex, entityId, doc, DEFAULT_UPDATE_SCRIPT);
+        }
+        if (Entity.TEST_CASE_RESULT.equals(entityType)) {
+          TestCaseResultDomains.afterResultWrite(this, entityId, doc);
+        }
       } catch (RuntimeException e) {
         SearchIndexRetryQueue.enqueue(
             entityId,
@@ -2369,7 +2612,9 @@ public class SearchRepository {
         }
       }
 
-      searchClient.updateEntity(getWriteIndexName(indexMapping), entityId, doc, scriptTxt);
+      for (String writeIndex : getWriteIndexNames(indexMapping)) {
+        searchClient.updateEntity(writeIndex, entityId, doc, scriptTxt);
+      }
       if (Entity.CONTEXT_MEMORY.equals(entityType)) {
         invalidateMemoryEmbedding(entity);
       }
@@ -2391,6 +2636,7 @@ public class SearchRepository {
       if (Entity.PIPELINE.equals(entityType) && changesRunAccessFields(changeDescription)) {
         restampPipelineRuns((Pipeline) entity);
       }
+      refreshDependentChunkAccess(entityType, entity, changeDescription);
       if (Entity.QUERY.equals(entityType) && changesQueryAccessFields(changeDescription)) {
         restampQueryCostRecords(entity);
       }
@@ -2471,7 +2717,8 @@ public class SearchRepository {
   public void bulkIndexPipelineExecutions(
       Pipeline pipeline, List<PipelineStatus> pipelineStatuses) {
     try {
-      String indexName = routeToStagedIfActive(getIndexOrAliasName("pipeline_status_search_index"));
+      List<String> indexNames =
+          writeIndexesFor(getIndexOrAliasName("pipeline_status_search_index"));
       Pipeline withAccessFields =
           PipelineExecutionIndex.withAccessFields(pipeline.getEntityReference());
       List<Map<String, String>> docsAndIds = new ArrayList<>();
@@ -2483,7 +2730,9 @@ public class SearchRepository {
         String docJson = JsonUtils.pojoToJson(doc);
         docsAndIds.add(Map.of(docId, docJson));
       }
-      searchClient.createEntities(indexName, docsAndIds);
+      for (String indexName : indexNames) {
+        searchClient.createEntities(indexName, docsAndIds);
+      }
       LOG.debug(
           "Bulk indexed {} pipeline executions for {}",
           pipelineStatuses.size(),
@@ -2637,17 +2886,19 @@ public class SearchRepository {
     } else {
       boolean preserveCurrent =
           !Boolean.TRUE.equals(entity.getDeleted()) && Entity.isVectorEmbeddable(entity);
-      searchClient.updateEntity(
-          getWriteIndexName(getIndexMapping(Entity.CONTEXT_MEMORY)),
-          entity.getId().toString(),
-          Map.of(
-              "preserveCurrent",
-              preserveCurrent,
-              "fingerprint",
-              preserveCurrent ? VectorDocBuilder.computeFingerprintForEntity(entity) : "",
-              SearchClient.FIELDS_TO_REMOVE,
-              List.copyOf(ContextMemoryIndex.VECTOR_FIELDS)),
-          REMOVE_STALE_MEMORY_VECTOR_FIELDS_SCRIPT);
+      for (String writeIndex : getWriteIndexNames(getIndexMapping(Entity.CONTEXT_MEMORY))) {
+        searchClient.updateEntity(
+            writeIndex,
+            entity.getId().toString(),
+            Map.of(
+                "preserveCurrent",
+                preserveCurrent,
+                "fingerprint",
+                preserveCurrent ? VectorDocBuilder.computeFingerprintForEntity(entity) : "",
+                SearchClient.FIELDS_TO_REMOVE,
+                List.copyOf(ContextMemoryIndex.VECTOR_FIELDS)),
+            REMOVE_STALE_MEMORY_VECTOR_FIELDS_SCRIPT);
+      }
     }
   }
 
@@ -2658,8 +2909,7 @@ public class SearchRepository {
    * none). Reuses the same rebuilt-from-DB read {@link #updateEntity(EntityReference)} performs — so
    * it inherits its deferral (drained post-commit under a flush scope; read-your-writes inline
    * otherwise) and correctness — then fans the same re-derived domains out to children through the
-   * inherited-guarded {@code ADD_DOMAINS_SCRIPT}, leaving descendants with an explicit domain
-   * untouched.
+   * same domain inheritance guard as a regular update.
    */
   public void updateEntityAndPropagateInheritedDomainsToChildren(EntityReference entityReference) {
     if (deferSearchWrite(
@@ -2685,6 +2935,7 @@ public class SearchRepository {
         listOrEmpty(entity.getDomains()));
     reindexQueriesForDomainSource(
         entityReference.getType(), entityReference.getId(), entity.getFullyQualifiedName());
+    TestCaseResultDomains.afterChange(this, entity.getEntityReference());
   }
 
   /**
@@ -2748,27 +2999,30 @@ public class SearchRepository {
    * @param entities List of entities to update in the search index
    */
   public void updateEntitiesIndex(List<? extends EntityInterface<?>> entities) {
-    updateEntitiesIndexInternal(entities, Map.of());
+    updateEntitiesIndexInternal(entities, Map.of(), this::withFieldsLoadedOnWrite);
   }
 
   public void updateEntitiesIndex(
       List<? extends EntityInterface<?>> entities, Map<UUID, Long> relationshipRevisions) {
-    updateEntitiesIndexInternal(entities, relationshipRevisions);
+    updateEntitiesIndexInternal(entities, relationshipRevisions, this::withFieldsLoadedOnWrite);
   }
 
   private void updateEntitiesIndexInternal(
-      List<? extends EntityInterface<?>> entities, Map<UUID, Long> suppliedRelationshipRevisions) {
-    if (entities == null || entities.isEmpty()) {
-      return;
+      List<? extends EntityInterface<?>> entities,
+      Map<UUID, Long> suppliedRelationshipRevisions,
+      BiFunction<String, List<EntityInterface<?>>, List<EntityInterface<?>>> fieldLoader) {
+    if (!nullOrEmpty(entities)) {
+      Map<String, EntityInterface<?>> dedupedEntities = latestStatePerEntity(entities);
+      if (!dedupedEntities.isEmpty()) {
+        writeEntitiesBulk(dedupedEntities, suppliedRelationshipRevisions, fieldLoader);
+      }
     }
+  }
 
-    Map<UUID, Long> relationshipRevisions =
-        suppliedRelationshipRevisions == null
-            ? Map.of()
-            : Map.copyOf(suppliedRelationshipRevisions);
-
-    // Keep only the latest state per (entityType, entityId) within the same bulk call.
-    // This avoids repeated writes/propagation for duplicates in a single request.
+  // Keep only the latest state per (entityType, entityId) within the same bulk call.
+  // This avoids repeated writes/propagation for duplicates in a single request.
+  private static Map<String, EntityInterface<?>> latestStatePerEntity(
+      List<? extends EntityInterface<?>> entities) {
     Map<String, EntityInterface<?>> dedupedEntities = new LinkedHashMap<>();
     for (EntityInterface<?> entity : entities) {
       if (entity == null || entity.getId() == null || entity.getEntityReference() == null) {
@@ -2782,9 +3036,17 @@ public class SearchRepository {
       dedupedEntities.remove(key);
       dedupedEntities.put(key, entity);
     }
-    if (dedupedEntities.isEmpty()) {
-      return;
-    }
+    return dedupedEntities;
+  }
+
+  private void writeEntitiesBulk(
+      Map<String, EntityInterface<?>> dedupedEntities,
+      Map<UUID, Long> suppliedRelationshipRevisions,
+      BiFunction<String, List<EntityInterface<?>>, List<EntityInterface<?>>> fieldLoader) {
+    Map<UUID, Long> relationshipRevisions =
+        suppliedRelationshipRevisions == null
+            ? Map.of()
+            : Map.copyOf(suppliedRelationshipRevisions);
 
     // Group entities by their actual type to ensure each goes to the correct index
     Map<String, List<EntityInterface<?>>> entitiesByType = new HashMap<>();
@@ -2843,7 +3105,7 @@ public class SearchRepository {
         }
         continue;
       }
-      if (!loadFieldsOnWriteOrRetry(entityType, typeEntities, "updateEntitiesBulk")) {
+      if (!loadFieldsOnWriteOrRetry(entityType, typeEntities, "updateEntitiesBulk", fieldLoader)) {
         continue;
       }
 
@@ -2953,7 +3215,9 @@ public class SearchRepository {
       }
     }
 
-    propagateEntitiesAfterBulkFlush(propagationCandidates);
+    // One reconcile per parent type and fields for the whole write, not one per entity.
+    InheritedReferenceReconciler.batch(
+        () -> propagateEntitiesAfterBulkFlush(propagationCandidates));
     restampQueryCostRecords(propagationCandidates);
   }
 
@@ -2998,7 +3262,7 @@ public class SearchRepository {
     }
   }
 
-  private void propagateEntitiesAfterBulkFlush(Iterable<EntityInterface<?>> entities) {
+  void propagateEntitiesAfterBulkFlush(Iterable<EntityInterface<?>> entities) {
     int candidates = 0;
     int propagated = 0;
     long startTime = System.currentTimeMillis();
@@ -3017,6 +3281,7 @@ public class SearchRepository {
           !isNullOrEmptyChangeDescription(incrementalChangeDescription)
               ? incrementalChangeDescription
               : entity.getChangeDescription();
+      refreshDependentChunkAccessOrRetry(entityType, entity, changeDescription);
 
       if (!requiresPropagation(changeDescription, entityType, entity)) {
         continue;
@@ -3029,10 +3294,16 @@ public class SearchRepository {
         propagated++;
       } catch (Exception e) {
         LOG.error(
-            "Error propagating bulk search updates for entity {} of type {}",
+            "Error propagating bulk search updates for entity {} of type {}; it goes to the search "
+                + "retry queue",
             entity.getId(),
             entityType,
             e);
+        Metrics.counter(
+                "search.index.propagation.failed",
+                Tags.of("entity_type", entityType, "operation", "bulk_update"))
+            .increment();
+        enqueueEntityRetry(entity, "propagateEntitiesAfterBulkFlush", e);
       }
     }
 
@@ -3045,24 +3316,59 @@ public class SearchRepository {
     }
   }
 
+  // One entity's failed check, such as a database error reading its test cases, must not end the
+  // batch: the entities after it still propagate, and this one is replayed from the retry queue.
+  private void refreshDependentChunkAccessOrRetry(
+      String entityType, EntityInterface<?> entity, ChangeDescription changeDescription) {
+    try {
+      refreshDependentChunkAccess(entityType, entity, changeDescription);
+    } catch (Exception e) {
+      LOG.error(
+          "Could not refresh the dependent chunks of entity {} of type {}; queued for retry",
+          entity.getId(),
+          entityType,
+          e);
+      queueDependentChunkAccessRetry(entity, e);
+    }
+  }
+
+  void queueDependentChunkAccessRetry(EntityInterface<?> entity, Exception failure) {
+    enqueueEntityRetry(entity, "refreshDependentChunkAccess", failure);
+  }
+
   /**
    * Replays a queued change. The parent the caller passes was loaded before the children were
    * reindexed, which can take minutes, so the replay is built from the parent read again from the
    * database just before it is sent; a change made after that read is caught when the replay's
    * tasks finish (ADR:2026-11-03-a-failed-background-propagation-is-replayed).
+   *
+   * @param claim the retry row the change was read from, which its chunk refreshes and reconcile
+   *     report to
+   * @return whether such a reconcile was queued and will report to {@code claim}; when not, the
+   *     replay is done once this returns
    */
-  void propagateEntityAfterRetry(
-      EntityInterface<?> entity, ChangeDescription propagationChangeDescription)
+  boolean propagateEntityAfterRetry(
+      final EntityInterface<?> entity,
+      final ChangeDescription propagationChangeDescription,
+      final InheritedReferenceReconciler.ReplayClaim claim)
       throws IOException {
+    boolean reconcileQueued = false;
+    if (entity != null && entity.getEntityReference() != null) {
+      refreshDependentChunkAccess(
+          entity.getEntityReference().getType(), entity, propagationChangeDescription, claim);
+    }
     if (isReplayable(entity, propagationChangeDescription)) {
       String entityType = entity.getEntityReference().getType();
       IndexMapping indexMapping = entityIndexMap.get(entityType);
       refreshChildIndices(indexMapping);
       Optional<EntityInterface<?>> current = reloadForReplay(entity);
       if (current.isPresent()) {
-        replayFromCurrentParent(current.get(), propagationChangeDescription, indexMapping);
+        reconcileQueued =
+            replayFromCurrentParent(
+                current.get(), propagationChangeDescription, indexMapping, claim);
       }
     }
+    return reconcileQueued;
   }
 
   private boolean isReplayable(EntityInterface<?> entity, ChangeDescription queuedChange) {
@@ -3073,18 +3379,78 @@ public class SearchRepository {
         && requiresPropagation(queuedChange, entity.getEntityReference().getType(), entity);
   }
 
-  private void replayFromCurrentParent(
-      EntityInterface<?> parent, ChangeDescription queuedChange, IndexMapping indexMapping)
+  private boolean replayFromCurrentParent(
+      final EntityInterface<?> parent,
+      final ChangeDescription queuedChange,
+      final IndexMapping indexMapping,
+      final InheritedReferenceReconciler.ReplayClaim claim)
       throws IOException {
+    boolean reconcileQueued = false;
     String entityType = parent.getEntityReference().getType();
     ChangeDescription replayed =
         withoutValuesChangedSince(reconcileQueuedTagChanges(parent, queuedChange), parent);
     if (requiresPropagation(replayed, entityType, parent)) {
       propagateEntitySearchChanges(
           new PropagatedChange(
-              entityType, parent.getId().toString(), parent, replayed, Origin.REPLAY, Set.of()),
+              entityType,
+              parent.getId().toString(),
+              parent,
+              replayed,
+              Origin.REPLAY,
+              Set.of(),
+              claim),
           indexMapping);
+      reconcileQueued = reconcileReplayed(parent, claim);
     }
+    return reconcileQueued;
+  }
+
+  // A replay reconciles every reference list its level passes down, not only those its queued
+  // change names: a change queued on a parent's retry row joins the one waiting there, but replaces
+  // the change of a row that has used its attempts, so an owner change can be replaced by a later
+  // domain change of the same parent.
+  private boolean reconcileReplayed(
+      final EntityInterface<?> parent, final InheritedReferenceReconciler.ReplayClaim claim) {
+    final String entityType = parent.getEntityReference().getType();
+    final String fqn = parent.getFullyQualifiedName();
+    // A reconciled type's own document is written too: a page of a level above that read it before
+    // a move that leaves its updatedAt can write the older domain after the replay's reindex.
+    final boolean writesOwn = InheritedReferenceListPropagation.isReconciled(entityType);
+    final Set<String> fields =
+        (InheritedReferenceListPropagation.hasDescendants(entityType) || writesOwn) && fqn != null
+            ? InheritedReferenceListPropagation.referenceFields(
+                entityType, referenceListFields(entityType))
+            : Set.of();
+    final UUID own = writesOwn ? parent.getId() : null;
+    return !fields.isEmpty()
+        && inheritedReferences.schedule(
+            new InheritedReferenceReconciler.Reconcile(
+                entityType,
+                List.of(InheritedReferenceReconciler.Parent.replayed(fqn, own, claim)),
+                fields,
+                Set.of()),
+            () ->
+                own != null
+                    || inheritedReferenceLists.hasDescendantsToWrite(entityType, fqn, Set.of()));
+  }
+
+  /**
+   * A table owner or domain change, or a replay of one, that did not write its column documents
+   * has its reconcile write the table's own document and those columns from a read of the table. A column document carries its table's
+   * owners and domains without the inherited mark, which the plain update-by-query looks for and so
+   * would leave them as they were; a retry-worker reindex of a table without test suites writes the
+   * table's document only.
+   */
+  private boolean writesOwnColumns(final String entityType, final Set<String> childAliasesWritten) {
+    return Entity.TABLE.equals(entityType)
+        && !childAliasesWritten.contains(Entity.TABLE_COLUMN)
+        && columnIndexMappingIfEnabled() != null;
+  }
+
+  private Set<String> referenceListFields(final String entityType) {
+    return fieldNames(
+        inheritedReferenceRepositories.apply(entityType).getSearchPropagationDescriptors(),
+        descriptor -> descriptor.propagationType() == PropagationType.ENTITY_REFERENCE_LIST);
   }
 
   // Past the entity caches, with the fields the parent's own document is built from.
@@ -3203,58 +3569,40 @@ public class SearchRepository {
     ChangeDescription reconciled = JsonUtils.deepCopy(queuedChange, ChangeDescription.class);
     List<TagLabel> currentTags = listOrEmpty(entity.getTags());
     reconciled.setFieldsAdded(
-        reconcileQueuedTagFields(reconciled.getFieldsAdded(), currentTags, true, true));
+        replayTagDelta(
+            reconciled.getFieldsAdded(), reconciled.getFieldsUpdated(), currentTags, true));
     reconciled.setFieldsDeleted(
-        reconcileQueuedTagFields(reconciled.getFieldsDeleted(), currentTags, false, false));
-    reconciled.setFieldsUpdated(
-        reconcileQueuedTagUpdates(reconciled.getFieldsUpdated(), currentTags));
+        replayTagDelta(
+            reconciled.getFieldsDeleted(), reconciled.getFieldsUpdated(), currentTags, false));
+    reconciled.setFieldsUpdated(withoutTagChanges(reconciled.getFieldsUpdated()));
     return reconciled;
   }
 
-  private List<FieldChange> reconcileQueuedTagFields(
-      List<FieldChange> fieldChanges,
+  private List<FieldChange> replayTagDelta(
+      List<FieldChange> changes,
+      List<FieldChange> updates,
       List<TagLabel> currentTags,
-      boolean useNewValue,
-      boolean tagMustExist) {
-    List<FieldChange> reconciled = new ArrayList<>();
-    for (FieldChange fieldChange : listOrEmpty(fieldChanges)) {
-      if (!Entity.FIELD_TAGS.equals(fieldChange.getName())) {
-        reconciled.add(fieldChange);
-        continue;
-      }
-
-      Object value = useNewValue ? fieldChange.getNewValue() : fieldChange.getOldValue();
-      List<TagLabel> validTags = currentTagDelta(value, currentTags, tagMustExist);
-      if (!validTags.isEmpty()) {
-        if (useNewValue) {
-          fieldChange.setNewValue(validTags);
-        } else {
-          fieldChange.setOldValue(validTags);
-        }
-        reconciled.add(fieldChange);
-      }
+      boolean added) {
+    // All tag fragments share the same search parameter for adds or deletes.
+    List<TagLabel> tags =
+        Stream.concat(listOrEmpty(changes).stream(), listOrEmpty(updates).stream())
+            .filter(change -> Entity.FIELD_TAGS.equals(change.getName()))
+            .map(change -> added ? change.getNewValue() : change.getOldValue())
+            .flatMap(value -> currentTagDelta(value, currentTags, added).stream())
+            .distinct()
+            .toList();
+    List<FieldChange> fields = withoutTagChanges(changes);
+    if (!tags.isEmpty()) {
+      FieldChange delta = new FieldChange().withName(Entity.FIELD_TAGS);
+      fields.add(added ? delta.withNewValue(tags) : delta.withOldValue(tags));
     }
-    return reconciled;
+    return fields;
   }
 
-  private List<FieldChange> reconcileQueuedTagUpdates(
-      List<FieldChange> fieldChanges, List<TagLabel> currentTags) {
-    List<FieldChange> reconciled = new ArrayList<>();
-    for (FieldChange fieldChange : listOrEmpty(fieldChanges)) {
-      if (!Entity.FIELD_TAGS.equals(fieldChange.getName())) {
-        reconciled.add(fieldChange);
-        continue;
-      }
-
-      List<TagLabel> validAdds = currentTagDelta(fieldChange.getNewValue(), currentTags, true);
-      List<TagLabel> validDeletes = currentTagDelta(fieldChange.getOldValue(), currentTags, false);
-      if (!validAdds.isEmpty() || !validDeletes.isEmpty()) {
-        fieldChange.setNewValue(validAdds);
-        fieldChange.setOldValue(validDeletes);
-        reconciled.add(fieldChange);
-      }
-    }
-    return reconciled;
+  private static List<FieldChange> withoutTagChanges(List<FieldChange> changes) {
+    return listOrEmpty(changes).stream()
+        .filter(change -> !Entity.FIELD_TAGS.equals(change.getName()))
+        .collect(Collectors.toCollection(ArrayList::new));
   }
 
   private List<TagLabel> currentTagDelta(
@@ -3307,6 +3655,13 @@ public class SearchRepository {
     propagateCertificationTags(entityType, entity, changeDescription);
     propagateServiceStyle(entityType, entity, changeDescription);
     propagateToRelatedEntities(entityType, changeDescription, indexMapping, entity);
+    if (changesTestResultDomains(entityType, changeDescription)) {
+      if (propagated.origin() == Origin.REPLAY) {
+        TestCaseResultDomains.replay(this, entity.getEntityReference());
+      } else {
+        TestCaseResultDomains.afterChange(this, entity.getEntityReference());
+      }
+    }
   }
 
   private void enqueueEntityRetry(EntityInterface<?> entity, String failureReason) {
@@ -3358,6 +3713,47 @@ public class SearchRepository {
     return result;
   }
 
+  /**
+   * {@code entities}, carrying every field their index reads. Only the fields the import did not
+   * load are read, onto the entities themselves (e.g. a table's usage, not its columns): the import
+   * has recorded its change events and drops them after this write. A type with such a field that
+   * has no fetcher is reloaded as a reindex loads it, on copies, keeping what the import loaded (e.g.
+   * a user's personas), which that reload clears.
+   */
+  @SuppressWarnings("unchecked")
+  private List<EntityInterface<?>> withEveryIndexedField(
+      String entityType, List<EntityInterface<?>> entities) {
+    EntityRepository<EntityInterface<?>> repository =
+        (EntityRepository<EntityInterface<?>>) Entity.getEntityRepository(entityType);
+    return repository.loadUnsetFieldsForSearchIndex(
+            entities, searchIndexFactory.getFieldsLoadedOnWriteFor(entityType))
+        ? entities
+        : withEveryFieldReloaded(repository, entities);
+  }
+
+  private static List<EntityInterface<?>> withEveryFieldReloaded(
+      EntityRepository<EntityInterface<?>> repository, List<EntityInterface<?>> entities) {
+    List<EntityInterface<?>> copies =
+        entities.stream().<EntityInterface<?>>map(SearchRepository::copyOf).toList();
+    repository.hydrateForSearchIndex(copies);
+    return IntStream.range(0, copies.size())
+        .<EntityInterface<?>>mapToObj(i -> withLoadedFields(copies.get(i), entities.get(i)))
+        .toList();
+  }
+
+  /** {@code hydrated}, with the fields it lost taken from {@code loaded}, the entity it copies. */
+  @SuppressWarnings("unchecked")
+  private static <E extends EntityInterface<?>> E withLoadedFields(
+      E hydrated, EntityInterface<?> loaded) {
+    ObjectNode fields = (ObjectNode) JsonUtils.valueToTree(hydrated);
+    List<Map.Entry<String, JsonNode>> lost =
+        JsonUtils.valueToTree(loaded).properties().stream()
+            .filter(field -> !field.getValue().isNull() && !fields.hasNonNull(field.getKey()))
+            .toList();
+    lost.forEach(field -> fields.set(field.getKey(), field.getValue()));
+    return lost.isEmpty() ? hydrated : (E) JsonUtils.treeToValue(fields, hydrated.getClass());
+  }
+
   private EntityInterface<?> withFieldsLoadedOnWrite(String entityType, EntityInterface<?> entity) {
     return withFieldsLoadedOnWrite(entityType, List.of(entity)).getFirst();
   }
@@ -3373,10 +3769,13 @@ public class SearchRepository {
    * written with zeros or not written at all.
    */
   private boolean loadFieldsOnWriteOrRetry(
-      String entityType, List<EntityInterface<?>> entities, String operation) {
+      String entityType,
+      List<EntityInterface<?>> entities,
+      String operation,
+      BiFunction<String, List<EntityInterface<?>>, List<EntityInterface<?>>> fieldLoader) {
     boolean loaded = true;
     try {
-      List<EntityInterface<?>> copies = withFieldsLoadedOnWrite(entityType, entities);
+      List<EntityInterface<?>> copies = fieldLoader.apply(entityType, entities);
       for (int i = 0; i < copies.size(); i++) {
         entities.set(i, copies.get(i));
       }
@@ -3393,8 +3792,12 @@ public class SearchRepository {
     return loaded;
   }
 
+  /**
+   * Indexes the entities a CSV import wrote. An import loads only the fields it can write, so every
+   * other indexed field (e.g. usage, a table's test suite) is loaded first instead of being blanked.
+   */
   public void updateEntitiesBulk(List<? extends EntityInterface<?>> entities) {
-    updateEntitiesIndex(entities);
+    updateEntitiesIndexInternal(entities, Map.of(), this::withEveryIndexedField);
   }
 
   /**
@@ -3546,7 +3949,7 @@ public class SearchRepository {
     IndexMapping indexMapping = entityIndexMap.get(entityType);
     Map<String, Object> params = new HashMap<>();
     params.put(field, value);
-    String indexName = getWriteIndexName(indexMapping);
+    List<String> indexNames = getWriteIndexNames(indexMapping);
     // The update is a scripted upsert: without the noop a missing doc would be created holding
     // only this field — a nameless stub that surfaces in search.
     String script =
@@ -3554,7 +3957,11 @@ public class SearchRepository {
             "if (ctx.op == 'create') { ctx.op = 'noop'; } else { ctx._source.%s = params.%s; }",
             field, field);
     deferIfFlushScopeActive(
-        () -> searchClient.updateEntity(indexName, entityId, params, script),
+        () -> {
+          for (String indexName : indexNames) {
+            searchClient.updateEntity(indexName, entityId, params, script);
+          }
+        },
         "updateEntityFieldInSearch:" + field,
         entityId,
         entityFqn,
@@ -3577,11 +3984,12 @@ public class SearchRepository {
             .collect(Collectors.toSet());
 
     return Stream.of(
-            changeDescription.getFieldsAdded(),
-            changeDescription.getFieldsUpdated(),
-            changeDescription.getFieldsDeleted())
-        .flatMap(List::stream)
-        .anyMatch(field -> propagatedFields.contains(field.getName()));
+                changeDescription.getFieldsAdded(),
+                changeDescription.getFieldsUpdated(),
+                changeDescription.getFieldsDeleted())
+            .flatMap(List::stream)
+            .anyMatch(field -> propagatedFields.contains(field.getName()))
+        || changesTestResultDomains(entityType, changeDescription);
   }
 
   public void propagateInheritedFieldsToChildren(
@@ -3608,12 +4016,25 @@ public class SearchRepository {
       EntityInterface<?> entity,
       ChangeDescription change,
       Origin origin,
-      Set<String> childAliasesWritten) {}
+      Set<String> childAliasesWritten,
+      InheritedReferenceReconciler.ReplayClaim claim) {
+    PropagatedChange(
+        final String entityType,
+        final String entityId,
+        final EntityInterface<?> entity,
+        final ChangeDescription change,
+        final Origin origin,
+        final Set<String> childAliasesWritten) {
+      this(entityType, entityId, entity, change, origin, childAliasesWritten, null);
+    }
+  }
 
   private void propagateInheritedFieldsToChildren(
       PropagatedChange propagated, IndexMapping indexMapping) throws IOException {
     String entityType = propagated.entityType();
-    if (propagated.change() != null && !nullOrEmpty(indexMapping.getChildAliases())) {
+    if (propagated.change() != null
+        && (!nullOrEmpty(indexMapping.getChildAliases())
+            || InheritedReferenceListPropagation.hasDescendants(entityType))) {
       if (entityType.equalsIgnoreCase(Entity.DOMAIN)) {
         Pair<String, Map<String, Object>> updates =
             getInheritedFieldChanges(
@@ -3621,10 +4042,12 @@ public class SearchRepository {
         if (hasScript(updates)) {
           propagateToDomainChildren(propagated.entityId(), indexMapping, updates);
         }
+        // A sub-domain inherits its parent's owners, and a data product its domain's, at every
+        // level below the domain that changed: every sub-domain is listed, then its data products.
         refreshChildChunkAccess(
-            propagated.entity(),
-            propagated.change(),
-            domainChildren(propagated.entityId(), indexMapping));
+            propagated,
+            List.of(domainDataProducts(propagated.entityId())),
+            List.of(subDomainsOf(propagated.entityId())));
       } else {
         propagateToEntityChildren(propagated, indexMapping);
       }
@@ -3642,6 +4065,7 @@ public class SearchRepository {
     ChangeDescription changeDescription = propagated.change();
     Pair<String, String> parentMatch =
         new ImmutablePair<>(resolveParentFieldName(entityType), propagated.entityId());
+    reconcileInheritedReferenceLists(propagated);
     List<String> taskIds = new ArrayList<>();
     for (Map.Entry<ChildView, List<String>> group :
         childAliasesByView(entityType, indexMapping, propagated.childAliasesWritten()).entrySet()) {
@@ -3655,35 +4079,632 @@ public class SearchRepository {
       if (hasScript(updates)) {
         taskIds.add(
             searchClient.updateChildrenInBackground(
-                withClusterAlias(group.getValue()), parentMatch, updates));
+                childWriteTargets(group.getValue()), parentMatch, updates));
       }
     }
     propagationCheck.watch(taskIds, entity, changeDescription, propagated.origin());
     Pair<String, Map<String, Object>> updates =
-        getInheritedFieldChanges(changeDescription, entity, entityType, descriptor -> true);
+        getInheritedFieldChanges(
+            changeDescription,
+            entity,
+            entityType,
+            descriptor -> descriptor.propagationType() == PropagationType.TAG_LABEL_LIST);
     if (hasScript(updates)) {
       propagateTagChangesToTimeSeriesChildren(indexMapping, parentMatch, updates);
     }
     refreshChildChunkAccess(
-        entity,
-        changeDescription,
-        embeddedChildrenOf(entityType, propagated.entityId(), indexMapping));
+        propagated, embeddedChildrenOf(entityType, propagated.entityId(), indexMapping));
+  }
+
+  // Queued, not run: a wide change rewrites its descendants a page at a time for minutes. A parent
+  // with no descendant to write takes no slot of the queue, unless it writes its own documents
+  // (writesOwnColumns). A replay queues its own reconcile, which reports to the retry row it came
+  // from (reconcileReplayed).
+  private void reconcileInheritedReferenceLists(final PropagatedChange propagated) {
+    if (propagated.origin() == Origin.CHANGE
+        && InheritedReferenceListPropagation.hasDescendants(propagated.entityType())) {
+      final ChangeDescription change = propagated.change();
+      final Set<String> changedFields =
+          Stream.of(change.getFieldsAdded(), change.getFieldsUpdated(), change.getFieldsDeleted())
+              .flatMap(List::stream)
+              .map(FieldChange::getName)
+              .collect(Collectors.toSet());
+      changedFields.retainAll(referenceListFields(propagated.entityType()));
+      final Set<String> fields =
+          InheritedReferenceListPropagation.referenceFields(propagated.entityType(), changedFields);
+      final String fqn = propagated.entity().getFullyQualifiedName();
+      if (!fields.isEmpty() && fqn != null) {
+        final UUID own =
+            writesOwnColumns(propagated.entityType(), propagated.childAliasesWritten())
+                ? propagated.entity().getId()
+                : null;
+        inheritedReferences.schedule(
+            new InheritedReferenceReconciler.Reconcile(
+                propagated.entityType(),
+                List.of(
+                    new InheritedReferenceReconciler.Parent(
+                        fqn, own, requeueOf(propagated, fields))),
+                fields,
+                propagated.childAliasesWritten()),
+            () ->
+                own != null
+                    || inheritedReferenceLists.hasDescendantsToWrite(
+                        propagated.entityType(), fqn, propagated.childAliasesWritten()));
+      }
+    }
+  }
+
+  // What the retry of a queued change needs: the parent's reference and the changes of the fields
+  // the reconcile writes, not the parent entity nor the rest of its change (a table update from
+  // ingestion carries its column diffs), which the queue would otherwise keep until the change
+  // runs.
+  // The other fields reached the children through the change's own update-by-query; when that
+  // failed, their replay waits on the same retry row, and the queue joins this change to it
+  // rather than replacing it (SearchIndexRetryQueue).
+  private static Runnable requeueOf(final PropagatedChange propagated, final Set<String> fields) {
+    final EntityReference parent =
+        new EntityReference()
+            .withId(propagated.entity().getId())
+            .withType(propagated.entityType())
+            .withFullyQualifiedName(propagated.entity().getFullyQualifiedName());
+    final ChangeDescription change = onlyFields(propagated.change(), fields);
+    return () ->
+        SearchIndexRetryQueue.enqueueWithPropagation(
+            parent, change, InheritedReferenceReconciler.REQUEUE_REASON);
+  }
+
+  private static ChangeDescription onlyFields(
+      final ChangeDescription change, final Set<String> fields) {
+    final Predicate<FieldChange> kept = fieldChange -> fields.contains(fieldChange.getName());
+    return new ChangeDescription()
+        .withPreviousVersion(change.getPreviousVersion())
+        .withFieldsAdded(listOrEmpty(change.getFieldsAdded()).stream().filter(kept).toList())
+        .withFieldsUpdated(listOrEmpty(change.getFieldsUpdated()).stream().filter(kept).toList())
+        .withFieldsDeleted(listOrEmpty(change.getFieldsDeleted()).stream().filter(kept).toList());
+  }
+
+  void reconcileInheritedReferences(final InheritedReferenceReconciler.Reconcile reconcile)
+      throws IOException {
+    inheritedReferenceLists.reconcile(reconcile, nestedChunkRefresh(reconcile));
+  }
+
+  // A nested glossary term is matched by no parent field of a term above its parent, so the chunk
+  // refresh that lists a parent's children misses it; its chunks are refreshed from the pages the
+  // reconcile wrote. The other hierarchies' children carry every ancestor's id.
+  private Consumer<List<EntityReference>> nestedChunkRefresh(
+      final InheritedReferenceReconciler.Reconcile reconcile) {
+    return Entity.GLOSSARY_TERM.equals(reconcile.parentType())
+        ? page ->
+            childChunkAccess.schedule(
+                ChildChunkAccessRefresh.Refresh.ofEntities(
+                    page, reconcile::requeue, reconcile::released))
+        : page -> {};
   }
 
   private void refreshChildChunkAccess(
-      EntityInterface<?> parent,
-      ChangeDescription changeDescription,
-      List<ChildChunkAccessRefresh.Children> children) {
-    List<ChildChunkAccessRefresh.Children> withIndices =
-        children.stream().filter(child -> !child.indices().isEmpty()).toList();
-    if (ChildChunkAccessRefresh.changesChunkAccess(changeDescription)) {
-      childChunkAccess.schedule(
-          ChildChunkAccessRefresh.Refresh.ofChildren(
-              withIndices,
-              () ->
-                  SearchIndexRetryQueue.enqueueWithPropagation(
-                      parent, changeDescription, ChildChunkAccessRefresh.REQUEUE_REASON)));
+      final PropagatedChange propagated, final List<ChildChunkAccessRefresh.Children> children) {
+    refreshChildChunkAccess(propagated, children, List.of());
+  }
+
+  private void refreshChildChunkAccess(
+      final PropagatedChange propagated,
+      final List<ChildChunkAccessRefresh.Children> children,
+      final List<ChildChunkAccessRefresh.Listing> listings) {
+    if (ChildChunkAccessRefresh.changesChunkAccess(propagated.change())) {
+      scheduleChildChunkAccess(
+          propagated.entity(), propagated.change(), children, listings, propagated.claim());
     }
+  }
+
+  // A replay's refresh reports to the retry row it came from, which counts an attempt for a
+  // refresh that failed and none for one that was not run; a change of its own is queued again.
+  private void scheduleChildChunkAccess(
+      final EntityInterface<?> parent,
+      final ChangeDescription changeDescription,
+      final List<ChildChunkAccessRefresh.Children> children,
+      final List<ChildChunkAccessRefresh.Listing> listings,
+      final InheritedReferenceReconciler.ReplayClaim claim) {
+    final List<ChildChunkAccessRefresh.Children> withIndices =
+        children.stream().filter(child -> !child.indices().isEmpty()).toList();
+    final Runnable requeue =
+        () ->
+            SearchIndexRetryQueue.enqueueWithPropagation(
+                parent, changeDescription, ChildChunkAccessRefresh.REQUEUE_REASON);
+    childChunkAccess.schedule(
+        claim == null
+            ? ChildChunkAccessRefresh.Refresh.ofListed(withIndices, listings, requeue)
+            : ChildChunkAccessRefresh.Refresh.ofListed(
+                withIndices, listings, claim::requeue, claim::released));
+  }
+
+  /**
+   * Chunks of entities that inherit from {@code entity} outside the inherited-field propagation: a
+   * test case inherits the tags of the column it tests and the reviewers of its test suites, which
+   * no update-by-query carries. Runs for each change of the entity, and again when a queued change
+   * of it is replayed. A table without test cases schedules nothing.
+   */
+  void refreshDependentChunkAccess(
+      String entityType, EntityInterface<?> entity, ChangeDescription changeDescription) {
+    refreshDependentChunkAccess(entityType, entity, changeDescription, null);
+  }
+
+  /** As above, for a replay whose refreshes report to {@code claim}, the row it came from. */
+  void refreshDependentChunkAccess(
+      final String entityType,
+      final EntityInterface<?> entity,
+      final ChangeDescription changeDescription,
+      final InheritedReferenceReconciler.ReplayClaim claim) {
+    if (entity != null && entity.getId() != null && vectorServiceForChunkRefresh() != null) {
+      if (Entity.TABLE.equals(entityType)
+          && ChildChunkAccessRefresh.changesColumnTags(changeDescription)
+          && tableHasTestCases(entity.getId())) {
+        refreshTestCasesOfTable(entity, changeDescription, claim);
+      } else if (Entity.TEST_SUITE.equals(entityType)
+          && ChildChunkAccessRefresh.changesReviewers(changeDescription)) {
+        refreshTestCasesOfSuite(entity, changeDescription, claim);
+      }
+    }
+  }
+
+  private void refreshTestCasesOfTable(
+      final EntityInterface<?> table,
+      final ChangeDescription change,
+      final InheritedReferenceReconciler.ReplayClaim claim) {
+    scheduleChildChunkAccess(
+        table,
+        onlyFields(change, ChildChunkAccessRefresh::changesColumnTags),
+        List.of(
+            new ChildChunkAccessRefresh.Children(
+                withClusterAlias(List.of(Entity.TEST_CASE)),
+                List.of(Entity.TEST_CASE),
+                resolveParentFieldName(Entity.TABLE),
+                table.getId().toString())),
+        List.of(),
+        claim);
+  }
+
+  // Listed from the relationship rows rather than the index, a page at a time when the refresh
+  // runs: a test case's document does not reliably list its suites (a basic suite's test cases are
+  // indexed with an empty testSuites).
+  private void refreshTestCasesOfSuite(
+      final EntityInterface<?> suite,
+      final ChangeDescription change,
+      final InheritedReferenceReconciler.ReplayClaim claim) {
+    final UUID suiteId = suite.getId();
+    scheduleChildChunkAccess(
+        suite,
+        onlyFields(change, ChildChunkAccessRefresh::changesReviewers),
+        List.of(),
+        List.of(
+            ChildChunkAccessRefresh.Listing.ofIds(
+                "the test cases of " + suiteId,
+                Entity.TEST_CASE,
+                (afterId, limit) -> suiteTestCaseIds(suiteId, afterId, limit),
+                testCase -> List.of())),
+        claim);
+  }
+
+  /**
+   * A page of the ids of the test cases of the test suite {@code suiteId}, as its relationship rows
+   * list them, after {@code afterId} in id order.
+   */
+  List<String> suiteTestCaseIds(UUID suiteId, String afterId, int limit) {
+    return Entity.getCollectionDAO()
+        .relationshipDAO()
+        .findToIdsAfter(
+            suiteId,
+            Entity.TEST_SUITE,
+            Relationship.CONTAINS.ordinal(),
+            Entity.TEST_CASE,
+            afterId,
+            limit);
+  }
+
+  /** Whether the table has a test case; its test cases are those of its basic test suite. */
+  boolean tableHasTestCases(UUID tableId) {
+    final var relationships = Entity.getCollectionDAO().relationshipDAO();
+    final int contains = Relationship.CONTAINS.ordinal();
+    return relationships
+        .findToIdsWithLimit(tableId, Entity.TABLE, contains, Entity.TEST_SUITE, 1)
+        .stream()
+        .anyMatch(
+            suiteId ->
+                !relationships
+                    .findToIdsWithLimit(
+                        UUID.fromString(suiteId), Entity.TEST_SUITE, contains, Entity.TEST_CASE, 1)
+                    .isEmpty());
+  }
+
+  /**
+   * The chunk refresh a queued rename or delete asks for, from what its queued change names: the
+   * old and the new name, or each deleted value with the type of the entity it named. Neither needs
+   * the entity, which may have been deleted since, or its name taken by another entity.
+   */
+  void replayQueuedChunkRefresh(QueuedUnder queued, ChangeDescription change) {
+    replayQueuedChunkRefresh(queued, change, ReplayClaim.NONE);
+  }
+
+  /**
+   * As above, for a row the retry worker holds: {@code claim} completes it when the refresh ends,
+   * gives it back without an attempt when the refresh did not run (a full queue, a server stop),
+   * or records a failed attempt on it when the refresh cannot be carried, so the row is neither
+   * deleted while the refresh is only queued nor requeued with its attempts reset.
+   */
+  void replayQueuedChunkRefresh(QueuedUnder queued, ChangeDescription change, ReplayClaim claim) {
+    final Optional<Pair<String, String>> rename = renamedFrom(change);
+    final List<FieldChange> removed = deletedValuesOf(change);
+    final boolean vectorOn = vectorServiceForChunkRefresh() != null;
+    if (vectorOn && rename.isPresent() && isRenameOfChunkNames(queued, rename.get())) {
+      scheduleAfterRename(
+          new QueuedUnder(queued.entityType(), queued.id(), rename.get().getKey()),
+          rename.get().getValue(),
+          chunkNameFields(queued.entityType()),
+          claim);
+    } else if (vectorOn && !removed.isEmpty()) {
+      scheduleAfterDelete(queued, removed, claim);
+    } else {
+      claim.completed().run();
+    }
+  }
+
+  private static boolean isRenameOfChunkNames(QueuedUnder queued, Pair<String, String> rename) {
+    return isRename(rename.getKey(), rename.getValue())
+        && !chunkNameFields(queued.entityType()).isEmpty();
+  }
+
+  /**
+   * What a replay does with the retry row it came from. {@code completed} runs when the refresh
+   * ended or had nothing to do; {@code failed} when it could not be carried; {@code released}
+   * when it did not run (a full queue, a server stop), so the row goes back without an attempt.
+   */
+  record ReplayClaim(Runnable completed, Runnable failed, Runnable released) {
+    static final ReplayClaim NONE = new ReplayClaim(() -> {}, null, null);
+
+    ReplayClaim(Runnable completed, Runnable failed) {
+      this(completed, failed, null);
+    }
+
+    Runnable failedOr(Runnable otherwise) {
+      return failed == null ? otherwise : failed;
+    }
+
+    Runnable releasedOr(Runnable otherwise) {
+      return released == null ? otherwise : released;
+    }
+  }
+
+  // The field changes of {@code change} that {@code test} selects, one change at a time and each in
+  // its own list, so a replay of the queued change carries only what the chunk refresh needs.
+  static ChangeDescription onlyFields(ChangeDescription change, Predicate<ChangeDescription> test) {
+    return new ChangeDescription()
+        .withFieldsAdded(
+            listOrEmpty(change.getFieldsAdded()).stream()
+                .filter(field -> test.test(new ChangeDescription().withFieldsAdded(List.of(field))))
+                .toList())
+        .withFieldsUpdated(
+            listOrEmpty(change.getFieldsUpdated()).stream()
+                .filter(
+                    field -> test.test(new ChangeDescription().withFieldsUpdated(List.of(field))))
+                .toList())
+        .withFieldsDeleted(
+            listOrEmpty(change.getFieldsDeleted()).stream()
+                .filter(
+                    field -> test.test(new ChangeDescription().withFieldsDeleted(List.of(field))))
+                .toList());
+  }
+
+  private static final Set<String> LABEL_TYPES =
+      Set.of(Entity.TAG, Entity.CLASSIFICATION, Entity.GLOSSARY, Entity.GLOSSARY_TERM);
+
+  // A soft-deleted classification or glossary keeps its labels on the assets; a soft-deleted tag
+  // or glossary term has them removed, as a hard-deleted one does.
+  private static final Set<String> LABELS_REMOVED_BY_SOFT_DELETE =
+      Set.of(Entity.TAG, Entity.GLOSSARY_TERM);
+
+  /**
+   * A queued delete names each value its entity's deletion took off the chunks, by this name, with
+   * the type of that entity as the new value.
+   */
+  static final String DELETED_CHUNK_VALUE = "chunkAccessValueDeleted";
+
+  // A rename or delete refresh that cannot run is queued under the entity's id and its name with
+  // one of these suffixes. Entity names do not contain "::" (a test suite's name is the one type
+  // that does not say so), so no other row of the entity replaces the queued change. The retry
+  // takes a row for such a refresh only when its queued change also names a rename or a deleted
+  // value, so a row of any other kind is never replayed as one.
+  static final String QUEUED_RENAME_SUFFIX = "::chunkAccessRenamed";
+  static final String QUEUED_DELETE_SUFFIX = "::chunkAccessDeleted";
+
+  private static final int RENAMED_CHUNK_PAGE = 500;
+
+  /**
+   * After a domain, classification, tag, glossary or glossary-term rename (or a move, which renames
+   * it as much), the chunks of every entity that carries the old name, or a name below it, get
+   * their access fields again from the entity, which the database now reads with the new name. The
+   * chunks are listed from the chunk index, since only they still hold the old name. Scheduled after
+   * the rename commits; one that cannot run is queued for the renamed entity, and its replay
+   * schedules it again.
+   */
+  public void refreshChunkAccessAfterRename(
+      String entityType, UUID id, String oldFqn, String newFqn) {
+    final List<String> fields = chunkNameFields(entityType);
+    if (isRename(oldFqn, newFqn) && !fields.isEmpty() && vectorServiceForChunkRefresh() != null) {
+      scheduleAfterRename(
+          new QueuedUnder(entityType, id, oldFqn), newFqn, fields, ReplayClaim.NONE);
+    }
+  }
+
+  private static boolean isRename(String oldFqn, String newFqn) {
+    return !nullOrEmpty(oldFqn) && !nullOrEmpty(newFqn) && !oldFqn.equals(newFqn);
+  }
+
+  // Queued under the entity's id and its old name: a later rename's row carries the name it leaves,
+  // so it does not replace the old name this row still has to clear from the chunks.
+  private void scheduleAfterRename(
+      QueuedUnder renamed, String newFqn, List<String> fields, ReplayClaim claim) {
+    final ChangeDescription renaming =
+        new ChangeDescription()
+            .withFieldsUpdated(
+                List.of(
+                    new FieldChange()
+                        .withName(FIELD_FULLY_QUALIFIED_NAME)
+                        .withOldValue(renamed.fqn())
+                        .withNewValue(newFqn)));
+    final ChildChunkAccessRefresh.Refresh refresh =
+        ChildChunkAccessRefresh.Refresh.ofHeldNames(
+            List.of(new ChildChunkAccessRefresh.HeldName(fields, renamed.fqn())),
+            claim.failedOr(() -> renamed.requeue(QUEUED_RENAME_SUFFIX, renaming)),
+            claim.completed(),
+            claim.releasedOr(() -> renamed.requeue(QUEUED_RENAME_SUFFIX, renaming)));
+    deferIfFlushScopeActive(
+        () -> childChunkAccess.schedule(refresh),
+        "refreshChunkAccessAfterRename",
+        renamed.idOrNull(),
+        newFqn,
+        renamed.entityType());
+  }
+
+  /**
+   * The entity a rename or delete refresh is queued under when it cannot run, by its id and the
+   * name the chunks still hold. After a hard delete the id no longer resolves.
+   */
+  record QueuedUnder(String entityType, UUID id, String fqn) {
+    /** The entity a retry row of a rename or delete refresh was queued under. */
+    static QueuedUnder ofQueuedRow(String entityType, UUID id, String queuedFqn) {
+      return new QueuedUnder(
+          entityType,
+          id,
+          queuedFqn.substring(0, queuedFqn.length() - queuedSuffixOf(queuedFqn).length()));
+    }
+
+    String idOrNull() {
+      return id == null ? null : id.toString();
+    }
+
+    void requeue(String suffix, ChangeDescription change) {
+      SearchIndexRetryQueue.enqueue(
+          idOrNull(),
+          fqn + suffix,
+          entityType,
+          SearchIndexRetryQueue.withPropagationContext(
+              ChildChunkAccessRefresh.REQUEUE_REASON, change));
+    }
+  }
+
+  /** Whether a retry row is under a name that a rename or delete refresh queues its change under. */
+  static boolean hasQueuedChunkRefreshName(String queuedFqn) {
+    return !queuedSuffixOf(queuedFqn).isEmpty();
+  }
+
+  /** Whether a queued change names a rename or a deleted value, which a chunk refresh replays. */
+  static boolean carriesChunkRefresh(ChangeDescription change) {
+    return renamedFrom(change).isPresent() || !deletedValuesOf(change).isEmpty();
+  }
+
+  private static String queuedSuffixOf(String queuedFqn) {
+    return Stream.of(QUEUED_RENAME_SUFFIX, QUEUED_DELETE_SUFFIX)
+        .filter(suffix -> queuedFqn != null && queuedFqn.endsWith(suffix))
+        .findFirst()
+        .orElse("");
+  }
+
+  /**
+   * After a domain, tag or glossary term is deleted, or a logical test suite with reviewers, the
+   * database no longer gives its name (or the suite's reviewers) to the entities that carried it,
+   * but their chunks still hold it. The chunk headers that hold the deleted name exactly, or the
+   * test-case chunk headers that hold one of the suite's reviewers, are listed from the chunk index
+   * and their access fields are written again from the database, through the same queue as a
+   * rename. Each sub-domain, child tag or child term a recursive delete removes is deleted on its
+   * own and lists its own name. A tag or glossary term loses its labels on a soft delete as well.
+   * One that cannot run is queued under the deleted entity, and replayed even once it is gone.
+   */
+  public void refreshChunkAccessAfterDelete(EntityInterface<?> entity) {
+    final String entityType = entity.getEntityReference().getType();
+    final List<FieldChange> removed =
+        valuesRemovedByDelete(entity).stream()
+            .map(
+                value ->
+                    new FieldChange()
+                        .withName(DELETED_CHUNK_VALUE)
+                        .withOldValue(value)
+                        .withNewValue(entityType))
+            .toList();
+    if (!removed.isEmpty() && vectorServiceForChunkRefresh() != null) {
+      scheduleAfterDelete(
+          new QueuedUnder(entityType, entity.getId(), entity.getFullyQualifiedName()),
+          removed,
+          ReplayClaim.NONE);
+    }
+  }
+
+  /** As {@link #refreshChunkAccessAfterDelete}, for a soft delete or a restore. */
+  void refreshChunkAccessAfterSoftDelete(EntityInterface<?> entity, boolean delete) {
+    if (delete && isLabelRemovedBySoftDelete(entity.getEntityReference().getType())) {
+      refreshChunkAccessAfterDelete(entity);
+    }
+  }
+
+  private static boolean isLabelRemovedBySoftDelete(String entityType) {
+    return entityType != null && LABELS_REMOVED_BY_SOFT_DELETE.contains(entityType);
+  }
+
+  private static List<String> valuesRemovedByDelete(EntityInterface<?> entity) {
+    final String entityType = entity.getEntityReference().getType();
+    final List<String> values;
+    if (Entity.DOMAIN.equals(entityType) || isLabelRemovedBySoftDelete(entityType)) {
+      values =
+          nullOrEmpty(entity.getFullyQualifiedName())
+              ? List.of()
+              : List.of(entity.getFullyQualifiedName());
+    } else if (entity instanceof TestSuite suite && !Boolean.TRUE.equals(suite.getBasic())) {
+      values = listOrEmpty(suite.getReviewers()).stream().map(r -> r.getId().toString()).toList();
+    } else {
+      values = List.of();
+    }
+    return values;
+  }
+
+  /**
+   * The refresh a queued delete asks for, from the values it names and the type of the entity each
+   * named: replayed whether the deleted entity can still be read (a soft delete) or not.
+   */
+  void replayChunkAccessAfterDelete(QueuedUnder deleted, ChangeDescription change) {
+    final List<FieldChange> removed = deletedValuesOf(change);
+    if (!removed.isEmpty() && vectorServiceForChunkRefresh() != null) {
+      scheduleAfterDelete(deleted, removed, ReplayClaim.NONE);
+    }
+  }
+
+  private static List<FieldChange> deletedValuesOf(ChangeDescription change) {
+    return listOrEmpty(change == null ? null : change.getFieldsDeleted()).stream()
+        .filter(field -> DELETED_CHUNK_VALUE.equals(field.getName()))
+        .filter(field -> field.getOldValue() instanceof String)
+        .toList();
+  }
+
+  private static void requeueDeleted(QueuedUnder deleted, List<FieldChange> removed) {
+    deleted.requeue(QUEUED_DELETE_SUFFIX, new ChangeDescription().withFieldsDeleted(removed));
+  }
+
+  private void scheduleAfterDelete(
+      QueuedUnder deleted, List<FieldChange> removed, ReplayClaim claim) {
+    final ChildChunkAccessRefresh.Refresh refresh =
+        ChildChunkAccessRefresh.Refresh.ofHeldNames(
+            removed.stream().map(SearchRepository::heldAfterDelete).toList(),
+            claim.failedOr(() -> requeueDeleted(deleted, removed)),
+            claim.completed(),
+            claim.releasedOr(() -> requeueDeleted(deleted, removed)));
+    deferIfFlushScopeActive(
+        () -> childChunkAccess.schedule(refresh),
+        "refreshChunkAccessAfterDelete",
+        deleted.idOrNull(),
+        deleted.fqn(),
+        deleted.entityType());
+  }
+
+  // The fields a deleted value is held in come from the type of the entity that named it.
+  private static ChildChunkAccessRefresh.HeldName heldAfterDelete(FieldChange removed) {
+    final String value = (String) removed.getOldValue();
+    final String entityType = removed.getNewValue() instanceof String type ? type : null;
+    return Entity.TEST_SUITE.equals(entityType)
+        ? ChildChunkAccessRefresh.HeldName.exactly(
+            List.of(VectorDocBuilder.REVIEWER_ID_FIELD), value, List.of(Entity.TEST_CASE))
+        : ChildChunkAccessRefresh.HeldName.exactly(chunkNameFields(entityType), value, List.of());
+  }
+
+  private static List<String> chunkNameFields(String entityType) {
+    final List<String> fields;
+    if (Entity.DOMAIN.equals(entityType)) {
+      fields = VectorDocBuilder.DOMAIN_NAME_FIELDS;
+    } else if (entityType != null && LABEL_TYPES.contains(entityType)) {
+      fields = VectorDocBuilder.LABEL_NAME_FIELDS;
+    } else {
+      fields = List.of();
+    }
+    return fields;
+  }
+
+  // A queued rename carries the old and new name as a fullyQualifiedName change.
+  private static Optional<Pair<String, String>> renamedFrom(ChangeDescription change) {
+    return listOrEmpty(change == null ? null : change.getFieldsUpdated()).stream()
+        .filter(field -> FIELD_FULLY_QUALIFIED_NAME.equals(field.getName()))
+        .filter(
+            field -> field.getOldValue() instanceof String && field.getNewValue() instanceof String)
+        .map(
+            field ->
+                (Pair<String, String>)
+                    new ImmutablePair<>((String) field.getOldValue(), (String) field.getNewValue()))
+        .findFirst();
+  }
+
+  /**
+   * After a domain rename, the sub-domains and data products below it have new names of their
+   * own, which their own chunks carry and the access filter reads on their documents. Their chunks
+   * are written again as an update of theirs writes them, on their lanes after the rename commits;
+   * a name is part of the embedded text, so this embeds them again.
+   */
+  public void rewriteChunksOfRenamed(String entityType, List<UUID> ids) {
+    if (!ids.isEmpty() && vectorEmbeddingHandler != null && isVectorEmbeddingEnabled()) {
+      final VectorEmbeddingHandler handler = vectorEmbeddingHandler;
+      deferIfFlushScopeActive(
+          () -> submitChunkRewrites(handler, entityType, ids),
+          "rewriteChunksOfRenamed",
+          null,
+          null,
+          entityType);
+    }
+  }
+
+  private void submitChunkRewrites(
+      VectorEmbeddingHandler handler, String entityType, List<UUID> ids) {
+    for (int start = 0; start < ids.size(); start += RENAMED_CHUNK_PAGE) {
+      final List<EntityReference> page =
+          ids.subList(start, Math.min(start + RENAMED_CHUNK_PAGE, ids.size())).stream()
+              .map(id -> new EntityReference().withId(id).withType(entityType))
+              .toList();
+      EntityLifecycleEventDispatcher.getInstance()
+          .submitInEntityOrder(
+              page,
+              "rewriteChunksOfRenamed",
+              lane ->
+                  loadForChunkRewrite(
+                          entityType, lane.stream().map(EntityReference::getId).toList())
+                      .forEach(handler::updateEmbedding));
+    }
+  }
+
+  List<? extends EntityInterface<?>> loadForChunkRewrite(String entityType, List<UUID> ids) {
+    return ChildChunkAccessRefresh.loadWithInheritedFields(entityType, ids);
+  }
+
+  private ChildChunkAccessRefresh.Children domainDataProducts(String domainId) {
+    return new ChildChunkAccessRefresh.Children(
+        List.of(entityIndexMap.get(Entity.DATA_PRODUCT).getIndexName(clusterAlias)),
+        List.of(Entity.DATA_PRODUCT),
+        DOMAINS_ID,
+        domainId);
+  }
+
+  /**
+   * Every domain below {@code domainId}, at any level, read from the database a page at a time,
+   * each followed by its data products: the refresh holds one page, however wide or deep the tree.
+   */
+  private ChildChunkAccessRefresh.Listing subDomainsOf(String domainId) {
+    return ChildChunkAccessRefresh.Listing.ofIds(
+        "the sub-domains of " + domainId,
+        Entity.DOMAIN,
+        (afterId, limit) -> descendantDomainIds(domainId, afterId, limit),
+        subDomain -> List.of(domainDataProducts(subDomain.getId().toString())));
+  }
+
+  // The domain's name is read when the listing runs, so a rename that commits first is followed.
+  List<String> descendantDomainIds(String domainId, String afterId, int limit) {
+    final String fqn =
+        Entity.getEntityReferenceById(Entity.DOMAIN, UUID.fromString(domainId), Include.ALL)
+            .getFullyQualifiedName();
+    return Entity.getCollectionDAO()
+        .domainDAO()
+        .listDescendantIdsAfter(FullyQualifiedName.buildHash(fqn), afterId, limit);
   }
 
   // The children whose documents carry chunks: the data-asset types that are embedded.
@@ -3693,21 +4714,6 @@ public class SearchRepository {
         .stream()
         .filter(EmbeddedEntityTypes::isDataAsset)
         .toList();
-  }
-
-  private List<ChildChunkAccessRefresh.Children> domainChildren(
-      String domainId, IndexMapping indexMapping) {
-    return List.of(
-        new ChildChunkAccessRefresh.Children(
-            List.of(indexMapping.getIndexName(clusterAlias)),
-            List.of(Entity.DOMAIN),
-            PARENT_ID,
-            domainId),
-        new ChildChunkAccessRefresh.Children(
-            List.of(entityIndexMap.get(Entity.DATA_PRODUCT).getIndexName(clusterAlias)),
-            List.of(Entity.DATA_PRODUCT),
-            DOMAINS_ID,
-            domainId));
   }
 
   private VectorIndexService vectorServiceForChunkRefresh() {
@@ -3738,11 +4744,28 @@ public class SearchRepository {
             .toList()) {
       ChildView view =
           new ChildView(
-              fieldNames(descriptors, descriptor -> !descriptor.reaches(alias)),
+              fieldNames(
+                  descriptors,
+                  descriptor ->
+                      !descriptor.reaches(alias)
+                          || InheritedReferenceListPropagation.replacesCascade(
+                              entityType, alias, descriptor.fieldName())
+                          || isWrittenByTheReconcile(
+                              entityType, alias, skippedAliases, descriptor.fieldName())),
               fieldNames(descriptors, descriptor -> descriptor.carriesOnlyInheritedTerms(alias)));
       groups.computeIfAbsent(view, key -> new ArrayList<>()).add(alias);
     }
     return groups;
+  }
+
+  // The owners and domains of a table's column documents that its reconcile writes: the plain
+  // update-by-query would be a second writer of the same documents, and changes only values marked
+  // inherited, which theirs are not.
+  private boolean isWrittenByTheReconcile(
+      String entityType, String alias, Set<String> skippedAliases, String field) {
+    return InheritedReferenceListPropagation.isWrittenWithTheParent(entityType, alias)
+        && writesOwnColumns(entityType, skippedAliases)
+        && !InheritedReferenceListPropagation.referenceFields(entityType, Set.of(field)).isEmpty();
   }
 
   private static Set<String> fieldNames(
@@ -3809,7 +4832,7 @@ public class SearchRepository {
     }
 
     List<String> timeSeriesChildren =
-        filterChildAliasesByCapability(
+        filterChildWriteTargetsByCapability(
             indexMapping, capability -> capability != null && capability.isTimeSeries());
     if (nullOrEmpty(timeSeriesChildren)) {
       return;
@@ -3852,14 +4875,21 @@ public class SearchRepository {
 
   private List<String> filterChildWriteTargetsByCapability(
       IndexMapping indexMapping, Predicate<EntityIndexCapability> includeCapability) {
-    List<String> childAliases = childAliasesWithCapability(indexMapping, includeCapability);
+    return childWriteTargets(childAliasesWithCapability(indexMapping, includeCapability));
+  }
+
+  /**
+   * The child aliases, and the staged index any server's reindex is building for each child type:
+   * a staged index carries no alias until it is promoted. Each child's own canonical index is
+   * resolved; fanning out a short alias would include staged indices of unrelated types, whose
+   * documents may not support the script.
+   */
+  private List<String> childWriteTargets(List<String> childAliases) {
     List<String> targets = new ArrayList<>(withClusterAlias(childAliases));
-    // Resolve each child's canonical key: fanning out a short alias would include staged indices
-    // of unrelated types, whose documents may not support this script's deleted field.
     childAliases.stream()
         .map(this::canonicalIndexFor)
         .filter(Objects::nonNull)
-        .map(activeStagedIndices::get)
+        .map(this::stagedIndexFor)
         .filter(Objects::nonNull)
         .forEach(targets::add);
     return targets;
@@ -3901,8 +4931,7 @@ public class SearchRepository {
    * routes (data product domain change, Domain page asset move) reindex only the direct asset's own
    * doc, so descendants that inherit their domain keep the stale value in search even though the
    * entity page recomputes it on read. This mirrors the child fan-out a normal entity update
-   * performs, reusing {@code ADD_DOMAINS_SCRIPT} which overwrites a child only when its domain is
-   * empty or inherited, leaving descendants that carry an explicit domain untouched.
+   * performs, resolving multi-level inheritance from the catalog.
    *
    * <p>The {@code updateByQuery} fan-out is routed through {@link #deferIfFlushScopeActive}, so when
    * the move runs inside a create/update flush its blocking Elasticsearch round trip is drained after
@@ -3921,8 +4950,13 @@ public class SearchRepository {
       assetIdsByType.forEach(
           (entityType, assetIds) ->
               propagateInheritedDomainsForType(entityType, assetIds, newDomains));
+      assets.forEach(asset -> TestCaseResultDomains.afterChange(this, asset));
       refreshMovedAssetsChunkAccess(assets);
     }
+  }
+
+  public void refreshTestResultScopesAfterDomainChange(final List<EntityReference> assets) {
+    TestCaseResultDomains.afterDomainChange(this, assets);
   }
 
   /**
@@ -3944,9 +4978,7 @@ public class SearchRepository {
                         entityIndexMap.get(asset.getType()))
                         .stream())
             .toList();
-    ChangeDescription domainsMoved =
-        new ChangeDescription()
-            .withFieldsUpdated(List.of(new FieldChange().withName(FIELD_DOMAINS)));
+    final ChangeDescription domainsMoved = domainChangeForReplay();
     ChildChunkAccessRefresh.Refresh refresh =
         new ChildChunkAccessRefresh.Refresh(
             List.copyOf(assets),
@@ -3972,6 +5004,15 @@ public class SearchRepository {
     childChunkAccess.close();
   }
 
+  /**
+   * Stops the reconcile of inherited owners and domains at a server stop; the changes it had not
+   * finished go to the search retry queue. Call it before {@link #closeChildChunkAccessRefresh},
+   * which takes the chunk refreshes its pages queue.
+   */
+  public void closeInheritedReferenceReconcile() {
+    inheritedReferences.close();
+  }
+
   // The children of one entity whose documents carry chunks, matched on the parent field the
   // update-by-query uses; none when its type has no embedded children.
   private List<ChildChunkAccessRefresh.Children> embeddedChildrenOf(
@@ -3990,54 +5031,137 @@ public class SearchRepository {
     List<String> childAliases =
         indexMapping == null
             ? List.of()
-            : filterChildAliasesByCapability(
+            : childAliasesWithCapability(
                 indexMapping, capability -> capability == null || !capability.isTimeSeries());
-    if (!nullOrEmpty(childAliases)) {
-      Pair<String, Map<String, Object>> updates = buildInheritedDomainUpdate(newDomains);
+    final List<String> directAliases =
+        childWriteTargets(
+            childAliases.stream()
+                .filter(
+                    alias ->
+                        !InheritedReferenceListPropagation.replacesCascade(
+                            entityType, alias, FIELD_DOMAINS))
+                .toList());
+    if (!directAliases.isEmpty()
+        || InheritedReferenceListPropagation.hasDescendants(entityType)
+        || InheritedReferenceListPropagation.isReconciled(entityType)) {
       String parentField = resolveParentFieldName(entityType);
-      List<String> parentIds = assetIds.stream().map(UUID::toString).toList();
+      final List<EntityReference> inheritedDomains = copyWithInheritedFlag(newDomains);
       // Chunk so the terms query never approaches Elasticsearch's index.max_terms_count on an
       // extreme bulk move; a normal move stays a single update-by-query.
-      for (int start = 0; start < parentIds.size(); start += MAX_PARENT_IDS_PER_TERMS_QUERY) {
-        List<String> chunk =
+      for (int start = 0; start < assetIds.size(); start += MAX_PARENT_IDS_PER_TERMS_QUERY) {
+        final List<UUID> chunk =
             List.copyOf(
-                parentIds.subList(
-                    start, Math.min(start + MAX_PARENT_IDS_PER_TERMS_QUERY, parentIds.size())));
-        updateChildrenForInheritedDomains(childAliases, parentField, chunk, updates, entityType);
+                assetIds.subList(
+                    start, Math.min(start + MAX_PARENT_IDS_PER_TERMS_QUERY, assetIds.size())));
+        updateChildrenForInheritedDomains(
+            directAliases, parentField, chunk, inheritedDomains, entityType);
       }
     }
-  }
-
-  private Pair<String, Map<String, Object>> buildInheritedDomainUpdate(
-      List<EntityReference> newDomains) {
-    List<EntityReference> inheritedDomains =
-        newDomains == null
-            ? new ArrayList<>()
-            : JsonUtils.deepCopyList(newDomains, EntityReference.class);
-    inheritedDomains.forEach(domain -> domain.setInherited(true));
-    return new ImmutablePair<>(ADD_DOMAINS_SCRIPT, Map.of("updatedDomains", inheritedDomains));
   }
 
   private void updateChildrenForInheritedDomains(
       List<String> childAliases,
       String parentField,
-      List<String> parentIds,
-      Pair<String, Map<String, Object>> updates,
+      final List<UUID> parentIds,
+      final List<EntityReference> inheritedDomains,
       String entityType) {
     deferIfFlushScopeActive(
         () -> {
-          try {
-            searchClient.updateChildren(childAliases, parentField, parentIds, updates);
-          } catch (IOException e) {
-            String reason =
-                SearchIndexRetryQueue.failureReason("propagateInheritedDomainsToChildren", e);
-            parentIds.forEach(id -> SearchIndexRetryQueue.enqueue(id, null, entityType, reason));
-          }
+          reconcileMovedAssetsOrRequeue(entityType, parentIds);
+          writeMovedAssetChildDomains(
+              childAliases, parentField, parentIds, inheritedDomains, entityType);
         },
-        "propagateInheritedDomainsToChildren",
+        PROPAGATE_INHERITED_DOMAINS,
         null,
         null,
         entityType);
+  }
+
+  // A database error reading the moved assets leaves the children's direct domain write to run,
+  // and queues each moved asset: the deferred write carries no entity to queue on its own.
+  private void reconcileMovedAssetsOrRequeue(final String entityType, final List<UUID> parentIds) {
+    try {
+      reconcileMovedAssets(entityType, parentIds);
+    } catch (JdbiException e) {
+      LOG.warn(
+          "Could not read the {} {} assets a move re-homed; they go to the search retry queue: {}",
+          parentIds.size(),
+          entityType,
+          e.getMessage());
+      requeueMovedAssets(
+          entityType, parentIds, SearchIndexRetryQueue.failureReason(RECONCILE_MOVED_ASSETS, e));
+    }
+  }
+
+  private void writeMovedAssetChildDomains(
+      final List<String> childAliases,
+      final String parentField,
+      final List<UUID> parentIds,
+      final List<EntityReference> inheritedDomains,
+      final String entityType) {
+    try {
+      if (!childAliases.isEmpty()) {
+        searchClient.updateChildren(
+            childAliases,
+            parentField,
+            parentIds.stream().map(UUID::toString).toList(),
+            Pair.of(
+                generateAddListScript(FIELD_DOMAINS), Map.of("updatedDomains", inheritedDomains)));
+      }
+    } catch (IOException e) {
+      requeueMovedAssets(
+          entityType,
+          parentIds,
+          SearchIndexRetryQueue.failureReason(PROPAGATE_INHERITED_DOMAINS, e));
+    }
+  }
+
+  private static void requeueMovedAssets(
+      final String entityType, final List<UUID> parentIds, final String reason) {
+    final ChangeDescription change = domainChangeForReplay();
+    parentIds.forEach(
+        id ->
+            SearchIndexRetryQueue.enqueueWithPropagation(
+                new EntityReference().withId(id).withType(entityType), change, reason));
+  }
+
+  private static InheritedReferenceReconciler.Parent movedParent(final EntityReference parent) {
+    return new InheritedReferenceReconciler.Parent(
+        parent.getFullyQualifiedName(),
+        InheritedReferenceListPropagation.isReconciled(parent.getType()) ? parent.getId() : null,
+        () ->
+            SearchIndexRetryQueue.enqueueWithPropagation(
+                parent, domainChangeForReplay(), InheritedReferenceReconciler.REQUEUE_REASON));
+  }
+
+  private static ChangeDescription domainChangeForReplay() {
+    return new ChangeDescription()
+        .withFieldsUpdated(List.of(new FieldChange().withName(FIELD_DOMAINS)));
+  }
+
+  // One reconcile for the whole chunk (up to MAX_PARENT_IDS_PER_TERMS_QUERY parents), so a move of
+  // many tables takes one slot of the queue, not one per table. It writes the descendants of each
+  // moved asset and the asset's own documents again: the move leaves the asset's updatedAt, so a
+  // page of an ancestor that read it before the move would otherwise write the old domain over the
+  // move's, and a reconcile of the asset's descendants does not write the asset.
+  private void reconcileMovedAssets(final String entityType, final List<UUID> parentIds) {
+    if (InheritedReferenceListPropagation.hasDescendants(entityType)
+        || InheritedReferenceListPropagation.isReconciled(entityType)) {
+      final List<InheritedReferenceReconciler.Parent> parents =
+          inheritedReferenceRepositories
+              .apply(entityType)
+              .getDao()
+              .findReferencesByIds(parentIds, Include.ALL)
+              .stream()
+              .filter(parent -> parent.getFullyQualifiedName() != null)
+              .map(parent -> movedParent(parent.withType(entityType)))
+              .toList();
+      if (!parents.isEmpty()) {
+        inheritedReferences.schedule(
+            new InheritedReferenceReconciler.Reconcile(
+                entityType, parents, Set.of(FIELD_DOMAINS), Set.of()));
+      }
+    }
   }
 
   /**
@@ -4049,9 +5173,9 @@ public class SearchRepository {
       String domainId, IndexMapping indexMapping, Pair<String, Map<String, Object>> updates)
       throws IOException {
     searchClient.updateChildren(
-        List.of(getWriteIndexName(indexMapping)), PARENT_ID, List.of(domainId), updates);
+        getWriteIndexNames(indexMapping), PARENT_ID, List.of(domainId), updates);
     searchClient.updateChildren(
-        List.of(getWriteIndexName(entityIndexMap.get(Entity.DATA_PRODUCT))),
+        getWriteIndexNames(entityIndexMap.get(Entity.DATA_PRODUCT)),
         DOMAINS_ID,
         List.of(domainId),
         updates);
@@ -4067,7 +5191,7 @@ public class SearchRepository {
       for (FieldChange field : changeDescription.getFieldsAdded()) {
         if (propagateFields.contains(field.getName())) {
           List<TagLabel> tagLabels =
-              JsonUtils.readObjects((String) field.getNewValue(), TagLabel.class);
+              JsonUtils.readOrConvertValues(field.getNewValue(), TagLabel.class);
           tagLabels.forEach(tagLabel -> tagLabel.setLabelType(TagLabel.LabelType.DERIVED));
           fieldData.put("tagAdded", tagLabels);
         }
@@ -4075,13 +5199,13 @@ public class SearchRepository {
       for (FieldChange field : changeDescription.getFieldsDeleted()) {
         if (propagateFields.contains(field.getName())) {
           List<TagLabel> tagLabels =
-              JsonUtils.readObjects((String) field.getOldValue(), TagLabel.class);
+              JsonUtils.readOrConvertValues(field.getOldValue(), TagLabel.class);
           tagLabels.forEach(tagLabel -> tagLabel.setLabelType(TagLabel.LabelType.DERIVED));
           fieldData.put("tagDeleted", tagLabels);
         }
       }
-      searchClient.updateChildren(
-          GLOBAL_SEARCH_ALIAS,
+      updateChildrenOrRetryLater(
+          globalAliasAndStagedIndexes(),
           new ImmutablePair<>(TAGS_FQN, glossaryFQN),
           new ImmutablePair<>(UPDATE_ADDED_DELETE_GLOSSARY_TAGS, fieldData));
     }
@@ -4130,8 +5254,8 @@ public class SearchRepository {
     paramMap.put("description", tagEntity.getDescription());
     paramMap.put("tagFQN", tagEntity.getFullyQualifiedName());
     paramMap.put("style", tagEntity.getStyle());
-    searchClient.updateChildren(
-        DATA_ASSET_SEARCH_ALIAS,
+    updateChildrenOrRetryLater(
+        withStagedIndexes(List.of(getIndexOrAliasName(DATA_ASSET_SEARCH_ALIAS))),
         new ImmutablePair<>(CERTIFICATION_TAG_FQN_FIELD, oldFQN),
         new ImmutablePair<>(UPDATE_CERTIFICATION_SCRIPT, paramMap));
   }
@@ -4173,7 +5297,7 @@ public class SearchRepository {
     if (indexMapping == null) {
       return;
     }
-    List<String> childAliases = clusterChildAliasesOf(indexMapping);
+    List<String> childAliases = childWriteTargets(childAliasesOf(indexMapping));
     if (nullOrEmpty(childAliases)) {
       return;
     }
@@ -4213,7 +5337,7 @@ public class SearchRepository {
     if (indexMapping == null) {
       return;
     }
-    List<String> childAliases = clusterChildAliasesOf(indexMapping);
+    List<String> childAliases = childWriteTargets(childAliasesOf(indexMapping));
     if (nullOrEmpty(childAliases)) {
       return;
     }
@@ -4258,7 +5382,7 @@ public class SearchRepository {
   private void updateEntityCertificationInSearch(
       EntityInterface<?> entity, AssetCertification certification) {
     IndexMapping indexMapping = entityIndexMap.get(entity.getEntityReference().getType());
-    String indexName = getWriteIndexName(indexMapping);
+    List<String> indexNames = getWriteIndexNames(indexMapping);
     Map<String, Object> paramMap = new HashMap<>();
 
     if (certification != null && certification.getTagLabel() != null) {
@@ -4273,8 +5397,10 @@ public class SearchRepository {
       paramMap.put("style", null);
     }
 
-    searchClient.updateEntity(
-        indexName, entity.getId().toString(), paramMap, UPDATE_CERTIFICATION_SCRIPT);
+    for (String indexName : indexNames) {
+      searchClient.updateEntity(
+          indexName, entity.getId().toString(), paramMap, UPDATE_CERTIFICATION_SCRIPT);
+    }
   }
 
   /**
@@ -4325,18 +5451,22 @@ public class SearchRepository {
       IndexMapping indexMapping,
       EntityInterface<?> entity) {
 
-    reindexQueriesForDomainChange(entityType, changeDescription, entity);
+    if (hasFieldChange(changeDescription, FIELD_DOMAINS)) {
+      reindexQueriesForDomainSource(entityType, entity.getId(), entity.getFullyQualifiedName());
+    }
     relabelReferenceCopies(entityType, changeDescription, entity);
 
     if (changeDescription != null && entityType.equalsIgnoreCase(Entity.PAGE)) {
-      String indexName = getWriteIndexName(indexMapping);
+      List<String> indexNames = getWriteIndexNames(indexMapping);
       for (FieldChange field : changeDescription.getFieldsAdded()) {
         if (field.getName().contains(PARENT)) {
           String oldParentFQN = entity.getName();
           String newParentFQN = entity.getFullyQualifiedName();
           // Propagate FQN updates to all subchildren
-          searchClient.updateByFqnPrefix(
-              indexName, oldParentFQN, newParentFQN, FIELD_FULLY_QUALIFIED_NAME);
+          for (String indexName : indexNames) {
+            searchClient.updateByFqnPrefix(
+                indexName, oldParentFQN, newParentFQN, FIELD_FULLY_QUALIFIED_NAME);
+          }
         }
       }
 
@@ -4349,8 +5479,10 @@ public class SearchRepository {
               FullyQualifiedName.add(
                   entityReferenceBeforeUpdate.getFullyQualifiedName(), entity.getName());
           String updatedFqn = entity.getFullyQualifiedName();
-          searchClient.updateByFqnPrefix(
-              indexName, originalFqn, updatedFqn, FIELD_FULLY_QUALIFIED_NAME);
+          for (String indexName : indexNames) {
+            searchClient.updateByFqnPrefix(
+                indexName, originalFqn, updatedFqn, FIELD_FULLY_QUALIFIED_NAME);
+          }
         }
       }
 
@@ -4362,15 +5494,19 @@ public class SearchRepository {
           String parentFieldPath = "parent";
           Map<String, Object> params = new HashMap<>();
           params.put("field", parentFieldPath);
-          searchClient.updateEntity(
-              indexName, entity.getId().toString(), params, "ctx._source.remove(params.field)");
+          for (String indexName : indexNames) {
+            searchClient.updateEntity(
+                indexName, entity.getId().toString(), params, "ctx._source.remove(params.field)");
+          }
 
           // Propagate FQN updates to all subchildren
           String originalFqn =
               FullyQualifiedName.add(
                   entityReferenceBeforeUpdate.getFullyQualifiedName(), entity.getName());
-          searchClient.updateByFqnPrefix(
-              indexName, originalFqn, entity.getName(), FIELD_FULLY_QUALIFIED_NAME);
+          for (String indexName : indexNames) {
+            searchClient.updateByFqnPrefix(
+                indexName, originalFqn, entity.getName(), FIELD_FULLY_QUALIFIED_NAME);
+          }
         }
       }
     } else if (changeDescription != null
@@ -4399,8 +5535,8 @@ public class SearchRepository {
         paramMap.put("tagFQN", entity.getFullyQualifiedName());
         paramMap.put("updates", updates);
         paramMap.put("removes", removes);
-        searchClient.updateChildren(
-            GLOBAL_SEARCH_ALIAS,
+        updateChildrenOrRetryLater(
+            globalAliasAndStagedIndexes(),
             new ImmutablePair<>(TAGS_FQN, entity.getFullyQualifiedName()),
             new ImmutablePair<>(UPDATE_TAGS_FIELD_SCRIPT, paramMap));
       }
@@ -4416,11 +5552,12 @@ public class SearchRepository {
     }
   }
 
-  private void reindexQueriesForDomainChange(
-      String entityType, ChangeDescription changeDescription, EntityInterface<?> entity) {
-    if (hasFieldChange(changeDescription, FIELD_DOMAINS)) {
-      reindexQueriesForDomainSource(entityType, entity.getId(), entity.getFullyQualifiedName());
-    }
+  private boolean changesTestResultDomains(String entityType, ChangeDescription change) {
+    return TestCaseResultDomains.isSource(entityType)
+        && (hasFieldChange(change, FIELD_DOMAINS)
+            || (Entity.TEST_CASE.equals(entityType)
+                && (hasFieldChange(change, "entity")
+                    || hasFieldChange(change, TestCaseRepository.FIELD_ENTITY_LINK))));
   }
 
   private void reindexQueriesForDomainSource(String entityType, UUID entityId, String entityFqn) {
@@ -4680,33 +5817,29 @@ public class SearchRepository {
   }
 
   private String generateAddListScript(String fieldName) {
-    String cap = capitalizeFirst(fieldName);
     return String.format(
         """
-        if (ctx._source.%s == null || ctx._source.%s.isEmpty() ||
-            (ctx._source.%s.size() > 0 && ctx._source.%s[0] != null && ctx._source.%s[0].inherited == true)) {
-          ctx._source.%s = params.updated%s;
+        if (ctx._source.%1$s == null || ctx._source.%1$s.isEmpty() ||
+            (ctx._source.%1$s[0] != null && ctx._source.%1$s[0].inherited == true)) {
+          ctx._source.%1$s = params.updated%2$s;
         }
         """,
-        fieldName, fieldName, fieldName, fieldName, fieldName, fieldName, cap);
+        fieldName, capitalizeFirst(fieldName));
   }
 
   private String generateRemoveListScript(String fieldName) {
-    String cap = capitalizeFirst(fieldName);
-    // Re-add the (inherited) refs only when the child keeps no explicit value of its own.
-    // A domain/owner change is recorded as delete-old + add-new, so this delete branch runs with
-    // params.removed<Field> holding the parent's NEW inherited refs; without the emptiness guard it
-    // would append them onto children that carry an explicit value, matching generateAddListScript.
+    // A reference replacement is recorded as delete-old and add-new. The delete branch may
+    // restore inherited refs when the child has no explicit refs left.
     return String.format(
         """
-        if (ctx._source.%s != null) {
-          ctx._source.%s.removeIf(item -> item.inherited == true);
-          if (ctx._source.%s.isEmpty()) {
-            ctx._source.%s.addAll(params.removed%s);
+        if (ctx._source.%1$s != null) {
+          ctx._source.%1$s.removeIf(item -> item != null && item.inherited == true);
+          if (ctx._source.%1$s.isEmpty()) {
+            ctx._source.%1$s.addAll(params.removed%2$s);
           }
         }
         """,
-        fieldName, fieldName, fieldName, fieldName, cap);
+        fieldName, capitalizeFirst(fieldName));
   }
 
   private String generateAddTagLabelListScript() {
@@ -4810,7 +5943,9 @@ public class SearchRepository {
     Timer.Sample searchSample = RequestLatencyContext.startSearchOperation();
     try {
       IndexMapping indexMapping = getIndexMapping(entityType);
-      searchClient.deleteByScript(getWriteIndexName(indexMapping), scriptTxt, params);
+      for (String writeIndex : getWriteIndexNames(indexMapping)) {
+        searchClient.deleteByScript(writeIndex, scriptTxt, params);
+      }
     } catch (Exception ie) {
       LOG.error("Issue deleting search document for entityType [{}]", entityType, ie);
     } finally {
@@ -4840,6 +5975,7 @@ public class SearchRepository {
 
     String entityId = entity.getId().toString();
     String entityType = entity.getEntityReference().getType();
+    refreshChunkAccessAfterDelete(entity);
     if (shouldSkipStreamingIndexing(
         entityType, entityId, entity.getFullyQualifiedName(), "deleteEntityIndex")) {
       return;
@@ -4847,7 +5983,9 @@ public class SearchRepository {
     IndexMapping indexMapping = entityIndexMap.get(entityType);
     Timer.Sample searchSample = RequestLatencyContext.startSearchOperation();
     try {
-      searchClient.deleteEntity(getWriteIndexName(indexMapping), entityId);
+      for (String writeIndex : getWriteIndexNames(indexMapping)) {
+        searchClient.deleteEntity(writeIndex, entityId);
+      }
       deleteOrUpdateChildren(entity, indexMapping);
       if (Entity.TABLE.equals(entityType)) {
         deleteTableColumns((Table) entity);
@@ -4883,7 +6021,9 @@ public class SearchRepository {
       IndexMapping indexMapping = entityIndexMap.get(entityType);
       Timer.Sample searchSample = RequestLatencyContext.startSearchOperation();
       try {
-        searchClient.deleteEntityByFQNPrefix(getWriteIndexName(indexMapping), fqn);
+        for (String writeIndex : getWriteIndexNames(indexMapping)) {
+          searchClient.deleteEntityByFQNPrefix(writeIndex, fqn);
+        }
       } catch (Exception ie) {
         SearchIndexRetryQueue.enqueue(
             entity.getId() != null ? entity.getId().toString() : null,
@@ -4907,7 +6047,9 @@ public class SearchRepository {
       IndexMapping indexMapping = entityIndexMap.get(entityType);
       Timer.Sample searchSample = RequestLatencyContext.startSearchOperation();
       try {
-        searchClient.deleteEntity(getWriteIndexName(indexMapping), entityId);
+        for (String writeIndex : getWriteIndexNames(indexMapping)) {
+          searchClient.deleteEntity(writeIndex, entityId);
+        }
       } catch (Exception ie) {
         SearchIndexRetryQueue.enqueue(
             entityId,
@@ -4949,6 +6091,7 @@ public class SearchRepository {
 
     String entityId = entity.getId().toString();
     String entityType = entity.getEntityReference().getType();
+    refreshChunkAccessAfterSoftDelete(entity, delete);
     if (shouldSkipStreamingIndexing(
         entityType, entityId, entity.getFullyQualifiedName(), "softDeleteOrRestoreEntityIndex")) {
       return;
@@ -4957,8 +6100,9 @@ public class SearchRepository {
     SoftDeleteScript script = new SoftDeleteScript(delete);
     Timer.Sample searchSample = RequestLatencyContext.startSearchOperation();
     try {
-      searchClient.softDeleteOrRestoreEntity(
-          getWriteIndexName(indexMapping), entityId, script.painless());
+      for (String writeIndex : getWriteIndexNames(indexMapping)) {
+        searchClient.softDeleteOrRestoreEntity(writeIndex, entityId, script.painless());
+      }
       softDeleteOrRestoredChildren(entity.getEntityReference(), indexMapping, delete);
       reindexQueriesForDomainSource(entityType, entity.getId(), entity.getFullyQualifiedName());
 
@@ -5001,7 +6145,7 @@ public class SearchRepository {
     SoftDeleteScript script = new SoftDeleteScript(delete);
     try {
       searchClient.updateChildren(
-          List.of(columnIndexMapping.getIndexName(clusterAlias)),
+          getWriteIndexNames(columnIndexMapping),
           new ImmutablePair<>("table.id", table.getId().toString()),
           new ImmutablePair<>(script.painless(), null));
     } catch (Exception e) {
@@ -5116,26 +6260,26 @@ public class SearchRepository {
         // Assets store the domain in the plural "domains" array, so strip the deleted domain from
         // every referencing asset by matching domains.id. Matching the singular "domain" field left
         // stale references behind, which a same-named recreated domain then inherited (#28923).
-        searchClient.updateChildren(
-            GLOBAL_SEARCH_ALIAS,
+        updateChildrenOrRetryLater(
+            globalAliasAndStagedIndexes(),
             new ImmutablePair<>("domains.id", docId),
             new ImmutablePair<>(
                 REMOVE_DOMAINS_CHILDREN_SCRIPT, Collections.singletonMap("id", docId)));
         // we are doing below because we want to delete the data products with domain when domain is
         // deleted
         searchClient.deleteEntityByFields(
-            clusterChildAliasesOf(indexMapping),
+            childWriteTargets(childAliasesOf(indexMapping)),
             List.of(new ImmutablePair<>(entityType + ".id", docId)));
       }
-      case Entity.DATA_PRODUCT -> searchClient.updateChildren(
-          GLOBAL_SEARCH_ALIAS,
+      case Entity.DATA_PRODUCT -> updateChildrenOrRetryLater(
+          globalAliasAndStagedIndexes(),
           new ImmutablePair<>("dataProducts.id", docId),
           new ImmutablePair<>(
               REMOVE_DATA_PRODUCTS_CHILDREN_SCRIPT,
               Collections.singletonMap("fqn", entity.getFullyQualifiedName())));
 
-      case Entity.TAG, Entity.GLOSSARY_TERM -> searchClient.updateChildren(
-          GLOBAL_SEARCH_ALIAS,
+      case Entity.TAG, Entity.GLOSSARY_TERM -> updateChildrenOrRetryLater(
+          globalAliasAndStagedIndexes(),
           new ImmutablePair<>("tags.tagFQN", entity.getFullyQualifiedName()),
           new ImmutablePair<>(
               REMOVE_TAGS_CHILDREN_SCRIPT,
@@ -5144,11 +6288,11 @@ public class SearchRepository {
         TestSuite testSuite = (TestSuite) entity;
         if (Boolean.TRUE.equals(testSuite.getBasic())) {
           searchClient.deleteEntityByFields(
-              clusterChildAliasesOf(indexMapping),
+              childWriteTargets(childAliasesOf(indexMapping)),
               List.of(new ImmutablePair<>("testSuite.id", docId)));
         } else {
           searchClient.updateChildren(
-              clusterChildAliasesOf(indexMapping),
+              childWriteTargets(childAliasesOf(indexMapping)),
               new ImmutablePair<>("testSuites.id", testSuite.getId().toString()),
               new ImmutablePair<>(
                   REMOVE_TEST_SUITE_CHILDREN_SCRIPT,
@@ -5165,7 +6309,8 @@ public class SearchRepository {
           Entity.SEARCH_SERVICE,
           Entity.SECURITY_SERVICE,
           Entity.DRIVE_SERVICE -> searchClient.deleteEntityByFields(
-          clusterChildAliasesOf(indexMapping), List.of(new ImmutablePair<>("service.id", docId)));
+          childWriteTargets(childAliasesOf(indexMapping)),
+          List.of(new ImmutablePair<>("service.id", docId)));
         // Knowledge Center pages are nested via FQN (parent.fqn -> parent.fqn.child),
         // not via a parent.id field on the child doc. A recursive hard-delete on the
         // parent must therefore also remove every descendant from search by FQN
@@ -5173,7 +6318,7 @@ public class SearchRepository {
         // hierarchy / search results until a full reindex.
       case Entity.PAGE -> deleteEntityByFQNPrefix(entity);
       default -> {
-        List<String> indexNames = clusterChildAliasesOf(indexMapping);
+        List<String> indexNames = childWriteTargets(childAliasesOf(indexMapping));
         if (!indexNames.isEmpty()) {
           searchClient.deleteEntityByFields(
               indexNames, List.of(new ImmutablePair<>(entityType + ".id", docId)));
@@ -5433,14 +6578,19 @@ public class SearchRepository {
       binding =
           new GatewayBinding(
               client,
-              new SearchGateway(client.searchEngine(), policies, this::targetsDisabledColumnIndex));
+              new SearchGateway(
+                  client.searchEngine(),
+                  policies,
+                  this::targetsDisabledColumnIndex,
+                  MEMORY_EVIDENCE));
       gatewayBinding = binding;
     }
     return binding.gateway();
   }
 
   public Response search(SearchRequest request, SubjectContext subjectContext) throws IOException {
-    return getSearchGateway().search(request, AccessScope.forUser(subjectContext));
+    return MEMORY_EVIDENCE.redact(
+        getSearchGateway().search(request, AccessScope.forUser(subjectContext)), subjectContext);
   }
 
   /** Runs a keyword search using the enforcement decision already captured by the server caller. */
@@ -5449,8 +6599,10 @@ public class SearchRepository {
       SubjectContext subjectContext,
       SearchAccessDecision searchAccessDecision)
       throws IOException {
-    return getSearchGateway()
-        .search(request, AccessScope.forUser(subjectContext), searchAccessDecision);
+    return MEMORY_EVIDENCE.redact(
+        getSearchGateway()
+            .search(request, AccessScope.forUser(subjectContext), searchAccessDecision),
+        subjectContext);
   }
 
   /**
@@ -5636,12 +6788,15 @@ public class SearchRepository {
     if (targetsDisabledColumnIndex(request.getIndex())) {
       return emptySearchResponse();
     }
-    return searchClient.searchWithNLQ(request, AccessScope.forUser(subjectContext));
+    return MEMORY_EVIDENCE.redact(
+        searchClient.searchWithNLQ(request, AccessScope.forUser(subjectContext)), subjectContext);
   }
 
   public Response searchWithDirectQuery(SearchRequest request, SubjectContext subjectContext)
       throws IOException {
-    return searchClient.searchWithDirectQuery(request, AccessScope.forUser(subjectContext));
+    return MEMORY_EVIDENCE.redact(
+        searchClient.searchWithDirectQuery(request, AccessScope.forUser(subjectContext)),
+        subjectContext);
   }
 
   public Response getDocument(String indexName, UUID entityId) throws IOException {
@@ -5743,6 +6898,38 @@ public class SearchRepository {
     return pruneByDomain(result, lineageRequest, subjectContext);
   }
 
+  /**
+   * {@code request} walked in its direction to decide what a caller may see of it, as the caller's
+   * domains let them reach it, stopping after the hop at which it holds more than {@code nodeLimit}
+   * nodes. A caller limited by domain is left with fewer nodes than the walk reads, as the domains
+   * are pruned after it, so the walk does not stop for them: a stop on the nodes it read would leave
+   * out nodes of theirs that a limit on the nodes decided would still reach.
+   */
+  public SearchLineageResult walkLineage(
+      SearchLineageRequest request, SubjectContext subjectContext, int nodeLimit)
+      throws IOException {
+    int readLimit = LineageDomainFilter.shouldApply(subjectContext) ? Integer.MAX_VALUE : nodeLimit;
+    return pruneByDomain(searchClient.walkLineage(request, readLimit), request, subjectContext);
+  }
+
+  public LineageVisibility.Graph searchLineageGraph(
+      SearchLineageRequest request,
+      SubjectContext subjectContext,
+      BiFunction<SearchLineageResult, Set<String>, LineageVisibility> resolveVisibility)
+      throws IOException {
+    LineageVisibility.Graph graph;
+    if (subjectContext != null && !subjectContext.isAdmin()) {
+      graph = searchClient.searchScopedLineageGraph(request, resolveVisibility);
+    } else {
+      SearchLineageResult result =
+          request.getDirection() == null
+              ? searchLineage(request, subjectContext)
+              : searchLineageWithDirection(request, subjectContext);
+      graph = new LineageVisibility.Graph(result, LineageVisibility.EVERYTHING);
+    }
+    return graph;
+  }
+
   public SearchLineageResult searchPlatformLineage(
       String alias, String queryFilter, boolean deleted) throws IOException {
     return searchPlatformLineage(alias, queryFilter, deleted, null);
@@ -5832,21 +7019,11 @@ public class SearchRepository {
             .withColumnFilter(null)
             .withLayerFrom(0)
             .withLayerSize(AbstractLineageGraphBuilder.MAX_SEARCH_HITS)
-            .withIncludeSourceFields(new HashSet<>(AGGREGATION_WALK_FIELDS));
+            .withIncludeSourceFields(new HashSet<>(AbstractLineageGraphBuilder.GRAPH_WALK_FIELDS));
     return page.getDirection() == null
         ? searchLineage(whole, subjectContext)
         : searchLineageWithDirection(whole, subjectContext);
   }
-
-  /**
-   * What a lineage aggregation walk reads: the graph walk's fields, plus the domains the domain
-   * filter checks.
-   */
-  private static final Set<String> AGGREGATION_WALK_FIELDS =
-      Stream.concat(
-              AbstractLineageGraphBuilder.GRAPH_WALK_FIELDS.stream(),
-              Stream.of("domains.fullyQualifiedName"))
-          .collect(Collectors.toUnmodifiableSet());
 
   /**
    * The lineage a lineage aggregation covers: every entity the lineage graph reaches within the
@@ -5856,16 +7033,31 @@ public class SearchRepository {
   public SearchLineageResult lineageToAggregate(
       LineageAggregationRequest request, boolean isConnectedVia, SubjectContext subjectContext)
       throws IOException {
+    return lineageToAggregate(request, null, isConnectedVia, subjectContext);
+  }
+
+  /**
+   * {@link #lineageToAggregate(LineageAggregationRequest, boolean, SubjectContext)} with the
+   * authorized root reference so the walk shares its cache slot with filtered lineage reads.
+   */
+  public SearchLineageResult lineageToAggregate(
+      LineageAggregationRequest request,
+      EntityReference root,
+      boolean isConnectedVia,
+      SubjectContext subjectContext)
+      throws IOException {
     return searchLineage(
         new SearchLineageRequest()
             .withFqn(request.getFqn())
+            .withEntityType(root != null ? root.getType() : request.getType())
+            .withRootId(root != null ? root.getId() : null)
             .withUpstreamDepth(request.getUpstreamDepth())
             .withDownstreamDepth(request.getDownstreamDepth())
             .withIncludeDeleted(request.getIncludeDeleted())
             .withIsConnectedVia(isConnectedVia)
             .withLayerFrom(0)
             .withLayerSize(AbstractLineageGraphBuilder.MAX_SEARCH_HITS)
-            .withIncludeSourceFields(new HashSet<>(AGGREGATION_WALK_FIELDS))
+            .withIncludeSourceFields(new HashSet<>(AbstractLineageGraphBuilder.GRAPH_WALK_FIELDS))
             .withStartTime(request.getStartTime())
             .withEndTime(request.getEndTime()),
         subjectContext);
@@ -5874,24 +7066,25 @@ public class SearchRepository {
   /** The aggregation, narrowed to the entities of the lineage. */
   public static AggregationRequest scopeAggregationToLineage(
       AggregationRequest aggregation, SearchLineageResult lineage) {
-    List<String> fqnHashes =
-        lineage.getNodes().keySet().stream().map(FullyQualifiedName::buildHash).toList();
     AggregationRequest scoped = JsonUtils.deepCopy(aggregation, AggregationRequest.class);
-    return scoped.withQuery(withinFqnHashes(scoped.getQuery(), fqnHashes));
+    return scoped.withQuery(withinLineage(scoped.getQuery(), lineage));
   }
 
-  private static String withinFqnHashes(String query, List<String> fqnHashes) {
+  private static String withinLineage(String query, SearchLineageResult lineage) {
+    JsonNode inner = null;
+    if (!nullOrEmpty(query)) {
+      JsonNode parsed = parseQueryObject(query);
+      inner = parsed.has("query") ? parsed.get("query") : parsed;
+    }
+    LineageWalkQueryMatcher.ScopedQuery scoped =
+        LineageWalkQueryMatcher.narrowAggregationToWalk(inner, lineage);
     ObjectNode root = JsonUtils.getObjectNode();
     ArrayNode must = root.putObject("query").putObject("bool").putArray("must");
     ArrayNode hashes =
         must.addObject().putObject("terms").putArray(FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD);
-    fqnHashes.forEach(hashes::add);
-    if (!nullOrEmpty(query)) {
-      JsonNode parsed = parseQueryObject(query);
-      JsonNode inner = parsed.has("query") ? parsed.get("query") : parsed;
-      if (!inner.isEmpty()) {
-        must.add(inner);
-      }
+    scoped.fqnHashes().forEach(hashes::add);
+    if (scoped.remainingQuery() != null && !scoped.remainingQuery().isEmpty()) {
+      must.add(scoped.remainingQuery());
     }
     return root.toString();
   }
@@ -5972,6 +7165,27 @@ public class SearchRepository {
         rootId);
   }
 
+  /**
+   * The pagination info of the lineage {@code counted} describes (its root, depths, filter and time
+   * window), counting in each direction only the nodes {@code visibility} counts there: what one
+   * caller may see of the lineage.
+   */
+  public LineagePaginationInfo getLineagePaginationInfo(
+      SearchLineageRequest counted, LineageVisibility visibility) throws IOException {
+    return visibility.isEverything()
+        ? getLineagePaginationInfo(
+            counted.getFqn(),
+            counted.getUpstreamDepth(),
+            counted.getDownstreamDepth(),
+            counted.getQueryFilter(),
+            Boolean.TRUE.equals(counted.getIncludeDeleted()),
+            counted.getEntityType(),
+            counted.getStartTime(),
+            counted.getEndTime(),
+            counted.getRootId())
+        : searchClient.getLineagePaginationInfo(counted, visibility);
+  }
+
   public SearchLineageResult searchLineageByEntityCount(EntityCountLineageRequest request)
       throws IOException {
     return searchLineageByEntityCount(request, null);
@@ -5981,6 +7195,23 @@ public class SearchRepository {
       EntityCountLineageRequest request, SubjectContext subjectContext) throws IOException {
     SearchLineageResult result = searchClient.searchLineageByEntityCount(request);
     return LineageDomainFilter.prune(result, subjectContext, request.getFqn());
+  }
+
+  /**
+   * The entity-count page with its page cut from, and its counts taken over, only the nodes {@code
+   * visibility} counts in each direction: what one caller may see of the lineage. Such a page is not
+   * pruned by the caller's domains again: they narrowed the walk those nodes were decided on, and a
+   * page cut from the middle of a depth need not hold the node that links one of its nodes to the
+   * root.
+   */
+  public SearchLineageResult searchLineageByEntityCount(
+      EntityCountLineageRequest request,
+      SubjectContext subjectContext,
+      LineageVisibility visibility)
+      throws IOException {
+    return visibility.isEverything()
+        ? searchLineageByEntityCount(request, subjectContext)
+        : searchClient.searchLineageByEntityCount(request, visibility);
   }
 
   public Response searchEntityRelationship(
@@ -6021,7 +7252,11 @@ public class SearchRepository {
         fqn, upstreamDepth, downstreamDepth, queryFilter, deleted);
   }
 
-  /** The lineage search an export runs: the whole lineage within its depths, not a graph page. */
+  /**
+   * The lineage search an export runs: the whole lineage within its depths, not a graph page. Each
+   * layer asks for as many nodes as one search can return, rather than the graph view's default
+   * page of 1,000.
+   */
   public static SearchLineageRequest exportRequest(
       String fqn,
       int upstreamDepth,
@@ -6050,7 +7285,8 @@ public class SearchRepository {
         .withDownstreamDepth(downstreamDepth)
         .withQueryFilter(queryFilter)
         .withIncludeDeleted(deleted)
-        .withIsConnectedVia(isConnectedVia(entityType));
+        .withIsConnectedVia(isConnectedVia(entityType))
+        .withLayerSize(AbstractLineageGraphBuilder.MAX_SEARCH_HITS);
   }
 
   public Response searchByField(
@@ -6301,8 +7537,8 @@ public class SearchRepository {
   public void deleteRelationshipFromSearch(UUID fromTableId, UUID toTableId) {
     String relationDocId = fromTableId.toString() + "-" + toTableId.toString();
     try {
-      searchClient.updateChildren(
-          GLOBAL_SEARCH_ALIAS,
+      updateChildrenOrRetryLater(
+          globalAliasAndStagedIndexes(),
           new ImmutablePair<>("upstreamEntityRelationship.docId.keyword", relationDocId),
           new ImmutablePair<>(
               REMOVE_ENTITY_RELATIONSHIP, Collections.singletonMap("docId", relationDocId)));
@@ -6397,10 +7633,11 @@ public class SearchRepository {
           int limit,
           int from,
           int size,
-          boolean deleted)
+          boolean deleted,
+          AccessScope scope)
           throws IOException {
     return searchClient.getSchemaEntityRelationship(
-        schemaFqn, queryFilter, includeSourceFields, offset, limit, from, size, deleted);
+        schemaFqn, queryFilter, includeSourceFields, offset, limit, from, size, deleted, scope);
   }
 
   private static List<EntityReference> copyWithInheritedFlag(List<EntityReference> references) {

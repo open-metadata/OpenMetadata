@@ -250,6 +250,7 @@ function TeamAndUserSelectItem({
 
       <Popover
         isNonModal
+        aria-label={t('label.select-entity', { entity: entityType })}
         className="tw:w-(--trigger-width)"
         containerClassName="tw:p-2"
         data-react-aria-top-layer="true"

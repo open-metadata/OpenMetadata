@@ -23,17 +23,18 @@ on:
         required: true
         type: string
       maven_profile:
-        description: Maven profile passed to -P (e.g. mysql-elasticsearch, postgres-opensearch, cache-tests)
+        description: Maven profile passed to -P (e.g. mysql-elasticsearch, postgres-os-redis)
         required: true
         type: string
       artifact_name:
         description: Pre-built integration-test runtime artifact name from integration-test-build
         required: true
         type: string
-      lanes_json:
-        description: JSON array of lane names to execute in parallel
-        required: true
+      timings_artifact:
+        description: Id of the java-it-timings artifact every profile of the run plans from; empty uses the checked-in timings
+        required: false
         type: string
+        default: ''
       store_database_version:
         description: Metadata store database version (shipped or oldest)
         required: false
@@ -43,16 +44,70 @@ on:
 permissions:
   contents: read
   checks: write
+  actions: read
 
 jobs:
+  # One plan per profile, so every shard of a run, and a rerun of one, gets the same classes
+  # (ADR:2026-12-20-java-it-shard-counts-follow-a-time-budget-and-refreshed-timings).
+  plan-shards:
+    name: Plan Java IT Shards (${{ inputs.profile_label }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      lanes: ${{ steps.plan.outputs.lanes }}
+      plan: ${{ steps.plan.outputs.plan }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # The caller pins one timings artifact for the run. A failed download fails the plan rather
+      # than falling back, because a fallback in one profile only would split the run's runners
+      # from different data and could exceed the cap.
+      - name: Download the run's timings
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TIMINGS_ARTIFACT: ${{ inputs.timings_artifact }}
+        run: |
+          timings="$RUNNER_TEMP/it-timings.json"
+          if [[ -z "$TIMINGS_ARTIFACT" ]]; then
+            echo "::warning::No timings artifact; planning uses the checked-in timings."
+            exit 0
+          fi
+          bash .github/scripts/java_it_timings_artifact.sh fetch "$TIMINGS_ARTIFACT" "$timings"
+          if jq -e '(.profiles | length > 0) and (.model | type == "object")' "$timings" >/dev/null; then
+            echo "Using timings artifact $TIMINGS_ARTIFACT"
+          else
+            rm -f "$timings"
+            echo "::warning::Timings artifact $TIMINGS_ARTIFACT is malformed; planning uses the checked-in timings."
+          fi
+      - name: Plan shards
+        id: plan
+        env:
+          IT_PROFILE_LABEL: ${{ inputs.profile_label }}
+        run: |
+          timings="$RUNNER_TEMP/it-timings.json"
+          [[ -s "$timings" ]] || timings=.github/java-tests/it-timings.json
+          python3 .github/scripts/select_java_it_shard.py --plan \
+            --profile "$IT_PROFILE_LABEL" \
+            --timings "$timings" \
+            --github-output "$GITHUB_OUTPUT" | tee "$RUNNER_TEMP/plan.txt"
+          {
+            echo "### Java integration shards (${IT_PROFILE_LABEL})"
+            echo '```'
+            grep -v '^::' "$RUNNER_TEMP/plan.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
   integration-test-lanes:
     name: Integration Test Lane (${{ inputs.profile_label }}, ${{ matrix.lane }})
+    needs: plan-shards
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
-        lane: ${{ fromJSON(inputs.lanes_json) }}
+        lane: ${{ fromJSON(needs.plan-shards.outputs.lanes) }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -129,33 +184,54 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           IT_LANE: ${{ matrix.lane }}
+          IT_SHARD: ${{ toJSON(fromJSON(needs.plan-shards.outputs.plan)[matrix.lane]) }}
           IT_PROFILE_LABEL: ${{ inputs.profile_label }}
           IT_MAVEN_PROFILE: ${{ inputs.maven_profile }}
           IT_PARALLELISM: '4'
           STORE_DATABASE_VERSION: ${{ inputs.store_database_version }}
           IT_MAX_POOL_SIZE: '16'
         run: |
+          diagnostics="openmetadata-integration-tests/target/ci-diagnostics"
+          mkdir -p "$diagnostics"
+          shard_json="$diagnostics/shard.json"
+          it_test_file="$diagnostics/it-tests.txt"
+          printf '%s' "$IT_SHARD" > "$shard_json"
+          jq -j '.it_test' "$shard_json" > "$it_test_file"
+          maven_lane="$(jq -r '.maven_lane' "$shard_json")"
+          class_count="$(jq -r '.class_count' "$shard_json")"
+          estimated_seconds="$(jq -r '.estimated_seconds' "$shard_json")"
+          if [[ ! -s "$it_test_file" ]]; then
+            echo "The shard plan has no classes for ${IT_LANE}."
+            exit 1
+          fi
+
           {
             echo "### Java integration configuration"
             echo "- Profile: ${IT_PROFILE_LABEL} (-P${IT_MAVEN_PROFILE})"
-            echo "- Lane: ${IT_LANE}"
+            echo "- Lane: ${IT_LANE} (Maven lane: ${maven_lane})"
+            echo "- Shard classes: ${class_count} (estimated job: ${estimated_seconds}s)"
             echo "- Store database version: ${STORE_DATABASE_VERSION}"
             echo "- Parallel workers: ${IT_PARALLELISM}"
             echo "- Compensation-thread ceiling: ${IT_MAX_POOL_SIZE}"
             echo "- Runner processors: $(nproc)"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
-          diagnostics="openmetadata-integration-tests/target/ci-diagnostics"
-          mkdir -p "$diagnostics"
+          # The list is longest class first; ShardClassOrderer starts the classes in that order.
+          extra_mvn_args=(
+            "-Dit.test=$(<"$it_test_file")"
+            "-DintegrationTests.classOrderFile=${PWD}/${it_test_file}"
+          )
+
           maven_log="$diagnostics/maven.log"
           set +e
-          timeout --signal=TERM --kill-after=60s 65m \
+          timeout --signal=TERM --kill-after=60s 40m \
             mvn --offline --no-snapshot-updates \
               verify -pl :openmetadata-integration-tests "-P${IT_MAVEN_PROFILE}" \
-              -DintegrationTests.lane="${IT_LANE}" \
+              -DintegrationTests.lane="${maven_lane}" \
               -DintegrationTests.parallelStrategy=fixed \
               -DintegrationTests.parallelism="${IT_PARALLELISM}" \
               -DintegrationTests.maxPoolSize="${IT_MAX_POOL_SIZE}" \
+              "${extra_mvn_args[@]}" \
             2>&1 | tee "$maven_log"
           pipeline_status=("${PIPESTATUS[@]}")
           exit_code="${pipeline_status[0]}"

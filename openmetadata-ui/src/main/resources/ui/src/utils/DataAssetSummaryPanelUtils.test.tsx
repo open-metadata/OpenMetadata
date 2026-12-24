@@ -110,7 +110,10 @@ describe('getEntityOverview', () => {
         },
       };
 
-      const overview = getEntityOverview(ExplorePageTabs.PIPELINES, pipeline);
+      const overview = getEntityOverview(ExplorePageTabs.PIPELINES, {
+        ...pipeline,
+        dataProducts: [],
+      });
 
       expect(
         overview.find((item) => item.dataTestId === 'pipeline-url-label')
@@ -178,6 +181,7 @@ describe('getEntityOverview', () => {
       (displayName) => {
         const overview = getEntityOverview(tab, {
           ...entity,
+          dataProducts: [],
           displayName,
         });
 

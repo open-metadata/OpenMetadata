@@ -40,6 +40,7 @@ SUMMARY_CHECKS = {
     "integration-tests-mysql-elasticsearch",
     "integration-tests-postgres-elasticsearch-redis",
     "integration-tests-postgres-opensearch",
+    "integration-tests-postgres-opensearch-redis",
     "openmetadata-service-unit-tests-status",
     "playwright-summary",
     "py-run-tests",

@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { Divider, Typography } from '@openmetadata/ui-core-components';
+import { Box, Divider, Typography } from '@openmetadata/ui-core-components';
 import { Persona as PersonaIcon } from '@openmetadata/ui-core-components/icons';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -20,6 +20,7 @@ import { EntityReference, User } from '../../../../generated/entity/teams/user';
 import { useAuth } from '../../../../hooks/authHooks';
 import { useApplicationStore } from '../../../../hooks/useApplicationStore';
 import { useFqn } from '../../../../hooks/useFqn';
+import { getEntityName } from '../../../../utils/EntityNameUtils';
 import Chip from '../../../common/Chip/Chip.component';
 import { PersonaSelectableList } from '../../../MyData/Persona/PersonaSelectableList/PersonaSelectableList.component';
 
@@ -56,9 +57,12 @@ const UserProfilePersonas = ({
 
   const handleDefaultPersonaUpdate = useCallback(
     async (defaultPersona?: EntityReference) => {
-      await updateUserDetails({ defaultPersona }, 'defaultPersona');
+      // Clearing a team default stores nothing, so the team persona would come straight back.
+      if (defaultPersona || !activeDefaultPersona?.inherited) {
+        await updateUserDetails({ defaultPersona }, 'defaultPersona');
+      }
     },
-    [updateUserDetails]
+    [activeDefaultPersona, updateUserDetails]
   );
 
   const combinedPersonas = useMemo(() => {
@@ -116,10 +120,25 @@ const UserProfilePersonas = ({
             noDataPlaceholder={t('message.no-default-persona')}
           />
         </div>
+        {/* The server marks a default that comes from the user's team, not their own choice. */}
+        {activeDefaultPersona?.inherited && (
+          <Typography
+            className="tw:mb-2.5 tw:ml-8"
+            color="secondary"
+            data-testid="default-persona-inherited"
+            size="text-xs">
+            {isLoggedInUser
+              ? t('message.default-persona-inherited-description')
+              : t('message.default-persona-inherited-description-of-user', {
+                  name: getEntityName(userData),
+                })}
+          </Typography>
+        )}
       </>
     ),
     [
       activeDefaultPersona,
+      isLoggedInUser,
       userData,
       hasEditPermission,
       combinedPersonas,
@@ -164,6 +183,31 @@ const UserProfilePersonas = ({
           noDataPlaceholder={t('message.no-persona-assigned')}
         />
       </div>
+
+      <Box align="center" className="tw:mb-2 tw:w-full" gap={2}>
+        <Box
+          align="center"
+          className="tw:m-0.5 tw:size-4 tw:shrink-0"
+          justify="center">
+          <PersonaIcon aria-hidden size={16} />
+        </Box>
+        <Typography size="text-sm" weight="medium">
+          {t('label.inherited-entity', { entity: t('label.persona-plural') })}
+        </Typography>
+      </Box>
+      <Box className="tw:mb-2.5" data-testid="inherited-persona-chip" gap={2}>
+        <Box align="center" className="tw:m-0.5" justify="center">
+          <Divider className="tw:mx-2 tw:h-full" orientation="vertical" />
+        </Box>
+        <Chip
+          showNoDataPlaceholder
+          data={userData.inheritedPersonas ?? []}
+          entityType={EntityType.PERSONA}
+          noDataPlaceholder={t('label.no-entity', {
+            entity: t('label.persona-plural'),
+          })}
+        />
+      </Box>
 
       {/** Default persona**/}
       {defaultPersonaRender}

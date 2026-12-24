@@ -1,10 +1,10 @@
 # ODPS export defaults a missing data product type to DATASET
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-01 (initial)
+- **Revisions:** v1 2026-12-01 (initial) · v2 2026-12-23 (ODPS `status` comes from `entityStatus`)
 - **Deciders:** OpenMetadata maintainers
 - **Guard:** `ODPSConverterTest`, `DataProductResourceIT`
-- **Related:** [#38733](https://github.com/open-metadata/OpenMetadata/issues/38733)
+- **Related:** [#38733](https://github.com/open-metadata/OpenMetadata/issues/38733), ADR:2026-12-22-odps-status-follows-the-data-product-entity-status
 
 ## Context
 
@@ -33,3 +33,11 @@ Every data product exports a document with a type. `dataset` on an untyped produ
 not a classification its owner chose. Importing an exported document stores the type it carries,
 so an untyped product that is exported and imported again becomes `DATASET`. Revisit if
 `dataProductType` gains a schema default or becomes required on create.
+
+## Amendment
+
+v2 (2026-12-23): the data product `lifecycleStage` field is removed, and the export now maps the
+product's `entityStatus` to the ODPS `status`
+(ADR:2026-12-22-odps-status-follows-the-data-product-entity-status). The Context's statement that
+`status` comes from `lifecycleStage` no longer holds; `status` is still always present, because
+every data product has an `entityStatus`. The decision on a missing `dataProductType` is unchanged.

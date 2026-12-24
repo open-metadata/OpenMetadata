@@ -191,6 +191,7 @@ const BotTokenSection: React.FC<BotTokenSectionProps> = ({
             <Box align="start" direction="row" gap={2}>
               <Input
                 isReadOnly
+                aria-label={t('label.token')}
                 className="tw:flex-1"
                 data-testid="token"
                 type="password"
@@ -249,6 +250,7 @@ const BotTokenSection: React.FC<BotTokenSectionProps> = ({
                 {t('label.token-expiration')}
               </Typography>
               <Select
+                aria-label={t('label.token-expiration')}
                 data-testid="token-expiry"
                 items={tokenExpiryOptions}
                 selectedKey={selectedExpiry}

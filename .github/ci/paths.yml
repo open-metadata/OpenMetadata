@@ -9,7 +9,10 @@ java-checkstyle:
   - 'scripts/ci_plan.py'
   - '.github/actions/java-checkstyle/**'
   - '.github/actions/java-backend-report/**'
+  - '.github/scripts/check_java_test_guardrails.py'
   - '.github/scripts/summarize_surefire.py'
+  - 'openmetadata-service/src/test/resources/test-guardrails/**'
+  - 'openmetadata-integration-tests/src/test/resources/test-guardrails/**'
 java-unit:
   - '.github/workflows/ci-pr.yml'
   - '.github/workflows/ci-merge-queue.yml'
@@ -80,6 +83,8 @@ java-integration:
   - 'bootstrap/**'
   - '.github/scripts/classify_test_outcome.py'
   - '.github/scripts/configure_docker_storage.sh'
+  - '.github/scripts/select_java_it_shard.py'
+  - '.github/java-tests/it-timings.json'
   - '.github/actions/hydrate-maven-cache/**'
   - '.github/workflows/ci-pr.yml'
   - '.github/workflows/ci-merge-queue.yml'
@@ -165,7 +170,16 @@ python-backend:
   - .github/scripts/python_ci_diagnostics.sh
 airflow-apis:
   - openmetadata-airflow-apis/**/!(*.md)
+  - openmetadata-airflow-apis/pyproject.toml
+  - openmetadata-airflow-apis/runtime-constraints.txt
   - .github/actions/python-airflow-apis/**
+  - ingestion/setup.py
+  - ingestion/pyproject.toml
+  - ingestion/uv.lock
+  - ingestion/Makefile
+  - scripts/airflow_runtime.py
+  - scripts/python_tools.py
+  - .github/actions/setup-uv/**
 python-static:
   - scripts/update_version.py
   - .github/scripts/tests/test_python_ci.py
@@ -174,6 +188,8 @@ ui:
   - openmetadata-ui/src/main/resources/ui/**
   - openmetadata-ui-core-components/src/main/resources/ui/**
   - openmetadata-spec/src/main/resources/json/schema/**
+  # The UI generates its FQN parser from these grammars and type-checks it.
+  - openmetadata-spec/src/main/antlr4/**
   - .github/ci/paths.yml
   - .github/actions/ci-status-gate/**
   - .github/actions/setup-ui/**
@@ -201,6 +217,7 @@ ui-unit:
   - openmetadata-ui-core-components/src/main/resources/ui/package.json
   - openmetadata-ui-core-components/src/main/resources/ui/yarn.lock
   - openmetadata-ui-core-components/src/main/resources/ui/vite.config.ts
+  - openmetadata-spec/src/main/antlr4/**
   - .github/ci/paths.yml
   - .github/workflows/ci-pr.yml
   - .github/workflows/ci-merge-queue.yml
@@ -236,16 +253,26 @@ ci-rules:
   - ".github/ci/**"
   - ".github/workflows/**"
   - ".github/scripts/check_pr_workflow_security.py"
+  - ".github/scripts/check_java_test_guardrails.py"
   - ".github/scripts/configure_docker_storage.sh"
   - ".github/scripts/nightly_summary.py"
   - ".github/scripts/prune_ghcr_package.py"
+  - ".github/scripts/refresh_java_it_timings.py"
+  - ".github/scripts/select_java_it_shard.py"
   - ".github/scripts/summarize_surefire.py"
   - ".github/scripts/validate_ci_rules.sh"
+  - ".github/scripts/tests/test_pr_auto_assign.py"
   - ".github/scripts/tests/test_pr_workflow_security.py"
+  - ".github/scripts/tests/test_java_test_guardrails.py"
   - ".github/scripts/tests/test_prune_ghcr_package.py"
+  - ".github/scripts/tests/test_refresh_java_it_timings.py"
+  - ".github/scripts/tests/test_select_java_it_shard.py"
   - ".github/scripts/tests/test_summarize_surefire.py"
   - ".github/scripts/tests/test_validate_json_yaml.py"
   - ".github/scripts/tests/test_ci_speed_*.py"
+  - ".github/java-tests/it-timings.json"
+  - "openmetadata-service/src/test/resources/test-guardrails/service-test-baseline.json"
+  - "openmetadata-integration-tests/src/test/resources/test-guardrails/it-test-baseline.json"
   - "scripts/ci_plan.py"
   - "scripts/python_tools.py"
   - "scripts/validate_json_yaml.*"

@@ -163,7 +163,7 @@ describe('Table variant', () => {
     expect(container()).toHaveClass(
       'tw:bg-primary_alt',
       'tw:dark:border-primary',
-      'tw:[&_tbody:not(table_table_tbody):not([data-empty])>tr:hover>td]:bg-primary_hover'
+      'tw:[&_tbody:not(table_table_tbody):not([data-empty])>tr:not([data-no-hover]):hover>td]:bg-primary_hover'
     );
   });
 
@@ -182,6 +182,27 @@ describe('Table variant', () => {
 
     expect(populated.querySelector('tbody')).not.toHaveAttribute('data-empty');
     expect(empty.querySelector('tbody')).toHaveAttribute('data-empty');
+  });
+});
+
+describe('Table highlightRowOnHover', () => {
+  const bodyRow = () => screen.getAllByRole('row')[1];
+
+  it('tints a row on hover by default', () => {
+    renderTable();
+
+    expect(bodyRow()).toHaveClass('tw:[&:hover]:bg-secondary');
+    expect(bodyRow()).not.toHaveAttribute('data-no-hover');
+  });
+
+  // A read-only table has no row action, so a hover tint promises a click
+  // that does nothing.
+  it('drops the row hover and opts out of the muted hover when false', () => {
+    renderTable({ highlightRowOnHover: false, variant: 'muted' });
+
+    expect(bodyRow()).not.toHaveClass('tw:[&:hover]:bg-secondary');
+    expect(bodyRow().className).not.toContain(':hover]');
+    expect(bodyRow()).toHaveAttribute('data-no-hover');
   });
 });
 
@@ -353,7 +374,7 @@ describe('TableCard theme roles', () => {
       'tw:after:outline-secondary',
       'tw:dark:after:outline-primary',
       'tw:dark:[&_table:not(table_table)]:bg-primary_alt',
-      'tw:[&_tbody:not(table_table_tbody):not([data-empty])>tr:hover>td]:bg-primary_hover',
+      'tw:[&_tbody:not(table_table_tbody):not([data-empty])>tr:not([data-no-hover]):hover>td]:bg-primary_hover',
       // Clamped markdown must fade into the muted row, not the surface.
       'tw:dark:[&_tbody:not(table_table_tbody)]:[--markdown-clamp-fade-color:var(--tw-color-bg-secondary)]!'
     );

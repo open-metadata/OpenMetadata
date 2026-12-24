@@ -494,11 +494,21 @@ export interface PipelineServiceClientConfiguration {
      */
     keyId?: string;
     /**
-     * RSA Private Key File Path
+     * Algorithm-neutral alias for Private Key File Path (PKCS#8 DER; supports RSA and ML-DSA
+     * keys). Takes precedence over rsaprivateKeyFilePath when set.
+     */
+    privateKeyFilePath?: string;
+    /**
+     * Algorithm-neutral alias for Public Key File Path (X.509 DER; supports RSA and ML-DSA
+     * keys). Takes precedence over rsapublicKeyFilePath when set.
+     */
+    publicKeyFilePath?: string;
+    /**
+     * Private Key File Path (PKCS#8 DER; supports RSA and ML-DSA keys)
      */
     rsaprivateKeyFilePath?: string;
     /**
-     * RSA Public Key File Path
+     * Public Key File Path (X.509 DER; supports RSA and ML-DSA keys)
      */
     rsapublicKeyFilePath?: string;
     /**
@@ -843,6 +853,10 @@ export interface PipelineServiceClientConfiguration {
      * One toggle per surface that returns metadata. A surface left out is not enforced.
      */
     policyEnforcement?: PolicyEnforcement;
+    /**
+     * Settings for finding and judging conflicting definitions.
+     */
+    conflicts?: Conflicts;
     /**
      * Minimum evidence before a fix is proposed.
      */
@@ -2116,6 +2130,22 @@ export interface Aws {
      */
     serviceName?: string;
     [property: string]: any;
+}
+
+/**
+ * Settings for finding and judging conflicting definitions.
+ */
+export interface Conflicts {
+    /**
+     * Maximum new definition pairs the conflict judge assesses per analysis run. Pairs over the
+     * cap wait for later runs, and 0 turns judging off.
+     */
+    maxJudgedPerRun?: number;
+    /**
+     * Maximum changed definitions the look-alike search reads per analysis run. Remaining
+     * definitions are searched in later runs, and 0 turns look-alike search off.
+     */
+    maxSearchedPerRun?: number;
 }
 
 /**

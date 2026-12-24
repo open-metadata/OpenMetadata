@@ -54,10 +54,14 @@ import {
 } from '../../constants/constants';
 import {
   entitySortingFields,
+  EXPLORE_MAX_VISIBLE_FILTERS,
   SUPPORTED_EMPTY_FILTER_FIELDS,
   TAG_FQN_KEY,
 } from '../../constants/explore.constants';
-import { EntityFields } from '../../enums/AdvancedSearch.enum';
+import {
+  EntityFields,
+  EntityReferenceFields,
+} from '../../enums/AdvancedSearch.enum';
 import { EntityType } from '../../enums/entity.enum';
 import { SearchIndex } from '../../enums/search.enum';
 import { useIsAiMode } from '../../hooks/useAppMode';
@@ -90,7 +94,11 @@ import {
 import Loader from '../common/Loader/Loader';
 import ResizableLeftPanels from '../common/ResizablePanels/ResizableLeftPanels';
 import CustomPropertyQuickFilter from '../discovery/explore/CustomPropertyQuickFilter/CustomPropertyQuickFilter';
-import { getCustomPropertyFilterText } from '../discovery/explore/CustomPropertyQuickFilter/CustomPropertyQuickFilter.utils';
+import {
+  getCustomPropertyFilterText,
+  hasCustomPropertyFields,
+  isCustomPropertyFilterOnBar,
+} from '../discovery/explore/CustomPropertyQuickFilter/CustomPropertyQuickFilter.utils';
 import {
   ExploreProps,
   ExploreQuickFilterField,
@@ -218,9 +226,11 @@ const ExploreExportScopeModal = ({
               'tw:sm:px-6 tw:sm:pt-4 tw:*:font-medium! tw:*:leading-[22px]!',
               'tw:*:text-black/85! tw:dark:border-subtle tw:dark:*:text-primary!'
             )}>
-            <div className="tw:text-md" data-testid="export-scope-modal-title">
+            <Dialog.Title
+              data-testid="export-scope-modal-title"
+              weight="medium">
               {title}
-            </div>
+            </Dialog.Title>
           </Dialog.Header>
           <Dialog.Content className="tw:gap-0 tw:px-6 tw:py-6 tw:sm:px-6">
             {isAllAssetsLimitExceeded && (
@@ -378,6 +388,7 @@ interface ExploreFilterStatusRowProps {
   customPropertyFilterText?: string;
   onClearCustomPropertyFilter: () => void;
   onEditCustomPropertyFilter: () => void;
+  resultCount?: number;
   t: (key: string) => string;
 }
 
@@ -398,13 +409,14 @@ const ExploreFilterStatusRow = ({
   customPropertyFilterText,
   onClearCustomPropertyFilter,
   onEditCustomPropertyFilter,
+  resultCount,
   t,
 }: ExploreFilterStatusRowProps) => {
   const isAiMode = useIsAiMode();
 
   return (
     <>
-      {shouldShowQueryFilterChips && (
+      {(shouldShowQueryFilterChips || resultCount !== undefined) && (
         <div className="tw:relative tw:max-w-full tw:min-h-px tw:flex-[0_0_100%]">
           <ExploreQueryFilterChips
             browseFields={browseFields}
@@ -415,6 +427,7 @@ const ExploreFilterStatusRow = ({
             }
             fields={quickFilterFields}
             hasNonChipFilter={hasNonChipFilter}
+            resultCount={resultCount}
             onClearAll={clearFilters}
             onRemoveBrowseLevel={handleRemoveBrowseLevel}
             onRemoveValue={handleRemoveQuickFilterValue}
@@ -463,7 +476,6 @@ interface ExploreResultsPanelProps {
   handleSummaryPanelDisplay: (
     details: SearchedDataProps['data'][number]['_source']
   ) => void;
-  hasActiveFilters: boolean;
   showSummaryPanel: boolean;
   entityDetails?: SearchedDataProps['data'][number]['_source'];
   showRankingDetails?: boolean;
@@ -488,7 +500,6 @@ interface ExploreResultsListPanelProps {
   handleSummaryPanelDisplay: (
     details: SearchedDataProps['data'][number]['_source']
   ) => void;
-  hasActiveFilters: boolean;
   showSummaryPanel: boolean;
   entityDetails?: SearchedDataProps['data'][number]['_source'];
   showRankingDetails?: boolean;
@@ -508,7 +519,6 @@ const ExploreResultsListPanel = ({
   additionalSearchResults,
   parsedSearch,
   handleSummaryPanelDisplay,
-  hasActiveFilters,
   showSummaryPanel,
   entityDetails,
   showRankingDetails,
@@ -519,6 +529,8 @@ const ExploreResultsListPanel = ({
   handleExplorePageChange,
   handleExplorePageSizeChange,
 }: ExploreResultsListPanelProps) => {
+  const isAiMode = useIsAiMode();
+
   return (
     <div className="h-full tw:flex tw:min-w-[300px] tw:flex-1 tw:flex-col tw:overflow-hidden tw:rounded-xl explore-main-card">
       <CoreCard className="tw:min-h-0 tw:flex-1 tw:rounded-b-none tw:border-b-0 tw:border-utility-gray-blue-100 tw:dark:border-subtle">
@@ -529,11 +541,9 @@ const ExploreResultsListPanel = ({
               data={searchResults?.hits.hits ?? []}
               filter={parsedSearch}
               handleSummaryPanelDisplay={handleSummaryPanelDisplay}
-              isFilterSelected={hasActiveFilters}
               isSummaryPanelVisible={showSummaryPanel}
               selectedEntityId={entityDetails?.id || ''}
               showRankingDetails={showRankingDetails}
-              showResultCount={hasActiveFilters}
               totalValue={totalValue}
             />
           ) : (
@@ -547,6 +557,9 @@ const ExploreResultsListPanel = ({
           page={validCurrentPage}
           pageSize={pageSize}
           pageSizeOptions={LIST_PAGE_SIZE_OPTIONS}
+          // Two fewer page buttons keep page, pages and records on one row
+          // in the AI-mode results column (~450px wide at 1512px).
+          siblingCount={isAiMode ? 0 : 1}
           total={totalPages}
           onPageChange={handleExplorePageChange}
           onPageSizeChange={handleExplorePageSizeChange}
@@ -565,7 +578,6 @@ const ExploreResultsPanel = ({
   additionalSearchResults,
   parsedSearch,
   handleSummaryPanelDisplay,
-  hasActiveFilters,
   showSummaryPanel,
   entityDetails,
   showRankingDetails,
@@ -589,7 +601,6 @@ const ExploreResultsPanel = ({
         handleExplorePageChange={handleExplorePageChange}
         handleExplorePageSizeChange={handleExplorePageSizeChange}
         handleSummaryPanelDisplay={handleSummaryPanelDisplay}
-        hasActiveFilters={hasActiveFilters}
         isElasticSearchIssue={isElasticSearchIssue}
         loading={loading}
         pageSize={pageSize}
@@ -733,6 +744,25 @@ const ExploreV1: React.FC<ExploreProps> = ({
     : '';
   const [isCustomPropertyFilterOpen, setIsCustomPropertyFilterOpen] =
     useState(false);
+  const isAiMode = useIsAiMode();
+  const showCustomPropertyFilter = isCustomPropertyFilterOnBar({
+    isAiMode,
+    hasValue: Boolean(customPropertyFilter),
+    isOpen: isCustomPropertyFilterOpen,
+  });
+  const moreFilterItems = useMemo(
+    () =>
+      !showCustomPropertyFilter && hasCustomPropertyFields(config)
+        ? [
+            {
+              key: EntityReferenceFields.EXTENSION,
+              label: t('label.custom-property-plural'),
+              onSelect: () => setIsCustomPropertyFilterOpen(true),
+            },
+          ]
+        : [],
+    [showCustomPropertyFilter, config, t]
+  );
   const customPropertyFilterText = useMemo(
     () => getCustomPropertyFilterText(customPropertyFilter, config),
     [customPropertyFilter, config]
@@ -763,6 +793,13 @@ const ExploreV1: React.FC<ExploreProps> = ({
       customPropertyFilter,
     ]
   );
+
+  // The count follows the filters into the QUERY row; browse mode shows none.
+  const resultCount = useMemo(() => {
+    const isCountable = hasActiveFilters && !loading && !isElasticSearchIssue;
+
+    return isCountable && totalValue > 0 ? totalValue : undefined;
+  }, [hasActiveFilters, loading, isElasticSearchIssue, totalValue]);
   const pageResultCount = useMemo(
     () => searchResults?.hits?.hits?.length ?? 0,
     [searchResults]
@@ -1306,12 +1343,14 @@ const ExploreV1: React.FC<ExploreProps> = ({
               immediateApply
               showSelectedCounts
               additionalActions={
-                <CustomPropertyQuickFilter
-                  isOpen={isCustomPropertyFilterOpen}
-                  value={customPropertyFilter}
-                  onApply={onChangeCustomPropertyFilter}
-                  onOpenChange={setIsCustomPropertyFilterOpen}
-                />
+                showCustomPropertyFilter && (
+                  <CustomPropertyQuickFilter
+                    isOpen={isCustomPropertyFilterOpen}
+                    value={customPropertyFilter}
+                    onApply={onChangeCustomPropertyFilter}
+                    onOpenChange={setIsCustomPropertyFilterOpen}
+                  />
+                )
               }
               aggregations={aggregations}
               defaultQueryFilter={
@@ -1320,6 +1359,10 @@ const ExploreV1: React.FC<ExploreProps> = ({
               fields={quickFilterFields}
               fieldsWithNullValues={SUPPORTED_EMPTY_FILTER_FIELDS}
               index={activeTabKey}
+              maxVisibleFields={
+                isAiMode ? EXPLORE_MAX_VISIBLE_FILTERS : undefined
+              }
+              moreFilterItems={moreFilterItems}
               showDeleted={showDeleted}
               onAdvanceSearch={() => toggleModal(true)}
               onChangeShowDeleted={onChangeShowDeleted}
@@ -1415,6 +1458,7 @@ const ExploreV1: React.FC<ExploreProps> = ({
             hasNonChipFilter={hasNonChipFilter}
             isElasticSearchIssue={isElasticSearchIssue}
             quickFilterFields={quickFilterFields}
+            resultCount={resultCount}
             searchQueryParam={searchQueryParam}
             shouldShowQueryFilterChips={shouldShowQueryFilterChips}
             sqlQuery={sqlQuery}
@@ -1455,7 +1499,6 @@ const ExploreV1: React.FC<ExploreProps> = ({
                 handleExplorePageChange={handleExplorePageChange}
                 handleExplorePageSizeChange={handleExplorePageSizeChange}
                 handleSummaryPanelDisplay={handleSummaryPanelDisplay}
-                hasActiveFilters={hasActiveFilters}
                 isElasticSearchIssue={isElasticSearchIssue}
                 loading={loading}
                 pageSize={pageSize}

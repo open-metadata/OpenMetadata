@@ -28,6 +28,8 @@ import org.openmetadata.it.util.CustomPropertyTestSupport;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.classification.CreateClassification;
 import org.openmetadata.schema.api.classification.CreateTag;
@@ -67,8 +69,10 @@ import org.openmetadata.service.Entity;
  * <p>These are backend index assertions (via {@link SearchClient}) with no browser interaction, so
  * they belong in the {@code search-it} suite rather than the Playwright {@code ui-it} suite.
  */
+// The catalog Tag entity is imported here, so the JUnit tag is written in full.
+@org.junit.jupiter.api.Tag(TestLane.SEARCH_CLUSTER)
 @Execution(ExecutionMode.SAME_THREAD)
-@ResourceLock(value = "SEARCH_INDEX_APP", mode = ResourceAccessMode.READ_WRITE)
+@ResourceLock(value = SharedResourceLocks.SEARCH_INDEX_APP, mode = ResourceAccessMode.READ_WRITE)
 class ReindexDocSurvivalIT {
 
   private static final String ORIGINAL_DISPLAY_NAME = "CLV";

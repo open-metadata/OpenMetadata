@@ -87,6 +87,36 @@ export const searchPage = <T>(items: T[], url: URL) => {
 
 export type RecordedCall = URL;
 
+interface Labelled {
+  name?: string;
+  displayName?: string;
+}
+
+const shownLabel = (item: unknown) => {
+  const { name = '', displayName } = item as Labelled;
+
+  return (displayName?.trim() || name).toLowerCase();
+};
+
+/**
+ * The list endpoints' `sortBy=displayName` order: the label shown (display
+ * name, else name), ties broken on name. Without it the items keep their order.
+ */
+const inRequestedOrder = <T>(items: T[], url: URL) => {
+  if (url.searchParams.get('sortBy') !== 'displayName') {
+    return items;
+  }
+  const sorted = [...items].sort(
+    (a, b) =>
+      shownLabel(a).localeCompare(shownLabel(b)) ||
+      ((a as Labelled).name ?? '').localeCompare((b as Labelled).name ?? '')
+  );
+
+  return url.searchParams.get('sortOrder') === 'desc'
+    ? sorted.reverse()
+    : sorted;
+};
+
 /** GET handler that serves a cursor-paged list and records every request. */
 export const serveList = <T>(
   path: string,
@@ -101,7 +131,7 @@ export const serveList = <T>(
         calls.push(url);
       }
 
-      return HttpResponse.json(cursorPage(items, url));
+      return HttpResponse.json(cursorPage(inRequestedOrder(items, url), url));
     })
   );
 

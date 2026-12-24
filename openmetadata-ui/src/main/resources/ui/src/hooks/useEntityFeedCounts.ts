@@ -18,12 +18,12 @@ import { EntityType } from '../enums/entity.enum';
 import { FeedCounts } from '../interface/feed.interface';
 import {
   buildFeedCounts,
+  ENTITY_FEED_COUNTS_QUERY_KEY,
   fetchEntityActivityCounts,
   fetchEntityTaskCounts,
+  getEntityTaskCountsQueryKey,
 } from '../utils/FeedUtilsPure';
 import { showErrorToast } from '../utils/ToastUtils';
-
-const ENTITY_FEED_COUNTS_QUERY_KEY = ['entityFeedCounts'];
 
 const NO_TASKS = { openTaskCount: 0, closedTaskCount: 0, totalTasksCount: 0 };
 const NO_ACTIVITY = { conversationCount: 0, activityCount: 0 };
@@ -49,10 +49,7 @@ export const useEntityFeedCounts = (
   const queryClient = useQueryClient();
   const isEnabled = enabled && Boolean(fqn);
   const isActivityEnabled = isEnabled && includeActivity;
-  const tasksKey = useMemo(
-    () => [...ENTITY_FEED_COUNTS_QUERY_KEY, 'tasks', fqn],
-    [fqn]
-  );
+  const tasksKey = useMemo(() => getEntityTaskCountsQueryKey(fqn), [fqn]);
   const activityKey = useMemo(
     () => [...ENTITY_FEED_COUNTS_QUERY_KEY, 'activity', entityType, fqn],
     [entityType, fqn]

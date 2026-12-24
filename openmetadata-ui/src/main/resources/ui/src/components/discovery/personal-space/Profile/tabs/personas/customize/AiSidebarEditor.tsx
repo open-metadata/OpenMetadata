@@ -227,13 +227,19 @@ const AiSidebarEditor = ({
             className="tw:w-full tw:justify-between tw:group"
             direction="row">
             <Box align="center" direction="row" gap={2}>
-              {isSubNavRow ? null : (
-                <Tree.DragButton
-                  aria-label={t('label.move')}
-                  className="tw:opacity-0 tw:group-hover:opacity-100 tw:focus-visible:opacity-100"
-                  data-testid="ai-sidebar-drag-handle"
-                />
-              )}
+              {/* React Aria requires a drag slot on every row of a drag-enabled
+                  Tree; sub-nav rows keep their module's order, so theirs is
+                  disabled and hidden. */}
+              <Tree.DragButton
+                aria-label={t('label.move')}
+                className={
+                  isSubNavRow
+                    ? 'tw:invisible'
+                    : 'tw:opacity-0 tw:group-hover:opacity-100 tw:focus-visible:opacity-100'
+                }
+                data-testid="ai-sidebar-drag-handle"
+                isDisabled={isSubNavRow}
+              />
               {Icon && (
                 <Icon className="tw:text-fg-tertiary" height={20} width={20} />
               )}

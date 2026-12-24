@@ -20,7 +20,7 @@
         
         <!-- Java Operator SDK version. Each JOSDK release is built on one fabric8 major
              (5.7 on fabric8 8), so move it together with fabric8.version in the root pom. -->
-        <java-operator-sdk.version>5.7.0</java-operator-sdk.version>
+        <java-operator-sdk.version>5.7.1</java-operator-sdk.version>
         <skipBootJar>false</skipBootJar>
     </properties>
     
@@ -246,7 +246,7 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
-                <version>3.6.1</version>
+                <version>3.7.0</version>
                 <configuration>
                     <includes>
                         <include>**/*Test.java</include>
@@ -258,7 +258,7 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-failsafe-plugin</artifactId>
-                <version>3.6.1</version>
+                <version>3.7.0</version>
             </plugin>
         </plugins>
     </build>

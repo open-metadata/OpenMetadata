@@ -89,6 +89,8 @@ import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.UpdateByQueryOutcome;
 import org.openmetadata.service.search.UpdateByQueryReconciler;
 import org.openmetadata.service.search.security.ContextMemorySearchVisibility;
+import org.openmetadata.service.search.security.RBACConditionEvaluator;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.workflows.searchIndex.ReindexingUtil;
 
 /**
@@ -106,6 +108,7 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
   private final ElasticsearchAsyncClient asyncClient;
   private final boolean isAsyncClientAvailable;
   private final ObjectMapper objectMapper = new ObjectMapper();
+  private final RBACConditionEvaluator rbacConditionEvaluator;
 
   // Cap on how long a realtime bulk write blocks the (post-commit, request-thread) caller so a
   // stalled search backend can't hold the thread indefinitely; the async result is still handled.
@@ -113,11 +116,21 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
   private static final int MAX_DELETE_ATTEMPTS = 3;
 
   public ElasticSearchEntityManager(ElasticsearchClient client) {
+    this(client, null);
+  }
+
+  /**
+   * {@code rbacConditionEvaluator} renders a caller's policies into the reads that take an
+   * {@link AccessScope}; without one, a caller whose policies Search enforces reads nothing.
+   */
+  public ElasticSearchEntityManager(
+      ElasticsearchClient client, RBACConditionEvaluator rbacConditionEvaluator) {
     this.client = client;
     this.isClientAvailable = client != null;
     this.asyncClient =
         this.isClientAvailable ? new ElasticsearchAsyncClient(this.client._transport()) : null;
     this.isAsyncClientAvailable = this.asyncClient != null;
+    this.rbacConditionEvaluator = rbacConditionEvaluator;
   }
 
   @Override
@@ -310,7 +323,13 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
 
   private static DeleteByQueryRequest deleteRequest(List<String> indexNames, Query query) {
     return DeleteByQueryRequest.of(
-        d -> d.index(indexNames).query(query).conflicts(Conflicts.Proceed).refresh(true));
+        d ->
+            d.index(indexNames)
+                .query(query)
+                // A staged index in the targets can be dropped just before this runs.
+                .ignoreUnavailable(true)
+                .conflicts(Conflicts.Proceed)
+                .refresh(true));
   }
 
   /**
@@ -321,7 +340,7 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
   private void deleteWithRetry(DeleteByQueryRequest request) throws IOException {
     for (int attempt = 1; attempt <= MAX_DELETE_ATTEMPTS; attempt++) {
       if (attempt > 1) {
-        client.indices().refresh(r -> r.index(request.index()));
+        client.indices().refresh(r -> r.index(request.index()).ignoreUnavailable(true));
       }
       DeleteByQueryResponse response = client.deleteByQuery(request);
       LOG.info(
@@ -622,6 +641,9 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
         u ->
             u.index(indexNames)
                 .query(exactFieldQuery(fieldAndValue))
+                // A staged index in the targets can be dropped just before this runs; skip it
+                // rather than fail the update for the live indexes.
+                .ignoreUnavailable(true)
                 .conflicts(Conflicts.Proceed)
                 .waitForCompletion(false)
                 .slices(s -> s.computed(SlicesCalculation.Auto))
@@ -1173,6 +1195,7 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
         client.search(
             s ->
                 s.index(indexNames)
+                    .ignoreUnavailable(true)
                     .size(0)
                     .query(query)
                     .aggregations(
@@ -1679,7 +1702,8 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
       int limit,
       int from,
       int size,
-      boolean deleted)
+      boolean deleted,
+      AccessScope scope)
       throws IOException {
     SearchSchemaEntityRelationshipResult result = new SearchSchemaEntityRelationshipResult();
     result.setData(
@@ -1693,7 +1717,15 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
         Entity.getSearchRepository().getIndexOrAliasName(SearchClient.TABLE_SEARCH_INDEX);
     SearchResponse<JsonData> searchResponse =
         EsUtils.searchEntitiesWithLimitOffset(
-            client, tableIndex, finalQueryFilter, offset, limit, deleted);
+            client,
+            tableIndex,
+            finalQueryFilter,
+            offset,
+            limit,
+            deleted,
+            query ->
+                ElasticRbacQueries.withAccessPolicies(
+                    query, scope.subjectOrNull(), rbacConditionEvaluator));
     int total = 0;
     if (searchResponse == null
         || searchResponse.hits() == null

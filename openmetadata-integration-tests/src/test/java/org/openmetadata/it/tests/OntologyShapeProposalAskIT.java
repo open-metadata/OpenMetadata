@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.admin;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.declare;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.declareKey;
@@ -38,8 +39,10 @@ import static org.openmetadata.it.tests.OntologyShapeCheckProposalIT.release;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.util.RdfAccessFixtures;
@@ -78,6 +81,40 @@ class OntologyShapeProposalAskIT extends BaseOntologyApprovalIT {
     final List<String> names = new ArrayList<>();
     task.path("assignees").forEach(assignee -> names.add(assignee.path("name").asText()));
     return names;
+  }
+
+  private static Set<String> platformAdminNames() {
+    final Set<String> names = new HashSet<>();
+    String after = null;
+    do {
+      final String path =
+          after == null
+              ? "/v1/users?isAdmin=true&limit=1000"
+              : "/v1/users?isAdmin=true&limit=1000&after=" + after;
+      final JsonNode page =
+          JsonUtils.readTree(admin().getHttpClient().executeForString(HttpMethod.GET, path, null));
+      page.path("data").forEach(user -> names.add(user.path("name").asText()));
+      after = page.path("paging").path("after").asText(null);
+    } while (!nullOrEmpty(after));
+    return names;
+  }
+
+  private static void assertAdminFallback(
+      final List<String> assigned, final Set<String> knownAdmins) {
+    assertTrue(
+        assigned.contains(Entity.ADMIN_USER_NAME),
+        "expected admin fallback to include " + Entity.ADMIN_USER_NAME + ": " + assigned);
+    for (final String name : assigned) {
+      if (!knownAdmins.contains(name)) {
+        final JsonNode user =
+            JsonUtils.readTree(
+                admin()
+                    .getHttpClient()
+                    .executeForString(
+                        HttpMethod.GET, "/v1/users/name/" + name + "?include=all", null));
+        assertTrue(user.path("isAdmin").asBoolean(), "non-admin assigned on fallback: " + name);
+      }
+    }
   }
 
   private static void ownedBy(final String path, final String type, final EntityReference owner) {
@@ -216,10 +253,12 @@ class OntologyShapeProposalAskIT extends BaseOntologyApprovalIT {
       declareKey(fixture, "accounts", List.of("id"), "email");
       declare(
           ontology, fixture, "AccountShape", "Account", listed(fixture), ranged(fixture, "120"));
+      final Set<String> knownAdmins = platformAdminNames();
       release(ns, ontology);
+      knownAdmins.addAll(platformAdminNames());
       final OntologyConcept account = fixture.type("Account");
       for (final JsonNode task : openTasks(account)) {
-        assertEquals(List.of("admin"), assignees(task));
+        assertAdminFallback(assignees(task), knownAdmins);
       }
 
       final EntityReference ontologyOwner =
@@ -392,7 +431,9 @@ class OntologyShapeProposalAskIT extends BaseOntologyApprovalIT {
   private static void activateAs(
       final OpenMetadataClient activator, final TestNamespace ns, final Ontology ontology) {
     final OntologyRelease release = capture(ontology);
-    final var review = submit(ns, Entity.ONTOLOGY_RELEASE, release.getFullyQualifiedName());
+    // Only the requester or the deciding reviewer may publish a reviewed release first.
+    final var review =
+        submitAs(activator, ns, Entity.ONTOLOGY_RELEASE, release.getFullyQualifiedName());
     SdkClients.user1Client()
         .tasks()
         .resolve(review.getId().toString(), decision(TaskResolutionType.Approved));

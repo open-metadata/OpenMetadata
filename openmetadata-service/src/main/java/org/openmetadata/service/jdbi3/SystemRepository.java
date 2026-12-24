@@ -75,6 +75,7 @@ import org.openmetadata.schema.configuration.LLMEmbeddingsConfig;
 import org.openmetadata.schema.configuration.LLMGoogleConfig;
 import org.openmetadata.schema.configuration.LLMOpenAIConfig;
 import org.openmetadata.schema.configuration.LLMProvider;
+import org.openmetadata.schema.configuration.RbacPreferences;
 import org.openmetadata.schema.configuration.SecurityConfiguration;
 import org.openmetadata.schema.configuration.WorkflowSettings;
 import org.openmetadata.schema.email.SmtpSettings;
@@ -133,6 +134,8 @@ import org.openmetadata.service.logstorage.LogStorageFactory;
 import org.openmetadata.service.logstorage.LogStorageInterface;
 import org.openmetadata.service.migration.MigrationValidationClient;
 import org.openmetadata.service.monitoring.ServicesStatusJobHandler;
+import org.openmetadata.service.rdf.KnowledgeGraphAccess;
+import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.resources.settings.SettingsHooks;
 import org.openmetadata.service.search.IndexMappingVersionTracker;
@@ -163,6 +166,8 @@ import org.openmetadata.service.security.auth.validator.OidcDiscoveryValidator;
 import org.openmetadata.service.security.auth.validator.OktaAuthValidator;
 import org.openmetadata.service.security.auth.validator.SamlIdpCertificateGate;
 import org.openmetadata.service.security.auth.validator.SamlValidator;
+import org.openmetadata.service.security.jwt.JWTTokenGenerator;
+import org.openmetadata.service.security.jwt.JwtSigningKey;
 import org.openmetadata.service.seeding.EssentialSeedReport;
 import org.openmetadata.service.seeding.EssentialSeeds;
 import org.openmetadata.service.seeding.EssentialSeedsStatus;
@@ -195,12 +200,15 @@ public class SystemRepository implements DeploymentSettingPreparer {
   private static final String DOMAIN_LINEAGE_VALIDATION_KEY = "Domain Lineage";
   private static final String DOMAIN_LINEAGE_DESCRIPTION =
       "Domain lineage edges count the lineage between the assets of each pair of domains";
+  static final String KNOWLEDGE_GRAPH_POLICY_FILTER_VALIDATION_KEY =
+      "Knowledge Graph Policy Filter";
   private static final String LLM_PROVIDER_DESCRIPTION =
       "LLM Provider is used to power Context Center memory extraction and Ontology AI";
   private static final Set<String> SYSTEM_BOT_TYPES = Set.of(Entity.BOT, Entity.USER);
   private static final String UNUSABLE_TOKEN_LINE = "Token not usable: bot %s (%s)";
   private static final String LDAP_VALIDATION_KEY = "LDAP";
   private static final String ENCRYPTION_KEY_VALIDATION_KEY = "Encryption Key";
+  private static final String SIGNING_KEY_VALIDATION_KEY = "Signing Key";
   private static final String OWN_ENCRYPTION_KEY_MESSAGE =
       "Stored secrets are encrypted with a Fernet key of this deployment's own.";
   private static final String PUBLIC_KEY_URLS_PATH = "/publicKeyUrls";
@@ -235,6 +243,9 @@ public class SystemRepository implements DeploymentSettingPreparer {
     ENCRYPTION_KEY(
         "Validate that stored secrets are encrypted with a key of this deployment's own, not the"
             + " default shipped with OpenMetadata."),
+    SIGNING_KEY(
+        "Validate that JWT tokens are signed with a key of this deployment's own, not the default"
+            + " shipped with OpenMetadata."),
     SEARCH_REINDEX(
         "Validate that every deployed search index was built from the current index mapping "
             + "(i.e. no reindex is pending)."),
@@ -842,14 +853,20 @@ public class SystemRepository implements DeploymentSettingPreparer {
     }
   }
 
-  public void updateSetting(Settings setting) {
-    updateSetting(setting, storedValueOf(setting.getConfigType()));
+  /**
+   * Stores {@code setting} whatever the row holds.
+   *
+   * @return warnings for the administrator about the stored value; empty when there are none
+   */
+  public List<String> updateSetting(Settings setting) {
+    return updateSetting(setting, storedValueOf(setting.getConfigType()));
   }
 
-  private void updateSetting(final Settings setting, final JsonNode stored) {
+  private List<String> updateSetting(final Settings setting, final JsonNode stored) {
     assertDeploymentFieldsUnchanged(setting);
+    final String updatedJson;
     try {
-      final String updatedJson = prepareSettingForUpdate(setting, stored);
+      updatedJson = prepareSettingForUpdate(setting, stored);
       dao.insertSettings(setting.getConfigType().toString(), updatedJson);
       settingUpdated(setting.getConfigType());
     } catch (BadRequestException | WebApplicationException ex) {
@@ -861,13 +878,15 @@ public class SystemRepository implements DeploymentSettingPreparer {
           "FAILED_TO_UPDATE_SLACK_OR_EMAIL",
           ex.getMessage());
     }
+    return warningsAfterWrite(setting.getConfigType(), stored, updatedJson);
   }
 
-  private void updateSettingIfCurrent(Settings setting, String expectedJson) {
+  private List<String> updateSettingIfCurrent(Settings setting, String expectedJson) {
     assertDeploymentFieldsUnchanged(setting);
+    final JsonNode stored = valueOf(setting.getConfigType(), expectedJson);
+    final String updatedJson;
     try {
-      final String updatedJson =
-          prepareSettingForUpdate(setting, valueOf(setting.getConfigType(), expectedJson));
+      updatedJson = prepareSettingForUpdate(setting, stored);
       int updated =
           dao.updateSettingsIfCurrent(
               setting.getConfigType().toString(), expectedJson, updatedJson);
@@ -887,19 +906,22 @@ public class SystemRepository implements DeploymentSettingPreparer {
           "FAILED_TO_UPDATE_SLACK_OR_EMAIL",
           ex.getMessage());
     }
+    return warningsAfterWrite(setting.getConfigType(), stored, updatedJson);
   }
 
   /**
    * Replaces a setting only while it still holds {@code expectedJson}, the stored JSON the caller
    * read: a write made in between fails with a 412 instead of being overwritten. Write failures are
    * thrown too, so a caller never reports a value that was not stored.
+   *
+   * @return warnings for the administrator about the stored value; empty when there are none
    */
-  public void replaceSettingIfCurrent(Settings setting, String expectedJson) {
+  public List<String> replaceSettingIfCurrent(Settings setting, String expectedJson) {
     Settings stored =
         CollectionDAO.SettingsRowMapper.getSettings(setting.getConfigType(), expectedJson);
     preserveEmailSettings(setting, stored);
     OpenMetadataBaseUrlValidator.validate(setting);
-    updateSettingIfCurrent(setting, expectedJson);
+    return updateSettingIfCurrent(setting, expectedJson);
   }
 
   /**
@@ -973,6 +995,21 @@ public class SystemRepository implements DeploymentSettingPreparer {
       setting.setConfigValue(authorizerConfig);
     }
     return readableStorageJsonOf(setting);
+  }
+
+  /**
+   * What the administrator should know about a value just stored, such as Knowledge Graph
+   * enforcement switched on against a store that cannot apply it yet. Also logged, for the write
+   * paths that do not return it.
+   */
+  private static List<String> warningsAfterWrite(
+      final SettingsType type, final JsonNode stored, final String updatedJson) {
+    return type == SettingsType.RBAC_PREFERENCES
+        ? KnowledgeGraphAccess.enablementWarnings(
+            RdfRepository.getInstanceOrNull(),
+            JsonUtils.convertValue(stored, RbacPreferences.class),
+            JsonUtils.readValue(updatedJson, RbacPreferences.class))
+        : List.of();
   }
 
   /**
@@ -1274,10 +1311,12 @@ public class SystemRepository implements DeploymentSettingPreparer {
     validation.setAdditionalProperty(
         "Object Storage", getObjectStorageValidation(applicationConfig));
     addEncryptionKeyValidation(validation);
+    addSigningKeyValidation(validation);
     validation.setAdditionalProperty(REINDEX_STATUS_VALIDATION_KEY, getReindexStatusValidation());
     validation.setAdditionalProperty(
         SYSTEM_BOTS_VALIDATION_KEY, getSystemBotsValidation(applicationConfig, jwtFilter));
     validation.setAdditionalProperty(DOMAIN_LINEAGE_VALIDATION_KEY, getDomainLineageValidation());
+    addKnowledgeGraphPolicyFilterValidation(validation, RdfRepository.getInstanceOrNull());
 
     addExtraValidations(applicationConfig, validation);
 
@@ -1302,6 +1341,19 @@ public class SystemRepository implements DeploymentSettingPreparer {
           .withMessage("Could not read the domain lineage rebuild state: " + e.getMessage());
     }
     return validation;
+  }
+
+  /**
+   * Shown only when RDF is enabled, so deployments without the Knowledge Graph get no card. Probes
+   * the serving store again, so Refresh on the Health page shows the current state.
+   */
+  static void addKnowledgeGraphPolicyFilterValidation(
+      ValidationResponse validation, RdfRepository repository) {
+    if (repository != null && repository.isEnabled()) {
+      validation.setAdditionalProperty(
+          KNOWLEDGE_GRAPH_POLICY_FILTER_VALIDATION_KEY,
+          KnowledgeGraphAccess.policyFilterValidation(repository));
+    }
   }
 
   /** Shown only when LLM is enabled, so deployments without LLM features get no failing card. */
@@ -1476,6 +1528,17 @@ public class SystemRepository implements DeploymentSettingPreparer {
             .getKeyWarning()
             .map(warning -> step.withPassed(false).withMessage(warning))
             .orElseGet(() -> step.withPassed(true).withMessage(OWN_ENCRYPTION_KEY_MESSAGE)));
+  }
+
+  @VisibleForTesting
+  static void addSigningKeyValidation(ValidationResponse validation) {
+    JwtSigningKey.KeyHealth health = JWTTokenGenerator.getInstance().getKeyHealth();
+    StepValidation step =
+        new StepValidation()
+            .withDescription(ValidationStepDescription.SIGNING_KEY.key)
+            .withPassed(health.passed())
+            .withMessage(health.message());
+    validation.setAdditionalProperty(SIGNING_KEY_VALIDATION_KEY, step);
   }
 
   /** Only an LDAP login depends on the directory, so only then does the status report on it. */
@@ -1852,7 +1915,7 @@ public class SystemRepository implements DeploymentSettingPreparer {
   List<String> findOrphanIndexes(SearchRepository searchRepository) {
     List<String> orphans = new ArrayList<>();
     try {
-      OrphanedIndexCleaner cleaner = new OrphanedIndexCleaner();
+      OrphanedIndexCleaner cleaner = new OrphanedIndexCleaner(Entity.getCollectionDAO());
       for (OrphanedIndexCleaner.OrphanedIndex orphan :
           cleaner.findOrphanedRebuildIndices(searchRepository.getSearchClient())) {
         orphans.add(orphan.indexName());
