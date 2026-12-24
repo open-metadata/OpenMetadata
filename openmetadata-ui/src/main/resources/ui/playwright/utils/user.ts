@@ -119,6 +119,31 @@ export const visitUserProfilePage = async (page: Page, userName: string) => {
   await expect(page.getByTestId('user-email-value')).toBeVisible();
 };
 
+export const editDisplayName = async (page: Page, editedUserName: string) => {
+  await page.click('[data-testid="user-profile-manage-btn"]');
+  await page.click('[data-testid="edit-displayname"]');
+
+  const profileEditModal = page.getByTestId('profile-edit-modal');
+
+  await expect(profileEditModal).toBeVisible();
+
+  await page.getByTestId('displayName-input').click();
+  await page.keyboard.press('Control+A');
+  await page.keyboard.type(editedUserName);
+  const saveResponse = page.waitForResponse(
+    (response) =>
+      response.url().includes('/api/v1/users/') &&
+      response.request().method() === 'PATCH'
+  );
+  await profileEditModal.getByRole('button', { name: 'Save' }).click();
+  expect((await saveResponse).ok()).toBeTruthy();
+
+  await expect(profileEditModal).not.toBeVisible();
+  await expect(page.getByTestId('user-display-name')).toContainText(
+    editedUserName
+  );
+};
+
 export const permanentDeleteUser = async (
   page: Page,
   username: string,

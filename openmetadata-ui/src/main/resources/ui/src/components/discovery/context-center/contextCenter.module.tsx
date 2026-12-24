@@ -113,7 +113,8 @@ const ContextCenterAIContextDetailPage = withSuspenseFallback(
 
 export const contextCenterModule: AppModule = {
   id: 'context-center',
-  navOrder: 80,
+  // Directly after Connections (20): ADR:2026-12-22-context-center-follows-connections-in-the-ai-mode-sidebar
+  navOrder: 25,
   labelKey: 'label.context-center',
   icon: ContextCenter,
   activeIcon: ContextCenterFilled,

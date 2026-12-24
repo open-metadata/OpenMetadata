@@ -20,7 +20,6 @@ import {
   Modal,
   ModalOverlay,
   Select,
-  Typography,
 } from '@openmetadata/ui-core-components';
 import React, {
   useCallback,
@@ -317,9 +316,7 @@ const TaskActionCommentModal: React.FC<TaskActionCommentModalProps> = ({
               {/* min-w-0 all the way down, so a long subtitle truncates inside
                 the dialog instead of stretching past its edge. */}
               <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-1">
-                <Typography size="text-lg" weight="semibold">
-                  {title}
-                </Typography>
+                <Dialog.Title size="text-lg">{title}</Dialog.Title>
                 {subtitle && (
                   <div
                     className="tw:min-w-0 tw:overflow-hidden"

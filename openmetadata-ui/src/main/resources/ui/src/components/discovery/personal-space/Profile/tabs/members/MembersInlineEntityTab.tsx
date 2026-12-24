@@ -63,6 +63,7 @@ const MembersInlineEntityTab: FC<MembersInlineEntityTabProps> = ({
                 {t('label.add-entity', { entity: entityLabel })}
               </Typography>
               <Autocomplete
+                aria-label={t('label.add-entity', { entity: entityLabel })}
                 data-testid={addSelectTestId}
                 filterOption={filterOption}
                 items={items}

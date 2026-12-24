@@ -1223,6 +1223,49 @@ test.describe(
         }
       );
 
+      test('view modal switches to edit mode and saves changes', async ({
+        page,
+      }) => {
+        test.slow();
+        const updatedContent = `Updated via view-to-edit switch ${uuid()}`;
+
+        await navigateToMemories(page);
+
+        const row = await searchAndGetMemoryRow(
+          page,
+          editMemoryName,
+          editMemoryId
+        );
+        await row.click();
+
+        const dialog = getMemoryDialog(page);
+        await expect(dialog).toBeVisible();
+
+        await dialog.getByRole('button', { name: /^edit$/i }).click();
+
+        await dialog
+          .getByTestId('memory-content-input')
+          .locator('textarea')
+          .fill(updatedContent);
+
+        const updateResPromise = waitForResponseWithStatus(
+          page,
+          (res) =>
+            new RegExp(`${MEMORIES_API}/${editMemoryId}`).test(res.url()) &&
+            res.request().method() === 'PATCH',
+          200
+        );
+        await dialog.getByRole('button', { name: /^(save|create)/i }).click();
+        await updateResPromise;
+
+        await expect(dialog).not.toBeVisible();
+
+        await row.click();
+        await expect(
+          getMemoryDialog(page).getByTestId('description-field-preview')
+        ).toContainText(updatedContent);
+      });
+
       test(
         'cancel button in edit mode closes the modal without saving',
         migratedTo.browser(
@@ -1311,179 +1354,211 @@ test.describe(
         await expect(updatedRow).toContainText(newTitle);
       });
 
-      test(
-        'editing memory type persists after save',
-        migratedTo.browser(
-          'src/components/ContextCenter/CreateMemoryModal/CreateMemoryModal.browser.test.tsx'
-        ),
-        async ({ page }) => {
-          test.slow();
+      test('editing memory content updates the memory', async ({ page }) => {
+        test.slow();
 
-          await navigateToMemories(page);
+        await navigateToMemories(page);
 
-          const row = await searchAndGetMemoryRow(
-            page,
-            editMemoryName,
-            editMemoryId
-          );
-          await row.getByTestId('edit-memory-btn').click();
+        const row = await searchAndGetMemoryRow(
+          page,
+          editMemoryName,
+          editMemoryId
+        );
+        await row.getByTestId('edit-memory-btn').click();
 
-          const dialog = getMemoryDialog(page);
-          await expect(dialog).toBeVisible();
+        const dialog = getMemoryDialog(page);
+        await expect(dialog).toBeVisible();
 
-          const faqOption = page.getByRole('option', { name: /faq/i });
-          await chooseSelectOption(
-            dialog.getByTestId('memory-type-select'),
-            faqOption
-          );
-          await faqOption.waitFor({ state: 'detached' });
-          // Verify the select label updated before saving so a drifted click is
-          // caught here rather than silently saving the old type.
-          await expect(dialog.getByTestId('memory-type-select')).toContainText(
-            /faq/i
-          );
+        const newContent = `Updated content ${uuid()}`;
+        const textarea = dialog
+          .getByTestId('memory-content-input')
+          .locator('textarea');
+        await textarea.clear();
+        await textarea.fill(newContent);
 
-          const updateResPromise = waitForResponseWithStatus(
-            page,
-            (res) =>
-              new RegExp(`${MEMORIES_API}/${editMemoryId}`).test(res.url()) &&
-              res.request().method() === 'PATCH',
-            200
-          );
-          await dialog.getByRole('button', { name: /save changes/i }).click();
-          await updateResPromise;
+        const updateResPromise = waitForResponseWithStatus(
+          page,
+          (res) =>
+            new RegExp(`${MEMORIES_API}/${editMemoryId}`).test(res.url()) &&
+            res.request().method() === 'PATCH',
+          200
+        );
+        await dialog.getByRole('button', { name: /save changes/i }).click();
+        await updateResPromise;
 
-          await expect(dialog).not.toBeVisible();
-        }
-      );
+        await expect(dialog).not.toBeVisible();
 
-      test(
-        'editing visibility from Shared to Private saves and updates the badge',
-        migratedTo.browser(
-          'src/components/ContextCenter/CreateMemoryModal/CreateMemoryModal.browser.test.tsx'
-        ),
-        async ({ page }) => {
-          test.slow();
+        const updatedRow = page.getByTestId(`memory-row-${editMemoryId}`);
+        await updatedRow.scrollIntoViewIfNeeded();
+        await updatedRow.click();
 
-          await navigateToMemories(page);
+        const viewDialog = getMemoryDialog(page);
+        await expect(viewDialog).toBeVisible();
+        await expect(
+          viewDialog.getByTestId('description-field-preview')
+        ).toContainText(newContent);
+        await page.getByRole('button', { name: /cancel/i }).click();
+      });
 
-          const row = await searchAndGetMemoryRow(
-            page,
-            editMemoryName,
-            editMemoryId
-          );
-          await row.getByTestId('edit-memory-btn').click();
+      test('editing memory type persists after save', async ({ page }) => {
+        test.slow();
 
-          const dialog = getMemoryDialog(page);
-          await expect(dialog).toBeVisible();
+        await navigateToMemories(page);
 
-          // In edit mode the visibility section shows the edit pencil icon for owners
-          // Click the edit icon next to the visibility badge
-          const editVisibilityBtn = dialog.getByTestId(
-            'memory-visibility-edit-button'
-          );
-          await editVisibilityBtn.click();
+        const row = await searchAndGetMemoryRow(
+          page,
+          editMemoryName,
+          editMemoryId
+        );
+        await row.getByTestId('edit-memory-btn').click();
 
-          const privateOption = page.getByRole('option', { name: /private/i });
-          await chooseSelectOption(
-            dialog.getByTestId('memory-visibility-select'),
-            privateOption
-          );
-          await privateOption.waitFor({ state: 'detached' });
+        const dialog = getMemoryDialog(page);
+        await expect(dialog).toBeVisible();
 
-          const updateResPromise = waitForResponseWithStatus(
-            page,
-            (res) =>
-              new RegExp(`${MEMORIES_API}/${editMemoryId}`).test(res.url()) &&
-              res.request().method() === 'PATCH',
-            200
-          );
-          await dialog.getByRole('button', { name: /save changes/i }).click();
-          await updateResPromise;
+        const faqOption = page.getByRole('option', { name: /faq/i });
+        await chooseSelectOption(
+          dialog.getByTestId('memory-type-select'),
+          faqOption
+        );
+        await faqOption.waitFor({ state: 'detached' });
+        // Verify the select label updated before saving so a drifted click is
+        // caught here rather than silently saving the old type.
+        await expect(dialog.getByTestId('memory-type-select')).toContainText(
+          /faq/i
+        );
 
-          await expect(dialog).not.toBeVisible();
+        const updateResPromise = waitForResponseWithStatus(
+          page,
+          (res) =>
+            new RegExp(`${MEMORIES_API}/${editMemoryId}`).test(res.url()) &&
+            res.request().method() === 'PATCH',
+          200
+        );
+        await dialog.getByRole('button', { name: /save changes/i }).click();
+        await updateResPromise;
 
-          // Reopen in view mode — private badge should show
-          const updatedRow = page.getByTestId(`memory-row-${editMemoryId}`);
-          await updatedRow.scrollIntoViewIfNeeded();
-          await updatedRow.click();
+        await expect(dialog).not.toBeVisible();
+      });
 
-          const viewDialog = getMemoryDialog(page);
-          await expect(viewDialog).toBeVisible();
-          await expect(viewDialog).toContainText(/private/i);
-          await page.getByRole('button', { name: /cancel/i }).click();
-        }
-      );
+      test('editing visibility from Shared to Private saves and updates the badge', async ({
+        page,
+      }) => {
+        test.slow();
 
-      test(
-        'adding a linked asset in edit mode shows entity badge on the row',
-        migratedTo.browser(
-          'src/components/ContextCenter/CreateMemoryModal/CreateMemoryModal.browser.test.tsx'
-        ),
-        async ({ page }) => {
-          test.slow();
+        await navigateToMemories(page);
 
-          const table = linkedTable.entityResponseData;
+        const row = await searchAndGetMemoryRow(
+          page,
+          editMemoryName,
+          editMemoryId
+        );
+        await row.getByTestId('edit-memory-btn').click();
 
-          await navigateToMemories(page);
+        const dialog = getMemoryDialog(page);
+        await expect(dialog).toBeVisible();
 
-          const row = await searchAndGetMemoryRow(
-            page,
-            editMemoryName,
-            editMemoryId
-          );
-          await row.getByTestId('edit-memory-btn').click();
+        // In edit mode the visibility section shows the edit pencil icon for owners
+        // Click the edit icon next to the visibility badge
+        const editVisibilityBtn = dialog.getByTestId(
+          'memory-visibility-edit-button'
+        );
+        await editVisibilityBtn.click();
 
-          const dialog = getMemoryDialog(page);
-          await expect(dialog).toBeVisible();
+        const privateOption = page.getByRole('option', { name: /private/i });
+        await chooseSelectOption(
+          dialog.getByTestId('memory-visibility-select'),
+          privateOption
+        );
+        await privateOption.waitFor({ state: 'detached' });
 
-          const assetName = table.displayName ?? table.name;
-          const linkBtn = dialog.getByRole('button', { name: /link.*asset/i });
-          const assetChip = dialog.getByTestId('linked-asset-card').filter({
-            hasText: assetName,
-          });
+        const updateResPromise = waitForResponseWithStatus(
+          page,
+          (res) =>
+            new RegExp(`${MEMORIES_API}/${editMemoryId}`).test(res.url()) &&
+            res.request().method() === 'PATCH',
+          200
+        );
+        await dialog.getByRole('button', { name: /save changes/i }).click();
+        await updateResPromise;
 
-          // Retry the open→search→click→close cycle until the asset chip appears: the picker
-          // popover can close on a scroll before the click lands. Each step waits on what the
-          // picker shows, not on a search request — reopening can reuse the results it already
-          // has — and allows for a slow search, so one slow response cannot spend the whole budget.
-          const picker = page.getByTestId('picker-popover');
-          await expect(async () => {
-            if (await assetChip.isVisible()) {
-              return;
-            }
-            if (!(await picker.isVisible())) {
-              await linkBtn.click();
-            }
-            await picker
-              .getByRole('textbox')
-              .fill(table.name, { timeout: 10_000 });
-            await picker
-              .getByRole('option', { name: assetName })
-              .click({ timeout: 20_000 });
-            await page.keyboard.press('Escape');
+        await expect(dialog).not.toBeVisible();
 
-            // Failing assertion drives the retry
-            await expect(assetChip).toBeVisible({ timeout: 5_000 });
-          }).toPass({ timeout: 90_000 });
+        // Reopen in view mode — private badge should show
+        const updatedRow = page.getByTestId(`memory-row-${editMemoryId}`);
+        await updatedRow.scrollIntoViewIfNeeded();
+        await updatedRow.click();
 
-          const updateResPromise = waitForResponseWithStatus(
-            page,
-            (res) =>
-              new RegExp(`${MEMORIES_API}/${editMemoryId}`).test(res.url()) &&
-              res.request().method() === 'PATCH',
-            200
-          );
-          await dialog.getByRole('button', { name: /save changes/i }).click();
-          await updateResPromise;
+        const viewDialog = getMemoryDialog(page);
+        await expect(viewDialog).toBeVisible();
+        await expect(viewDialog).toContainText(/private/i);
+        await page.getByRole('button', { name: /cancel/i }).click();
+      });
 
-          await expect(dialog).not.toBeVisible();
+      test('adding a linked asset in edit mode shows entity badge on the row', async ({
+        page,
+      }) => {
+        test.slow();
 
-          const updatedRow = page.getByTestId(`memory-row-${editMemoryId}`);
-          await updatedRow.scrollIntoViewIfNeeded();
-          await expect(updatedRow).toContainText(assetName);
-        }
-      );
+        const table = linkedTable.entityResponseData;
+
+        await navigateToMemories(page);
+
+        const row = await searchAndGetMemoryRow(
+          page,
+          editMemoryName,
+          editMemoryId
+        );
+        await row.getByTestId('edit-memory-btn').click();
+
+        const dialog = getMemoryDialog(page);
+        await expect(dialog).toBeVisible();
+
+        const assetName = table.displayName ?? table.name;
+        const linkBtn = dialog.getByRole('button', { name: /link.*asset/i });
+        const assetChip = dialog.getByTestId('linked-asset-card').filter({
+          hasText: assetName,
+        });
+
+        // Retry the open→search→click→close cycle until the asset chip appears: the picker
+        // popover can close on a scroll before the click lands. Each step waits on what the
+        // picker shows, not on a search request — reopening can reuse the results it already
+        // has — and allows for a slow search, so one slow response cannot spend the whole budget.
+        const picker = page.getByTestId('picker-popover');
+        await expect(async () => {
+          if (await assetChip.isVisible()) {
+            return;
+          }
+          if (!(await picker.isVisible())) {
+            await linkBtn.click();
+          }
+          await picker
+            .getByRole('textbox')
+            .fill(table.name, { timeout: 10_000 });
+          await picker
+            .getByRole('option', { name: assetName })
+            .click({ timeout: 20_000 });
+          await page.keyboard.press('Escape');
+
+          // Failing assertion drives the retry
+          await expect(assetChip).toBeVisible({ timeout: 5_000 });
+        }).toPass({ timeout: 90_000 });
+
+        const updateResPromise = waitForResponseWithStatus(
+          page,
+          (res) =>
+            new RegExp(`${MEMORIES_API}/${editMemoryId}`).test(res.url()) &&
+            res.request().method() === 'PATCH',
+          200
+        );
+        await dialog.getByRole('button', { name: /save changes/i }).click();
+        await updateResPromise;
+
+        await expect(dialog).not.toBeVisible();
+
+        const updatedRow = page.getByTestId(`memory-row-${editMemoryId}`);
+        await updatedRow.scrollIntoViewIfNeeded();
+        await expect(updatedRow).toContainText(assetName);
+      });
     });
 
     // ─── 9. Visibility Badge Text in Modal ──────────────────────────────────
@@ -1584,81 +1659,93 @@ test.describe(
     //   Entity  -> every authenticated user, unconditionally.
 
     test.describe('Visibility Enforcement', () => {
-      test(
-        'private memory (admin-owned) is NOT visible to a non-owner',
-        migratedTo.javaIT(
-          'ContextMemoryIT#restrictedMemoriesAreSearchableByOwnerAndSharedPrincipalOnly'
-        ),
-        async ({ dataConsumerPage: page }) => {
-          test.slow();
+      test('private memory (admin-owned) is NOT visible to a non-owner', async ({
+        dataConsumerPage: page,
+      }) => {
+        test.slow();
 
-          await redirectToHomePage(page);
-          await navigateToMemories(page);
+        await redirectToHomePage(page);
+        await navigateToMemories(page);
 
-          await expect(
-            page.getByTestId(`memory-row-${privateMemoryId}`)
-          ).not.toBeVisible();
-        }
-      );
+        await expect(
+          page.getByTestId(`memory-row-${privateMemoryId}`)
+        ).not.toBeVisible();
+      });
 
-      test(
-        'shared memory IS visible to a user explicitly listed in sharedWith',
-        migratedTo.javaIT(
-          'ContextMemoryIT#restrictedMemoriesAreSearchableByOwnerAndSharedPrincipalOnly'
-        ),
-        async ({ dataConsumerPage: page }) => {
-          test.slow();
+      test('shared memory IS visible to a user explicitly listed in sharedWith', async ({
+        dataConsumerPage: page,
+      }) => {
+        test.slow();
 
-          await redirectToHomePage(page);
-          await navigateToMemories(page);
+        await redirectToHomePage(page);
+        await navigateToMemories(page);
 
-          const row = await searchAndGetMemoryRow(
-            page,
-            SHARED_MEMORY_TITLE,
-            sharedMemoryId
-          );
-          await expect(row).toBeVisible();
-          await expect(row).toContainText(SHARED_MEMORY_TITLE);
-        }
-      );
+        const row = await searchAndGetMemoryRow(
+          page,
+          SHARED_MEMORY_TITLE,
+          sharedMemoryId
+        );
+        await expect(row).toBeVisible();
+        await expect(row).toContainText(SHARED_MEMORY_TITLE);
+      });
 
-      test(
-        'shared memory is NOT visible to a user absent from sharedWith',
-        migratedTo.javaIT(
-          'ContextMemorySearchMatrixIT#lexicalSearchAdmitsExactlyTheRequestedOwnersPendingMemories'
-        ),
-        async ({ dataConsumerPage: page }) => {
-          test.slow();
+      test('shared memory is NOT visible to a user absent from sharedWith', async ({
+        dataConsumerPage: page,
+      }) => {
+        test.slow();
 
-          await redirectToHomePage(page);
-          await navigateToMemories(page);
+        await redirectToHomePage(page);
+        await navigateToMemories(page);
 
-          await expect(
-            page.getByTestId(`memory-row-${sharedNotWithConsumerId}`)
-          ).not.toBeVisible();
-        }
-      );
+        await expect(
+          page.getByTestId(`memory-row-${sharedNotWithConsumerId}`)
+        ).not.toBeVisible();
+      });
 
-      test(
-        'entity-visibility memory is visible to every authenticated user',
-        migratedTo.javaIT(
-          'ContextMemoryIT#restrictedMemoriesAreSearchableByOwnerAndSharedPrincipalOnly'
-        ),
-        async ({ dataConsumerPage: page }) => {
-          test.slow();
+      test('entity-visibility memory is visible to every authenticated user', async ({
+        dataConsumerPage: page,
+      }) => {
+        test.slow();
 
-          await redirectToHomePage(page);
-          await navigateToMemories(page);
+        await redirectToHomePage(page);
+        await navigateToMemories(page);
 
-          const row = await searchAndGetMemoryRow(
-            page,
-            ENTITY_MEMORY_TITLE,
-            entityMemoryId
-          );
-          await expect(row).toBeVisible();
-          await expect(row).toContainText(ENTITY_MEMORY_TITLE);
-        }
-      );
+        const row = await searchAndGetMemoryRow(
+          page,
+          ENTITY_MEMORY_TITLE,
+          entityMemoryId
+        );
+        await expect(row).toBeVisible();
+        await expect(row).toContainText(ENTITY_MEMORY_TITLE);
+      });
+
+      test('data consumer sees a read-only modal for shared memories they do not own', async ({
+        dataConsumerPage: page,
+      }) => {
+        test.slow();
+
+        await redirectToHomePage(page);
+        await navigateToMemories(page);
+
+        const row = await searchAndGetMemoryRow(
+          page,
+          SHARED_MEMORY_TITLE,
+          sharedMemoryId
+        );
+        await row.click();
+
+        const dialog = getMemoryDialog(page);
+        await expect(dialog).toBeVisible();
+
+        await expect(
+          page.getByRole('button', { name: /^edit$/i })
+        ).not.toBeVisible();
+        await expect(
+          page.getByRole('button', { name: /^delete$/i })
+        ).not.toBeVisible();
+
+        await page.getByRole('button', { name: /cancel/i }).click();
+      });
     });
 
     // ─── 12. Linked Asset Selection ─────────────────────────────────────────
@@ -2027,43 +2114,74 @@ test.describe(
         await afterAction();
       });
 
-      test(
-        'delete button inside the edit modal deletes the memory',
-        migratedTo.browser(
-          'src/pages/ContextCenterPage/ContextCenterMemoriesPage/ContextCenterMemoriesPage.list.browser.test.tsx'
-        ),
-        async ({ page }) => {
-          test.slow();
+      test('deleting a memory via the row actions menu removes it from the list', async ({
+        page,
+      }) => {
+        test.slow();
 
-          await navigateToMemories(page);
+        await navigateToMemories(page);
 
-          const row = await searchAndGetMemoryRow(
-            page,
-            deleteMemoryTitle,
-            deleteMemoryId
-          );
-          await row.scrollIntoViewIfNeeded();
-          await row.getByTestId('edit-memory-btn').click();
+        const row = await searchAndGetMemoryRow(
+          page,
+          deleteMemoryTitle,
+          deleteMemoryId
+        );
+        await row.scrollIntoViewIfNeeded();
+        await expect(row).toBeVisible();
 
-          const dialog = getMemoryDialog(page);
-          await expect(dialog).toBeVisible();
+        await row.getByTestId('manage-button').click();
+        await page.getByTestId('delete-btn').click();
 
-          const deleteResPromise = waitForResponseWithStatus(
-            page,
-            (res) =>
-              res.url().includes(`${MEMORIES_API}/${deleteMemoryId}`) &&
-              res.request().method() === 'DELETE',
-            'ok'
-          );
-          await dialog.getByRole('button', { name: /^delete$/i }).click();
-          await deleteResPromise;
+        const deleteResPromise = waitForResponseWithStatus(
+          page,
+          (res) =>
+            res.url().includes(`${MEMORIES_API}/${deleteMemoryId}`) &&
+            res.url().includes('hardDelete=true') &&
+            res.request().method() === 'DELETE',
+          'ok'
+        );
+        await page.getByTestId('confirm-button').click();
+        await deleteResPromise;
 
-          await expect(dialog).not.toBeVisible();
-          await expect(
-            page.getByTestId(`memory-row-${deleteMemoryId}`)
-          ).not.toBeVisible();
-        }
-      );
+        await waitForAllLoadersToDisappear(page);
+        await expect(
+          page.getByTestId(`memory-row-${deleteMemoryId}`)
+        ).not.toBeVisible();
+      });
+
+      test('delete button inside the edit modal deletes the memory', async ({
+        page,
+      }) => {
+        test.slow();
+
+        await navigateToMemories(page);
+
+        const row = await searchAndGetMemoryRow(
+          page,
+          deleteMemoryTitle,
+          deleteMemoryId
+        );
+        await row.scrollIntoViewIfNeeded();
+        await row.getByTestId('edit-memory-btn').click();
+
+        const dialog = getMemoryDialog(page);
+        await expect(dialog).toBeVisible();
+
+        const deleteResPromise = waitForResponseWithStatus(
+          page,
+          (res) =>
+            res.url().includes(`${MEMORIES_API}/${deleteMemoryId}`) &&
+            res.request().method() === 'DELETE',
+          'ok'
+        );
+        await dialog.getByRole('button', { name: /^delete$/i }).click();
+        await deleteResPromise;
+
+        await expect(dialog).not.toBeVisible();
+        await expect(
+          page.getByTestId(`memory-row-${deleteMemoryId}`)
+        ).not.toBeVisible();
+      });
     });
 
     // ─── 14. Pagination ──────────────────────────────────────────────────────

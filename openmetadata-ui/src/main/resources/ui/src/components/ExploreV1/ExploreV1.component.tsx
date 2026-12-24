@@ -226,9 +226,11 @@ const ExploreExportScopeModal = ({
               'tw:sm:px-6 tw:sm:pt-4 tw:*:font-medium! tw:*:leading-[22px]!',
               'tw:*:text-black/85! tw:dark:border-subtle tw:dark:*:text-primary!'
             )}>
-            <div className="tw:text-md" data-testid="export-scope-modal-title">
+            <Dialog.Title
+              data-testid="export-scope-modal-title"
+              weight="medium">
               {title}
-            </div>
+            </Dialog.Title>
           </Dialog.Header>
           <Dialog.Content className="tw:gap-0 tw:px-6 tw:py-6 tw:sm:px-6">
             {isAllAssetsLimitExceeded && (

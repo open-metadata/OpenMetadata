@@ -58,9 +58,6 @@ class RegexCount(StaticMetric):
     def metric_type(self):
         return int
 
-    def _is_concatenable(self):
-        return is_concatenable(self.col.type)
-
     @_label
     def fn(self):
         """sqlalchemy function"""

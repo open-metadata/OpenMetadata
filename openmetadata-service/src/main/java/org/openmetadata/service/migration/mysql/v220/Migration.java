@@ -76,5 +76,10 @@ public class Migration extends MigrationProcessImpl {
         getVersion(),
         DisplayNameSortKeys.STEP_NAME,
         () -> DisplayNameSortKeys.addOnMysql(handle));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        PersonalDateRecognizerMigration.EMPTY_ENTITIES_STEP_NAME,
+        () -> PersonalDateRecognizerMigration.migrateEmptyEntities(handle, MYSQL));
   }
 }
