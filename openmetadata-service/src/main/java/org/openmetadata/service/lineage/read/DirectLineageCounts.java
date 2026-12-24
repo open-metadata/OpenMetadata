@@ -97,6 +97,22 @@ public final class DirectLineageCounts {
         .collect(toSet());
   }
 
+  /**
+   * Whether every edge into an asset says how it comes about: by SQL, a pipeline, a description or
+   * column mappings. An asset nothing leads to is left out.
+   */
+  public Map<UUID, Boolean> explained(final Collection<UUID> assetIds) {
+    final Map<UUID, Boolean> explained = new HashMap<>();
+    for (final List<LineageNode> chunk : nodesOf(assetIds)) {
+      final Map<Integer, UUID> ids =
+          chunk.stream().collect(toMap(LineageNode::nodeKey, LineageNode::entityId));
+      edges()
+          .explained(List.copyOf(ids.keySet()))
+          .forEach(node -> explained.put(ids.get(node.nodeKey()), node.explained() == 1));
+    }
+    return explained;
+  }
+
   private Map<Integer, Integer> visibleNeighbours(
       final List<LineageNode> nodes,
       final LineageDirection direction,

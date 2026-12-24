@@ -90,6 +90,9 @@ public interface LineageTableDAOs {
 
   record NeighbourCount(int nodeKey, int neighbours) {}
 
+  /** {@code explained} is 1 when every edge into the node says how it comes about, and 0 if not. */
+  record NodeExplained(int nodeKey, int explained) {}
+
   record JoinedPair(int fromKey, int toKey) {}
 
   final class JoinedPairMapper implements RowMapper<JoinedPair> {
@@ -531,6 +534,23 @@ public interface LineageTableDAOs {
             + " WHERE e.to_key IN (<nodes>) AND n.deleted = FALSE GROUP BY e.to_key")
     @RegisterConstructorMapper(NeighbourCount.class)
     List<NeighbourCount> countEntering(@BindList("nodes") List<Integer> nodes);
+
+    /**
+     * Whether every asset that leads to one of these does so by an edge with SQL, a pipeline, a
+     * description or column mappings. A node no asset leads to has no row.
+     */
+    // lineage_edge_upstream, then the primary keys of the other tables
+    @SqlQuery(
+        "SELECT node_key, MIN(explained) AS explained FROM (SELECT e.to_key AS node_key,"
+            + " MAX(CASE WHEN e.via_key <> 0 OR d.sql_key IS NOT NULL OR d.description_key IS NOT NULL"
+            + " OR EXISTS (SELECT 1 FROM lineage_column_edge m WHERE m.edge_key = e.edge_key)"
+            + " THEN 1 ELSE 0 END) AS explained FROM lineage_edge e"
+            + " JOIN lineage_node n ON n.node_key = e.from_key"
+            + " LEFT JOIN lineage_edge_detail d ON d.edge_key = e.edge_key"
+            + " WHERE e.to_key IN (<nodes>) AND n.deleted = FALSE GROUP BY e.to_key, e.from_key) pairs"
+            + " GROUP BY node_key")
+    @RegisterConstructorMapper(NodeExplained.class)
+    List<NodeExplained> explained(@BindList("nodes") List<Integer> nodes);
 
     /** The edges run by this pipeline that the same source also reported without one. */
     // lineage_edge_via, then lineage_edge_fact
