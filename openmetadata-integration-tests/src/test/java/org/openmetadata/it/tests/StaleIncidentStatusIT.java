@@ -28,6 +28,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.jdbi.v3.core.statement.SqlLogger;
+import org.jdbi.v3.core.statement.StatementContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -36,9 +39,11 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.it.util.JdbiSqlLoggerRegistry;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestRequestScope;
 import org.openmetadata.schema.api.data.CreateDatabase;
 import org.openmetadata.schema.api.data.CreateDatabaseSchema;
 import org.openmetadata.schema.api.data.CreateTable;
@@ -139,27 +144,57 @@ public class StaleIncidentStatusIT {
             + response);
   }
 
-  /**
-   * A listing reads the rows first and each row's test case after. A test case deleted in between
-   * leaves a row without its link, which must cost that row and not the listing.
-   */
+  /** A listing reads its rows first and each row's test case after, so a delete can land between. */
   @Test
-  void incidentListingSkipsOrphanedRowsAndKeepsTheOthers(TestNamespace ns) throws Exception {
+  void incidentListingLeavesOutATestCaseDeletedWhileItReads(TestNamespace ns) throws Exception {
     Table table = createTable(ns, "listing");
     TestCase kept = createTestCase(table, "keptCase_" + ns.uniqueShortId());
-    TestCase orphaned = createTestCase(table, "orphanedCase_" + ns.uniqueShortId());
-    TestCaseResolutionStatus older = createIncidentRecord(kept);
-    TestCaseResolutionStatus orphan = createIncidentRecord(orphaned);
+    TestCase deleted = createTestCase(table, "deletedCase_" + ns.uniqueShortId());
     TestCase keptToo = createTestCase(table, "keptTooCase_" + ns.uniqueShortId());
+    TestCaseResolutionStatus older = createIncidentRecord(kept);
+    TestCaseResolutionStatus middle = createIncidentRecord(deleted);
     TestCaseResolutionStatus newer = createIncidentRecord(keptToo);
-    Set<String> healthy = Set.of(older.getId().toString(), newer.getId().toString());
-    Set<String> all = new HashSet<>(healthy);
-    all.add(orphan.getId().toString());
+    Set<String> remaining = Set.of(older.getId().toString(), newer.getId().toString());
+    Set<String> all = new HashSet<>(remaining);
+    all.add(middle.getId().toString());
     assertEquals(all, listedIncidentIds(table, older, newer));
 
-    orphanResolutionStatusRows(orphan.getStateId());
+    AtomicInteger deletes = new AtomicInteger();
+    Set<String> listed;
+    try (var scope = TestRequestScope.open();
+        var ignored =
+            JdbiSqlLoggerRegistry.register(
+                Entity.getJdbi(),
+                afterIncidentRowsAreRead(
+                    scope.id(),
+                    () -> {
+                      if (deletes.getAndIncrement() == 0) {
+                        SdkClients.adminClient()
+                            .testCases()
+                            .delete(
+                                deleted.getId().toString(),
+                                Map.of("recursive", "true", "hardDelete", "true"));
+                      }
+                    }))) {
+      listed = listedIncidentIds(table, older, newer);
+    }
 
-    assertEquals(healthy, listedIncidentIds(table, older, newer));
+    assertEquals(1, deletes.get(), "the listing reads its rows once");
+    assertEquals(remaining, listed);
+  }
+
+  private static SqlLogger afterIncidentRowsAreRead(String scopeId, Runnable action) {
+    return new SqlLogger() {
+      @Override
+      public void logAfterExecution(StatementContext context) {
+        if (TestRequestScope.matchesCurrentRequest(scopeId)
+            && context
+                .getRenderedSql()
+                .contains("SELECT json FROM test_case_resolution_status_time_series")) {
+          action.run();
+        }
+      }
+    };
   }
 
   private Set<String> listedIncidentIds(

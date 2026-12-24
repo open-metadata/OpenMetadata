@@ -1460,7 +1460,8 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
     deleteIncidentHistory(
         daoCollection, List.copyOf(childIds), List.copyOf(incidentIds), removedIds::addAll);
     if (!removedIds.isEmpty()) {
-      PostCommitActionQueue.runOrDefer(() -> scheduleIncidentSearchCleanup(removedIds));
+      final Set<UUID> removedSnapshot = Set.copyOf(removedIds);
+      PostCommitActionQueue.runOrDefer(() -> scheduleIncidentSearchCleanup(removedSnapshot));
     }
   }
 
