@@ -210,7 +210,7 @@ The `ui` job (`ui-ci.yml`) runs:
 
 | Check | Runs | Enforces |
 |---|---|---|
-| `ui / lint` | `.github/actions/ui-checkstyle` | lint (incl. SonarJS + jsx-a11y), prettier, licence, i18n, `tw-audit`, `tw-guard`, bundle runtime check, knip |
+| `ui / lint` | `.github/actions/ui-checkstyle`, `yarn tsc:check` / `yarn tsc:playwright` | lint (incl. SonarJS + jsx-a11y), prettier, licence, i18n, `tw-audit`, `tw-guard`, bundle runtime check, knip, type check |
 | `ui / unit` | `.github/actions/ui-unit`, four shards | Jest |
 | `ui / browser` | `ui-browser-tests.yml` | browser tests selected by impact |
 
