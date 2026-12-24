@@ -48,7 +48,11 @@ import { getLatestKpiResult, getListKpiResult } from '../../rest/KpiAPI';
 import { getLayoutGutter } from '../../utils/common/layout.utils';
 import { getDataInsightTooltip } from '../../utils/DataInsightChartUtils';
 import { formatDate } from '../../utils/date-time/DateTimeUtils';
-import { buildKpiChartRows, KpiChartRow } from '../../utils/KPI/KPIUtils';
+import {
+  buildKpiChartRows,
+  getKPIChartType,
+  KpiChartRow,
+} from '../../utils/KPI/KPIUtils';
 import { showErrorToast } from '../../utils/ToastUtils';
 import NoDataPlaceholder from '../common/EmptyPlaceholder/NoDataPlaceholder';
 import PermissionPlaceholder from '../common/EmptyPlaceholder/PermissionPlaceholder';
@@ -147,6 +151,9 @@ const KPIChart: FC<Props> = ({
                 startDate: kpi?.startDate,
                 endDate: kpi?.endDate,
                 displayName: kpi.displayName?.trim() || kpi.name,
+                chartType: getKPIChartType(
+                  kpi.dataInsightChart?.fullyQualifiedName
+                ),
               },
             };
           }

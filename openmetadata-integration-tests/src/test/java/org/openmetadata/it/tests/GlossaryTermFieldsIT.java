@@ -113,6 +113,13 @@ public class GlossaryTermFieldsIT extends GlossaryTermITSupport {
     runStatusWrite(writer, workflow, approve);
 
     Task closed = SdkClients.adminClient().tasks().get(review.getId().toString());
+    if (writer == StatusWrite.WORKFLOW_ROLLBACK) {
+      // The status, the task and the run change in the engine's transaction, so none of them did.
+      assertEquals(TaskEntityStatus.Open, closed.getStatus());
+      assertEquals(EntityStatus.IN_REVIEW, getEntity(term.getId().toString()).getEntityStatus());
+      assertTrue(workflow.hasActiveRuntimeTask(review.getId()));
+      return;
+    }
     assertEquals(TaskEntityStatus.Cancelled, closed.getStatus());
     assertEquals("Approved the glossary term", closed.getResolution().getComment());
     assertEquals(EntityStatus.APPROVED, getEntity(term.getId().toString()).getEntityStatus());

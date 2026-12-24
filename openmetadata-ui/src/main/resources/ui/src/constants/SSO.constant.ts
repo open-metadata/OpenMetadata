@@ -778,6 +778,9 @@ export const COMMON_FIELD_TITLES = {
   },
   clientType: {
     'ui:title': 'Client Type',
+    // Enum labels live in the uiSchema, not the spec schema
+    // (ADR:2026-12-22-spec-schemas-omit-enumnames-ui-supplies-enum-labels).
+    'ui:enumNames': ['Public', 'Confidential'],
     'ui:widget': 'radio',
     'ui:options': {
       inline: true,

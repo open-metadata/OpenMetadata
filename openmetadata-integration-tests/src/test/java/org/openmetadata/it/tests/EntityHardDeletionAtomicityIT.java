@@ -284,6 +284,9 @@ class EntityHardDeletionAtomicityIT {
               repository.executeInTransaction(
                   () -> {
                     delete.run();
+                    // Read inside the delete's own transaction, where no background job has run.
+                    assertEquals(
+                        0, rowCount("test_case_resolution_status_time_series", status.getId()));
                     throw new IllegalStateException("Roll back test-case deletion");
                   }));
     } else {

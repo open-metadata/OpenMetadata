@@ -61,6 +61,7 @@ import org.flowable.job.api.TimerJobQuery;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.jdbi.v3.sqlobject.transaction.TransactionalCallback;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
@@ -73,6 +74,7 @@ import org.openmetadata.schema.configuration.WorkflowSettings;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.clients.pipeline.PipelineServiceClientFactory;
+import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.HikariCPDataSourceFactory;
 import org.openmetadata.service.jdbi3.SystemRepository;
 import org.openmetadata.service.jdbi3.WorkflowConnections;
@@ -850,6 +852,14 @@ class WorkflowHandlerSchemaUpdateTest {
         MockedStatic<PipelineServiceClientFactory> pscMock =
             mockStatic(PipelineServiceClientFactory.class)) {
       setupEntityMock(entityMock);
+      CollectionDAO dao = mock(CollectionDAO.class);
+      entityMock.when(Entity::getCollectionDAO).thenReturn(dao);
+      when(dao.inTransaction(any()))
+          .thenAnswer(
+              invocation ->
+                  invocation
+                      .<TransactionalCallback<Object, CollectionDAO, Exception>>getArgument(0)
+                      .inTransaction(dao));
       pscMock
           .when(() -> PipelineServiceClientFactory.createPipelineServiceClient(any()))
           .thenReturn(null);

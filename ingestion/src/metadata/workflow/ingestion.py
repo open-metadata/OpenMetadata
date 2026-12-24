@@ -37,6 +37,7 @@ from metadata.generated.schema.metadataIngestion.dbtPipeline import DbtPipeline
 from metadata.generated.schema.metadataIngestion.workflow import (
     OpenMetadataWorkflowConfig,
 )
+from metadata.ingestion.api.models import Entity
 from metadata.ingestion.api.parser import parse_workflow_config_gracefully
 from metadata.ingestion.api.step import Step
 from metadata.ingestion.api.steps import BulkSink, Processor, Sink, Source, Stage
@@ -138,7 +139,7 @@ class IngestionWorkflow(BaseWorkflow, ABC):
         return "; ".join(parts)
 
     @abstractmethod
-    def set_steps(self):
+    def set_steps(self) -> None:
         """
         initialize the tuple of steps to run for each workflow
         and the source
@@ -156,7 +157,7 @@ class IngestionWorkflow(BaseWorkflow, ABC):
         config = parse_workflow_config_gracefully(config_dict)
         return cls(config)
 
-    def execute_internal(self):
+    def execute_internal(self) -> None:
         """
         Internal execution that needs to be filled
         by each ingestion workflow.
@@ -169,16 +170,19 @@ class IngestionWorkflow(BaseWorkflow, ABC):
         we are defining Sources as Generators.
         """
         for record in self.source.run():
-            processed_record = record
-            for step in self.steps:
-                # We only process the records for these Step types
-                if processed_record is not None and isinstance(step, (Processor, Stage, Sink)):
-                    processed_record = step.run(processed_record)
+            self._process_record(record)
 
         # Try to pick up the BulkSink and execute it, if needed
         bulk_sink = next((step for step in self.steps if isinstance(step, BulkSink)), None)
         if bulk_sink:
             bulk_sink.run()
+
+    def _process_record(self, record: Entity | None) -> Entity | None:
+        processed_record = record
+        for step in self.steps:
+            if processed_record is not None and isinstance(step, (Processor, Stage, Sink)):
+                processed_record = step.run(processed_record)
+        return processed_record
 
     def get_failures(self) -> list[StackTraceError]:
         return self.source.get_status().failures

@@ -114,7 +114,7 @@ const DashboardVersion: FC<DashboardVersionProp> = ({
         dataIndex: 'name',
         key: 'name',
         render: (text, record) => (
-          <Link target="_blank" to={text}>
+          <Link rel="noopener noreferrer" target="_blank" to={text}>
             <Box
               inline
               align="center"

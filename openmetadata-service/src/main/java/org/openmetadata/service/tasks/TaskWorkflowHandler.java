@@ -533,11 +533,16 @@ public class TaskWorkflowHandler {
 
     Map<String, Object> variables = new HashMap<>();
     AIAssetApprovalWorkflow.recordSkillReview(task, user, variables);
+    final String workflowResult = resolveWorkflowResult(task, transitionId, resolutionType);
+    if (isPositiveResolution(resolutionType)
+        || TaskReviewVotes.decisionForResult(workflowResult) == TaskReviewVoteDecision.Approved) {
+      AIAssetApprovalWorkflow.requireReviewedDefinition(task);
+    }
     if (payloadAssignees != null && !payloadAssignees.isEmpty()) {
       task = persistWorkflowAssignees(taskRepository, task, payloadAssignees, user);
     }
 
-    variables.put(RESULT_VARIABLE, resolveWorkflowResult(task, transitionId, resolutionType));
+    variables.put(RESULT_VARIABLE, workflowResult);
     variables.put(UPDATED_BY_VARIABLE, user);
     if (transitionId != null) {
       variables.put("transitionId", transitionId);

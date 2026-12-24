@@ -25,6 +25,10 @@
     "runId": {
       "description": "Identifier of the run that was just triggered. Only set by orchestrators that mint the run ID themselves, which lets the server record the `queued` status instead of polling the orchestrator for it.",
       "type": "string"
+    },
+    "wasRunning": {
+      "description": "For a schedule pause or resume, whether the schedule was running before the call. Not set when the orchestrator cannot tell.",
+      "type": "boolean"
     }
   },
   "additionalProperties": false,

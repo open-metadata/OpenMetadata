@@ -362,6 +362,7 @@ const CoreOneOfField = (props: FieldProps) => {
     <Box direction="col" gap={1}>
       {hasMultipleOptions && !shouldRenderAsTabs && (
         <Select
+          aria-label={hideLabel ? fieldLabel : undefined}
           className={classNames(
             'core-one-of-field-select',
             shouldRenderInlineSelectedBranch &&

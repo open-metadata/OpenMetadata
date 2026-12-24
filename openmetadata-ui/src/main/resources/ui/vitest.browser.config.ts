@@ -15,7 +15,7 @@
  * POC: UI integration tests (Vitest Browser Mode + MSW).
  *
  * - Runs `*.browser.test.tsx` files in a real Chromium via Playwright.
- * - Reuses the app's own Vite config (aliases, svgr, tailwind, react-swc) so
+ * - Reuses the app's own Vite config (aliases, tailwind, react-swc) so
  *   components render exactly as they do in the product.
  * - No backend: the network is mocked with MSW (see src/test/browser/msw.ts).
  *

@@ -17,6 +17,8 @@ from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import Column, select
+from sqlalchemy.engine import make_url
 
 from metadata.data_quality.validations import result_messages
 from metadata.data_quality.validations.column.sqlalchemy.columnValueMeanToBeBetween import (
@@ -429,13 +431,14 @@ class TestEvaluationScopeParamsSetter:
             partitionColumnName="event_date",
         )
         sampler.sample_query = None
-        sampler.get_partitioned_query.return_value.whereclause.compile.return_value = "event_date >= '2026-09-10'"
+        sampler.get_partitioned_query.return_value = select(Column("id")).where(Column("Event_Date") >= "2026-09-10")
+        sampler.connection.dialect = make_url("mysql+pymysql://").get_dialect()()
 
         scope = self.build_setter(sampler).get_parameters(MagicMock())
 
         assert scope.profile_sample == 10.0
         assert scope.profile_sample_type is ProfileSampleType.PERCENTAGE
-        assert scope.partition_predicate == "event_date >= '2026-09-10'"
+        assert scope.partition_predicate == "`Event_Date` >= '2026-09-10'"
         assert scope.is_sampled and scope.is_partitioned and not scope.is_full_table
 
     def test_an_unsampled_table_is_the_full_table(self):

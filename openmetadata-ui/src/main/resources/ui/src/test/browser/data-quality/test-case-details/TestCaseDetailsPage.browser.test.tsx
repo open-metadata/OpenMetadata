@@ -116,17 +116,23 @@ const NEW_INCIDENT_TASK_ID = '7a5c0000-0000-4000-8000-000000000002';
 
 /** Run now is disabled, and its reason is reachable by keyboard. */
 const expectRunNowDisabledWith = async (reason: string) => {
-  const trigger = page.getByRole('group', { name: reason });
-
   await expect.element(runNow()).toBeDisabled();
-  await expect.element(trigger).toBeVisible();
 
-  // Reached by Tab: React Aria opens a tooltip on keyboard focus only, and
-  // programmatic focus after an earlier test's clicks counts as pointer focus.
-  (trigger.element() as HTMLElement).focus();
+  // The core Tooltip wraps a disabled button in a focusable span: that span is
+  // the trigger. Reached by Tab: React Aria opens a tooltip on keyboard focus
+  // only, and programmatic focus after an earlier test's clicks counts as
+  // pointer focus.
+  const trigger = runNow().element().parentElement as HTMLElement;
+  trigger.focus();
   await userEvent.keyboard('{Shift>}{Tab}{/Shift}{Tab}');
 
-  expect(document.activeElement).toBe(trigger.element());
+  expect(document.activeElement).toBe(trigger);
+  // The design-system focus ring, not Chromium's default 1px `auto` outline.
+  expect(getComputedStyle(trigger)).toMatchObject({
+    outlineStyle: 'solid',
+    outlineWidth: '2px',
+    outlineOffset: '2px',
+  });
 
   await expect.element(page.getByRole('tooltip')).toHaveTextContent(reason);
 };

@@ -11,14 +11,12 @@
  *  limitations under the License.
  */
 
-import {
-  Button,
-  SlideoutMenu,
-  Typography,
-} from '@openmetadata/ui-core-components';
+import { SlideoutMenu } from '@openmetadata/ui-core-components';
 import { isUndefined } from 'lodash';
-import { FC, useCallback, useRef } from 'react';
+import { FC, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useDrawerFooter } from '../../components/common/atoms/drawer/useDrawerFooter';
+import { useDrawerHeader } from '../../components/common/atoms/drawer/useDrawerHeader';
 import TagsForm from './TagsForm';
 import { ClassificationFormDrawerProps } from './TagsPage.interface';
 
@@ -38,70 +36,53 @@ const ClassificationFormDrawer: FC<ClassificationFormDrawerProps> = ({
   const submitRef = useRef<() => void>(() => void 0);
   const isEditing = !isUndefined(editClassification);
 
-  const handleOpenChange = useCallback(
-    (isOpen: boolean) => {
-      if (!isOpen) {
-        onClose();
-      }
+  const { drawerHeader } = useDrawerHeader({
+    title: isEditing
+      ? t('label.edit-entity', { entity: t('label.classification') })
+      : t('label.adding-new-classification'),
+    onClose,
+  });
+
+  const { drawerFooter } = useDrawerFooter({
+    secondaryButton: {
+      label: t('label.cancel'),
+      color: 'tertiary',
+      testId: 'cancel-button',
+      onClick: onClose,
     },
-    [onClose]
-  );
+    primaryButton: {
+      label: t('label.save'),
+      loading: isLoading,
+      testId: 'save-button',
+      onClick: () => submitRef.current(),
+    },
+  });
 
   return (
     <SlideoutMenu
       className="tw:z-999"
       data-testid="classification-form-drawer"
       isOpen={open}
+      variant="floating"
       width="40%"
-      onOpenChange={handleOpenChange}>
-      {({ close }) => (
-        <>
-          <SlideoutMenu.Header data-testid="drawer-header" onClose={close}>
-            <Typography as="h4" data-testid="drawer-heading">
-              {isEditing
-                ? t('label.edit-entity', {
-                    entity: t('label.classification'),
-                  })
-                : t('label.adding-new-classification')}
-            </Typography>
-          </SlideoutMenu.Header>
-
-          <SlideoutMenu.Content>
-            <TagsForm
-              isClassification
-              showMutuallyExclusive
-              data={classifications}
-              form={form}
-              initialValues={editClassification}
-              isEditing={isEditing}
-              isSystemTag={isSystemClassification}
-              isTier={isTier}
-              permissions={permissions}
-              submitRef={submitRef}
-              onSubmit={onSubmit}
-            />
-          </SlideoutMenu.Content>
-
-          <SlideoutMenu.Footer>
-            <div className="tw:flex tw:justify-end tw:gap-4">
-              <Button
-                color="tertiary"
-                data-testid="cancel-button"
-                onClick={close}>
-                {t('label.cancel')}
-              </Button>
-              <Button
-                color="primary"
-                data-testid="save-button"
-                isDisabled={isLoading}
-                isLoading={isLoading}
-                onClick={() => submitRef.current()}>
-                {t('label.save')}
-              </Button>
-            </div>
-          </SlideoutMenu.Footer>
-        </>
-      )}
+      onOpenChange={(isOpen) => !isOpen && onClose()}>
+      {drawerHeader}
+      <SlideoutMenu.Content>
+        <TagsForm
+          isClassification
+          showMutuallyExclusive
+          data={classifications}
+          form={form}
+          initialValues={editClassification}
+          isEditing={isEditing}
+          isSystemTag={isSystemClassification}
+          isTier={isTier}
+          permissions={permissions}
+          submitRef={submitRef}
+          onSubmit={onSubmit}
+        />
+      </SlideoutMenu.Content>
+      {drawerFooter}
     </SlideoutMenu>
   );
 };

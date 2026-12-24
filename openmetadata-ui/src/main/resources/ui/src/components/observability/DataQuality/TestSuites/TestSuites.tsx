@@ -12,7 +12,6 @@
  */
 import { Box, EmptyPlaceholderAction } from '@openmetadata/ui-core-components';
 import { ChevronDown, Plus } from '@openmetadata/ui-core-components/icons';
-import { isEmpty } from 'lodash';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useDataQualityProvider } from '../../../../pages/DataQuality/DataQualityProvider';
@@ -39,7 +38,7 @@ const TestSuites = () => {
   const { createActions } = useDataQualityProvider();
   const {
     subTab,
-    params,
+    hasActiveFilters,
     searchValue,
     selectedOwner,
     ownerFilterValue,
@@ -138,7 +137,7 @@ const TestSuites = () => {
         currentPage={currentPage}
         data={sortedData}
         emptyStateAction={emptyStateAction}
-        hasActiveFilters={!isEmpty(params)}
+        hasActiveFilters={hasActiveFilters}
         isLoading={isLoading}
         pageSize={pageSize}
         paging={paging}

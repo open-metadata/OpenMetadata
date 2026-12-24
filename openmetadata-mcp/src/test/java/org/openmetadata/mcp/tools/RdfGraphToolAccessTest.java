@@ -29,6 +29,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -47,6 +49,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.TimeSeriesDAOs.AppExtensionTimeSeries;
 import org.openmetadata.service.rdf.RdfRepository;
+import org.openmetadata.service.rdf.storage.AccessFilterExactness;
 import org.openmetadata.service.rdf.storage.RdfStorageInterface;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
@@ -239,6 +242,67 @@ class RdfGraphToolAccessTest {
     }
   }
 
+  @ParameterizedTest
+  @EnumSource(GraphTool.class)
+  void anAnswerReadUnderAnInexactAccessFilterSaysItMayBeIncomplete(GraphTool graphTool)
+      throws Exception {
+    RdfRepository repository = enabledRepository();
+    answerReporting(repository, false);
+
+    JsonNode answer = answerForAnOrdinaryUser(graphTool, repository);
+
+    assertEquals(RdfMcpTool.ACCESS_FILTER_INEXACT_WARNING, answer.path("warning").asText());
+  }
+
+  @ParameterizedTest
+  @EnumSource(GraphTool.class)
+  void anAnswerReadUnderAnExactAccessFilterCarriesNoWarning(GraphTool graphTool) throws Exception {
+    RdfRepository repository = enabledRepository();
+    answerReporting(repository, true);
+
+    JsonNode answer = answerForAnOrdinaryUser(graphTool, repository);
+
+    assertFalse(answer.has("warning"), answer::toString);
+  }
+
+  /** The edge summary is part of the answer, so its read alone being inexact is enough. */
+  @Test
+  void aNeighbourhoodWhoseEdgeSummaryReadIsInexactSaysItMayBeIncomplete() throws Exception {
+    RdfRepository repository = enabledRepository();
+    answerReporting(repository, true, false);
+
+    JsonNode answer = answerForAnOrdinaryUser(GraphTool.NEIGHBORHOOD, repository);
+
+    assertEquals(RdfMcpTool.ACCESS_FILTER_INEXACT_WARNING, answer.path("warning").asText());
+  }
+
+  private JsonNode answerForAnOrdinaryUser(GraphTool graphTool, RdfRepository repository)
+      throws Exception {
+    CatalogSecurityContext context =
+        new CatalogSecurityContext(() -> USER_NAME, "https", "jwt", Set.of(), false, null);
+    var user = new User().withName(USER_NAME).withIsAdmin(false);
+    try (var settings = PolicyEnforcementStubs.storing(PolicyEnforcement.Surface.KNOWLEDGE_GRAPH);
+        var subjects = mockStatic(SubjectCache.class)) {
+      subjects.when(() -> SubjectCache.getUserContext(USER_NAME)).thenReturn(user);
+      Object answer =
+          graphTool.execute(authorizer, context, repository, () -> RdfProjectionState.READY);
+      return JsonUtils.readTree(JsonUtils.pojoToJson(answer));
+    }
+  }
+
+  /** Answers each read in turn, reporting to the caller how exact its access filter was. */
+  private static void answerReporting(RdfRepository repository, Boolean first, Boolean... next) {
+    var exactness = new ArrayDeque<Boolean>(List.of(next));
+    exactness.addFirst(first);
+    when(repository.executeSparqlQueryDirect(anyString(), anyString(), any(AccessScope.class)))
+        .thenAnswer(
+            read -> {
+              AccessFilterExactness.report(
+                  exactness.size() > 1 ? exactness.poll() : exactness.peek());
+              return EMPTY_RESULT;
+            });
+  }
+
   private void assertScopedRead(GraphTool graphTool, String name, boolean bot) throws Exception {
     RdfRepository repository = enabledRepository();
     CatalogSecurityContext context =
@@ -309,7 +373,7 @@ class RdfGraphToolAccessTest {
       };
     }
 
-    void execute(
+    Object execute(
         Authorizer authorizer,
         CatalogSecurityContext context,
         RdfRepository repository,
@@ -321,7 +385,7 @@ class RdfGraphToolAccessTest {
             case TAG -> new FindByTagTool(() -> repository, projectionState);
             case DESCRIPTION -> new OntologyDescribeTool(() -> repository, projectionState);
           };
-      tool.execute(authorizer, context, parameters);
+      return tool.execute(authorizer, context, parameters);
     }
   }
 }

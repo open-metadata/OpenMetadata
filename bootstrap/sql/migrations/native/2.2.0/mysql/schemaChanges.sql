@@ -191,3 +191,27 @@ CREATE TABLE IF NOT EXISTS workflow_subject_guard (
   entityId VARCHAR(36) NOT NULL,
   PRIMARY KEY (entityId)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- The lane of a queued live graph write. A team's membership edges, and the deletes of teams and
+-- users that remove them, are drained ahead of other queued writes. The column is nullable with no
+-- default: a row queued before this migration, or by an older server, has no lane, and no
+-- membership write is drained ahead of it.
+-- ADR:2026-12-22-team-membership-graph-writes-have-their-own-lane
+-- The guarded DDL block is allowed here by
+-- ADR:2026-10-22-mysql-guarded-blocks-run-as-one-migration-unit
+SET @rdf_live_write_queue_lane_ddl = (
+  SELECT IF(
+    EXISTS (
+      SELECT 1
+      FROM information_schema.columns
+      WHERE table_schema = DATABASE()
+        AND table_name = 'rdf_live_write_queue'
+        AND column_name = 'lane'
+    ),
+    'SELECT 1',
+    'ALTER TABLE rdf_live_write_queue ADD COLUMN lane SMALLINT NULL, ADD INDEX idx_rdf_live_write_queue_lane (lane, id)'
+  )
+);
+PREPARE rdf_live_write_queue_lane_stmt FROM @rdf_live_write_queue_lane_ddl;
+EXECUTE rdf_live_write_queue_lane_stmt;
+DEALLOCATE PREPARE rdf_live_write_queue_lane_stmt;

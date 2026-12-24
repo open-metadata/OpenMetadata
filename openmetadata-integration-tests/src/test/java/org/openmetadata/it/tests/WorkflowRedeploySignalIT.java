@@ -49,6 +49,8 @@ import org.openmetadata.service.Entity;
 @ExtendWith(TestNamespaceExtension.class)
 public class WorkflowRedeploySignalIT {
   private static final String WORKFLOWS_PATH = "/v1/governance/workflowDefinitions";
+  private static final String WORKFLOW_CONSUMER_PATH =
+      "/v1/events/subscriptions/name/WorkflowEventConsumer/diagnosticInfo";
   private static final String MARKER = "redeployed";
   private static final int DOMAINS_CREATED_DURING_REDEPLOYS = 30;
   private static final Duration CREATE_INTERVAL = Duration.ofMillis(300);
@@ -81,10 +83,9 @@ public class WorkflowRedeploySignalIT {
     try {
       changeWorkflowState(workflow, "suspend");
       List<Domain> whileSuspended = createDomainsWhileRedeploying(ns, marker, request);
+      awaitEventsHandled();
 
       changeWorkflowState(workflow, "resume");
-      // One consumer handles the events in order: once this domain reaches the workflow, every
-      // event of the domains created while it was suspended has been handled too.
       awaitWorkflowSetDraft(List.of(createDomain(ns, marker + "resumed")));
       Map<String, EntityStatus> started =
           whileSuspended.stream()
@@ -129,6 +130,22 @@ public class WorkflowRedeploySignalIT {
     redeploying.get();
     assertTrue(redeploys.get() > 1, "the workflow must redeploy while the domains are created");
     return domains;
+  }
+
+  /**
+   * Waits until the workflow consumer has handled every event so far. It can be far behind: it waits
+   * 30 seconds at each event number that a rolled back change took and never filled.
+   */
+  private static void awaitEventsHandled() {
+    long latest = workflowConsumer().get("latestOffset").asLong();
+    Awaitility.await("the workflow consumer handles the events up to " + latest)
+        .atMost(STATUS_TIMEOUT)
+        .pollInterval(Duration.ofSeconds(2))
+        .until(() -> workflowConsumer().get("currentOffset").asLong() >= latest);
+  }
+
+  private static JsonNode workflowConsumer() {
+    return JsonUtils.readTree(execute(HttpMethod.GET, WORKFLOW_CONSUMER_PATH, null));
   }
 
   private static void awaitWorkflowSetDraft(List<Domain> domains) {

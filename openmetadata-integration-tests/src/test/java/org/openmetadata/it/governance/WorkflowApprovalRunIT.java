@@ -18,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -28,12 +29,19 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -52,6 +60,7 @@ import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.governance.workflows.WorkflowInstance.WorkflowStatus;
 import org.openmetadata.schema.type.TaskCategory;
 import org.openmetadata.schema.type.TaskEntityStatus;
@@ -61,6 +70,9 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
+import org.openmetadata.service.governance.workflows.WorkflowHandler;
+import org.openmetadata.service.jdbi3.UnitOfWork;
+import org.openmetadata.service.resources.feeds.MessageParser.EntityLink;
 
 /**
  * How a governance workflow's approval runs end (#40982): a redeploy closes the tasks of the runs it
@@ -348,6 +360,99 @@ class WorkflowApprovalRunIT {
             open -> open.size() == 1 && !open.contains(endedReview));
   }
 
+  /** A run that commits while the redeploy waits for it is ended by that redeploy, task included. */
+  @Test
+  void aRedeployEndsARunThatIsStarting(TestNamespace ns) throws Exception {
+    assumeFalse(OssTestServer.isExternalMode(), "Holds a transaction open in the server's JVM");
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final JsonNode workflow =
+        deploy(client, ns, ownerApprovalWorkflow(createClassification(client, ns, "racing")));
+    final Tag tag = tagNoWorkflowAdmits(client, ns, "startingTag", createUser(client, "raceowner"));
+
+    try (ExecutorService callers = Executors.newFixedThreadPool(2)) {
+      final CountDownLatch started = new CountDownLatch(1);
+      final CountDownLatch commit = new CountDownLatch(1);
+      final Future<?> run =
+          callers.submit(() -> holdOpen(() -> startApproval(workflow, tag), started, commit));
+      assertTrue(started.await(1, TimeUnit.MINUTES), "the run started");
+      final Future<?> redeploy = callers.submit(() -> redeploy(client, workflow));
+      awaitBlocked(redeploy, "the redeploy waits for the run that is starting");
+      commit.countDown();
+      run.get(1, TimeUnit.MINUTES);
+      redeploy.get(1, TimeUnit.MINUTES);
+    }
+
+    assertEquals(
+        List.of(TaskEntityStatus.Cancelled.value()),
+        taskStatusesAbout(client, tag.getFullyQualifiedName()));
+  }
+
+  /** A run that starts on the version a redeploy is deleting saves nothing, its task included. */
+  @Test
+  void aRunThatStartsDuringARedeployLeavesNoTask(TestNamespace ns) throws Exception {
+    assumeFalse(OssTestServer.isExternalMode(), "Holds a transaction open in the server's JVM");
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final JsonNode workflow =
+        deploy(client, ns, ownerApprovalWorkflow(createClassification(client, ns, "racing")));
+    final Tag tag = tagNoWorkflowAdmits(client, ns, "lateTag", createUser(client, "raceowner"));
+
+    try (ExecutorService callers = Executors.newFixedThreadPool(2)) {
+      final CountDownLatch deleted = new CountDownLatch(1);
+      final CountDownLatch commit = new CountDownLatch(1);
+      final Future<?> redeploy =
+          callers.submit(
+              () ->
+                  holdOpen(
+                      () -> WorkflowHandler.getInstance().redeploy(definitionOf(workflow)),
+                      deleted,
+                      commit));
+      assertTrue(deleted.await(1, TimeUnit.MINUTES), "the redeploy deleted the version");
+      final Future<?> run = callers.submit(() -> startApproval(workflow, tag));
+      awaitBlocked(run, "the run waits for the redeploy");
+      commit.countDown();
+      redeploy.get(1, TimeUnit.MINUTES);
+      assertThrows(ExecutionException.class, () -> run.get(1, TimeUnit.MINUTES), "the late run");
+    }
+
+    assertEquals(List.of(), taskStatusesAbout(client, tag.getFullyQualifiedName()));
+    startApproval(workflow, tag);
+    awaitOpenApprovalTask(client, tag.getFullyQualifiedName());
+  }
+
+  /** A redeploy that fails after it ended the runs keeps them, with a task that still decides. */
+  @Test
+  void aRedeployThatFailsKeepsTheRunAndItsTask(TestNamespace ns) throws Exception {
+    assumeFalse(OssTestServer.isExternalMode(), "Fails a transaction in the server's JVM");
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final JsonNode workflow =
+        deploy(client, ns, ownerApprovalWorkflow(createClassification(client, ns, "racing")));
+    final User owner = createUser(client, "raceowner");
+    final Tag tag = tagNoWorkflowAdmits(client, ns, "keptTag", owner);
+    startApproval(workflow, tag);
+    final Task task = awaitOpenApprovalTask(client, tag.getFullyQualifiedName());
+
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            UnitOfWork.run(
+                () -> {
+                  WorkflowHandler.getInstance().redeploy(definitionOf(workflow));
+                  throw new IllegalStateException("Injected failure after the redeploy");
+                }));
+
+    assertEquals(
+        List.of(TaskEntityStatus.Open.value()),
+        taskStatusesAbout(client, tag.getFullyQualifiedName()));
+    request(
+        SdkClients.createClient(owner.getName(), owner.getEmail(), new String[] {}),
+        HttpMethod.POST,
+        "/v1/tasks/%s/resolve".formatted(task.getId()),
+        new ResolveTask().withResolutionType(TaskResolutionType.Approved));
+    assertEquals(
+        List.of(TaskEntityStatus.Approved.value()),
+        taskStatusesAbout(client, tag.getFullyQualifiedName()));
+  }
+
   /**
    * A periodic batch filter that is not a search query is rejected on save, for the string form and
    * for an entity type's value (#40984).
@@ -483,6 +588,68 @@ class WorkflowApprovalRunIT {
         .until(
             () -> taskStatusesAbout(client, term.getFullyQualifiedName()),
             statuses -> statuses.equals(List.of(TaskEntityStatus.Open.value())));
+  }
+
+  /** Runs {@code work} in one transaction that stays open, its work done, until {@code commit}. */
+  private static void holdOpen(Runnable work, CountDownLatch done, CountDownLatch commit) {
+    UnitOfWork.run(
+        () -> {
+          work.run();
+          done.countDown();
+          try {
+            assertTrue(commit.await(1, TimeUnit.MINUTES), "released");
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+          }
+        });
+  }
+
+  private static void awaitBlocked(Future<?> call, String reason) {
+    await(reason)
+        .during(Duration.ofSeconds(2))
+        .atMost(Duration.ofSeconds(3))
+        .pollInterval(Duration.ofMillis(200))
+        .until(() -> !call.isDone());
+  }
+
+  /** Starts the approval itself, past the trigger, so the test decides when it runs. */
+  private static void startApproval(JsonNode workflow, Tag tag) {
+    WorkflowHandler.getInstance()
+        .triggerByKey(
+            workflow.path("name").asText(),
+            UUID.randomUUID().toString(),
+            Map.of(
+                "global_relatedEntity",
+                new EntityLink(TAG, tag.getFullyQualifiedName()).getLinkString(),
+                "global_relatedEntityId",
+                tag.getId().toString(),
+                "global_updatedBy",
+                "admin"));
+  }
+
+  private static void redeploy(OpenMetadataClient client, JsonNode workflow) {
+    request(
+        client,
+        HttpMethod.POST,
+        "%s/%s/redeploy".formatted(BASE_PATH, workflow.path("id").asText()));
+  }
+
+  private static WorkflowDefinition definitionOf(JsonNode workflow) {
+    return new WorkflowDefinition().withId(UUID.fromString(workflow.path("id").asText()));
+  }
+
+  private static Tag tagNoWorkflowAdmits(
+      OpenMetadataClient client, TestNamespace ns, String name, User owner) {
+    return client
+        .tags()
+        .create(
+            new CreateTag()
+                .withName(name)
+                .withClassification(
+                    createClassification(client, ns, "other").getFullyQualifiedName())
+                .withDescription("Tag whose approval the test starts itself")
+                .withOwners(List.of(owner.getEntityReference())));
   }
 
   private static String ownerApprovalWorkflow(Classification classification) {

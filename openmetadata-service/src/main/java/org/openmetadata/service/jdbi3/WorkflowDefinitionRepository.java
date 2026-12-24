@@ -1084,6 +1084,11 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
     }
   }
 
+  /** The definition as stored now, its row locked until the unit ends. */
+  public WorkflowDefinition lockStored(UUID id) {
+    return dao.jsonToEntity(dao.findJsonByIdForUpdate(id, Include.NON_DELETED), id);
+  }
+
   private boolean storedSuspended(UUID id) {
     String json = dao.findJsonByIdForUpdate(id, Include.ALL);
     return json != null

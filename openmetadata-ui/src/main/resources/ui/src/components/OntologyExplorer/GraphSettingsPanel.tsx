@@ -80,6 +80,7 @@ const GraphSettingsPanel: React.FC<GraphSettingsPanelProps> = ({
             {t('label.layout')}
           </Typography>
           <Select
+            aria-label={t('label.layout')}
             className="tw:w-full"
             data-testid="graph-settings-layout-select"
             fontSize="sm"

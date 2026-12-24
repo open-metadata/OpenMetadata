@@ -12,6 +12,7 @@
 Unit tests for ClassificationRunManager.
 """
 
+import logging
 from unittest.mock import Mock, create_autospec
 
 import pytest
@@ -21,6 +22,7 @@ from metadata.generated.schema.entity.classification.classification import (
     ConflictResolution,
 )
 from metadata.generated.schema.entity.classification.tag import Tag
+from metadata.ingestion.api.status import Status
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.pii.classification_manager import ClassificationManager
 
@@ -136,7 +138,9 @@ class TestClassificationRunManager:
     ):
         """Test fetching tags from multiple classifications."""
 
-        def list_entities_side_effect(entity, fields, params, skip_on_failure=False):
+        def list_entities_side_effect(
+            entity, fields, params, skip_on_failure=False, on_skip=None, log_skipped_entities=True
+        ):
             if params.get("parent") == "PII":
                 return [email_tag_pii]
             elif params.get("parent") == "General":  # noqa: RET505
@@ -229,18 +233,24 @@ def test_malformed_classification_preserves_enabled_selection(
         },
     ]
 
-    enabled = ClassificationManager(sdk).get_enabled_classifications(["PII", "Disabled"])
+    status = Status()
+    enabled = ClassificationManager(sdk, status=status).get_enabled_classifications(["PII", "Disabled"])
 
     assert [classification.name.root for classification in enabled] == ["PII"]
+    assert status.warnings == [
+        {"PII": "Could not load classification PII for auto-classification. Review its definition."}
+    ]
 
 
 def test_invalid_middle_page_preserves_later_tags_and_other_classification(
-    pii_classification, general_classification, email_tag_pii, phone_tag_pii, credit_card_tag_general
+    pii_classification, general_classification, email_tag_pii, phone_tag_pii, credit_card_tag_general, caplog
 ):
     invalid = email_tag_pii.model_dump(mode="json", exclude_none=True)
     invalid["name"] = "SPI"
     invalid["fullyQualifiedName"] = "PII.SPI"
     invalid["recognizers"][0]["recognizerConfig"].pop("supportedLanguage")
+    invalid["recognizers"][0]["recognizerConfig"]["patterns"][0]["regex"] = "PRIVATE_PATTERN_MARKER"
+    invalid["autoClassificationPriority"] = "PRIVATE_VALUE_MARKER"
     sdk = object.__new__(OpenMetadata)
     sdk.client = Mock()
     sdk._use_raw_data = False
@@ -254,6 +264,152 @@ def test_invalid_middle_page_preserves_later_tags_and_other_classification(
         {"data": [credit_card_tag_general.model_dump(mode="json", exclude_none=True)], "paging": {"total": 1}},
     ]
 
-    tags = ClassificationManager(sdk).get_enabled_tags([pii_classification, general_classification])
+    status = Status()
+    with caplog.at_level("DEBUG", logger="metadata.OMetaAPI"):
+        tags = ClassificationManager(sdk, status=status).get_enabled_tags([pii_classification, general_classification])
 
     assert [tag.fullyQualifiedName for tag in tags] == ["PII.Email", "PII.Phone", "General.CreditCard"]
+    message = "Could not load auto-classification tag PII.SPI. Review its definition."
+    assert status.warnings == [{"PII.SPI": message}]
+    assert caplog.messages.count(message) == 1
+    assert "PRIVATE_PATTERN_MARKER" not in caplog.text
+    assert "PRIVATE_VALUE_MARKER" not in caplog.text
+    assert "PRIVATE_PATTERN_MARKER" not in str(status.warnings)
+    assert "PRIVATE_VALUE_MARKER" not in str(status.warnings)
+
+
+@pytest.mark.parametrize(
+    ("fields", "warning"),
+    [
+        ({}, False),
+        ({"autoClassificationConfig": None}, False),
+        ({"autoClassificationConfig": {"enabled": None}}, False),
+        ({"autoClassificationConfig": {"enabled": "off"}}, False),
+        ({"autoClassificationConfig": {"enabled": True}, "name": "Other"}, False),
+        ({"autoClassificationConfig": {"enabled": "unknown"}, "name": "Other"}, False),
+        ({"autoClassificationConfig": []}, True),
+        ({"autoClassificationConfig": {"enabled": "unknown"}}, True),
+        ({"autoClassificationConfig": {"enabled": True}, "name": ["Other"]}, True),
+    ],
+)
+def test_skipped_classification_warns_only_if_relevant(fields, warning):
+    sdk = object.__new__(OpenMetadata)
+    sdk._use_raw_data = False
+    sdk.client = Mock()
+    sdk.client.get.return_value = {"data": [{"name": "PII", **fields}], "paging": {"total": 1}}
+    status = Status()
+
+    assert ClassificationManager(sdk, status=status).get_enabled_classifications(["PII"]) == []
+    assert len(status.warnings) == int(warning)
+
+
+@pytest.mark.parametrize(
+    ("fields", "label"),
+    [
+        ({}, None),
+        ({"autoClassificationEnabled": None}, None),
+        ({"autoClassificationEnabled": "no"}, None),
+        ({"autoClassificationEnabled": "unknown", "fullyQualifiedName": "Other.SPI"}, None),
+        ({"autoClassificationEnabled": True, "fullyQualifiedName": '"Other.SPI'}, '"Private.Data".SPI'),
+        ({"autoClassificationEnabled": True, "fullyQualifiedName": '"Private.Data"."S.PI"'}, '"Private.Data"."S.PI"'),
+        ({"autoClassificationEnabled": True, "name": "S\nPI\u202e"}, "unknown tag"),
+    ],
+)
+def test_tag_skip_warnings_use_quoted_names_and_preserve_parent_query(pii_classification, fields, label, caplog):
+    parent = pii_classification.model_dump(mode="json")
+    parent.update(name="Private.Data", fullyQualifiedName='"Private.Data"')
+    classification = Classification.model_validate(parent)
+    sdk = object.__new__(OpenMetadata)
+    sdk._use_raw_data = False
+    sdk.client = Mock()
+    sdk.client.get.side_effect = [
+        {"data": [], "paging": {"total": 1, "after": "next"}},
+        {"data": [{"name": "SPI", **fields}], "paging": {"total": 1}},
+    ]
+    status = Status()
+
+    assert ClassificationManager(sdk, status=status).get_enabled_tags([classification]) == []
+    assert [call.kwargs["data"] for call in sdk.client.get.call_args_list] == [
+        {"parent": "Private.Data"},
+        {"parent": "Private.Data"},
+    ]
+    if label is None:
+        assert status.warnings == []
+    else:
+        warning = status.warnings[0]
+        assert list(warning) == [label]
+        warning_messages = [record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING]
+        assert warning_messages == list(warning.values())
+        assert len(status.warnings) == 1
+        assert "\u202e" not in str(warning) + caplog.text
+        assert all("\n" not in message for message in caplog.messages)
+
+
+def test_non_object_rows_warn_individually_and_preserve_tag_candidates(
+    pii_classification, email_tag_pii, phone_tag_pii
+):
+    sdk = object.__new__(OpenMetadata)
+    sdk._use_raw_data = False
+    sdk.client = Mock()
+    sdk.client.get.return_value = {
+        "data": [
+            email_tag_pii.model_dump(mode="json"),
+            None,
+            "PRIVATE_VALUE_MARKER",
+            phone_tag_pii.model_dump(mode="json"),
+        ],
+        "paging": {"total": 4},
+    }
+    status = Status()
+
+    tags = ClassificationManager(sdk, status=status).get_enabled_tags([pii_classification])
+    assert [tag.fullyQualifiedName for tag in tags] == ["PII.Email", "PII.Phone"]
+    assert [list(warning) for warning in status.warnings] == [["unknown tag"], ["unknown tag"]]
+
+
+def test_skip_display_removes_controls_without_merging_identities(pii_classification, caplog):
+    sdk = object.__new__(OpenMetadata)
+    sdk._use_raw_data = False
+    sdk.client = Mock()
+    sdk.client.get.return_value = {
+        "data": [{"name": name, "autoClassificationEnabled": True} for name in ("SPI\u202e", "SPI", "SPI\u202e")],
+        "paging": {"total": 3},
+    }
+    status = Status()
+
+    assert ClassificationManager(sdk, status=status).get_enabled_tags([pii_classification]) == []
+    message = "Could not load auto-classification tag PII.SPI. Review its definition."
+    assert status.warnings == [{"PII.SPI": message}, {"PII.SPI": message}]
+    warning_messages = [record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING]
+    assert warning_messages == [message, message]
+
+
+def test_skip_history_is_bounded_and_cleared():
+    sdk = object.__new__(OpenMetadata)
+    sdk._use_raw_data = False
+    sdk.client = Mock()
+    status = Status()
+    manager = ClassificationManager(sdk, status=status)
+
+    def reload(*rows):
+        sdk.client.get.return_value = {"data": rows, "paging": {"total": len(rows)}}
+        assert manager.get_enabled_classifications() == []
+
+    first = {
+        "name": "Same",
+        "id": "00000000-0000-0000-0000-000000000000",
+        "autoClassificationConfig": {"enabled": True},
+    }
+    distinct = {**first, "id": "00000000-0000-0000-0000-000000000001"}
+    reload(first, first, distinct, distinct)
+    assert [list(warning) for warning in status.warnings] == [["Same"], ["Same"]]
+
+    reload(*({"name": f"Definition{i}", "autoClassificationConfig": {"enabled": True}} for i in range(255)))
+    assert len(status.warnings) == 257
+    reload(distinct)
+    assert len(status.warnings) == 257
+    reload(first)
+    assert len(status.warnings) == 258
+    manager.clear_cache()
+    reload(first)
+    assert len(status.warnings) == 259

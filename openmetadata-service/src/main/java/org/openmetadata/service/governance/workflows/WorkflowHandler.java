@@ -26,7 +26,6 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -34,6 +33,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.StringJoiner;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -96,10 +96,12 @@ import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.clients.pipeline.PipelineServiceClientFactory;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.exception.UnhandledServerException;
+import org.openmetadata.service.governance.approval.ChangeRequestService;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.impl.BatchParallelism;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.wait.OutsideStep;
 import org.openmetadata.service.governance.workflows.elements.triggers.PeriodicBatchEntityTrigger;
 import org.openmetadata.service.governance.workflows.flowable.MainWorkflow;
+import org.openmetadata.service.governance.workflows.flowable.sql.LockDeploymentsSql;
 import org.openmetadata.service.governance.workflows.flowable.sql.SqlMapper;
 import org.openmetadata.service.governance.workflows.flowable.sql.UnlockExecutionSql;
 import org.openmetadata.service.governance.workflows.flowable.sql.UnlockJobSql;
@@ -606,25 +608,40 @@ public class WorkflowHandler {
   }
 
   /**
-   * Removes every deployment and running instance of the workflow, then deploys it again. The BPMN is
-   * built first, so a definition that cannot be built leaves the current deployment in place.
-   * Returns the ids of the tasks the ended runs had open, so the caller can hand the requests they
-   * reviewed back to the workflow. They are closed once the outermost unit commits: before this
-   * returns, when the caller has no unit open.
+   * Removes every deployment and running instance of the workflow and deploys it again, in one unit:
+   * a failure keeps the current deployment, its runs and their tasks. The definition's row is locked
+   * first, so an edit or another redeploy of the workflow waits for this one, and what is deployed
+   * is the definition as stored then. Once it commits, the tasks of the ended runs are closed and
+   * the change requests they reviewed are handed back to the workflow.
    */
-  public List<UUID> redeploy(WorkflowDefinition workflowDefinition) {
-    Workflow workflow = new Workflow(workflowDefinition);
-    WorkflowBpmn bpmn = toBpmn(workflow);
-    String reason = RUN_ENDED_BY_REDEPLOY.formatted(workflowDefinition.getName());
-    return UnitOfWork.run(
-        () -> {
-          List<UUID> endedTaskIds = deleteDeployments(workflowDefinition, reason);
-          deploy(workflow, bpmn, !isMigrationContext);
-          return endedTaskIds;
-        });
+  public void redeploy(WorkflowDefinition workflowDefinition) {
+    List<UUID> endedTaskIds =
+        UnitOfWork.run(
+            () -> {
+              WorkflowDefinition stored =
+                  ((WorkflowDefinitionRepository)
+                          Entity.getEntityRepository(Entity.WORKFLOW_DEFINITION))
+                      .lockStored(workflowDefinition.getId());
+              Workflow workflow = new Workflow(stored);
+              List<UUID> openTaskIds =
+                  deleteDeployments(stored, RUN_ENDED_BY_REDEPLOY.formatted(stored.getName()));
+              deploy(workflow, toBpmn(workflow), !isMigrationContext);
+              return openTaskIds;
+            });
+    ChangeRequestService.redeliverReviewsEnded(endedTaskIds);
+  }
+
+  /**
+   * One workflow's deployments change at a time. The engine deletes a version and its start signals
+   * by columns without an index, so on MySQL each delete reads the rows of every workflow, and two
+   * workflows changing theirs at once would deadlock. Runs never take this lock.
+   */
+  private void lockDeployments() {
+    processEngine.getManagementService().executeCustomSql(new LockDeploymentsSql());
   }
 
   private void deploy(Workflow workflow, WorkflowBpmn bpmn, boolean drainOldVersions) {
+    lockDeployments();
     RepositoryService repositoryService = processEngine.getRepositoryService();
     ManagementService managementService = processEngine.getManagementService();
 
@@ -795,112 +812,120 @@ public class WorkflowHandler {
   }
 
   /**
-   * Deletes every deployment and running process of the workflow. The runs those processes belong
-   * to are recorded as CANCELLED, and the tasks they had open and still undecided are closed, so no
-   * open task is left waiting on a process that no longer exists
+   * Deletes every deployment and running process of the workflow, in the caller's unit. The runs
+   * those processes belong to are recorded as CANCELLED, and the tasks they had open and still
+   * undecided are closed, so no open task is left waiting on a process that no longer exists
    * (ADR:2026-12-18-a-workflow-redeploy-closes-the-tasks-of-the-runs-it-ends).
    */
   public void deleteWorkflowDefinition(WorkflowDefinition wf) {
-    deleteDeployments(wf, RUN_ENDED_BY_DELETE.formatted(wf.getName()));
+    UnitOfWork.run(() -> deleteDeployments(wf, RUN_ENDED_BY_DELETE.formatted(wf.getName())));
   }
 
   /**
    * Deletes every deployment and running process of the workflow, recording the runs those processes
-   * belong to as CANCELLED with {@code reason}, and closes their undecided tasks once the delete
+   * belong to as CANCELLED with {@code reason}, and closes their undecided tasks once the unit
    * commits. Returns the ids of the tasks the ended runs had open.
    */
   private List<UUID> deleteDeployments(WorkflowDefinition wf, String reason) {
-    RepositoryService repositoryService = processEngine.getRepositoryService();
+    lockDeployments();
     ManagementService managementService = processEngine.getManagementService();
-
-    List<ProcessDefinition> processDefinitions =
-        repositoryService.createProcessDefinitionQuery().processDefinitionKey(wf.getName()).list();
-
-    String triggerWorkflowId = getTriggerWorkflowId(wf.getName());
-    List<ProcessDefinition> triggerProcessDefinitions =
-        repositoryService
-            .createProcessDefinitionQuery()
-            .processDefinitionKeyLike(triggerWorkflowId + "%")
-            .list();
-
-    // The tasks are read while their processes exist: the delete removes what links them. The runs
-    // are ended first, so the end each deleted process records keeps CANCELLED.
-    EndedRuns endedRuns =
-        findRunsToEnd(
-            Stream.concat(triggerProcessDefinitions.stream(), processDefinitions.stream())
-                .toList());
-    endedRuns
-        .workflowInstanceIds()
+    List<ProcessDefinition> definitions = lockDeployedVersions(wf.getName());
+    List<UUID> openTaskIds = new ArrayList<>();
+    for (ProcessDefinition definition : definitions) {
+      openTaskIds.addAll(deleteProcesses(definition, reason));
+      // A start job the executor took already would start a run on the version deleted here.
+      managementService.createJobQuery().processDefinitionId(definition.getId()).list().stream()
+          .map(Job::getId)
+          .forEach(jobId -> managementService.executeCustomSql(new UnlockJobSql(jobId)));
+      deleteStartJobs(managementService, definition.getId());
+    }
+    definitions.stream()
+        .map(ProcessDefinition::getDeploymentId)
+        .distinct()
         .forEach(
-            businessKey ->
-                endWorkflowInstanceForBusinessKey(
-                    businessKey, WorkflowInstance.WorkflowStatus.CANCELLED, reason));
-
-    // One transaction with the definition's delete: a failure keeps both, never one of them. The
-    // triggers go first: deleting a main process on its own completes the trigger's call to it, and
-    // the trigger would carry on, a periodic batch to its next batch.
-    RuntimeService runtimeService = processEngine.getRuntimeService();
-    Set<String> deploymentsToDelete = new HashSet<>();
-    for (ProcessDefinition pd : triggerProcessDefinitions) {
-      List<ProcessInstance> runningInstances =
-          runtimeService.createProcessInstanceQuery().processDefinitionId(pd.getId()).list();
-      if (!runningInstances.isEmpty()) {
-        LOG.info(
-            "Force deleting {} running instances for trigger workflow {} (deletion requested)",
-            runningInstances.size(),
-            pd.getKey());
-      }
-      deleteRuntimeJobsForProcessDefinition(
-          managementService, pd.getId(), "Workflow definition deleted");
-      deploymentsToDelete.add(pd.getDeploymentId());
-    }
-    for (ProcessDefinition pd : processDefinitions) {
-      List<ProcessInstance> runningInstances =
-          runtimeService.createProcessInstanceQuery().processDefinitionId(pd.getId()).list();
-      if (!runningInstances.isEmpty()) {
-        LOG.info(
-            "Force deleting {} running instances for workflow definition {} (deletion requested)",
-            runningInstances.size(),
-            pd.getKey());
-      }
-      deleteRuntimeJobsForProcessDefinition(
-          managementService, pd.getId(), "Workflow definition deleted");
-      deploymentsToDelete.add(pd.getDeploymentId());
-    }
-    for (String deploymentId : deploymentsToDelete) {
-      LOG.info("Deleting deployment: {}", deploymentId);
-      repositoryService.deleteDeployment(deploymentId, false);
-    }
-    closeAfterCommit(endedRuns.openTaskIds(), reason);
-    return endedRuns.openTaskIds();
+            deploymentId -> {
+              LOG.info("Deleting deployment: {}", deploymentId);
+              processEngine.getRepositoryService().deleteDeployment(deploymentId, false);
+            });
+    closeAfterCommit(openTaskIds, reason);
+    return List.copyOf(openTaskIds);
   }
 
-  /** The runs of the processes a delete ends, and the tasks those runs have open. */
-  private record EndedRuns(Set<String> workflowInstanceIds, List<UUID> openTaskIds) {}
+  /**
+   * Locks every deployed version of the workflow and of its triggers, and returns them. A process, a
+   * job or a user task references its version, so from here on no run of the workflow can commit one
+   * until this unit ends, and the processes listed next are all there are.
+   *
+   * <p>The triggers go first, as in a run that is starting. They are deleted first too: deleting a
+   * main process on its own completes the trigger's call to it, and the trigger would carry on, a
+   * periodic batch to its next batch. Each row is locked by its id, because MySQL may scan the whole
+   * table for a wider condition and wait for the runs of every other workflow.
+   */
+  private List<ProcessDefinition> lockDeployedVersions(String workflowName) {
+    RepositoryService repositoryService = processEngine.getRepositoryService();
+    return Stream.of(
+            repositoryService
+                .createProcessDefinitionQuery()
+                .processDefinitionKeyLike(getTriggerWorkflowId(workflowName) + "%"),
+            repositoryService.createProcessDefinitionQuery().processDefinitionKey(workflowName))
+        .flatMap(versions -> versions.orderByProcessDefinitionId().asc().list().stream())
+        .map(ProcessDefinition::getId)
+        .map(
+            id ->
+                repositoryService
+                    .createNativeProcessDefinitionQuery()
+                    .sql("SELECT * FROM ACT_RE_PROCDEF WHERE ID_ = #{id} FOR UPDATE")
+                    .parameter("id", id)
+                    .singleResult())
+        .filter(Objects::nonNull)
+        .toList();
+  }
 
-  private EndedRuns findRunsToEnd(List<ProcessDefinition> processDefinitions) {
+  /**
+   * Ends the runs of one version and returns the tasks they had open, read while their processes
+   * exist: the delete removes what links them. Each run is ended before its process is deleted, so
+   * the end the deleted process records keeps CANCELLED. A process that ended meanwhile keeps the
+   * end it recorded.
+   */
+  private List<UUID> deleteProcesses(ProcessDefinition definition, String reason) {
     RuntimeService runtimeService = processEngine.getRuntimeService();
     List<ProcessInstance> processes =
-        processDefinitions.stream()
-            .flatMap(
-                pd ->
-                    runtimeService
-                        .createProcessInstanceQuery()
-                        .processDefinitionId(pd.getId())
-                        .list()
-                        .stream())
-            .toList();
-    Set<String> workflowInstanceIds =
+        runtimeService.createProcessInstanceQuery().processDefinitionId(definition.getId()).list();
+    if (!processes.isEmpty()) {
+      LOG.info(
+          "Deleting {} running instances of workflow {}", processes.size(), definition.getKey());
+    }
+    List<UUID> openTaskIds = findOpenTaskIds(processes);
+    for (ProcessInstance process : processes) {
+      endWorkflowInstanceForBusinessKey(
+          process.getBusinessKey(), WorkflowInstance.WorkflowStatus.CANCELLED, reason);
+      deleteIfRunning(
+          processEngine.getManagementService(),
+          runtimeService,
+          process.getId(),
+          "Workflow definition deleted");
+    }
+    return openTaskIds;
+  }
+
+  /** The tasks open in {@code processes} and in those they called: a trigger's main process. */
+  private List<UUID> findOpenTaskIds(List<ProcessInstance> processes) {
+    RuntimeService runtimeService = processEngine.getRuntimeService();
+    List<String> processIds =
         processes.stream()
-            .map(ProcessInstance::getBusinessKey)
-            .filter(Objects::nonNull)
-            .collect(Collectors.toCollection(LinkedHashSet::new));
-    List<UUID> openTaskIds =
-        processes.isEmpty()
-            ? List.of()
-            : workflowTaskCloser()
-                .findTaskIds(processes.stream().map(ProcessInstance::getId).toList());
-    return new EndedRuns(workflowInstanceIds, openTaskIds);
+            .map(ProcessInstance::getId)
+            .flatMap(
+                id ->
+                    Stream.concat(
+                        Stream.of(id),
+                        runtimeService
+                            .createProcessInstanceQuery()
+                            .superProcessInstanceId(id)
+                            .list()
+                            .stream()
+                            .map(ProcessInstance::getId)))
+            .toList();
+    return processIds.isEmpty() ? List.of() : workflowTaskCloser().findTaskIds(processIds);
   }
 
   /**
@@ -926,44 +951,41 @@ public class WorkflowHandler {
         processEngine.getTaskService(), (TaskRepository) Entity.getEntityRepository(Entity.TASK));
   }
 
-  private void deleteRuntimeJobsForProcessDefinition(
-      ManagementService managementService, String processDefinitionId, String deletionReason) {
-    RuntimeService runtimeService = processEngine.getRuntimeService();
-
-    // Delete jobs first to avoid foreign key constraint violations
-    for (Job job :
+  /**
+   * Deletes the jobs of the version that belong to no process, such as a trigger's timer. One left
+   * makes the foreign key refuse the deployment's delete.
+   */
+  private static void deleteStartJobs(
+      ManagementService managementService, String processDefinitionId) {
+    deleteStartJobs(
         managementService
             .createDeadLetterJobQuery()
             .processDefinitionId(processDefinitionId)
-            .list()) {
-      managementService.deleteDeadLetterJob(job.getId());
-    }
-    for (Job job :
-        managementService.createTimerJobQuery().processDefinitionId(processDefinitionId).list()) {
-      managementService.deleteTimerJob(job.getId());
-    }
-    for (Job job :
-        managementService
-            .createSuspendedJobQuery()
-            .processDefinitionId(processDefinitionId)
-            .list()) {
-      managementService.deleteSuspendedJob(job.getId());
-    }
-    for (Job job :
-        managementService.createJobQuery().processDefinitionId(processDefinitionId).list()) {
-      managementService.deleteJob(job.getId());
-    }
+            .list(),
+        managementService::deleteDeadLetterJob);
+    deleteStartJobs(
+        managementService.createTimerJobQuery().processDefinitionId(processDefinitionId).list(),
+        managementService::deleteTimerJob);
+    deleteStartJobs(
+        managementService.createSuspendedJobQuery().processDefinitionId(processDefinitionId).list(),
+        managementService::deleteSuspendedJob);
+    deleteStartJobs(
+        managementService.createJobQuery().processDefinitionId(processDefinitionId).list(),
+        managementService::deleteJob);
+  }
 
-    // Delete process instances last, after all jobs have been cleaned up
-    for (ProcessInstance instance :
-        runtimeService
-            .createProcessInstanceQuery()
-            .processDefinitionId(processDefinitionId)
-            .list()) {
-      LOG.info(
-          "Deleting process instance {} for procDef {}", instance.getId(), processDefinitionId);
-      runtimeService.deleteProcessInstance(instance.getId(), deletionReason);
-    }
+  private static void deleteStartJobs(List<Job> jobs, Consumer<String> delete) {
+    jobs.stream()
+        .filter(job -> job.getProcessInstanceId() == null)
+        .map(Job::getId)
+        .forEach(
+            jobId -> {
+              try {
+                UnitOfWork.contained(() -> delete.accept(jobId));
+              } catch (FlowableException e) {
+                LOG.warn("Could not delete job {}: {}", jobId, e.getMessage());
+              }
+            });
   }
 
   /** Drains inactive Flowable deployments for a workflow key in bounded pages. */
@@ -1018,9 +1040,14 @@ public class WorkflowHandler {
           runtimeService.createProcessInstanceQuery().processDefinitionId(pd.getId()).list();
       if (running.isEmpty()) {
         try {
-          deleteRuntimeJobsForProcessDefinition(
-              managementService, pd.getId(), "Cleanup before redeployment");
-          repositoryService.deleteDeployment(pd.getDeploymentId(), false);
+          // No process, nor a job of one, is deleted here: a run that commits after the check above
+          // makes the foreign key refuse the deployment's delete, and finishes on its own version.
+          UnitOfWork.run(
+              () -> {
+                lockDeployments();
+                deleteStartJobs(managementService, pd.getId());
+                repositoryService.deleteDeployment(pd.getDeploymentId(), false);
+              });
           deleted++;
         } catch (Exception e) {
           LOG.warn(
@@ -1106,13 +1133,16 @@ public class WorkflowHandler {
   /**
    * Sends {@code signal} to the one workflow that listens for it. Flowable treats a signal nobody
    * listens for as delivered, so a missing listener (workflow not yet deployed with this signal) is
-   * reported as a failure the caller can retry.
+   * reported as a failure the caller can retry. So is a redeploy that deletes the workflow's version
+   * during the delivery and has not deployed the new one yet.
    */
   public void triggerWithRequiredSignal(String signal, Map<String, Object> variables) {
     if (activeSignalListeners(signal) == 0) {
       throw new IllegalStateException("No active workflow listens for signal %s".formatted(signal));
     }
-    triggerWithSignal(signal, variables);
+    try (FreshReadScope.Handle ignored = FreshReadScope.enter()) {
+      signalDispatcher().dispatchRequired(signal, variables);
+    }
   }
 
   // A suspended workflow keeps its start subscription but starts nothing from it, so only
@@ -1142,10 +1172,13 @@ public class WorkflowHandler {
 
   public void triggerWithSignal(String signal, Map<String, Object> variables) {
     try (FreshReadScope.Handle ignored = FreshReadScope.enter()) {
-      new WorkflowSignalDispatcher(
-              processEngine.getRuntimeService(), processEngine.getRepositoryService())
-          .dispatch(signal, variables);
+      signalDispatcher().dispatch(signal, variables);
     }
+  }
+
+  private WorkflowSignalDispatcher signalDispatcher() {
+    return new WorkflowSignalDispatcher(
+        processEngine.getRuntimeService(), processEngine.getRepositoryService());
   }
 
   /**

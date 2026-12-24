@@ -40,6 +40,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.DeadlockRetry;
 import org.openmetadata.service.jdbi3.EntityRepository;
 
 /**
@@ -151,7 +152,10 @@ class UnitOfWorkRollbackIT {
                           assertFalse(tryLock(handle, "held"), "the lock wait must time out");
                           write(handle, "timeout-after");
                         } finally {
-                          handle.execute("SET SESSION innodb_lock_wait_timeout = DEFAULT");
+                          // What the pool set: the next test takes this connection as it is left.
+                          handle.execute(
+                              "SET SESSION innodb_lock_wait_timeout = "
+                                  + DeadlockRetry.REQUEST.lockWait().toSeconds());
                         }
                       });
               return null;

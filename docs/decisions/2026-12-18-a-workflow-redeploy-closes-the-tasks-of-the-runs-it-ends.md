@@ -1,9 +1,9 @@
 # A workflow redeploy closes the tasks of the runs it ends
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-18 (initial); v2 2026-12-22 (tasks closed after the deploy; decided tasks kept; held edits redelivered); v3 2026-12-22 (tasks closed once the delete commits)
+- **Revisions:** v1 2026-12-18 (initial); v2 2026-12-22 (tasks closed after the deploy; decided tasks kept; held edits redelivered); v3 2026-12-22 (the runs to end are read from the list the delete goes through); v4 2026-12-24 (delete and deploy commit in one transaction, with the workflow's versions locked first)
 - **Deciders:** Governance workflows team
-- **Guard:** `WorkflowApprovalRunIT.redeployCancelsTheRunAndClosesItsOpenTask`, `WorkflowApprovalRunIT.redeployHandsAHeldEditToANewReview`, `WorkflowTaskCloserTest`
+- **Guard:** `WorkflowApprovalRunIT.redeployCancelsTheRunAndClosesItsOpenTask`, `WorkflowApprovalRunIT.redeployHandsAHeldEditToANewReview`, `WorkflowApprovalRunIT.aRedeployEndsARunThatIsStarting`, `WorkflowApprovalRunIT.aRunThatStartsDuringARedeployLeavesNoTask`, `WorkflowApprovalRunIT.aRedeployThatFailsKeepsTheRunAndItsTask`, `WorkflowTaskCloserTest`
 - **Related:** #40982, #40983
 
 ## Context
@@ -17,9 +17,9 @@ definition is deleted.
 
 ## Decision
 A redeploy still ends every running process of the workflow; it is the reset an administrator asks
-for. Before the delete, the runs of those processes are recorded as CANCELLED with the reason
-("Workflow 'X' was redeployed, which ended this run", or "... was deleted ..."), and the ids of the
-tasks they have open are read. The trigger processes are deleted first, so Flowable cascades the
+for. Before the delete, the ids of the tasks those processes have open are read. Once a run has no
+process left, it is recorded as CANCELLED with the reason ("Workflow 'X' was redeployed, which ended
+this run", or "... was deleted ..."). The trigger processes are deleted first, so Flowable cascades the
 delete into their main processes and no trigger carries on. Once the processes are gone, and for a
 redeploy once the new version is deployed (so closing tasks never lengthens the time the workflow
 has no live trigger), the tasks are closed as the governance bot with the same reason, through
@@ -37,14 +37,54 @@ No open task is left without a run behind it, and the run history says why it en
 keeps the status the ended run gave it (a glossary term stays In Review); editing it starts a new
 run with a new task. A workflow delete closes its runs' tasks the same way.
 
-## Amendment
+## Amendment v3 (2026-12-22): the runs to end are read from the list the delete goes through
+A run's task is stored before Flowable commits the run, so a reviewer, or a test, can see the task
+and redeploy while the run is still starting. The runs to end were listed once, before the delete
+listed the processes again. A run that committed between the two was deleted without its task being
+closed, and the held edit it reviewed was never handed back.
 
-v3 2026-12-22. The delete of the processes and the deploy of the new version commit in one
-transaction, with the definition's own change when there is one: a failure keeps the old
-deployment, its runs and their tasks, never part of them. The tasks are therefore closed once that
-transaction commits, on the same thread and before the redeploy request answers, rather than right
-after the deploy. Closing them inside it would lock each task while the delete holds the engine's
-rows, the reverse of the order a reviewer's resolution takes them in, and a delete that rolls back
-must leave its tasks open. A rolled-back delete discards the close, so the check that kept the
-tasks of processes a failed delete left running is gone. The held edits are still handed back after
-the closes, and closing is still best effort.
+- The delete reads a run and its tasks right before it deletes that process, one process at a time.
+  The run is recorded as CANCELLED only once no process of it is left, so a run whose process could
+  not be deleted stays running with its task open. A process that finished meanwhile keeps its own end.
+- A main process is deleted through the trigger that called it, also when that trigger committed after
+  the triggers were listed. Deleted on its own, it would complete the call, and the trigger would
+  record the run as FINISHED.
+- A run that commits after its definition's processes were listed makes the foreign key refuse the
+  deployment's delete. The delete then lists and ends the processes again, at most 3 times, 200 ms
+  apart. It does the same when another thread was working on a process or a job.
+- The drain of old versions after an ordinary workflow edit deletes no process and no job of one. A
+  run that commits while it works keeps its version through the same foreign key and finishes on it.
+- A run that has not committed when its definition goes fails to start. The task it had already
+  opened is closed, the run is recorded as CANCELLED, and the change request it reviewed is handed
+  back (`CreateTask.registerOnRollback`).
+- The reviews are handed back also when the new deploy fails. Their requests are then retried like
+  any failed delivery, and requeued by the next deploy once those retries are used up.
+
+## Amendment v4 (2026-12-24): one transaction, with the workflow's versions locked first
+A run and the task it opens now commit together, so a task can no longer be seen, or left behind,
+without its run. The redeploy uses the same transaction, which replaces most of v3.
+
+- The delete of the runs, the deploy of the new version and the workflow definition's own change,
+  when there is one, commit in one transaction. A failure keeps the old version, its runs and their
+  open tasks, never part of them.
+- The redeploy first locks the definition's row, so an edit or a second redeploy waits, and deploys
+  the definition as stored then. It then locks every deployed version of the workflow and of its
+  triggers. A process, a job and a user task reference their version, so a run that is starting
+  either commits before the lock is granted, and is ended with the others, or fails to start and
+  saves nothing. No run can appear between listing the runs and deleting them, which is why the three
+  passes of v3 are gone.
+- Only one workflow's deployments change at a time: a deploy, a redeploy, a delete and each step of the
+  drain first lock one row of the engine's property table. The engine deletes a version and its start
+  signals by columns without an index, so on MySQL each of those deletes reads the rows of every
+  workflow, and two redeploys at once deadlocked. Runs never take that lock.
+- The triggers' processes are deleted before the main ones, which ends the main process a trigger
+  called with it. A run is recorded as CANCELLED before its process is deleted, in the same
+  transaction, so a process that is not deleted keeps its run as it was.
+- A process another thread moved on at that moment, a deadlock or a lock wait that timed out replays
+  the whole redeploy, within the limits of any API request, and answers 503 if it never gets through.
+- The tasks are closed and the held edits handed back once the transaction commits, before the
+  request answers. Closing the tasks inside it would lock each task while the delete holds the
+  engine's rows, the reverse of the order a reviewer's decision takes them in.
+- Gone with v3: `CreateTask.registerOnRollback`, since a step that rolls back takes its task with it,
+  and handing the reviews back when the deploy fails, since their runs are then still open.
+- Kept from v3: the drain of old versions after an ordinary edit deletes no process and no job of one.
