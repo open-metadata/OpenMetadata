@@ -25,8 +25,10 @@ import {
   TaskPriority,
 } from '../rest/tasksAPI';
 import { fetchOptions } from './TaskAssigneeUtils';
+import { buildTaskFieldPath } from './TaskFieldPathUtils';
 import {
   getEntityTableName,
+  getEntityTaskTarget,
   getTaskAssignee,
   getTaskEntityFQN,
   getTaskMessage,
@@ -530,5 +532,49 @@ describe('Tests for getTaskEntityFQN', () => {
     const response = getTaskEntityFQN(EntityType.DASHBOARD, fqn);
 
     expect(response).toEqual(fqn);
+  });
+});
+
+describe('Tests for getEntityTaskTarget', () => {
+  it.each([
+    [EntityType.TABLE, 'amount', 'columns', 'amount'],
+    [EntityType.TABLE, 'profile.child', 'columns', '"profile.child"'],
+    [
+      EntityType.API_ENDPOINT,
+      'requestSchema.default.name',
+      'requestSchema.schemaFields',
+      '"default.name"',
+    ],
+    [
+      EntityType.API_ENDPOINT,
+      'responseSchema.default',
+      'responseSchema.schemaFields',
+      'default',
+    ],
+    [
+      EntityType.API_ENDPOINT,
+      'requestSchema',
+      'requestSchema',
+      'requestSchema',
+    ],
+  ])(
+    'targets %s field %s as %s / %s',
+    (entityType, fieldName, field, value) => {
+      expect(getEntityTaskTarget(entityType, fieldName)).toEqual({
+        field,
+        value,
+      });
+    }
+  );
+
+  it('keeps a dotted api schema field name whole in the task field path', () => {
+    const { field, value } = getEntityTaskTarget(
+      EntityType.API_ENDPOINT,
+      'responseSchema."a.b".c'
+    );
+
+    expect(buildTaskFieldPath(field, value, 'description')).toBe(
+      'responseSchema.schemaFields."a.b".c.description'
+    );
   });
 });

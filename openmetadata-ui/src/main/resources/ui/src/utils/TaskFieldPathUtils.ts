@@ -15,6 +15,7 @@ import { FQN_SEPARATOR_CHAR } from '../constants/char.constants';
 import { EntityField } from '../constants/Feeds.constants';
 import { TASK_SANITIZE_VALUE_REGEX } from '../constants/regex.constants';
 import Fqn from './Fqn';
+import { getOwnHandler } from './RecordUtils';
 
 // The full container path of each field container a task page may name by its
 // first segment alone.
@@ -24,6 +25,9 @@ const TASK_FIELD_CONTAINERS: Record<string, string> = {
   requestSchema: 'requestSchema.schemaFields',
   responseSchema: 'responseSchema.schemaFields',
 };
+
+export const getTaskFieldContainer = (field?: string): string | undefined =>
+  getOwnHandler(TASK_FIELD_CONTAINERS, field);
 
 const TASK_FIELD_CONTAINER_PATHS = [
   'messageSchema.schemaFields',
@@ -74,7 +78,7 @@ export const buildTaskFieldPath = (
   }
 
   return [
-    TASK_FIELD_CONTAINERS[field] ?? field,
+    getTaskFieldContainer(field) ?? field,
     Fqn.build(...names),
     property,
   ].join(FQN_SEPARATOR_CHAR);

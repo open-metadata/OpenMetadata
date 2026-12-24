@@ -35,9 +35,10 @@ import type {
   Option,
 } from '../pages/TasksPage/TasksPage.interface';
 import { getEntityName } from './EntityNameUtils';
+import Fqn from './Fqn';
 import { getPartialNameFromTableFQN } from './FqnUtils';
 import { getOwnHandler } from './RecordUtils';
-import { getTaskFieldNames } from './TaskFieldPathUtils';
+import { getTaskFieldContainer, getTaskFieldNames } from './TaskFieldPathUtils';
 
 type EntityColumns = Column[] | PipelineTask[] | MlFeature[] | Field[];
 
@@ -235,6 +236,28 @@ export const getEntityTaskDetails = (
   }
 
   return { fqnPart: [fqnPartTypes], entityField };
+};
+
+export const quoteTaskFieldName = (fieldName: string): string =>
+  fieldName.includes(FQN_SEPARATOR_CHAR) ? `"${fieldName}"` : fieldName;
+
+/**
+ * The field and field name a task about a schema row targets. An API endpoint
+ * field's name leads with the schema holding it, which becomes the field.
+ */
+export const getEntityTaskTarget = (
+  entityType: EntityType,
+  fieldName: string
+): { field: string; value: string } => {
+  const [schema, ...names] =
+    entityType === EntityType.API_ENDPOINT ? Fqn.split(fieldName) : [];
+  const schemaContainer = getTaskFieldContainer(schema);
+  const [field, name] =
+    schemaContainer && !isEmpty(names)
+      ? [schemaContainer, Fqn.build(...names)]
+      : [getEntityTaskDetails(entityType).entityField, fieldName];
+
+  return { field, value: quoteTaskFieldName(name) };
 };
 
 type NamedEntityRef = { name?: string; displayName?: string };

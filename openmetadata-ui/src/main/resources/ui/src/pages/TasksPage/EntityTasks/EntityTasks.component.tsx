@@ -17,17 +17,23 @@ import { isEmpty } from 'lodash';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { FQN_SEPARATOR_CHAR } from '../../../constants/char.constants';
+import {
+  TaskRequestKind,
+  TaskRequestMode,
+} from '../../../components/TaskRequestDrawer/TaskRequestDrawer.interface';
+import { useTaskRequestDrawer } from '../../../components/TaskRequestDrawer/useTaskRequestDrawer';
 import { ENTITY_TASKS_TOOLTIP } from '../../../constants/entity.constants';
 import { EntityField } from '../../../constants/Feeds.constants';
 import { TagSource } from '../../../generated/type/tagLabel';
 import { getFieldThreadElement } from '../../../utils/FeedElementUtils';
 import { getPartialNameFromTableFQN } from '../../../utils/FqnUtils';
-import { getEntityTaskDetails } from '../../../utils/TaskFieldUtils';
 import {
-  getRequestDescriptionPath,
+  getEntityTaskDetails,
+  getEntityTaskTarget,
+  quoteTaskFieldName,
+} from '../../../utils/TaskFieldUtils';
+import {
   getRequestTagsPath,
-  getUpdateDescriptionPath,
   getUpdateTagsPath,
 } from '../../../utils/TaskNavigationUtils';
 import { EntityTasksProps } from './EntityTasks.interface';
@@ -42,37 +48,40 @@ const EntityTasks = ({
 }: EntityTasksProps) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const { openTaskRequest, taskRequestDrawer } = useTaskRequestDrawer();
 
   const { fqnPart, entityField } = useMemo(
     () => getEntityTaskDetails(entityType),
     [entityType]
   );
 
-  const columnName = useMemo(() => {
-    const columnName = getPartialNameFromTableFQN(data.fqn ?? '', fqnPart);
-
-    return columnName.includes(FQN_SEPARATOR_CHAR)
-      ? `"${columnName}"`
-      : columnName;
-  }, [data.fqn]);
+  const fieldName = useMemo(
+    () => getPartialNameFromTableFQN(data.fqn ?? '', fqnPart),
+    [data.fqn, fqnPart]
+  );
+  const columnName = quoteTaskFieldName(fieldName);
+  const taskTarget = useMemo(
+    () => getEntityTaskTarget(entityType, fieldName),
+    [entityType, fieldName]
+  );
 
   const handleTask = (hasData: boolean) => {
     if (entityTaskType === EntityField.DESCRIPTION) {
-      navigate(
-        (hasData ? getUpdateDescriptionPath : getRequestDescriptionPath)(
-          entityType,
-          entityFqn,
-          entityField,
-          columnName
-        )
-      );
+      openTaskRequest({
+        kind: TaskRequestKind.Description,
+        mode: hasData ? TaskRequestMode.Update : TaskRequestMode.Request,
+        entityType,
+        entityFqn,
+        field: taskTarget.field,
+        value: taskTarget.value,
+      });
     } else {
       navigate(
         (hasData ? getUpdateTagsPath : getRequestTagsPath)(
           entityType,
           entityFqn,
-          entityField,
-          columnName
+          taskTarget.field,
+          taskTarget.value
         )
       );
     }
@@ -111,6 +120,7 @@ const EntityTasks = ({
         entityField,
         entityTaskType
       )}
+      {taskRequestDrawer}
     </Box>
   );
 };

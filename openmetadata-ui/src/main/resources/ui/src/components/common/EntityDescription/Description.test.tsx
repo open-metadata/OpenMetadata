@@ -22,14 +22,21 @@ import { ChangeSource } from '../../../generated/type/changeSummaryMap';
 import { getEntityFeedLink } from '../../../utils/EntityPureUtils';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
 import { useSuggestionsContext } from '../../Suggestions/SuggestionsProvider/SuggestionsProvider';
+import {
+  TaskRequestKind,
+  TaskRequestMode,
+} from '../../TaskRequestDrawer/TaskRequestDrawer.interface';
 import Description from './Description';
 
 const mockOnThreadLinkSelect = jest.fn();
-const mockNavigate = jest.fn();
+const mockOpenTaskRequest = jest.fn();
 const mockOnDescriptionUpdate = jest.fn();
 
-jest.mock('react-router-dom', () => ({
-  useNavigate: () => mockNavigate,
+jest.mock('../../TaskRequestDrawer/useTaskRequestDrawer', () => ({
+  useTaskRequestDrawer: () => ({
+    openTaskRequest: mockOpenTaskRequest,
+    taskRequestDrawer: <div data-testid="task-request-drawer" />,
+  }),
 }));
 
 jest.mock('@openmetadata/ui-core-components', () => ({
@@ -63,12 +70,6 @@ jest.mock('@openmetadata/ui-core-components', () => ({
 
 jest.mock('../../../hooks/useFqn', () => ({
   useFqn: jest.fn().mockReturnValue({ fqn: 'test.fqn' }),
-}));
-
-jest.mock('../../../utils/TaskNavigationUtils', () => ({
-  ...jest.requireActual('../../../utils/TaskNavigationUtils'),
-  getRequestDescriptionPath: jest.fn().mockReturnValue('/request-path'),
-  getUpdateDescriptionPath: jest.fn().mockReturnValue('/update-path'),
 }));
 
 jest.mock('../../Customization/GenericProvider/GenericContext', () => ({
@@ -339,20 +340,36 @@ describe('Description', () => {
     expect(mockOnDescriptionUpdate).not.toHaveBeenCalled();
   });
 
-  it('should navigate to the update-description path when a description exists', () => {
+  it('should open the update description drawer when a description exists', () => {
     render(<Description {...defaultProps} />);
 
     fireEvent.click(screen.getByTestId('request-description'));
 
-    expect(mockNavigate).toHaveBeenCalledWith('/update-path');
+    expect(mockOpenTaskRequest).toHaveBeenCalledWith({
+      kind: TaskRequestKind.Description,
+      mode: TaskRequestMode.Update,
+      entityType: EntityType.TABLE,
+      entityFqn: 'test.fqn',
+    });
   });
 
-  it('should navigate to the request-description path when description is empty', () => {
+  it('should open the request description drawer when description is empty', () => {
     render(<Description {...defaultProps} description="" />);
 
     fireEvent.click(screen.getByTestId('request-description'));
 
-    expect(mockNavigate).toHaveBeenCalledWith('/request-path');
+    expect(mockOpenTaskRequest).toHaveBeenCalledWith({
+      kind: TaskRequestKind.Description,
+      mode: TaskRequestMode.Request,
+      entityType: EntityType.TABLE,
+      entityFqn: 'test.fqn',
+    });
+  });
+
+  it('should render the task request drawer slot', () => {
+    render(<Description {...defaultProps} />);
+
+    expect(screen.getByTestId('task-request-drawer')).toBeInTheDocument();
   });
 
   it('should not render the request-description button for non task entities', () => {

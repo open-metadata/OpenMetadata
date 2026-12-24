@@ -169,6 +169,45 @@ describe('useFormDrawerWithHook', () => {
 
     expect(onSubmit).toHaveBeenCalledTimes(1);
   });
+
+  it('floats the hint beside the field and keeps the width in popover display', async () => {
+    render(<Harness open formHint={{ display: 'popover' }} />);
+
+    await act(async () => {
+      fireEvent.focus(await screen.findByLabelText('name'));
+    });
+
+    expect(await screen.findByText('Name doc')).toBeInTheDocument();
+    expect(getHintToggle()).toBeInTheDocument();
+    expect(
+      screen
+        .getByLabelText('name')
+        .closest<HTMLElement>('[style*="--slideout-width"]')
+        ?.style.getPropertyValue('--slideout-width')
+    ).toBe('560px');
+    expect(
+      document.querySelectorAll(String.raw`.tw\:transition-\[max-width\]`)
+    ).toHaveLength(0);
+
+    await act(async () => {
+      fireEvent.click(getHintToggle() as HTMLElement);
+    });
+
+    expect(screen.queryByText('Name doc')).not.toBeInTheDocument();
+  });
+
+  it('submits through the form in popover display', async () => {
+    const onSubmit = jest.fn();
+    render(
+      <Harness open formHint={{ display: 'popover' }} onSubmit={onSubmit} />
+    );
+
+    await act(async () => {
+      fireEvent.click(await screen.findByTestId('save-btn'));
+    });
+
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('useFormDrawer close paths run onCancel', () => {

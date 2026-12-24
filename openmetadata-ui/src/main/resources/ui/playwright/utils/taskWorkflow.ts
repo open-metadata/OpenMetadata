@@ -12,6 +12,7 @@
  */
 import { expect, Locator, Page } from '@playwright/test';
 import {
+  clickIgnoringToasts,
   clickOutside,
   descriptionBox,
   fillDescriptionBox,
@@ -26,12 +27,9 @@ import {
   waitForTaskListResponse,
   waitForTaskResolveResponse,
 } from './task';
+import { clickUntilVisible } from './waitHelpers';
 
-type TaskRouteAction =
-  | 'request-description'
-  | 'request-tags'
-  | 'update-description'
-  | 'update-tags';
+type TaskRouteAction = 'request-tags' | 'update-tags';
 
 export interface CreatedTask {
   id: string;
@@ -252,7 +250,7 @@ export const selectAssignee = async (page: Page, assigneeName: string) => {
   const assigneeInput = page
     .getByTestId('select-assignee')
     .getByRole('combobox');
-  const assigneeOption = page.getByTestId(assigneeName);
+  const assigneeOption = page.getByRole('listbox').getByTestId(assigneeName);
   const assigneeSearchResponse = page
     .waitForResponse(
       (response) =>
@@ -274,7 +272,75 @@ export const selectAssignee = async (page: Page, assigneeName: string) => {
   await clickOutside(page);
 };
 
-export const createDescriptionTaskFromForm = async ({
+export const getTaskRequestDrawer = (page: Page) =>
+  page.getByTestId('task-request-drawer');
+
+/** Opens the description task drawer from `trigger` and waits for its form. */
+export const openDescriptionTaskDrawer = async (
+  page: Page,
+  trigger: Locator
+) => {
+  const drawer = getTaskRequestDrawer(page);
+
+  await clickUntilVisible(trigger, drawer);
+  await expect(drawer.getByTestId('task-preview-name')).toBeVisible();
+  await waitForAllLoadersToDisappear(page);
+};
+
+export const openEntityDescriptionTaskDrawer = (page: Page) =>
+  openDescriptionTaskDrawer(
+    page,
+    page
+      .getByTestId('asset-description-container')
+      .getByTestId('request-description')
+  );
+
+/**
+ * Opens the description task drawer from a schema row. `fieldPath` is the
+ * field's dotted path under `parentFqn`, the entity or, for an API endpoint,
+ * its `requestSchema` or `responseSchema`; the rows above it are expanded first.
+ */
+export const openFieldDescriptionTaskDrawer = async (
+  page: Page,
+  {
+    parentFqn,
+    fieldPath,
+    schemaView,
+  }: {
+    parentFqn: string;
+    fieldPath: string;
+    schemaView?: string;
+  }
+) => {
+  if (schemaView) {
+    const viewToggle = page.getByRole('radio', { name: schemaView });
+    await viewToggle.click();
+    await expect(viewToggle).toBeChecked();
+  }
+
+  const rowKeys = fieldPath
+    .split('.')
+    .map((_, index, names) =>
+      [parentFqn, ...names.slice(0, index + 1)].join('.')
+    );
+  const getRow = (rowKey: string) => page.locator(`[data-row-key="${rowKey}"]`);
+
+  for (const [index, rowKey] of rowKeys.slice(1).entries()) {
+    await clickUntilVisible(
+      getRow(rowKeys[index]).getByTestId('expand-icon'),
+      getRow(rowKey)
+    );
+  }
+
+  const row = getRow(rowKeys[rowKeys.length - 1]);
+  await row.hover();
+  await openDescriptionTaskDrawer(
+    page,
+    row.getByTestId('description').getByTestId('task-element')
+  );
+};
+
+export const createDescriptionTaskFromDrawer = async ({
   page,
   assigneeName,
   description,
@@ -283,19 +349,20 @@ export const createDescriptionTaskFromForm = async ({
   assigneeName: string;
   description?: string;
 }): Promise<CreatedTask> => {
+  const drawer = getTaskRequestDrawer(page);
   await selectAssignee(page, assigneeName);
 
   if (description) {
-    await getDescriptionBox(page).clear();
-    await fillDescriptionBox(page, description);
+    await getDescriptionBox(drawer).clear();
+    await fillDescriptionBox(drawer, description);
   }
 
   const taskCreateResponse = waitForTaskCreateResponse(page);
-  await page.getByTestId('submit-btn').click();
+  await clickIgnoringToasts(page.getByTestId('submit-task-request'));
   const response = await taskCreateResponse;
 
-  await waitForPageLoaded(page);
-  await waitForAllLoadersToDisappear(page);
+  expect(response.ok()).toBe(true);
+  await expect(drawer).toBeHidden();
 
   return (await response.json()) as CreatedTask;
 };

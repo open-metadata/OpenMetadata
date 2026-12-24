@@ -19,11 +19,7 @@ import { TopicClass } from '../../support/entity/TopicClass';
 import { expect, test } from '../../support/fixtures/base';
 import { UserClass } from '../../support/user/UserClass';
 import { createAdminApiContext } from '../../utils/admin';
-import {
-  fillDescriptionBox,
-  getDescriptionBox,
-  redirectToHomePage,
-} from '../../utils/common';
+import { redirectToHomePage } from '../../utils/common';
 import { pickEntityMatrix } from '../../utils/entityMatrix';
 import { waitForPageLoaded } from '../../utils/polling';
 import {
@@ -34,7 +30,10 @@ import {
   addTagSuggestion,
   approveTaskFromDetails,
   closeTaskFromDetails,
+  createDescriptionTaskFromDrawer,
+  openEntityDescriptionTaskDrawer,
   openEntityTasksTab,
+  openFieldDescriptionTaskDrawer,
   selectAssignee,
 } from '../../utils/taskWorkflow';
 
@@ -55,25 +54,13 @@ const createDescriptionTaskViaUI = async (
   assigneeName: string,
   description: string
 ) => {
-  await page.getByTestId('request-description').click();
+  await openEntityDescriptionTaskDrawer(page);
 
-  await expect(page.getByTestId('title').locator('input')).toBeVisible();
+  await expect(page.getByTestId('task-preview-name')).toContainText(
+    `description for ${entityType}`
+  );
 
-  expect(
-    await page.getByTestId('title').locator('input').inputValue()
-  ).toContain(`description for ${entityType}`);
-
-  await selectAssignee(page, assigneeName);
-
-  await getDescriptionBox(page).clear();
-  await fillDescriptionBox(page, description);
-
-  const taskResponse = waitForTaskCreateResponse(page);
-  await page.click('button[type="submit"]');
-  await taskResponse;
-
-  // Wait for navigation after task creation (page navigates to entity page with tasks tab)
-  await waitForPageLoaded(page);
+  await createDescriptionTaskFromDrawer({ page, assigneeName, description });
 };
 
 const createTagTaskViaUI = async (
@@ -321,32 +308,22 @@ test.describe('Task Workflow - Table Column Tasks', () => {
       const schemaTab = page.getByTestId('schema');
       await schemaTab.click();
 
-      const columnRow = page.locator(`[data-row-key*="${columnName}"]`);
-      await columnRow.hover();
-
-      // Click on the task-element icon button in the description cell
-      // The task buttons are inside the description cell, which has "hover-cell-icon" class
-      const descriptionCell = columnRow.locator('[data-testid="description"]');
-      const taskBtn = descriptionCell.getByTestId('task-element');
-      await taskBtn.click();
+      await openFieldDescriptionTaskDrawer(page, {
+        parentFqn: table.entityResponseData.fullyQualifiedName ?? '',
+        fieldPath: columnName,
+      });
     });
 
     await test.step('Fill task form and submit', async () => {
-      await expect(page.getByTestId('title').locator('input')).toBeVisible();
+      await expect(page.getByTestId('task-preview-name')).toContainText(
+        'columns'
+      );
 
-      expect(
-        await page.getByTestId('title').locator('input').inputValue()
-      ).toContain('columns');
-
-      await selectAssignee(page, userName);
-
-      await getDescriptionBox(page).clear();
-      await fillDescriptionBox(page, 'Column description test');
-
-      const taskResponse = page.waitForResponse('/api/v1/tasks');
-      await page.click('button[type="submit"]');
-      await taskResponse;
-      await waitForPageLoaded(page);
+      await createDescriptionTaskFromDrawer({
+        page,
+        assigneeName: userName,
+        description: 'Column description test',
+      });
     });
 
     await test.step('Resolve the column task', async () => {

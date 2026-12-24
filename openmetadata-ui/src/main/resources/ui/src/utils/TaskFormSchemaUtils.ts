@@ -474,7 +474,7 @@ type TaskResolutionConfig = {
   removeField?: string;
 };
 
-type EditablePayloadConfig = {
+export type EditablePayloadConfig = {
   fieldPathField?: string;
   currentValueField?: string;
   editedValueField?: string;
@@ -486,7 +486,7 @@ type EditablePayloadConfig = {
 const getResolutionConfig = (uiSchema?: JsonSchemaObject) =>
   (uiSchema?.['ui:resolution'] as TaskResolutionConfig | undefined) ?? {};
 
-const getEditablePayloadConfig = (uiSchema?: JsonSchemaObject) =>
+export const getEditablePayloadConfig = (uiSchema?: JsonSchemaObject) =>
   (uiSchema?.['ui:editablePayload'] as EditablePayloadConfig | undefined) ?? {};
 
 const getSchemaPropertyDefaults = (schema?: JsonSchemaObject) => {
