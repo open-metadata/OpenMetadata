@@ -4562,6 +4562,12 @@
                         }
                       ]
                     },
+                    "verifySSL": {
+                      "title": "Verify SSL",
+                      "description": "Boolean marking if we need to verify the SSL certs for Qlik Sense. Default to True.",
+                      "type": "boolean",
+                      "default": true
+                    },
                     "validateHostName": {
                       "title": "Validate Host Name",
                       "description": "Validate Host Name",
@@ -44240,6 +44246,12 @@
                           ]
                         }
                       ]
+                    },
+                    "verifySSL": {
+                      "title": "Verify SSL",
+                      "description": "Boolean marking if we need to verify the SSL certs for Qlik Sense. Default to True.",
+                      "type": "boolean",
+                      "default": true
                     },
                     "validateHostName": {
                       "title": "Validate Host Name",

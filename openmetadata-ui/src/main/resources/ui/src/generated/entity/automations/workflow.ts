@@ -1215,6 +1215,8 @@ export interface AirflowConnectionObject {
      *
      * Client SSL verification.
      *
+     * Boolean marking if we need to verify the SSL certs for Qlik Sense. Default to True.
+     *
      * Boolean marking if we need to verify the SSL certs for Grafana. Default to True.
      *
      * Boolean marking if we need to verify the SSL certs for Rill. Default to True.
