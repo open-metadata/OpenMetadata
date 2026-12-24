@@ -16,9 +16,11 @@ import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { EntityType } from '../../../enums/entity.enum';
+import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useDomainStore } from '../../../hooks/useDomainStore';
 import { createMetric } from '../../../rest/metricsAPI';
 import { submitAndClose } from '../../../utils/FormDrawerUtils';
+import { getMetricDefaults } from '../../../utils/MetricEntityUtils/MetricSettingsUtils';
 import { getEntityDetailsPath } from '../../../utils/RouterUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import { useFormDrawerWithHook } from '../../common/atoms/drawer/useFormDrawer';
@@ -116,13 +118,17 @@ export const useMetricCreateDrawer = (onSuccess?: () => void) => {
       setParentMetricFqn(nextParentMetricFqn);
       form.reset({
         ...METRIC_FORM_DEFAULTS,
+        ...getMetricDefaults(
+          t,
+          useApplicationStore.getState().appPreferences.metricSettings
+        ),
         domains: activeDomainEntityRef
           ? [toEntityReferenceOption(activeDomainEntityRef)]
           : [],
       });
       openFormDrawer();
     },
-    [activeDomainEntityRef, form, openFormDrawer, intake.retry]
+    [activeDomainEntityRef, form, openFormDrawer, intake.retry, t]
   );
 
   return { formDrawer, openDrawer, closeDrawer };

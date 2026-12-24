@@ -242,6 +242,27 @@ describe('Certification', () => {
     );
   });
 
+  it('should show loading instead of the previous certifications while a search is pending', async () => {
+    render(<Certification {...defaultProps} />);
+
+    await screen.findByTestId('Certification.Bronze');
+    const callsBeforeSearch = mockSearchQuery.mock.calls.length;
+    mockSearchQuery.mockResolvedValue(searchResponse([mockCertifications[1]]));
+    fireEvent.change(screen.getByTestId('search-input'), {
+      target: { value: 'gol' },
+    });
+
+    // Before the debounce fires, so a stale certification cannot be picked.
+    expect(mockSearchQuery).toHaveBeenCalledTimes(callsBeforeSearch);
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('Certification.Bronze')
+    ).not.toBeInTheDocument();
+
+    expect(await screen.findByTestId('Certification.Gold')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
   it('should show a form field value by name before it is opened', async () => {
     render(
       <Certification

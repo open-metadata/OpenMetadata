@@ -20,6 +20,7 @@ import org.jdbi.v3.core.statement.StatementContext;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.openmetadata.service.monitoring.RequestLatencyContext;
+import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.security.policyevaluator.SubjectCache;
 
 /**
@@ -369,10 +370,8 @@ class SqlQueryCounterTest {
   }
 
   @Test
-  void excludingSubjectCacheReloadsReturnsSharedPredicateInstance() {
-    assertSame(
-        SqlQueryCounter.excludingSubjectCacheReloads(),
-        SqlQueryCounter.excludingSubjectCacheReloads());
+  void excludingCacheReloadsReturnsSharedPredicateInstance() {
+    assertSame(SqlQueryCounter.excludingCacheReloads(), SqlQueryCounter.excludingCacheReloads());
   }
 
   @Test
@@ -401,6 +400,21 @@ class SqlQueryCounterTest {
                   counter.record(null, SELECT_ENTITY_RELATIONSHIP),
                   "SubjectCache inner-class reload SQL must be excluded by default"));
       assertEquals(2, counter.count());
+    }
+  }
+
+  @Test
+  void aSettingsReloadIsNotCountedButTheSqlOfASettingsTransactionIs() {
+    try (var counter = new SqlQueryCounter(unconnectedJdbi(), ENTITY_RELATIONSHIP)) {
+      SqlQueryCounter.withStackFramesForTest(
+          List.of(
+              new SqlQueryCounter.Frame(SettingsCache.class.getName() + "$SettingsLoader", "load"),
+              new SqlQueryCounter.Frame(SettingsCache.class.getName(), "getSetting")),
+          () -> assertFalse(counter.record(null, SELECT_ENTITY_RELATIONSHIP)));
+      SqlQueryCounter.withStackFramesForTest(
+          List.of(new SqlQueryCounter.Frame(SettingsCache.class.getName(), "inTransaction")),
+          () -> assertTrue(counter.record(null, SELECT_ENTITY_RELATIONSHIP)));
+      assertEquals(1, counter.count());
     }
   }
 

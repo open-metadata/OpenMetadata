@@ -462,7 +462,12 @@
         "playwright/e2e/Features/UserProfileOnlineStatus.spec.ts",
         "playwright/e2e/Features/RoleFixtureSessions.spec.ts",
         "playwright/e2e/Flow/AddRoleAndAssignToUser.spec.ts",
-        "playwright/e2e/Flow/ConditionalPermissions.spec.ts"
+        "playwright/e2e/Flow/ConditionalPermissions.spec.ts",
+        "playwright/e2e/Pages/UserCreationWithPersona.spec.ts",
+        "playwright/e2e/Pages/Roles.spec.ts",
+        "playwright/e2e/Features/AccessControlSettings.spec.ts",
+        "playwright/e2e/Features/Teams*.spec.ts",
+        "playwright/e2e/Features/TeamSubscriptions.spec.ts"
       ]
     },
     {
@@ -633,7 +638,11 @@
         "playwright/e2e/Features/ProfilePlatformSettings.spec.ts",
         "playwright/e2e/Features/ProfilePreferences.spec.ts",
         "playwright/e2e/Pages/OmdURLConfiguration.spec.ts",
-        "playwright/e2e/Pages/AuditLogs.spec.ts"
+        "playwright/e2e/Pages/AuditLogs.spec.ts",
+        "playwright/e2e/Features/ApplicationsSettingsModal.spec.ts",
+        "playwright/e2e/Features/CuratedAssets.spec.ts",
+        "playwright/e2e/Pages/CustomThemeConfig.spec.ts",
+        "playwright/e2e/Flow/Customize*.spec.ts"
       ]
     },
     {
@@ -1180,7 +1189,9 @@
         "playwright/e2e/Pages/Policies.spec.ts",
         "playwright/e2e/Pages/ProfilerConfigurationPage.spec.ts",
         "playwright/e2e/Pages/TaskFormSettings.spec.ts",
-        "playwright/e2e/Pages/OmdURLConfiguration.spec.ts"
+        "playwright/e2e/Pages/OmdURLConfiguration.spec.ts",
+        "playwright/e2e/Auth/LoginConfiguration.spec.ts",
+        "playwright/e2e/Pages/Roles.spec.ts"
       ]
     },
     {
@@ -1419,7 +1430,10 @@
         "openmetadata-spec/src/main/resources/json/schema/api/rdf/**"
       ],
       "projects": ["chromium"],
-      "specs": ["playwright/e2e/Features/Ontology*.spec.ts"]
+      "specs": [
+        "playwright/e2e/Features/Ontology*.spec.ts",
+        "playwright/e2e/Features/CuratedAssets.spec.ts"
+      ]
     },
     {
       "sources": [
@@ -1546,7 +1560,10 @@
         "playwright/e2e/Features/NavigationBlocker.spec.ts",
         "playwright/e2e/Features/SettingsNavigationPage.spec.ts",
         "playwright/e2e/Flow/PersonaFlow.spec.ts",
-        "playwright/e2e/Pages/DataInsight.spec.ts"
+        "playwright/e2e/Pages/DataInsight.spec.ts",
+        "playwright/e2e/Features/CuratedAssets.spec.ts",
+        "playwright/e2e/Flow/CustomizeLandingPage.spec.ts",
+        "playwright/e2e/Flow/CustomizeWidgets.spec.ts"
       ]
     },
     {
@@ -1582,7 +1599,10 @@
       ],
       "projects": ["chromium", "Basic"],
       "specs": [
-        "playwright/e2e/Features/LandingPageWidgets/**/*.spec.ts"
+        "playwright/e2e/Features/LandingPageWidgets/**/*.spec.ts",
+        "playwright/e2e/Features/CuratedAssets.spec.ts",
+        "playwright/e2e/Flow/CustomizeWidgets.spec.ts",
+        "playwright/e2e/Flow/CustomizeLandingPage.spec.ts"
       ]
     },
     {
@@ -1678,7 +1698,9 @@
         "openmetadata-ui/src/main/resources/ui/src/enums/CustomizeDetailPage.enum.ts"
       ],
       "projects": ["chromium", "Data Insight"],
-      "specs": []
+      "specs": [
+        "playwright/e2e/Features/CustomizeDetailPage.spec.ts"
+      ]
     },
     {
       "_comment": "TagsUtils builds the classification page's tag table actions (edit / delete / enable) and shared tag helpers used by the tag pages.",
@@ -1710,7 +1732,8 @@
       "projects": ["chromium"],
       "specs": [
         "playwright/e2e/Features/Glossary/GlossaryPersonaCustomization.spec.ts",
-        "playwright/e2e/Pages/Glossary.spec.ts"
+        "playwright/e2e/Pages/Glossary.spec.ts",
+        "playwright/e2e/Features/CustomizeDetailPage.spec.ts"
       ]
     },
     {
@@ -1807,7 +1830,8 @@
       ],
       "projects": ["chromium"],
       "specs": [
-        "playwright/e2e/Features/Announcements/SystemAnnouncements.spec.ts"
+        "playwright/e2e/Features/Announcements/SystemAnnouncements.spec.ts",
+        "playwright/e2e/Features/Announcements/AnnouncementEntity.spec.ts"
       ]
     },
     {
@@ -1871,7 +1895,9 @@
         "openmetadata-ui/src/main/resources/ui/src/components/discovery/personal-space/Profile/tabs/applications/**"
       ],
       "projects": ["chromium"],
-      "specs": []
+      "specs": [
+        "playwright/e2e/Features/ApplicationsSettingsModal.spec.ts"
+      ]
     },
     {
       "_comment": "Settings modal Governance panel: glossary term relations and intake forms.",
@@ -1937,7 +1963,9 @@
         "playwright/e2e/Pages/SearchIndexApplication.spec.ts",
         "playwright/e2e/Pages/TaskFormSettings.spec.ts",
         "playwright/e2e/Pages/TestSuite*.spec.ts",
-        "playwright/e2e/Pages/OmdURLConfiguration.spec.ts"
+        "playwright/e2e/Pages/OmdURLConfiguration.spec.ts",
+        "playwright/e2e/Auth/LoginConfiguration.spec.ts",
+        "playwright/e2e/Pages/Roles.spec.ts"
       ]
     },
     {
@@ -2229,7 +2257,9 @@
         "playwright/e2e/Pages/AIProfile/**/*.spec.ts",
         "playwright/e2e/Pages/BotsProfile.spec.ts",
         "playwright/e2e/Pages/Policies.spec.ts",
-        "playwright/e2e/Pages/Teams.spec.ts"
+        "playwright/e2e/Pages/Teams.spec.ts",
+        "playwright/e2e/Features/ApplicationsSettingsModal.spec.ts",
+        "playwright/e2e/Pages/Roles.spec.ts"
       ]
     },
     {
@@ -2241,7 +2271,8 @@
       "projects": ["chromium"],
       "specs": [
         "playwright/e2e/Features/AppMode/AppModeUrlHandling.spec.ts",
-        "playwright/e2e/Pages/AIProfile/**/*.spec.ts"
+        "playwright/e2e/Pages/AIProfile/**/*.spec.ts",
+        "playwright/e2e/Features/AccessControlSettings.spec.ts"
       ]
     },
     {
@@ -2263,7 +2294,8 @@
       ],
       "projects": ["chromium"],
       "specs": [
-        "playwright/e2e/Pages/Policies.spec.ts"
+        "playwright/e2e/Pages/Policies.spec.ts",
+        "playwright/e2e/Pages/Roles.spec.ts"
       ]
     },
     {
@@ -2417,7 +2449,8 @@
         "playwright/e2e/Features/MetricGovernance.spec.ts",
         "playwright/e2e/Features/MetricAssets.spec.ts",
         "playwright/e2e/Features/MetricCustomUnitFlow.spec.ts",
-        "playwright/e2e/VersionPages/MetricVersionPage.spec.ts"
+        "playwright/e2e/VersionPages/MetricVersionPage.spec.ts",
+        "playwright/e2e/Features/CustomizeDetailPage.spec.ts"
       ]
     },
     {

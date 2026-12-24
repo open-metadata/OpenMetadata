@@ -43,6 +43,7 @@ import LineageSettings from './LineageSettings';
 import LineageSettingsForm from './LineageSettingsForm';
 import LoginSettings from './LoginSettings';
 import LoginSettingsForm from './LoginSettingsForm';
+import { MetricSettings, MetricSettingsForm } from './MetricSettings';
 import { PLATFORM_SETTINGS_HASH_TAB } from './PlatformSettings.constants';
 import type {
   PlatformSettingsFormProps,
@@ -89,6 +90,7 @@ const VIEW_PAGES: Partial<
   'profiler-configuration': (props) => <ProfilerSettings {...props} />,
   'data-quality': (props) => <DataQualitySettings {...props} />,
   'brand-url': (props) => <BrandUrlSettings {...props} />,
+  metrics: (props) => <MetricSettings {...props} />,
   lineage: (props) => <LineageSettings {...props} />,
   'data-asset-rules': () => <DataAssetRulesSettings />,
   'learning-resources': (props) =>
@@ -125,6 +127,7 @@ const FORM_PAGES: Partial<
   'profiler-configuration': (props) => <ProfilerSettingsForm {...props} />,
   'data-quality': (props) => <DimensionSettingsForm {...props} />,
   'brand-url': (props) => <BrandUrlSettingsForm {...props} />,
+  metrics: (props) => <MetricSettingsForm {...props} />,
   lineage: (props) => <LineageSettingsForm {...props} />,
   'learning-resources': (props) => <LearningResourceSettingsForm {...props} />,
   'app-mode': (props) => <AppModeSettingsForm {...props} />,

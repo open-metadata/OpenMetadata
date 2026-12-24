@@ -175,6 +175,12 @@ describe('settingsPathToHash', () => {
     ],
     ['/settings/preferences', 'platform-settings'],
     ['/settings/preferences/appearance', 'platform-settings/theme'],
+    ['/settings/preferences/metrics', 'platform-settings/metrics'],
+    [
+      '/settings/preferences/search-settings/metrics',
+      'platform-settings/search/metrics',
+    ],
+    ['/settings/customProperties/metrics', 'custom-properties/metric'],
     ['/settings/preferences/search-settings', 'platform-settings/search'],
     [
       '/settings/preferences/search-settings/tables',
