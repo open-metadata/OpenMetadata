@@ -23,6 +23,7 @@ Lineage had no metrics of its own, so slow or failing lineage was first heard of
   is critical; more than 5% of reads over 500 ms, or of writes over 2 s, in 10 minutes is a warning
   (the 95th percentile is over a limit exactly when more than 5% of requests are). Fewer than 20
   requests flag nothing. They are starting values, to be set once from real measurements.
+- A batch is judged by its time per edge. A bulk load would otherwise always look slow.
 - A request the caller got wrong (4xx) is not a failure. A raised flag never fails the liveness
   check, because restarting a server does not repair a database.
 

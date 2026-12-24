@@ -90,12 +90,17 @@ public final class LineageMetrics {
     }
   }
 
+  /** {@code edges} is how many edges the request wrote, at least 1. */
   public static void recordWrite(
-      final String operation, final Caller caller, final int status, final Duration took) {
+      final String operation,
+      final Caller caller,
+      final int status,
+      final Duration took,
+      final int edges) {
     final LineageMetrics metrics = instance;
     if (metrics != null) {
       final Outcome outcome = Outcome.ofStatus(status);
-      metrics.health.recordWrite(outcome == Outcome.FAILED, took);
+      metrics.health.recordWrite(outcome == Outcome.FAILED, took, edges);
       Timer.builder("lineage_write_seconds")
           .tags("operation", operation, "caller", label(caller), "outcome", label(outcome))
           .serviceLevelObjectives(MetricUtils.LATENCY_SLA_BUCKETS)

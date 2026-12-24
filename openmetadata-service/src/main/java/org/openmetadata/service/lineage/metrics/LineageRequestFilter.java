@@ -13,6 +13,7 @@ import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.ext.Provider;
 import java.time.Duration;
 import java.util.Set;
+import org.openmetadata.schema.type.api.BulkOperationResult;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.lineage.metrics.LineageMetrics.Caller;
 import org.openmetadata.service.resources.lineage.LineageResource;
@@ -43,11 +44,17 @@ public final class LineageRequestFilter implements ContainerRequestFilter, Conta
       final String endpoint = resource.getResourceMethod().getName();
       final Caller caller = caller(request.getSecurityContext());
       if (WRITES.contains(request.getMethod())) {
-        LineageMetrics.recordWrite(endpoint, caller, response.getStatus(), took);
+        LineageMetrics.recordWrite(endpoint, caller, response.getStatus(), took, edgesIn(response));
       } else {
         LineageMetrics.recordRead(endpoint, caller, response.getStatus(), took);
       }
     }
+  }
+
+  private static int edgesIn(final ContainerResponseContext response) {
+    return response.getEntity() instanceof BulkOperationResult batch
+        ? Math.max(1, batch.getNumberOfRowsProcessed())
+        : 1;
   }
 
   private static Caller caller(final SecurityContext security) {

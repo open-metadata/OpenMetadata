@@ -57,10 +57,23 @@ class LineageHealthTest {
   @Test
   void writes_areJudgedApartFromReads_byTheirOwnLimit() {
     for (int i = 0; i < 20; i++) {
-      health.recordWrite(true, Duration.ofMillis(2_001));
+      health.recordWrite(true, Duration.ofMillis(2_001), 1);
     }
 
     assertEquals(List.of(LineageFlag.WRITES_FAILING, LineageFlag.WRITES_SLOW), health.raised());
+  }
+
+  @Test
+  void aLargeBatch_isSlowOnlyWhenItsEdgesAre() {
+    for (int i = 0; i < 20; i++) {
+      health.recordWrite(false, Duration.ofSeconds(10), 200);
+    }
+    assertEquals(List.of(), health.raised());
+
+    for (int i = 0; i < 20; i++) {
+      health.recordWrite(false, Duration.ofSeconds(10), 2);
+    }
+    assertEquals(List.of(LineageFlag.WRITES_SLOW), health.raised());
   }
 
   @Test

@@ -32,8 +32,9 @@ public final class LineageHealth {
     reads.record(failed, took.toMillis() > settings.getSlowReadMillis());
   }
 
-  void recordWrite(final boolean failed, final Duration took) {
-    writes.record(failed, took.toMillis() > settings.getSlowWriteMillis());
+  /** A batch is slow when its edges are: a large one takes long however fast each edge is. */
+  void recordWrite(final boolean failed, final Duration took, final int edges) {
+    writes.record(failed, took.dividedBy(edges).toMillis() > settings.getSlowWriteMillis());
   }
 
   public List<LineageFlag> raised() {
