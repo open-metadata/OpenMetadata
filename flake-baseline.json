@@ -1,14 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-23T03:21:50Z",
+  "generatedAt": "2026-12-24T03:21:35Z",
   "window": 10,
   "threshold": 2,
   "runs": [
-    {
-      "runId": "49200277336",
-      "sourceSha": "7a754be8082168320b709117f742d5409884c8fb",
-      "recordedAt": "2026-12-14T03:11:30Z"
-    },
     {
       "runId": "49448899813",
       "sourceSha": "ecc840e6c1e12b8b81a457cbf4801f8a78d56b65",
@@ -53,6 +48,11 @@
       "runId": "51229495824",
       "sourceSha": "010283cf16bdd7e31f54995a34c0a448ff4211c7",
       "recordedAt": "2026-12-23T03:21:50Z"
+    },
+    {
+      "runId": "51492728281",
+      "sourceSha": "05ca6cc8a260f8ecc5c906be42579cc6968ffe61",
+      "recordedAt": "2026-12-24T03:21:35Z"
     }
   ],
   "entries": {
@@ -86,16 +86,6 @@
       "lastSeenSha": "3c3778d2633aec82c56c40b5f5c0d26895ef1fae",
       "hardFailure": false
     },
-    "chromium :: Features/AIMode/PersonaSettings.spec.ts :: Persona settings \u2014 customize saves \u203a Data Assets \u2192 Table: a new tab is saved": {
-      "observations": [
-        "49200277336"
-      ],
-      "project": "chromium",
-      "file": "Features/AIMode/PersonaSettings.spec.ts",
-      "title": "Persona settings \u2014 customize saves \u203a Data Assets \u2192 Table: a new tab is saved",
-      "lastSeenSha": "7a754be8082168320b709117f742d5409884c8fb",
-      "hardFailure": false
-    },
     "chromium :: Features/ContextCenterDocument.spec.ts :: Context Center - Documents Page \u203a Folder pagination \u203a scrolling the bulk \"Move\" dropdown loads the next page and reveals the page-2 folder": {
       "observations": [
         "50955390369"
@@ -115,26 +105,6 @@
       "title": "Add update and delete custom properties for pipeline \u203a Create custom property and configure search for Pipeline",
       "lastSeenSha": "350ca754e10f27f5993774bea4ea2954badc2989",
       "hardFailure": false
-    },
-    "chromium :: Pages/GlossaryTermProperties.spec.ts :: Glossary term properties \u203a markdown and entity reference values \u203a stores an entity reference picked from search": {
-      "observations": [
-        "49200277336"
-      ],
-      "project": "chromium",
-      "file": "Pages/GlossaryTermProperties.spec.ts",
-      "title": "Glossary term properties \u203a markdown and entity reference values \u203a stores an entity reference picked from search",
-      "lastSeenSha": "7a754be8082168320b709117f742d5409884c8fb",
-      "hardFailure": true
-    },
-    "chromium :: Pages/GlossaryWithoutProperties.spec.ts :: Glossary without properties behaves as before \u203a editing the description, the owners and the tags writes no property field": {
-      "observations": [
-        "49200277336"
-      ],
-      "project": "chromium",
-      "file": "Pages/GlossaryWithoutProperties.spec.ts",
-      "title": "Glossary without properties behaves as before \u203a editing the description, the owners and the tags writes no property field",
-      "lastSeenSha": "7a754be8082168320b709117f742d5409884c8fb",
-      "hardFailure": true
     }
   },
   "stableIds": [],
