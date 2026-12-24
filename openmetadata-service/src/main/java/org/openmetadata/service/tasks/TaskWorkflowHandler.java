@@ -40,7 +40,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
@@ -126,11 +125,6 @@ import org.openmetadata.service.util.RestUtil.PatchResponse;
 @Slf4j
 public class TaskWorkflowHandler {
 
-  static final int DEFAULT_RUNTIME_TASK_READINESS_ATTEMPTS = 6;
-  static final long DEFAULT_RUNTIME_TASK_READINESS_DELAY_MILLIS = 50L;
-  static final long DEFAULT_RUNTIME_TASK_READINESS_WAIT_MILLIS =
-      (DEFAULT_RUNTIME_TASK_READINESS_ATTEMPTS - 1) * DEFAULT_RUNTIME_TASK_READINESS_DELAY_MILLIS;
-
   /** Suggestion payload {@code source} marking a suggestion an agent produced. */
   private static final String AGENT_SUGGESTION_SOURCE = "Agent";
 
@@ -177,27 +171,13 @@ public class TaskWorkflowHandler {
   }
 
   private static TaskWorkflowHandler instance;
-  private final int runtimeTaskReadinessAttempts;
-  private final long runtimeTaskReadinessDelayMillis;
   private final Function<UUID, Task> taskRefresher;
 
   private TaskWorkflowHandler() {
-    this(DEFAULT_RUNTIME_TASK_READINESS_ATTEMPTS, DEFAULT_RUNTIME_TASK_READINESS_DELAY_MILLIS);
+    this(TaskWorkflowHandler::defaultTaskRefresh);
   }
 
-  TaskWorkflowHandler(int runtimeTaskReadinessAttempts, long runtimeTaskReadinessDelayMillis) {
-    this(
-        runtimeTaskReadinessAttempts,
-        runtimeTaskReadinessDelayMillis,
-        TaskWorkflowHandler::defaultTaskRefresh);
-  }
-
-  TaskWorkflowHandler(
-      int runtimeTaskReadinessAttempts,
-      long runtimeTaskReadinessDelayMillis,
-      Function<UUID, Task> taskRefresher) {
-    this.runtimeTaskReadinessAttempts = Math.max(1, runtimeTaskReadinessAttempts);
-    this.runtimeTaskReadinessDelayMillis = Math.max(0L, runtimeTaskReadinessDelayMillis);
+  TaskWorkflowHandler(Function<UUID, Task> taskRefresher) {
     this.taskRefresher = taskRefresher;
   }
 
@@ -507,25 +487,16 @@ public class TaskWorkflowHandler {
     TaskRepository taskRepository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
     List<EntityReference> payloadAssignees = extractAssigneesFromPayload(resolvedPayload);
     boolean ontologyReview = OntologyApprovalWorkflow.isReview(task);
-    boolean requiresRuntimeTaskReadiness = isMetricApprovalTask(task) || ontologyReview;
+    boolean requiresRuntimeTask = isMetricApprovalTask(task) || ontologyReview;
 
-    if (requiresRuntimeTaskReadiness && TaskRepository.isTerminalStatus(task.getStatus())) {
+    if (requiresRuntimeTask && TaskRepository.isTerminalStatus(task.getStatus())) {
       throw new IllegalStateException(
           String.format("Task '%s' is already in status '%s'", taskId, task.getStatus()));
     }
-    if (requiresRuntimeTaskReadiness && !awaitActiveRuntimeTask(workflowHandler, taskId)) {
+    if (requiresRuntimeTask && !workflowHandler.hasActiveRuntimeTask(taskId)) {
       throw new IllegalStateException(
           String.format(
-              "Flowable runtime task for workflow-managed task '%s' is unavailable; retry the resolution",
-              taskId));
-    }
-    // Settle before anything is written to the workflow: process variables set on a runtime task
-    // Flowable cannot see yet are dropped without an error, so a task still not visible after the
-    // wait is refused while nothing has reached the workflow and a retry is safe.
-    if (!requiresRuntimeTaskReadiness
-        && isRuntimeTaskStillBeingCommitted(workflowHandler, task)
-        && !awaitActiveRuntimeTask(workflowHandler, taskId)) {
-      throw workflowStillPreparing(taskId);
+              "Flowable runtime task for workflow-managed task '%s' is unavailable", taskId));
     }
     if (ontologyReview) {
       OntologyApprovalWorkflow.validateRuntime(task);
@@ -649,7 +620,7 @@ public class TaskWorkflowHandler {
       if (!workflowHandler.hasActiveRuntimeTask(taskId)) {
         // Governed approval tasks must not bypass their approval workflow when the runtime
         // task disappears between the readiness check and resolution.
-        if (requiresRuntimeTaskReadiness) {
+        if (requiresRuntimeTask) {
           throw TaskStateConflictException.of(
               String.format(
                   "Flowable runtime task for workflow-managed approval task '%s' disappeared while resolving transition '%s'; the task was not finalized",
@@ -666,11 +637,12 @@ public class TaskWorkflowHandler {
           throw TaskStateConflictException.of(
               String.format("Task '%s' is already in status '%s'", taskId, task.getStatus()));
         }
-        // The task row commits before the workflow's own transaction, so a live instance without
-        // its runtime task has not finished creating it. Closing the task directly would leave the
-        // workflow waiting on a task nobody can resolve any more.
+        // A task and the runtime task it waits on commit together, so the run went on without this
+        // one. Closing the task here would record a decision the run never sees.
         if (isWorkflowStillRunning(task)) {
-          throw workflowStillPreparing(taskId);
+          throw TaskStateConflictException.of(
+              "The workflow run of task '%s' no longer waits for it; the task was not closed"
+                  .formatted(taskId));
         }
         LOG.warn(
             "[TaskWorkflowHandler] No active Flowable runtime task found for '{}'; applying direct task resolution fallback",
@@ -684,11 +656,6 @@ public class TaskWorkflowHandler {
             resolvedComment,
             user,
             null);
-      }
-      // The variable lookup ran before the runtime task committed and nothing reached the
-      // workflow, so the caller can retry against the task that now exists.
-      if (namespacedVariables == null) {
-        throw workflowStillPreparing(taskId);
       }
       throw TaskStateConflictException.of(
           String.format(
@@ -779,29 +746,6 @@ public class TaskWorkflowHandler {
         taskId, getNamespacedVariableName(GLOBAL_NAMESPACE, REJECTION_COMMENT_VARIABLE), comment);
     workflowHandler.setProcessVariable(
         taskId, getNamespacedVariableName(GLOBAL_NAMESPACE, REJECTED_BY_VARIABLE), user);
-  }
-
-  private boolean awaitActiveRuntimeTask(WorkflowHandler workflowHandler, UUID taskId) {
-    boolean isActive = workflowHandler.hasActiveRuntimeTask(taskId);
-    int attempt = 1;
-    while (!isActive && attempt < runtimeTaskReadinessAttempts && waitForRuntimeTaskRetry(taskId)) {
-      isActive = workflowHandler.hasActiveRuntimeTask(taskId);
-      attempt++;
-    }
-    return isActive;
-  }
-
-  private boolean waitForRuntimeTaskRetry(UUID taskId) {
-    boolean completed = true;
-    try {
-      TimeUnit.MILLISECONDS.sleep(runtimeTaskReadinessDelayMillis);
-    } catch (InterruptedException exception) {
-      Thread.currentThread().interrupt();
-      completed = false;
-      LOG.warn(
-          "[TaskWorkflowHandler] Interrupted while waiting for Flowable runtime task '{}'", taskId);
-    }
-    return completed;
   }
 
   private Task persistWorkflowAssignees(
@@ -1812,20 +1756,6 @@ public class TaskWorkflowHandler {
       return false;
     }
     return WorkflowHandler.getInstance().hasMultiApprovalSupport(task.getId());
-  }
-
-  // CreateTask commits the task row on its own connection before the workflow command that
-  // creates the runtime task commits, so a caller can list the task and resolve it in between.
-  private static boolean isRuntimeTaskStillBeingCommitted(
-      WorkflowHandler workflowHandler, Task task) {
-    return !TaskRepository.isTerminalStatus(task.getStatus())
-        && !workflowHandler.hasActiveRuntimeTask(task.getId())
-        && isWorkflowStillRunning(task);
-  }
-
-  private static TaskStateConflictException workflowStillPreparing(UUID taskId) {
-    return TaskStateConflictException.of(
-        String.format("The workflow is still preparing task '%s'; retry the resolution", taskId));
   }
 
   private static boolean isWorkflowStillRunning(Task task) {

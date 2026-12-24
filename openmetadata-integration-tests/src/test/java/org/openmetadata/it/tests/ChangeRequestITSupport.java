@@ -57,7 +57,6 @@ import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.config.OpenMetadataConfig;
-import org.openmetadata.sdk.exceptions.ConflictException;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.services.classification.ClassificationService;
@@ -471,19 +470,7 @@ final class ChangeRequestITSupport {
             .withTransitionId(transitionId)
             .withResolutionType(resolution)
             .withComment("pending-change IT");
-    Awaitility.await("resolution of task " + taskId)
-        .atMost(Duration.ofSeconds(60))
-        .pollDelay(Duration.ZERO)
-        .pollInterval(Duration.ofSeconds(1))
-        .ignoreExceptionsMatching(
-            e ->
-                e instanceof ConflictException
-                    && e.getMessage().contains("The workflow is still preparing task"))
-        .until(
-            () -> {
-              reviewer.tasks().resolve(taskId.toString(), resolve);
-              return true;
-            });
+    reviewer.tasks().resolve(taskId.toString(), resolve);
   }
 
   static void awaitDescription(UUID glossaryId, String expected, String reason) {
