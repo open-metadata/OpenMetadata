@@ -49,6 +49,7 @@ import org.openmetadata.schema.api.search.SearchSettings;
 import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.classification.Classification;
+import org.openmetadata.schema.entity.classification.Tag;
 import org.openmetadata.schema.entity.data.CreateQueryCostRecord;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Glossary;
@@ -66,6 +67,7 @@ import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.settings.Settings;
 import org.openmetadata.schema.settings.SettingsType;
+import org.openmetadata.schema.type.AssetCertification;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.MetadataOperation;
@@ -103,6 +105,10 @@ public class SearchAccessRulesIT {
   private static final String COST_INDEX = "queryCostRecord";
   private static final String COLUMN_INDEX = "tableColumn";
   private static final String USER_INDEX = "user_search_index";
+  private static final String PIPELINE_ID = "pipelineId";
+  private static final String QUERY_ID = "query.id";
+  private static final String FQN = "fullyQualifiedName";
+  private static final String POLICY_TAGS = "policyTags";
   private static final RequestOptions JSON_PATCH =
       RequestOptions.builder().header("Content-Type", "application/json-patch+json").build();
 
@@ -182,6 +188,122 @@ public class SearchAccessRulesIT {
       Set<String> all = Set.of(id(tagged), id(taskTagged), id(plain));
       awaitRuns("every run is indexed", admin, all, all);
       awaitRuns("runs of denied pipelines are hidden", restricted, all, Set.of(id(plain)));
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  /** Renaming a tag renames the rules naming it, and the tag on every run that copies it. */
+  @Test
+  void aTagRenameReachesTheRunsCopyingIt(TestNamespace ns) throws Exception {
+    assumeTheServerTrustsHarnessSignedTokens();
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      String secret = secretTag(ns, "run_renamed");
+      PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+      Pipeline tagged =
+          admin
+              .pipelines()
+              .create(
+                  new CreatePipeline()
+                      .withName(p + "_tag_renamed")
+                      .withService(service.getFullyQualifiedName())
+                      .withTags(List.of(tag(secret))));
+      reportRun(admin, tagged);
+      OpenMetadataClient restricted =
+          deniedUser(admin, p, Entity.PIPELINE, "matchAnyTag('" + secret + "')", cleanup);
+      enableAccessControl(admin, cleanup);
+
+      Set<String> ids = Set.of(id(tagged));
+      awaitRuns("the run is indexed", admin, ids, ids);
+      awaitRuns("the denied tag hides the run", restricted, ids, Set.of());
+
+      String renamed = renameTag(admin, secret, "renamed");
+      awaitMatches(
+          "the run carries the renamed tag",
+          admin,
+          RUN_INDEX,
+          PIPELINE_ID,
+          holding(PIPELINE_ID, ids, "tags.tagFQN", renamed),
+          ids);
+      awaitRuns("the renamed rule applies to the run", restricted, ids, Set.of());
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  /** Renaming a domain renames the rules naming it, and the domain on every run. */
+  @Test
+  void aDomainRenameReachesTheRunsCopyingIt(TestNamespace ns) throws Exception {
+    assumeTheServerTrustsHarnessSignedTokens();
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      Domain domain = createDomain(admin, p + "_run_before", cleanup);
+      PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+      Pipeline pipeline = createPipeline(admin, service, p + "_domain_renamed", domain, List.of());
+      reportRun(admin, pipeline);
+      OpenMetadataClient restricted =
+          deniedUser(
+              admin,
+              p,
+              Entity.PIPELINE,
+              "matchAnyDomain('" + domain.getFullyQualifiedName() + "')",
+              cleanup);
+      enableAccessControl(admin, cleanup);
+
+      Set<String> ids = Set.of(id(pipeline));
+      awaitRuns("the run is indexed", admin, ids, ids);
+      awaitRuns("the denied domain hides the run", restricted, ids, Set.of());
+
+      String renamed = renameDomain(admin, domain, p + "_run_after");
+      awaitMatches(
+          "the run carries the renamed domain",
+          admin,
+          RUN_INDEX,
+          PIPELINE_ID,
+          holding(PIPELINE_ID, ids, "domains.fullyQualifiedName", renamed),
+          ids);
+      awaitRuns("the renamed rule applies to the run", restricted, ids, Set.of());
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  /** Renaming a certification renames the rules naming it, and the certification on every run. */
+  @Test
+  void aCertificationRenameReachesTheRunsCopyingIt(TestNamespace ns) throws Exception {
+    assumeTheServerTrustsHarnessSignedTokens();
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      String certification = certificationTag(admin, p + "_certified", cleanup);
+      PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+      Pipeline pipeline = createPipeline(admin, service, p + "_certified", null, List.of());
+      certify(admin, pipeline, certification);
+      reportRun(admin, pipeline);
+      OpenMetadataClient restricted =
+          deniedUser(
+              admin, p, Entity.PIPELINE, "matchAnyCertification('" + certification + "')", cleanup);
+      enableAccessControl(admin, cleanup);
+
+      Set<String> ids = Set.of(id(pipeline));
+      awaitRuns("the run is indexed", admin, ids, ids);
+      awaitRuns("the denied certification hides the run", restricted, ids, Set.of());
+
+      String renamed = renameTag(admin, certification, p + "_recertified");
+      awaitMatches(
+          "the run carries the renamed certification",
+          admin,
+          RUN_INDEX,
+          PIPELINE_ID,
+          holding(PIPELINE_ID, ids, "certification.tagLabel.tagFQN", renamed),
+          ids);
+      awaitRuns("the renamed rule applies to the run", restricted, ids, Set.of());
     } finally {
       drain(cleanup);
     }
@@ -349,6 +471,83 @@ public class SearchAccessRulesIT {
     }
   }
 
+  /** Renaming a tag renames the rules naming it, and the tag on every cost record that copies it. */
+  @Test
+  void aTagRenameReachesTheCostRecordsCopyingIt(TestNamespace ns) throws Exception {
+    assumeTheServerTrustsHarnessSignedTokens();
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      String secret = secretTag(ns, "renamed");
+      Query query = createQuery(admin, ns, p + "_tag_renamed", null);
+      patchQuery(
+          admin,
+          query,
+          "[{\"op\":\"add\",\"path\":\"/tags\",\"value\":["
+              + MAPPER.writeValueAsString(tag(secret))
+              + "]}]");
+      reportCost(admin, query);
+      OpenMetadataClient restricted =
+          deniedUser(admin, p, Entity.QUERY, "matchAnyTag('" + secret + "')", cleanup);
+      enableAccessControl(admin, cleanup);
+
+      Set<String> ids = Set.of(id(query));
+      awaitCostRecords("the cost record is indexed", admin, ids, ids);
+      awaitCostRecords("the denied tag hides the cost record", restricted, ids, Set.of());
+
+      String renamed = renameTag(admin, secret, "renamed");
+      awaitMatches(
+          "the cost record carries the renamed tag",
+          admin,
+          COST_INDEX,
+          QUERY_ID,
+          holding(QUERY_ID, ids, "tags.tagFQN", renamed),
+          ids);
+      awaitCostRecords("the renamed rule applies to the cost record", restricted, ids, Set.of());
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  /** Renaming a domain renames the rules naming it, and the domain on every cost record. */
+  @Test
+  void aDomainRenameReachesTheCostRecordsCopyingIt(TestNamespace ns) throws Exception {
+    assumeTheServerTrustsHarnessSignedTokens();
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      Domain domain = createDomain(admin, p + "_before", cleanup);
+      Query query = createQuery(admin, ns, p + "_domain_renamed", domain);
+      reportCost(admin, query);
+      OpenMetadataClient restricted =
+          deniedUser(
+              admin,
+              p,
+              Entity.QUERY,
+              "matchAnyDomain('" + domain.getFullyQualifiedName() + "')",
+              cleanup);
+      enableAccessControl(admin, cleanup);
+
+      Set<String> ids = Set.of(id(query));
+      awaitCostRecords("the cost record is indexed", admin, ids, ids);
+      awaitCostRecords("the denied domain hides the cost record", restricted, ids, Set.of());
+
+      String renamed = renameDomain(admin, domain, p + "_after");
+      awaitMatches(
+          "the cost record carries the renamed domain",
+          admin,
+          COST_INDEX,
+          QUERY_ID,
+          holding(QUERY_ID, ids, "domains.fullyQualifiedName", renamed),
+          ids);
+      awaitCostRecords("the renamed rule applies to the cost record", restricted, ids, Set.of());
+    } finally {
+      drain(cleanup);
+    }
+  }
+
   @Test
   void anOwnerDenyFollowsAQueryOwnerChangeToItsCostRecords(TestNamespace ns) throws Exception {
     assumeTheServerTrustsHarnessSignedTokens();
@@ -475,20 +674,7 @@ public class SearchAccessRulesIT {
       String p = ns.shortPrefix();
       String secret = secretTag(ns, "columns");
       DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
-      Table denied =
-          admin
-              .tables()
-              .create(
-                  new CreateTable()
-                      .withName(p + "_denied")
-                      .withDatabaseSchema(schema.getFullyQualifiedName())
-                      .withColumns(
-                          List.of(
-                              new Column()
-                                  .withName("tagged")
-                                  .withDataType(ColumnDataType.INT)
-                                  .withTags(List.of(tag(secret))),
-                              new Column().withName("plain").withDataType(ColumnDataType.INT))));
+      String deniedPlain = plainColumnNextTo(admin, schema, p + "_denied", tag(secret));
       Table readable =
           admin
               .tables()
@@ -503,7 +689,6 @@ public class SearchAccessRulesIT {
           deniedUser(admin, p, Entity.TABLE, "matchAnyTag('" + secret + "')", cleanup);
       enableAccessControl(admin, cleanup);
 
-      String deniedPlain = denied.getFullyQualifiedName() + ".plain";
       String readablePlain = readable.getFullyQualifiedName() + ".plain";
       Set<String> both = Set.of(deniedPlain, readablePlain);
       awaitColumns("both untagged columns are indexed", admin, schema, both, both);
@@ -516,6 +701,178 @@ public class SearchAccessRulesIT {
     } finally {
       drain(cleanup);
     }
+  }
+
+  /** Renaming a tag renames the rules naming it, and the tag in each column entry's policyTags. */
+  @Test
+  void aTagRenameReachesThePolicyTagsOfColumnEntries(TestNamespace ns) throws Exception {
+    assumeTheServerTrustsHarnessSignedTokens();
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      String secret = secretTag(ns, "column_renamed");
+      DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+      Set<String> plain = Set.of(plainColumnNextTo(admin, schema, p + "_tag_renamed", tag(secret)));
+      OpenMetadataClient restricted =
+          deniedUser(admin, p, Entity.TABLE, "matchAnyTag('" + secret + "')", cleanup);
+      enableAccessControl(admin, cleanup);
+
+      awaitColumns("the untagged column is indexed", admin, schema, plain, plain);
+      awaitColumns("the denied tag hides the untagged column", restricted, schema, plain, Set.of());
+
+      String renamed = renameTag(admin, secret, "renamed");
+      awaitMatches(
+          "the untagged column's entry carries the renamed tag",
+          admin,
+          COLUMN_INDEX,
+          FQN,
+          holding(FQN, plain, POLICY_TAGS, renamed),
+          plain);
+      awaitColumns(
+          "the renamed rule applies to the untagged column", restricted, schema, plain, Set.of());
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  /** Renaming a glossary term renames the rules naming it, and the term in each policyTags. */
+  @Test
+  void aGlossaryTermRenameReachesThePolicyTagsOfColumnEntries(TestNamespace ns) throws Exception {
+    assumeTheServerTrustsHarnessSignedTokens();
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      GlossaryTerm term =
+          GlossaryTermTestFactory.createSimple(ns, GlossaryTestFactory.createSimple(ns));
+      DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+      Set<String> plain =
+          Set.of(plainColumnNextTo(admin, schema, p + "_term_renamed", termLabel(term)));
+      OpenMetadataClient restricted =
+          deniedUser(
+              admin,
+              p,
+              Entity.TABLE,
+              "matchAnyTag('" + term.getFullyQualifiedName() + "')",
+              cleanup);
+      enableAccessControl(admin, cleanup);
+
+      awaitColumns("the untagged column is indexed", admin, schema, plain, plain);
+      awaitColumns(
+          "the denied term hides the untagged column", restricted, schema, plain, Set.of());
+
+      String renamed = renameGlossaryTerm(admin, term, p + "_renamed");
+      awaitMatches(
+          "the untagged column's entry carries the renamed term",
+          admin,
+          COLUMN_INDEX,
+          FQN,
+          holding(FQN, plain, POLICY_TAGS, renamed),
+          plain);
+      awaitColumns(
+          "the renamed rule applies to the untagged column", restricted, schema, plain, Set.of());
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  /** A deleted tag leaves policyTags, as it leaves tags: a tag created under its name is new. */
+  @Test
+  void aDeletedTagLeavesThePolicyTagsOfColumnEntries(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    String secret = secretTag(ns, "column_deleted");
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    Set<String> plain =
+        Set.of(plainColumnNextTo(admin, schema, ns.shortPrefix() + "_tag_deleted", tag(secret)));
+    awaitMatches(
+        "the untagged column's entry carries the tag",
+        admin,
+        COLUMN_INDEX,
+        FQN,
+        holding(FQN, plain, POLICY_TAGS, secret),
+        plain);
+
+    admin
+        .tags()
+        .delete(admin.tags().getByName(secret).getId().toString(), Map.of("hardDelete", "true"));
+    awaitMatches(
+        "the deleted tag leaves the untagged column's entry",
+        admin,
+        COLUMN_INDEX,
+        FQN,
+        notHolding(FQN, plain, POLICY_TAGS, secret),
+        plain);
+  }
+
+  /** A tag a glossary term gains reaches the policyTags of the tables using the term. */
+  @Test
+  void aTagAGlossaryTermGainsReachesThePolicyTagsOfColumnEntries(TestNamespace ns)
+      throws Exception {
+    assumeTheServerTrustsHarnessSignedTokens();
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      String secret = secretTag(ns, "term_gains");
+      GlossaryTerm term =
+          GlossaryTermTestFactory.createSimple(ns, GlossaryTestFactory.createSimple(ns));
+      DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+      Set<String> plain =
+          Set.of(plainColumnNextTo(admin, schema, p + "_term_gains", termLabel(term)));
+      OpenMetadataClient restricted =
+          deniedUser(admin, p, Entity.TABLE, "matchAnyTag('" + secret + "')", cleanup);
+      enableAccessControl(admin, cleanup);
+      awaitColumns(
+          "the untagged column is visible while the term has no denied tag",
+          restricted,
+          schema,
+          plain,
+          plain);
+
+      patchTermTags(admin, term, List.of(tag(secret)));
+      awaitColumns(
+          "the term's new tag hides the untagged column", restricted, schema, plain, Set.of());
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  /**
+   * A glossary term's tag change reaches the labels of the documents carrying the term, and only
+   * theirs: a column holding the term in policyTags alone keeps its own labels.
+   */
+  @Test
+  void aGlossaryTermsTagChangeReachesOnlyTheLabelsOfColumnsCarryingIt(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    String gained = secretTag(ns, "term_labels");
+    GlossaryTerm term =
+        GlossaryTermTestFactory.createSimple(ns, GlossaryTestFactory.createSimple(ns));
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    String plain =
+        plainColumnNextTo(admin, schema, ns.shortPrefix() + "_term_labels", termLabel(term));
+    String labelled = plain.substring(0, plain.lastIndexOf('.') + 1) + "labelled";
+    Set<String> both = Set.of(labelled, plain);
+    awaitColumns("both columns are indexed", admin, schema, both, both);
+
+    patchTermTags(admin, term, List.of(tag(gained)));
+    awaitMatches(
+        "only the labelled column carries the term's new tag",
+        admin,
+        COLUMN_INDEX,
+        FQN,
+        holding(FQN, both, "tags.tagFQN", gained),
+        Set.of(labelled));
+
+    patchTermTags(admin, term, List.of());
+    awaitMatches(
+        "the labelled column loses the tag the term loses",
+        admin,
+        COLUMN_INDEX,
+        FQN,
+        holding(FQN, both, "tags.tagFQN", gained),
+        Set.of());
   }
 
   /**
@@ -682,18 +1039,66 @@ public class SearchAccessRulesIT {
 
   private static Set<String> costRecordQueryIds(OpenMetadataClient client, Set<String> queryIds)
       throws Exception {
-    String filter =
-        MAPPER.writeValueAsString(
-            Map.of("query", Map.of("terms", Map.of("query.id", List.copyOf(queryIds)))));
+    return matchingIds(
+        client, COST_INDEX, QUERY_ID, Map.of("terms", Map.of(QUERY_ID, List.copyOf(queryIds))));
+  }
+
+  /**
+   * Waits until {@code query} matches, in {@code index}, exactly the documents whose {@code
+   * idField} is one of {@code expected}.
+   */
+  private static void awaitMatches(
+      String description,
+      OpenMetadataClient client,
+      String index,
+      String idField,
+      Map<String, ?> query,
+      Set<String> expected) {
+    Awaitility.await(description)
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(2))
+        .untilAsserted(() -> assertEquals(expected, matchingIds(client, index, idField, query)));
+  }
+
+  private static Set<String> matchingIds(
+      OpenMetadataClient client, String index, String idField, Map<String, ?> query)
+      throws Exception {
+    String filter = MAPPER.writeValueAsString(Map.of("query", query));
     String response =
-        client.search().query("*").index(COST_INDEX).queryFilter(filter).size(100).execute();
+        client.search().query("*").index(index).queryFilter(filter).size(100).execute();
     Set<String> ids = new HashSet<>();
-    MAPPER
-        .readTree(response)
-        .path("hits")
-        .path("hits")
-        .forEach(hit -> ids.add(hit.path("_source").path("query").path("id").asText()));
+    for (JsonNode hit : MAPPER.readTree(response).path("hits").path("hits")) {
+      JsonNode value = hit.path("_source");
+      for (String step : idField.split("\\.")) {
+        value = value.path(step);
+      }
+      ids.add(value.asText());
+    }
     return ids;
+  }
+
+  /** The documents among {@code ids} whose {@code field} holds {@code value}. */
+  private static Map<String, ?> holding(
+      String idField, Set<String> ids, String field, String value) {
+    return Map.of(
+        "bool",
+        Map.of(
+            "must",
+            List.of(
+                Map.of("terms", Map.of(idField, List.copyOf(ids))),
+                Map.of("term", Map.of(field, value)))));
+  }
+
+  /** The documents among {@code ids} whose {@code field} does not hold {@code value}. */
+  private static Map<String, ?> notHolding(
+      String idField, Set<String> ids, String field, String value) {
+    return Map.of(
+        "bool",
+        Map.of(
+            "must",
+            List.of(Map.of("terms", Map.of(idField, List.copyOf(ids)))),
+            "must_not",
+            List.of(Map.of("term", Map.of(field, value)))));
   }
 
   /** The SQL is unique to the test: a query's checksum must be. */
@@ -992,6 +1397,105 @@ public class SearchAccessRulesIT {
             new PipelineStatus()
                 .withExecutionStatus(StatusType.Successful)
                 .withTimestamp(System.currentTimeMillis()));
+  }
+
+  /** A tag of the classification assets are certified with, deleted afterwards. */
+  private static String certificationTag(
+      OpenMetadataClient admin, String name, Deque<Runnable> cleanup) {
+    Tag tag =
+        admin
+            .tags()
+            .create(
+                new CreateTag()
+                    .withName(name)
+                    .withDescription("Certification a deny rule hides")
+                    .withClassification("Certification"));
+    cleanup.push(() -> admin.tags().delete(tag.getId().toString(), Map.of("hardDelete", "true")));
+    return tag.getFullyQualifiedName();
+  }
+
+  private static void certify(OpenMetadataClient admin, Pipeline pipeline, String certification)
+      throws Exception {
+    long now = System.currentTimeMillis();
+    AssetCertification certified =
+        new AssetCertification()
+            .withTagLabel(tag(certification))
+            .withAppliedDate(now)
+            .withExpiryDate(now + Duration.ofDays(30).toMillis());
+    admin
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PATCH,
+            "/v1/pipelines/" + pipeline.getId(),
+            "[{\"op\":\"add\",\"path\":\"/certification\",\"value\":"
+                + MAPPER.writeValueAsString(certified)
+                + "}]",
+            JSON_PATCH);
+  }
+
+  private static void patchTermTags(
+      OpenMetadataClient admin, GlossaryTerm term, List<TagLabel> tags) throws Exception {
+    admin
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PATCH,
+            "/v1/glossaryTerms/" + term.getId(),
+            "[{\"op\":\"add\",\"path\":\"/tags\",\"value\":"
+                + MAPPER.writeValueAsString(tags)
+                + "}]",
+            JSON_PATCH);
+  }
+
+  /** Renames the tag {@code fqn} to {@code name} and returns its new FQN. */
+  private static String renameTag(OpenMetadataClient admin, String fqn, String name) {
+    rename(admin, "/v1/tags/" + admin.tags().getByName(fqn).getId(), name);
+    return fqn.substring(0, fqn.lastIndexOf('.') + 1) + name;
+  }
+
+  private static String renameGlossaryTerm(
+      OpenMetadataClient admin, GlossaryTerm term, String name) {
+    rename(admin, "/v1/glossaryTerms/" + term.getId(), name);
+    String fqn = term.getFullyQualifiedName();
+    return fqn.substring(0, fqn.lastIndexOf('.') + 1) + name;
+  }
+
+  /** Renames a top-level domain, whose FQN is its name. */
+  private static String renameDomain(OpenMetadataClient admin, Domain domain, String name) {
+    rename(admin, "/v1/domains/" + domain.getId(), name);
+    return name;
+  }
+
+  private static void rename(OpenMetadataClient admin, String path, String name) {
+    admin
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PATCH,
+            path,
+            "[{\"op\":\"replace\",\"path\":\"/name\",\"value\":\"" + name + "\"}]",
+            JSON_PATCH);
+  }
+
+  /**
+   * Creates a table whose column "labelled" carries {@code label}, and returns the FQN of its other
+   * column, which carries no label.
+   */
+  private static String plainColumnNextTo(
+      OpenMetadataClient admin, DatabaseSchema schema, String tableName, TagLabel label) {
+    Table table =
+        admin
+            .tables()
+            .create(
+                new CreateTable()
+                    .withName(tableName)
+                    .withDatabaseSchema(schema.getFullyQualifiedName())
+                    .withColumns(
+                        List.of(
+                            new Column()
+                                .withName("labelled")
+                                .withDataType(ColumnDataType.INT)
+                                .withTags(List.of(label)),
+                            new Column().withName("plain").withDataType(ColumnDataType.INT))));
+    return table.getFullyQualifiedName() + ".plain";
   }
 
   private static String secretTag(TestNamespace ns, String suffix) {
