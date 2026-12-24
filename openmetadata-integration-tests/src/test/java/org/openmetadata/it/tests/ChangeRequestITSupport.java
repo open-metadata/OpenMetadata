@@ -73,7 +73,7 @@ final class ChangeRequestITSupport {
   // distinct.
   private static final AtomicInteger SEQUENCE = new AtomicInteger();
   private static final HttpClient HTTP = HttpClient.newHttpClient();
-  private static final Duration TASK_PREPARED_TIMEOUT = Duration.ofSeconds(60);
+  private static final Duration TASK_PREPARED_TIMEOUT = Duration.ofSeconds(15);
 
   static final String PUBLISHED = "approved baseline description";
   static final String ORIGINAL_DN = "original display name";
@@ -474,7 +474,8 @@ final class ChangeRequestITSupport {
   }
 
   // The task row commits before the workflow run behind it, so a resolution sent in between gets a
-  // 409 that asks to retry. Any other conflict is the caller's to see.
+  // 409 that asks to retry. Any other conflict is the caller's to see. Remove this retry once the
+  // server saves the task and its run together.
   private static void resolveOncePrepared(
       OpenMetadataClient client, UUID taskId, ResolveTask resolve) {
     Awaitility.await("resolution of task " + taskId)
