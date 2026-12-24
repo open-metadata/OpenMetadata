@@ -73,6 +73,7 @@ final class ChangeRequestITSupport {
   // distinct.
   private static final AtomicInteger SEQUENCE = new AtomicInteger();
   private static final HttpClient HTTP = HttpClient.newHttpClient();
+  private static final Duration TASK_PREPARED_TIMEOUT = Duration.ofSeconds(60);
 
   static final String PUBLISHED = "approved baseline description";
   static final String ORIGINAL_DN = "original display name";
@@ -459,8 +460,6 @@ final class ChangeRequestITSupport {
     return task.getPayload() == null ? "" : JsonUtils.pojoToJson(task.getPayload());
   }
 
-  // The task row commits before the workflow run behind it, so a resolution sent in between gets a
-  // 409 that asks to retry. Any other conflict is the caller's to see.
   static void resolve(
       OpenMetadataClient reviewer,
       UUID taskId,
@@ -471,8 +470,15 @@ final class ChangeRequestITSupport {
             .withTransitionId(transitionId)
             .withResolutionType(resolution)
             .withComment("pending-change IT");
+    resolveOncePrepared(reviewer, taskId, resolve);
+  }
+
+  // The task row commits before the workflow run behind it, so a resolution sent in between gets a
+  // 409 that asks to retry. Any other conflict is the caller's to see.
+  private static void resolveOncePrepared(
+      OpenMetadataClient client, UUID taskId, ResolveTask resolve) {
     Awaitility.await("resolution of task " + taskId)
-        .atMost(Duration.ofSeconds(60))
+        .atMost(TASK_PREPARED_TIMEOUT)
         .pollDelay(Duration.ZERO)
         .pollInterval(Duration.ofSeconds(1))
         .ignoreExceptionsMatching(
@@ -481,7 +487,7 @@ final class ChangeRequestITSupport {
                     && e.getMessage().contains("The workflow is still preparing task"))
         .until(
             () -> {
-              reviewer.tasks().resolve(taskId.toString(), resolve);
+              client.tasks().resolve(taskId.toString(), resolve);
               return true;
             });
   }
@@ -579,7 +585,7 @@ final class ChangeRequestITSupport {
             .withResolutionType(type)
             .withComment("change-request IT")
             .withChangeRequestRevision(revision);
-    client.tasks().resolve(task.getId().toString(), resolve);
+    resolveOncePrepared(client, task.getId(), resolve);
   }
 
   static Task awaitNewOpenApprovalTask(String fqn, UUID notThisTask) {
