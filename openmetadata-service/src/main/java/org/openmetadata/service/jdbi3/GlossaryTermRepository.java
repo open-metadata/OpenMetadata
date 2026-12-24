@@ -1008,7 +1008,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
         && (relation.getStatus() == null || relation.getProvenance() == null);
   }
 
-  // A PATCH that omits status or provenance on an existing relation keeps the stored
+  // An update that omits status or provenance on an existing relation keeps the stored
   // values; defaulting them here would reset an approved relation before the restore
   // in updateRelatedTerms ever sees it. Only an update carrying the stored relation
   // id towards the same term under a compatible type qualifies.
@@ -1092,7 +1092,10 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     propertyGuard.checkOnPrepare(entity, update);
     // Validate related terms
     populateTermRelations(
-        entity.getId(), listOrEmpty(entity.getRelatedTerms()), entity.getUpdatedBy(), update);
+        relationSourceId(entity, parentTerm, glossary, update),
+        listOrEmpty(entity.getRelatedTerms()),
+        entity.getUpdatedBy(),
+        update);
 
     if (!update) {
       checkDuplicateTerms(entity);
@@ -1122,10 +1125,23 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     }
   }
 
+  // A PUT is prepared with a fresh id, so an update that omits relation metadata
+  // resolves the stored term first; looking under the fresh id finds no stored
+  // relations, and the omitted values would reset to the prepare-time defaults.
+  private static UUID relationSourceId(
+      GlossaryTerm entity, GlossaryTerm parentTerm, Glossary glossary, boolean update) {
+    final boolean resolveStored =
+        update
+            && listOrEmpty(entity.getRelatedTerms()).stream()
+                .anyMatch(GlossaryTermRepository::omitsMetadata);
+    final GlossaryTerm stored = resolveStored ? storedTerm(entity, parentTerm, glossary) : null;
+    return stored == null ? entity.getId() : stored.getId();
+  }
+
   // Whether the write gives the stored term a different parent or glossary; a term with no stored
   // row is being created.
   private static boolean placementChanges(GlossaryTerm term, GlossaryTerm parentTerm) {
-    GlossaryTerm stored = storedTerm(term, parentTerm);
+    GlossaryTerm stored = storedTerm(term, parentTerm, null);
     return stored == null
         || !Objects.equals(refId(stored.getParent()), refId(term.getParent()))
         || !Objects.equals(refId(stored.getGlossary()), refId(term.getGlossary()));
@@ -1133,17 +1149,22 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
 
   // A PUT is prepared with a fresh id, so the stored term is also looked up by the name the write
   // files it under.
-  private static GlossaryTerm storedTerm(GlossaryTerm term, GlossaryTerm parentTerm) {
+  private static GlossaryTerm storedTerm(
+      GlossaryTerm term, GlossaryTerm parentTerm, Glossary glossary) {
     GlossaryTerm stored =
         term.getId() == null
             ? null
             : Entity.getEntityOrNull(GLOSSARY_TERM, term.getId(), "parent", Include.ALL);
     if (stored == null) {
+      final String baseFqn =
+          parentTerm != null
+              ? parentTerm.getFullyQualifiedName()
+              : glossary == null ? null : glossary.getFullyQualifiedName();
       GlossaryTerm named =
-          Entity.findEntityByNameOrNull(
-              GLOSSARY_TERM,
-              FullyQualifiedName.add(parentTerm.getFullyQualifiedName(), term.getName()),
-              Include.ALL);
+          baseFqn == null
+              ? null
+              : Entity.findEntityByNameOrNull(
+                  GLOSSARY_TERM, FullyQualifiedName.add(baseFqn, term.getName()), Include.ALL);
       stored =
           named == null
               ? null
