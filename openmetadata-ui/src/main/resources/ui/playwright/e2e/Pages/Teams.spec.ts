@@ -725,18 +725,14 @@ test.describe('Teams Page', () => {
       .locator('[data-testid="selectable-list"] [data-testid="searchbar"]')
       .fill(user.getUserDisplayName());
 
-    await page
-      .locator('[data-testid="selectable-list"]')
-      .locator('[data-testid="owner-option"]')
-      .filter({ hasText: user.getUserDisplayName() })
-      .click();
+    // The selected state is on the list item, not on its option button.
+    const userListItem = page
+      .getByTestId('selectable-list')
+      .locator('.selectable-list-item')
+      .filter({ hasText: user.getUserDisplayName() });
+    await userListItem.getByTestId('owner-option').click();
 
-    await expect(
-      page
-        .locator('[data-testid="selectable-list"]')
-        .locator('[data-testid="owner-option"]')
-        .filter({ hasText: user.getUserDisplayName() })
-    ).toHaveClass(/active/);
+    await expect(userListItem).toHaveClass(/active/);
 
     const updateTeamResponse = page.waitForResponse('/api/v1/users*');
 
