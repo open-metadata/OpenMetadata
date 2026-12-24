@@ -117,6 +117,9 @@ class SearchClientAccessBoundaryTest {
           Map.entry("org.openmetadata.service.jdbi3.DataInsightSystemChartRepository", 3),
           Map.entry("org.openmetadata.service.jdbi3.KpiRepository", 3),
           Map.entry("org.openmetadata.service.jdbi3.GlossaryTermRepository", 1),
+          // Reads only the ids of assets in the caller's domains, to find the visible assets that
+          // lead to them. What the lineage map shows is searched as the caller.
+          Map.entry("org.openmetadata.service.lineage.LineageSceneSearch", 1),
           Map.entry("org.openmetadata.service.rdf.RdfRepository", 3),
           Map.entry("org.openmetadata.service.rdf.RdfSparqlService", 2),
           Map.entry("org.openmetadata.service.rdf.storage.JenaFusekiStorage", 1),
