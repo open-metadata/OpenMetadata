@@ -13,26 +13,36 @@
 
 import { Autocomplete } from '@openmetadata/ui-core-components';
 import { User01 } from '@openmetadata/ui-core-components/icons';
-import { debounce } from 'lodash';
-import React, {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import React, { useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import ProfilePicture from '../../../../../components/common/ProfilePicture/ProfilePicture';
 import { EntityType } from '../../../../../enums/entity.enum';
 import { SearchIndex } from '../../../../../enums/search.enum';
 import { EntityReference } from '../../../../../generated/entity/type';
+import { useSearchPicker } from '../../../../../hooks/useSearchPicker';
 import { searchData } from '../../../../../rest/miscAPI';
 import { formatUsersResponse } from '../../../../../utils/APIUtils';
 import { getEntityName } from '../../../../../utils/EntityNameUtils';
 import { getEntityReferenceListFromEntities } from '../../../../../utils/EntityReferenceUtils';
 
 const PAGE_SIZE = 25;
-const SEARCH_DEBOUNCE_MS = 300;
+
+const fetchUsers = async (searchText: string): Promise<EntityReference[]> => {
+  const response = await searchData(
+    searchText,
+    1,
+    PAGE_SIZE,
+    'isBot:false',
+    'displayName.keyword',
+    'asc',
+    SearchIndex.USER
+  );
+
+  return getEntityReferenceListFromEntities(
+    formatUsersResponse(response.data.hits.hits),
+    EntityType.USER
+  );
+};
 
 export interface TaskAssigneeSelectProps {
   selected?: EntityReference;
@@ -55,51 +65,13 @@ const TaskAssigneeSelect: React.FC<TaskAssigneeSelectProps> = ({
 }) => {
   const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement>(null);
-  const [options, setOptions] = useState<EntityReference[]>([]);
-  // Only the newest search may write the options, so a slow early response
-  // cannot overwrite a faster later one.
-  const latestRequestId = useRef(0);
-
-  const fetchOptions = useCallback(async (searchText: string) => {
-    const requestId = ++latestRequestId.current;
-    try {
-      const response = await searchData(
-        searchText,
-        1,
-        PAGE_SIZE,
-        'isBot:false',
-        'displayName.keyword',
-        'asc',
-        SearchIndex.USER
-      );
-
-      if (requestId !== latestRequestId.current) {
-        return;
-      }
-
-      setOptions(
-        getEntityReferenceListFromEntities(
-          formatUsersResponse(response.data.hits.hits),
-          EntityType.USER
-        )
-      );
-    } catch {
-      if (requestId === latestRequestId.current) {
-        setOptions([]);
-      }
-    }
-  }, []);
-
-  const debouncedFetch = useMemo(
-    () => debounce(fetchOptions, SEARCH_DEBOUNCE_MS),
-    [fetchOptions]
-  );
-
-  useEffect(() => {
-    void fetchOptions('');
-
-    return () => debouncedFetch.cancel();
-  }, [fetchOptions, debouncedFetch]);
+  const {
+    options,
+    onSearchChange,
+    isFetching: isSearching,
+  } = useSearchPicker('task-assignee-users', fetchUsers, {
+    fetchOnMount: true,
+  });
 
   const items = useMemo(
     () =>
@@ -138,10 +110,13 @@ const TaskAssigneeSelect: React.FC<TaskAssigneeSelectProps> = ({
     <Autocomplete
       isRequired
       data-testid="task-action-assignee"
+      entityLabel={t('label.user-plural')}
+      filterOption={() => true}
       hint={hint}
       icon={User01}
       isDisabled={isDisabled}
       isInvalid={isInvalid}
+      isLoading={isSearching}
       items={items}
       label={t('label.assign-to')}
       // Library single-select: it refuses a second pick and hides the input once
@@ -157,7 +132,7 @@ const TaskAssigneeSelect: React.FC<TaskAssigneeSelectProps> = ({
         onChange(options.find((option) => option.id === String(key)));
         containerRef.current?.querySelector('input')?.blur();
       }}
-      onSearchChange={debouncedFetch}>
+      onSearchChange={onSearchChange}>
       {(item) => (
         <Autocomplete.Item
           id={String(item.id)}

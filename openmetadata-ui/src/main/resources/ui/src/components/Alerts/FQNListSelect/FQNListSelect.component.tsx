@@ -117,7 +117,6 @@ const FQNListSelect = ({
   return (
     <Box className={className} direction="col" gap={2}>
       <Autocomplete
-        aria-busy={loading}
         aria-label={placeholder}
         data-testid={testId}
         filterOption={() => true}
@@ -125,6 +124,7 @@ const FQNListSelect = ({
         icon={null}
         isDisabled={isDisabled}
         isInvalid={Boolean(hint)}
+        isLoading={loading}
         items={items}
         placeholder={placeholder}
         selectedItems={selectedItems}
@@ -134,7 +134,11 @@ const FQNListSelect = ({
         onItemInserted={(key) =>
           onChange?.([...new Set([...value, String(key)])])
         }
-        onSearchChange={search}>
+        onSearchChange={(text) => {
+          requestId.current++;
+          setLoading(true);
+          void search(text);
+        }}>
         {(item) => (
           <Autocomplete.Item id={item.id} textValue={item.label}>
             {item.label}
