@@ -20,14 +20,14 @@ import { descriptionBox, redirectToHomePage, uuid } from '../../utils/common';
 import { clickDrawerSave } from '../../utils/domain';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
 import {
-    expectGlossaryFormError,
-    fillGlossaryTermForm,
-    getFormNameInput,
-    getGlossaryTermDrawer,
-    openAddGlossaryTermForm,
-    openEditGlossaryTermForm,
-    pressGlossaryFormSave,
-    saveGlossaryTermForm
+  expectGlossaryFormError,
+  fillGlossaryTermForm,
+  getFormNameInput,
+  getGlossaryTermDrawer,
+  openAddGlossaryTermForm,
+  openEditGlossaryTermForm,
+  pressGlossaryFormSave,
+  saveGlossaryTermForm,
 } from '../../utils/glossaryForm';
 import { waitForResponseWithStatus } from '../../utils/waitHelpers';
 import { test } from '../fixtures/pages';
