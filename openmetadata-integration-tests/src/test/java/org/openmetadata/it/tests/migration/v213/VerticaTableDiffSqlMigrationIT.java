@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-package org.openmetadata.it.tests.migration.v212;
+package org.openmetadata.it.tests.migration.v213;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -19,10 +19,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -34,13 +30,12 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.it.tests.migration.ScratchDatabasePerTest;
-import org.openmetadata.schema.tests.TestDefinition;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.migration.utils.MigrationFile;
 
 /**
- * Runs the 2.1.2 {@code postDataMigrationSQLScript.sql} that appends {@code Vertica} to {@code
+ * Runs the 2.1.3 {@code postDataMigrationSQLScript.sql} that appends {@code Vertica} to {@code
  * tableDiff.supportedServices} against real MySQL and PostgreSQL. The statement is loaded through
  * {@link MigrationFile#parseSQLFile} so this exercises the exact SQL upgrades execute.
  */
@@ -51,7 +46,6 @@ class VerticaTableDiffSqlMigrationIT {
   private static final String TABLE_DIFF = "tableDiff";
   private static final String OTHER_DEFINITION = "tableRowCountToEqual";
   private static final String VERTICA = "Vertica";
-  private static final String SEED_PATH = "json/data/tests/tableDiff.json";
   private static final List<String> LEGACY_THIRTEEN_SERVICES =
       List.of(
           "Snowflake",
@@ -101,7 +95,7 @@ class VerticaTableDiffSqlMigrationIT {
 
       assertEquals(1, firstRunUpdated, "Legacy tableDiff row must be updated once");
       assertEquals(0, secondRunUpdated, "Second run must update zero rows");
-      assertEquals(seededSupportedServices(), supportedServices(db, TABLE_DIFF));
+      assertEquals(legacyServicesWithVertica(), supportedServices(db, TABLE_DIFF));
       assertEquals(otherBefore, readDefinition(db, OTHER_DEFINITION));
     }
   }
@@ -160,9 +154,7 @@ class VerticaTableDiffSqlMigrationIT {
   void leavesRowAlreadyContainingVerticaUntouched(String dialect) {
     try (Handle handle = ScratchDatabasePerTest.jdbi().open()) {
       Database db = createTable(handle, dialect);
-      List<String> alreadyMigrated = new ArrayList<>(LEGACY_THIRTEEN_SERVICES);
-      alreadyMigrated.add(VERTICA);
-      insertDefinition(db, TABLE_DIFF, definitionJson(TABLE_DIFF, alreadyMigrated));
+      insertDefinition(db, TABLE_DIFF, definitionJson(TABLE_DIFF, legacyServicesWithVertica()));
       JsonNode before = readDefinition(db, TABLE_DIFF);
 
       assertEquals(0, runMigration(db));
@@ -211,15 +203,8 @@ class VerticaTableDiffSqlMigrationIT {
     return result;
   }
 
-  private static List<String> seededSupportedServices() {
-    try (InputStream stream =
-        VerticaTableDiffSqlMigrationIT.class.getClassLoader().getResourceAsStream(SEED_PATH)) {
-      assertNotNull(stream, "Missing seed " + SEED_PATH);
-      String json = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
-      return JsonUtils.readValue(json, TestDefinition.class).getSupportedServices();
-    } catch (IOException e) {
-      throw new UncheckedIOException("Cannot read seed " + SEED_PATH, e);
-    }
+  private static List<String> legacyServicesWithVertica() {
+    return Stream.concat(LEGACY_THIRTEEN_SERVICES.stream(), Stream.of(VERTICA)).toList();
   }
 
   private static List<String> migrationStatements(String dialect) {
@@ -234,7 +219,7 @@ class VerticaTableDiffSqlMigrationIT {
     assertEquals(
         1,
         statements.size(),
-        "Expected one Vertica Table Diff UPDATE in 2.1.2 " + dialect + " script");
+        "Expected one Vertica Table Diff UPDATE in 2.1.3 " + dialect + " script");
     return statements;
   }
 
@@ -245,7 +230,7 @@ class VerticaTableDiffSqlMigrationIT {
     }
     assertTrue(current != null, "Could not find the repository root");
     return current.resolve(
-        "bootstrap/sql/migrations/native/2.1.2/%s/postDataMigrationSQLScript.sql"
+        "bootstrap/sql/migrations/native/2.1.3/%s/postDataMigrationSQLScript.sql"
             .formatted(dialect));
   }
 

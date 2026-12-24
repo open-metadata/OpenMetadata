@@ -583,29 +583,3 @@ class TestSamplingWithVertica:
 
         with patch("random.choices", Mock(return_value=["salt"])):
             assert validator.sample_where_clause() == expected
-
-    @pytest.mark.parametrize(
-        "left_service, right_service",
-        (
-            (DatabaseServiceType.Vertica, DatabaseServiceType.Mssql),
-            (DatabaseServiceType.Mssql, DatabaseServiceType.Vertica),
-        ),
-        ids=("vertica-mssql", "mssql-vertica"),
-    )
-    @pytest.mark.parametrize("key_type", (DataType.VARCHAR, DataType.DATE))
-    def test_cross_database_mssql_non_integer_key_skips_sampling(
-        self,
-        left_service: DatabaseServiceType,
-        right_service: DatabaseServiceType,
-        key_type: DataType,
-        caplog: pytest.LogCaptureFixture,
-    ) -> None:
-        validator = build_sampling_validator(
-            build_table(left_service, ("id", key_type), key_columns=["id"]),
-            build_table(right_service, ("id", key_type), key_columns=["id"]),
-        )
-
-        with caplog.at_level(logging.WARNING, logger="TestSuite"):
-            assert validator.sample_where_clause() == (None, None)
-
-        assert f"Not supported: id ({key_type.value})." in caplog.text

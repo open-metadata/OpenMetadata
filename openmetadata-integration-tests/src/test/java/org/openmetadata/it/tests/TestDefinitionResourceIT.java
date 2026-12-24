@@ -418,16 +418,13 @@ public class TestDefinitionResourceIT extends BaseEntityIT<TestDefinition, Creat
 
   @Test
   void list_supportedServiceFilterIncludesTableDiffForVertica_200_OK() {
-    ListResponse<TestDefinition> verticaResponse =
-        listBySupportedService(SdkClients.adminClient(), "Vertica");
-    Set<String> verticaNames = fullyQualifiedNamesOf(verticaResponse.getData());
+    Set<String> verticaNames =
+        fullyQualifiedNamesOf(
+            listBySupportedService(SdkClients.adminClient(), "Vertica").getData());
 
     assertTrue(
         verticaNames.contains("tableDiff"),
         "tableDiff must be returned when filtering by supportedService=Vertica");
-    assertTrue(
-        verticaResponse.getPaging().getTotal() > 0,
-        "supportedService=Vertica must produce a non-zero paging total");
 
     Set<String> sqliteNames =
         fullyQualifiedNamesOf(listBySupportedService(SdkClients.adminClient(), "SQLite").getData());

@@ -67,15 +67,17 @@ class VerticaConnection(BaseConnection[VerticaConnectionConfig, Engine]):
         # The engine's own connect_args reader; it also resolves secret references
         # in both options and arguments, which is why it runs before the options read.
         arguments = get_connection_args_common(connection)
-        host_port = connection.hostPort or ""
+        host_port = (connection.hostPort or "").strip()
         try:
             # Reads a bracketed IPv6 "[::1]:5433" the way the ingestion engine's URL does.
             address = urlsplit(f"//{host_port}")
             host, port = address.hostname, address.port
         except ValueError:
+            address = None
             host, port = None, None
-        # urlsplit would quietly drop credentials typed into hostPort ("user:pw@host").
-        if not host or "@" in host_port:
+        # netloc differs when urlsplit dropped a path, query, fragment or control character;
+        # "@" means credentials were typed into hostPort ("user:pw@host").
+        if not host or address is None or address.netloc != host_port or "@" in host_port:
             # Not a ValueError: BaseTableParameter._get_service_connection_config
             # catches that and silently falls back to the rendered URL.
             raise SourceConnectionException(
@@ -89,7 +91,7 @@ class VerticaConnection(BaseConnection[VerticaConnectionConfig, Engine]):
             "host": host,
             "port": DEFAULT_VERTICA_PORT if port is None else port,
             "user": connection.username,
-            "password": connection.password.get_secret_value() if connection.password else None,
+            "password": connection.password.get_secret_value() if connection.password else "",
             "database": connection.database,
         }
 
