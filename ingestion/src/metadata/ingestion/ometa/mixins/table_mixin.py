@@ -23,6 +23,7 @@ import math
 import traceback
 import uuid
 from collections.abc import Callable, Iterable
+from concurrent.futures import CancelledError
 from threading import Event
 from typing import TypeVar
 
@@ -377,7 +378,7 @@ class OMetaTableMixin:
                 raise RuntimeError(f"Missing acknowledgement for system profile batch {index} of {scan_id}")
             del batch  # Release the acknowledged payload before allocating the next one.
             index += 1
-        return None
+        raise CancelledError(f"System profile scan {scan_id} was cancelled")
 
     def publish_system_profiles(self, table: Table, scan: SystemProfileScan) -> None:
         path = f"{self.get_suffix(Table)}/{table.id.root}/systemProfile/{scan.id}/complete"

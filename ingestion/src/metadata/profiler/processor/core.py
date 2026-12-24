@@ -436,7 +436,7 @@ class Profiler(Generic[TMetric]):
         """Get all the metrics for a given table"""
         table_metrics = self._prepare_table_metrics()
         system_metrics = [] if self.defer_system else self._prepare_system_metrics()
-        column_metrics = self._prepare_column_metrics()
+        column_metrics = MetricFilter.filter_empty_metrics(self._prepare_column_metrics())
 
         all_metrics = [
             *system_metrics,
@@ -469,13 +469,20 @@ class Profiler(Generic[TMetric]):
     def process_deferred_system(self) -> ProfilerResponse | None:
         """Collect only the pending scan. Ordinary metrics already went to the sink."""
         metrics = self._prepare_system_metrics()
-        if metrics:
-            scan = self.profiler_interface.get_all_metrics(metrics).get("system")
-            if isinstance(scan, SystemProfileScan):
-                return ProfilerResponse(
-                    table=self.profiler_interface.table_entity, profile=None, system_profile_scan=scan
-                )
-        return None
+        if not metrics:
+            raise RuntimeError("No system metric available for deferred scan")
+        results = self.profiler_interface.get_all_metrics(metrics)
+        if "system" not in results:
+            if not self.profiler_interface.status.failures:
+                raise RuntimeError("Deferred system scan did not complete")
+            return None
+        scan = results["system"]
+        if scan is None:
+            logger.info("No system events for %s", self.profiler_interface.table_entity.fullyQualifiedName)
+            return None
+        if not isinstance(scan, SystemProfileScan):
+            raise TypeError("Deferred system scan did not return a staged scan")
+        return ProfilerResponse(table=self.profiler_interface.table_entity, profile=None, system_profile_scan=scan)
 
     def compute_metrics(self) -> Profiler:
         """Run the whole profiling using multithreading"""

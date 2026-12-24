@@ -74,10 +74,19 @@ class _DeferredScans:
 
     def pop(self) -> ProfilerSourceAndEntity:
         self.file.seek(self.offset)
-        table = Table.model_validate_json(self.file.readline())
+        line = self.file.readline()
+        if not line:
+            raise OSError("Unexpected end of deferred scan file")
         self.offset = self.file.tell()
         self.count -= 1
+        table = Table.model_validate_json(line)
         return ProfilerSourceAndEntity.model_construct(profiler_source=self.source, entity=table)
+
+    def close(self) -> None:
+        try:
+            self.file.close()
+        except OSError as exc:
+            logger.warning("Failed to close deferred scan file: %s", exc)
 
 
 class ProfilerProcessor(Processor):
@@ -133,7 +142,7 @@ class ProfilerProcessor(Processor):
             self._deferred[-1].append(record.entity)
         except OSError as exc:
             if self._deferred and not self._deferred[-1].count:
-                self._deferred.pop().file.close()
+                self._deferred.pop().close()
             logger.warning("Cannot queue system scan, waiting for a worker to run it inline: %s", exc)
             self._wait_for_capacity()
             return False
@@ -148,9 +157,24 @@ class ProfilerProcessor(Processor):
                 self._wait_for_capacity()
                 continue
             scans = self._deferred[0]
-            record = scans.pop()
-            if not scans.count:
-                self._deferred.popleft().file.close()
+            pending = scans.count
+            try:
+                record = scans.pop()
+            except (OSError, ValueError) as exc:
+                if scans.count == pending:
+                    error = f"Unreadable deferred scan file with {scans.count} pending scans: {exc}"
+                    scans.count = 0
+                else:
+                    error = "Invalid table snapshot in deferred system scan"
+                self.status.failed(
+                    StackTraceError(
+                        name="System profile", error=error, stackTrace="".join(traceback.format_tb(exc.__traceback__))
+                    )
+                )
+                continue
+            finally:
+                if not scans.count:
+                    self._deferred.popleft().close()
             result = self._process(record, system_only=True)
             if result.right is not None:
                 yield result.right
@@ -189,8 +213,12 @@ class ProfilerProcessor(Processor):
                     and profiler_runner.profiler_interface.stage_system_profiles
                     and profiler_runner.metric_filter.system_metrics
                 ):
-                    profiler_runner.defer_system = self._defer_system(record)
+                    profiler_runner.defer_system = True
                 profile = profiler_runner.process()
+                if profiler_runner.defer_system and not self._defer_system(record):
+                    inline = profiler_runner.process_deferred_system()
+                    if inline is not None:
+                        profile.system_profile_scan = inline.system_profile_scan
                 if profile.profile is None and profile.system_profile_scan is None:
                     profile = None
         except Exception as exc:
@@ -220,4 +248,4 @@ class ProfilerProcessor(Processor):
 
     def close(self) -> None:
         while self._deferred:
-            self._deferred.popleft().file.close()
+            self._deferred.popleft().close()

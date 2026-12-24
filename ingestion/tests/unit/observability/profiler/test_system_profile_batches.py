@@ -8,7 +8,9 @@
 #  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
+from concurrent.futures import CancelledError, Future
 from datetime import datetime, timezone
+from io import BytesIO
 from json import loads
 from threading import Event, Thread, current_thread
 from types import SimpleNamespace
@@ -16,6 +18,7 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import Column, Integer
 
 from metadata.generated.schema.entity.services.connections.database.sqliteConnection import SQLiteConnection
 from metadata.ingestion.ometa.mixins.table_mixin import OMetaTableMixin
@@ -69,10 +72,19 @@ def make_record(
     metrics=(System, RowCount),
     collector=None,
     table_gate=None,
+    columns=(),
+    fail_catalog_at=None,
 ):
     class SourceInterface(ExasolProfilerInterface):
+        catalog_calls = 0
+
+        def set_catalog(self, session):
+            self.catalog_calls += 1
+            if self.catalog_calls == fail_catalog_at:
+                raise RuntimeError("catalog unavailable")
+
         def get_columns(self):
-            return []
+            return columns
 
         def _compute_table_metrics(self, *args, **kwargs):
             if table_gate is not None:
@@ -378,7 +390,7 @@ def test_publication_and_ordinary_write_failures_are_both_reported(base_table):
 
 def test_empty_system_only_is_a_successful_no_op(base_table):
     client = ProfileClient(base_table)
-    assert not profile(client, iter(()), metrics=(System,))
+    assert not profile(client, iter(()), metrics=(System,), columns=[Column("id", Integer)])
     assert not client.batches
     assert not client.completed
     assert not client.table_writes
@@ -408,7 +420,8 @@ def test_cancellation_stops_before_next_cursor_read(base_table):
         yield from events(1)
         pytest.fail("cursor advanced after cancellation")
 
-    assert client.stage_system_profiles(base_table, cursor(), stop=stop) is None
+    with pytest.raises(CancelledError):
+        client.stage_system_profiles(base_table, cursor(), stop=stop)
     assert not client.batches
 
 
@@ -480,3 +493,81 @@ def test_unavailable_temporary_storage_waits_and_runs_scan_inline(base_table, mo
     assert client.completed == [1]
     assert len(processor.status.failures) == 1
     assert "timed out" in processor.status.failures[0].error
+
+
+def test_system_setup_failure_preserves_ordinary_metrics(base_table):
+    client = ProfileClient(base_table)
+    failures = profile(client, events(1), fail_catalog_at=2)
+    assert "catalog unavailable" in failures[0].error
+    assert [write["tableProfile"]["rowCount"] for write in client.table_writes] == [1]
+    assert not client.batches
+    assert not client.completed
+
+
+@pytest.mark.parametrize("unreadable", [True, False])
+def test_damaged_snapshot_does_not_block_other_scans(base_table, monkeypatch, unreadable):
+    class DamagedFile(BytesIO):
+        def readline(self):
+            if unreadable:
+                raise OSError("read failed")
+            if self.tell() == 0:
+                super().readline()
+                return b"broken snapshot"
+            return super().readline()
+
+        def close(self):
+            super().close()
+            raise OSError("close failed")
+
+    files = [DamagedFile(), BytesIO()]
+    monkeypatch.setattr("metadata.profiler.processor.processor.TemporaryFile", iter(files).__next__)
+    client = ProfileClient(base_table)
+    processor = create_processor(client)
+    blocked = Future()
+    processor._pending.add(blocked)
+    first = make_record(client, list(events(1)))
+    second = make_record(client, list(events(1)))
+    for record in (first, first, second):
+        assert processor.run(record).profile.tableProfile.rowCount == 1
+    blocked.set_result(None)
+    responses = []
+    for response in processor.drain_system_profiles(wait=True):
+        responses.append(response)
+        client.batches.clear()
+    assert len(responses) == (1 if unreadable else 2)
+    assert all(response.system_profile_scan.batch_count == 1 for response in responses)
+    assert all(file.closed for file in files)
+    assert len(processor.status.failures) == 1
+    if unreadable:
+        assert "2 pending" in processor.status.failures[0].error
+
+
+def test_failed_ordinary_processing_does_not_queue_a_scan(base_table):
+    client = ProfileClient(base_table)
+    processor = create_processor(client)
+    blocked = Future()
+    processor._pending.add(blocked)
+    assert processor.run(make_record(client, events(1), fail_catalog_at=1)) is None
+    blocked.set_result(None)
+    assert not list(processor.drain_system_profiles(wait=True))
+    assert not client.batches
+    assert len(processor.status.failures) == 1
+    assert "catalog unavailable" in processor.status.failures[0].error
+
+
+@pytest.mark.parametrize("fail_setup", [False, True])
+def test_deferred_system_only_distinguishes_empty_from_failed(base_table, fail_setup):
+    client = ProfileClient(base_table)
+    processor = create_processor(client)
+    blocked = Future()
+    processor._pending.add(blocked)
+    record = make_record(client, [], metrics=(System,), fail_catalog_at=1 if fail_setup else None)
+    assert processor.run(record) is None
+    blocked.set_result(None)
+    assert not list(processor.drain_system_profiles(wait=True))
+    if fail_setup:
+        assert "catalog unavailable" in processor.status.failures[0].error
+    else:
+        assert not processor.status.failures
+    assert not client.batches
+    assert not client.completed

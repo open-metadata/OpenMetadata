@@ -1,7 +1,7 @@
 # Publish system profiles atomically from zero-based batches
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-23 (initial) · v2 2026-12-23 (scan expiry)
+- **Revisions:** v1 2026-12-23 (initial) · v2 2026-12-23 (scan expiry) · v3 2026-12-23 (deferred scans)
 - **Deciders:** PR #41647
 - **Guard:** TableResourceIT.systemProfile_batchesPublishOnlyCompleteScans, OrphanedTimeSeriesCleanupIT, test_system_profile_batches.py
 - **Related:** #41601, #41647, #36374
@@ -43,3 +43,19 @@ DataRetention removes eligible scans in order of last activity. Staging batch ze
 cleans up to ten expired scans on that table to limit work under the table lock. When
 DataRetention is disabled, expired rows on idle tables remain until staging resumes or
 the table is hard-deleted. Both cleanup paths remove whole scans.
+
+## Amendment for deferred scans
+
+A timed-out database query or HTTP upload may still hold its connection and payload.
+Count it against the configured worker limit until it exits. While that limit is reached,
+finish ordinary profiling first, then append the table snapshot to a temporary file for
+the current database source. This keeps memory independent of the number of waiting tables
+and avoids serializing database connections. Reopen a runner when capacity returns.
+
+Allow up to 50 pending source groups per workflow. Each group holds a source and an open
+file, so this limit bounds file descriptors and retained connection configurations while
+allowing ordinary profiling to continue across databases. It does not limit tables per
+file. At the limit or end of input, wait for a worker. If the file cannot be created or
+written, wait and run the scan inline. A permanently blocked worker can delay completion.
+Temporary files are local to one run. Report corrupt snapshots individually and report
+the pending count if an entire file becomes unreadable. Replay affected tables in a new run.

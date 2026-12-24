@@ -570,6 +570,12 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
                     raise TimeoutError(
                         f"{requested_type.value} metric timed out after {self.timeout_seconds} seconds"
                     ) from exc
+                except Exception as exc:
+                    if requested_type != MetricTypes.System or not self.stage_system_profiles:
+                        raise
+                    stop_staging.set()
+                    system_failed = True
+                    self.status.failed_profiler(f"System profile worker failed: {exc}", traceback.format_exc())
         finally:
             # An ordinary metric can fail while another worker is using a live cursor or uploading.
             stop_staging.set()
@@ -637,14 +643,16 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
 
     def close(self):
         """Clean up session"""
+        # The caller owns this session. Each worker closes its own thread-local session.
         self.session.close()
-        self._dispose_pool_when_idle()
+        pending = iter(tuple(self.pending_staging))
+        pool = self.connection.pool
 
-    def _dispose_pool_when_idle(self, _completed=None):
-        # A timed-out collector may still have a live cursor or need another connection.
-        while self.pending_staging:
-            future = self.pending_staging.pop()
-            if not future.done():
-                future.add_done_callback(self._dispose_pool_when_idle)
-                return
-        self.connection.pool.dispose()
+        def dispose_when_idle(_completed: concurrent.futures.Future | None = None) -> None:
+            for future in pending:
+                if not future.done():
+                    future.add_done_callback(dispose_when_idle)
+                    return
+            pool.dispose()
+
+        dispose_when_idle()
