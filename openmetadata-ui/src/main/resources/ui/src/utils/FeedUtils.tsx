@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import ReactDOM from 'react-dom';
+import ReactDOMServer from 'react-dom/server';
 import type { MentionSuggestionsItem } from '../components/ActivityFeed/FeedEditor/FeedEditor.interface';
 import { EntityUrlMapType, ENTITY_URL_MAP } from '../constants/Feeds.constants';
 import { EntityType } from '../enums/entity.enum';
@@ -132,7 +132,8 @@ export const userMentionItemWithAvatar = (
 
   const { color, character } = getRandomColor(item.name);
 
-  ReactDOM.render(
+  // quill-mention reads the element as soon as it is returned, so the markup is filled in synchronously.
+  wrapper.innerHTML = ReactDOMServer.renderToStaticMarkup(
     <div className="d-flex gap-2">
       <div className="mention-profile-image">
         {profileUrl ? (
@@ -154,8 +155,7 @@ export const userMentionItemWithAvatar = (
       <span className="d-flex items-center truncate w-56">
         {getEntityName(item)}
       </span>
-    </div>,
-    wrapper
+    </div>
   );
 
   return wrapper;

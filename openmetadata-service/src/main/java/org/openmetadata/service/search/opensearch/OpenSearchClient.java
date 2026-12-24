@@ -167,7 +167,7 @@ public class OpenSearchClient implements SearchClient {
     entityRelationshipGraphBuilder = new OSEntityRelationshipGraphBuilder(newClient);
     this.nlqService = nlqService;
     indexManager = new OpenSearchIndexManager(newClient, clusterAlias);
-    entityManager = new OpenSearchEntityManager(newClient);
+    entityManager = new OpenSearchEntityManager(newClient, rbacConditionEvaluator);
     genericManager = new OpenSearchGenericManager(newClient, transport);
     aggregationManager = new OpenSearchAggregationManager(newClient, rbacConditionEvaluator);
     dataInsightAggregatorManager =
@@ -641,9 +641,7 @@ public class OpenSearchClient implements SearchClient {
               while (hasMoreResults) {
                 List<EntityReference> entities =
                     ReindexingUtil.findReferenceInElasticSearchAcrossAllIndexes(
-                        matchingKey,
-                        ReindexingUtil.escapeDoubleQuotes(sourceRef.getFullyQualifiedName()),
-                        from);
+                        matchingKey, sourceRef.getFullyQualifiedName(), from);
 
                 reindexEntities(entities);
 
@@ -1247,10 +1245,11 @@ public class OpenSearchClient implements SearchClient {
       int limit,
       int from,
       int size,
-      boolean deleted)
+      boolean deleted,
+      AccessScope scope)
       throws IOException {
     return entityManager.getSchemaEntityRelationship(
-        schemaFqn, queryFilter, includeSourceFields, offset, limit, from, size, deleted);
+        schemaFqn, queryFilter, includeSourceFields, offset, limit, from, size, deleted, scope);
   }
 
   @Override

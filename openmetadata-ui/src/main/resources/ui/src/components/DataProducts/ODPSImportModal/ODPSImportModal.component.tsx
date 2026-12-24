@@ -256,6 +256,9 @@ const ODPSImportModal = ({
 
               {existingDataProduct && (
                 <RadioGroup
+                  aria-label={t('label.import-entity', {
+                    entity: t('label.mode'),
+                  })}
                   value={strategy}
                   onChange={(value) =>
                     setStrategy(value as ODPSImportStrategy)

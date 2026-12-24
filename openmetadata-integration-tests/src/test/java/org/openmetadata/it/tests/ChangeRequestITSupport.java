@@ -57,6 +57,7 @@ import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.config.OpenMetadataConfig;
+import org.openmetadata.sdk.exceptions.ConflictException;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.services.classification.ClassificationService;
@@ -458,6 +459,8 @@ final class ChangeRequestITSupport {
     return task.getPayload() == null ? "" : JsonUtils.pojoToJson(task.getPayload());
   }
 
+  // The task row commits before the workflow run behind it, so a resolution sent in between gets a
+  // 409 that asks to retry. Any other conflict is the caller's to see.
   static void resolve(
       OpenMetadataClient reviewer,
       UUID taskId,
@@ -468,7 +471,19 @@ final class ChangeRequestITSupport {
             .withTransitionId(transitionId)
             .withResolutionType(resolution)
             .withComment("pending-change IT");
-    reviewer.tasks().resolve(taskId.toString(), resolve);
+    Awaitility.await("resolution of task " + taskId)
+        .atMost(Duration.ofSeconds(60))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptionsMatching(
+            e ->
+                e instanceof ConflictException
+                    && e.getMessage().contains("The workflow is still preparing task"))
+        .until(
+            () -> {
+              reviewer.tasks().resolve(taskId.toString(), resolve);
+              return true;
+            });
   }
 
   static void awaitDescription(UUID glossaryId, String expected, String reason) {

@@ -54,10 +54,11 @@ import { useFqn } from '../../hooks/useFqn';
 import { useLineageStore } from '../../hooks/useLineageStore';
 import { EdgeFromToData } from '../../interface/lineage.interface';
 import { QueryFieldInterface } from '../../interface/queryFilter.interface';
+import { queryClient } from '../../queryClient';
 import {
-  getLineageByEntityCount,
-  getLineageDataByFQN,
-} from '../../rest/lineageAPI';
+  lineageByEntityCountQuery,
+  lineageGraphQuery,
+} from '../../rest/queries/lineageQuery';
 import { EntityIconSize } from '../../utils/EntityIconUtils';
 import { getEntityLinkFromType } from '../../utils/EntityLinkUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
@@ -559,16 +560,18 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
   // Function to fetch nodes based on current filters and pagination
   const fetchNodes = useCallback(async () => {
     const fetchColumnLevelNodes = async () => {
-      const res = await getLineageDataByFQN({
-        fqn,
-        entityType,
-        config: columnLevelConfig,
-        queryFilter,
-        columnFilter: columnFilterValue,
-        direction: lineageDirection,
-        startTime,
-        endTime,
-      });
+      const res = await queryClient.fetchQuery(
+        lineageGraphQuery({
+          fqn,
+          entityType,
+          config: columnLevelConfig,
+          queryFilter,
+          columnFilter: columnFilterValue,
+          direction: lineageDirection,
+          startTime,
+          endTime,
+        })
+      );
 
       const upstreamEdges = map(res.upstreamEdges ?? [], (edge) => edge);
       const downstreamEdges = map(res.downstreamEdges ?? [], (edge) => edge);
@@ -608,23 +611,23 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
       const shouldIncludePaginationInfo =
         paginationInfoKeyRef.current !== paginationInfoKey;
 
-      const res = await getLineageByEntityCount({
-        fqn: fqn ?? '',
-        entityType: entityType ?? '',
-        direction: lineageDirection,
-        nodeDepth,
-        maxDepth: nodeDepth,
-        upstreamDepth: lineageConfig.upstreamDepth,
-        downstreamDepth: lineageConfig.downstreamDepth,
-        from: (currentPage - 1) * pageSize,
-        size: pageSize,
-        query_filter: queryFilter,
-        include_pagination_info: shouldIncludePaginationInfo,
-        startTime,
-        endTime,
-      });
-
-      delete res.nodes[fqn];
+      const res = await queryClient.fetchQuery(
+        lineageByEntityCountQuery({
+          fqn: fqn ?? '',
+          entityType: entityType ?? '',
+          direction: lineageDirection,
+          nodeDepth,
+          maxDepth: nodeDepth,
+          upstreamDepth: lineageConfig.upstreamDepth,
+          downstreamDepth: lineageConfig.downstreamDepth,
+          from: (currentPage - 1) * pageSize,
+          size: pageSize,
+          query_filter: queryFilter,
+          include_pagination_info: shouldIncludePaginationInfo,
+          startTime,
+          endTime,
+        })
+      );
       if (shouldIncludePaginationInfo) {
         setLineagePagingInfo(res.paginationInfo ?? null);
         paginationInfoKeyRef.current = res.paginationInfo
@@ -634,15 +637,16 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
 
       setFilterNodes(
         sortBy(
-          map(
-            res.nodes,
-            ({ entity, paging, nodeDepth }) =>
-              ({
-                ...entity,
-                ...paging,
-                nodeDepth,
-              } as unknown as LineageNode)
-          ),
+          Object.entries(res.nodes)
+            .filter(([nodeFqn]) => nodeFqn !== fqn)
+            .map(
+              ([, { entity, paging, nodeDepth }]) =>
+                ({
+                  ...entity,
+                  ...paging,
+                  nodeDepth,
+                } as unknown as LineageNode)
+            ),
           'nodeDepth'
         )
       );

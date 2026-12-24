@@ -187,6 +187,11 @@ public class GlossaryTermDeleteAndRenameIT extends GlossaryTermITSupport {
                 .withGlossary(glossary.getFullyQualifiedName())
                 .withDescription("Term whose delete must untag its assets"));
     Table table = createTableTaggedWithTerm(ns, term, "deleted_term_asset");
+    // A write evicts the asset again half a second later, which would hide a delete that missed it.
+    Awaitility.await("table %s is cached with the tag".formatted(table.getId()))
+        .during(Duration.ofSeconds(1))
+        .atMost(Duration.ofSeconds(10))
+        .until(() -> tableHasTag(client, table.getId(), term.getFullyQualifiedName()));
 
     hardDeleteEntity(term.getId().toString());
 

@@ -23,6 +23,10 @@ import { AxiosError } from 'axios';
 import DeleteModal from '../../../components/common/DeleteModal/DeleteModal';
 import UserPopOverCard from '../../../components/common/PopOverCard/UserPopOverCard';
 import { NO_DATA_PLACEHOLDER } from '../../../constants/constants';
+import {
+  ARTICLE_ANCHOR_PROPS,
+  QUICK_LINK_ANCHOR_PROPS,
+} from '../../../constants/KnowledgeCenter.constant';
 import { OwnerType } from '../../../enums/user.enum';
 
 import { FC, useCallback, useEffect, useMemo, useState } from 'react';
@@ -185,6 +189,9 @@ const KnowledgeCard: FC<KnowledgeCardProps> = ({
   const path = isQuickLink
     ? getSafeHttpUrl((knowledgePage.page as QuickLink).url) ?? '#'
     : contextCenterClassBase.getArticlePath(knowledgePage.fullyQualifiedName);
+  const anchorProps = isQuickLink
+    ? QUICK_LINK_ANCHOR_PROPS
+    : ARTICLE_ANCHOR_PROPS;
 
   // Single useEntityPermissions call, `enabled: isQuickLink` — only quick-link cards render
   // edit/delete affordances (`quickLinkActions`), matching the old `fetchPermission` call,
@@ -344,8 +351,9 @@ const KnowledgeCard: FC<KnowledgeCardProps> = ({
               data-testid={
                 isQuickLink ? 'knowledge-link' : 'knowledge-page-link'
               }
+              rel={anchorProps.rel}
               style={{ textDecoration: 'none', color: 'inherit' }} // style-guard-allow: unlayered global a:hover underline/colour beats tw: utilities
-              target={isQuickLink ? '_blank' : '_self'}
+              target={anchorProps.target}
               to={path}
               onClick={handleQuickLinkRecentView}>
               <Typography

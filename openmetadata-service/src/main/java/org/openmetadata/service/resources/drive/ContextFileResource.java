@@ -3,6 +3,7 @@ package org.openmetadata.service.resources.drive;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.jdbi3.ContextFileRepository.CONTEXT_FILE_ENTITY;
 import static org.openmetadata.service.jdbi3.ContextFileRepository.FIELD_RELATED_ENTITIES;
+import static org.openmetadata.service.security.DefaultAuthorizer.getSubjectContext;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -97,9 +98,9 @@ import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.listaccess.CallerScope;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
+import org.openmetadata.service.security.policyevaluator.RowDecisionGate;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
-import org.openmetadata.service.util.ListCursors;
 import org.openmetadata.service.util.RestUtil;
 
 @Tag(
@@ -214,7 +215,12 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
       @Context UriInfo uriInfo,
       @Context SecurityContext securityContext,
       @QueryParam("fields") String fieldsParam,
-      @QueryParam("limit") @DefaultValue("10") int limit,
+      @Parameter(description = "Limit the number of files returned. (0 to 1000000, default = 10)")
+          @QueryParam("limit")
+          @DefaultValue("10")
+          @Min(value = 0, message = "must be greater than or equal to 0")
+          @Max(value = 1000000, message = "must be less than or equal to 1000000")
+          int limit,
       @QueryParam("before") String before,
       @QueryParam("after") String after,
       @QueryParam("include") @DefaultValue("non-deleted") Include include,
@@ -280,44 +286,87 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
     CallerScope scope = listScope(securityContext, fields);
     authorizeListing(securityContext, operationContext, resourceContext, scope);
     EntityUtil.addDomainQueryParam(securityContext, filter, entityType);
+    final ListFilter scoped = filter.withAccessScope(scope);
+    final String beforeCursor = openCursor(securityContext, scope, before);
+    final String afterCursor = openCursor(securityContext, scope, after);
+    final OrderBy order = resolveOrderBy(orderBy);
     ResultList<ContextFile> resultList =
         repository.listByUpdatedAt(
-            uriInfo,
-            fields,
-            filter.withAccessScope(scope),
-            limit,
-            ListCursors.unseal(before),
-            ListCursors.unseal(after),
-            resolveOrderBy(orderBy));
-    retainViewableReferences(securityContext, fields, resultList.getData());
-    return visibleOnly(
-        securityContext,
-        filter,
-        fields,
-        addHref(uriInfo, readableOnly(securityContext, fields, resultList)));
-  }
-
-  /**
-   * Leaves out the rows a rule refuses, as an unordered listing does
-   * (ADR:2026-11-03-a-listing-returns-only-rows-the-caller-may-read). The page is not refilled;
-   * its cursors are sealed, since one may point at a row left out.
-   */
-  private ResultList<ContextFile> readableOnly(
-      SecurityContext securityContext, Fields fields, ResultList<ContextFile> page) {
-    if (rowsMayDiffer(securityContext, fields)) {
-      page.setData(rowAuthorization(fields).readable().apply(securityContext, page.getData()));
-      page.getPaging()
-          .withBefore(ListCursors.seal(page.getPaging().getBefore()))
-          .withAfter(ListCursors.seal(page.getPaging().getAfter()));
+            uriInfo, fields, scoped, limit, beforeCursor, afterCursor, order);
+    if (checksEachRow(securityContext, scope)) {
+      resultList =
+          readableUpdatedAtPage(
+              securityContext,
+              new UpdatedAtRead(uriInfo, fields, scoped, limit, order),
+              nullOrEmpty(beforeCursor) ? afterCursor : beforeCursor,
+              !nullOrEmpty(beforeCursor),
+              resultList);
     }
-    return page;
+    retainViewableReferences(securityContext, fields, resultList.getData());
+    return visibleOnly(securityContext, filter, fields, addHref(uriInfo, resultList));
   }
 
   /**
-   * Drops the files this caller may not see. A page is filtered after it is read, so it can come
-   * back shorter than {@code limit} — the paging cursors still walk every file, which is what keeps
-   * the next page from skipping any. The total counts only files the caller may see, as Context
-   * Center memories do (ADR:2026-11-03-context-center-listings-show-and-count-only-what-the-caller-may-read).
+   * The page of an update-time listing as the caller may see it: files a rule or the file's sharing
+   * refuses are replaced from the pages that follow, within the bounds of {@code FilteredListScan},
+   * and the cursors are built from the files returned and sealed.
+   */
+  private ResultList<ContextFile> readableUpdatedAtPage(
+      SecurityContext securityContext,
+      UpdatedAtRead read,
+      String requested,
+      boolean backward,
+      ResultList<ContextFile> first) {
+    return filledPage(
+        backward,
+        read.limit(),
+        requested,
+        first,
+        new RowSource<>(
+            batch -> listedRows(securityContext, read.fields(), batch),
+            (size, cursor) ->
+                repository.listByUpdatedAt(
+                    read.uriInfo(),
+                    read.fields(),
+                    read.filter(),
+                    size,
+                    backward ? cursor : null,
+                    backward ? null : cursor,
+                    read.order()),
+            repository::updatedAtCursor));
+  }
+
+  private record UpdatedAtRead(
+      UriInfo uriInfo, Fields fields, ListFilter filter, int limit, OrderBy order) {}
+
+  /**
+   * Every caller but an admin has each file checked against the file's sharing, as well as against
+   * the rules, so such a listing is read row by row and pages with sealed cursors.
+   */
+  @Override
+  protected boolean checksEachRow(final SecurityContext securityContext, final CallerScope scope) {
+    return super.checksEachRow(securityContext, scope)
+        || !ContextFileVisibility.seesEveryFile(securityContext);
+  }
+
+  /** As the file's own endpoint decides: the rules of its policies, then its sharing. */
+  @Override
+  protected List<ContextFile> listedRows(
+      SecurityContext securityContext, Fields fields, List<ContextFile> files) {
+    final RowAuthorization<ContextFile> rules = rowAuthorization(fields);
+    return ContextFileVisibility.filterVisible(
+        RowDecisionGate.mayDiffer(
+                getSubjectContext(securityContext), rules.resource(), rules.operations())
+            ? rules.readable().apply(securityContext, files)
+            : files,
+        securityContext);
+  }
+
+  /**
+   * Reports the total of the files this caller may see. A listing that checks its rows has dropped
+   * the others already and built its cursors from the files it returns. The total counts only
+   * files the caller may see, as Context Center memories do
+   * (ADR:2026-11-03-context-center-listings-show-and-count-only-what-the-caller-may-read).
    */
   private ResultList<ContextFile> visibleOnly(
       SecurityContext securityContext,
