@@ -62,13 +62,19 @@ export const useSearchPicker = <T>(
   const { isPlaceholderData, error, errorUpdatedAt, refetch } = query;
 
   const onFocus = useCallback(() => setIsActive(true), []);
+  // Typing searches even if focus never reached the picker (a field that
+  // remounts, or one focused before it was wired), as the hand-written pickers did.
+  const onSearchChange = useCallback((text: string) => {
+    setIsActive(true);
+    setSearchText(text);
+  }, []);
 
   // Stable identity, so field configs memoized on the picker stay memoized.
   return useMemo(
     () => ({
       options,
       onFocus,
-      onSearchChange: setSearchText,
+      onSearchChange,
       isFetching,
       isPlaceholderData,
       error,
@@ -78,6 +84,7 @@ export const useSearchPicker = <T>(
     [
       options,
       onFocus,
+      onSearchChange,
       isFetching,
       isPlaceholderData,
       error,
