@@ -38,6 +38,7 @@ from metadata.ingestion.progress.tracking import (
     attach_progress_tracking,
 )
 from metadata.profiler.source.fetcher.entity_fetcher import EntityFetcher
+from metadata.profiler.source.fetcher.fetcher_strategy import TableBatchFilter
 from metadata.profiler.source.model import ProfilerSourceAndEntity
 from metadata.utils.class_helper import (
     get_service_class_from_service_type,
@@ -57,6 +58,8 @@ class OpenMetadataSource(Source):
     to test the connection against the Database Service Source.
     We do this here as well.
     """
+
+    table_batch_filter: TableBatchFilter | None = None
 
     progress_mode: ClassVar[ProgressMode] = ProgressMode.MANUAL
 
@@ -118,7 +121,7 @@ class OpenMetadataSource(Source):
         """
         self.metadata.health_check()
 
-    def _iter(self, *_, **__) -> Iterable[Either[ProfilerSourceAndEntity]]:
+    def _iter(self) -> Iterable[Either[ProfilerSourceAndEntity]]:
         global_profiler_config = self.metadata.get_profiler_config_settings()
         entity_fetcher = EntityFetcher(
             self.config,
@@ -126,6 +129,7 @@ class OpenMetadataSource(Source):
             global_profiler_config,
             self.status,
             self.progress_tracking.manual,
+            table_batch_filter=self.table_batch_filter,
         )
         yield from entity_fetcher.fetch()
 

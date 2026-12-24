@@ -369,6 +369,7 @@ const MembersCreateUserForm: React.FC<MembersCreateUserFormProps> = ({
         <Box direction="col" gap={1}>
           <FormItemLabel label={label} />
           <Autocomplete
+            aria-label={label}
             data-testid={testId}
             entityLabel={label}
             filterOption={
@@ -480,6 +481,9 @@ const MembersCreateUserForm: React.FC<MembersCreateUserFormProps> = ({
                         />
                         <Input
                           isReadOnly
+                          aria-label={t('label.password-type', {
+                            type: t('label.generate'),
+                          })}
                           data-testid="generated-password"
                           trailingSlot={
                             <Box

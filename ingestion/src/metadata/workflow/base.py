@@ -274,13 +274,13 @@ class BaseWorkflow(ABC, WorkflowStatusMixin):
             return True
         return status.calculate_success() >= self.workflow_config.successThreshold  # pyright: ignore[reportOperatorIssue]
 
-    def raise_from_status_internal(self, raise_warnings=False) -> None:
+    def raise_from_status_internal(self, raise_warnings: bool = False) -> None:
         """Based on the internal workflow status, raise a WorkflowExecutionError"""
         for step in self.workflow_steps():
             if not self._step_meets_success_threshold(step):
                 raise WorkflowExecutionError(f"{step.name} reported errors: {Summary.from_step(step)}")
 
-            if raise_warnings and step.status.warnings:
+            if raise_warnings and step.status.total_warnings:
                 raise WorkflowExecutionError(f"{step.name} reported warning: {Summary.from_step(step)}")
 
     def _log_workflow_execution_info(self) -> None:
@@ -457,21 +457,19 @@ class BaseWorkflow(ABC, WorkflowStatusMixin):
             fqn=self.config.source.serviceName,
         )
 
-    def _report_ingestion_status(self):
+    def _report_ingestion_status(self) -> None:
         """
         Given a logger, use it to INFO the workflow status
         """
         try:
             for step in self.workflow_steps():
-                record_count: int = (
-                    step.status.record_count if step.status.record_count > 0 else len(step.status.records)
-                )
-
                 logger.info(
-                    f"{step.name}: Processed {record_count} records,"
-                    f" updated {len(step.status.updated_records)} records,"
-                    f" filtered {len(step.status.filtered)} records,"
-                    f" found {len(step.status.failures)} errors"
+                    "%s: Processed %s records, updated %s records, filtered %s records, found %s errors",
+                    step.name,
+                    step.status.total_records,
+                    len(step.status.updated_records),
+                    len(step.status.filtered),
+                    len(step.status.failures),
                 )
 
             # Only calculate resource metrics when debug is enabled

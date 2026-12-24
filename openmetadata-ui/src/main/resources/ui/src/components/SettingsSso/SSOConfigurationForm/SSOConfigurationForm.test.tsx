@@ -440,13 +440,14 @@ describe('SSOConfigurationForm', () => {
     it('shows the saved client type without letting it change', async () => {
       renderComponent({ forceEditMode: true });
 
+      // Exact names: the uiSchema labels, not the raw enum values.
       const confidential = await screen.findByRole('radio', {
-        name: /^confidential$/i,
+        name: 'Confidential',
       });
 
       expect(confidential).toBeChecked();
       expect(confidential).toBeDisabled();
-      expect(screen.getByRole('radio', { name: /^public$/i })).toBeDisabled();
+      expect(screen.getByRole('radio', { name: 'Public' })).toBeDisabled();
       expect(
         screen.getByText('message.sso-client-type-locked')
       ).toBeInTheDocument();

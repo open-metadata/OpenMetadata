@@ -176,6 +176,7 @@ function useDetailHeaderInjection({
     const titleInputNode: React.ReactNode = isRenaming ? (
       <Box align="center" direction="row" gap={2}>
         <Input
+          aria-label={t('label.display-name')}
           className="tw:text-lg tw:font-bold"
           data-testid="rename-input"
           value={renameValue}
@@ -423,6 +424,7 @@ const BotRolesSection: FC<BotRolesSectionProps> = ({
           {isRolesEdit ? (
             <Box className="tw:mt-2.5 tw:max-w-lg">
               <Autocomplete
+                aria-label={t('label.role-plural')}
                 data-testid="select-role"
                 entityLabel={t('label.role-plural')}
                 filterOption={() => true}

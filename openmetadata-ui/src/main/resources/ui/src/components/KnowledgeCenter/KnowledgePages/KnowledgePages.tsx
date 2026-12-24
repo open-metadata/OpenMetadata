@@ -24,6 +24,7 @@ import Loader from '../../../components/common/Loader/Loader';
 import WidgetCard from '../../../components/common/WidgetCard/WidgetCard';
 import { useGenericContext } from '../../../components/Customization/GenericProvider/GenericContext';
 import { PAGE_SIZE, ROUTES } from '../../../constants/constants';
+import { QUICK_LINK_ANCHOR_PROPS } from '../../../constants/KnowledgeCenter.constant';
 import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
 import {
   OperationPermission,
@@ -87,7 +88,7 @@ const getPageEntryLink = (page: KnowledgePage) =>
   page.pageType === PageType.QUICK_LINK
     ? {
         to: getSafeHttpUrl((page.page as QuickLink).url) ?? '#',
-        target: '_blank',
+        ...QUICK_LINK_ANCHOR_PROPS,
       }
     : {
         to: {

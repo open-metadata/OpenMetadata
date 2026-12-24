@@ -240,6 +240,7 @@ function ConditionBuilderValueControl(
 
   return (
     <Autocomplete
+      aria-label={t('label.value')}
       className="tw:w-full"
       data-testid={dataTestId}
       filterOption={supportsSearch ? () => true : undefined}
@@ -455,6 +456,7 @@ export const ConditionBuilder: React.FC<ConditionBuilderProps> = ({
             {/* Fits the longest field label; the value control takes the rest. */}
             <div className="tw:w-44 tw:shrink-0">
               <Select
+                aria-label={t('label.field')}
                 data-testid={`${dataTestId}-row-${index}-field`}
                 isDisabled={isDisabled}
                 value={row.field}

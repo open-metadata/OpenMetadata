@@ -13,10 +13,12 @@
 
 from contextlib import ExitStack
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from sqlalchemy import create_engine, inspect, text
-from testcontainers.core import waiting_utils
+from testcontainers.core import container, wait_strategies
+from testcontainers.core.config import testcontainers_config
 
 from ..integration.cassandra.conftest import ReadyCassandraContainer  # noqa: TID252
 from ..integration.great_expectations import test_great_expectation_integration as gx  # noqa: TID252
@@ -98,31 +100,32 @@ def test_sql_server_uses_published_address(host):
     assert CustomSqlServerContainer.host_port.fget(container) == f"{expected_host}:21433"
 
 
-@pytest.mark.parametrize(
-    ("container_type", "marker", "timeout"),
-    [
-        (ReadyCassandraContainer, "Startup complete", 120),
-    ],
-)
 @pytest.mark.parametrize("ready_after", [27, None])
-def test_database_readiness_ignores_import_time_timeout(container_type, marker, timeout, ready_after, monkeypatch):
+def test_cassandra_startup_uses_fixture_timeout(ready_after, monkeypatch):
     elapsed = 0
 
     def advance(seconds):
         nonlocal elapsed
         elapsed += seconds
 
-    def logs():
-        ready = ready_after is not None and elapsed >= ready_after
-        return (marker.encode() if ready else b"Starting", b"")
+    def logs(*, stdout=True, stderr=True):
+        if stdout and ready_after is not None and elapsed >= ready_after:
+            return b"Startup complete"
+        return b""
 
-    monkeypatch.setattr(waiting_utils, "time", SimpleNamespace(time=lambda: elapsed, sleep=advance))
-    monkeypatch.setattr(waiting_utils.wait_for_logs, "__defaults__", (10, 1, False, False))
-    container = SimpleNamespace(get_logs=logs)
+    docker = Mock()
+    wrapped_container = docker.create.return_value
+    wrapped_container.status = "running"
+    wrapped_container.logs.side_effect = logs
+    monkeypatch.setattr(container, "DockerClient", lambda: docker)
+    monkeypatch.setattr(type(testcontainers_config), "ryuk_disabled", True)
+    monkeypatch.setattr(testcontainers_config, "max_tries", 10)
+    monkeypatch.setattr(wait_strategies, "time", SimpleNamespace(time=lambda: elapsed, sleep=advance))
+    cassandra = ReadyCassandraContainer()
     if ready_after is None:
-        with pytest.raises(TimeoutError, match=rf"{timeout}\.000 seconds"):
-            container_type._connect(container)
-        assert timeout < elapsed <= timeout + 1
+        with pytest.raises(TimeoutError, match=r"120\.000 seconds"):
+            cassandra.start()
+        assert 120 < elapsed <= 121
     else:
-        container_type._connect(container)
+        cassandra.start()
         assert elapsed == ready_after

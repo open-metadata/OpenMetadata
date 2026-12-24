@@ -176,6 +176,7 @@ function AlertAsyncAutocomplete({
   return (
     <Box className="tw:contents" data-testid={dataTestId}>
       <Autocomplete
+        aria-label={placeholder}
         filterOption={() => true}
         isDisabled={isDisabled}
         isLoading={isSearching}
@@ -233,6 +234,7 @@ function AlertStaticAutocomplete({
   return (
     <Box className="tw:contents" data-testid={dataTestId}>
       <Autocomplete
+        aria-label={placeholder}
         isDisabled={isDisabled}
         items={items}
         placeholder={placeholder}

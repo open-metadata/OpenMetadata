@@ -386,6 +386,7 @@ const AccessControlDebuggerPanel: FC = () => {
               <Select.ComboBox
                 allowsEmptyCollection
                 showSearchIcon
+                aria-label={t('label.select-user-to-debug-permissions')}
                 className="tw:min-w-80"
                 entityLabel={t('label.user-plural')}
                 isLoading={isSearchingUsers}
@@ -448,6 +449,7 @@ const AccessControlDebuggerPanel: FC = () => {
                     {`${t('label.resource')} *`}
                   </Typography>
                   <Select
+                    aria-label={t('label.resource')}
                     items={RESOURCE_ITEMS}
                     placeholder={t('label.select-entity', {
                       entity: t('label.resource'),
@@ -480,6 +482,7 @@ const AccessControlDebuggerPanel: FC = () => {
                     {`${t('label.operation')} *`}
                   </Typography>
                   <Select
+                    aria-label={t('label.operation')}
                     items={OPERATION_ITEMS}
                     placeholder={t('label.select-entity', {
                       entity: t('label.operation'),
