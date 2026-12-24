@@ -647,6 +647,8 @@ public class VectorSearchQueryBuilder {
             sb.append(',');
             appendFlat(sb, "databaseSchema.name", values);
           }
+            // Existence filter on top-level description; relies on VectorDocBuilder omitting blank
+            // descriptions (ADR:2026-12-24-vector-search-description-existence-filter).
           case Entity.FIELD_DESCRIPTION -> {
             sb.append(',');
             appendFlat(sb, Entity.FIELD_DESCRIPTION, values);
