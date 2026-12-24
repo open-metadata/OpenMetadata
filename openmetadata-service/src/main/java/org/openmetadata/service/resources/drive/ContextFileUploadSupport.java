@@ -14,6 +14,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.Locale;
 import java.util.UUID;
 import org.openmetadata.schema.attachments.Asset;
 import org.openmetadata.schema.attachments.AssetType;
@@ -92,7 +93,7 @@ public final class ContextFileUploadSupport {
     String source =
         (originalFileName == null || originalFileName.isBlank()) ? "file" : originalFileName;
     String sanitized =
-        source.replaceAll("[^a-zA-Z0-9._-]", "_").replaceAll("_+", "_").toLowerCase();
+        source.replaceAll("[^a-zA-Z0-9._-]", "_").replaceAll("_+", "_").toLowerCase(Locale.ROOT);
     if (sanitized.isEmpty()) {
       sanitized = "file";
     }
@@ -106,7 +107,7 @@ public final class ContextFileUploadSupport {
     if (contentType == null) {
       return ContextFileType.Other;
     }
-    String ct = contentType.toLowerCase();
+    String ct = contentType.toLowerCase(Locale.ROOT);
     if (ct.equals("application/pdf")) {
       return ContextFileType.PDF;
     }
