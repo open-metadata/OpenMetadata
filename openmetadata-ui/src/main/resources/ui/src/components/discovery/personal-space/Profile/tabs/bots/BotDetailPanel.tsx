@@ -590,9 +590,10 @@ const BotDetailPanel: FC<BotDetailPanelProps> = ({
   const handleRoleInserted = useCallback(
     (key: Key) => {
       const role = rolePicker.options.find((r) => r.id === key);
+      // No role for the Admin item, which is not a role but must still be selectable.
       if (role) {
         setPickedRoles((prev) => [
-          ...prev.filter((r) => selectedRoles.includes(r.id)),
+          ...prev.filter((r) => r.id !== role.id),
           {
             id: role.id,
             type: EntityType.ROLE,
@@ -601,9 +602,11 @@ const BotDetailPanel: FC<BotDetailPanelProps> = ({
           },
         ]);
       }
-      setSelectedRoles((prev) => [...prev, String(key)]);
+      setSelectedRoles((prev) =>
+        prev.includes(String(key)) ? prev : [...prev, String(key)]
+      );
     },
-    [rolePicker.options, selectedRoles]
+    [rolePicker.options]
   );
 
   const handleRoleCleared = useCallback((key: Key) => {

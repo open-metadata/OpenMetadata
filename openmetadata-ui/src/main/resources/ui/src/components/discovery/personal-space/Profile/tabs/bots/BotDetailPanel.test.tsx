@@ -437,6 +437,40 @@ describe('BotDetailPanel', () => {
     );
   });
 
+  it('keeps the names of roles picked in one batch, and saves the Admin pick as the admin flag', async () => {
+    (searchRoles as jest.Mock).mockResolvedValue([
+      { id: 'r1', name: 'Analyst', displayName: 'Analyst' },
+      { id: 'r2', name: 'Steward', displayName: 'Steward' },
+    ]);
+    renderPanel();
+    fireEvent.click(await screen.findByTestId('edit-roles'));
+    const analyst = await screen.findByRole('option', { name: 'Analyst' });
+    const steward = screen.getByRole('option', { name: 'Steward' });
+    const admin = screen.getByRole('option', { name: 'label.admin-superuser' });
+
+    act(() => {
+      fireEvent.click(analyst);
+      fireEvent.click(steward);
+      fireEvent.click(admin);
+    });
+    fireEvent.click(screen.getByTestId('save-roles'));
+
+    await waitFor(() =>
+      expect(updateUserDetail).toHaveBeenCalledWith(
+        'u1',
+        expect.arrayContaining([
+          expect.objectContaining({
+            value: expect.objectContaining({ id: 'r1', name: 'Analyst' }),
+          }),
+          expect.objectContaining({
+            value: expect.objectContaining({ id: 'r2', name: 'Steward' }),
+          }),
+          expect.objectContaining({ path: '/isAdmin', value: true }),
+        ])
+      )
+    );
+  });
+
   it('labels the admin flag of an admin bot apart from a role named Admin', async () => {
     (getUserByName as jest.Mock).mockResolvedValue({
       ...USER,
