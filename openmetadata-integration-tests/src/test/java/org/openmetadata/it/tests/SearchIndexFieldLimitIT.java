@@ -16,9 +16,8 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
-import java.util.stream.IntStream;
-import java.util.stream.Stream;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -56,7 +55,7 @@ import org.openmetadata.sdk.network.RequestOptions;
  *   <li>The customPropertiesTyped nested field exists with proper structure for typed queries</li>
  *   <li>Creating many custom properties doesn't cause field explosion in the index</li>
  *   <li>The field count stays bounded regardless of custom property count</li>
- *   <li>The field count stays bounded regardless of column count</li>
+ *   <li>Column names never become mapped fields</li>
  *   <li>Other dynamic object fields (votes, lifeCycle, etc.) have dynamic: false</li>
  * </ul>
  *
@@ -69,8 +68,6 @@ public class SearchIndexFieldLimitIT {
   private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
   private static final String TABLE_TYPE_NAME = "table";
   private static final int NUM_CUSTOM_PROPERTIES = 50;
-  private static final int WIDE_COLUMNS = 150;
-  private static final int STRUCT_CHILDREN = 20;
   // Index name with cluster alias prefix (from TestSuiteBootstrap.ELASTIC_SEARCH_CLUSTER_ALIAS)
   private static final String TABLE_INDEX = "openmetadata_table_search_index";
 
@@ -318,31 +315,40 @@ public class SearchIndexFieldLimitIT {
             + fieldIncrease);
   }
 
-  /** Column names, at the top level and inside a struct, are values and never mapping keys. */
+  /**
+   * A field per column would grow the mapping until large tables can no longer be indexed. Looks for
+   * a name only this test uses instead of counting fields, because tests that run at the same time
+   * add fields of their own.
+   */
   @Test
-  void testManyColumnsDoNotExplodeFieldCount(TestNamespace ns) throws Exception {
-    Rest5Client searchClient = TestSuiteBootstrap.createSearchClient();
-
-    // This table already has flat and struct columns, so the one-time fields a column adds are in
-    // the mapping before the count is taken.
-    Table narrow = createTestTable(ns, "narrow_table", columnsWithStruct(2, 1));
-    SearchDocs.awaitDoc("table_search_index", narrow.getId(), doc -> true);
-    int initialFieldCount = getFieldCount(searchClient, TABLE_INDEX);
-
-    Table wide =
-        createTestTable(ns, "wide_table", columnsWithStruct(WIDE_COLUMNS, STRUCT_CHILDREN));
-    // A rejected write leaves the count unchanged too, so first prove the wide document landed.
+  void testColumnNamesDoNotBecomeMappedFields(TestNamespace ns) throws Exception {
+    String token = "c" + UUID.randomUUID().toString().replace("-", "");
+    Column child = new Column().withName(token + "_child").withDataType(ColumnDataType.INT);
+    Table table =
+        createTestTable(
+            ns,
+            "column_names_test",
+            List.of(
+                new Column().withName(token + "_flat").withDataType(ColumnDataType.INT),
+                new Column()
+                    .withName(token + "_struct")
+                    .withDataType(ColumnDataType.STRUCT)
+                    .withDataTypeDisplay("struct")
+                    .withChildren(List.of(child))));
+    // A rejected write maps nothing either, so first prove the document landed.
     SearchDocs.awaitDoc(
-        "table_search_index", wide.getId(), doc -> doc.path("columns").size() == WIDE_COLUMNS + 1);
+        "table_search_index",
+        table.getId(),
+        doc -> doc.path("columnNames").toString().contains(token + "_child"));
 
-    // Other tests write tables at the same time, so allow a few fields that are not ours.
-    int fieldIncrease = getFieldCount(searchClient, TABLE_INDEX) - initialFieldCount;
-    assertTrue(
-        fieldIncrease < 10,
-        "Field count should not grow with the number of columns. Initial: "
-            + initialFieldCount
-            + ", Increase: "
-            + fieldIncrease);
+    Response response =
+        TestSuiteBootstrap.createSearchClient()
+            .performRequest(new Request("GET", "/" + TABLE_INDEX + "/_mapping"));
+    String mapping =
+        new String(response.getEntity().getContent().readAllBytes(), StandardCharsets.UTF_8);
+
+    assertTrue(mapping.contains("\"columnNames\""), "Expected the table mapping: " + mapping);
+    assertFalse(mapping.contains(token), "Column names became mapped fields: " + mapping);
   }
 
   /**
@@ -491,23 +497,6 @@ public class SearchIndexFieldLimitIT {
     assertEquals(
         startTime, timeIntervalNode.path("start").asLong(), "TimeInterval start should match");
     assertEquals(endTime, timeIntervalNode.path("end").asLong(), "TimeInterval end should match");
-  }
-
-  private static List<Column> columnsWithStruct(int flatColumns, int structChildren) {
-    Stream<Column> flat =
-        IntStream.range(0, flatColumns)
-            .mapToObj(i -> new Column().withName("col" + i).withDataType(ColumnDataType.INT));
-    List<Column> children =
-        IntStream.range(0, structChildren)
-            .mapToObj(i -> new Column().withName("field" + i).withDataType(ColumnDataType.INT))
-            .toList();
-    Column struct =
-        new Column()
-            .withName("struct_col")
-            .withDataType(ColumnDataType.STRUCT)
-            .withDataTypeDisplay("struct")
-            .withChildren(children);
-    return Stream.concat(flat, Stream.of(struct)).toList();
   }
 
   private Table createTestTable(TestNamespace ns, String baseName) {
