@@ -14,7 +14,6 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -49,6 +48,10 @@ import org.openmetadata.sdk.network.HttpMethod;
  * stay until the data product index is reindexed; the smart reindex picks the index because its
  * mapping changed. These tests put the key back on a document of the test's own data product, the
  * way a pre-2.1.3 server wrote it, and check what search serves and what a reindex writes.
+ *
+ * <p>The data product mapping is dynamic at its root, so writing the key adds it to the shared
+ * index's mapping; no test here asserts on that mapping. The mapping files are checked by
+ * {@code DataProductIndexMappingTest}.
  */
 @ExtendWith(TestNamespaceExtension.class)
 class DataProductSearchDocUpgradeIT {
@@ -87,15 +90,6 @@ class DataProductSearchDocUpgradeIT {
         product.getEntityStatus().value(),
         rebuilt.path("entityStatus").asText(),
         "the rebuilt document keeps the product's entityStatus");
-  }
-
-  @Test
-  void theLiveDataProductIndexMapsNoLifecycleStage() {
-    JsonNode liveIndex = engineGet("/" + ENGINE_ALIAS + "/_mapping").elements().next();
-
-    JsonNode properties = liveIndex.path("mappings").path("properties");
-    assertFalse(properties.isEmpty(), "precondition: the index has mapped properties");
-    assertFalse(properties.has(FIELD), "the index the server created maps no lifecycleStage");
   }
 
   /** A new data product whose search document is rewritten with the key put back. */
@@ -144,10 +138,6 @@ class DataProductSearchDocUpgradeIT {
     JsonNode hits = response.path("hits").path("hits");
     assertEquals(1, hits.size(), "one hit for the product's id, found " + hits);
     return hits.get(0);
-  }
-
-  private static JsonNode engineGet(String path) {
-    return engine(new Request("GET", path));
   }
 
   private static void enginePut(String path, String json) {
