@@ -16,6 +16,7 @@ import { SourceType } from '../components/SearchedData/SearchedData.interface';
 import { EntityType } from '../enums/entity.enum';
 import { AddLineage, ColumnLineage } from '../generated/api/lineage/addLineage';
 import { LineageDirection } from '../generated/api/lineage/lineageDirection';
+import { Source } from '../generated/type/entityLineage';
 import {
   EdgeDetails,
   LineageData,
@@ -151,6 +152,51 @@ describe('Test EntityLineageUtils utility', () => {
       getNewLineageConnectionDetails(edge, undefined).newEdge.edge
         .lineageDetails?.tempLineageTables
     ).toEqual(tempLineageTables);
+  });
+
+  it('changes only the pipeline of an edge that gets one', () => {
+    const edge = {
+      data: {
+        edge: {
+          fromEntity: { id: 'id-a', type: 'table' },
+          toEntity: { id: 'id-b', type: 'table' },
+          columns: [{ fromColumns: ['a.c1'], toColumn: 'b.c1' }],
+          description: 'Loaded nightly',
+          source: Source.QueryLineage,
+          sqlQuery: 'INSERT INTO b SELECT * FROM a',
+        },
+      },
+    } as Edge;
+    const pipeline = { id: 'id-p', type: 'pipeline' };
+
+    expect(
+      getNewLineageConnectionDetails(edge, pipeline).newEdge.edge.lineageDetails
+    ).toEqual({
+      columnsLineage: [{ fromColumns: ['a.c1'], toColumn: 'b.c1' }],
+      description: 'Loaded nightly',
+      pipeline,
+      source: Source.QueryLineage,
+      sqlQuery: 'INSERT INTO b SELECT * FROM a',
+      tempLineageTables: undefined,
+    });
+  });
+
+  it('makes a rollup edge that gets a pipeline an edge of its own', () => {
+    // The server deletes a ChildAssets edge with the last edge it counts.
+    const edge = {
+      data: {
+        edge: {
+          fromEntity: { id: 'id-a', type: 'databaseService' },
+          toEntity: { id: 'id-b', type: 'databaseService' },
+          source: Source.ChildAssets,
+        },
+      },
+    } as Edge;
+
+    expect(
+      getNewLineageConnectionDetails(edge, { id: 'id-p', type: 'pipeline' })
+        .newEdge.edge.lineageDetails?.source
+    ).toBeUndefined();
   });
 
   it('should return the correct lineage edge with valid source and target nodes', () => {
@@ -1915,6 +1961,53 @@ describe('parseLineageData', () => {
       expect(result.nodes).toHaveLength(1);
       expect(result.nodes[0].fullyQualifiedName).toBeUndefined();
     });
+  });
+});
+
+describe('shared SQL (via parseLineageData)', () => {
+  const actualLodash = jest.requireActual('lodash');
+
+  beforeEach(() => {
+    mockUniqWith.mockImplementation(actualLodash.uniqWith);
+    mockIsEqual.mockImplementation(actualLodash.isEqual);
+    mockGet.mockImplementation(actualLodash.get);
+  });
+
+  it('gives each edge the SQL its target node holds for it', () => {
+    const tableNode = (id: string) => ({
+      id,
+      type: EntityType.TABLE,
+      fullyQualifiedName: id,
+      columns: [],
+    });
+    const data = {
+      nodes: {
+        a: { entity: tableNode('a'), paging: {} },
+        b: {
+          entity: {
+            ...tableNode('b'),
+            lineageSqlQueries: { '1': 'INSERT INTO b SELECT * FROM a' },
+          },
+          paging: {},
+        },
+      },
+      downstreamEdges: {
+        ab: {
+          fromEntity: tableNode('a'),
+          toEntity: tableNode('b'),
+          sqlQueryKey: '1',
+        },
+      },
+      upstreamEdges: {},
+    } as unknown as LineageData;
+
+    const { edges } = parseLineageData(data, 'a', 'a');
+
+    expect(
+      getLineageDetailsObject({ data: { edge: edges[0] } } as Edge)
+    ).toEqual(
+      expect.objectContaining({ sqlQuery: 'INSERT INTO b SELECT * FROM a' })
+    );
   });
 });
 

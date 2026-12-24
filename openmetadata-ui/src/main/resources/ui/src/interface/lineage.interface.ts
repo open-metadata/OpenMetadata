@@ -59,6 +59,8 @@ export interface EdgeDetails {
   pipeline?: EntityReference;
   source?: string;
   sqlQuery?: string;
+  /** Names the edge's SQL among the target node's `lineageSqlQueries`. */
+  sqlQueryKey?: string;
   columns?: ColumnLineage[];
   description?: string;
   pipelineEntityType?: EntityType.PIPELINE | EntityType.STORED_PROCEDURE;
@@ -100,6 +102,8 @@ export interface LineageNodeType
       >
     > {
   serviceType?: string;
+  /** SQL of the edges into this node, by the key each edge carries. */
+  lineageSqlQueries?: Record<string, string>;
   nodeDepth?: number;
   paging?: {
     entityDownstreamCount?: number;

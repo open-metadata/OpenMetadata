@@ -100,6 +100,7 @@ import {
   getAllTracedColumnEdge,
   getClassifiedEdge,
   getEdgeDataFromEdge,
+  getLineageDetailsObject,
   getLineageEdge,
   getLineageEdgeForAPI,
   getNewLineageConnectionDetails,
@@ -121,7 +122,6 @@ import {
   withoutLineageEdges,
 } from '../../../utils/EntityLineagePureUtils';
 import { updateNodeType } from '../../../utils/EntityPureUtils';
-import { getEntityReferenceFromEntity } from '../../../utils/EntityReferenceUtils';
 import {
   getLayerIndexById,
   hasAssetChangedLayer,
@@ -391,16 +391,8 @@ const buildColumnLineageDetails = (
   const updatedColumns = getUpdatedColumnsFromEdge(params, currentEdge);
 
   const lineageDetails: LineageDetails = {
-    pipeline: currentEdge.pipeline
-      ? getEntityReferenceFromEntity(
-          currentEdge.pipeline,
-          currentEdge.pipelineEntityType ?? EntityType.PIPELINE
-        )
-      : undefined,
+    ...getLineageDetailsObject({ data: { edge: currentEdge } } as Edge),
     columnsLineage: updatedColumns,
-    description: currentEdge?.description ?? '',
-    sqlQuery: currentEdge?.sqlQuery,
-    tempLineageTables: currentEdge.tempLineageTables,
   };
 
   return { updatedColumns, lineageDetails };

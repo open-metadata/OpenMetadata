@@ -827,6 +827,75 @@ describe('Lineage integration', () => {
     );
   });
 
+  it('changes only the columns of an edge given a new column mapping', async () => {
+    const { nodes, downstreamEdges } = TEMP_LINEAGE_RESPONSE;
+    (getLineageDataByFQN as jest.Mock).mockResolvedValue({
+      ...TEMP_LINEAGE_RESPONSE,
+      nodes: {
+        ...nodes,
+        b: {
+          ...nodes.b,
+          entity: { ...nodes.b.entity, lineageSqlQueries: { '1': 'SELECT 1' } },
+        },
+      },
+      downstreamEdges: {
+        ab: {
+          ...downstreamEdges.ab,
+          columns: [],
+          description: 'Loaded nightly',
+          source: 'QueryLineage',
+          sqlQueryKey: '1',
+        },
+      },
+    });
+
+    render(
+      <MemoryRouter>
+        <Lineage
+          entity={entityFixture}
+          entityFqn="svc.db.s.t1"
+          entityType={EntityType.TABLE}
+          isPlatformLineage={false}>
+          <ReactFlowInitConsumer />
+          <ConnectConsumer />
+        </Lineage>
+      </MemoryRouter>
+    );
+
+    await waitFor(() =>
+      expect(useLineageStore.getState().nodes.map((node) => node.id)).toContain(
+        'id-b'
+      )
+    );
+
+    await act(async () => {
+      latestOnConnect({
+        source: 'id-a',
+        target: 'id-b',
+        sourceHandle: 'svc.db.s.t1.c1',
+        targetHandle: 'svc.db.s.tableB.c1',
+      });
+    });
+
+    expect(addLineage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        edge: expect.objectContaining({
+          lineageDetails: expect.objectContaining({
+            columnsLineage: [
+              {
+                fromColumns: ['svc.db.s.t1.c1'],
+                toColumn: 'svc.db.s.tableB.c1',
+              },
+            ],
+            description: 'Loaded nightly',
+            source: 'QueryLineage',
+            sqlQuery: 'SELECT 1',
+          }),
+        }),
+      })
+    );
+  });
+
   it('updateEntityData imperatively syncs the entity context to the store', async () => {
     (getLineageDataByFQN as jest.Mock).mockResolvedValue({
       nodes: {},

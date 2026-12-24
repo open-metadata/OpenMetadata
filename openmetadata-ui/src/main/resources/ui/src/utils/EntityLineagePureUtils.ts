@@ -556,6 +556,23 @@ const getDrawnCrossEdges = (
   );
 };
 
+/**
+ * The edge with its own SQL. The server sends SQL on the target node, for the
+ * edges that share it. An edit saves the edge whole, so without its SQL the
+ * edit would delete it.
+ */
+const withOwnSql = (
+  edge: EdgeDetails,
+  nodeById: Map<string, LineageNodeType>
+): EdgeDetails => {
+  if (edge.sqlQuery || !edge.sqlQueryKey) {
+    return edge;
+  }
+  const queries = nodeById.get(edge.toEntity.id)?.lineageSqlQueries;
+
+  return { ...edge, sqlQuery: queries?.[edge.sqlQueryKey] };
+};
+
 export const parseLineageData = (
   data: LineageData,
   entityFqn: string,
@@ -572,13 +589,15 @@ export const parseLineageData = (
 
   const processedNodes: LineageNodeType[] = [...nodesArray];
 
+  const nodeById = new Map(nodesArray.map((node) => [node.id, node]));
+
   // Cross edges are drawn but left out of the pagination below, which counts
   // a node's drawn children to know where its next page starts.
   const allEdges = [
     ...Object.values(downstreamEdges),
     ...Object.values(upstreamEdges),
     ...getDrawnCrossEdges(crossEdges, nodesArray),
-  ];
+  ].map((edge) => withOwnSql(edge, nodeById));
   const processedEdges =
     pipelineViewMode === PipelineViewMode.Node
       ? processEdges(allEdges, nodesArray)
