@@ -1,0 +1,40 @@
+{
+  "$id": "https://open-metadata.org/schema/api/lineage/impactOwners.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ImpactOwners",
+  "description": "Who owns the assets an analysis answers with, to tell each of them or to open a task for each.",
+  "javaType": "org.openmetadata.schema.api.lineage.ImpactOwners",
+  "type": "object",
+  "definitions": {
+    "impactOwner": {
+      "javaType": "org.openmetadata.schema.api.lineage.ImpactOwner",
+      "type": "object",
+      "properties": {
+        "owner": {
+          "$ref": "../../type/entityReference.json"
+        },
+        "assets": {
+          "description": "How many of the affected assets they own.",
+          "type": "integer"
+        }
+      },
+      "required": ["owner", "assets"],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "data": {
+      "description": "The owners, the one with the most affected assets first.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/impactOwner"
+      }
+    },
+    "withoutOwner": {
+      "description": "Affected assets that nobody owns.",
+      "type": "integer"
+    }
+  },
+  "required": ["data", "withoutOwner"],
+  "additionalProperties": false
+}

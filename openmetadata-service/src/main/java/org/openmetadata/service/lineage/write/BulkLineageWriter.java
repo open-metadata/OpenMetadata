@@ -19,6 +19,7 @@ import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.LineageRepository;
 import org.openmetadata.service.lineage.metrics.LineageMetrics;
 import org.openmetadata.service.security.AuthorizationException;
+import org.openmetadata.service.util.LineageUtil;
 
 /**
  * Stores a batch of edges, each in its own transaction, then removes what its source no longer
@@ -43,13 +44,29 @@ public final class BulkLineageWriter {
     this.lineage = lineage;
   }
 
+  /** Search is told once for each asset, after its last edge is stored. */
   public BulkOperationResult write(final BulkLineageRequest batch, final Caller caller) {
+    final boolean joins = LineageUtil.beginLineageDeferral();
+    try {
+      return store(batch, caller);
+    } finally {
+      if (joins) {
+        LineageUtil.runJoined(LineageUtil.drainLineageDeferred());
+      }
+    }
+  }
+
+  private BulkOperationResult store(final BulkLineageRequest batch, final Caller caller) {
     final Optional<LineageReplaceScope> scope = Optional.ofNullable(batch.getReplaceScope());
+    if (scope.isPresent() && Boolean.TRUE.equals(batch.getExtend())) {
+      throw new IllegalArgumentException(
+          "A batch either extends what is stored or replaces what is in its scope, not both");
+    }
     scope.ifPresent(replaced -> requireValid(replaced, caller));
     final List<EntitiesEdge> stored = new ArrayList<>();
     final List<Rejected> rejected = new ArrayList<>();
     for (final EntitiesEdge edge : batch.getEdges()) {
-      store(edge, scope, caller).ifPresentOrElse(rejected::add, () -> stored.add(edge));
+      store(edge, batch, caller).ifPresentOrElse(rejected::add, () -> stored.add(edge));
     }
     scope.ifPresent(
         replaced ->
@@ -76,16 +93,20 @@ public final class BulkLineageWriter {
   }
 
   private Optional<Rejected> store(
-      final EntitiesEdge edge, final Optional<LineageReplaceScope> scope, final Caller caller) {
+      final EntitiesEdge edge, final BulkLineageRequest batch, final Caller caller) {
     Optional<Rejected> rejected =
-        scope
+        Optional.ofNullable(batch.getReplaceScope())
             .filter(replaced -> !isWithin(edge, replaced))
             .map(replaced -> reject(edge, "The edge is outside the replace scope of its batch"));
     if (rejected.isEmpty()) {
       try {
         caller.authorizeEdge().accept(edge);
-        lineage.addLineageInBatch(
-            new AddLineage().withEdge(edge), caller.name(), caller.authorizePipeline());
+        final AddLineage added = new AddLineage().withEdge(edge);
+        if (Boolean.TRUE.equals(batch.getExtend())) {
+          lineage.extendLineageInBatch(added, caller.name(), caller.authorizePipeline());
+        } else {
+          lineage.addLineageInBatch(added, caller.name(), caller.authorizePipeline());
+        }
       } catch (EntityNotFoundException e) {
         rejected = Optional.of(new Rejected(edge, Response.Status.NOT_FOUND, e.getMessage()));
       } catch (AuthorizationException e) {

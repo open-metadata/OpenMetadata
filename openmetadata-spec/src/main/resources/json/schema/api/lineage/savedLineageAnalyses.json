@@ -1,0 +1,18 @@
+{
+  "$id": "https://open-metadata.org/schema/api/lineage/savedLineageAnalyses.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SavedLineageAnalyses",
+  "description": "The analyses a person saved, by name.",
+  "javaType": "org.openmetadata.schema.api.lineage.SavedLineageAnalyses",
+  "type": "object",
+  "properties": {
+    "data": {
+      "type": "array",
+      "items": {
+        "$ref": "savedLineageAnalysis.json"
+      }
+    }
+  },
+  "required": ["data"],
+  "additionalProperties": false
+}

@@ -221,3 +221,30 @@ CREATE TABLE IF NOT EXISTS lineage_change (
     changed_at BIGINT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS lineage_change_time ON lineage_change (changed_at);
+
+-- One row when a reason for an edge appears (added) or is gone, so lineage can be walked as it was.
+-- The names are those of lineage_edge. Rows are kept for lineage.historyDays, a year by default.
+CREATE TABLE IF NOT EXISTS lineage_edge_history (
+    history_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    from_key INT NOT NULL,
+    to_key INT NOT NULL,
+    via_key INT NOT NULL,
+    source SMALLINT NOT NULL,
+    added BOOLEAN NOT NULL,
+    changed_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS lineage_edge_history_down ON lineage_edge_history (from_key, changed_at);
+CREATE INDEX IF NOT EXISTS lineage_edge_history_up ON lineage_edge_history (to_key, changed_at);
+CREATE INDEX IF NOT EXISTS lineage_edge_history_time ON lineage_edge_history (changed_at);
+
+-- The impact analyses people saved. query is a LineageQuery. seen_at is when the owner last looked, so
+-- that what changed since can be worked out from lineage_edge_history.
+CREATE TABLE IF NOT EXISTS lineage_saved_analysis (
+    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    owner_id VARCHAR(36) NOT NULL,
+    name VARCHAR(256) NOT NULL,
+    query JSONB NOT NULL,
+    saved_at BIGINT NOT NULL,
+    seen_at BIGINT NOT NULL,
+    CONSTRAINT lineage_saved_analysis_name UNIQUE (owner_id, name)
+);

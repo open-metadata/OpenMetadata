@@ -2,6 +2,8 @@ package org.openmetadata.service.lineage.read;
 
 import static java.util.stream.Collectors.toSet;
 
+import jakarta.ws.rs.BadRequestException;
+import jakarta.ws.rs.ServiceUnavailableException;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
@@ -16,34 +18,56 @@ import org.openmetadata.service.lineage.sql.SqlNodeStore;
 import org.openmetadata.service.lineage.store.LineageEdgeStore;
 import org.openmetadata.service.lineage.store.LineageNodeStore;
 import org.openmetadata.service.lineage.store.LineageStoreType;
+import org.openmetadata.service.lineage.store.PastEdgeStore;
 
 /** What every kind of lineage answer is made from, for one request. */
 public final class LineageReads {
   /** No row has it: the key of an asset that has no lineage. */
   private static final int NO_LINEAGE = 0;
 
+  // A mapping takes about 400 bytes.
+  private static final int MANY_MAPPINGS = 25_000;
+  private static final int MAX_MAPPINGS = 500_000;
+
   private final LineageEdgeStore edges;
   private final LineageNodeStore nodes;
   private final EdgeDetailsReader details;
+  private final PastEdgeStore.Changes changes;
   private final LineageEdgeStore columnEdges;
   private final LineageWalker walker;
   private final LineageWalker columnWalker;
   private final WalkBudget budget;
+  private final LargeWalks.Turn turn;
 
   public LineageReads(
       final LineageEdgeStore edges,
       final LineageEdgeStore columnEdges,
       final LineageNodeStore nodes,
       final EdgeDetailsReader details,
+      final PastEdgeStore.Changes changes,
       final WalkBudget budget,
       final LargeWalks.Turn turn) {
     this.edges = edges;
     this.columnEdges = columnEdges;
     this.nodes = nodes;
     this.details = details;
+    this.changes = changes;
     this.walker = new LineageWalker(edges, turn, System::nanoTime);
     this.columnWalker = new LineageWalker(columnEdges, turn, System::nanoTime);
     this.budget = budget;
+    this.turn = turn;
+  }
+
+  /** Reads the edges between assets as they were at an earlier time. Names are those of today. */
+  public LineageReads asOf(final long time) {
+    return new LineageReads(
+        new PastEdgeStore(edges, changes, time),
+        columnEdges,
+        nodes,
+        details,
+        changes,
+        budget,
+        turn);
   }
 
   public Walk walk(final WalkRequest request) {
@@ -76,6 +100,23 @@ public final class LineageReads {
 
   public WalkBudget budget() {
     return budget;
+  }
+
+  /**
+   * Refuses to show edges with more column mappings than fit in memory, and lets only a few
+   * requests hold many at once. Leaving some out instead would look like mappings that are missing.
+   */
+  public void requireRoomFor(final Collection<Long> edgeKeys) {
+    final long mappings = details.countMappings(edgeKeys);
+    if (mappings > MAX_MAPPINGS) {
+      throw new BadRequestException(
+          "These edges have %,d column mappings and one answer holds %,d. Ask for a smaller page or depth, or use a filter."
+              .formatted(mappings, MAX_MAPPINGS));
+    }
+    if (mappings > MANY_MAPPINGS && !turn.take(budget.maxTime())) {
+      throw new ServiceUnavailableException(
+          "Lineage is busy with other large requests. Try again in a moment.");
+    }
   }
 
   /** The asset as lineage knows it. One without lineage gets a key that leads nowhere. */

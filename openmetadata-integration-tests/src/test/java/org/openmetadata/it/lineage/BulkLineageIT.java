@@ -19,8 +19,11 @@ import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreatePipeline;
 import org.openmetadata.schema.api.lineage.BulkLineageRequest;
 import org.openmetadata.schema.api.lineage.LineageReplaceScope;
+import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.ApiStatus;
+import org.openmetadata.schema.type.ColumnLineage;
 import org.openmetadata.schema.type.EntitiesEdge;
+import org.openmetadata.schema.type.EntityLineage;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.schema.type.LineageDetails.Source;
@@ -112,6 +115,52 @@ class BulkLineageIT {
         List.of(400, 404), result.getFailedRequest().stream().map(it -> it.getStatus()).toList());
     assertEquals(names(good, refused), upstreamFacts(target));
     assertEquals(names(good, refused), upstreamRows(target));
+  }
+
+  @Test
+  void aBatchThatExtends_keepsTheColumnsItDoesNotName(final TestNamespace ns) {
+    final String schema = schema(ns);
+    final Table source = TableTestFactory.createWithName(ns, schema, "source");
+    final Table target = TableTestFactory.createWithName(ns, schema, "target");
+
+    extend(source, target, "id");
+    extend(source, target, "name");
+
+    assertEquals(
+        List.of(source.getFullyQualifiedName() + ".id", source.getFullyQualifiedName() + ".name"),
+        SdkClients.adminClient()
+            .getHttpClient()
+            .execute(
+                HttpMethod.GET,
+                "/v1/lineage/table/" + source.getId() + "?downstreamDepth=1",
+                null,
+                EntityLineage.class)
+            .getDownstreamEdges()
+            .getFirst()
+            .getLineageDetails()
+            .getColumnsLineage()
+            .stream()
+            .flatMap(line -> line.getFromColumns().stream())
+            .sorted()
+            .toList());
+  }
+
+  private static void extend(final Table source, final Table target, final String column) {
+    final EntitiesEdge edge =
+        edge(source.getEntityReference(), target.getEntityReference(), Source.QUERY_LINEAGE, null);
+    edge.getLineageDetails()
+        .setColumnsLineage(
+            List.of(
+                new ColumnLineage()
+                    .withFromColumns(List.of(source.getFullyQualifiedName() + "." + column))
+                    .withToColumn(target.getFullyQualifiedName() + "." + column)));
+    SdkClients.adminClient()
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/lineage/bulk",
+            new BulkLineageRequest().withEdges(List.of(edge)).withExtend(true),
+            BulkOperationResult.class);
   }
 
   @Test

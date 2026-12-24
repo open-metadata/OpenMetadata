@@ -49,6 +49,12 @@ public final class LineageFactRepository {
     }
   }
 
+  private final EdgeHistory history;
+
+  public LineageFactRepository(final EdgeHistory history) {
+    this.history = history;
+  }
+
   private record Mapping(int mappingNo, ColumnName to, String function) {}
 
   /** The pair's keys, giving each asset one if it has no lineage yet. */
@@ -83,6 +89,7 @@ public final class LineageFactRepository {
   public void delete(final Set<Long> edgeKeys) {
     for (final List<Long> chunk : chunks(edgeKeys)) {
       edges().lockAll(chunk);
+      history.gone(chunk, System.currentTimeMillis());
       edges().deleteMappings(chunk);
       edges().deleteDetails(chunk);
       edges().delete(chunk);
@@ -136,6 +143,7 @@ public final class LineageFactRepository {
             fact.times().createdAt(),
             fact.times().lastSeenAt());
     edges().add(edge);
+    history.appeared(edge, System.currentTimeMillis());
     final long edgeKey = edges().lock(edge);
     storeDetail(edgeKey, fact.payload());
     storeMappings(pair, edgeKey, fact.mappings());

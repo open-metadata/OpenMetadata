@@ -24,8 +24,10 @@ from typing import Any, Generic, TypeVar, cast
 from pydantic import BaseModel
 
 from metadata.generated.schema.api.lineage.addLineage import AddLineageRequest
+from metadata.generated.schema.api.lineage.bulkLineageRequest import BulkLineageRequest
 from metadata.generated.schema.entity.services.databaseService import DatabaseService
 from metadata.generated.schema.type.basic import FullyQualifiedEntityName, Uuid
+from metadata.generated.schema.type.bulkOperationResult import BulkOperationResult
 from metadata.generated.schema.type.entityLineage import (
     ColumnLineage,
     EntitiesEdge,
@@ -342,6 +344,19 @@ class OMetaLineageMixin(Generic[T]):
         if from_entity_lineage:
             self._update_cache(data, from_entity_lineage)
         return from_entity_lineage
+
+    def add_lineage_in_bulk(self, edges: list[EntitiesEdge]) -> BulkOperationResult:
+        """
+        Add several edges in one request. What is stored for an edge stays: its columns, and its SQL
+        and pipeline unless the edge brings new ones, as add_lineage does with check_patch.
+
+        Each edge is accepted or refused on its own. The response lists those that were refused.
+        """
+        batch = BulkLineageRequest(edges=edges, extend=True)
+        response = self.client.put(f"{self.get_suffix(AddLineageRequest)}/bulk", data=batch.model_dump_json())
+        # The next read of one of these edges has to see what was added.
+        self._lineage_edge_cache.clear()
+        return BulkOperationResult.model_validate(response)
 
     def add_lineage_by_name(
         self,

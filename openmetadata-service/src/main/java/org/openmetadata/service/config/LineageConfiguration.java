@@ -44,6 +44,11 @@ public class LineageConfiguration {
   @Min(1)
   private int maxLargeWalks = 4;
 
+  /** How long it is remembered when an edge appeared or went, to compare lineage with a past date. */
+  @JsonProperty
+  @Min(1)
+  private int historyDays = 365;
+
   /** The share of requests that may fail over 5 minutes before lineage is flagged. */
   @JsonProperty
   @DecimalMin("0")

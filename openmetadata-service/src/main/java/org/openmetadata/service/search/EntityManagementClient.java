@@ -331,8 +331,20 @@ public interface EntityManagementClient {
    * @param fieldAndValue field and value pair to match entities
    * @param lineageData the lineage data to update
    */
+  default void updateLineage(
+      String indexName, Pair<String, String> fieldAndValue, EsLineageData lineageData) {
+    updateLineage(indexName, fieldAndValue, List.of(lineageData), true);
+  }
+
+  /**
+   * As above, for several edges into the same documents, in one update. {@code refresh} makes the
+   * index searchable at once. That takes longer than the update, so of several only the last does it.
+   */
   void updateLineage(
-      String indexName, Pair<String, String> fieldAndValue, EsLineageData lineageData);
+      String indexName,
+      Pair<String, String> fieldAndValue,
+      List<EsLineageData> lineageData,
+      boolean refresh);
 
   /**
    * Deletes entities matching a range query on a specific field.

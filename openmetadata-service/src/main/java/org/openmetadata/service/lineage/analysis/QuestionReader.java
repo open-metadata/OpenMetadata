@@ -130,9 +130,9 @@ final class QuestionReader {
                 }
               });
     } else if (Entity.DOMAIN.equals(root.getType())) {
-      assets.addAll(grouped("domains.fullyQualifiedName", root, visibility));
+      assets.addAll(grouped("domains.id", root, visibility));
     } else if (Entity.DATA_PRODUCT.equals(root.getType())) {
-      assets.addAll(grouped("dataProducts.fullyQualifiedName", root, visibility));
+      assets.addAll(grouped("dataProducts.id", root, visibility));
     }
     return assets;
   }
@@ -140,8 +140,7 @@ final class QuestionReader {
   private List<LineageNode> grouped(
       final String field, final EntityReference group, final WalkVisibility visibility)
       throws IOException {
-    return visibility.visible(
-        reads.keysOf(documents.withValue(field, group.getFullyQualifiedName())));
+    return visibility.visible(reads.keysOf(documents.withValue(field, group.getId().toString())));
   }
 
   private List<LineageEdge> carriedBy(final Collection<LineageNode> assets) {

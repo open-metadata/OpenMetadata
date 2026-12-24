@@ -254,3 +254,30 @@ CREATE TABLE IF NOT EXISTS lineage_change (
     changed_at BIGINT NOT NULL,
     INDEX lineage_change_time (changed_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- One row when a reason for an edge appears (added) or is gone, so lineage can be walked as it was.
+-- The names are those of lineage_edge. Rows are kept for lineage.historyDays, a year by default.
+CREATE TABLE IF NOT EXISTS lineage_edge_history (
+    history_id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    from_key INT NOT NULL,
+    to_key INT NOT NULL,
+    via_key INT NOT NULL,
+    source SMALLINT NOT NULL,
+    added BOOLEAN NOT NULL,
+    changed_at BIGINT NOT NULL,
+    INDEX lineage_edge_history_down (from_key, changed_at),
+    INDEX lineage_edge_history_up (to_key, changed_at),
+    INDEX lineage_edge_history_time (changed_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- The impact analyses people saved. query is a LineageQuery. seen_at is when the owner last looked, so
+-- that what changed since can be worked out from lineage_edge_history.
+CREATE TABLE IF NOT EXISTS lineage_saved_analysis (
+    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    owner_id VARCHAR(36) NOT NULL,
+    name VARCHAR(256) NOT NULL,
+    query JSON NOT NULL,
+    saved_at BIGINT NOT NULL,
+    seen_at BIGINT NOT NULL,
+    UNIQUE KEY lineage_saved_analysis_name (owner_id, name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

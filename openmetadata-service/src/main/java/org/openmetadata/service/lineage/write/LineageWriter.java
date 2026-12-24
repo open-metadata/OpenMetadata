@@ -98,6 +98,15 @@ public final class LineageWriter {
     }
   }
 
+  /** As {@link #reportInBatch}, from a source that sees only some of the edge at a time. */
+  public void addInBatch(final EdgeEnds ends, final LineageDetails details, final String author) {
+    if (!isRollup(details)) {
+      final Pair pair = facts.pair(ends);
+      final List<StoredFact> stored = facts.lock(pair);
+      store(pair, FactDifference.ofBatchedAddition(stored, fact(ends, details, author)), details);
+    }
+  }
+
   /** {@code author} changed the edge they were shown from {@code before} to {@code after}. */
   public void edit(
       final EdgeEnds ends,

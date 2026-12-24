@@ -1,9 +1,9 @@
 # A lineage batch states what it replaces
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-24 (initial)
+- **Revisions:** v1 2026-12-24 (initial), v2 2026-12-24 (extend; one search update for each asset)
 - **Deciders:** Mohit Yadav
-- **Guard:** `BulkLineageIT`
+- **Guard:** `BulkLineageIT`, `ColumnLinesTest`, `test_metadata_rest_lineage.py`
 - **Related:** ADR:2026-12-24-lineage-is-stored-as-edge-facts-beside-the-relationship-row, ADR:2026-11-18-lineage-removal-finishes-before-replacement
 
 ## Context
@@ -28,9 +28,16 @@ each edge. A run that stops in between loses lineage, and a reader in between se
 - **An edge of a batch replaces only the fact it names**, so one batch can report two pipelines
   between the same assets. The single `PUT` still replaces whatever its source said about the pair.
 
-500 small edges take 5 to 10 seconds, which a client can wait for in one response. An edge between
-tables of thousands of columns takes up to a second, so a client that sends those uses smaller
-batches.
+- **`extend` adds to what is stored instead.** A connector that reads one query at a time sees some of
+  an edge's columns each time. The union is kept for the same source only, and an unnamed function
+  gives way to a named one.
+- **Search is told once for each asset, after the last edge,** and each index is made searchable once.
+  An edge that says what it said before does not read the rollups of its services and domains again.
+- The ingestion framework sends its edges in batches of 100, or fewer when they have many columns.
+
+Measured on one server, 100 edges sent again take 0.4 to 0.7 seconds, against 4 to 7 one by one, and
+100 new ones 0.7 to 1.7. An edge between tables of thousands of columns takes up to a second, so a
+client that sends those uses smaller batches.
 
 ## Consequences
 

@@ -541,7 +541,7 @@ public class LineageResource {
       SecurityContext securityContext, SubjectContext subjectContext, SearchLineageRequest request)
       throws IOException {
     final Optional<SearchLineageResult> answer =
-        LineageGraphs.ask(subjectContext, graphs -> graphs.graph(request));
+        LineageGraphs.ask(subjectContext, request.getEntityType(), graphs -> graphs.graph(request));
     return answer.isPresent()
         ? answer.get()
         : searchLineageGraphInSearch(securityContext, subjectContext, request);
@@ -989,7 +989,7 @@ public class LineageResource {
             .withEndTime(endTime);
     final SubjectContext subjectContext = getSubjectContext(securityContext);
     final Optional<LineagePaginationInfo> answer =
-        LineageGraphs.ask(subjectContext, graphs -> graphs.counts(counted));
+        LineageGraphs.ask(subjectContext, root.getType(), graphs -> graphs.counts(counted));
     return answer.isPresent()
         ? answer.get()
         : countInSearch(securityContext, subjectContext, counted);
@@ -1216,7 +1216,7 @@ public class LineageResource {
             .withStartTime(startTime)
             .withEndTime(endTime);
     final Optional<SearchLineageResult> answer =
-        LineageGraphs.ask(subjectContext, graphs -> graphs.page(request));
+        LineageGraphs.ask(subjectContext, root.getType(), graphs -> graphs.page(request));
     return answer.isPresent()
         ? answer.get()
         : pageInSearch(securityContext, subjectContext, request);
@@ -1401,15 +1401,10 @@ public class LineageResource {
     validateTemporalBounds(request.getStartTime(), request.getEndTime());
     SubjectContext subjectContext = getSubjectContext(securityContext);
     SearchAccessDecision decision = SearchAccessDecision.capture();
-    SearchLineageResult lineage =
-        wholeLineagePermissionFilter.filter(
-            securityContext,
-            subjectContext,
-            Entity.getSearchRepository()
-                .lineageToAggregate(request, root, isConnectedVia(root.getType()), subjectContext),
-            request.getFqn());
     AggregationRequest aggregation =
-        SearchRepository.scopeAggregationToLineage(request.getAggregation(), lineage);
+        SearchRepository.scopeAggregationToLineage(
+            request.getAggregation(),
+            lineageToAggregate(securityContext, subjectContext, request, root));
     // Bucket top hits return node documents, whose upstream lineage follows the caller's access.
     return SearchHitLineageFilter.filter(
         TestCaseSearchMasker.maskAggregation(
@@ -1422,6 +1417,28 @@ public class LineageResource {
         securityContext,
         subjectContext,
         decision);
+  }
+
+  private SearchLineageResult lineageToAggregate(
+      final SecurityContext securityContext,
+      final SubjectContext subjectContext,
+      final LineageAggregationRequest request,
+      final EntityReference root)
+      throws IOException {
+    final SearchLineageRequest walked =
+        SearchRepository.lineageToAggregateRequest(request, root, isConnectedVia(root.getType()));
+    final Optional<SearchLineageResult> answer =
+        LineageGraphs.ask(
+            subjectContext,
+            root.getType(),
+            graphs -> graphs.whole(walked, walked.getIncludeSourceFields()));
+    return answer.isPresent()
+        ? answer.get()
+        : wholeLineagePermissionFilter.filter(
+            securityContext,
+            subjectContext,
+            Entity.getSearchRepository().searchLineage(walked, subjectContext),
+            request.getFqn());
   }
 
   @GET

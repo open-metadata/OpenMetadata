@@ -19,6 +19,7 @@ import org.openmetadata.schema.api.lineage.ImpactResult;
 import org.openmetadata.schema.api.lineage.ImpactSort;
 import org.openmetadata.schema.api.lineage.LineageAnswer;
 import org.openmetadata.schema.api.lineage.LineageDirection;
+import org.openmetadata.schema.api.lineage.LineageMatch;
 import org.openmetadata.schema.api.lineage.LineagePath;
 import org.openmetadata.schema.api.lineage.LineagePaths;
 import org.openmetadata.schema.api.lineage.LineagePathsRequest;
@@ -51,6 +52,7 @@ public final class LineageAnalysis {
       Impact matching) {}
 
   private final LineageReads reads;
+  private final LineageDocuments documents;
   private final Function<List<EntityReference>, Set<UUID>> hiddenFrom;
   private final QuestionReader questions;
   private final ImpactAnalyzer analyzer;
@@ -64,12 +66,33 @@ public final class LineageAnalysis {
       final Function<List<EntityReference>, Set<UUID>> hiddenFrom) {
     final SqlColumnStore columns = new SqlColumnStore();
     this.reads = reads;
+    this.documents = documents;
     this.hiddenFrom = hiddenFrom;
     this.questions = new QuestionReader(reads, columns, documents, hiddenFrom);
     this.analyzer = new ImpactAnalyzer(reads, columns);
     this.matcher = new ImpactMatcher(reads, columns, documents);
     this.writer = new AnswerWriter(columns, documents);
     this.order = new ImpactOrder(documents);
+  }
+
+  /** The same analysis of the lineage as it was at an earlier time. */
+  LineageAnalysis asOf(final long time) {
+    return new LineageAnalysis(reads.asOf(time), documents, hiddenFrom);
+  }
+
+  /** Those of the reached assets that {@code match} is about. */
+  Impact narrowed(final Findings found, final LineageMatch match) throws IOException {
+    return matcher.matching(
+        found.matching(), new LineageQuery().withMatch(match), found.question());
+  }
+
+  List<EntityReference> firstOf(final Impact impact, final LineageQuery query, final int limit)
+      throws IOException {
+    return order.all(impact, query).stream()
+        .limit(limit)
+        .map(impact.nodes()::get)
+        .map(LineageNode::reference)
+        .toList();
   }
 
   public LineageAnswer answer(final LineageQuery query) throws IOException {

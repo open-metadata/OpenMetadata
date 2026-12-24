@@ -39,15 +39,40 @@ public final class LineageGraphs {
     T ask(LineageGraphs graphs) throws IOException;
   }
 
-  /** The answer for {@code caller}, or empty while lineage is read from search. */
-  public static <T> Optional<T> ask(final SubjectContext caller, final Question<T> question)
+  /**
+   * The answer for {@code caller} about an asset of {@code rootType}. Empty while lineage is read
+   * from search, and always for a service, domain or data product: what is shown between those is
+   * counted from the lineage of their assets, and only search has it.
+   */
+  public static <T> Optional<T> ask(
+      final SubjectContext caller, final String rootType, final Question<T> question)
       throws IOException {
-    return LineageStores.ask(
-        caller != null && caller.isBot(), reads -> question.ask(new LineageGraphs(reads, caller)));
+    return isCountedFromAssets(rootType)
+        ? Optional.empty()
+        : LineageStores.ask(
+            caller != null && caller.isBot(),
+            reads -> question.ask(new LineageGraphs(reads, caller)));
+  }
+
+  /** Whether the lineage of assets of this type is counted from that of the assets in them. */
+  public static boolean isCountedFromAssets(final String type) {
+    return Entity.DOMAIN.equals(type)
+        || Entity.DATA_PRODUCT.equals(type)
+        || Entity.getServiceEntityTypes().contains(type);
   }
 
   public SearchLineageResult graph(final SearchLineageRequest request) throws IOException {
     return graph.graph(request, visibility(request.getIncludeDeleted()));
+  }
+
+  /** The graph without pages, with nothing but {@code fields} of each asset. */
+  public SearchLineageResult whole(final SearchLineageRequest request, final Set<String> fields)
+      throws IOException {
+    return graph(
+        request
+            .withLayerFrom(0)
+            .withLayerSize(reads.budget().maxNodes())
+            .withIncludeSourceFields(fields));
   }
 
   public LineagePaginationInfo counts(final SearchLineageRequest request) throws IOException {

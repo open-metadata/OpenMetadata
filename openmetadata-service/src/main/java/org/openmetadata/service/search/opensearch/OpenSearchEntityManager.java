@@ -1032,14 +1032,18 @@ public class OpenSearchEntityManager implements EntityManagementClient {
 
   @Override
   public void updateLineage(
-      String indexName, Pair<String, String> fieldAndValue, EsLineageData lineageData) {
+      String indexName,
+      Pair<String, String> fieldAndValue,
+      List<EsLineageData> lineageData,
+      boolean refresh) {
     if (!isClientAvailable) {
       LOG.error("OpenSearch client is not available. Cannot update lineage.");
       return;
     }
 
     Map<String, JsonData> params =
-        Collections.singletonMap("lineageData", JsonData.of(JsonUtils.getMap(lineageData)));
+        Collections.singletonMap(
+            "lineages", JsonData.of(lineageData.stream().map(JsonUtils::getMap).toList()));
     Query lineageQuery = buildLineageUpdateQuery(fieldAndValue);
 
     UpdateByQueryRequest request =
@@ -1060,7 +1064,7 @@ public class OpenSearchEntityManager implements EntityManagementClient {
                                                         .BuiltinScriptLanguage.Painless))
                                         .source(ADD_UPDATE_LINEAGE)
                                         .params(params)))
-                    .refresh(Refresh.True));
+                    .refresh(refresh ? Refresh.True : Refresh.False));
 
     runLineageUpdate(indexName, request);
 

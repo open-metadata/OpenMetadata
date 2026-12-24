@@ -33,6 +33,11 @@
         "$ref": "../../type/entityLineage.json#/definitions/entitiesEdge"
       }
     },
+    "extend": {
+      "description": "Keep what is stored for each edge and add to it: its columns, and its SQL and pipeline unless the batch gives new ones. For a source that reads one query at a time and so sees only some of an edge's columns each time. Without it an edge says what the batch says. Not together with replaceScope.",
+      "type": "boolean",
+      "default": false
+    },
     "replaceScope": {
       "$ref": "#/definitions/replaceScope"
     }

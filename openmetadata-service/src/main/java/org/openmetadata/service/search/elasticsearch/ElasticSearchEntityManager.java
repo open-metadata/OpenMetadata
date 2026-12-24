@@ -977,14 +977,18 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
 
   @Override
   public void updateLineage(
-      String indexName, Pair<String, String> fieldAndValue, EsLineageData lineageData) {
+      String indexName,
+      Pair<String, String> fieldAndValue,
+      List<EsLineageData> lineageData,
+      boolean refresh) {
     if (!isClientAvailable) {
       LOG.error("ElasticSearch client is not available. Cannot update lineage.");
       return;
     }
 
     Map<String, JsonData> params =
-        Collections.singletonMap("lineageData", JsonData.of(JsonUtils.getMap(lineageData)));
+        Collections.singletonMap(
+            "lineages", JsonData.of(lineageData.stream().map(JsonUtils::getMap).toList()));
     Query lineageQuery = buildLineageUpdateQuery(fieldAndValue);
 
     UpdateByQueryRequest request =
@@ -998,7 +1002,7 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
                             s.source(ss -> ss.scriptString(ADD_UPDATE_LINEAGE))
                                 .lang(ScriptLanguage.Painless)
                                 .params(params))
-                    .refresh(true));
+                    .refresh(refresh));
 
     runLineageUpdate(indexName, request);
 

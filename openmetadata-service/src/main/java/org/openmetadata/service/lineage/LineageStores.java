@@ -16,6 +16,7 @@ import org.openmetadata.service.lineage.read.LargeWalks;
 import org.openmetadata.service.lineage.read.LineageReads;
 import org.openmetadata.service.lineage.read.WalkBudget;
 import org.openmetadata.service.lineage.sql.EdgeDetailRows;
+import org.openmetadata.service.lineage.sql.EdgeHistory;
 import org.openmetadata.service.lineage.sql.LineageFactRepository;
 import org.openmetadata.service.lineage.sql.SqlChanges;
 import org.openmetadata.service.lineage.sql.SqlColumnEdgeStore;
@@ -28,10 +29,13 @@ import org.openmetadata.service.lineage.write.LineageWriter;
 
 /** The only place that decides which stores this server keeps lineage in. */
 public final class LineageStores {
+  private static final EdgeHistory HISTORY = new EdgeHistory();
+
   private static final LineageWriter WRITER =
       new LineageWriter(
-          new LineageFactRepository(),
-          new LineageChangeLog(System::currentTimeMillis),
+          new LineageFactRepository(HISTORY),
+          new LineageChangeLog(
+              System::currentTimeMillis, HISTORY, () -> settings().getHistoryDays()),
           LineageStores::isBot,
           System::currentTimeMillis);
 
@@ -67,6 +71,7 @@ public final class LineageStores {
           COLUMN_EDGES,
           cache.map(LineageCache::nodes).orElse(SQL_NODES),
           DETAILS,
+          HISTORY::since,
           walkBudget(),
           turn);
     }

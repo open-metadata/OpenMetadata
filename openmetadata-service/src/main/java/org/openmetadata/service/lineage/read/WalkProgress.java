@@ -76,7 +76,8 @@ final class WalkProgress {
   }
 
   boolean canGoDeeper(final LargeWalks.Turn turn) {
-    final boolean more = truncation == null && !frontier.isEmpty() && depth < request.maxDepth();
+    final boolean goesOn = !frontier.isEmpty() || !laterStarts.isEmpty();
+    final boolean more = truncation == null && goesOn && depth < request.maxDepth();
     if (more && isOutOfTime()) {
       truncation = LineageTruncation.TIME_LIMIT;
     } else if (more && isLarge() && !turnOf(turn)) {

@@ -1,9 +1,12 @@
 package org.openmetadata.service.search.lineage;
 
+import static java.util.stream.Collectors.toSet;
+
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 import org.openmetadata.schema.api.lineage.LineageDirection;
 import org.openmetadata.schema.api.lineage.LineageTruncation;
 import org.openmetadata.service.lineage.model.LineageEdge;
@@ -79,6 +82,14 @@ final class DrawnLineage {
 
   Set<LineageEdge> crossEdges() {
     return crossEdges;
+  }
+
+  /** The keys of every edge that is drawn. */
+  Set<Long> edgeKeys() {
+    return Stream.of(upstreamEdges, downstreamEdges, crossEdges)
+        .flatMap(Set::stream)
+        .map(LineageEdge::edgeKey)
+        .collect(toSet());
   }
 
   private Map<Integer, Integer> counts(final LineageDirection direction) {

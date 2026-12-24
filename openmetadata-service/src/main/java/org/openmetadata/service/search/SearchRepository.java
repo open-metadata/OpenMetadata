@@ -7046,21 +7046,25 @@ public class SearchRepository {
       boolean isConnectedVia,
       SubjectContext subjectContext)
       throws IOException {
-    return searchLineage(
-        new SearchLineageRequest()
-            .withFqn(request.getFqn())
-            .withEntityType(root != null ? root.getType() : request.getType())
-            .withRootId(root != null ? root.getId() : null)
-            .withUpstreamDepth(request.getUpstreamDepth())
-            .withDownstreamDepth(request.getDownstreamDepth())
-            .withIncludeDeleted(request.getIncludeDeleted())
-            .withIsConnectedVia(isConnectedVia)
-            .withLayerFrom(0)
-            .withLayerSize(AbstractLineageGraphBuilder.MAX_SEARCH_HITS)
-            .withIncludeSourceFields(new HashSet<>(AbstractLineageGraphBuilder.GRAPH_WALK_FIELDS))
-            .withStartTime(request.getStartTime())
-            .withEndTime(request.getEndTime()),
-        subjectContext);
+    return searchLineage(lineageToAggregateRequest(request, root, isConnectedVia), subjectContext);
+  }
+
+  /** The whole lineage an aggregation runs over, with the fields its filters are matched on. */
+  public static SearchLineageRequest lineageToAggregateRequest(
+      LineageAggregationRequest request, EntityReference root, boolean isConnectedVia) {
+    return new SearchLineageRequest()
+        .withFqn(request.getFqn())
+        .withEntityType(root != null ? root.getType() : request.getType())
+        .withRootId(root != null ? root.getId() : null)
+        .withUpstreamDepth(request.getUpstreamDepth())
+        .withDownstreamDepth(request.getDownstreamDepth())
+        .withIncludeDeleted(request.getIncludeDeleted())
+        .withIsConnectedVia(isConnectedVia)
+        .withLayerFrom(0)
+        .withLayerSize(AbstractLineageGraphBuilder.MAX_SEARCH_HITS)
+        .withIncludeSourceFields(new HashSet<>(AbstractLineageGraphBuilder.GRAPH_WALK_FIELDS))
+        .withStartTime(request.getStartTime())
+        .withEndTime(request.getEndTime());
   }
 
   /** The aggregation, narrowed to the entities of the lineage. */

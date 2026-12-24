@@ -27,6 +27,11 @@ public final class EdgeDetailRows {
         .collect(groupingBy(EdgeMapping::edgeKey));
   }
 
+  /** How many column mappings these edges have together. */
+  public long countMappings(final Collection<Long> edgeKeys) {
+    return chunks(edgeKeys).stream().mapToLong(chunk -> edges().countMappings(chunk)).sum();
+  }
+
   private static EdgeDAO edges() {
     return Entity.getCollectionDAO().lineageEdgeDAO();
   }

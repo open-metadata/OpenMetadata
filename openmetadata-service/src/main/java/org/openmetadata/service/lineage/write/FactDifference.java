@@ -20,7 +20,13 @@ import org.openmetadata.service.lineage.model.StoredFact;
 public record FactDifference(Set<Long> removed, List<Change> changed, Optional<EdgeFact> added) {
 
   /** A fact that stays, and what it says from now on. */
-  public record Change(StoredFact stored, EdgeFact now) {}
+  public record Change(StoredFact stored, EdgeFact now) {
+    // Being seen again is not a change: connectors send the same lineage every day.
+    boolean isSeen() {
+      final EdgeFact before = stored.fact();
+      return !before.says(now) || before.times().createdAt() != now.times().createdAt();
+    }
+  }
 
   /**
    * A report replaces what the same source said before. A connector also replaces a fact that a bot
@@ -52,6 +58,18 @@ public record FactDifference(Set<Long> removed, List<Change> changed, Optional<E
             .toList(),
         reported,
         List.of());
+  }
+
+  /** As {@link #ofBatchedReport}, but what the source said before about this edge stays. */
+  static FactDifference ofBatchedAddition(final List<StoredFact> stored, final EdgeFact reported) {
+    final EdgeFact joined =
+        stored.stream()
+            .map(StoredFact::fact)
+            .filter(held -> held.key().equals(reported.key()))
+            .findFirst()
+            .map(held -> LineageAdditions.to(held, reported))
+            .orElse(reported);
+    return ofBatchedReport(stored, joined);
   }
 
   private static boolean isUnnamed(final StoredFact held, final LineageSource reporting) {
@@ -113,8 +131,6 @@ public record FactDifference(Set<Long> removed, List<Change> changed, Optional<E
 
   /** Whether readers would see a different edge, rather than the same one seen again later. */
   public boolean changesTheEdge() {
-    return added.isPresent()
-        || !removed.isEmpty()
-        || changed.stream().anyMatch(change -> !change.stored().fact().says(change.now()));
+    return added.isPresent() || !removed.isEmpty() || changed.stream().anyMatch(Change::isSeen);
   }
 }

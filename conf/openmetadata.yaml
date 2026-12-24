@@ -949,6 +949,8 @@ lineage:
   maxLargeWalks: ${LINEAGE_MAX_LARGE_WALKS:-4}
   # How much of the heap lineage may be kept in, in percent. 0 turns the cache off.
   cachePercent: ${LINEAGE_CACHE_PERCENT:-10}
+  # How far back lineage can be compared with what it was.
+  historyDays: ${LINEAGE_HISTORY_DAYS:-365}
   # When the Health page and lineage_flag_level report a problem: more than failingPercent of requests
   # failed in 5 minutes, or more than 5% took longer than the limit in 10, and at least
   # flagAfterRequests were made.

@@ -11,9 +11,11 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.DefaultValue;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
+import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
@@ -25,9 +27,15 @@ import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.StreamingOutput;
 import java.io.IOException;
+import java.util.UUID;
+import org.openmetadata.schema.api.lineage.ImpactOwners;
 import org.openmetadata.schema.api.lineage.LineageAnswer;
 import org.openmetadata.schema.api.lineage.LineageBisectRequest;
 import org.openmetadata.schema.api.lineage.LineageBisection;
+import org.openmetadata.schema.api.lineage.LineageCheck;
+import org.openmetadata.schema.api.lineage.LineageCheckRequest;
+import org.openmetadata.schema.api.lineage.LineageCompareRequest;
+import org.openmetadata.schema.api.lineage.LineageComparison;
 import org.openmetadata.schema.api.lineage.LineageDirectCounts;
 import org.openmetadata.schema.api.lineage.LineageDirectCountsRequest;
 import org.openmetadata.schema.api.lineage.LineageOverview;
@@ -35,9 +43,15 @@ import org.openmetadata.schema.api.lineage.LineagePaths;
 import org.openmetadata.schema.api.lineage.LineagePathsRequest;
 import org.openmetadata.schema.api.lineage.LineageQuery;
 import org.openmetadata.schema.api.lineage.OverviewBy;
+import org.openmetadata.schema.api.lineage.SaveLineageAnalysis;
+import org.openmetadata.schema.api.lineage.SavedLineageAnalyses;
+import org.openmetadata.schema.api.lineage.SavedLineageAnalysis;
+import org.openmetadata.schema.api.lineage.UnusedAssets;
+import org.openmetadata.schema.api.lineage.UnusedAssetsRequest;
 import org.openmetadata.service.lineage.analysis.ImpactCsv;
 import org.openmetadata.service.lineage.analysis.LineageAnalyses;
 import org.openmetadata.service.lineage.analysis.LineageOverviews;
+import org.openmetadata.service.lineage.analysis.SavedAnalyses;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.security.Authorizer;
 
@@ -162,6 +176,144 @@ public class LineageImpactResource {
       @Valid @NotNull final LineageDirectCountsRequest request)
       throws IOException {
     return ask(securityContext, analyses -> analyses.directCounts(request.getIds()));
+  }
+
+  @POST
+  @Path("/compare")
+  @Operation(
+      operationId = "compareLineage",
+      summary = "Compare two analyses",
+      description = "Says what was added, removed or changed since a date, or between two queries.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "The differences",
+            content = @Content(schema = @Schema(implementation = LineageComparison.class)))
+      })
+  public LineageComparison compare(
+      @Context final SecurityContext securityContext,
+      @Valid @NotNull final LineageCompareRequest request)
+      throws IOException {
+    return ask(securityContext, analyses -> analyses.comparer().compare(request));
+  }
+
+  @POST
+  @Path("/check")
+  @Operation(
+      operationId = "checkLineageChange",
+      summary = "Check a change against rules",
+      description = "For a build: passes unless the change reaches more assets than a rule allows.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Whether every rule holds",
+            content = @Content(schema = @Schema(implementation = LineageCheck.class)))
+      })
+  public LineageCheck check(
+      @Context final SecurityContext securityContext,
+      @Valid @NotNull final LineageCheckRequest request)
+      throws IOException {
+    return ask(securityContext, analyses -> analyses.checker().check(request));
+  }
+
+  @POST
+  @Path("/owners")
+  @Operation(
+      operationId = "getLineageImpactOwners",
+      summary = "Find the owners of the affected assets",
+      description = "Counts the affected assets of each owner, to tell each of them once.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "The owners",
+            content = @Content(schema = @Schema(implementation = ImpactOwners.class)))
+      })
+  public ImpactOwners owners(
+      @Context final SecurityContext securityContext, @Valid @NotNull final LineageQuery request)
+      throws IOException {
+    return ask(securityContext, analyses -> analyses.owners().ownersOf(request));
+  }
+
+  @POST
+  @Path("/unused")
+  @Operation(
+      operationId = "findUnusedAssets",
+      summary = "Find assets that can probably be removed",
+      description = "Lists assets with nothing recorded downstream and no use in the last 30 days.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "The assets, by name",
+            content = @Content(schema = @Schema(implementation = UnusedAssets.class)))
+      })
+  public UnusedAssets unused(
+      @Context final SecurityContext securityContext,
+      @Valid @NotNull final UnusedAssetsRequest request)
+      throws IOException {
+    return ask(securityContext, analyses -> analyses.unused().find(request));
+  }
+
+  @GET
+  @Path("/saved")
+  @Operation(
+      operationId = "listSavedLineageAnalyses",
+      summary = "List your saved analyses",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Your analyses, by name",
+            content = @Content(schema = @Schema(implementation = SavedLineageAnalyses.class)))
+      })
+  public SavedLineageAnalyses saved(@Context final SecurityContext securityContext) {
+    return savedBy(securityContext).all();
+  }
+
+  @POST
+  @Path("/saved")
+  @Operation(
+      operationId = "saveLineageAnalysis",
+      summary = "Save an analysis",
+      description = "Keeps the query for you, under a name.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "The saved analysis",
+            content = @Content(schema = @Schema(implementation = SavedLineageAnalysis.class)))
+      })
+  public SavedLineageAnalysis save(
+      @Context final SecurityContext securityContext,
+      @Valid @NotNull final SaveLineageAnalysis analysis) {
+    return savedBy(securityContext).save(analysis);
+  }
+
+  @PUT
+  @Path("/saved/{id}/seen")
+  @Operation(
+      operationId = "seeSavedLineageAnalysis",
+      summary = "Note that you looked at a saved analysis",
+      description = "What changes from now on is new to you.",
+      responses = {@ApiResponse(responseCode = "204", description = "Noted")})
+  public void see(
+      @Context final SecurityContext securityContext,
+      @Parameter(description = "Id of the saved analysis") @PathParam("id") final UUID id) {
+    savedBy(securityContext).see(id);
+  }
+
+  @DELETE
+  @Path("/saved/{id}")
+  @Operation(
+      operationId = "deleteSavedLineageAnalysis",
+      summary = "Delete a saved analysis",
+      responses = {@ApiResponse(responseCode = "204", description = "Deleted")})
+  public void delete(
+      @Context final SecurityContext securityContext,
+      @Parameter(description = "Id of the saved analysis") @PathParam("id") final UUID id) {
+    savedBy(securityContext).delete(id);
+  }
+
+  private static SavedAnalyses savedBy(final SecurityContext securityContext) {
+    return new SavedAnalyses(
+        getSubjectContext(securityContext).user().getId(), System::currentTimeMillis);
   }
 
   @GET

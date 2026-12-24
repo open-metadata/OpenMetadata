@@ -1,0 +1,49 @@
+{
+  "$id": "https://open-metadata.org/schema/api/lineage/lineageCheckRequest.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LineageCheckRequest",
+  "description": "Checks a change against rules, such as that it may not reach a Tier 1 asset. A build sends it before the change is made.",
+  "javaType": "org.openmetadata.schema.api.lineage.LineageCheckRequest",
+  "type": "object",
+  "definitions": {
+    "rule": {
+      "javaType": "org.openmetadata.schema.api.lineage.LineageRule",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "What the rule protects, as the build shows it.",
+          "type": "string"
+        },
+        "match": {
+          "description": "Which of the reached assets the rule is about. All of them, unless given.",
+          "existingJavaType": "org.openmetadata.schema.api.lineage.LineageMatch"
+        },
+        "maxAssets": {
+          "description": "How many of them the change may reach.",
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        }
+      },
+      "required": ["name"],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "query": {
+      "description": "The change: its roots, with the columns it drops or alters.",
+      "$ref": "lineageQuery.json"
+    },
+    "rules": {
+      "description": "Every rule has to hold.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 50,
+      "items": {
+        "$ref": "#/definitions/rule"
+      }
+    }
+  },
+  "required": ["query", "rules"],
+  "additionalProperties": false
+}

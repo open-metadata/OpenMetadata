@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-24 (initial)
 - **Deciders:** Mohit Yadav
-- **Guard:** `LineageWalkerTest`, `ImpactAnalyzerTest`, `PathFinderTest`, `LineageImpactIT`
+- **Guard:** `LineageWalkerTest`, `PathFinderTest`, `LineageBisectorTest`, `LineageImpactIT`
 - **Related:** ADR:2026-12-24-lineage-is-stored-as-edge-facts-beside-the-relationship-row,
   ADR:2026-12-24-lineage-is-cached-by-hop-and-follows-a-change-log
 
@@ -32,6 +32,13 @@ disagreed. Columns could only be followed on what the browser had already loaded
 - **A column is followed through its recorded mappings.** An edge that records none is not silently
   dropped: what lies behind it is `possiblyAffected`, unless the query asks to hide it or to treat it
   as affected. An edge that records mappings, but not for this column, gives `noRecordedUse`.
+- **Lineage between services, domains and data products is still read from search.** It is counted
+  from the lineage of their assets, and the tables hold only that.
+- `GET /v1/lineage/{entity}/{id}` reads the tables too, so it shows every reason for an edge merged
+  into one, as the graph does.
+- **One answer holds at most 500,000 column mappings.** An edge between two wide tables has
+  thousands, so a request that would show more is refused, never cut short: a mapping that is left
+  out looks like one that is missing.
 - `lineage.readTables=false` returns the older endpoints to search. The impact endpoints have no
   other source and answer 503 then.
 

@@ -18,6 +18,7 @@ import org.jdbi.v3.sqlobject.customizer.BindMethods;
 import org.jdbi.v3.sqlobject.customizer.BindMethodsList;
 import org.jdbi.v3.sqlobject.statement.SqlQuery;
 import org.jdbi.v3.sqlobject.statement.SqlUpdate;
+import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlQuery;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlUpdate;
@@ -47,6 +48,12 @@ public interface LineageTableDAOs {
 
   @CreateSqlObject
   ChangeDAO lineageChangeDAO();
+
+  @CreateSqlObject
+  HistoryDAO lineageHistoryDAO();
+
+  @CreateSqlObject
+  SavedAnalysisDAO lineageSavedAnalysisDAO();
 
   /** A shared row's key, and the natural key it was looked up by. */
   record KeyRow(int rowKey, String naturalKey) {}
@@ -483,6 +490,10 @@ public interface LineageTableDAOs {
             + " (SELECT 1 FROM lineage_column_edge m WHERE m.edge_key = e.edge_key)")
     List<Long> withColumns(@BindList("edges") List<Long> edges);
 
+    // The primary key of lineage_column_edge, by edge_key
+    @SqlQuery("SELECT COUNT(*) FROM lineage_column_edge WHERE edge_key IN (<edges>)")
+    long countMappings(@BindList("edges") List<Long> edges);
+
     /** The functions these edges make a column with. */
     // The primary key of lineage_column_edge, by (edge_key, to_column_key), then lineage_text
     @SqlQuery(
@@ -665,6 +676,109 @@ public interface LineageTableDAOs {
     // lineage_column_edge_down
     @SqlUpdate("DELETE FROM lineage_column_edge WHERE from_column_key IN (<columns>)")
     void deleteMappingsFrom(@BindList("columns") List<Integer> columns);
+  }
+
+  /** When reasons for an edge appeared and went. */
+  interface HistoryDAO {
+    record EdgeChange(
+        long historyId, int fromKey, int toKey, int viaKey, int source, boolean added) {}
+
+    /** What was gone since {@code since} and is reported again now. */
+    // lineage_edge_history_down
+    @SqlQuery(
+        "SELECT history_id FROM lineage_edge_history WHERE from_key = :fromKey AND to_key = :toKey"
+            + " AND via_key = :viaKey AND source = :source AND added = FALSE"
+            + " AND changed_at >= :since")
+    List<Long> goneSince(@BindMethods NewEdge edge, @Bind("since") long since);
+
+    @SqlUpdate("DELETE FROM lineage_edge_history WHERE history_id IN (<ids>)")
+    void forget(@BindList("ids") List<Long> ids);
+
+    @SqlUpdate(
+        "INSERT INTO lineage_edge_history (from_key, to_key, via_key, source, added, changed_at)"
+            + " VALUES (:fromKey, :toKey, :viaKey, :source, TRUE, :now)")
+    void appeared(@BindMethods NewEdge edge, @Bind("now") long now);
+
+    // The primary key of lineage_edge
+    @SqlUpdate(
+        "INSERT INTO lineage_edge_history (from_key, to_key, via_key, source, added, changed_at)"
+            + " SELECT from_key, to_key, via_key, source, FALSE, :now FROM lineage_edge"
+            + " WHERE edge_key IN (<edges>)")
+    void gone(@BindList("edges") List<Long> edges, @Bind("now") long now);
+
+    // lineage_edge_history_down
+    @SqlQuery(
+        "SELECT history_id, from_key, to_key, via_key, source, added FROM lineage_edge_history"
+            + " WHERE from_key IN (<nodes>) AND changed_at > :since ORDER BY history_id")
+    @RegisterConstructorMapper(EdgeChange.class)
+    List<EdgeChange> leavingSince(
+        @BindList("nodes") List<Integer> nodes, @Bind("since") long since);
+
+    // lineage_edge_history_up
+    @SqlQuery(
+        "SELECT history_id, from_key, to_key, via_key, source, added FROM lineage_edge_history"
+            + " WHERE to_key IN (<nodes>) AND changed_at > :since ORDER BY history_id")
+    @RegisterConstructorMapper(EdgeChange.class)
+    List<EdgeChange> enteringSince(
+        @BindList("nodes") List<Integer> nodes, @Bind("since") long since);
+
+    // lineage_edge_history_time
+    @ConnectionAwareSqlUpdate(
+        value =
+            "DELETE FROM lineage_edge_history WHERE changed_at < :before ORDER BY changed_at"
+                + " LIMIT :limit",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlUpdate(
+        value =
+            "DELETE FROM lineage_edge_history WHERE history_id IN (SELECT history_id"
+                + " FROM lineage_edge_history WHERE changed_at < :before ORDER BY changed_at"
+                + " LIMIT :limit)",
+        connectionType = POSTGRES)
+    void deleteBefore(@Bind("before") long before, @Bind("limit") int limit);
+  }
+
+  /** The impact analyses people saved. Each query here is by (owner_id, name) or its first part. */
+  interface SavedAnalysisDAO {
+    record SavedRow(
+        String id, String ownerId, String name, String query, long savedAt, long seenAt) {}
+
+    @SqlQuery(
+        "SELECT id, owner_id, name, query, saved_at, seen_at FROM lineage_saved_analysis"
+            + " WHERE owner_id = :ownerId ORDER BY name LIMIT :limit")
+    @RegisterConstructorMapper(SavedRow.class)
+    List<SavedRow> of(@Bind("ownerId") String ownerId, @Bind("limit") int limit);
+
+    @SqlQuery("SELECT COUNT(*) FROM lineage_saved_analysis WHERE owner_id = :ownerId")
+    int count(@Bind("ownerId") String ownerId);
+
+    @SqlUpdate("DELETE FROM lineage_saved_analysis WHERE owner_id = :ownerId AND name = :name")
+    int deleteNamed(@Bind("ownerId") String ownerId, @Bind("name") String name);
+
+    @ConnectionAwareSqlUpdate(
+        value =
+            "INSERT INTO lineage_saved_analysis (id, owner_id, name, query, saved_at, seen_at)"
+                + " VALUES (:id, :ownerId, :name, :query, :savedAt, :seenAt)",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlUpdate(
+        value =
+            "INSERT INTO lineage_saved_analysis (id, owner_id, name, query, saved_at, seen_at)"
+                + " VALUES (:id, :ownerId, :name, :query :: jsonb, :savedAt, :seenAt)",
+        connectionType = POSTGRES)
+    void add(@BindMethods SavedRow row);
+
+    @SqlUpdate(
+        "UPDATE lineage_saved_analysis SET seen_at = :now WHERE owner_id = :ownerId AND id = :id")
+    int see(@Bind("ownerId") String ownerId, @Bind("id") String id, @Bind("now") long now);
+
+    @SqlUpdate("DELETE FROM lineage_saved_analysis WHERE owner_id = :ownerId AND id = :id")
+    int delete(@Bind("ownerId") String ownerId, @Bind("id") String id);
+
+    /** Replaces the owner's analysis of this name, if there is one. */
+    @Transaction
+    default void save(final SavedRow row) {
+      deleteNamed(row.ownerId(), row.name());
+      add(row);
+    }
   }
 
   interface ChangeDAO {

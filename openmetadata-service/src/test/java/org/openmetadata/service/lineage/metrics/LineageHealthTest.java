@@ -6,6 +6,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.service.config.LineageConfiguration;
 
 /** When each lineage flag is raised, and when it clears. */
@@ -84,6 +85,72 @@ class LineageHealthTest {
     }
 
     assertEquals(List.of(LineageFlag.READS_FAILING), health.raised());
+  }
+
+  @Test
+  void answersCutShort_areFlaggedOnceMoreThanOneInTwentyIs() {
+    for (int i = 0; i < 95; i++) {
+      health.recordWalk(false);
+    }
+    for (int i = 0; i < 6; i++) {
+      health.recordWalk(true);
+    }
+
+    assertEquals(List.of(LineageFlag.ANSWERS_CUT_SHORT), health.raised());
+  }
+
+  @Test
+  void aCacheThatWasWrong_isAWarning_andCriticalTheSecondTimeInADay() {
+    health.recordMismatch();
+    assertEquals(1, LineageFlag.CACHE_MISSED_A_CHANGE.levelIn(health));
+
+    pass(Duration.ofHours(20));
+    health.recordMismatch();
+    assertEquals(2, LineageFlag.CACHE_MISSED_A_CHANGE.levelIn(health));
+
+    pass(Duration.ofHours(24));
+    assertEquals(0, LineageFlag.CACHE_MISSED_A_CHANGE.levelIn(health));
+  }
+
+  @Test
+  void aCacheThatMissesMostLookups_isTooSmallOnlyWhenItIsFull() {
+    health.recordLookups(4_000, 6_001, false);
+    assertEquals(List.of(), health.raised(), "it still has room");
+
+    health.recordLookups(0, 1, true);
+    assertEquals(List.of(LineageFlag.CACHE_TOO_SMALL), health.raised());
+  }
+
+  @Test
+  void refusedEdges_areCountedForEachSource() {
+    for (int i = 0; i < 100; i++) {
+      health.recordReported(LineageDetails.Source.VIEW_LINEAGE, false);
+      health.recordReported(LineageDetails.Source.DBT_LINEAGE, i < 11);
+    }
+
+    assertEquals(List.of(LineageFlag.EDGES_REJECTED), health.raised());
+  }
+
+  @Test
+  void aSourceThatRemovesMoreThanItReports_isFlagged() {
+    for (int i = 0; i < 100; i++) {
+      health.recordReported(LineageDetails.Source.VIEW_LINEAGE, false);
+      health.recordRemoved(LineageDetails.Source.VIEW_LINEAGE);
+    }
+    assertEquals(List.of(), health.raised(), "it reported as much as it removed");
+
+    health.recordRemoved(LineageDetails.Source.VIEW_LINEAGE);
+    assertEquals(List.of(LineageFlag.LARGE_REMOVAL), health.raised());
+  }
+
+  @Test
+  void copiesThatFailForMinutes_areFlagged_andOneThatFailedOnceIsNot() {
+    health.recordFailedCopy();
+    assertEquals(List.of(), health.raised(), "it is made again");
+
+    pass(Duration.ofMinutes(6));
+    health.recordFailedCopy();
+    assertEquals(List.of(LineageFlag.COPIES_FAILING), health.raised());
   }
 
   private void reads(final int count, final boolean failed, final Duration took) {

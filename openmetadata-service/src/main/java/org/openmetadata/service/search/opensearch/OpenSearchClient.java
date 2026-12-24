@@ -741,8 +741,11 @@ public class OpenSearchClient implements SearchClient {
 
   @Override
   public void updateLineage(
-      String indexName, Pair<String, String> fieldAndValue, EsLineageData lineageData) {
-    entityManager.updateLineage(indexName, fieldAndValue, lineageData);
+      String indexName,
+      Pair<String, String> fieldAndValue,
+      List<EsLineageData> lineageData,
+      boolean refresh) {
+    entityManager.updateLineage(indexName, fieldAndValue, lineageData, refresh);
   }
 
   @Override

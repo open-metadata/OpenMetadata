@@ -516,87 +516,90 @@ public interface SearchClient
       }
       """;
 
+  /** Adds every edge of {@code params.lineages} to a document, or replaces what it has of them. */
   String ADD_UPDATE_LINEAGE =
       """
-      // Dedup sqlQuery into the doc-level lineageSqlQueries map.
-      // If the incoming edge carries a sqlQuery, store it once in lineageSqlQueries
-      // keyed by a sequential integer, then replace sqlQuery with sqlQueryKey on the edge.
-      def rawSql = params.lineageData['sqlQuery'];
-      Map edgeData;
-      if (rawSql != null && !rawSql.isEmpty()) {
-        if (!ctx._source.containsKey('lineageSqlQueries') || ctx._source['lineageSqlQueries'] == null) {
-          ctx._source['lineageSqlQueries'] = new HashMap();
+      for (def lineageData : params.lineages) {
+        // Dedup sqlQuery into the doc-level lineageSqlQueries map.
+        // If the incoming edge carries a sqlQuery, store it once in lineageSqlQueries
+        // keyed by a sequential integer, then replace sqlQuery with sqlQueryKey on the edge.
+        def rawSql = lineageData['sqlQuery'];
+        Map edgeData;
+        if (rawSql != null && !rawSql.isEmpty()) {
+          if (!ctx._source.containsKey('lineageSqlQueries') || ctx._source['lineageSqlQueries'] == null) {
+            ctx._source['lineageSqlQueries'] = new HashMap();
+          }
+          def sqlMap = ctx._source['lineageSqlQueries'];
+          def sqlKey = null;
+          for (def entry : sqlMap.entrySet()) {
+            if (entry.getValue().equals(rawSql)) {
+              sqlKey = entry.getKey();
+              break;
+            }
+          }
+          if (sqlKey == null) {
+            def maxKey = 0;
+            for (def k : sqlMap.keySet()) {
+              def kInt = Integer.parseInt(k);
+              if (kInt > maxKey) maxKey = kInt;
+            }
+            sqlKey = String.valueOf(maxKey + 1);
+            sqlMap.put(sqlKey, rawSql);
+          }
+          edgeData = new HashMap();
+          edgeData.putAll(lineageData);
+          edgeData.put('sqlQueryKey', sqlKey);
+          edgeData.remove('sqlQuery');
+        } else {
+          edgeData = new HashMap();
+          edgeData.putAll(lineageData);
         }
-        def sqlMap = ctx._source['lineageSqlQueries'];
-        def sqlKey = null;
-        for (def entry : sqlMap.entrySet()) {
-          if (entry.getValue().equals(rawSql)) {
-            sqlKey = entry.getKey();
+        if (ctx._source.upstreamLineage == null) {
+          ctx._source.upstreamLineage = new ArrayList();
+        }
+        // Replace or add the edge, capturing the old sqlQueryKey for cleanup.
+        def oldSqlQueryKey = null;
+        boolean docIdExists = false;
+        for (int i = 0; i < ctx._source.upstreamLineage.size(); i++) {
+          if (ctx._source.upstreamLineage[i].docUniqueId.equalsIgnoreCase(lineageData.docUniqueId)) {
+            if (ctx._source.upstreamLineage[i].containsKey('sqlQueryKey')) {
+              oldSqlQueryKey = ctx._source.upstreamLineage[i].sqlQueryKey;
+            }
+            def old = ctx._source.upstreamLineage[i];
+            def carryCreatedAt = old.get('createdAt');
+            def carryCreatedBy = old.get('createdBy');
+            def newCreatedAt = edgeData.get('createdAt');
+            if (carryCreatedAt != null && (newCreatedAt == null || carryCreatedAt < newCreatedAt)) {
+              edgeData.put('createdAt', carryCreatedAt);
+              if (carryCreatedBy != null) edgeData.put('createdBy', carryCreatedBy);
+            }
+            def carryUpdatedAt = old.get('updatedAt');
+            def carryUpdatedBy = old.get('updatedBy');
+            def newUpdatedAt = edgeData.get('updatedAt');
+            if (carryUpdatedAt != null && (newUpdatedAt == null || carryUpdatedAt > newUpdatedAt)) {
+              edgeData.put('updatedAt', carryUpdatedAt);
+              if (carryUpdatedBy != null) edgeData.put('updatedBy', carryUpdatedBy);
+            }
+            ctx._source.upstreamLineage[i] = edgeData;
+            docIdExists = true;
             break;
           }
         }
-        if (sqlKey == null) {
-          def maxKey = 0;
-          for (def k : sqlMap.keySet()) {
-            def kInt = Integer.parseInt(k);
-            if (kInt > maxKey) maxKey = kInt;
-          }
-          sqlKey = String.valueOf(maxKey + 1);
-          sqlMap.put(sqlKey, rawSql);
+        if (!docIdExists) {
+          ctx._source.upstreamLineage.add(edgeData);
         }
-        edgeData = new HashMap();
-        edgeData.putAll(params.lineageData);
-        edgeData.put('sqlQueryKey', sqlKey);
-        edgeData.remove('sqlQuery');
-      } else {
-        edgeData = new HashMap();
-        edgeData.putAll(params.lineageData);
-      }
-      if (ctx._source.upstreamLineage == null) {
-        ctx._source.upstreamLineage = new ArrayList();
-      }
-      // Replace or add the edge, capturing the old sqlQueryKey for cleanup.
-      def oldSqlQueryKey = null;
-      boolean docIdExists = false;
-      for (int i = 0; i < ctx._source.upstreamLineage.size(); i++) {
-        if (ctx._source.upstreamLineage[i].docUniqueId.equalsIgnoreCase(params.lineageData.docUniqueId)) {
-          if (ctx._source.upstreamLineage[i].containsKey('sqlQueryKey')) {
-            oldSqlQueryKey = ctx._source.upstreamLineage[i].sqlQueryKey;
+        // Prune the old SQL key if it changed and is no longer used by any edge.
+        if (oldSqlQueryKey != null && !oldSqlQueryKey.equals(edgeData.containsKey('sqlQueryKey') ? edgeData.get('sqlQueryKey') : null)) {
+          boolean stillUsed = false;
+          for (def lineage : ctx._source.upstreamLineage) {
+            if (lineage.containsKey('sqlQueryKey') && oldSqlQueryKey.equals(lineage.sqlQueryKey)) {
+              stillUsed = true;
+              break;
+            }
           }
-          def old = ctx._source.upstreamLineage[i];
-          def carryCreatedAt = old.get('createdAt');
-          def carryCreatedBy = old.get('createdBy');
-          def newCreatedAt = edgeData.get('createdAt');
-          if (carryCreatedAt != null && (newCreatedAt == null || carryCreatedAt < newCreatedAt)) {
-            edgeData.put('createdAt', carryCreatedAt);
-            if (carryCreatedBy != null) edgeData.put('createdBy', carryCreatedBy);
+          if (!stillUsed && ctx._source.containsKey('lineageSqlQueries') && ctx._source.lineageSqlQueries != null) {
+            ctx._source.lineageSqlQueries.remove(oldSqlQueryKey);
           }
-          def carryUpdatedAt = old.get('updatedAt');
-          def carryUpdatedBy = old.get('updatedBy');
-          def newUpdatedAt = edgeData.get('updatedAt');
-          if (carryUpdatedAt != null && (newUpdatedAt == null || carryUpdatedAt > newUpdatedAt)) {
-            edgeData.put('updatedAt', carryUpdatedAt);
-            if (carryUpdatedBy != null) edgeData.put('updatedBy', carryUpdatedBy);
-          }
-          ctx._source.upstreamLineage[i] = edgeData;
-          docIdExists = true;
-          break;
-        }
-      }
-      if (!docIdExists) {
-        ctx._source.upstreamLineage.add(edgeData);
-      }
-      // Prune the old SQL key if it changed and is no longer used by any edge.
-      if (oldSqlQueryKey != null && !oldSqlQueryKey.equals(edgeData.containsKey('sqlQueryKey') ? edgeData.get('sqlQueryKey') : null)) {
-        boolean stillUsed = false;
-        for (def lineage : ctx._source.upstreamLineage) {
-          if (lineage.containsKey('sqlQueryKey') && oldSqlQueryKey.equals(lineage.sqlQueryKey)) {
-            stillUsed = true;
-            break;
-          }
-        }
-        if (!stillUsed && ctx._source.containsKey('lineageSqlQueries') && ctx._source.lineageSqlQueries != null) {
-          ctx._source.lineageSqlQueries.remove(oldSqlQueryKey);
         }
       }
       """;

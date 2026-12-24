@@ -58,6 +58,7 @@ public final class TableLineageGraph {
         AbstractLineageGraphBuilder.isFilteredPage(request)
             ? filteredPages(request, root, visibility)
             : drawPages(request, root, visibility);
+    reads.requireRoomFor(drawn.edgeKeys());
     final SearchLineageResult result = view.of(drawn, fieldsOf(request), visibility);
     return nullOrEmpty(request.getColumnFilter())
         ? result

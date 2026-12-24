@@ -38,7 +38,7 @@ import org.openmetadata.service.search.lineage.LineageDocuments.ValueCounts;
 /** Turns what a change gets to into counts, groups and one page of rows. */
 final class AnswerWriter {
   /** What a row of the analysis shows of an asset. */
-  private static final Set<String> ROW_FIELDS =
+  static final Set<String> ROW_FIELDS =
       Set.of(
           "id",
           "name",

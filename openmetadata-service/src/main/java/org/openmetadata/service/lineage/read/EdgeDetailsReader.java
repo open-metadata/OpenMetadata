@@ -71,6 +71,11 @@ public final class EdgeDetailsReader {
     return details;
   }
 
+  /** How many column mappings these edges have together. */
+  long countMappings(final Collection<Long> edgeKeys) {
+    return rows.countMappings(edgeKeys);
+  }
+
   /** These edges as the lineage endpoints answer with them. */
   public List<EsLineageData> view(
       final List<MergedEdge> edges,

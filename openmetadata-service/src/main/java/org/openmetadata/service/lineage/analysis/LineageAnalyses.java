@@ -4,20 +4,30 @@ import jakarta.ws.rs.ServiceUnavailableException;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import org.openmetadata.schema.api.lineage.LineageAssetCounts;
 import org.openmetadata.schema.api.lineage.LineageDirectCounts;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.lineage.LineageStores;
 import org.openmetadata.service.lineage.read.DirectLineageCounts;
 import org.openmetadata.service.lineage.read.DirectLineageCounts.Counts;
 import org.openmetadata.service.lineage.read.LineageReads;
+import org.openmetadata.service.search.lineage.LineageDocuments;
 import org.openmetadata.service.search.lineage.LineageGraphs;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 /** The questions one caller can ask of lineage. */
 public record LineageAnalyses(
-    LineageAnalysis analysis, FaultFinder faults, DirectLineageCounts counts) {
+    LineageAnalysis analysis,
+    FaultFinder faults,
+    LineageComparer comparer,
+    ChangeChecker checker,
+    OwnerCounter owners,
+    UnusedAssetFinder unused,
+    DirectLineageCounts counts) {
 
   /** One of the questions. */
   @FunctionalInterface
@@ -37,13 +47,19 @@ public record LineageAnalyses(
   }
 
   private static LineageAnalyses of(final LineageReads reads, final SubjectContext caller) {
-    final LineageAnalysis analysis =
-        new LineageAnalysis(
-            reads,
-            Entity.getSearchRepository().getSearchClient().lineageDocuments(),
-            LineageGraphs.hiddenFrom(caller));
+    final LineageDocuments documents =
+        Entity.getSearchRepository().getSearchClient().lineageDocuments();
+    final Function<List<EntityReference>, Set<UUID>> hidden = LineageGraphs.hiddenFrom(caller);
+    final LineageAnalysis analysis = new LineageAnalysis(reads, documents, hidden);
+    final DirectLineageCounts counts = new DirectLineageCounts(reads);
     return new LineageAnalyses(
-        analysis, new FaultFinder(reads, analysis), new DirectLineageCounts(reads));
+        analysis,
+        new FaultFinder(reads, analysis),
+        new LineageComparer(analysis),
+        new ChangeChecker(analysis),
+        new OwnerCounter(analysis, documents),
+        new UnusedAssetFinder(documents, counts, hidden),
+        counts);
   }
 
   /** How many visible assets each of these is joined to directly, in the same order. */
