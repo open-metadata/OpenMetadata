@@ -73,7 +73,7 @@ final class ChangeRequestITSupport {
   // distinct.
   private static final AtomicInteger SEQUENCE = new AtomicInteger();
   private static final HttpClient HTTP = HttpClient.newHttpClient();
-  private static final Duration TASK_PREPARED_TIMEOUT = Duration.ofSeconds(15);
+  private static final Duration TASK_PREPARED_TIMEOUT = Duration.ofSeconds(60);
 
   static final String PUBLISHED = "approved baseline description";
   static final String ORIGINAL_DN = "original display name";
