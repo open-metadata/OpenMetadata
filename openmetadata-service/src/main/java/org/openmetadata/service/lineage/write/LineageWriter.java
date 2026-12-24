@@ -164,6 +164,16 @@ public final class LineageWriter {
     }
   }
 
+  /** These assets got a new name, or were deleted or restored without being removed. */
+  public void renameAssets(final Collection<EntityReference> assets) {
+    changeLog.record(facts.rename(assets));
+  }
+
+  /** An asset got a new name, and with it the assets of these types that are inside it. */
+  public void renameInside(final String oldFqn, final String newFqn, final List<String> types) {
+    changeLog.record(facts.renameInside(oldFqn, newFqn, types));
+  }
+
   /** Columns of an asset changed name, or are gone. Both are given as the whole column name. */
   public void renameColumns(
       final EntityReference asset, final Map<String, String> renamed, final List<String> removed) {

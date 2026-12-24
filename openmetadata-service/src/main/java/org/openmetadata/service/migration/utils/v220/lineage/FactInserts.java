@@ -34,6 +34,8 @@ import org.jdbi.v3.core.Handle;
 import org.openmetadata.service.migration.utils.v220.lineage.CopiedFact.ColumnName;
 import org.openmetadata.service.migration.utils.v220.lineage.CopiedFact.Key;
 import org.openmetadata.service.migration.utils.v220.lineage.CopiedFact.Mapping;
+import org.openmetadata.service.migration.utils.v220.lineage.LineageAssets.Asset;
+import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
  * Adds edge facts to the lineage tables, a page at a time. Assets, columns and texts are shared, so
@@ -43,14 +45,28 @@ final class FactInserts {
   private static final int SORT_NAME_LENGTH = 256;
   private static final int NO_PIPELINE = 0;
 
-  /** The types of the assets in a page, by id. */
-  record NodeTypes(Map<String, String> byId) {}
-
   private record Column(int nodeKey, ColumnName name) {}
 
   private record StoredEdge(int fromKey, int toKey, int viaKey, int source) {}
 
-  public record NodeRow(String entityId, String entityType) {}
+  public record NodeRow(
+      String entityId,
+      String entityType,
+      String fqn,
+      String fqnHash,
+      String sortName,
+      boolean deleted) {
+    static NodeRow of(final Asset asset) {
+      final String[] parts = FullyQualifiedName.split(asset.fqn());
+      return new NodeRow(
+          asset.id(),
+          asset.type(),
+          asset.fqn(),
+          FullyQualifiedName.buildHash(asset.fqn()),
+          FactInserts.sortName(FullyQualifiedName.unquoteName(parts[parts.length - 1])),
+          asset.deleted());
+    }
+  }
 
   public record TextRow(String textHash, String body) {}
 
@@ -77,8 +93,8 @@ final class FactInserts {
     this.handle = handle;
   }
 
-  void add(final List<CopiedFact> facts, final NodeTypes types) {
-    final Map<String, Integer> nodes = nodeKeys(facts, types);
+  void add(final List<CopiedFact> facts, final LineageAssets assets) {
+    final Map<String, Integer> nodes = nodeKeys(facts, assets);
     final Map<String, Integer> texts = textKeys(facts);
     final Map<Column, Integer> columns = columnKeys(facts, nodes);
     final Map<Key, Long> edges = addEdges(facts, nodes);
@@ -86,7 +102,7 @@ final class FactInserts {
     addMappings(facts, edges, nodes, columns, texts);
   }
 
-  private Map<String, Integer> nodeKeys(final List<CopiedFact> facts, final NodeTypes types) {
+  private Map<String, Integer> nodeKeys(final List<CopiedFact> facts, final LineageAssets assets) {
     final List<String> ids =
         facts.stream()
             .map(CopiedFact::key)
@@ -96,13 +112,17 @@ final class FactInserts {
             .toList();
     final Map<String, Integer> found = keys("lineage_node", "node_key", "entity_id", ids);
     insert(
-        "lineage_node (entity_id, entity_type)",
+        "lineage_node (entity_id, entity_type, fqn, fqn_hash, sort_name, deleted)",
         ids.stream()
             .filter(id -> !found.containsKey(id))
-            .map(id -> new NodeRow(id, types.byId().get(id)))
+            .map(id -> NodeRow.of(assets.byId().get(id)))
             .toList(),
         "entityId",
-        "entityType");
+        "entityType",
+        "fqn",
+        "fqnHash",
+        "sortName",
+        "deleted");
     return keys("lineage_node", "node_key", "entity_id", ids);
   }
 
@@ -183,13 +203,12 @@ final class FactInserts {
 
   private static ColumnRow columnRow(final Column column) {
     final String name = column.name().name();
+    return new ColumnRow(column.nodeKey(), name, column.name().whole(), hash(name), sortName(name));
+  }
+
+  private static String sortName(final String name) {
     final String lower = name.toLowerCase(Locale.ROOT);
-    return new ColumnRow(
-        column.nodeKey(),
-        name,
-        column.name().whole(),
-        hash(name),
-        lower.substring(0, Math.min(lower.length(), SORT_NAME_LENGTH)));
+    return lower.substring(0, Math.min(lower.length(), SORT_NAME_LENGTH));
   }
 
   private Map<Key, Long> addEdges(final List<CopiedFact> facts, final Map<String, Integer> nodes) {

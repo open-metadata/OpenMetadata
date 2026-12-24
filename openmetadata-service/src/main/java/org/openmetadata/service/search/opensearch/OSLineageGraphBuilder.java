@@ -17,6 +17,7 @@ import static org.openmetadata.service.util.LineageUtil.getNodeInformation;
 import com.nimbusds.jose.util.Pair;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -27,6 +28,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiFunction;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.lineage.EntityCountLineageRequest;
 import org.openmetadata.schema.api.lineage.EsLineageData;
@@ -44,6 +46,7 @@ import org.openmetadata.service.search.ColumnFilterMatcher;
 import org.openmetadata.service.search.ColumnMetadataCache;
 import org.openmetadata.service.search.LineagePathPreserver;
 import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
+import org.openmetadata.service.search.lineage.LineageDocuments;
 import org.openmetadata.service.search.lineage.LineageGraphCache;
 import org.openmetadata.service.search.lineage.LineageGraphConfiguration;
 import org.openmetadata.service.search.lineage.LineageVisibility;
@@ -60,7 +63,9 @@ import os.org.opensearch.client.opensearch.core.search.Hit;
 
 @Slf4j
 public class OSLineageGraphBuilder
-    extends org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder {
+    extends org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder
+    implements LineageDocuments {
+  private static final String ID_FIELD = "id";
   private static final List<String> COLUMN_METADATA_SOURCE_FIELDS =
       List.of(
           "fullyQualifiedName",
@@ -998,7 +1003,7 @@ public class OSLineageGraphBuilder
       throws IOException {
     SearchLineageResult result = searchLineageByEntityCountInternal(request, visibility);
     if (!nullOrEmpty(request.getColumnFilter())) {
-      result = applyColumnFiltering(result, convertToSearchLineageRequest(request));
+      result = applyColumnFiltering(result, asSearchRequest(request));
     }
     if (cacheable) {
       cacheEntityCountResult(request, result);
@@ -1168,33 +1173,6 @@ public class OSLineageGraphBuilder
     }
 
     return allMatchingDocs;
-  }
-
-  @SuppressWarnings("unchecked")
-  private void replaceTagsWithEntityLevelTags(SearchLineageResult result) {
-    List<Map<String, Object>> entityDocs = new ArrayList<>();
-    for (NodeInformation node : result.getNodes().values()) {
-      if (node.getEntity() instanceof Map) {
-        entityDocs.add((Map<String, Object>) node.getEntity());
-      }
-    }
-    LineageUtil.replaceWithEntityLevelTagsBatch(entityDocs);
-  }
-
-  private SearchLineageRequest convertToSearchLineageRequest(EntityCountLineageRequest request) {
-    // Convert EntityCountLineageRequest to SearchLineageRequest for filter application
-    return new SearchLineageRequest()
-        .withFqn(request.getFqn())
-        .withUpstreamDepth(
-            request.getDirection() == LineageDirection.UPSTREAM ? request.getMaxDepth() : 0)
-        .withDownstreamDepth(
-            request.getDirection() == LineageDirection.DOWNSTREAM ? request.getMaxDepth() : 0)
-        .withQueryFilter(request.getQueryFilter())
-        .withColumnFilter(request.getColumnFilter())
-        .withPreservePaths(request.getPreservePaths())
-        .withIncludeDeleted(request.getIncludeDeleted())
-        .withIsConnectedVia(request.getIsConnectedVia())
-        .withIncludeSourceFields(request.getIncludeSourceFields());
   }
 
   private java.util.Optional<SearchLineageResult> checkEntityCountCache(
@@ -1688,6 +1666,61 @@ public class OSLineageGraphBuilder
     }
 
     return depthCounts;
+  }
+
+  @Override
+  public Map<UUID, Map<String, Object>> documents(
+      final Collection<UUID> ids, final Collection<String> fields) throws IOException {
+    final List<String> excluded = new ArrayList<>(SOURCE_FIELDS_TO_EXCLUDE);
+    excluded.addAll(LINEAGE_FIELDS);
+    final Map<UUID, Map<String, Object>> documents = new HashMap<>();
+    for (final Map<String, Object> document :
+        documentsWithIds(ids, null, List.copyOf(fields), excluded)) {
+      documents.put(UUID.fromString(document.get(ID_FIELD).toString()), document);
+    }
+    return documents;
+  }
+
+  @Override
+  public Set<UUID> matching(final Collection<UUID> ids, final String queryFilter)
+      throws IOException {
+    return documentsWithIds(ids, queryFilter, List.of(ID_FIELD), SOURCE_FIELDS_TO_EXCLUDE).stream()
+        .map(document -> UUID.fromString(document.get(ID_FIELD).toString()))
+        .collect(Collectors.toSet());
+  }
+
+  private List<Map<String, Object>> documentsWithIds(
+      final Collection<UUID> ids,
+      final String queryFilter,
+      final List<String> fields,
+      final List<String> excluded)
+      throws IOException {
+    final List<Map<String, Object>> documents = new ArrayList<>();
+    for (final Set<String> batch : batches(ids.stream().map(UUID::toString).toList())) {
+      final SearchRequest request =
+          getSearchRequest(
+              (LineageDirection) null,
+              GLOBAL_SEARCH_ALIAS,
+              queryFilter,
+              null,
+              Map.of("_id", batch),
+              0,
+              batch.size(),
+              null,
+              fields,
+              excluded);
+      esClient.search(request, JsonData.class).hits().hits().stream()
+          .filter(hit -> hit.source() != null)
+          .map(hit -> OsUtils.jsonDataToMap(hit.source()))
+          .forEach(documents::add);
+    }
+    return documents;
+  }
+
+  @Override
+  public SearchLineageResult filterColumns(
+      final SearchLineageResult lineage, final SearchLineageRequest request) {
+    return applyColumnFiltering(lineage, request);
   }
 
   @Override

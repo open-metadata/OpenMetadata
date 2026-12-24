@@ -59,6 +59,7 @@ import org.openmetadata.service.cache.CachedRelationshipDao;
 import org.openmetadata.service.governance.approval.ApprovalGate;
 import org.openmetadata.service.jdbi3.AssetEditService.AssetEdit;
 import org.openmetadata.service.jdbi3.AssetEditService.Selection;
+import org.openmetadata.service.lineage.LineageStores;
 import org.openmetadata.service.resources.domains.DomainResource;
 import org.openmetadata.service.rules.RuleEngine;
 import org.openmetadata.service.search.DefaultInheritedFieldEntitySearch;
@@ -1080,6 +1081,9 @@ public class DomainRepository extends EntityRepository<Domain> {
 
       // Update data products' FQNs under this domain
       daoCollection.dataProductDAO().updateFqn(oldFqn, newFqn);
+      LineageStores.writeTables(
+          tables ->
+              tables.renameInside(oldFqn, newFqn, List.of(Entity.DOMAIN, Entity.DATA_PRODUCT)));
 
       recordChange("name", FullyQualifiedName.unquoteName(oldFqn), updated.getName());
       updateEntityLinks(oldFqn, newFqn, updated);

@@ -63,6 +63,7 @@ import org.openmetadata.service.search.SearchHealthStatus;
 import org.openmetadata.service.search.SearchIndexRetryQueue;
 import org.openmetadata.service.search.SearchResultListMapper;
 import org.openmetadata.service.search.SearchSortFilter;
+import org.openmetadata.service.search.lineage.LineageDocuments;
 import org.openmetadata.service.search.lineage.LineageVisibility;
 import org.openmetadata.service.search.lineage.RedisLineageGraphCache;
 import org.openmetadata.service.search.nlq.NLQService;
@@ -495,6 +496,11 @@ public class OpenSearchClient implements SearchClient {
   public SearchLineageResult searchPlatformLineage(
       String index, String queryFilter, boolean deleted) throws IOException {
     return ensureLineageBuilder().getPlatformLineage(index, queryFilter, deleted);
+  }
+
+  @Override
+  public LineageDocuments lineageDocuments() {
+    return ensureLineageBuilder();
   }
 
   private OSLineageGraphBuilder ensureLineageBuilder() {

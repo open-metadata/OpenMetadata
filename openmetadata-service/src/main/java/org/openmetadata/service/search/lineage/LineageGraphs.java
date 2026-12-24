@@ -1,0 +1,67 @@
+package org.openmetadata.service.search.lineage;
+
+import java.io.IOException;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
+import org.openmetadata.schema.api.lineage.EntityCountLineageRequest;
+import org.openmetadata.schema.api.lineage.LineagePaginationInfo;
+import org.openmetadata.schema.api.lineage.SearchLineageRequest;
+import org.openmetadata.schema.api.lineage.SearchLineageResult;
+import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.lineage.LineageStores;
+import org.openmetadata.service.lineage.read.CallerVisibility;
+import org.openmetadata.service.lineage.read.LineageReads;
+import org.openmetadata.service.lineage.read.WalkVisibility;
+import org.openmetadata.service.security.ViewPermissionFilter;
+import org.openmetadata.service.security.policyevaluator.SubjectContext;
+
+/** The lineage endpoints as the lineage tables answer them, for one caller. */
+public final class LineageGraphs {
+  private final LineageReads reads;
+  private final TableLineageGraph graph;
+  private final SubjectContext caller;
+
+  private LineageGraphs(final LineageReads reads, final SubjectContext caller) {
+    this.reads = reads;
+    this.graph =
+        new TableLineageGraph(
+            reads, Entity.getSearchRepository().getSearchClient().lineageDocuments());
+    this.caller = caller;
+  }
+
+  /** Empty while lineage is read from search ({@code lineage.readTables}). */
+  public static Optional<LineageGraphs> as(final SubjectContext caller) {
+    return LineageStores.reads().map(reads -> new LineageGraphs(reads, caller));
+  }
+
+  public SearchLineageResult graph(final SearchLineageRequest request) throws IOException {
+    return graph.graph(request, visibility(request.getIncludeDeleted()));
+  }
+
+  public LineagePaginationInfo counts(final SearchLineageRequest request) throws IOException {
+    return graph.counts(request, visibility(request.getIncludeDeleted()));
+  }
+
+  public SearchLineageResult page(final EntityCountLineageRequest request) throws IOException {
+    return graph.page(request, visibility(request.getIncludeDeleted()));
+  }
+
+  private WalkVisibility visibility(final Boolean includeDeleted) {
+    return new CallerVisibility(
+        reads.nodes(), Boolean.TRUE.equals(includeDeleted), hiddenFrom(caller));
+  }
+
+  /** Names the assets {@code caller} may not view. No caller stands for the server itself. */
+  public static Function<List<EntityReference>, Set<UUID>> hiddenFrom(final SubjectContext caller) {
+    final boolean seesAll = caller == null || caller.isAdmin();
+    final ViewPermissionFilter filter = new ViewPermissionFilter(Entity.getAuthorizer());
+    return seesAll
+        ? assets -> Set.of()
+        : assets ->
+            filter.hiddenIds(SearchLineagePermissionFilter.securityContextOf(caller), assets);
+  }
+}

@@ -11,8 +11,26 @@ import lombok.Setter;
 @Getter
 @Setter
 public class LineageConfiguration {
-  /** Whether lineage is also written to the lineage tables. Reads do not use them yet. */
+  /** Whether lineage is also written to the lineage tables. */
   @JsonProperty private boolean writeTables = true;
+
+  /** Whether lineage is read from the lineage tables rather than from search. */
+  @JsonProperty private boolean readTables = true;
+
+  /** How many assets one request may walk to before it stops and says so. */
+  @JsonProperty
+  @Min(1)
+  private int maxWalkNodes = 50_000;
+
+  /** How many edges one request may read. */
+  @JsonProperty
+  @Min(1)
+  private int maxWalkEdges = 250_000;
+
+  /** How long one request may walk. */
+  @JsonProperty
+  @Min(1)
+  private long maxWalkMillis = 2_000;
 
   /** The share of requests that may fail over 5 minutes before lineage is flagged. */
   @JsonProperty

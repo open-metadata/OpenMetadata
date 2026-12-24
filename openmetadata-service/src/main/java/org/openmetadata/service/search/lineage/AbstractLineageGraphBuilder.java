@@ -47,6 +47,7 @@ import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.search.ColumnMetadataCache.EntityDocumentFetcher;
 import org.openmetadata.service.search.lineage.LineageFilterClassifier.FilterClassification;
 import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.LineageUtil;
 
 /**
  * Abstract base class for lineage graph builders.
@@ -1037,7 +1038,7 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
     return depthCounts;
   }
 
-  protected LineagePaginationInfo buildPaginationInfo(
+  protected static LineagePaginationInfo buildPaginationInfo(
       Map<Integer, Integer> upstreamDepthCounts, Map<Integer, Integer> downstreamDepthCounts) {
     LineagePaginationInfo paginationInfo = new LineagePaginationInfo();
     paginationInfo.setTotalUpstreamEntities(
@@ -1059,7 +1060,7 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
     return SearchLineagePermissionFilter.requestedDepth(request, direction);
   }
 
-  private List<DepthInfo> toDepthInfoList(Map<Integer, Integer> depthCounts) {
+  private static List<DepthInfo> toDepthInfoList(Map<Integer, Integer> depthCounts) {
     List<DepthInfo> depthInfo = new ArrayList<>();
     for (Map.Entry<Integer, Integer> entry : depthCounts.entrySet()) {
       DepthInfo info = new DepthInfo();
@@ -1074,5 +1075,32 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
 
   private FilterClassification classifyQueryFilter(String queryFilter) {
     return LineageFilterClassifier.classify(queryFilter);
+  }
+
+  /** The page shows the tags of an asset without those of its columns. */
+  @SuppressWarnings("unchecked")
+  protected static void replaceTagsWithEntityLevelTags(final SearchLineageResult result) {
+    final List<Map<String, Object>> documents = new ArrayList<>();
+    for (final NodeInformation node : result.getNodes().values()) {
+      if (node.getEntity() instanceof Map) {
+        documents.add((Map<String, Object>) node.getEntity());
+      }
+    }
+    LineageUtil.replaceWithEntityLevelTagsBatch(documents);
+  }
+
+  /** An entity-count request as the column filter reads it. */
+  protected static SearchLineageRequest asSearchRequest(final EntityCountLineageRequest request) {
+    final boolean upstream = request.getDirection() == LineageDirection.UPSTREAM;
+    return new SearchLineageRequest()
+        .withFqn(request.getFqn())
+        .withUpstreamDepth(upstream ? request.getMaxDepth() : 0)
+        .withDownstreamDepth(upstream ? 0 : request.getMaxDepth())
+        .withQueryFilter(request.getQueryFilter())
+        .withColumnFilter(request.getColumnFilter())
+        .withPreservePaths(request.getPreservePaths())
+        .withIncludeDeleted(request.getIncludeDeleted())
+        .withIsConnectedVia(request.getIsConnectedVia())
+        .withIncludeSourceFields(request.getIncludeSourceFields());
   }
 }

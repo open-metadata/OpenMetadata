@@ -59,6 +59,11 @@ public enum LineageSource {
     return code;
   }
 
+  /** What a reader is told said so. */
+  public LineageDetails.Source shownAs() {
+    return shownAs;
+  }
+
   /** Whether a reader is told the same source for both. */
   public boolean isShownLike(final LineageSource other) {
     return shownAs == other.shownAs;

@@ -53,6 +53,7 @@ import jakarta.ws.rs.core.Response.Status;
 import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
 import java.io.IOException;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
 import org.openmetadata.schema.api.lineage.AddLineage;
@@ -92,6 +93,7 @@ import org.openmetadata.service.resources.lineage.LineageEdgeAccess.ResolvedEdge
 import org.openmetadata.service.search.SearchAccessDecision;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
+import org.openmetadata.service.search.lineage.LineageGraphs;
 import org.openmetadata.service.search.lineage.LineageVisibility;
 import org.openmetadata.service.search.lineage.SearchHitLineageFilter;
 import org.openmetadata.service.search.lineage.SearchLineagePermissionFilter;
@@ -538,6 +540,15 @@ public class LineageResource {
   private SearchLineageResult searchLineageGraph(
       SecurityContext securityContext, SubjectContext subjectContext, SearchLineageRequest request)
       throws IOException {
+    final Optional<LineageGraphs> tables = LineageGraphs.as(subjectContext);
+    return tables.isPresent()
+        ? tables.get().graph(request)
+        : searchLineageGraphInSearch(securityContext, subjectContext, request);
+  }
+
+  private SearchLineageResult searchLineageGraphInSearch(
+      SecurityContext securityContext, SubjectContext subjectContext, SearchLineageRequest request)
+      throws IOException {
     SearchLineagePermissionFilter permissionFilter =
         AbstractLineageGraphBuilder.isFilteredPage(request)
             ? wholeLineagePermissionFilter
@@ -975,10 +986,19 @@ public class LineageResource {
             .withIsConnectedVia(isConnectedVia(root.getType()))
             .withStartTime(startTime)
             .withEndTime(endTime);
+    final SubjectContext subjectContext = getSubjectContext(securityContext);
+    final Optional<LineageGraphs> tables = LineageGraphs.as(subjectContext);
+    return tables.isPresent()
+        ? tables.get().counts(counted)
+        : countInSearch(securityContext, subjectContext, counted);
+  }
+
+  private LineagePaginationInfo countInSearch(
+      SecurityContext securityContext, SubjectContext subjectContext, SearchLineageRequest counted)
+      throws IOException {
     // The counts cover only what the caller may see, decided on the whole lineage they count.
     LineageVisibility visibility =
-        wholeLineagePermissionFilter.visibilityOf(
-            securityContext, getSubjectContext(securityContext), counted);
+        wholeLineagePermissionFilter.visibilityOf(securityContext, subjectContext, counted);
     return Entity.getSearchRepository().getLineagePaginationInfo(counted, visibility);
   }
 
@@ -1193,6 +1213,17 @@ public class LineageResource {
             .withIncludePaginationInfo(includePaginationInfo)
             .withStartTime(startTime)
             .withEndTime(endTime);
+    final Optional<LineageGraphs> tables = LineageGraphs.as(subjectContext);
+    return tables.isPresent()
+        ? tables.get().page(request)
+        : pageInSearch(securityContext, subjectContext, request);
+  }
+
+  private SearchLineageResult pageInSearch(
+      SecurityContext securityContext,
+      SubjectContext subjectContext,
+      EntityCountLineageRequest request)
+      throws IOException {
     // The page is cut from, and its counts taken over, only what the caller may see of the whole
     // lineage the counts cover.
     LineageVisibility visibility =

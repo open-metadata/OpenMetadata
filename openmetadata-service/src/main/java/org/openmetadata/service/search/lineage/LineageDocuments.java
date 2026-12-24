@@ -1,0 +1,32 @@
+package org.openmetadata.service.search.lineage;
+
+import java.io.IOException;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import org.openmetadata.schema.api.lineage.SearchLineageRequest;
+import org.openmetadata.schema.api.lineage.SearchLineageResult;
+
+/**
+ * What search still supplies to lineage that is read from the lineage tables: the documents to
+ * show, and which assets a filter matches.
+ */
+public interface LineageDocuments {
+  /** The lineage inside a document. The tables hold it, and it can be most of the document. */
+  List<String> LINEAGE_FIELDS = List.of("upstreamLineage", "lineageSqlQueries");
+
+  /**
+   * The documents of these assets, by id, without the lineage in them. Empty {@code fields} asks for
+   * every field. An asset that is not indexed is left out.
+   */
+  Map<UUID, Map<String, Object>> documents(Collection<UUID> ids, Collection<String> fields)
+      throws IOException;
+
+  /** Those of these assets that a search filter matches. */
+  Set<UUID> matching(Collection<UUID> ids, String queryFilter) throws IOException;
+
+  /** {@code lineage} with only the columns the request's column filter matches. */
+  SearchLineageResult filterColumns(SearchLineageResult lineage, SearchLineageRequest request);
+}

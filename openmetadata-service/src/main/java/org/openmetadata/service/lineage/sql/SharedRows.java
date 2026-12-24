@@ -17,6 +17,8 @@ import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.Include;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.lineage.model.ColumnName;
 import org.openmetadata.service.lineage.sql.LineageTableDAOs.ColumnRow;
 import org.openmetadata.service.lineage.sql.LineageTableDAOs.KeyRow;
@@ -46,13 +48,21 @@ final class SharedRows {
     final Map<String, NewNode> nodes = new LinkedHashMap<>();
     assets.stream()
         .filter(Objects::nonNull)
-        .map(asset -> new NewNode(asset.getId().toString(), asset.getType()))
+        .map(SharedRows::named)
+        .map(NewNode::of)
         .forEach(node -> nodes.put(node.entityId(), node));
     return keys(
         nodes,
         ids -> byNaturalKey(tables.lineageNodeDAO().find(ids)),
         tables.lineageNodeDAO()::add,
         ids -> byNaturalKey(tables.lineageNodeDAO().findAdded(ids)));
+  }
+
+  // A reference made from a client's request can hold no more than the id.
+  private static EntityReference named(final EntityReference asset) {
+    return asset.getFullyQualifiedName() == null
+        ? Entity.getEntityReferenceById(asset.getType(), asset.getId(), Include.ALL)
+        : asset;
   }
 
   /** The keys of these texts by the text. A null text is not stored. */

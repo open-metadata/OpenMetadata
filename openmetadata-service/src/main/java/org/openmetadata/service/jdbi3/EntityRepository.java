@@ -10110,6 +10110,28 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return updaters.stream().filter(u -> u.isVersionChanged() || u.isEntityChanged()).toList();
   }
 
+  /** Lineage repeats what an asset is called and whether it is deleted, so a walk need not read it. */
+  private void renameInLineage(final List<EntityUpdater> changed) {
+    final List<EntityReference> renamed =
+        changed.stream()
+            .filter(
+                updater ->
+                    isRenamed(
+                        updater.getOriginal().getFullyQualifiedName(),
+                        updater.getOriginal().getDeleted(),
+                        updater.getUpdated()))
+            .map(updater -> updater.getUpdated().getEntityReference())
+            .toList();
+    if (!renamed.isEmpty()) {
+      LineageStores.writeTables(tables -> tables.renameAssets(renamed));
+    }
+  }
+
+  private boolean isRenamed(final String fqn, final Boolean deleted, final T updated) {
+    return !Objects.equals(fqn, updated.getFullyQualifiedName())
+        || Boolean.TRUE.equals(deleted) != Boolean.TRUE.equals(updated.getDeleted());
+  }
+
   /**
    * Apply a batch of {@link EntityUpdater}s already in deferred-store state: write version
    * history, persist entity rows, invalidate caches, dispatch the bulk lifecycle event so
@@ -10131,6 +10153,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     List<T> changedEntities = changed.stream().map(EntityUpdater::getUpdated).toList();
     try (var ignored = phase(phasePrefix + "UpdateMany")) {
       updateMany(changedEntities);
+      renameInLineage(changed);
     }
     try (var ignored = phase(phasePrefix + "Invalidate")) {
       invalidateMany(changedEntities);
@@ -12680,6 +12703,9 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
 
     private void flushUpdateBody(boolean useOptimisticStore, boolean importMode) {
+      // Read first: consolidating the changes of a session replaces `original` with an older one.
+      final String storedFqn = original.getFullyQualifiedName();
+      final Boolean storedDeleted = original.getDeleted();
       boolean consolidateChanges;
       try (var ignored = phase("entityUpdateConsolidate")) {
         consolidateChanges = consolidateChanges(original, updated, operation);
@@ -12751,6 +12777,10 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         try (var ignored = phase("entityUpdateStore")) {
           storeUpdate();
         }
+      }
+      if (isRenamed(storedFqn, storedDeleted, updated)) {
+        LineageStores.writeTables(
+            tables -> tables.renameAssets(List.of(updated.getEntityReference())));
       }
     }
 
@@ -17012,6 +17042,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         if (!entitiesToStore.isEmpty()) {
           updateMany(entitiesToStore);
         }
+        renameInLineage(changedUpdaters);
         updaters.forEach(EntityUpdater::storeHeldGlossaryTerms);
       }
 

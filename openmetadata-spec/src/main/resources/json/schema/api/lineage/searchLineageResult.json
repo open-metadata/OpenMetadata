@@ -60,6 +60,16 @@
     "paginationInfo": {
       "description": "Optional pagination information for table-mode impact analysis.",
       "existingJavaType": "org.openmetadata.schema.api.lineage.LineagePaginationInfo"
+    },
+    "truncatedBy": {
+      "description": "Set when the lineage is larger than what one request may read, so that something is missing: the limit that was reached.",
+      "javaType": "org.openmetadata.schema.api.lineage.LineageTruncation",
+      "type": "string",
+      "enum": ["nodeLimit", "edgeLimit", "timeLimit", "busy"]
+    },
+    "hiddenAssets": {
+      "description": "How many assets were met that the caller may not view. They are left out, and so is what lies behind them.",
+      "type": "integer"
     }
   },
   "additionalProperties": false

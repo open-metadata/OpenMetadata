@@ -194,22 +194,26 @@ final class LineageRows {
         .collect(toSet());
   }
 
+  /** What rows state, and the assets they name. */
+  record Stated(List<CopiedFact> facts, LineageAssets assets) {}
+
   /** The facts these rows state. A rollup, or an edge of an asset that is gone, states none. */
-  List<CopiedFact> facts(final List<Row> rows) {
+  Stated stated(final List<Row> rows) {
     final List<Row> edges = rows.stream().filter(Row::isEdge).toList();
     final LineageAssets assets = LineageAssets.of(edges, handle, json);
-    return edges.stream()
-        .filter(row -> assets.has(row.fromType(), row.fromId()))
-        .filter(row -> assets.has(row.toType(), row.toId()))
-        .map(row -> fact(row, assets))
-        .toList();
+    return new Stated(
+        edges.stream()
+            .filter(row -> assets.has(row.fromId()) && assets.has(row.toId()))
+            .map(row -> fact(row, assets))
+            .toList(),
+        assets);
   }
 
   private CopiedFact fact(final Row row, final LineageAssets assets) {
     final JsonNode details = row.details();
     final JsonNode pipeline = row.pipeline();
     final String pipelineId = pipeline.path("id").asText(NO_PIPELINE);
-    final boolean hasPipeline = assets.has(pipeline.path("type").asText(), pipelineId);
+    final boolean hasPipeline = assets.has(pipelineId);
     final long createdAt = details.path("createdAt").asLong(0);
     return new CopiedFact(
         new Key(row.fromId(), row.toId(), hasPipeline ? pipelineId : NO_PIPELINE, source(row)),

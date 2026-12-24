@@ -137,15 +137,22 @@ COMMENT ON TABLE ai_registry_skill_entity IS 'AI Registry Skill entities';
 -- ADR:2026-10-22-guarded-index-ddl-runs-from-a-java-data-migration.
 
 -- Lineage as a graph: one row for each reason an edge exists, and one for each column mapping.
--- entity_relationship stays the copy that is read; both are written together
+-- entity_relationship stays complete, so reads can go back to it; both are written together
 -- (ADR:2026-12-24-lineage-is-stored-as-edge-facts-beside-the-relationship-row). The v220 Java data
 -- migration (migration/utils/v220/LineageRowCopier) fills them.
+-- fqn, sort_name and deleted repeat what the asset itself says, so that lineage can be walked, sorted
+-- and paged without reading the asset. fqn_hash finds what is inside a schema, database or service.
 CREATE TABLE IF NOT EXISTS lineage_node (
     node_key INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     entity_id VARCHAR(36) NOT NULL,
     entity_type VARCHAR(64) NOT NULL,
+    fqn VARCHAR(3072) NOT NULL,
+    fqn_hash VARCHAR(768) COLLATE "C" NOT NULL,
+    sort_name VARCHAR(256) NOT NULL,
+    deleted BOOLEAN NOT NULL DEFAULT FALSE,
     CONSTRAINT lineage_node_entity UNIQUE (entity_id)
 );
+CREATE INDEX IF NOT EXISTS lineage_node_fqn ON lineage_node (fqn_hash);
 
 -- via_key is the pipeline the edge runs through. It is 0 rather than null when there is none: a
 -- unique key treats two nulls as different and would store the same edge twice.

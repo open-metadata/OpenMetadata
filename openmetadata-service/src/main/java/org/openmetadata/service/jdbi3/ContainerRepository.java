@@ -52,6 +52,7 @@ import org.openmetadata.service.cache.AncestorsCache;
 import org.openmetadata.service.cache.CacheBundle;
 import org.openmetadata.service.cache.ChildrenPageCache;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
+import org.openmetadata.service.lineage.LineageStores;
 import org.openmetadata.service.monitoring.RequestLatencyContext;
 import org.openmetadata.service.resources.storages.ContainerResource;
 import org.openmetadata.service.security.mask.PIIMasker;
@@ -1310,6 +1311,7 @@ public class ContainerRepository extends EntityRepository<Container> {
       EntityRepository.invalidateCacheForTaggedEntitiesAndDescendants(CONTAINER, oldFqn);
 
       daoCollection.containerDAO().updateFqn(oldFqn, newFqn);
+      LineageStores.writeTables(tables -> tables.renameInside(oldFqn, newFqn, List.of(CONTAINER)));
 
       // The container's pending labels move with it; its shown labels are written again below.
       daoCollection.tagUsageDAO().deleteShownTagsByTarget(oldFqn);

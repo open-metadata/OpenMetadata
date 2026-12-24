@@ -3,18 +3,26 @@ package org.openmetadata.service.lineage.sql;
 import static org.openmetadata.service.jdbi3.locator.ConnectionType.MYSQL;
 import static org.openmetadata.service.jdbi3.locator.ConnectionType.POSTGRES;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.UUID;
+import org.jdbi.v3.core.mapper.RowMapper;
+import org.jdbi.v3.core.statement.StatementContext;
 import org.jdbi.v3.sqlobject.CreateSqlObject;
 import org.jdbi.v3.sqlobject.config.RegisterConstructorMapper;
+import org.jdbi.v3.sqlobject.config.RegisterRowMapper;
 import org.jdbi.v3.sqlobject.customizer.Bind;
 import org.jdbi.v3.sqlobject.customizer.BindList;
 import org.jdbi.v3.sqlobject.customizer.BindMethods;
 import org.jdbi.v3.sqlobject.customizer.BindMethodsList;
 import org.jdbi.v3.sqlobject.statement.SqlQuery;
 import org.jdbi.v3.sqlobject.statement.SqlUpdate;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlQuery;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlUpdate;
+import org.openmetadata.service.lineage.model.LineageEdge;
+import org.openmetadata.service.lineage.model.LineageNode;
 
 /**
  * The SQL of the lineage tables. Each query names the index it uses.
@@ -42,13 +50,62 @@ public interface LineageTableDAOs {
   /** A shared row's key, and the natural key it was looked up by. */
   record KeyRow(int rowKey, String naturalKey) {}
 
-  record NewNode(String entityId, String entityType) {}
+  /** An asset as it is now: its name repeats what the asset says, so a walk need not read it. */
+  record NewNode(
+      String entityId,
+      String entityType,
+      String fqn,
+      String fqnHash,
+      String sortName,
+      boolean deleted) {
+    static NewNode of(final EntityReference asset) {
+      final LineageNode node = LineageNode.of(0, asset);
+      return new NewNode(
+          node.entityId().toString(),
+          node.entityType(),
+          node.fqn(),
+          node.fqnHash(),
+          node.sortName(),
+          node.deleted());
+    }
+  }
 
   record NewText(String textHash, String body) {}
 
   record NewColumn(int nodeKey, String name, boolean wholeName, String nameHash, String sortName) {}
 
   record ColumnRow(int columnKey, int nodeKey, String nameHash) {}
+
+  /** Read by position: a walk reads up to 250,000 of these, and matching names costs more. */
+  final class LineageEdgeMapper implements RowMapper<LineageEdge> {
+    @Override
+    public LineageEdge map(final ResultSet row, final StatementContext context)
+        throws SQLException {
+      return new LineageEdge(
+          row.getLong(1),
+          row.getInt(2),
+          row.getInt(3),
+          row.getInt(4),
+          row.getInt(5),
+          row.getLong(6),
+          row.getLong(7));
+    }
+  }
+
+  final class LineageNodeMapper implements RowMapper<LineageNode> {
+    @Override
+    public LineageNode map(final ResultSet row, final StatementContext context)
+        throws SQLException {
+      return new LineageNode(
+          row.getInt(1),
+          UUID.fromString(row.getString(2)),
+          row.getString(3),
+          row.getString(4),
+          row.getString(5),
+          row.getString(6),
+          row.getBoolean(7));
+    }
+  }
 
   record EdgeRow(
       long edgeKey,
@@ -87,11 +144,49 @@ public interface LineageTableDAOs {
       boolean fromWhole,
       String functionText) {}
 
+  record EdgePayload(
+      long edgeKey,
+      String sqlText,
+      String description,
+      String tempTables,
+      String createdBy,
+      String updatedBy) {}
+
+  record EdgeMapping(
+      long edgeKey,
+      int mappingNo,
+      String toName,
+      boolean toWhole,
+      String fromName,
+      boolean fromWhole,
+      String functionText) {}
+
   record NewMapping(
       long edgeKey, int toColumnKey, int mappingNo, int fromColumnKey, Integer functionKey) {}
 
   @RegisterConstructorMapper(KeyRow.class)
   interface NodeDAO {
+    // The primary key
+    @SqlQuery(
+        "SELECT node_key, entity_id, entity_type, fqn, fqn_hash, sort_name, deleted"
+            + " FROM lineage_node WHERE node_key IN (<keys>)")
+    @RegisterRowMapper(LineageNodeMapper.class)
+    List<LineageNode> read(@BindList("keys") List<Integer> keys);
+
+    // lineage_node_entity
+    @SqlQuery(
+        "SELECT node_key, entity_id, entity_type, fqn, fqn_hash, sort_name, deleted"
+            + " FROM lineage_node WHERE entity_id IN (<ids>)")
+    @RegisterRowMapper(LineageNodeMapper.class)
+    List<LineageNode> readAssets(@BindList("ids") List<String> ids);
+
+    /** The assets inside a schema, database or service, or inside another asset. */
+    // lineage_node_fqn
+    @SqlQuery(
+        "SELECT node_key FROM lineage_node WHERE fqn_hash LIKE CONCAT(:hash, '.%')"
+            + " ORDER BY fqn_hash LIMIT :limit")
+    List<Integer> inside(@Bind("hash") String fqnHash, @Bind("limit") int limit);
+
     // lineage_node_entity
     @SqlQuery(
         "SELECT node_key AS row_key, entity_id AS natural_key FROM lineage_node"
@@ -112,19 +207,40 @@ public interface LineageTableDAOs {
 
     @ConnectionAwareSqlUpdate(
         value =
-            "INSERT INTO lineage_node (entity_id, entity_type) VALUES <nodes>"
-                + " ON DUPLICATE KEY UPDATE node_key = node_key",
+            "INSERT INTO lineage_node (entity_id, entity_type, fqn, fqn_hash, sort_name, deleted)"
+                + " VALUES <nodes> ON DUPLICATE KEY UPDATE node_key = node_key",
         connectionType = MYSQL)
     @ConnectionAwareSqlUpdate(
         value =
-            "INSERT INTO lineage_node (entity_id, entity_type) VALUES <nodes>"
-                + " ON CONFLICT DO NOTHING",
+            "INSERT INTO lineage_node (entity_id, entity_type, fqn, fqn_hash, sort_name, deleted)"
+                + " VALUES <nodes> ON CONFLICT DO NOTHING",
         connectionType = POSTGRES)
     void add(
         @BindMethodsList(
                 value = "nodes",
-                methodNames = {"entityId", "entityType"})
+                methodNames = {"entityId", "entityType", "fqn", "fqnHash", "sortName", "deleted"})
             List<NewNode> nodes);
+
+    /** Nothing is written for an asset that has no lineage, or that is stored this way already. */
+    // lineage_node_entity
+    @SqlUpdate(
+        "UPDATE lineage_node SET fqn = :fqn, fqn_hash = :fqnHash, sort_name = :sortName,"
+            + " deleted = :deleted WHERE entity_id = :entityId"
+            + " AND (fqn_hash <> :fqnHash OR fqn <> :fqn OR deleted <> :deleted)")
+    int rename(@BindMethods NewNode node);
+
+    /** Assets inside one that got a new name keep their own last name. */
+    // lineage_node_fqn
+    @SqlUpdate(
+        "UPDATE lineage_node SET fqn = CONCAT(:newFqn, SUBSTRING(fqn, CHAR_LENGTH(:oldFqn) + 1)),"
+            + " fqn_hash = CONCAT(:newHash, SUBSTRING(fqn_hash, CHAR_LENGTH(:oldHash) + 1))"
+            + " WHERE fqn_hash LIKE CONCAT(:oldHash, '.%') AND entity_type IN (<types>)")
+    void renameInside(
+        @Bind("oldFqn") String oldFqn,
+        @Bind("newFqn") String newFqn,
+        @Bind("oldHash") String oldHash,
+        @Bind("newHash") String newHash,
+        @BindList("types") List<String> types);
 
     @SqlUpdate("DELETE FROM lineage_node WHERE node_key IN (<keys>)")
     void delete(@BindList("keys") List<Integer> keys);
@@ -257,6 +373,28 @@ public interface LineageTableDAOs {
     @RegisterConstructorMapper(EdgeKeys.class)
     List<EdgeKeys> runBy(@Bind("viaKey") int viaKey);
 
+    // lineage_edge_fact, by from_key
+    @SqlQuery(
+        "SELECT edge_key, from_key, to_key, via_key, source, created_at, last_seen_at"
+            + " FROM lineage_edge WHERE from_key IN (<nodes>) LIMIT :limit")
+    @RegisterRowMapper(LineageEdgeMapper.class)
+    List<LineageEdge> leaving(@BindList("nodes") List<Integer> nodes, @Bind("limit") int limit);
+
+    // lineage_edge_upstream
+    @SqlQuery(
+        "SELECT edge_key, from_key, to_key, via_key, source, created_at, last_seen_at"
+            + " FROM lineage_edge WHERE to_key IN (<nodes>) LIMIT :limit")
+    @RegisterRowMapper(LineageEdgeMapper.class)
+    List<LineageEdge> entering(@BindList("nodes") List<Integer> nodes, @Bind("limit") int limit);
+
+    // lineage_edge_via
+    @SqlQuery(
+        "SELECT edge_key, from_key, to_key, via_key, source, created_at, last_seen_at"
+            + " FROM lineage_edge WHERE via_key IN (<pipelines>) LIMIT :limit")
+    @RegisterRowMapper(LineageEdgeMapper.class)
+    List<LineageEdge> running(
+        @BindList("pipelines") List<Integer> pipelines, @Bind("limit") int limit);
+
     /** The edges run by this pipeline that the same source also reported without one. */
     // lineage_edge_via, then lineage_edge_fact
     @SqlQuery(
@@ -304,6 +442,34 @@ public interface LineageTableDAOs {
         """)
     @RegisterConstructorMapper(MappingRow.class)
     List<MappingRow> mappings(@Bind("edgeKey") long edgeKey);
+
+    // The primary keys of lineage_edge_detail and lineage_text
+    @SqlQuery(
+        """
+        SELECT d.edge_key, q.body AS sql_text, n.body AS description, d.temp_tables, d.created_by,
+               d.updated_by
+        FROM lineage_edge_detail d
+        LEFT JOIN lineage_text q ON q.text_key = d.sql_key
+        LEFT JOIN lineage_text n ON n.text_key = d.description_key
+        WHERE d.edge_key IN (<edges>)
+        """)
+    @RegisterConstructorMapper(EdgePayload.class)
+    List<EdgePayload> payloads(@BindList("edges") List<Long> edges);
+
+    // The primary key of lineage_column_edge, by edge_key, then those of the names
+    @SqlQuery(
+        """
+        SELECT m.edge_key, m.mapping_no, t.name AS to_name, t.whole_name AS to_whole,
+               f.name AS from_name, f.whole_name AS from_whole, x.body AS function_text
+        FROM lineage_column_edge m
+        JOIN lineage_column t ON t.column_key = m.to_column_key
+        JOIN lineage_column f ON f.column_key = m.from_column_key
+        LEFT JOIN lineage_text x ON x.text_key = m.function_key
+        WHERE m.edge_key IN (<edges>)
+        ORDER BY m.edge_key, m.to_column_key, m.mapping_no, m.from_column_key
+        """)
+    @RegisterConstructorMapper(EdgeMapping.class)
+    List<EdgeMapping> mappingsOf(@BindList("edges") List<Long> edges);
 
     @ConnectionAwareSqlUpdate(
         value =

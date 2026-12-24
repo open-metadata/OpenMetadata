@@ -17,16 +17,17 @@ import static java.util.stream.Collectors.groupingBy;
 import static java.util.stream.Collectors.toSet;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.core.Handle;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
+import org.openmetadata.service.migration.utils.v220.lineage.AssetNames.StoredAsset;
 import org.openmetadata.service.migration.utils.v220.lineage.CopiedFact.Pair;
-import org.openmetadata.service.migration.utils.v220.lineage.FactInserts.NodeTypes;
+import org.openmetadata.service.migration.utils.v220.lineage.LineageAssets.Asset;
 import org.openmetadata.service.migration.utils.v220.lineage.LineageRows.Row;
+import org.openmetadata.service.migration.utils.v220.lineage.LineageRows.Stated;
 import org.openmetadata.service.migration.utils.v220.lineage.StoredFacts.StoredFact;
 import org.openmetadata.service.migration.utils.v220.lineage.StoredFacts.StoredPair;
 
@@ -56,7 +57,10 @@ public final class LineageRowCopier {
       "ANALYZE lineage_node, lineage_edge, lineage_edge_detail, lineage_column,"
           + " lineage_column_edge, lineage_text";
 
-  /** Edges the rows state, those that differed and were written, and those no row has any more. */
+  /**
+   * Edges the rows state; edges and asset names that differed and were written; and edges no row has
+   * any more.
+   */
   public record Result(long edges, long differed, long removed) {
     public boolean agreed() {
       return differed == 0 && removed == 0;
@@ -81,6 +85,7 @@ public final class LineageRowCopier {
   private final LineageRows rows;
   private final StoredFacts stored;
   private final FactInserts inserts;
+  private final AssetNames names;
 
   private LineageRowCopier(final Handle handle, final ConnectionType dialect, final Mode mode) {
     this.handle = handle;
@@ -89,11 +94,13 @@ public final class LineageRowCopier {
     this.rows = new LineageRows(handle, dialect);
     this.stored = new StoredFacts(handle);
     this.inserts = new FactInserts(handle);
+    this.names = new AssetNames(handle, dialect);
   }
 
   public static Result run(final Handle handle, final ConnectionType dialect, final Mode mode) {
     final LineageRowCopier copier = new LineageRowCopier(handle, dialect, mode);
-    final Result result = copier.compareRows().plus(copier.compareFacts());
+    final Result result =
+        copier.compareRows().plus(copier.compareFacts()).plus(copier.compareNames());
     LOG.info(
         "Lineage tables: {} edges, {} differed from their row, {} had no row ({})",
         result.edges(),
@@ -131,17 +138,17 @@ public final class LineageRowCopier {
   }
 
   private Result comparePage(final List<Row> page) {
-    final List<CopiedFact> stated = rows.facts(page);
-    final List<CopiedFact> different = different(stated);
+    final Stated stated = rows.stated(page);
+    final List<CopiedFact> different = different(stated.facts());
     if (mode == Mode.REPAIR && !different.isEmpty()) {
-      repair(different, page);
+      repair(different, stated.assets());
     }
-    return new Result(stated.size(), different.size(), 0);
+    return new Result(stated.facts().size(), different.size(), 0);
   }
 
-  private void repair(final List<CopiedFact> different, final List<Row> page) {
+  private void repair(final List<CopiedFact> different, final LineageAssets assets) {
     stored.remove(replacedBy(different));
-    inserts.add(different, typesIn(page));
+    inserts.add(different, assets);
     final List<CopiedFact> stillDifferent = different(different);
     if (!stillDifferent.isEmpty()) {
       throw new IllegalStateException(
@@ -177,14 +184,24 @@ public final class LineageRowCopier {
     return stored.between(pairs).stream().collect(groupingBy(held -> held.fact().key().pair()));
   }
 
-  private static NodeTypes typesIn(final List<Row> page) {
-    final Map<String, String> types = new HashMap<>();
-    for (final Row row : page) {
-      types.put(row.fromId(), row.fromType());
-      types.put(row.toId(), row.toType());
-      types.put(row.pipeline().path("id").asText(), row.pipeline().path("type").asText());
+  /** Finds the assets that were renamed, deleted or restored while only the rows were written. */
+  private Result compareNames() {
+    Result total = NOTHING;
+    List<StoredAsset> page = names.after(0);
+    while (!page.isEmpty()) {
+      final List<StoredAsset> current = page;
+      total = total.plus(handle.inTransaction(transaction -> compareNames(current)));
+      page = names.after(page.getLast().nodeKey());
     }
-    return new NodeTypes(types);
+    return total;
+  }
+
+  private Result compareNames(final List<StoredAsset> page) {
+    final List<Asset> renamed = names.different(page);
+    if (mode == Mode.REPAIR) {
+      names.store(renamed);
+    }
+    return new Result(0, renamed.size(), 0);
   }
 
   /** Finds the facts whose edge was deleted while only the rows were written. */

@@ -28,11 +28,10 @@ import org.jdbi.v3.core.Handle;
 import org.openmetadata.service.migration.utils.v220.lineage.LineageRows.Row;
 
 /**
- * The assets a page of lineage rows names, with the name each has now. An asset of a type this step
- * has no table for is taken to exist, with an unknown name.
+ * The assets a page names, as each is now. An asset of a type this step has no table for is taken to
+ * exist, and is called by its id.
  */
-record LineageAssets(Map<String, String> namesById, Set<String> unknownTypes) {
-
+record LineageAssets(Map<String, Asset> byId, Set<String> unknownTypes) {
   /** Where each type of asset that can have lineage is stored. */
   private static final Map<String, String> ASSET_TABLES =
       Map.ofEntries(
@@ -70,54 +69,65 @@ record LineageAssets(Map<String, String> namesById, Set<String> unknownTypes) {
           Map.entry("apiService", "api_service_entity"),
           Map.entry("driveService", "drive_service_entity"));
 
+  record Asset(String id, String type, String fqn, boolean deleted) {}
+
+  private record Named(String type, String id) {}
+
   static LineageAssets of(final List<Row> rows, final Handle handle, final JsonText json) {
     final Map<String, Set<String>> idsByType =
         rows.stream()
             .flatMap(LineageAssets::namedBy)
             .filter(asset -> !asset.id().isEmpty())
-            .collect(groupingBy(Asset::type, mapping(Asset::id, toSet())));
-    final Map<String, String> names = new HashMap<>();
+            .collect(groupingBy(Named::type, mapping(Named::id, toSet())));
+    return of(idsByType, handle, json);
+  }
+
+  static LineageAssets of(
+      final Map<String, Set<String>> idsByType, final Handle handle, final JsonText json) {
+    final Map<String, Asset> assets = new HashMap<>();
     final Set<String> unknownTypes = new HashSet<>();
     idsByType.forEach(
         (type, ids) -> {
-          final String table = ASSET_TABLES.get(type);
-          if (table == null) {
-            unknownTypes.add(type);
+          if (ASSET_TABLES.containsKey(type)) {
+            read(handle, json, type, ids).forEach(asset -> assets.put(asset.id(), asset));
           } else {
-            names.putAll(names(handle, json, table, ids));
+            unknownTypes.add(type);
+            ids.forEach(id -> assets.put(id, new Asset(id, type, id, false)));
           }
         });
-    return new LineageAssets(names, unknownTypes);
+    return new LineageAssets(assets, unknownTypes);
   }
 
-  boolean has(final String type, final String id) {
-    return unknownTypes.contains(type) || namesById.containsKey(id);
+  boolean has(final String id) {
+    return byId.containsKey(id);
   }
 
+  /** Null for an asset whose name this step cannot know. */
   String nameOf(final String id) {
-    return namesById.get(id);
+    final Asset asset = byId.get(id);
+    return asset == null || unknownTypes.contains(asset.type()) ? null : asset.fqn();
   }
 
-  private record Asset(String type, String id) {}
-
-  private static Stream<Asset> namedBy(final Row row) {
+  private static Stream<Named> namedBy(final Row row) {
     return Stream.of(
-        new Asset(row.fromType(), row.fromId()),
-        new Asset(row.toType(), row.toId()),
-        new Asset(row.pipeline().path("type").asText(), row.pipeline().path("id").asText()));
+        new Named(row.fromType(), row.fromId()),
+        new Named(row.toType(), row.toId()),
+        new Named(row.pipeline().path("type").asText(), row.pipeline().path("id").asText()));
   }
 
   // The primary key of each asset table.
-  private static Map<String, String> names(
-      final Handle handle, final JsonText json, final String table, final Set<String> ids) {
-    final Map<String, String> names = new HashMap<>();
-    handle
+  private static List<Asset> read(
+      final Handle handle, final JsonText json, final String type, final Set<String> ids) {
+    return handle
         .createQuery(
-            "SELECT id, %s FROM %s WHERE id IN (<ids>)"
-                .formatted(json.at("fullyQualifiedName"), table))
+            "SELECT id, %s, %s FROM %s WHERE id IN (<ids>)"
+                .formatted(
+                    json.at("fullyQualifiedName"), json.at("deleted"), ASSET_TABLES.get(type)))
         .bindList("ids", new ArrayList<>(ids))
-        .map((rs, ctx) -> new String[] {rs.getString(1), rs.getString(2)})
-        .forEach(asset -> names.put(asset[0], asset[1]));
-    return names;
+        .map(
+            (rs, ctx) ->
+                new Asset(
+                    rs.getString(1), type, rs.getString(2), Boolean.parseBoolean(rs.getString(3))))
+        .list();
   }
 }

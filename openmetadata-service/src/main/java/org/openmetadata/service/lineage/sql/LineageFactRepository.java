@@ -8,6 +8,7 @@ import static java.util.stream.Collectors.toUnmodifiableSet;
 import static org.openmetadata.service.lineage.sql.SharedRows.chunks;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -31,9 +32,11 @@ import org.openmetadata.service.lineage.sql.LineageTableDAOs.KeyRow;
 import org.openmetadata.service.lineage.sql.LineageTableDAOs.MappingRow;
 import org.openmetadata.service.lineage.sql.LineageTableDAOs.NewEdge;
 import org.openmetadata.service.lineage.sql.LineageTableDAOs.NewMapping;
+import org.openmetadata.service.lineage.sql.LineageTableDAOs.NewNode;
 import org.openmetadata.service.lineage.sql.LineageTableDAOs.NodeDAO;
 import org.openmetadata.service.lineage.sql.SharedRows.AssetColumn;
 import org.openmetadata.service.lineage.write.FactDifference;
+import org.openmetadata.service.util.FullyQualifiedName;
 
 /** Reads and stores the facts of one pair of assets, inside the caller's transaction. */
 public final class LineageFactRepository {
@@ -92,6 +95,31 @@ public final class LineageFactRepository {
         .flatMap(chunk -> nodes().find(chunk).stream())
         .map(KeyRow::rowKey)
         .toList();
+  }
+
+  /**
+   * Stores what these assets are called now and whether they are deleted. Returns the keys of those
+   * that have lineage and changed.
+   */
+  public List<Integer> rename(final Collection<EntityReference> assets) {
+    final List<String> renamed =
+        assets.stream()
+            .map(NewNode::of)
+            .filter(asset -> nodes().rename(asset) > 0)
+            .map(NewNode::entityId)
+            .toList();
+    return chunks(renamed).stream()
+        .flatMap(chunk -> nodes().find(chunk).stream())
+        .map(KeyRow::rowKey)
+        .toList();
+  }
+
+  /** As {@link #rename}, for the assets of these types inside one that got a new name. */
+  public List<Integer> renameInside(
+      final String oldFqn, final String newFqn, final List<String> types) {
+    final String newHash = FullyQualifiedName.buildHash(newFqn);
+    nodes().renameInside(oldFqn, newFqn, FullyQualifiedName.buildHash(oldFqn), newHash, types);
+    return nodes().inside(newHash, Integer.MAX_VALUE);
   }
 
   private void add(final Pair pair, final EdgeFact fact, final EntityReference pipeline) {

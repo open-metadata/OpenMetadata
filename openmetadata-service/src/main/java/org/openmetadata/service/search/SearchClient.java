@@ -20,6 +20,7 @@ import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearch
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.exception.CustomExceptionMessage;
+import org.openmetadata.service.search.lineage.LineageDocuments;
 import org.openmetadata.service.search.lineage.LineageVisibility;
 import org.openmetadata.service.search.queries.SearchQueryDsl;
 import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
@@ -1038,6 +1039,9 @@ public interface SearchClient
   }
 
   SearchLineageResult searchLineage(SearchLineageRequest lineageRequest) throws IOException;
+
+  /** The documents and filters that lineage read from the lineage tables still needs from search. */
+  LineageDocuments lineageDocuments();
 
   LineageVisibility.Graph searchScopedLineageGraph(
       SearchLineageRequest request,
