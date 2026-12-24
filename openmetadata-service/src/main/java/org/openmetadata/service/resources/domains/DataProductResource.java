@@ -1739,7 +1739,7 @@ public class DataProductResource extends EntityResource<DataProduct, DataProduct
       operationId = "createOrUpdateDataProductFromODPS",
       summary = "Create or smart-merge a data product from ODPS v4.1 JSON",
       description =
-          "Create a data product if it doesn't exist, or smart-merge an ODPS v4.1 document into an existing data product. Governance-workflow-driven fields (lifecycleStage, entityStatus) are preserved from the existing product.",
+          "Create a data product if it doesn't exist, or smart-merge an ODPS v4.1 document into an existing data product. The governance-workflow-driven entityStatus is preserved from the existing product.",
       responses = {
         @ApiResponse(
             responseCode = "200",

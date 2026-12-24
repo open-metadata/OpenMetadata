@@ -376,6 +376,7 @@ const CreateUser = ({
         <Box direction="col" gap={1}>
           <FormItemLabel label={label} />
           <Autocomplete
+            aria-label={label}
             data-testid={testId}
             filterOption={
               onSearchChange

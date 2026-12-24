@@ -39,6 +39,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
+import { useIsRouteVisible } from '../../../context/RouteVisibilityProvider/RouteVisibilityProvider';
 import { EntityTabs, TabSpecificField } from '../../../enums/entity.enum';
 import { Domain } from '../../../generated/entity/domains/domain';
 import { Operation } from '../../../generated/entity/policies/policy';
@@ -74,6 +75,7 @@ import '../../ExploreV1/exploreV1.less';
 interface DomainTreeViewProps {
   searchQuery?: string;
   filters?: Record<string, string[]>;
+  customPropertyFilter?: string;
   refreshToken?: number;
   openAddDomainDrawer?: () => void;
   onClearSearch?: () => void;
@@ -146,6 +148,7 @@ const LoadMoreTreeItem = ({
 const DomainTreeView = ({
   searchQuery,
   filters,
+  customPropertyFilter,
   refreshToken = 0,
   openAddDomainDrawer,
   onClearSearch,
@@ -192,24 +195,27 @@ const DomainTreeView = ({
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const selectedFqnRef = useRef<string | null>(null);
+  const isRouteVisible = useIsRouteVisible();
+  const lastLoadedRef = useRef<string>('');
 
   const currentUserId = currentUser?.id ?? '';
 
   const hasActiveFilters = useMemo(() => {
-    if (!filters) {
-      return false;
-    }
-
-    return Object.values(filters).some((values) => values && values.length > 0);
-  }, [filters]);
+    return (
+      Boolean(customPropertyFilter) ||
+      Object.values(filters ?? {}).some((values) => values?.length > 0)
+    );
+  }, [filters, customPropertyFilter]);
 
   const queryFilter = useMemo(() => {
-    if (!hasActiveFilters || !filters) {
+    if (!hasActiveFilters) {
       return undefined;
     }
 
-    return JSON.stringify(domainBuildESQuery(filters));
-  }, [filters, hasActiveFilters]);
+    return JSON.stringify(
+      domainBuildESQuery(filters ?? {}, undefined, customPropertyFilter)
+    );
+  }, [filters, customPropertyFilter, hasActiveFilters]);
 
   useEffect(() => {
     const map: Record<string, Domain> = {};
@@ -556,13 +562,21 @@ const DomainTreeView = ({
   // for another leaves the boolean true, so the tree would keep showing the
   // previous result set. A serialized filter also keeps paging-only URL changes
   // from rerunning the search and selecting its first result.
+  // While AI mode keeps the page mounted in the background, the URL belongs to
+  // another page; returning reloads only if something changed.
   useEffect(() => {
+    const signature = JSON.stringify([refreshToken, searchQuery, queryFilter]);
+    if (!isRouteVisible || signature === lastLoadedRef.current) {
+      return;
+    }
+    lastLoadedRef.current = signature;
+
     if (searchQuery || hasActiveFilters) {
       searchDomain(searchQuery);
     } else {
       loadDomains();
     }
-  }, [refreshToken, searchQuery, queryFilter]);
+  }, [refreshToken, searchQuery, queryFilter, isRouteVisible]);
 
   useEffect(() => {
     if (selectedFqn) {
