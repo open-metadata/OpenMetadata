@@ -647,6 +647,10 @@ public class VectorSearchQueryBuilder {
             sb.append(',');
             appendFlat(sb, "databaseSchema.name", values);
           }
+          case Entity.FIELD_DESCRIPTION -> {
+            sb.append(',');
+            appendFlat(sb, Entity.FIELD_DESCRIPTION, values);
+          }
           case ContextMemoryAnchorPins.PINNED_ANCHOR_FILTER -> {
             sb.append(',');
             appendFlat(sb, ContextMemoryAnchorPins.FIELD_PRIMARY_ENTITY_ID, values);
