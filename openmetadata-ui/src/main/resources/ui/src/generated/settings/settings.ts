@@ -834,6 +834,10 @@ export interface PipelineServiceClientConfiguration {
      */
     defaultTimeFormat?: DefaultTimeFormat;
     /**
+     * Reusable units and initial selections for the metric creation form.
+     */
+    metricSettings?: MetricSettings;
+    /**
      * Timestamp when the fingerprints were last persisted.
      */
     appliedAt?: number;
@@ -2729,6 +2733,58 @@ export enum MetricType {
     UniqueProportion = "uniqueProportion",
     ValueRank = "valueRank",
     ValuesCount = "valuesCount",
+}
+
+/**
+ * Reusable units and initial selections for the metric creation form.
+ */
+export interface MetricSettings {
+    /**
+     * Additional measurement units stored on metrics as OTHER with a custom unit.
+     */
+    customUnits?:        string[];
+    defaultGranularity?: MetricGranularity;
+    defaultType?:        DefaultTypeEnum;
+    /**
+     * A built-in measurement unit code or a reusable unit name.
+     */
+    defaultUnit?: string;
+}
+
+/**
+ * This schema defines the type of Metric's granularity.
+ */
+export enum MetricGranularity {
+    Day = "DAY",
+    Hour = "HOUR",
+    Minute = "MINUTE",
+    Month = "MONTH",
+    Quarter = "QUARTER",
+    Second = "SECOND",
+    Week = "WEEK",
+    Year = "YEAR",
+}
+
+/**
+ * This schema defines the type of Metric.
+ */
+export enum DefaultTypeEnum {
+    Average = "AVERAGE",
+    Conversion = "CONVERSION",
+    Count = "COUNT",
+    Cumulative = "CUMULATIVE",
+    Derived = "DERIVED",
+    Max = "MAX",
+    Median = "MEDIAN",
+    Min = "MIN",
+    Mode = "MODE",
+    Other = "OTHER",
+    Percentage = "PERCENTAGE",
+    Ratio = "RATIO",
+    Simple = "SIMPLE",
+    StandardDeviation = "STANDARD_DEVIATION",
+    Sum = "SUM",
+    Variance = "VARIANCE",
 }
 
 /**

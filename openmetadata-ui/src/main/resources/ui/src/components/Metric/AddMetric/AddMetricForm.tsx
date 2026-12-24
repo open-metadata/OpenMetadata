@@ -30,10 +30,12 @@ import {
   MetricType,
   UnitOfMeasurement,
 } from '../../../generated/api/data/createMetric';
+import { useApplicationStore } from '../../../hooks/useApplicationStore';
+import { getMetricLanguageLabel } from '../../../utils/MetricEntityUtils/MetricDisplayUtils';
 import {
-  getMetricEnumLabel,
-  getMetricLanguageLabel,
-} from '../../../utils/MetricEntityUtils/MetricDisplayUtils';
+  getUnitOptions,
+  metricOption,
+} from '../../../utils/MetricEntityUtils/MetricSettingsUtils';
 import Loader from '../../common/Loader/Loader';
 import { DomainFormValues } from '../../Domain/AddDomainForm/AddDomainForm.interface';
 import AddDomainFormExtensionFields from '../../Domain/AddDomainForm/AddDomainFormExtensionFields';
@@ -102,34 +104,21 @@ const AddMetricForm = ({
   });
   const isCustomUnit = selectedUnit?.value === UnitOfMeasurement.Other;
 
-  const metricTypeOptions = useMemo<MetricFormSelectItem[]>(
-    () =>
-      Object.values(MetricType).map((value) => ({
-        id: value,
-        label: getMetricEnumLabel(t, value),
-        value,
-      })),
+  const customUnits = useApplicationStore(
+    (state) => state.appPreferences.metricSettings?.customUnits
+  );
+  const metricTypeOptions = useMemo(
+    () => Object.values(MetricType).map((value) => metricOption(t, value)),
     [t]
   );
-
-  const granularityOptions = useMemo<MetricFormSelectItem[]>(
+  const granularityOptions = useMemo(
     () =>
-      Object.values(MetricGranularity).map((value) => ({
-        id: value,
-        label: getMetricEnumLabel(t, value),
-        value,
-      })),
+      Object.values(MetricGranularity).map((value) => metricOption(t, value)),
     [t]
   );
-
-  const unitOptions = useMemo<MetricFormSelectItem[]>(
-    () =>
-      Object.values(UnitOfMeasurement).map((value) => ({
-        id: value,
-        label: getMetricEnumLabel(t, value),
-        value,
-      })),
-    [t]
+  const unitOptions = useMemo(
+    () => getUnitOptions(t, customUnits),
+    [t, customUnits]
   );
 
   const languageOptions = useMemo<MetricFormSelectItem[]>(
