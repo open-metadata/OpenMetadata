@@ -81,6 +81,32 @@ describe('ClassicTestCaseFilter', () => {
     expect(onChange).toHaveBeenCalledWith('Accuracy');
   });
 
+  it('shows loading instead of the previous options while a search is pending', async () => {
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    render(
+      <ClassicTestCaseFilter
+        filter={{
+          ...descriptor,
+          key: 'table',
+          label: 'Table',
+          controlType: 'select',
+          searchable: true,
+          isLoading: true,
+          options: [{ value: 'orders', label: 'orders' }],
+          onSearch: jest.fn(),
+        }}
+        testId="filter"
+      />
+    );
+
+    await user.type(screen.getByRole('combobox', { name: 'Table' }), 'ord');
+
+    expect(await screen.findByRole('status')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('option', { name: 'orders' })
+    ).not.toBeInTheDocument();
+  });
+
   it('renders a non-searchable descriptor as a plain select regardless of its key', () => {
     render(
       <ClassicTestCaseFilter

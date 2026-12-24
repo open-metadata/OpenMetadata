@@ -18,7 +18,7 @@ import {
 } from '@openmetadata/ui-core-components';
 import { Users01 } from '@openmetadata/ui-core-components/icons';
 import { debounce, uniqBy } from 'lodash';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Option } from '../TasksPage.interface';
 
@@ -34,7 +34,8 @@ interface Props
   > {
   options: Option[];
   value: Option[];
-  onSearch: (value: string) => void;
+  // Resolve when the search has replaced `options`, so the picker can show loading until then.
+  onSearch: (value: string) => void | Promise<unknown>;
   onChange: (values: Option[]) => void;
   disabled?: boolean;
   isSingleSelect?: boolean;
@@ -50,7 +51,25 @@ const Assignees = ({
   ...rest
 }: Props) => {
   const { t } = useTranslation();
-  const search = useMemo(() => debounce(onSearch, 300), [onSearch]);
+  const [isSearching, setIsSearching] = useState(false);
+  const latestSearch = useRef(0);
+  // Callers pass an inline handler; a debounce rebuilt on each render would drop a pending search.
+  const onSearchRef = useRef(onSearch);
+  onSearchRef.current = onSearch;
+  const search = useMemo(
+    () =>
+      debounce(async (query: string) => {
+        const request = ++latestSearch.current;
+        try {
+          await onSearchRef.current(query);
+        } finally {
+          if (request === latestSearch.current) {
+            setIsSearching(false);
+          }
+        }
+      }, 300),
+    []
+  );
   useEffect(() => () => search.cancel(), [search]);
 
   const toItem = (option: Option) => ({
@@ -72,8 +91,10 @@ const Assignees = ({
     <Autocomplete
       {...rest}
       data-testid="select-assignee"
+      entityLabel={t('label.assignee-plural')}
       filterOption={() => true}
       isDisabled={disabled}
+      isLoading={isSearching}
       items={availableOptions.map(toItem)}
       multiple={!isSingleSelect}
       placeholder={rest.placeholder ?? t('label.select-to-search')}
@@ -90,7 +111,10 @@ const Assignees = ({
           );
         }
       }}
-      onSearchChange={search}>
+      onSearchChange={(query) => {
+        setIsSearching(true);
+        search(query);
+      }}>
       {(item) => (
         <Autocomplete.Item
           {...item}

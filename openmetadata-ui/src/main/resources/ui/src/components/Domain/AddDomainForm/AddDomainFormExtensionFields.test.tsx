@@ -116,12 +116,16 @@ jest.mock('@openmetadata/ui-core-components', () => ({
     name: string;
     props?: {
       'data-testid'?: string;
+      entityLabel?: string;
+      isLoading?: boolean;
       multiple?: boolean;
     };
     type: string;
   }) => (
     <div
+      data-entity-label={field.props?.entityLabel}
       data-field-type={field.type}
+      data-loading={String(Boolean(field.props?.isLoading))}
       data-multiple={String(Boolean(field.props?.multiple))}
       data-testid={field.props?.['data-testid'] ?? field.name}>
       {field.label}
@@ -190,6 +194,17 @@ jest.mock(
   '../../common/CustomPropertyTable/TableTypeProperty/TableTypePropertyEditTable',
   () => () => <div data-testid="table-editor" />
 );
+
+let mockPickerFetching = false;
+
+jest.mock('../../../hooks/useSearchPicker', () => ({
+  useSearchPicker: () => ({
+    isFetching: mockPickerFetching,
+    onFocus: jest.fn(),
+    onSearchChange: jest.fn(),
+    options: [],
+  }),
+}));
 
 const mockedSearchQuery = searchQuery as jest.MockedFunction<
   typeof searchQuery
@@ -283,6 +298,10 @@ const MissingDefinitionHarness = ({
 };
 
 describe('AddDomainFormExtensionFields', () => {
+  beforeEach(() => {
+    mockPickerFetching = false;
+  });
+
   it.each([
     ['string', undefined, 'text'],
     ['email', undefined, 'text'],
@@ -338,6 +357,20 @@ describe('AddDomainFormExtensionFields', () => {
       }
     }
   );
+
+  it('shows loading on a reference property while its search runs', () => {
+    mockPickerFetching = true;
+    const definition = buildDefinition('entityReference', {
+      config: ['glossaryTerm'],
+    } as CustomProperty['customPropertyConfig']);
+
+    render(<ExtensionFieldsHarness definition={definition} />);
+
+    const field = screen.getByTestId(`extension-${definition.name}`);
+
+    expect(field).toHaveAttribute('data-loading', 'true');
+    expect(field).toHaveAttribute('data-entity-label', 'label.entity-plural');
+  });
 
   it('renders exactly the URL and display-text inputs for a hyperlink', () => {
     const definition = buildDefinition('hyperlink-cp');

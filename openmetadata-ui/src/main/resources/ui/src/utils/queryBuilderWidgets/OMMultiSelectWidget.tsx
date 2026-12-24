@@ -90,6 +90,7 @@ const OMMultiSelectWidget = ({
 
   // A slower earlier fetch must not overwrite the newest results.
   const latestRequestRef = useRef(0);
+  const [isSearching, setIsSearching] = useState(false);
 
   const loadAsync = useCallback(
     async (search: string) => {
@@ -97,7 +98,15 @@ const OMMultiSelectWidget = ({
         return;
       }
       const requestId = ++latestRequestRef.current;
-      const result = await asyncFetch(search);
+      setIsSearching(true);
+      let result;
+      try {
+        result = await asyncFetch(search);
+      } finally {
+        if (requestId === latestRequestRef.current) {
+          setIsSearching(false);
+        }
+      }
       if (requestId !== latestRequestRef.current) {
         return;
       }
@@ -182,7 +191,11 @@ const OMMultiSelectWidget = ({
         // Filtered server-side, so keep the client filter off: a label need not contain the raw query (an owner's
         // display name vs the typed value), and client-filtering would hide valid server matches.
         {...(isAsync
-          ? { filterOption: () => true, onSearchChange: loadAsync }
+          ? {
+              filterOption: () => true,
+              isLoading: isSearching,
+              onSearchChange: loadAsync,
+            }
           : {})}>
         {(item) => (
           <Autocomplete.Item id={item.id} key={item.id}>

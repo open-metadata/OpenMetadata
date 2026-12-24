@@ -11,8 +11,9 @@
  *  limitations under the License.
  */
 
-import { render, screen } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import { useForm } from 'react-hook-form';
+import { renderWithQueryClient } from '../../test/unit/test-utils';
 import TagsForm from './TagsForm';
 import { TagFormValues } from './TagsPage.interface';
 
@@ -258,7 +259,7 @@ describe('TagForm component', () => {
   });
 
   it('Form component should render properly', async () => {
-    render(<TestWrapper />);
+    renderWithQueryClient(<TestWrapper />);
 
     const form = await screen.findByTestId('tags-form');
     const name = await screen.findByTestId('name');
@@ -271,7 +272,7 @@ describe('TagForm component', () => {
   });
 
   it('Form component should render name and displayName fields', async () => {
-    render(<TestWrapper />);
+    renderWithQueryClient(<TestWrapper />);
 
     const nameField = await screen.findByTestId('name');
     const displayNameField = await screen.findByTestId('displayName');
@@ -281,7 +282,9 @@ describe('TagForm component', () => {
   });
 
   it('Form component should render Mutually Exclusive field when showMutuallyExclusive is true', async () => {
-    render(<TestWrapper isClassification showMutuallyExclusive />);
+    renderWithQueryClient(
+      <TestWrapper isClassification showMutuallyExclusive />
+    );
 
     const mutuallyExclusiveButton = await screen.findByTestId(
       'mutually-exclusive-button'
@@ -291,7 +294,7 @@ describe('TagForm component', () => {
   });
 
   it('Form component should not render Mutually Exclusive field when showMutuallyExclusive is false', async () => {
-    render(<TestWrapper showMutuallyExclusive={false} />);
+    renderWithQueryClient(<TestWrapper showMutuallyExclusive={false} />);
 
     const mutuallyExclusiveButton = screen.queryByTestId(
       'mutually-exclusive-button'

@@ -17,6 +17,7 @@ import {
 } from '@openmetadata/ui-core-components';
 import { TFunction } from 'i18next';
 import { ReactNode } from 'react';
+import { PickerFieldProps } from '../../components/Glossary/hooks/useEntityReferenceOptions';
 import {
   NAME_LENGTH_REGEX,
   TAG_NAME_REGEX,
@@ -104,14 +105,10 @@ export const getDisplayNameField = (disabled: boolean): FieldProp => ({
 
 export const getOwnerField = ({
   canAddMultipleUserOwners,
-  options,
-  onFocus,
-  onSearchChange,
+  pickerProps,
 }: {
   canAddMultipleUserOwners: boolean;
-  options: TagFormSelectItem[];
-  onFocus: () => void;
-  onSearchChange: (searchText: string) => void;
+  pickerProps: PickerFieldProps;
 }): FieldProp => ({
   name: 'owners',
   id: 'root/owners',
@@ -119,24 +116,17 @@ export const getOwnerField = ({
   label: 'label.owner-plural',
   type: FieldTypes.USER_TEAM_SELECT_INPUT,
   props: {
-    filterOption: () => true,
     multiple: canAddMultipleUserOwners,
-    onFocus,
-    onSearchChange,
-    options,
+    ...pickerProps,
   },
 });
 
 export const getDomainField = ({
   canAddMultipleDomains,
-  options,
-  onFocus,
-  onSearchChange,
+  pickerProps,
 }: {
   canAddMultipleDomains: boolean;
-  options: TagFormSelectItem[];
-  onFocus: () => void;
-  onSearchChange: (searchText: string) => void;
+  pickerProps: PickerFieldProps;
 }): FieldProp => ({
   name: 'domains',
   id: 'root/domains',
@@ -145,11 +135,8 @@ export const getDomainField = ({
   type: FieldTypes.DOMAIN_SELECT,
   props: {
     'data-testid': 'domain-select',
-    filterOption: () => true,
     multiple: canAddMultipleDomains,
-    onFocus,
-    onSearchChange,
-    options,
+    ...pickerProps,
   },
 });
 

@@ -109,6 +109,46 @@ describe('PersonaSelectableList', () => {
     );
   });
 
+  it('shows loading instead of the previous personas until the server search answers', async () => {
+    let answerSearch: () => void = () => undefined;
+    mockSearchPersonas.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answerSearch = () => resolve([PERSONAS[0]]);
+      })
+    );
+    render(
+      <PersonaSelectableList
+        hasPermission
+        selectedPersonas={[]}
+        onUpdate={jest.fn()}
+      />
+    );
+
+    await user.click(screen.getByTestId('edit-user-persona'));
+
+    expect(
+      await screen.findByTestId('persona-option-Steward')
+    ).toBeInTheDocument();
+
+    await user.type(screen.getByRole('combobox'), 'ana');
+
+    expect(mockSearchPersonas).not.toHaveBeenCalled();
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('persona-option-Steward')
+    ).not.toBeInTheDocument();
+
+    await act(async () => {
+      jest.advanceTimersByTime(300);
+    });
+    await act(async () => answerSearch());
+
+    expect(
+      await screen.findByTestId('persona-option-Analyst')
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
   it('filters a caller-provided personaList locally without hitting the server', async () => {
     render(
       <PersonaSelectableList

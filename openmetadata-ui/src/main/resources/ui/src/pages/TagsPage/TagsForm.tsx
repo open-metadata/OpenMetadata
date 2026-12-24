@@ -24,7 +24,6 @@ import {
   Toggle,
 } from '@openmetadata/ui-core-components';
 import { Users01 } from '@openmetadata/ui-core-components/icons';
-import { debounce } from 'lodash';
 import {
   Suspense,
   useCallback,
@@ -41,22 +40,20 @@ import {
   DEFAULT_TAG_ICON,
 } from '../../components/common/IconPicker/IconPicker.constants';
 import RichTextEditor from '../../components/common/RichTextEditor/RichTextEditor';
-import { PAGE_SIZE_MEDIUM } from '../../constants/constants';
+import {
+  getPickerFieldProps,
+  useDomainOptions,
+  useUserTeamOptions,
+} from '../../components/Glossary/hooks/useEntityReferenceOptions';
 import { EntityType } from '../../enums/entity.enum';
-import { SearchIndex } from '../../enums/search.enum';
 import { CreateClassification } from '../../generated/api/classification/createClassification';
 import { CreateTag } from '../../generated/api/classification/createTag';
 import { Classification } from '../../generated/entity/classification/classification';
 import { Tag } from '../../generated/entity/classification/tag';
 import { EntityReference } from '../../generated/entity/type';
 import { useEntityRules } from '../../hooks/useEntityRules';
-import { searchDomains } from '../../rest/domainAPI';
-import { searchQuery } from '../../rest/searchAPI';
-import { formatTeamsResponse } from '../../utils/APIUtils';
 import { getRandomColor } from '../../utils/ColorUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
-import { getEntityReferenceListFromEntities } from '../../utils/EntityReferenceUtils';
-import { getTermQuery } from '../../utils/SearchPureUtils';
 import tagClassBase from '../../utils/TagClassBase';
 import {
   COLOR_FIELD,
@@ -171,10 +168,8 @@ const TagsForm = ({
 }: RenameFormProps) => {
   const { t } = useTranslation();
   const { entityRules } = useEntityRules(EntityType.CLASSIFICATION);
-  const [userTeamOptions, setUserTeamOptions] = useState<TagFormSelectItem[]>(
-    []
-  );
-  const [domainOptions, setDomainOptions] = useState<TagFormSelectItem[]>([]);
+  const ownersPicker = useUserTeamOptions();
+  const domainsPicker = useDomainOptions();
   const [descriptionEditorKey, setDescriptionEditorKey] = useState(0);
 
   const selectedColor = useWatch({
@@ -253,129 +248,6 @@ const TagsForm = ({
   const disableMutuallyExclusiveField = useMemo(
     () => (isEditing ? !permissions?.editAll : !isClassification),
     [isEditing, isClassification, permissions]
-  );
-
-  const fetchUserTeamOptions = useCallback(async (searchText = '') => {
-    try {
-      const [usersResponse, teamsResponse] = await Promise.all([
-        searchQuery({
-          pageNumber: 1,
-          pageSize: PAGE_SIZE_MEDIUM,
-          query: searchText,
-          queryFilter: getTermQuery({ isBot: 'false' }),
-          searchIndex: SearchIndex.USER,
-          sortField: 'displayName.keyword',
-          sortOrder: 'asc',
-        }),
-        searchQuery({
-          pageNumber: 1,
-          pageSize: PAGE_SIZE_MEDIUM,
-          query: searchText,
-          queryFilter: getTermQuery({}, 'must', undefined, {
-            matchTerms: { teamType: 'Group' },
-          }),
-          searchIndex: SearchIndex.TEAM,
-          sortField: 'displayName.keyword',
-          sortOrder: 'asc',
-        }),
-      ]);
-
-      const userOptions = usersResponse.hits.hits.map((hit) => {
-        const source = hit._source;
-        const name = getEntityName(source);
-        const { color, backgroundColor, character } = getRandomColor(
-          source.displayName ?? source.name ?? ''
-        );
-
-        return {
-          id: source.id,
-          label: name,
-          supportingText: source.fullyQualifiedName ?? EntityType.USER,
-          icon: (
-            <Avatar
-              initials={character}
-              size="xs"
-              src={source.profile?.images?.image ?? undefined}
-              style={{ color, backgroundColor }}
-            />
-          ),
-          value: {
-            id: source.id,
-            type: EntityType.USER,
-            name: source.name,
-            displayName: source.displayName,
-            fullyQualifiedName: source.fullyQualifiedName,
-          } as EntityReference,
-        };
-      });
-
-      const teams = getEntityReferenceListFromEntities(
-        formatTeamsResponse(teamsResponse.hits.hits),
-        EntityType.TEAM
-      );
-
-      setUserTeamOptions([
-        ...userOptions,
-        ...teams.map((reference) => ({
-          ...mapEntityReferenceToSelectItem(reference),
-          icon: <Avatar placeholderIcon={Users01} size="xs" />,
-        })),
-      ]);
-    } catch {
-      setUserTeamOptions([]);
-    }
-  }, []);
-
-  const fetchDomainOptions = useCallback(async (searchText = '') => {
-    try {
-      const domains = await searchDomains(searchText, 1);
-      const nextOptions = domains.map((domain) =>
-        mapEntityReferenceToSelectItem({
-          displayName: domain.displayName,
-          fullyQualifiedName: domain.fullyQualifiedName,
-          id: domain.id,
-          name: domain.name,
-          type: EntityType.DOMAIN,
-        })
-      );
-      setDomainOptions(nextOptions);
-    } catch {
-      setDomainOptions([]);
-    }
-  }, []);
-
-  const handleUserTeamFocus = useCallback(() => {
-    void fetchUserTeamOptions();
-  }, [fetchUserTeamOptions]);
-
-  const handleDomainFocus = useCallback(() => {
-    void fetchDomainOptions();
-  }, [fetchDomainOptions]);
-
-  const debouncedUserTeamSearch = useMemo(
-    () =>
-      debounce(
-        (searchText: string) => void fetchUserTeamOptions(searchText),
-        250
-      ),
-    [fetchUserTeamOptions]
-  );
-
-  const debouncedDomainSearch = useMemo(
-    () =>
-      debounce(
-        (searchText: string) => void fetchDomainOptions(searchText),
-        250
-      ),
-    [fetchDomainOptions]
-  );
-
-  useEffect(
-    () => () => {
-      debouncedUserTeamSearch.cancel();
-      debouncedDomainSearch.cancel();
-    },
-    [debouncedUserTeamSearch, debouncedDomainSearch]
   );
 
   const iconOptions = useMemo(
@@ -477,40 +349,25 @@ const TagsForm = ({
     (): FieldProp => ({
       ...getOwnerField({
         canAddMultipleUserOwners: entityRules.canAddMultipleUserOwners,
-        options: userTeamOptions,
-        onFocus: handleUserTeamFocus,
-        onSearchChange: (searchText: string) =>
-          debouncedUserTeamSearch(searchText),
+        pickerProps: getPickerFieldProps(ownersPicker, t('label.owner-plural')),
       }),
       label: t('label.owner-plural'),
     }),
-    [
-      t,
-      entityRules.canAddMultipleUserOwners,
-      userTeamOptions,
-      handleUserTeamFocus,
-      debouncedUserTeamSearch,
-    ]
+    [t, entityRules.canAddMultipleUserOwners, ownersPicker]
   );
 
   const domainField = useMemo(
     (): FieldProp => ({
       ...getDomainField({
         canAddMultipleDomains: entityRules.canAddMultipleDomains,
-        options: domainOptions,
-        onFocus: handleDomainFocus,
-        onSearchChange: (searchText: string) =>
-          debouncedDomainSearch(searchText),
+        pickerProps: getPickerFieldProps(
+          domainsPicker,
+          t('label.domain-plural')
+        ),
       }),
       label: t('label.domain-plural'),
     }),
-    [
-      t,
-      entityRules.canAddMultipleDomains,
-      domainOptions,
-      handleDomainFocus,
-      debouncedDomainSearch,
-    ]
+    [t, entityRules.canAddMultipleDomains, domainsPicker]
   );
 
   const disabledField = useMemo(() => {

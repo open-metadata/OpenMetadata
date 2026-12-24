@@ -12,6 +12,7 @@
  */
 import { HookForm } from '@openmetadata/ui-core-components';
 import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useForm, UseFormReturn } from 'react-hook-form';
 import { Table } from '../../../../generated/entity/data/table';
 import {
@@ -192,6 +193,65 @@ describe('TableDiffFields', () => {
     });
 
     expect(await screen.findByTestId('table2')).toBeInTheDocument();
+  });
+
+  it('shows loading instead of the previous tables from the keystroke until the search answers', async () => {
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    await act(async () => {
+      renderFields(MAIN_TABLE);
+    });
+    const input = document.getElementById(
+      'testCaseFormV1_params_table2'
+    ) as HTMLInputElement;
+    await user.type(input, 'ord');
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    expect(
+      await screen.findByRole('option', { name: TABLE2_FQN, hidden: true })
+    ).toBeInTheDocument();
+
+    let answerSearch: () => void = () => undefined;
+    mockSearchQuery.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answerSearch = () =>
+          resolve({
+            hits: {
+              hits: [
+                {
+                  _source: {
+                    name: 'customers',
+                    fullyQualifiedName: 'service.db.schema.customers',
+                  },
+                },
+              ],
+            },
+          } as never);
+      }) as never
+    );
+    await user.clear(input);
+    await user.type(input, 'cus');
+
+    expect(screen.getByRole('status', { hidden: true })).toBeInTheDocument();
+    expect(
+      screen.queryByRole('option', { name: TABLE2_FQN, hidden: true })
+    ).not.toBeInTheDocument();
+
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+    await act(async () => answerSearch());
+
+    expect(
+      await screen.findByRole('option', {
+        name: 'service.db.schema.customers',
+        hidden: true,
+      })
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('status', { hidden: true })
+    ).not.toBeInTheDocument();
   });
 
   it('keeps the table2.keyColumns select disabled until table2 is selected', async () => {

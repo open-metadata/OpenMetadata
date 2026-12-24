@@ -39,11 +39,22 @@ jest.mock('@openmetadata/ui-core-components/icons', () => ({
   Tag01: jest.fn(() => <span data-testid="tag-icon" />),
 }));
 
+// Debounced calls fire synchronously, unless a test holds them to observe the wait.
+const mockDebounce: { held?: () => void; hold: boolean } = { hold: false };
+
 jest.mock('lodash', () => ({
   ...jest.requireActual('lodash'),
-  // Pass-through debounce so search calls fire synchronously in tests
   debounce: (fn: (...args: unknown[]) => unknown) =>
-    Object.assign(fn, { cancel: jest.fn() }),
+    Object.assign(
+      (...args: unknown[]) => {
+        if (mockDebounce.hold) {
+          mockDebounce.held = () => fn(...args);
+        } else {
+          fn(...args);
+        }
+      },
+      { cancel: jest.fn() }
+    ),
 }));
 
 const mockGetTags = jest.fn().mockResolvedValue({
@@ -75,6 +86,8 @@ const makeTag = (fqn: string) => ({
 describe('TagSelector', () => {
   beforeEach(() => {
     capturedFilterSelectProps = {};
+    mockDebounce.hold = false;
+    mockDebounce.held = undefined;
     (tagClassBase.getTags as jest.Mock).mockImplementation(mockGetTags);
   });
 
@@ -209,5 +222,29 @@ describe('TagSelector', () => {
     });
 
     expect(tagClassBase.getTags).toHaveBeenCalledWith('email', 1);
+  });
+
+  it('reports loading from the keystroke until the searched tags arrive', async () => {
+    await act(async () => {
+      render(<TagSelector value={[]} onChange={jest.fn()} />);
+    });
+
+    expect(capturedFilterSelectProps.isLoading).toBe(false);
+
+    mockDebounce.hold = true;
+    act(() => {
+      (capturedFilterSelectProps.onSearch as (text: string) => void)('email');
+    });
+
+    // Before the debounce fires, so a tag of the previous search cannot be picked.
+    expect(tagClassBase.getTags).not.toHaveBeenCalledWith('email', 1);
+    expect(capturedFilterSelectProps.isLoading).toBe(true);
+
+    await act(async () => {
+      mockDebounce.held?.();
+    });
+
+    expect(tagClassBase.getTags).toHaveBeenCalledWith('email', 1);
+    expect(capturedFilterSelectProps.isLoading).toBe(false);
   });
 });
