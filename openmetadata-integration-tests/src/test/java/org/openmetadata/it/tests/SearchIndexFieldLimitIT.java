@@ -17,6 +17,8 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -26,6 +28,7 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SearchDocs;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateDatabaseSchema;
@@ -53,6 +56,7 @@ import org.openmetadata.sdk.network.RequestOptions;
  *   <li>The customPropertiesTyped nested field exists with proper structure for typed queries</li>
  *   <li>Creating many custom properties doesn't cause field explosion in the index</li>
  *   <li>The field count stays bounded regardless of custom property count</li>
+ *   <li>The field count stays bounded regardless of column count</li>
  *   <li>Other dynamic object fields (votes, lifeCycle, etc.) have dynamic: false</li>
  * </ul>
  *
@@ -65,6 +69,8 @@ public class SearchIndexFieldLimitIT {
   private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
   private static final String TABLE_TYPE_NAME = "table";
   private static final int NUM_CUSTOM_PROPERTIES = 50;
+  private static final int WIDE_COLUMNS = 150;
+  private static final int STRUCT_CHILDREN = 20;
   // Index name with cluster alias prefix (from TestSuiteBootstrap.ELASTIC_SEARCH_CLUSTER_ALIAS)
   private static final String TABLE_INDEX = "openmetadata_table_search_index";
 
@@ -312,6 +318,33 @@ public class SearchIndexFieldLimitIT {
             + fieldIncrease);
   }
 
+  /** Column names, at the top level and inside a struct, are values and never mapping keys. */
+  @Test
+  void testManyColumnsDoNotExplodeFieldCount(TestNamespace ns) throws Exception {
+    Rest5Client searchClient = TestSuiteBootstrap.createSearchClient();
+
+    // This table already has flat and struct columns, so the one-time fields a column adds are in
+    // the mapping before the count is taken.
+    Table narrow = createTestTable(ns, "narrow_table", columnsWithStruct(2, 1));
+    SearchDocs.awaitDoc("table_search_index", narrow.getId(), doc -> true);
+    int initialFieldCount = getFieldCount(searchClient, TABLE_INDEX);
+
+    Table wide =
+        createTestTable(ns, "wide_table", columnsWithStruct(WIDE_COLUMNS, STRUCT_CHILDREN));
+    // A rejected write leaves the count unchanged too, so first prove the wide document landed.
+    SearchDocs.awaitDoc(
+        "table_search_index", wide.getId(), doc -> doc.path("columns").size() == WIDE_COLUMNS + 1);
+
+    // Other tests write tables at the same time, so allow a few fields that are not ours.
+    int fieldIncrease = getFieldCount(searchClient, TABLE_INDEX) - initialFieldCount;
+    assertTrue(
+        fieldIncrease < 10,
+        "Field count should not grow with the number of columns. Initial: "
+            + initialFieldCount
+            + ", Increase: "
+            + fieldIncrease);
+  }
+
   /**
    * Test that complex custom property types (entityReference, timeInterval, etc.)
    * are properly handled by the flattened extension and don't cause field explosion.
@@ -460,19 +493,42 @@ public class SearchIndexFieldLimitIT {
     assertEquals(endTime, timeIntervalNode.path("end").asLong(), "TimeInterval end should match");
   }
 
-  private Table createTestTable(TestNamespace ns, String baseName) {
-    initializeSharedDbEntities(ns);
+  private static List<Column> columnsWithStruct(int flatColumns, int structChildren) {
+    Stream<Column> flat =
+        IntStream.range(0, flatColumns)
+            .mapToObj(i -> new Column().withName("col" + i).withDataType(ColumnDataType.INT));
+    List<Column> children =
+        IntStream.range(0, structChildren)
+            .mapToObj(i -> new Column().withName("field" + i).withDataType(ColumnDataType.INT))
+            .toList();
+    Column struct =
+        new Column()
+            .withName("struct_col")
+            .withDataType(ColumnDataType.STRUCT)
+            .withDataTypeDisplay("struct")
+            .withChildren(children);
+    return Stream.concat(flat, Stream.of(struct)).toList();
+  }
 
-    CreateTable tableRequest = new CreateTable();
-    tableRequest.setName(ns.prefix(baseName));
-    tableRequest.setDatabaseSchema(sharedSchema.getFullyQualifiedName());
-    tableRequest.setColumns(
+  private Table createTestTable(TestNamespace ns, String baseName) {
+    return createTestTable(
+        ns,
+        baseName,
         List.of(
             new Column().withName("id").withDataType(ColumnDataType.BIGINT),
             new Column()
                 .withName("name")
                 .withDataType(ColumnDataType.VARCHAR)
                 .withDataLength(255)));
+  }
+
+  private Table createTestTable(TestNamespace ns, String baseName, List<Column> columns) {
+    initializeSharedDbEntities(ns);
+
+    CreateTable tableRequest = new CreateTable();
+    tableRequest.setName(ns.prefix(baseName));
+    tableRequest.setDatabaseSchema(sharedSchema.getFullyQualifiedName());
+    tableRequest.setColumns(columns);
 
     return SdkClients.adminClient().tables().create(tableRequest);
   }

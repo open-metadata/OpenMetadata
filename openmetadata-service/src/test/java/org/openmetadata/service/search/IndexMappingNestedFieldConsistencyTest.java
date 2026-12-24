@@ -158,15 +158,28 @@ class IndexMappingNestedFieldConsistencyTest {
         "A growable collection must not be mapped as nested");
   }
 
+  /** Collections whose elements hold more of themselves in {@code children}. */
+  private static final List<String> STRUCT_COLLECTIONS =
+      List.of(
+          "columns",
+          "dataModel.columns",
+          "messageSchema.schemaFields",
+          "fields",
+          "requestSchema.schemaFields",
+          "responseSchema.schemaFields");
+
   @Test
   void nestedStructChildrenAreNotMapped() {
     // Struct columns and schema fields nest without bound, and each level of a mapped children
     // object adds a level of mapping depth, which the engine caps at index.mapping.depth.limit
-    // (20). Root-level children lists hold entity references, whose depth is fixed.
+    // (20). An undeclared children is mapped dynamically, so it counts too. Root-level children
+    // lists hold entity references, whose depth is fixed.
+    final Set<String> mapped = mappedNestedChildren();
+    mapped.addAll(undeclaredStructChildren());
     assertEquals(
         Set.of(),
-        mappedNestedChildren(),
-        "A children property below the root must be flattened or enabled: false");
+        mapped,
+        "A children property below the root must be declared as flattened or enabled: false");
   }
 
   private static Set<String> mappingsWithoutExtension() {
@@ -188,14 +201,7 @@ class IndexMappingNestedFieldConsistencyTest {
     allMappings.forEach(
         (key, mapping) ->
             GROWABLE_COLLECTIONS.stream()
-                .filter(
-                    path ->
-                        "nested"
-                            .equals(
-                                getTopLevelProperties(mapping)
-                                    .at("/" + path.replace(".", "/properties/"))
-                                    .path("type")
-                                    .asText()))
+                .filter(path -> "nested".equals(fieldAt(mapping, path).path("type").asText()))
                 .forEach(path -> nested.add(key + " " + path)));
     return nested;
   }
@@ -213,6 +219,21 @@ class IndexMappingNestedFieldConsistencyTest {
                   return true;
                 }));
     return mapped;
+  }
+
+  private static Set<String> undeclaredStructChildren() {
+    final Set<String> undeclared = new TreeSet<>();
+    allMappings.forEach(
+        (key, mapping) ->
+            STRUCT_COLLECTIONS.stream()
+                .filter(path -> fieldAt(mapping, path).has("properties"))
+                .filter(path -> fieldAt(mapping, path + ".children").isMissingNode())
+                .forEach(path -> undeclared.add(key + " " + path + ".children (undeclared)")));
+    return undeclared;
+  }
+
+  private static JsonNode fieldAt(JsonNode mapping, String path) {
+    return getTopLevelProperties(mapping).at("/" + path.replace(".", "/properties/"));
   }
 
   private static boolean isUnindexedObject(JsonNode field) {
