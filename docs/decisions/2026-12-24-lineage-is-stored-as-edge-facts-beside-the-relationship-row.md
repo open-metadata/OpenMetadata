@@ -26,7 +26,9 @@ be searched by reading every edge, and names go stale when a container moves.
 3. **What a write replaces** is decided in `FactDifference` and nowhere else:
    - a report replaces what the same source said about the pair before;
    - a connector also replaces a fact stored as Manual by a bot, or with no source;
-   - an edit changes the fact the person was shown, and a mapping it removes leaves every fact.
+   - an edit changes the fact the person was shown, and a mapping it removes leaves every fact. A
+     `PATCH` is an edit. So is a `PUT` by a person that keeps the source the edge was shown with,
+     because the UI saves an edit by sending the whole edge.
 4. **Who drew a Manual edge is stored** (`UNATTRIBUTED` or `MANUAL`), from the authenticated caller
    and not from the `updatedBy` a client can send. Facts of one pair rank: a person's, then the
    connector seen last, then an AI agent's (`AILineage`).
@@ -42,7 +44,7 @@ The 2.2.0 migration fills the tables. Copying, repairing and checking are one op
 
 ## Consequences
 
-- A changed edge costs about 5 to 9 ms more to write, and an unchanged one under 1 ms.
+- A changed edge costs about 1 to 2 ms more to write, and an unchanged one up to 1 ms.
 - The upgrade copies about 1,500 edges a second on MySQL and 2,500 on PostgreSQL.
 - An older server that still writes during a rolling upgrade, or `lineage.writeTables: false`, leaves
   the tables behind. Run `check-lineage --repair` afterwards.

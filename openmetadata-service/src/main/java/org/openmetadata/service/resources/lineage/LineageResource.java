@@ -1221,7 +1221,7 @@ public class LineageResource {
     EntitiesEdge edge = addLineage.getEdge();
     LineageEdgeAccess.authorizeEdge(
         authorizer, securityContext, edge, MetadataOperation.EDIT_LINEAGE);
-    dao.addLineage(
+    dao.putLineage(
         addLineage, securityContext.getUserPrincipal().getName(), pipelineCheck(securityContext));
     return Response.status(Status.OK).build();
   }
@@ -1301,7 +1301,7 @@ public class LineageResource {
             new LineageEnd(fromEntity, fromFQN, Include.NON_DELETED),
             new LineageEnd(toEntity, toFQN, Include.NON_DELETED),
             MetadataOperation.EDIT_LINEAGE);
-    dao.addLineage(
+    dao.putLineage(
         new AddLineage()
             .withEdge(
                 new EntitiesEdge()

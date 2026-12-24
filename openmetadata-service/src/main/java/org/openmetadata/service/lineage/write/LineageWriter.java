@@ -69,6 +69,25 @@ public final class LineageWriter {
     }
   }
 
+  /**
+   * {@code author} sent the whole edge, which read {@code before} until now, or null when it is new.
+   * A person who sends back an edge with the source it was shown with has edited it: that is how the
+   * UI saves an edit.
+   */
+  public void put(
+      final EdgeEnds ends,
+      final LineageDetails before,
+      final LineageDetails after,
+      final String author) {
+    final boolean edited =
+        before != null && before.getSource() == after.getSource() && !isBot.test(author);
+    if (edited) {
+      edit(ends, before, after, author);
+    } else {
+      report(ends, after, author);
+    }
+  }
+
   /** As {@link #report}, for one of several edges reported together. */
   public void reportInBatch(
       final EdgeEnds ends, final LineageDetails details, final String author) {

@@ -87,6 +87,32 @@ class LineageFactsIT {
   }
 
   @Test
+  void aMappingRemovedInTheUi_leavesEverySource(final TestNamespace ns) {
+    final Tables edge = tables(ns);
+    report(edge, mapped(edge).withSource(Source.QUERY_LINEAGE));
+    report(edge, mapped(edge).withSource(Source.VIEW_LINEAGE));
+
+    report(
+        edge, new LineageDetails().withSource(Source.VIEW_LINEAGE).withColumnsLineage(List.of()));
+
+    assertEquals(List.of("2 - alone 0", "3 - alone 0"), facts(edge));
+  }
+
+  @Test
+  void aMappingAConnectorNoLongerReports_staysWithTheOtherSource(final TestNamespace ns) {
+    final Tables edge = tables(ns);
+    report(SdkClients.botClient(), edge, mapped(edge).withSource(Source.QUERY_LINEAGE));
+    report(SdkClients.botClient(), edge, mapped(edge).withSource(Source.VIEW_LINEAGE));
+
+    report(
+        SdkClients.botClient(),
+        edge,
+        new LineageDetails().withSource(Source.VIEW_LINEAGE).withColumnsLineage(List.of()));
+
+    assertEquals(List.of("2 - alone 0", "3 - alone 1"), facts(edge));
+  }
+
+  @Test
   void aDeletedPipeline_takesWhatItReported_andLeavesWhatOnlyNamedIt(final TestNamespace ns) {
     final Tables edge = tables(ns);
     final Pipeline reporting = pipeline(ns, "reporting");

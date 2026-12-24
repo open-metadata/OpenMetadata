@@ -271,7 +271,26 @@ public class LineageRepository {
       AddLineage addLineage,
       String updatedBy,
       Consumer<EntityReference> authorizeNewlyLinkedPipeline) {
-    addLineage(addLineage, updatedBy, authorizeNewlyLinkedPipeline, LineageWriter::report);
+    addLineage(
+        addLineage,
+        updatedBy,
+        authorizeNewlyLinkedPipeline,
+        (tables, edge) -> tables.report(edge.ends(), edge.after(), edge.author()));
+  }
+
+  /**
+   * Writes an edge sent whole to the REST API. A connector reports edges that way, and the UI saves
+   * an edit that way; {@link LineageWriter#put} tells them apart.
+   */
+  public void putLineage(
+      final AddLineage addLineage,
+      final String updatedBy,
+      final Consumer<EntityReference> authorizeNewlyLinkedPipeline) {
+    addLineage(
+        addLineage,
+        updatedBy,
+        authorizeNewlyLinkedPipeline,
+        (tables, edge) -> tables.put(edge.ends(), edge.before(), edge.after(), edge.author()));
   }
 
   /**
@@ -282,7 +301,11 @@ public class LineageRepository {
       final AddLineage addLineage,
       final String updatedBy,
       final Consumer<EntityReference> authorizeNewlyLinkedPipeline) {
-    addLineage(addLineage, updatedBy, authorizeNewlyLinkedPipeline, LineageWriter::reportInBatch);
+    addLineage(
+        addLineage,
+        updatedBy,
+        authorizeNewlyLinkedPipeline,
+        (tables, edge) -> tables.reportInBatch(edge.ends(), edge.after(), edge.author()));
   }
 
   private void addLineage(
@@ -297,10 +320,14 @@ public class LineageRepository {
         });
   }
 
+  /** {@code before} is null when the edge is new. */
+  private record WrittenEdge(
+      EdgeEnds ends, LineageDetails before, LineageDetails after, String author) {}
+
   /** How a written edge is stated in the lineage tables. */
   @FunctionalInterface
   private interface TableReport {
-    void to(LineageWriter tables, EdgeEnds ends, LineageDetails details, String author);
+    void to(LineageWriter tables, WrittenEdge edge);
   }
 
   /**
@@ -350,8 +377,9 @@ public class LineageRepository {
             to.getType(),
             Relationship.UPSTREAM.ordinal(),
             detailsJson);
-    LineageStores.writeTables(
-        tables -> report.to(tables, new EdgeEnds(from, to), lineageDetails, updatedBy));
+    final WrittenEdge written =
+        new WrittenEdge(new EdgeEnds(from, to), priorDetails, lineageDetails, updatedBy);
+    LineageStores.writeTables(tables -> report.to(tables, written));
     addLineageToSearch(from, to, lineageDetails);
 
     // Direct invalidation of cached lineage rooted at either endpoint of the new edge.
