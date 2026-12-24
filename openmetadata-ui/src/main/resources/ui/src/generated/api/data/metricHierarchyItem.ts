@@ -873,6 +873,7 @@ export enum MetricType {
 export enum UnitOfMeasurement {
     Count = "COUNT",
     Dollars = "DOLLARS",
+    Euros = "EUROS",
     Events = "EVENTS",
     Other = "OTHER",
     Percentage = "PERCENTAGE",

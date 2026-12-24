@@ -4568,7 +4568,7 @@ om:hasTopicConfig a rdf:Property ;
 om:hasUnitOfMeasurement a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "hasUnitOfMeasurement" ;
-    rdfs:comment "Unit of measurement for the metric. Set on om:Metric. One of: COUNT, DOLLARS, PERCENTAGE, TIMESTAMP, SIZE, REQUESTS, EVENTS, TRANSACTIONS, OTHER." ;
+    rdfs:comment "Unit of measurement for the metric. Set on om:Metric. One of: COUNT, DOLLARS, EUROS, PERCENTAGE, TIMESTAMP, SIZE, REQUESTS, EVENTS, TRANSACTIONS, OTHER." ;
     rdfs:domain om:Metric ;
     rdfs:range xsd:string .
 

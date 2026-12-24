@@ -69,6 +69,7 @@ describe('getSortedOptions', () => {
       { key: 'SIZE', label: 'SIZE', value: 'SIZE' },
       { key: 'COUNT', label: 'COUNT', value: 'COUNT' },
       { key: 'DOLLARS', label: 'DOLLARS', value: 'DOLLARS' },
+      { key: 'EUROS', label: 'EUROS', value: 'EUROS' },
       { key: 'EVENTS', label: 'EVENTS', value: 'EVENTS' },
       { key: 'OTHER', label: 'OTHER', value: 'OTHER' },
       { key: 'PERCENTAGE', label: 'PERCENTAGE', value: 'PERCENTAGE' },

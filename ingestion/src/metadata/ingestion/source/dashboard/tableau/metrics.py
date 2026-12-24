@@ -103,7 +103,8 @@ def formula_aggregation(formula: str | None) -> str | None:
 
 def map_unit_of_measurement(default_format: str | None) -> UnitOfMeasurement | None:
     """Unit from Tableau's number format string: ``p0.00%`` is a percentage, ``c"$"#,##0``
-    is currency. ``DOLLARS`` is the enum's only currency, so other currencies stay unset."""
+    is currency. Other currencies stay unset for now, including euros
+    (ADR:2026-12-23-euros-is-a-built-in-metric-unit)."""
     fmt = default_format or ""
     if fmt.startswith("p"):
         return UnitOfMeasurement.PERCENTAGE

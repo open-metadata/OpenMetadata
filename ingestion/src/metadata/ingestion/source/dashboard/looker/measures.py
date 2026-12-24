@@ -80,8 +80,9 @@ _METRIC_TYPE_BY_MEASURE_TYPE = {
 
 # `value_format_name` is a named Looker format. Only the families that carry an unambiguous
 # unit are mapped; `decimal_2` and friends say how to render a number, not what it measures.
-# `DOLLARS` is the enum's only currency, so a pound- or euro-denominated measure is OTHER with
-# the currency preserved in `customUnitOfMeasurement` rather than being relabelled as dollars.
+# A pound- or euro-denominated measure is OTHER with the currency preserved in
+# `customUnitOfMeasurement` rather than being relabelled as dollars. EUR has an enum member
+# now (ADR:2026-12-23-euros-is-a-built-in-metric-unit); moving this mapping onto it is a follow-up.
 _UNIT_BY_VALUE_FORMAT_PREFIX: tuple[tuple[str, UnitOfMeasurement, str | None], ...] = (
     ("usd", UnitOfMeasurement.DOLLARS, None),
     ("gbp", UnitOfMeasurement.OTHER, "GBP"),
