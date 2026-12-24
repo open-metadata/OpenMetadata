@@ -4,7 +4,7 @@ import { Label } from '@/components/base/input/label';
 import { TextAreaBase } from '@/components/base/textarea/textarea';
 import { cx } from '@/utils/cx';
 import { Eye, EyeOff, UploadCloud01 } from '../../../icons';
-import { forwardRef, useState } from 'react';
+import { forwardRef, useId, useState } from 'react';
 import { FileTrigger } from 'react-aria-components';
 import { InputBase, TextField, type InputBaseProps } from './input';
 
@@ -59,6 +59,8 @@ export const PasswordInput = forwardRef<
   const [showPassword, setShowPassword] = useState(false);
   const { onChange, isRequired, isDisabled, isInvalid, value } = props;
 
+  const labelId = useId();
+
   const handleFileSelect = (files: FileList | null) => {
     if (files?.[0] && onChange) {
       files[0].text().then((content) => onChange(content));
@@ -85,6 +87,7 @@ export const PasswordInput = forwardRef<
       <div className="tw:flex tw:w-full tw:items-center tw:justify-between tw:gap-2">
         {label && (
           <Label
+            id={labelId}
             isRequired={
               hideRequiredIndicator ? !hideRequiredIndicator : isRequired
             }>
@@ -112,8 +115,15 @@ export const PasswordInput = forwardRef<
     <div className="tw:flex tw:h-max tw:w-full tw:flex-col tw:items-start tw:justify-start tw:gap-1.5">
       {labelRow}
       <TextField
-        aria-label={label ? undefined : placeholder}
         {...props}
+        aria-label={
+          props['aria-label'] ??
+          (label || props['aria-labelledby'] ? undefined : placeholder)
+        }
+        aria-labelledby={
+          props['aria-labelledby'] ??
+          (label && !props['aria-label'] ? labelId : undefined)
+        }
         value={value ?? ''}>
         {multiline ? (
           <div className="tw:relative tw:w-full">

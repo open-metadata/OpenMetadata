@@ -66,6 +66,7 @@ import static org.openmetadata.service.resources.tags.TagLabelUtil.checkDisabled
 import static org.openmetadata.service.resources.tags.TagLabelUtil.checkMutuallyExclusive;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.checkMutuallyExclusiveForUserAppliedTags;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.populateTagLabel;
+import static org.openmetadata.service.search.SearchConstants.TAGS_FQN;
 import static org.openmetadata.service.security.DefaultAuthorizer.getSubjectContext;
 import static org.openmetadata.service.util.EntityUtil.compareTagLabel;
 import static org.openmetadata.service.util.EntityUtil.entityReferenceListMatch;
@@ -4602,9 +4603,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   private static List<EntityReference> findTaggedEntitiesPage(String tagFqn, int from) {
     List<EntityReference> page;
     try {
-      page =
-          ReindexingUtil.findReferenceInElasticSearchAcrossAllIndexes(
-              "tags.tagFQN", ReindexingUtil.escapeQueryStringPhrase(tagFqn), from);
+      page = ReindexingUtil.findReferenceInElasticSearchAcrossAllIndexes(TAGS_FQN, tagFqn, from);
     } catch (Exception e) {
       LOG.warn("Search-based cache invalidation failed for tag={}", tagFqn, e);
       page = List.of();

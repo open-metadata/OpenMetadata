@@ -148,7 +148,7 @@ def postgres_session():
 
 @pytest.fixture(scope="module")
 def mysql_session():
-    with MySqlContainer(image=mysql_source_image(), dbname="test_missing_count") as container:
+    with MySqlContainer(image=mysql_source_image(), dialect="pymysql", dbname="test_missing_count") as container:
         engine = create_engine(container.get_connection_url())
         session = _seed(engine)
         yield session

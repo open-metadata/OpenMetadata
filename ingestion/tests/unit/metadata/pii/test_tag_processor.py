@@ -13,7 +13,8 @@ Unit tests for Tag Processor
 """
 
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+from uuid import uuid4
 
 import pytest
 from dirty_equals import Contains, HasAttributes, IsFloat, IsInstance, IsUUID
@@ -42,10 +43,12 @@ from metadata.generated.schema.entity.classification.classification import (
     Classification,
 )
 from metadata.generated.schema.entity.classification.tag import Tag
-from metadata.generated.schema.entity.data.table import Column, ColumnName, DataType
+from metadata.generated.schema.entity.data.table import Column, ColumnName, DataType, Table
 from metadata.generated.schema.entity.services.connections.metadata.openMetadataConnection import (
     OpenMetadataConnection,
 )
+from metadata.generated.schema.entity.services.ingestionPipelines.ingestionPipeline import PipelineState, PipelineStatus
+from metadata.generated.schema.entity.services.serviceType import ServiceType
 from metadata.generated.schema.metadataIngestion.databaseServiceAutoClassificationPipeline import (
     DatabaseServiceAutoClassificationPipeline,
 )
@@ -81,6 +84,33 @@ from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.pii.algorithms.tag_scoring import ScoreTagsForColumnService
 from metadata.pii.models import ScoredTag
 from metadata.pii.tag_processor import TagProcessor
+from metadata.sampler.models import SamplerResponse
+from metadata.workflow.base import BaseWorkflow
+
+
+class _TagProcessorWorkflow(BaseWorkflow):
+    def __init__(self, config, processor, record):
+        self.processor = processor
+        self.record = record
+        self.result = None
+        super().__init__(config, config.workflowConfig, ServiceType.Database)
+
+    @classmethod
+    def create(cls, config_dict):
+        raise NotImplementedError
+
+    def post_init(self):
+        pass
+
+    def execute_internal(self):
+        if self.record is not None:
+            self.result = self.processor.run(self.record)
+
+    def get_failures(self):
+        return self.processor.status.failures
+
+    def workflow_steps(self):
+        return [self.processor]
 
 
 class TestTagProcessor:
@@ -204,9 +234,9 @@ class TestTagProcessor:
         assert tag_label.state is State.Suggested
         assert tag_label.labelType is LabelType.Generated
 
-    @pytest.mark.parametrize("malformed_spi", [True, False])
+    @pytest.mark.parametrize(("malformed_spi", "sample_table"), [(True, True), (True, False), (False, True)])
     def test_real_sdk_parsing_classifies_acct_num_beside_malformed_spi(
-        self, workflow_config, pii_classification, malformed_spi
+        self, workflow_config, pii_classification, malformed_spi, sample_table
     ) -> None:
         pattern = PatternFactory.create(name="acct-num", regex="ACCT_NUM", score=0.85)
         pii_recognizer = RecognizerFactory.create(
@@ -229,10 +259,18 @@ class TestTagProcessor:
         sdk = object.__new__(OpenMetadata)
         sdk.client = Mock()
         sdk._use_raw_data = False
-        sdk.client.get.side_effect = [
-            {"data": [pii_classification.model_dump(mode="json", exclude_none=True)], "paging": {"total": 1}},
-            {"data": [pii_tag.model_dump(mode="json", exclude_none=True), spi], "paging": {"total": 2}},
-        ]
+        pages = {
+            "/classifications": {
+                "data": [pii_classification.model_dump(mode="json", exclude_none=True)],
+                "paging": {"total": 1},
+            },
+            "/tags": {"data": [pii_tag.model_dump(mode="json", exclude_none=True), spi], "paging": {"total": 2}},
+        }
+
+        def get(path, **_kwargs):
+            return pages.get(path.split("?")[0])
+
+        sdk.client.get.side_effect = get
         workflow_config.source.sourceConfig.config.confidence = 80
         nlp_engine = Mock(spec=NlpEngine)
         nlp_engine.process_text.return_value = SimpleNamespace(tokens=[], tokens_indices=[], lemmas=[], entities=[])
@@ -250,8 +288,40 @@ class TestTagProcessor:
         column = Column(
             name=ColumnName(root="ACCT_NUM"), fullyQualifiedName="svc.db.table.ACCT_NUM", dataType=DataType.VARCHAR
         )
-        labels = processor.create_column_tag_labels(column, [])
-        assert [label.tagFQN.root for label in labels] == ["PII.PII"]
+        record = (
+            SamplerResponse(entity=Table(id=uuid4(), name="table", fullyQualifiedName="svc.db.table", columns=[column]))
+            if sample_table
+            else None
+        )
+        workflow_config.ingestionPipelineFQN = "svc.classification"
+        pipeline = SimpleNamespace(fullyQualifiedName=SimpleNamespace(root="svc.classification"))
+        with (
+            patch("metadata.workflow.base.create_ometa_client", return_value=sdk),
+            patch.object(sdk, "get_by_name", return_value=pipeline),
+            patch.object(sdk, "log_server_version"),
+        ):
+            workflow = _TagProcessorWorkflow(workflow_config, processor, record)
+            workflow.execute()
+
+        [status_upload] = [
+            call
+            for call in sdk.client.put.call_args_list
+            if call.args[0].endswith("/svc.classification/pipelineStatus") and call.kwargs.get("retries") == 0
+        ]
+        saved = PipelineStatus.model_validate_json(status_upload.kwargs["data"])
+        assert saved.pipelineState is PipelineState.success
+        (summary,) = saved.status.root
+        assert summary.records == int(sample_table)
+        assert summary.warnings == int(malformed_spi)
+        assert summary.errors == 0
+        assert not summary.failures
+        assert processor.status.warnings == (
+            [{"PII.SPI": "Could not load auto-classification tag PII.SPI. Review its definition."}]
+            if malformed_spi
+            else []
+        )
+        if sample_table:
+            assert [tag.tag_label.tagFQN.root for tag in workflow.result.column_tags] == ["PII.PII"]
 
     def test_skip_column_with_existing_pii_tag(self, processor: TagProcessor) -> None:
         """Test that columns with existing PII tags are skipped"""

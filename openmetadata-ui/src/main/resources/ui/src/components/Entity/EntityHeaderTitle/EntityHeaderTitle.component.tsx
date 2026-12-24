@@ -265,6 +265,7 @@ const EntityHeaderTitle = ({
     <Link
       className="no-underline d-inline-block w-max-full tw:min-w-0 entity-header-title-link"
       data-testid="entity-link"
+      rel={openEntityInNewPage ? 'noopener noreferrer' : undefined}
       target={openEntityInNewPage ? '_blank' : '_self'}
       to={link}
       onClick={(e) => e.stopPropagation()}>

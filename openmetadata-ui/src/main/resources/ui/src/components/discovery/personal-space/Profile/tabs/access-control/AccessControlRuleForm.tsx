@@ -341,6 +341,7 @@ const AccessControlRuleForm: FC<AccessControlRuleFormProps> = ({
             <Box direction="col" gap={1}>
               <FormItemLabel required label={t('label.resource-plural')} />
               <Autocomplete
+                aria-label={t('label.resource-plural')}
                 data-testid="resources"
                 items={resourceItems}
                 maxVisibleItems={5}
@@ -390,6 +391,7 @@ const AccessControlRuleForm: FC<AccessControlRuleFormProps> = ({
             <Box direction="col" gap={1}>
               <FormItemLabel required label={t('label.operation-plural')} />
               <Autocomplete
+                aria-label={t('label.operation-plural')}
                 data-testid="operations"
                 items={operationItems}
                 maxVisibleItems={5}
@@ -430,6 +432,7 @@ const AccessControlRuleForm: FC<AccessControlRuleFormProps> = ({
             <Box direction="col" gap={1}>
               <FormItemLabel required label={t('label.effect')} />
               <Select
+                aria-label={t('label.effect')}
                 data-testid="effect"
                 items={EFFECT_ITEMS}
                 placeholder={t('label.select-field', {
@@ -465,6 +468,7 @@ const AccessControlRuleForm: FC<AccessControlRuleFormProps> = ({
           <Select.ComboBox
             allowsCustomValue
             allowsEmptyCollection
+            aria-label={t('label.condition')}
             data-testid="condition"
             inputValue={form.watch('condition') ?? ''}
             items={conditionOptions}

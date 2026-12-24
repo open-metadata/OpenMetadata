@@ -9,9 +9,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doNothing;
@@ -34,7 +36,12 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.TreeMap;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -78,16 +85,20 @@ import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.Relationship;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.PipelineServiceClientInterface;
 import org.openmetadata.sdk.RunOptions;
 import org.openmetadata.sdk.exception.IngestionRunnerUnavailableException;
 import org.openmetadata.sdk.exception.PipelineServiceClientException;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.clients.pipeline.MeteredPipelineServiceClient;
+import org.openmetadata.service.clients.pipeline.noop.NoopClient;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.logstorage.LogStorageInterface;
 import org.openmetadata.service.secrets.SecretsManager;
 import org.openmetadata.service.secrets.SecretsManagerFactory;
 import org.openmetadata.service.util.AsyncService;
+import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.OpenMetadataConnectionBuilder;
 import org.openmetadata.service.util.RestUtil;
 import org.slf4j.LoggerFactory;
@@ -332,6 +343,406 @@ class IngestionPipelineRepositoryTest {
     assertFalse(cleanupRepository.forceDelete("admin", target.getId()).wasRunnerCleanupSkipped());
   }
 
+  @Test
+  void softDeleteAndRestorePauseAndResumeTheScheduleButKeepTheStoredFlag() {
+    final IngestionPipeline pipeline = createBasicPipeline().withEnabled(true).withDeployed(true);
+    final PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
+    final IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
+    final ArgumentCaptor<IngestionPipeline> sent = ArgumentCaptor.forClass(IngestionPipeline.class);
+
+    scheduleRepository.setScheduleRunning(pipeline, false);
+    scheduleRepository.setScheduleRunning(pipeline, true);
+
+    verify(runner, times(2)).toggleIngestion(sent.capture());
+    assertTrue(sent.getAllValues().get(0).getEnabled(), "an enabled copy is what pauses");
+    assertFalse(sent.getAllValues().get(1).getEnabled(), "a disabled copy is what resumes");
+    assertTrue(pipeline.getEnabled(), "the stored flag still says the user wants it running");
+  }
+
+  @Test
+  void aSoftDeleteHandsTheRunnerThePipelineWithItsService() {
+    final PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
+    final IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
+    final IngestionPipeline pipeline = pausablePipeline(true);
+    stubLoadWithService(scheduleRepository, pipeline);
+
+    scheduleRepository.softDeleteAdditionalChildren(pipeline.getId(), "admin");
+
+    final ArgumentCaptor<IngestionPipeline> sent = ArgumentCaptor.forClass(IngestionPipeline.class);
+    verify(runner).toggleIngestion(sent.capture());
+    assertNotNull(sent.getValue().getService(), "Argo names the schedule after the service");
+  }
+
+  @Test
+  void aRestoreHandsTheRunnerThePipelineWithItsService() {
+    final PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
+    final IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
+    final IngestionPipeline pipeline = pausablePipeline(false);
+    stubLoadWithService(scheduleRepository, pipeline);
+
+    scheduleRepository.postRestore(new IngestionPipeline().withId(pipeline.getId()));
+
+    final ArgumentCaptor<IngestionPipeline> sent = ArgumentCaptor.forClass(IngestionPipeline.class);
+    verify(runner).toggleIngestion(sent.capture());
+    assertNotNull(sent.getValue().getService(), "Argo names the schedule after the service");
+    assertFalse(sent.getValue().getEnabled(), "a disabled copy is what resumes");
+  }
+
+  @Test
+  void onlyADeployedEnabledPipelineIsPausedAndARunnerFailureNeverFailsTheDelete() {
+    final PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
+    final IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
+
+    scheduleRepository.setScheduleRunning(
+        createBasicPipeline().withEnabled(false).withDeployed(true), false);
+    scheduleRepository.setScheduleRunning(
+        createBasicPipeline().withEnabled(true).withDeployed(false), false);
+    verify(runner, never()).toggleIngestion(any());
+
+    final IngestionPipeline deployed = createBasicPipeline().withEnabled(true).withDeployed(true);
+    doThrow(new IngestionRunnerUnavailableException("runner unavailable"))
+        .when(runner)
+        .toggleIngestion(any());
+    assertDoesNotThrow(() -> scheduleRepository.setScheduleRunning(deployed, false));
+  }
+
+  @Test
+  void aPauseThatLandsAfterARestoreLeavesTheScheduleRunning() {
+    final PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
+    final IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
+    final IngestionPipeline restored =
+        createBasicPipeline()
+            .withId(UUID.randomUUID())
+            .withEnabled(true)
+            .withDeployed(true)
+            .withDeleted(false);
+    doReturn(restored)
+        .when(scheduleRepository)
+        .get(isNull(), eq(restored.getId()), any(Fields.class), any(Include.class), anyBoolean());
+
+    scheduleRepository.syncSchedule(restored.getId(), false);
+
+    verify(runner, never()).toggleIngestion(any());
+  }
+
+  @Test
+  void aPauseThatReachesTheRunnerAfterARestoreHasResumedIsUndone() {
+    final PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
+    final IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
+    final AtomicReference<IngestionPipeline> stored = storedPipeline(scheduleRepository, true);
+    final UUID id = stored.get().getId();
+    final AtomicBoolean scheduleRunning = new AtomicBoolean(true);
+    final Runnable restore =
+        () -> {
+          stored.set(JsonUtils.deepCopy(stored.get(), IngestionPipeline.class).withDeleted(false));
+          scheduleRepository.syncSchedule(id, true);
+        };
+    stubStatefulRunner(runner, scheduleRunning, restore);
+
+    scheduleRepository.syncSchedule(id, false);
+
+    assertTrue(scheduleRunning.get(), "the restored pipeline's schedule ends up running");
+  }
+
+  @Test
+  void aPipelineFlippedDuringEveryCallStopsAfterTheLastPass() {
+    final PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
+    final IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
+    final AtomicReference<IngestionPipeline> stored = storedPipeline(scheduleRepository, true);
+    doAnswer(
+            invocation -> {
+              final IngestionPipeline current = stored.get();
+              stored.set(
+                  JsonUtils.deepCopy(current, IngestionPipeline.class)
+                      .withDeleted(!Boolean.TRUE.equals(current.getDeleted())));
+              return new PipelineServiceClientResponse().withCode(500);
+            })
+        .when(runner)
+        .toggleIngestion(any());
+
+    scheduleRepository.syncSchedule(stored.get().getId(), false);
+
+    verify(runner, times(IngestionPipelineRepository.MAX_SCHEDULE_PASSES)).toggleIngestion(any());
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("schedulesBeforeDelete")
+  void aRestoreResumesOnlyAScheduleTheDeletePaused(
+      final String scheduleBeforeDelete,
+      final boolean runningBefore,
+      final boolean runnerReportsState,
+      final boolean runningAfterRestore) {
+    final PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
+    final IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
+    final AtomicReference<IngestionPipeline> stored = storedPipeline(scheduleRepository, false);
+    final AtomicBoolean scheduleRunning = new AtomicBoolean(runningBefore);
+    stubRunnerReportingState(runner, scheduleRunning, runnerReportsState);
+
+    softDeleteThenRestore(scheduleRepository, stored, 1);
+
+    assertEquals(runningAfterRestore, scheduleRunning.get(), scheduleBeforeDelete);
+  }
+
+  static Stream<Arguments> schedulesBeforeDelete() {
+    return Stream.of(
+        Arguments.of("a running schedule is resumed", true, true, true),
+        Arguments.of("a DAG created paused or paused by hand stays paused", false, true, false),
+        Arguments.of("a runner that cannot tell resumes it, as before", false, false, true));
+  }
+
+  @Test
+  void aCascadeRepeatOfThePauseKeepsWhatTheFirstPauseFound() {
+    final PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
+    final IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
+    final AtomicReference<IngestionPipeline> stored = storedPipeline(scheduleRepository, false);
+    final AtomicBoolean scheduleRunning = new AtomicBoolean(true);
+    stubRunnerReportingState(runner, scheduleRunning, true);
+
+    softDeleteThenRestore(scheduleRepository, stored, 2);
+
+    assertTrue(scheduleRunning.get(), "the repeat found it paused by the first pause, not before");
+  }
+
+  @Test
+  void aRepeatOfTheRestoreKeepsAScheduleThatWasPausedBefore() {
+    final PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
+    final IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
+    final AtomicReference<IngestionPipeline> stored = storedPipeline(scheduleRepository, false);
+    final AtomicBoolean scheduleRunning = new AtomicBoolean(false);
+    stubRunnerReportingState(runner, scheduleRunning, true);
+
+    softDeleteThenRestore(scheduleRepository, stored, 1, 2);
+
+    assertFalse(
+        scheduleRunning.get(), "a cascade restore runs the hook again; it must stay paused");
+  }
+
+  @Test
+  void aFirstPauseThatFailedButWasAppliedStillCountsAsTheFirst() {
+    final PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
+    final IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
+    final AtomicReference<IngestionPipeline> stored = storedPipeline(scheduleRepository, false);
+    final AtomicBoolean scheduleRunning = new AtomicBoolean(true);
+    stubRunnerReportingState(runner, scheduleRunning, true, 500, () -> {});
+
+    softDeleteThenRestore(scheduleRepository, stored, 2);
+
+    assertTrue(scheduleRunning.get(), "the timed-out first pause, not the repeat, decides");
+  }
+
+  @Test
+  void aRepeatPauseThatFindsTheScheduleRunningRecordsRunning() {
+    final PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
+    final IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
+    final AtomicReference<IngestionPipeline> stored = storedPipeline(scheduleRepository, true);
+    final AtomicBoolean scheduleRunning = new AtomicBoolean(false);
+    stubRunnerReportingState(runner, scheduleRunning, true);
+    final UUID id = stored.get().getId();
+    scheduleRepository.syncSchedule(id, false);
+    // A slow resume from the previous restore lands after this delete's first pause.
+    scheduleRunning.set(true);
+    scheduleRepository.syncSchedule(id, false);
+    stored.set(JsonUtils.deepCopy(stored.get(), IngestionPipeline.class).withDeleted(false));
+
+    scheduleRepository.syncSchedule(id, true);
+
+    assertTrue(scheduleRunning.get(), "a pause that found it running outranks the first's paused");
+  }
+
+  @Test
+  void theFirstPauseLandingLastDoesNotHideAConcurrentPauseThatFoundItRunning() {
+    final PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
+    final IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
+    final AtomicReference<IngestionPipeline> stored = storedPipeline(scheduleRepository, true);
+    final AtomicBoolean scheduleRunning = new AtomicBoolean(true);
+    final UUID id = stored.get().getId();
+    // While the first pause is at the runner, a cascade's pause of the same delete lands first.
+    stubRunnerReportingState(
+        runner, scheduleRunning, true, 200, () -> scheduleRepository.syncSchedule(id, false));
+    scheduleRepository.syncSchedule(id, false);
+    stored.set(JsonUtils.deepCopy(stored.get(), IngestionPipeline.class).withDeleted(false));
+
+    scheduleRepository.syncSchedule(id, true);
+
+    assertTrue(scheduleRunning.get(), "the cascade found it running, so the restore resumes it");
+  }
+
+  @Test
+  void aLaterDeleteReplacesWhatAnEarlierOneFound() {
+    final PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
+    final IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
+    final AtomicReference<IngestionPipeline> stored = storedPipeline(scheduleRepository, false);
+    final AtomicBoolean scheduleRunning = new AtomicBoolean(false);
+    stubRunnerReportingState(runner, scheduleRunning, true);
+    softDeleteThenRestore(scheduleRepository, stored, 1);
+    scheduleRunning.set(true);
+
+    softDeleteThenRestore(scheduleRepository, stored, 1);
+
+    assertTrue(scheduleRunning.get(), "resumed by hand after the first restore, so it runs again");
+  }
+
+  /** Soft deletes the stored pipeline, pausing it {@code pauses} times as a cascade can, then restores it. */
+  private static void softDeleteThenRestore(
+      final IngestionPipelineRepository repository,
+      final AtomicReference<IngestionPipeline> stored,
+      final int pauses) {
+    softDeleteThenRestore(repository, stored, pauses, 1);
+  }
+
+  /**
+   * Soft deletes the stored pipeline (a new version, as every delete writes), pausing it {@code
+   * pauses} times as a cascade can, then restores it {@code restores} times.
+   */
+  private static void softDeleteThenRestore(
+      final IngestionPipelineRepository repository,
+      final AtomicReference<IngestionPipeline> stored,
+      final int pauses,
+      final int restores) {
+    final UUID id = stored.get().getId();
+    final IngestionPipeline live = stored.get();
+    stored.set(
+        JsonUtils.deepCopy(live, IngestionPipeline.class)
+            .withDeleted(true)
+            .withVersion(live.getVersion() + 0.1));
+    IntStream.range(0, pauses).forEach(pause -> repository.syncSchedule(id, false));
+    stored.set(JsonUtils.deepCopy(stored.get(), IngestionPipeline.class).withDeleted(false));
+    IntStream.range(0, restores).forEach(restore -> repository.syncSchedule(id, true));
+  }
+
+  private static void stubRunnerReportingState(
+      final PipelineServiceClientInterface runner,
+      final AtomicBoolean scheduleRunning,
+      final boolean reportsState) {
+    stubRunnerReportingState(runner, scheduleRunning, reportsState, 200, () -> {});
+  }
+
+  /**
+   * A runner holding one schedule, set from the flag it is given, that reports the state it found
+   * only when {@code reportsState} (an older Airflow plugin does not). Its first reply carries
+   * {@code firstReplyCode}, so a call can fail as a timeout does after the change was applied, and
+   * runs {@code whileFirstCallIsInFlight} before the first call takes effect.
+   */
+  private static void stubRunnerReportingState(
+      final PipelineServiceClientInterface runner,
+      final AtomicBoolean scheduleRunning,
+      final boolean reportsState,
+      final int firstReplyCode,
+      final Runnable whileFirstCallIsInFlight) {
+    final AtomicBoolean firstCall = new AtomicBoolean(true);
+    doAnswer(
+            invocation -> {
+              final boolean first = firstCall.getAndSet(false);
+              if (first) {
+                whileFirstCallIsInFlight.run();
+              }
+              final boolean wasRunning = scheduleRunning.get();
+              scheduleRunning.set(
+                  !Boolean.TRUE.equals(invocation.<IngestionPipeline>getArgument(0).getEnabled()));
+              return new PipelineServiceClientResponse()
+                  .withCode(first ? firstReplyCode : 200)
+                  .withWasRunning(reportsState ? wasRunning : null);
+            })
+        .when(runner)
+        .toggleIngestion(any());
+  }
+
+  /** A deployed pipeline the user has enabled, so the schedule is paused and resumed. */
+  private static IngestionPipeline pausablePipeline(final boolean deleted) {
+    return createBasicPipeline()
+        .withId(UUID.randomUUID())
+        .withEnabled(true)
+        .withDeployed(true)
+        .withDeleted(deleted)
+        .withVersion(0.1);
+  }
+
+  /** Stubs the load the schedule sync makes, answering only one that asks for the service. */
+  private static void stubLoadWithService(
+      final IngestionPipelineRepository repository, final IngestionPipeline pipeline) {
+    doReturn(pipeline)
+        .when(repository)
+        .get(
+            isNull(),
+            eq(pipeline.getId()),
+            argThat((Fields fields) -> fields.contains(Entity.FIELD_SERVICE)),
+            any(Include.class),
+            anyBoolean());
+  }
+
+  /** Keeps the pipeline the repository loads, so a test can change it between two loads. */
+  private static AtomicReference<IngestionPipeline> storedPipeline(
+      final IngestionPipelineRepository repository, final boolean deleted) {
+    final AtomicReference<IngestionPipeline> stored =
+        new AtomicReference<>(pausablePipeline(deleted));
+    doAnswer(invocation -> JsonUtils.deepCopy(stored.get(), IngestionPipeline.class))
+        .when(repository)
+        .get(
+            isNull(),
+            eq(stored.get().getId()),
+            any(Fields.class),
+            any(Include.class),
+            anyBoolean());
+    return stored;
+  }
+
+  /**
+   * A runner that sets the schedule from the flag it is given, as every runner does, and runs
+   * {@code whileFirstPauseIsInFlight} before its first pause takes effect.
+   */
+  private static void stubStatefulRunner(
+      final PipelineServiceClientInterface runner,
+      final AtomicBoolean scheduleRunning,
+      final Runnable whileFirstPauseIsInFlight) {
+    final AtomicBoolean firstPause = new AtomicBoolean(true);
+    doAnswer(
+            invocation -> {
+              final boolean resume =
+                  !Boolean.TRUE.equals(invocation.<IngestionPipeline>getArgument(0).getEnabled());
+              if (!resume && firstPause.getAndSet(false)) {
+                whileFirstPauseIsInFlight.run();
+              }
+              scheduleRunning.set(resume);
+              return new PipelineServiceClientResponse().withCode(200);
+            })
+        .when(runner)
+        .toggleIngestion(any());
+  }
+
+  @Test
+  void aNoopRunnerBehindTheMeteredClientIsNeverCalled() {
+    final NoopClient noRunner = mock(NoopClient.class);
+    final IngestionPipelineRepository scheduleRepository =
+        repositoryWithClient(new MeteredPipelineServiceClient(noRunner));
+
+    scheduleRepository.setScheduleRunning(
+        createBasicPipeline().withEnabled(true).withDeployed(true), false);
+
+    verify(noRunner, never()).toggleIngestion(any());
+  }
+
+  @Test
+  void aServerWithoutARunnerNeverTriesToPause() {
+    final NoopClient noRunner = mock(NoopClient.class);
+    final IngestionPipelineRepository scheduleRepository = repositoryWithClient(noRunner);
+
+    scheduleRepository.setScheduleRunning(
+        createBasicPipeline().withEnabled(true).withDeployed(true), false);
+
+    verify(noRunner, never()).toggleIngestion(any());
+  }
+
+  @Test
+  void aNamesakeOfADeployedPipelineIsNeverPaused() {
+    final PipelineServiceClientInterface airflow = runnerAddressingPipelinesByName(true);
+    final IngestionPipelineRepository namesakeRepository = repositoryWithDeployedPipeline(airflow);
+
+    namesakeRepository.setScheduleRunning(
+        namesakeOfTheDeployedPipeline().withEnabled(true).withDeployed(true), false);
+
+    verify(airflow, never()).toggleIngestion(any());
+  }
+
   private PipelineServiceClientInterface unavailableRunnerClient(IngestionPipeline pipeline) {
     PipelineServiceClientInterface pipelineServiceClient =
         mock(PipelineServiceClientInterface.class);
@@ -346,7 +757,45 @@ class IngestionPipelineRepositoryTest {
     IngestionPipelineRepository cleanupRepository =
         mock(IngestionPipelineRepository.class, Mockito.CALLS_REAL_METHODS);
     cleanupRepository.setPipelineServiceClient(pipelineServiceClient);
+    keepScheduleBeforeDeleteInMemory(cleanupRepository);
     return cleanupRepository;
+  }
+
+  /** Keeps what each delete's pause found in a map, standing in for the entity extension rows. */
+  private static void keepScheduleBeforeDeleteInMemory(
+      final IngestionPipelineRepository repository) {
+    final TreeMap<Double, IngestionPipelineRepository.ScheduleState> byDelete = new TreeMap<>();
+    doAnswer(
+            invocation -> {
+              final Double version = invocation.getArgument(1);
+              final boolean reserved =
+                  byDelete.ceilingKey(version) == null
+                      && byDelete.putIfAbsent(
+                              version, IngestionPipelineRepository.ScheduleState.UNKNOWN)
+                          == null;
+              if (reserved) {
+                byDelete.headMap(version).clear();
+              }
+              return reserved;
+            })
+        .when(repository)
+        .reserveScheduleBeforeDelete(any(), anyDouble());
+    doAnswer(invocation -> byDelete.put(invocation.getArgument(1), invocation.getArgument(2)))
+        .when(repository)
+        .recordScheduleBeforeDelete(any(), anyDouble(), any());
+    doAnswer(
+            invocation ->
+                Optional.ofNullable(byDelete.lastEntry()).map(Map.Entry::getValue).orElse(null))
+        .when(repository)
+        .latestScheduleBeforeDelete(any());
+    doAnswer(
+            invocation ->
+                byDelete.replace(
+                    invocation.getArgument(1),
+                    IngestionPipelineRepository.ScheduleState.UNKNOWN,
+                    IngestionPipelineRepository.ScheduleState.PAUSED))
+        .when(repository)
+        .recordPausedIfUnknown(any(), anyDouble());
   }
 
   private static final String DEPLOYED_PIPELINE_FQN = "warehouse.Warehouse Metadata";

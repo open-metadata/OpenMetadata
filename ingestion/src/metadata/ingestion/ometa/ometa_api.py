@@ -19,6 +19,7 @@ import traceback
 import types
 from collections import OrderedDict
 from collections.abc import Callable, Generator, Iterable
+from functools import partial
 from itertools import chain
 from typing import (
     Any,
@@ -697,12 +698,15 @@ class OpenMetadata(
         on_skip: Callable[[dict[str, Any], Exception], None] | None = None,
         *,
         retry_safe_get: bool = True,
+        log_skipped_entities: bool = True,
     ) -> EntityList[T]:
         """
         Helps us paginate over the collection
 
         Best-effort callers can disable GET-only status retries with
         ``retry_safe_get=False``; shared response and transport retries remain.
+        Set ``log_skipped_entities=False`` to suppress SDK diagnostics for
+        parse skips while still invoking ``on_skip``.
         """
 
         suffix = self.get_suffix(entity)
@@ -727,8 +731,9 @@ class OpenMetadata(
                 try:
                     entities.append(entity(**elmt))
                 except Exception as exc:
-                    logger.error(f"Error creating entity [{entity.__name__}]. Failed with exception {exc}")
-                    logger.debug(f"Can't create [{entity.__name__}] from [{elmt}]. Skipping.")
+                    if log_skipped_entities:
+                        logger.error(f"Error creating entity [{entity.__name__}]. Failed with exception {exc}")
+                        logger.debug(f"Can't create [{entity.__name__}] from [{elmt}]. Skipping.")
                     if on_skip:
                         on_skip(elmt, exc)
                     continue
@@ -749,6 +754,8 @@ class OpenMetadata(
         skip_on_failure: bool = False,
         include: str | None = None,
         on_skip: Callable[[dict[str, Any], Exception], None] | None = None,
+        *,
+        log_skipped_entities: bool = True,
     ) -> Iterable[T]:
         """
         Utility method that paginates over all EntityLists
@@ -757,11 +764,17 @@ class OpenMetadata(
         :param fields: Extra fields to return
         :param limit: Number of entities in each pagination
         :param params: Extra parameters, e.g., {"service": "serviceName"} to filter
+        :param log_skipped_entities: Emit SDK diagnostics for parse skips on each page
         :return: Generator that will be yielding all Entities
         """
 
+        # Preserve the default call shape for subclasses that override list_entities.
+        list_page = (
+            self.list_entities if log_skipped_entities else partial(self.list_entities, log_skipped_entities=False)
+        )
+
         # First batch of Entities
-        entity_list = self.list_entities(
+        entity_list = list_page(
             entity=entity,
             fields=fields,
             limit=limit,
@@ -774,7 +787,7 @@ class OpenMetadata(
 
         after = entity_list.after
         while after:
-            entity_list = self.list_entities(
+            entity_list = list_page(
                 entity=entity,
                 fields=fields,
                 limit=limit,
