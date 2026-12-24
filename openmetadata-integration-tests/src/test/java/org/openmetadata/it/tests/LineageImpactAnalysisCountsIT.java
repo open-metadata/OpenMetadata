@@ -266,6 +266,103 @@ public class LineageImpactAnalysisCountsIT {
     assertEquals(5, all.path("totalDownstreamEntities").asInt());
   }
 
+  /**
+   * A hard delete leaves the deleted asset's edge on its children's documents. The lineage of the
+   * asset it fed still reads without it, in both directions and in the pagination info.
+   */
+  @Test
+  void aHardDeletedParentLeavesTheLineageOfWhatItFedReadable() throws Exception {
+    Table up = table("hard_deleted_up", null);
+    Table middle = table("hard_deleted_middle", null);
+    Table down = table("hard_deleted_down", null);
+    try {
+      edge(up, middle);
+      edge(middle, down);
+      Awaitility.await("lineage of " + middle.getName() + " indexed")
+          .atMost(Duration.ofSeconds(60))
+          .pollInterval(Duration.ofMillis(500))
+          .ignoreExceptions()
+          .until(() -> upstreamOf(middle).size() == 1);
+
+      client.tables().delete(up.getId().toString(), Map.of("hardDelete", "true"));
+
+      Awaitility.await("the hard-deleted parent leaves the upstream page")
+          .atMost(Duration.ofSeconds(30))
+          .pollInterval(Duration.ofMillis(500))
+          .untilAsserted(() -> assertEquals(Map.of(), upstreamOf(middle)));
+      assertEquals(
+          Map.of(fqn(down), 1),
+          nodeDepths(entityCount(fqn(middle), "Downstream", 1, null), fqn(middle)));
+      assertEquals(
+          Map.of(0, 1), depthCounts(paginationInfo(fqn(middle), 1, 1).path("upstreamDepthInfo")));
+    } finally {
+      hardDeleteQuietly(down);
+      hardDeleteQuietly(middle);
+      hardDeleteQuietly(up);
+    }
+  }
+
+  /**
+   * Deleting an asset drops it from the next read of a lineage whose walk is cached: a soft-deleted
+   * child is no longer listed or counted, and a hard-deleted one is left off without an error.
+   */
+  @Test
+  void aDeletedAssetLeavesTheNextPageOfALineageAlreadyRead() throws Exception {
+    Table origin = table("cached_origin", null);
+    Table x = table("cached_x", null);
+    Table y = table("cached_y", null);
+    Table z = table("cached_z", null);
+    try {
+      edge(origin, x);
+      edge(origin, y);
+      edge(origin, z);
+      Awaitility.await("lineage of " + origin.getName() + " indexed")
+          .atMost(Duration.ofSeconds(60))
+          .pollInterval(Duration.ofMillis(500))
+          .ignoreExceptions()
+          .until(() -> downstreamOf(origin).size() == 3);
+
+      client.tables().delete(z.getId().toString());
+      Awaitility.await("the soft-deleted child leaves the page and the count")
+          .atMost(Duration.ofSeconds(30))
+          .pollInterval(Duration.ofMillis(500))
+          .untilAsserted(
+              () -> {
+                JsonNode page = entityCount(fqn(origin), "Downstream", 1, null);
+                assertEquals(Map.of(fqn(x), 1, fqn(y), 1), nodeDepths(page, fqn(origin)));
+                assertEquals(
+                    Map.of(0, 1, 1, 2),
+                    depthCounts(page.path("paginationInfo").path("downstreamDepthInfo")));
+              });
+
+      client.tables().delete(y.getId().toString(), Map.of("hardDelete", "true"));
+      Awaitility.await("the hard-deleted child leaves the page")
+          .atMost(Duration.ofSeconds(30))
+          .pollInterval(Duration.ofMillis(500))
+          .untilAsserted(() -> assertEquals(Map.of(fqn(x), 1), downstreamOf(origin)));
+    } finally {
+      for (Table table : List.of(x, y, z, origin)) {
+        hardDeleteQuietly(table);
+      }
+    }
+  }
+
+  private Map<String, Integer> upstreamOf(Table table) throws Exception {
+    return nodeDepths(entityCount(fqn(table), "Upstream", 1, null), fqn(table));
+  }
+
+  private Map<String, Integer> downstreamOf(Table table) throws Exception {
+    return nodeDepths(entityCount(fqn(table), "Downstream", 1, null), fqn(table));
+  }
+
+  private void hardDeleteQuietly(Table table) {
+    try {
+      client.tables().delete(table.getId().toString(), Map.of("hardDelete", "true"));
+    } catch (Exception ignored) {
+      // already gone
+    }
+  }
+
   /** Each impacted asset of a downstream export of {@code from}, with the sources it is fed by. */
   private Map<String, Set<String>> exportSources(
       Table from, String queryFilter, boolean includeDeleted) throws Exception {
@@ -370,6 +467,11 @@ public class LineageImpactAnalysisCountsIT {
   }
 
   private JsonNode paginationInfo(int upstreamDepth, int downstreamDepth) throws Exception {
+    return paginationInfo(fqn(root), upstreamDepth, downstreamDepth);
+  }
+
+  private JsonNode paginationInfo(String rootFqn, int upstreamDepth, int downstreamDepth)
+      throws Exception {
     return MAPPER.readTree(
         client
             .getHttpClient()
@@ -378,7 +480,7 @@ public class LineageImpactAnalysisCountsIT {
                 "/v1/lineage/getPaginationInfo",
                 null,
                 RequestOptions.builder()
-                    .queryParam("fqn", fqn(root))
+                    .queryParam("fqn", rootFqn)
                     .queryParam("type", "table")
                     .queryParam("upstreamDepth", String.valueOf(upstreamDepth))
                     .queryParam("downstreamDepth", String.valueOf(downstreamDepth))

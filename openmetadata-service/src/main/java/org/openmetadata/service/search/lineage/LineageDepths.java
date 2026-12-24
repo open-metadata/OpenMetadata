@@ -33,8 +33,8 @@ import java.util.Set;
  */
 public final class LineageDepths {
 
-  /** Where the walk first reached a node, and which entity it reached there. */
-  record Reached(int depth, String id) {}
+  /** Where the walk first reached a node, and which entity, of which type, it reached there. */
+  record Reached(int depth, String id, String type) {}
 
   private final Map<String, Reached> reachedByFqn;
 
@@ -56,6 +56,12 @@ public final class LineageDepths {
   public String idOf(String fqn) {
     Reached reached = reachedByFqn.get(fqn);
     return reached == null ? null : reached.id();
+  }
+
+  /** The type of the entity the walk reached under {@code fqn}, or null when it read none. */
+  public String typeOf(String fqn) {
+    Reached reached = reachedByFqn.get(fqn);
+    return reached == null ? null : reached.type();
   }
 
   /** The nodes reached within {@code maxDepth} that {@code counted} holds (all when it is null). */

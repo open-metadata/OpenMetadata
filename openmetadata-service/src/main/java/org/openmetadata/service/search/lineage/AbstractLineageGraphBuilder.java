@@ -18,6 +18,7 @@ import java.io.UncheckedIOException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -46,6 +47,8 @@ import org.openmetadata.schema.api.lineage.LineagePaginationInfo;
 import org.openmetadata.schema.api.lineage.RelationshipRef;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
+import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.LayerPaging;
 import org.openmetadata.schema.type.lineage.NodeInformation;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -535,8 +538,8 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
    * Each other node is the entity the walk reached under its FQN, read by its id, since another
    * entity may share the FQN. The walk already decided which nodes the page holds, so the page reads
    * them whether deleted or not. A node no longer found by its id (recreated since the walk) is read
-   * by its FQN; one found by neither is a stale reference, which fails the page rather than leaving
-   * it short (ADR:2026-10-27-a-missing-search-lineage-root-returns-404).
+   * by its FQN. One found by neither is left off when its entity is gone too (hard-deleted since
+   * the walk); one whose entity still exists fails the page (see {@link #failIfStillInDatabase}).
    */
   protected Map<String, Map<String, Object>> pageDocuments(
       List<String> pageFqns,
@@ -569,13 +572,82 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
               unread.stream().map(FullyQualifiedName::buildHash).collect(Collectors.toSet()),
               fields,
               null));
-      for (String fqn : unread) {
-        if (!documents.containsKey(fqn)) {
-          throw new MissingLineageEntityException(fqn);
-        }
-      }
+      failIfStillInDatabase(
+          unread.stream()
+              .filter(fqn -> !documents.containsKey(fqn))
+              .map(fqn -> reference(fqn, depths.idOf(fqn), depths.typeOf(fqn)))
+              .toList());
     }
     return documents;
+  }
+
+  /**
+   * Fails when one of these references, found in the index by neither id nor name, still names an
+   * entity: the index is out of step with it, which is an operational search failure
+   * (ADR:2026-10-27-a-missing-search-lineage-root-returns-404). A reference whose entity is gone too
+   * is left out, since a hard delete leaves the deleted asset's edges on its children's documents.
+   */
+  private void failIfStillInDatabase(List<EntityReference> missing)
+      throws MissingLineageEntityException {
+    if (!missing.isEmpty()) {
+      Optional<EntityReference> existing = firstInDatabase(missing);
+      if (existing.isPresent()) {
+        throw new MissingLineageEntityException(existing.get().getFullyQualifiedName());
+      }
+    }
+  }
+
+  /** The first of these references whose entity exists, deleted or not; one query per type. */
+  protected Optional<EntityReference> firstInDatabase(List<EntityReference> references) {
+    Map<String, List<EntityReference>> byType =
+        references.stream()
+            .filter(reference -> reference.getType() != null)
+            .collect(
+                Collectors.groupingBy(
+                    EntityReference::getType, LinkedHashMap::new, Collectors.toList()));
+    for (Map.Entry<String, List<EntityReference>> type : byType.entrySet()) {
+      try {
+        List<UUID> ids =
+            type.getValue().stream().map(EntityReference::getId).filter(Objects::nonNull).toList();
+        List<EntityReference> found =
+            ids.isEmpty()
+                ? List.of()
+                : Entity.getEntityReferencesByIds(type.getKey(), ids, Include.ALL);
+        if (!found.isEmpty()) {
+          return Optional.of(found.get(0));
+        }
+        for (EntityReference reference : type.getValue()) {
+          if (reference.getId() == null && existsByName(type.getKey(), reference)) {
+            return Optional.of(reference);
+          }
+        }
+      } catch (EntityNotFoundException e) {
+        LOG.debug(
+            "No entities of type {} to check stale lineage references against", type.getKey());
+      }
+    }
+    return Optional.empty();
+  }
+
+  private static boolean existsByName(String type, EntityReference reference) {
+    try {
+      return Entity.getEntityReferenceByName(type, reference.getFullyQualifiedName(), Include.ALL)
+          != null;
+    } catch (EntityNotFoundException e) {
+      return false;
+    }
+  }
+
+  private static EntityReference reference(String fqn, String id, String type) {
+    UUID uuid = null;
+    if (id != null) {
+      try {
+        uuid = UUID.fromString(id);
+      } catch (IllegalArgumentException e) {
+        LOG.debug("Lineage reference {} has a non-UUID id {}", fqn, id);
+      }
+    }
+    return new EntityReference().withId(uuid).withType(type).withFullyQualifiedName(fqn);
   }
 
   /** Whole documents for these entity ids, with the given fields, keyed by id. */
@@ -691,7 +763,10 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
               ? readableParents(candidates, key)
               : candidates) {
         if (reached.add(hop.fqn())) {
-          reachedByFqn.put(hop.fqn(), new LineageDepths.Reached(depth, hop.id()));
+          reachedByFqn.put(
+              hop.fqn(),
+              new LineageDepths.Reached(
+                  depth, hop.id(), hop.type() == null ? null : hop.type().intern()));
           if (expands(counted, hop.fqn())) {
             next.put(FullyQualifiedName.buildHash(hop.fqn()), hop.fqn());
           }
@@ -703,8 +778,8 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
     return new LineageDepths(reachedByFqn);
   }
 
-  /** A node one hop reached: its FQN and the id of the entity reached under it. */
-  private record Hop(String fqn, String id) {}
+  /** A node one hop reached: its FQN, and the id and type of the entity reached under it. */
+  private record Hop(String fqn, String id, String type) {}
 
   /**
    * The parents an upstream hop names that the walk can read: their own documents exist, match the
@@ -712,8 +787,8 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
    * its search returned; an upstream hop reads parents off its frontier's edges, so it reads them
    * once more. A parent left out by the deleted flag or the filter is not counted or listed. An edge
    * whose parent id is no longer indexed (the parent was recreated) reads the parent by its name. A
-   * parent found by neither is a stale reference, which fails the request rather than leaving it
-   * incomplete (ADR:2026-10-27-a-missing-search-lineage-root-returns-404).
+   * parent found by neither is left out when its entity is gone too (hard-deleted); one whose entity
+   * still exists fails the request (see {@link #failIfStillInDatabase}).
    */
   private List<Hop> readableParents(List<Hop> candidates, LineageWalkKey key) throws IOException {
     Map<String, Hop> byId = new LinkedHashMap<>();
@@ -745,11 +820,11 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
     if (!unreadHashes.isEmpty()) {
       Set<String> indexed =
           documentsByHash(unreadHashes.keySet(), List.of(FQN_FIELD), null).keySet();
-      for (Hop hop : unreadHashes.values()) {
-        if (!indexed.contains(hop.fqn())) {
-          throw new MissingLineageEntityException(hop.fqn());
-        }
-      }
+      failIfStillInDatabase(
+          unreadHashes.values().stream()
+              .filter(hop -> !indexed.contains(hop.fqn()))
+              .map(hop -> reference(hop.fqn(), hop.id(), hop.type()))
+              .toList());
     }
     return readable;
   }
@@ -765,11 +840,8 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
               Map.of(field, batch),
               key.structuralFilter(),
               key.includeDeleted(),
-              List.of(FQN_FIELD, SearchConstants.ID))) {
-        parents.add(
-            new Hop(
-                document.get(FQN_FIELD).toString(),
-                Objects.toString(document.get(SearchConstants.ID), null)));
+              List.of(FQN_FIELD, SearchConstants.ID, ENTITY_TYPE))) {
+        parents.add(hopTo(document));
       }
     }
     return parents;
@@ -787,14 +859,15 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
     List<String> fields;
     if (key.direction() == LineageDirection.DOWNSTREAM) {
       fields = new ArrayList<>(checksEdges(key) ? LINEAGE_WALK_FIELDS : List.of(FQN_FIELD));
-      fields.add(SearchConstants.ID);
+      fields.addAll(List.of(SearchConstants.ID, ENTITY_TYPE));
     } else {
       fields =
           new ArrayList<>(
               List.of(
                   FQN_FIELD,
                   "upstreamLineage.fromEntity.fullyQualifiedName",
-                  "upstreamLineage.fromEntity.id"));
+                  "upstreamLineage.fromEntity.id",
+                  "upstreamLineage.fromEntity.type"));
       if (checksEdges(key)) {
         fields.addAll(List.of("upstreamLineage.createdAt", "upstreamLineage.updatedAt"));
       }
@@ -808,10 +881,7 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
       LineageWalkKey key,
       Set<String> frontierHashes,
       UUID hopRootId) {
-    Hop itself =
-        new Hop(
-            document.get(FQN_FIELD).toString(),
-            Objects.toString(document.get(SearchConstants.ID), null));
+    Hop itself = hopTo(document);
     if (key.direction() == LineageDirection.DOWNSTREAM && !checksEdges(key)) {
       return List.of(itself);
     }
@@ -831,8 +901,19 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
         .filter(Objects::nonNull)
         .map(
             parent ->
-                new Hop(parent.getFullyQualifiedName(), Objects.toString(parent.getId(), null)))
+                new Hop(
+                    parent.getFullyQualifiedName(),
+                    Objects.toString(parent.getId(), null),
+                    parent.getType()))
         .toList();
+  }
+
+  /** The hop to the entity {@code document} holds. */
+  private static Hop hopTo(Map<String, Object> document) {
+    return new Hop(
+        document.get(FQN_FIELD).toString(),
+        Objects.toString(document.get(SearchConstants.ID), null),
+        Objects.toString(document.get(ENTITY_TYPE), null));
   }
 
   /**
@@ -894,25 +975,30 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
       }
     }
     if (request.getDirection() == LineageDirection.UPSTREAM) {
-      addEdgesTowardRoot(result, request, page, walked);
+      addEdgesTowardRoot(result, request, page, walked, depths);
     }
     LineageUtil.replaceWithEntityLevelTagsBatch(pageEntityDocuments(result));
     return depths.countByDepth(shown);
   }
 
+  private static final String ENTITY_TYPE = "entityType";
+
   /** The fields that place an upstream page node's edge toward the root, held by its child. */
   private static final List<String> CHILD_EDGE_FIELDS =
-      List.of("id", "entityType", FQN_FIELD, "upstreamLineage");
+      List.of("id", ENTITY_TYPE, FQN_FIELD, "upstreamLineage");
 
   /**
    * Draws each upstream page node's edges to its walked children. An edge is held by its child's
    * document, so the children are read: the root, and the walked nodes with an edge from the page.
+   * The search keeps only walked nodes, so a widely used parent's other children, outside this
+   * lineage, are never read.
    */
   private void addEdgesTowardRoot(
       SearchLineageResult result,
       EntityCountLineageRequest request,
       List<String> page,
-      Set<String> walked)
+      Set<String> walked,
+      LineageDepths depths)
       throws IOException {
     if (page.isEmpty()) {
       return;
@@ -924,19 +1010,51 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
     }
     Set<String> pageHashes =
         page.stream().map(FullyQualifiedName::buildHash).collect(Collectors.toSet());
-    children.addAll(
-        walkHop(
-            LineageDirection.DOWNSTREAM,
-            hopTerms(Set.of(DOWNSTREAM_NODE_KEY), pageHashes, null),
-            null,
-            Boolean.TRUE.equals(request.getIncludeDeleted()),
-            CHILD_EDGE_FIELDS));
+    for (String walkedOnly : walkedNodeFilters(walked, request.getFqn(), depths)) {
+      children.addAll(
+          walkHop(
+              LineageDirection.DOWNSTREAM,
+              hopTerms(Set.of(DOWNSTREAM_NODE_KEY), pageHashes, null),
+              walkedOnly,
+              Boolean.TRUE.equals(request.getIncludeDeleted()),
+              CHILD_EDGE_FIELDS));
+    }
     Set<String> pageFqns = new HashSet<>(page);
     for (Map<String, Object> child : children) {
       if (walked.contains(String.valueOf(child.get(FQN_FIELD)))) {
         addEntityCountEdges(result, child, request, pageFqns);
       }
     }
+  }
+
+  /**
+   * Filters that keep only the walked nodes other than the root, by id, in batches a terms query
+   * takes. A walked node read without an id cannot be named, so then one unfiltered search runs and
+   * its walked documents are kept afterwards.
+   */
+  private static List<String> walkedNodeFilters(
+      Set<String> walked, String rootFqn, LineageDepths depths) {
+    List<String> ids = new ArrayList<>();
+    for (String fqn : walked) {
+      if (!fqn.equals(rootFqn)) {
+        String id = depths.idOf(fqn);
+        if (id == null) {
+          return Collections.singletonList(null);
+        }
+        ids.add(id);
+      }
+    }
+    return batches(ids).stream()
+        .map(
+            batch ->
+                JsonUtils.pojoToJson(
+                    Map.of(
+                        "query",
+                        Map.of(
+                            "bool",
+                            Map.of(
+                                "filter", List.of(Map.of("terms", Map.of(DOCUMENT_ID, batch))))))))
+        .toList();
   }
 
   /**

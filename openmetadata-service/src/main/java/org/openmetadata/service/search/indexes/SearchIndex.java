@@ -384,6 +384,11 @@ public interface SearchIndex {
    * probe fails (e.g. transient class-init issue during startup, mocked Entity in tests) we
    * return {@code false} without caching so a subsequent call retries.
    */
+  /** Whether documents of {@code entityType} carry lineage edges. */
+  static boolean carriesLineage(String entityType) {
+    return supportsLineagePrefetch(entityType);
+  }
+
   private static boolean supportsLineagePrefetch(String entityType) {
     Boolean cached = LINEAGE_PREFETCH_SUPPORT_CACHE.getIfPresent(entityType);
     if (cached == null) {

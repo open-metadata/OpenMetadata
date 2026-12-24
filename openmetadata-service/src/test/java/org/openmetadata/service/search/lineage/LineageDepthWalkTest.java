@@ -25,6 +25,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -32,7 +33,9 @@ import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.api.lineage.EntityCountLineageRequest;
 import org.openmetadata.schema.api.lineage.LineageDirection;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.lineage.NodeInformation;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.cache.CacheConfig;
 import org.openmetadata.service.cache.InMemoryCacheProvider;
 import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder.LineageWalkKey;
@@ -222,8 +225,21 @@ class LineageDepthWalkTest {
     assertEquals(Map.of(fqn("kept"), -1), depthsOnPage(result));
   }
 
+  /** A hard delete leaves the deleted asset's edge on its children, which name a parent now gone. */
   @Test
-  void anUpstreamParentWithNoDocumentFailsTheWalkInsteadOfShorteningIt() {
+  void aHardDeletedParentStillNamedOnItsChildsEdgesIsLeftOut() throws Exception {
+    builder.edge("kept", ROOT).edge("gone", ROOT).hardDelete("gone");
+
+    SearchLineageResult result = emptyResult();
+    Map<Integer, Integer> counts = builder.entityCountPage(result, upstream(null), null);
+
+    assertEquals(Map.of(1, 1), counts);
+    assertEquals(Map.of(fqn("kept"), -1), depthsOnPage(result));
+  }
+
+  /** The asset still exists but its document is missing: the index is out of step with it. */
+  @Test
+  void anUpstreamParentInTheDatabaseButNotTheIndexFailsTheWalk() {
     builder.edge("ghost", ROOT).forget("ghost");
 
     assertThrows(
@@ -253,6 +269,38 @@ class LineageDepthWalkTest {
     builder.entityCountPage(result, downstream(1, 0, 50, null), null);
 
     assertEquals(builder.entity("a").get("id"), entityOn(result, "a").get("id"));
+  }
+
+  @Test
+  void aPageNodeHardDeletedSinceTheWalkIsLeftOffThePage() throws Exception {
+    builder.edge(ROOT, "a").edge(ROOT, "b");
+    builder.entityCountPage(emptyResult(), downstream(1, 0, 50, null), null);
+    builder.hardDelete("a");
+
+    SearchLineageResult result = emptyResult();
+    builder.entityCountPage(result, downstream(1, 0, 50, null), null);
+
+    assertEquals(Map.of(fqn("b"), 1), depthsOnPage(result));
+  }
+
+  /**
+   * An upstream page node's edges toward the root are held by its children. Only the children the
+   * walk reached are read, however many other assets a widely used parent feeds.
+   */
+  @Test
+  void anUpstreamPageReadsOnlyTheChildrenTheWalkReached() throws Exception {
+    builder.edge("hub", "mid").edge("mid", ROOT);
+    for (int i = 0; i < 50; i++) {
+      builder.edge("hub", "elsewhere_" + i);
+    }
+
+    SearchLineageResult result = emptyResult();
+    builder.entityCountPage(
+        result, downstream(2, 0, 50, null).withDirection(LineageDirection.UPSTREAM), null);
+
+    assertEquals(Map.of(fqn("mid"), -1, fqn("hub"), -2), depthsOnPage(result));
+    assertEquals(1, builder.childDocumentsRead);
+    assertEquals(Set.of(fqn("hub") + "--->" + fqn("mid")), result.getUpstreamEdges().keySet());
   }
 
   @Test
@@ -407,7 +455,9 @@ class LineageDepthWalkTest {
     private final Set<String> deletedIds = new HashSet<>();
     private final Set<String> filteredIds = new HashSet<>();
     private final Set<String> hydrated = new HashSet<>();
+    private final Set<String> hardDeletedIds = new HashSet<>();
     private int hops;
+    private int childDocumentsRead;
     private Runnable afterNextHop;
 
     GraphBuilder() {
@@ -457,6 +507,12 @@ class LineageDepthWalkTest {
     GraphBuilder forget(String name) {
       documents.remove(handle(name));
       return this;
+    }
+
+    /** Hard-deletes {@code name}: its document and entity are gone; edges naming it stay. */
+    GraphBuilder hardDelete(String name) {
+      hardDeletedIds.add(entity(name).get("id").toString());
+      return forget(name);
     }
 
     /** Indexes {@code name} again under a new id, as an asset deleted and recreated would be. */
@@ -520,19 +576,43 @@ class LineageDepthWalkTest {
         boolean includeDeleted,
         List<String> fields) {
       hops++;
+      Set<String> onlyIds = idsIn(queryFilter);
       List<Map<String, Object>> hits =
           documents.values().stream()
               .filter(document -> matchesAny(document, terms))
               .filter(document -> deletedIds.contains(document.get("id")) == includeDeleted)
               .filter(document -> queryFilter == null || !filteredIds.contains(document.get("id")))
+              .filter(document -> onlyIds == null || onlyIds.contains(document.get("id")))
               .map(document -> (Map<String, Object>) new HashMap<>(document))
               .toList();
+      if (fields.contains("upstreamLineage")) {
+        childDocumentsRead += hits.size();
+      }
       if (afterNextHop != null) {
         Runnable action = afterNextHop;
         afterNextHop = null;
         action.run();
       }
       return hits;
+    }
+
+    /** The ids a query filter's {@code _id} terms keep, or null when it has none. */
+    private static Set<String> idsIn(String queryFilter) {
+      if (queryFilter == null || !queryFilter.contains("\"_id\"")) {
+        return null;
+      }
+      Set<String> ids = new HashSet<>();
+      JsonUtils.readTree(queryFilter)
+          .findValues("_id")
+          .forEach(values -> values.forEach(id -> ids.add(id.asText())));
+      return ids;
+    }
+
+    @Override
+    protected Optional<EntityReference> firstInDatabase(List<EntityReference> references) {
+      return references.stream()
+          .filter(reference -> !hardDeletedIds.contains(String.valueOf(reference.getId())))
+          .findFirst();
     }
 
     @SuppressWarnings("unchecked")

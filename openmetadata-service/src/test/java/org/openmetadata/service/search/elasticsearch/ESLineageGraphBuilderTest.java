@@ -1680,9 +1680,10 @@ class ESLineageGraphBuilderTest {
       assertTrue(pageCall >= 0, "one request loads exactly the page's two documents, by id");
       assertEquals(List.of(), includes.getAllValues().get(pageCall), "with the caller's fields");
       assertEquals(
-          List.of("fullyQualifiedName", "id"),
+          List.of("fullyQualifiedName", "id", "entityType"),
           includes.getAllValues().get(0),
-          "a downstream hop's search already matched an edge from the frontier, so it reads names");
+          "a downstream hop's search already matched an edge from the frontier, so it reads only"
+              + " which entity each hit is");
       assertTrue(
           ((Map<String, Object>) result.getNodes().get(fqnB).getEntity()).containsKey("columns"),
           "a page node is the whole document, not the walk's");

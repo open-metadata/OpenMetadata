@@ -1,10 +1,10 @@
 # Impact Analysis counts each asset once, from one cached walk of its lineage
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-22 (initial) · v2 2026-12-23 (a node is the entity the walk reached under its FQN)
+- **Revisions:** v1 2026-12-22 (initial) · v2 2026-12-23 (a node is the entity the walk reached under its FQN) · v3 2026-12-24 (deleted assets)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** `LineageDepthWalkTest`, `LineageImpactAnalysisCountsIT`
-- **Related:** ADR:2026-12-09-lineage-csv-export-columns-are-append-only
+- **Guard:** `LineageDepthWalkTest`, `LineageImpactAnalysisCountsIT`, `LineageBrokenReferenceIT`
+- **Related:** ADR:2026-12-09-lineage-csv-export-columns-are-append-only, ADR:2026-10-27-a-missing-search-lineage-root-returns-404
 
 ## Context
 Impact Analysis (`getLineageByEntityCount`), its CSV export and `getPaginationInfo` each walked the
@@ -59,3 +59,22 @@ production Looker lineage, 36 of 3,130 listed assets, all such dashboards.
 - Nodes are still named by FQN. Two entities of one name that the walk both reaches count once,
   as the one reached first; telling them apart needs a change to the response shape.
 
+## Amendment: deleted assets (v3, 2026-12-24)
+
+A cached walk outlived deletes: a soft-deleted asset stayed listed and counted, and a hard-deleted
+one failed the page, until the walk expired. A hard delete also leaves the deleted asset's edges on
+its children's documents, so an upstream walk met parents with no document and failed every lineage
+they fed.
+
+- **An upstream hop reads each parent its frontier's edges name** with the request's deleted flag
+  and structural filter, so a soft-deleted or filtered-out parent is neither counted nor listed.
+- **A delete, soft delete or restore clears the server's walks**, as a lineage write does, when the
+  asset carries lineage or holds assets that do. Its search writes refresh first. Another server
+  sees it within the expiry.
+- **A parent or page node the index has under neither its id nor its name is left out when its
+  entity is gone from the database** (a stale edge of a hard-deleted asset). When its entity still
+  exists, the index is out of step with it and the request fails, as
+  ADR:2026-10-27-a-missing-search-lineage-root-returns-404 has it. The walk keeps each node's entity
+  type for that check.
+- **An upstream page reads only its nodes' walked children**, which hold its edges toward the root,
+  so a widely used parent's other children are not read.
