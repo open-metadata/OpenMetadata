@@ -1425,19 +1425,21 @@ public class LineageResource {
       final LineageAggregationRequest request,
       final EntityReference root)
       throws IOException {
-    final SearchLineageRequest walked =
-        SearchRepository.lineageToAggregateRequest(request, root, isConnectedVia(root.getType()));
+    final boolean connectedVia = isConnectedVia(root.getType());
+    final SearchLineageRequest whole =
+        SearchRepository.lineageToAggregateRequest(request, root, connectedVia);
     final Optional<SearchLineageResult> answer =
         LineageGraphs.ask(
             subjectContext,
             root.getType(),
-            graphs -> graphs.whole(walked, walked.getIncludeSourceFields()));
+            graphs -> graphs.whole(whole, whole.getIncludeSourceFields()));
     return answer.isPresent()
         ? answer.get()
         : wholeLineagePermissionFilter.filter(
             securityContext,
             subjectContext,
-            Entity.getSearchRepository().searchLineage(walked, subjectContext),
+            Entity.getSearchRepository()
+                .lineageToAggregate(request, root, connectedVia, subjectContext),
             request.getFqn());
   }
 

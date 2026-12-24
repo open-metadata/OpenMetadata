@@ -20,7 +20,9 @@ disagreed. Columns could only be followed on what the browser had already loaded
 - **An asset counts once, at its shallowest depth.** The counts above a graph, its pages and an
   export therefore add up to the same total.
 - **A deleted or hidden asset ends the walk.** What lies behind it is left out, and the answer says
-  how many assets were hidden. The counts of a pipeline no longer include an asset that is upstream
+  how many assets were hidden. The depth counts the hops this caller can take, so an asset with a
+  short way through a hidden one is as deep as its visible way is long. The counts of a pipeline no
+  longer include an asset that is upstream
   only of the other end of an edge the pipeline runs.
 - **A walk stops at 50,000 assets, 250,000 edges or 2 seconds,** and says which in `truncatedBy`. A
   timeout is never reported as "nothing found". All three are settings under `lineage`.
