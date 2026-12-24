@@ -300,4 +300,25 @@ describe('Test SignInPage Component', () => {
 
     expect(brandLogoImage).toBeInTheDocument();
   });
+
+  // #41662: the card clips overflow, so a heading forced onto one line was cut
+  // off in locales with a longer welcome text, such as Russian.
+  it('lets the welcome heading wrap onto more lines', async () => {
+    mockuseApplicationStore.mockReturnValue({
+      isAuthDisabled: false,
+      authConfig: { provider: 'basic' },
+      onLoginHandler: jest.fn(),
+      onLogoutHandler: jest.fn(),
+      getOidcToken: jest.fn(),
+    });
+    render(<SignInPage />, {
+      wrapper: MemoryRouter,
+    });
+
+    const heading = await screen.findByRole('heading', { level: 1 });
+
+    expect(heading).toHaveTextContent('label.welcome-to label.brand-name');
+    expect(heading).toHaveClass('tw:text-balance');
+    expect(heading).not.toHaveClass('tw:whitespace-nowrap');
+  });
 });
