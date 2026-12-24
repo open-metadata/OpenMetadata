@@ -23,7 +23,7 @@ from sqlalchemy import Column as SAColumn
 from sqlalchemy import Integer, MetaData, String, create_engine, select
 from sqlalchemy import Table as SATable
 from sqlalchemy.dialects import postgresql
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Query, Session
 from sqlalchemy_bigquery import BigQueryDialect
 
 from metadata.data_quality.api.models import TestCaseResultResponse
@@ -36,6 +36,12 @@ from metadata.data_quality.processor.test_case_runner import TestCaseRunner
 from metadata.data_quality.runner.core import DataTestsRunner
 from metadata.data_quality.validations.column.pandas.columnRuleLibrarySqlExpressionValidator import (
     ColumnRuleLibrarySqlExpressionValidator as PandasRuleValidator,
+)
+from metadata.data_quality.validations.column.pandas.columnValuesToBeAtExpectedLocation import (
+    ColumnValuesToBeAtExpectedLocationValidator as PandasLocationValidator,
+)
+from metadata.data_quality.validations.column.sqlalchemy.columnValuesToBeAtExpectedLocation import (
+    ColumnValuesToBeAtExpectedLocationValidator,
 )
 from metadata.data_quality.validations.mixins.failed_row_sampler_mixin import SQARowSamplerMixin
 from metadata.data_quality.validations.mixins.pandas_validator_mixin import PandasValidatorMixin
@@ -59,6 +65,7 @@ from metadata.profiler.orm.converter.base import find_om_column, flatten_om_colu
 from metadata.profiler.processor.runner import PandasRunner, QueryRunner
 from metadata.sampler.sqlalchemy.bigquery.sampler import BigQuerySampler
 from metadata.sampler.sqlalchemy.databricks.sampler import DatabricksSamplerInterface
+from metadata.sampler.sqlalchemy.sampler import ORIGINAL_COLUMN_NAME
 
 
 @pytest.fixture
@@ -463,7 +470,7 @@ def test_table_test_runs_with_a_stale_nested_leaf(catalog):
 
 def test_nested_metric_counts_each_sampled_row_once(catalog, monkeypatch):
     leaf_name = "address.details.select"
-    physical = SATable("users", MetaData(), SAColumn(leaf_name, String))
+    physical = SATable("users", MetaData(), SAColumn(leaf_name, String), SAColumn("1region", String))
     definition = TestDefinition(
         id=uuid.uuid4(),
         name="columnValuesToBeNotNull",
@@ -474,6 +481,7 @@ def test_nested_metric_counts_each_sampled_row_once(catalog, monkeypatch):
     )
     test_case = TestCase(
         name="notNull",
+        dimensionColumns=["1region"],
         fullyQualifiedName="svc.db.schema.users.notNull",
         entityLink=f"<#E::table::svc.db.schema.users::columns::{leaf_name}>",
         testDefinition=EntityReference(
@@ -486,21 +494,107 @@ def test_nested_metric_counts_each_sampled_row_once(catalog, monkeypatch):
     engine = create_engine("sqlite://")
     physical.metadata.create_all(engine)
     with Session(engine) as session:
-        session.execute(physical.insert(), [{leaf_name: None}, {leaf_name: "value"}])
-        sample = select(physical).cte("sample")
+        session.execute(physical.insert(), [{leaf_name: None, "1region": "EU"}, {leaf_name: "value", "1region": "EU"}])
+        sample = select(physical.c[leaf_name], physical.c["1region"].label("_1region")).cte("sample")
+        sample.c._1region.info[ORIGINAL_COLUMN_NAME] = "1region"
         interface = _interface(catalog, sample, metadata, session)
         # SQLite has no STRUCT syntax. Read the stored leaf through a quoted identifier.
         monkeypatch.setattr(interface, "_nested_column", lambda leaf: SAColumn(leaf.name.root, String, quote=True))
         validator = interface._get_validator_builder(test_case, "COLUMN").validator
 
         assert validator._run_results(Metrics.nullCount, validator.get_column()) == 1
-        assert validator.fetch_failed_rows_sample().rows == [[None]]
+        assert validator.fetch_failed_rows_sample().rows == [[None, "EU"]]
+        results = validator._run_dimensional_validation()
+        assert len(results) == 1
+        assert results[0].failedRows == 1
+        assert results[0].dimensionValues[0].name == "1region"
         assert validator._run_results(Metrics.nullCount, validator.get_column()) == 1
+
+
+def test_pandas_location_reads_literal_dotted_reference():
+    runner = PandasRunner.from_dataframe(pd.DataFrame({"address.city": ["Paris"], "lat": [49], "lon": [2]}))
+    case = TestCase(
+        name="location",
+        entityLink='<#E::table::svc.db.schema.users::columns::"address.city">',
+        testDefinition=EntityReference(id=uuid.uuid4(), type="testDefinition"),
+        testSuite=EntityReference(id=uuid.uuid4(), type="testSuite"),
+    )
+    validator = PandasLocationValidator(runner, case, 0)
+    reference = '"address.city"'
+    row = next(validator._fetch_data([reference, "lat", "lon"]))
+    assert (row[reference], row["lat"], row["lon"]) == ("Paris", 49, 2)
+
+
+def test_nested_location_fetches_reference_and_coordinates(catalog, monkeypatch):
+    catalog.columns[0].children = [Column(name="city", dataType=DataType.STRING)]
+    physical = SATable(
+        "users",
+        MetaData(),
+        SAColumn("address.city", String),
+        SAColumn("lat", Integer),
+        SAColumn("lon", Integer),
+        SAColumn("region", String),
+        SAColumn("unrelated", String),
+    )
+    case = TestCase(
+        name="location",
+        entityLink="<#E::table::svc.db.schema.users::columns::address.city>",
+        testDefinition=EntityReference(
+            id=uuid.uuid4(), type="testDefinition", fullyQualifiedName="columnValuesToBeAtExpectedLocation"
+        ),
+        testSuite=EntityReference(id=uuid.uuid4(), type="testSuite"),
+        dimensionColumns=["region"],
+        parameterValues=[
+            {"name": "latitudeColumnName", "value": "lat"},
+            {"name": "longitudeColumnName", "value": "lon"},
+        ],
+    )
+    engine = create_engine("sqlite://")
+    physical.metadata.create_all(engine)
+    with Session(engine) as session:
+        session.execute(physical.insert(), [{"address.city": "Paris", "lat": 49, "lon": 2, "region": "EU"}])
+        interface = _interface(catalog, physical, MagicMock(), session)
+        monkeypatch.setattr(interface, "_nested_column", lambda leaf: SAColumn(leaf.name.root, String, quote=True))
+        runner = interface._runner_for_test(case, "COLUMN")
+        validator = ColumnValuesToBeAtExpectedLocationValidator(runner, case, 0)
+        assert "unrelated" not in runner.dataset.c
+        assert list(validator._fetch_data(["region", "address.city", "lon", "lat"])) == [
+            {"region": "EU", "address.city": "Paris", "lon": 2, "lat": 49}
+        ]
+
+
+def test_bigquery_inspection_uses_execution_project_and_nested_path(catalog, monkeypatch):
+    physical = SATable("users", MetaData(), SAColumn("address", String), schema="sales")
+    instance = BigQueryTestSuiteInterface.__new__(BigQueryTestSuiteInterface)
+    leaf = flatten_om_columns(catalog.columns[0].children, "address")[0]
+    dataset, alias = instance._with_nested_column(physical, leaf)
+    connection = MagicMock(dialect=BigQueryDialect())
+    connection.get_execution_options.return_value = {"schema_translate_map": {"sales": "target.sales"}}
+
+    class Validator(SQARowSamplerMixin):
+        def filter(self):
+            return self.runner.dataset.c[alias].is_(None)
+
+    with Session() as session:
+        monkeypatch.setattr(session, "connection", lambda: connection)
+        monkeypatch.setattr(Query, "all", lambda _: [("bad",)])
+        validator = Validator()
+        validator.runner = QueryRunner(session=session, dataset=dataset, raw_dataset=physical)
+        assert validator._get_failed_rows_sample() == (["address"], [["bad"]])
+        assert "`address`.`details`.`select`" in validator._inspection_query
+        assert "target" in validator._inspection_query
+        assert "__[SCHEMA_" not in validator._inspection_query
 
 
 def test_bigquery_nested_partition_alias_collision(catalog):
     physical = SATable(
-        "users", MetaData(), SAColumn("1address", String), SAColumn("_1address", String), SAColumn("id", Integer)
+        "users",
+        MetaData(),
+        SAColumn("1address", String),
+        SAColumn("_1address", String),
+        SAColumn("1region", String),
+        SAColumn("_1region", String),
+        SAColumn("id", Integer),
     )
     sampler = BigQuerySampler.__new__(BigQuerySampler)
     sampler._table = SimpleNamespace(__table__=physical, __tablename__="users")
@@ -513,8 +607,13 @@ def test_bigquery_nested_partition_alias_collision(catalog):
     sampled = sampler._partitioned_table()
     instance = BigQueryTestSuiteInterface.__new__(BigQueryTestSuiteInterface)
     leaf = flatten_om_columns(catalog.columns[0].children, "1address")[0]
-    dataset, alias = instance._with_nested_column(sampled, leaf)
-    sql = str(select(dataset.c[alias]).compile(dialect=BigQueryDialect()))
+    dataset, alias = instance._with_nested_column(sampled, leaf, ["1region"])
+    dimension = SQAValidatorMixin.get_column_from_list("1region", dataset.c)
+    assert SQAValidatorMixin.get_column_from_list("1region", sampled.c).name == "_1region_1"
+    assert SQAValidatorMixin.get_column_from_list("_1region", sampled.c).name == "_1region"
+    sql = str(select(dataset.c[alias], dimension).group_by(dimension).compile(dialect=BigQueryDialect()))
+    assert dimension.name == "_1region_1"
+    assert "`_1region_1`" in sql.rsplit("GROUP BY", maxsplit=1)[-1]
     assert "`_1address_1`.`details`.`select`" in sql
     assert dataset.c[alias].info["om_nested_path"] == "1address.details.select"
 

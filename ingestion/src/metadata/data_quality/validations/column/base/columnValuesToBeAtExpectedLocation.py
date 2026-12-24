@@ -68,6 +68,10 @@ class BaseColumnValuesToBeAtExpectedLocationValidator(BaseTestValidator):
     LATITUDE_COL_NAME = "latitudeColumnName"
     LOCATION_REF_TYPE = "locationReferenceType"
 
+    @property
+    def _reference_name(self) -> str:
+        return entity_link.split(self.test_case.entityLink.root)[-1]
+
     def _calculate_counts(self, dimension_columns: list[str] | None = None) -> DimensionsCountResult:
         """Calculate location validation counts for dimensions.
 
@@ -102,7 +106,7 @@ class BaseColumnValuesToBeAtExpectedLocationValidator(BaseTestValidator):
             str,
         )
 
-        column_reference = entity_link.split(self.test_case.entityLink.root)[-1]
+        column_reference = self._reference_name
         shapes = self._get_shapes(radius, ref_type)
 
         # Handle non-dimensional case with synthetic dimension

@@ -51,6 +51,7 @@ from metadata.data_quality.validations.mixins.protocols import HasValidatorConte
 from metadata.profiler.metrics.core import add_props
 from metadata.profiler.metrics.registry import Metrics
 from metadata.profiler.processor.runner import QueryRunner
+from metadata.sampler.sqlalchemy.sampler import original_column_name
 from metadata.utils.entity_link import get_decoded_column
 from metadata.utils.fqn import split_raw_name, unquote_name
 from metadata.utils.logger import test_suite_logger
@@ -98,7 +99,7 @@ class SQAValidatorMixin:
         if column_name is None:
             if runner.test_column_name is not None:
                 for column in table.c:
-                    if column.name == runner.test_column_name:
+                    if original_column_name(column) == runner.test_column_name:
                         return column
                 raise ValueError(f"Cannot find column {runner.test_column_name}")
             return SQAValidatorMixin.get_column_from_list(
@@ -121,7 +122,7 @@ class SQAValidatorMixin:
         """
         column = get_decoded_column(entity_link)
         column_obj = next(
-            (col for col in columns if col.name == column),
+            (col for col in columns if original_column_name(col) == column),
             None,
         )
         if column_obj is None:

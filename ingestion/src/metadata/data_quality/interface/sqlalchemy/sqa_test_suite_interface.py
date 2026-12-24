@@ -38,7 +38,7 @@ from metadata.mixins.sqalchemy.sqa_mixin import SQAInterfaceMixin
 from metadata.profiler.orm.converter.base import resolve_om_column
 from metadata.profiler.processor.runner import QueryRunner
 from metadata.sampler.sampler_interface import SamplerInterface
-from metadata.sampler.sqlalchemy.sampler import ORIGINAL_COLUMN_NAME
+from metadata.sampler.sqlalchemy.sampler import ORIGINAL_COLUMN_NAME, original_column_name
 from metadata.utils.constants import TEN_MIN
 from metadata.utils.entity_link import get_decoded_column
 from metadata.utils.fqn import quote_name, split_raw_name, unquote_name
@@ -82,7 +82,7 @@ class SQATestSuiteInterface(SQAInterfaceMixin, TestSuiteInterface):
         raise NotImplementedError
 
     def _with_nested_column(
-        self, dataset: type | AliasedClass | FromClause, leaf: Column, dimensions: list[str] | None = None
+        self, dataset: type | AliasedClass | FromClause, leaf: Column, required_columns: list[str] | None = None
     ):
         """Project the requested leaf from the sampled STRUCT."""
         selectable = inspect(dataset, raiseerr=True).selectable
@@ -90,7 +90,7 @@ class SQATestSuiteInterface(SQAInterfaceMixin, TestSuiteInterface):
         segments = split_raw_name(path)
         root = unquote_name(segments[0])
         for parent in selectable.c:
-            if getattr(parent, "info", {}).get(ORIGINAL_COLUMN_NAME, parent.name) == root:
+            if original_column_name(parent) == root:
                 if parent.name != root:
                     segments[0] = quote_name(parent.name)
                     leaf = leaf.model_copy(update={"name": type(leaf.name)(root=".".join(segments))})
@@ -105,12 +105,15 @@ class SQATestSuiteInterface(SQAInterfaceMixin, TestSuiteInterface):
 
         def project(columns):
             projected = select(*columns, column.label(alias)).select_from(selectable).subquery()
+            for source, target in zip(columns, projected.c, strict=False):
+                if ORIGINAL_COLUMN_NAME in getattr(source, "info", {}):
+                    target.info[ORIGINAL_COLUMN_NAME] = source.info[ORIGINAL_COLUMN_NAME]
             cast("SAColumn", projected.c[alias]).info = {**column.info, "om_nested_path": path}
             return projected
 
         # Catalog columns unrelated to the metric may no longer exist in the warehouse.
-        required = {get_decoded_column(name) for name in dimensions or []}
-        metric = project([col for col in selectable.c if col.name in required])
+        required = {get_decoded_column(name) for name in required_columns or []}
+        metric = project([col for col in selectable.c if original_column_name(col) in required])
         cast("SAColumn", metric.c[alias]).info["om_failed_row_projection"] = lambda: project(selectable.c)
         return metric, alias
 
@@ -130,7 +133,13 @@ class SQATestSuiteInterface(SQAInterfaceMixin, TestSuiteInterface):
             leaf = resolved.column.model_copy(
                 update={"name": type(resolved.column.name)(root=resolved.nested_projection)}
             )
-            dataset, column_name = self._with_nested_column(dataset, leaf, test_case.dimensionColumns)
+            required_columns = list(test_case.dimensionColumns or [])
+            required_columns.extend(
+                param.value
+                for param in test_case.parameterValues or []
+                if param.name in {"latitudeColumnName", "longitudeColumnName"} and param.value
+            )
+            dataset, column_name = self._with_nested_column(dataset, leaf, required_columns)
         else:
             column_name = model_str(resolved.column.name)
             column_path = (column_name,)
@@ -138,6 +147,12 @@ class SQATestSuiteInterface(SQAInterfaceMixin, TestSuiteInterface):
         runner = self._create_runner(dataset)
         runner.test_column_name = column_name
         runner.test_column_path = column_path
+        if test_case.dimensionColumns:
+            runner.dimension_names = {
+                col.name: original_column_name(col)
+                for col in inspect(dataset, raiseerr=True).c
+                if original_column_name(col) in test_case.dimensionColumns
+            }
         return runner
 
     def create_session(self):

@@ -61,6 +61,11 @@ ORIGINAL_COLUMN_NAME = "openmetadata_original_column_name"
 DEFAULT_MAX_ARRAY_ELEMENTS = 10
 
 
+def original_column_name(column: Column) -> str:
+    """Return the catalog name even when a warehouse requires a different SQL alias."""
+    return getattr(column, "info", {}).get(ORIGINAL_COLUMN_NAME, column.name)
+
+
 def _object_value_for_elem(self, elem):
     """
     we have mapped DataType.ENUM: sqlalchemy.Enum
@@ -332,9 +337,7 @@ class SQASampler(SamplerInterface, SQAInterfaceMixin):
             # we can't directly use columns as it is bound to self.raw_dataset and not the rnd table.
             # If we use it, it will result in a cross join between self.raw_dataset and rnd table
             requested_names = {col.name for col in columns}
-            sqa_columns = [
-                col for col in sqa_columns if col.info.get(ORIGINAL_COLUMN_NAME, col.name) in requested_names
-            ]
+            sqa_columns = [col for col in sqa_columns if original_column_name(col) in requested_names]
 
         with self.session_factory() as client:
             # Handle array columns with special query modification
@@ -370,7 +373,7 @@ class SQASampler(SamplerInterface, SQAInterfaceMixin):
         if self.partition_details and not sqa_sample:
             self._warn_empty_partition()
         return TableData(
-            columns=[column.info.get(ORIGINAL_COLUMN_NAME, column.name) for column in sqa_columns],
+            columns=[original_column_name(column) for column in sqa_columns],
             rows=processed_rows,
         )
 

@@ -130,6 +130,7 @@ class QueryRunner:
     ):
         self._session = session
         self._dataset = dataset
+        self.dimension_names: dict[str, str] = {}
         self.test_column_name: str | None = None
         self.test_column_path: tuple[str, ...] | None = None
         self.partition_details = partition_details
