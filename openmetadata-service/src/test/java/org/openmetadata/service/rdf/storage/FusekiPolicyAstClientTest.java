@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -52,6 +53,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.service.rdf.inference.InferenceDirtyMarker;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.listaccess.FusekiPolicyAstRenderer;
 import org.openmetadata.service.security.listaccess.ListAccess;
@@ -282,6 +284,96 @@ class FusekiPolicyAstClientTest {
     }
   }
 
+  /**
+   * A plan that refers to a team by its member digest may select fewer rows than the caller can
+   * see, so the read says its access filter was not exact.
+   */
+  @Test
+  void aReadFilteredByTheTeamLeafIsReportedInexact() throws Exception {
+    VersionedFuseki fuseki = VersionedFuseki.start("2");
+    try (JenaFusekiStorage storage = new JenaFusekiStorage(fuseki.config());
+        MockedStatic<ListAccess> listAccess = mockVersionedPlans()) {
+      SparqlReadResult read = observedRead(storage, AccessScope.forUser(nonAdmin()));
+
+      assertEquals(OWNER_IN_TEAM_AST, fuseki.lastHeader());
+      assertFalse(read.exact());
+      assertEquals(EMPTY_SPARQL_JSON, read.body().replaceAll("\\s", ""));
+    } finally {
+      fuseki.stop();
+    }
+  }
+
+  @Test
+  void aReadFilteredByAnExactMemberListIsReportedExact() throws Exception {
+    VersionedFuseki fuseki = VersionedFuseki.start("1");
+    try (JenaFusekiStorage storage = new JenaFusekiStorage(fuseki.config());
+        MockedStatic<ListAccess> listAccess = mockVersionedPlans()) {
+      SparqlReadResult read = observedRead(storage, AccessScope.forUser(nonAdmin()));
+
+      assertEquals(LISTED_AST, fuseki.lastHeader());
+      assertTrue(read.exact());
+    } finally {
+      fuseki.stop();
+    }
+  }
+
+  /** A read resent with the version 1 header is as exact as the header it was resent with. */
+  @Test
+  void aReadResentWithVersionOneReportsTheExactnessOfTheResentHeader() throws Exception {
+    VersionedFuseki fuseki = VersionedFuseki.start("2");
+    try (JenaFusekiStorage storage = new JenaFusekiStorage(fuseki.config());
+        MockedStatic<ListAccess> listAccess = mockVersionedPlans()) {
+      observedRead(storage, AccessScope.forUser(nonAdmin()));
+      fuseki.advertise("1");
+
+      SparqlReadResult resent = observedRead(storage, AccessScope.forUser(nonAdmin()));
+
+      assertEquals(1, fuseki.refusals());
+      assertEquals(LISTED_AST, fuseki.lastHeader());
+      assertTrue(resent.exact());
+    } finally {
+      fuseki.stop();
+    }
+  }
+
+  @Test
+  void aReadTheKnowledgeGraphDoesNotFilterIsReportedExact() throws Exception {
+    VersionedFuseki fuseki = VersionedFuseki.start("2");
+    try (JenaFusekiStorage storage = new JenaFusekiStorage(fuseki.config());
+        MockedStatic<ListAccess> listAccess = mockVersionedPlans()) {
+      SparqlReadResult read =
+          observedRead(storage, AccessScope.system(AccessScope.SystemReason.UNIT_TEST));
+
+      assertNull(fuseki.lastHeader());
+      assertTrue(read.exact());
+      listAccess.verifyNoInteractions();
+    } finally {
+      fuseki.stop();
+    }
+  }
+
+  /** A storage wrapped by the inference and asserted-graph decorators keeps the read's flag. */
+  @Test
+  void aForwardingStorageKeepsTheExactnessOfItsDelegatesRead() throws Exception {
+    VersionedFuseki fuseki = VersionedFuseki.start("2");
+    try (JenaFusekiStorage storage = new JenaFusekiStorage(fuseki.config());
+        MockedStatic<ListAccess> listAccess = mockVersionedPlans()) {
+      RdfStorageInterface forwarding =
+          new InferenceInvalidatingRdfStorage(storage, mock(InferenceDirtyMarker.class));
+
+      SparqlReadResult read = observedRead(forwarding, AccessScope.forUser(nonAdmin()));
+
+      assertFalse(read.exact());
+    } finally {
+      fuseki.stop();
+    }
+  }
+
+  private static SparqlReadResult observedRead(RdfStorageInterface storage, AccessScope scope) {
+    return AccessFilterExactness.observe(
+        scope, () -> storage.executeSparqlQuery(ANY_QUERY, "json", scope));
+  }
+
   /** Fuseki is upgraded under a running OpenMetadata: the next probe after the interval sees it. */
   @Test
   void anUpgradedFusekiIsSeenOnceTheCapabilitiesAreRefreshed() throws Exception {
@@ -501,6 +593,8 @@ class FusekiPolicyAstClientTest {
               new AtomicBoolean());
       fuseki.server.createContext("/om/data", fuseki::options);
       fuseki.server.createContext("/om/sparql", fuseki::query);
+      // An unfiltered read goes through the dataset connection, which queries the dataset URL.
+      fuseki.server.createContext("/om", fuseki::query);
       fuseki.server.setExecutor(fuseki.handlers);
       fuseki.server.start();
       return fuseki;

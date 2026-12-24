@@ -200,6 +200,7 @@ const AddRolePage = () => {
                         label={t('label.select-a-policy')}
                       />
                       <Autocomplete
+                        aria-label={t('label.select-a-policy')}
                         data-testid="policies"
                         isInvalid={fieldState.invalid}
                         items={policyItems}

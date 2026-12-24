@@ -15,7 +15,6 @@ from metadata.data_quality.validations.runtime_param_setter.param_setter import 
     RuntimeParameterSetter,
 )
 from metadata.utils.logger import test_suite_logger
-from metadata.utils.sqlalchemy_utils import compile_literal_sql
 
 logger = test_suite_logger()
 
@@ -77,7 +76,10 @@ class EvaluationScopeParamsSetter(RuntimeParameterSetter):
             return False
 
     def _compile_partition_predicate(self, partition_details) -> str | None:
-        """Render the partition filter as SQL, the way `TableDiffParamsSetter` does.
+        """Render the partition filter as SQL in the sampler's dialect, the way the sampler runs it.
+
+        A table diff against another engine sends data_diff the default rendering instead, so the
+        message can show different quoting than that diff ran.
 
         Only the SQLAlchemy samplers can compile one. Anything else falls back to the
         `partition_details` the message renders from instead.
@@ -86,8 +88,7 @@ class EvaluationScopeParamsSetter(RuntimeParameterSetter):
             return None
 
         try:
-            where_clause = self.sampler.get_partitioned_query().whereclause
-            return compile_literal_sql(where_clause, self.sampler.connection.dialect)
+            return self.compile_partition_filter()
         except Exception as exc:
             logger.debug(
                 "Could not compile the partition predicate for %s: %s", self.table_entity.fullyQualifiedName, exc

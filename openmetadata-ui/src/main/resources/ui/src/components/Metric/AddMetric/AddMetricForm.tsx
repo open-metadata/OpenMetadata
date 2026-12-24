@@ -12,7 +12,6 @@
  */
 import {
   Alert,
-  Avatar,
   Box,
   Button,
   FieldProp,
@@ -21,40 +20,34 @@ import {
   getField,
   HookForm,
 } from '@openmetadata/ui-core-components';
-import { Users01 } from '@openmetadata/ui-core-components/icons';
-import { debounce } from 'lodash';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { Control, useWatch } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
-import { PAGE_SIZE_MEDIUM } from '../../../constants/constants';
 import { ENTITY_NAME_REGEX } from '../../../constants/regex.constants';
-import { EntityType } from '../../../enums/entity.enum';
-import { SearchIndex } from '../../../enums/search.enum';
 import {
   Language,
   MetricGranularity,
   MetricType,
   UnitOfMeasurement,
 } from '../../../generated/api/data/createMetric';
-import type { EntityReference } from '../../../generated/entity/type';
-import { searchQuery } from '../../../rest/searchAPI';
-import { formatTeamsResponse } from '../../../utils/APIUtils';
-import { getRandomColor } from '../../../utils/ColorUtils';
-import { getEntityName } from '../../../utils/EntityNameUtils';
-import { getEntityReferenceListFromEntities } from '../../../utils/EntityReferenceUtils';
 import {
   getMetricEnumLabel,
   getMetricLanguageLabel,
 } from '../../../utils/MetricEntityUtils/MetricDisplayUtils';
-import { getTermQuery } from '../../../utils/SearchPureUtils';
 import Loader from '../../common/Loader/Loader';
 import { DomainFormValues } from '../../Domain/AddDomainForm/AddDomainForm.interface';
 import AddDomainFormExtensionFields from '../../Domain/AddDomainForm/AddDomainFormExtensionFields';
+import {
+  getPickerFieldProps,
+  useDomainOptions,
+  useUserTeamOptions,
+} from '../../Glossary/hooks/useEntityReferenceOptions';
 import {
   AddMetricFormProps,
   MetricFormSelectItem,
   MetricFormValues,
 } from './AddMetricForm.types';
+import { useMetricOptions } from './useMetricOptions';
 
 export const METRIC_FORM_DEFAULTS: MetricFormValues = {
   extensionFormValues: {},
@@ -73,15 +66,6 @@ export const METRIC_FORM_DEFAULTS: MetricFormValues = {
   domains: [],
   relatedMetrics: [],
 };
-
-const mapEntityReferenceToOption = (
-  reference: EntityReference
-): MetricFormSelectItem => ({
-  id: reference.id,
-  label: getEntityName(reference),
-  supportingText: reference.fullyQualifiedName || reference.type,
-  value: reference,
-});
 
 const AddMetricForm = ({
   form,
@@ -106,18 +90,11 @@ const AddMetricForm = ({
         }
       : field;
   };
-  const [userTeamOptions, setUserTeamOptions] = useState<
-    MetricFormSelectItem[]
-  >([]);
-  const [domainOptions, setDomainOptions] = useState<MetricFormSelectItem[]>(
-    []
-  );
-  const [relatedMetricOptions, setRelatedMetricOptions] = useState<
-    MetricFormSelectItem[]
-  >([]);
-  const [parentMetricOptions, setParentMetricOptions] = useState<
-    MetricFormSelectItem[]
-  >([]);
+  const ownersPicker = useUserTeamOptions();
+  const reviewersPicker = useUserTeamOptions();
+  const domainsPicker = useDomainOptions();
+  const relatedMetricsPicker = useMetricOptions();
+  const parentMetricPicker = useMetricOptions();
 
   const selectedUnit = useWatch({
     control: form.control,
@@ -163,239 +140,6 @@ const AddMetricForm = ({
         value,
       })),
     [t]
-  );
-
-  const fetchUserTeamOptions = useCallback(async (searchText = '') => {
-    try {
-      const [usersResponse, teamsResponse] = await Promise.all([
-        searchQuery({
-          pageNumber: 1,
-          pageSize: PAGE_SIZE_MEDIUM,
-          query: searchText,
-          queryFilter: getTermQuery({ isBot: 'false' }),
-          searchIndex: SearchIndex.USER,
-          sortField: 'displayName.keyword',
-          sortOrder: 'asc',
-        }),
-        searchQuery({
-          pageNumber: 1,
-          pageSize: PAGE_SIZE_MEDIUM,
-          query: searchText,
-          queryFilter: getTermQuery({}, 'must', undefined, {
-            matchTerms: { teamType: 'Group' },
-          }),
-          searchIndex: SearchIndex.TEAM,
-          sortField: 'displayName.keyword',
-          sortOrder: 'asc',
-        }),
-      ]);
-
-      const userOptions = usersResponse.hits.hits.map((hit) => {
-        const source = hit._source;
-        const name = getEntityName(source);
-        const { color, backgroundColor, character } = getRandomColor(
-          source.displayName ?? source.name ?? ''
-        );
-
-        return {
-          id: source.id,
-          label: name,
-          supportingText: source.fullyQualifiedName ?? EntityType.USER,
-          icon: (
-            <Avatar
-              initials={character}
-              size="xs"
-              src={source.profile?.images?.image ?? undefined}
-              style={{ color, backgroundColor }}
-            />
-          ),
-          value: {
-            id: source.id,
-            type: EntityType.USER,
-            name: source.name,
-            displayName: source.displayName,
-            fullyQualifiedName: source.fullyQualifiedName,
-          },
-        };
-      });
-
-      const teams = getEntityReferenceListFromEntities(
-        formatTeamsResponse(teamsResponse.hits.hits),
-        EntityType.TEAM
-      );
-
-      setUserTeamOptions([
-        ...userOptions,
-        ...teams.map((reference) => ({
-          ...mapEntityReferenceToOption(reference),
-          icon: <Avatar placeholderIcon={Users01} size="xs" />,
-        })),
-      ]);
-    } catch {
-      setUserTeamOptions([]);
-    }
-  }, []);
-
-  const fetchDomainOptions = useCallback(async (searchText = '') => {
-    try {
-      const response = await searchQuery({
-        pageNumber: 1,
-        pageSize: PAGE_SIZE_MEDIUM,
-        query: searchText,
-        searchIndex: SearchIndex.DOMAIN,
-      });
-      const references = getEntityReferenceListFromEntities(
-        response.hits.hits.map((hit) => hit._source),
-        EntityType.DOMAIN
-      );
-
-      setDomainOptions(references.map(mapEntityReferenceToOption));
-    } catch {
-      setDomainOptions([]);
-    }
-  }, []);
-
-  const fetchRelatedMetricOptions = useCallback(async (searchText = '') => {
-    try {
-      const response = await searchQuery({
-        pageNumber: 1,
-        pageSize: PAGE_SIZE_MEDIUM,
-        query: searchText,
-        searchIndex: SearchIndex.METRIC,
-      });
-
-      setRelatedMetricOptions(
-        response.hits.hits.flatMap((hit) => {
-          const source = hit._source;
-          const fullyQualifiedName = source.fullyQualifiedName ?? source.name;
-          if (!fullyQualifiedName) {
-            return [];
-          }
-          const reference: EntityReference = {
-            id: fullyQualifiedName,
-            type: EntityType.METRIC,
-            name: source.name,
-            displayName: source.displayName,
-            fullyQualifiedName,
-          };
-
-          return [
-            {
-              id: fullyQualifiedName,
-              label: getEntityName(source),
-              supportingText: fullyQualifiedName,
-              value: reference,
-            },
-          ];
-        })
-      );
-    } catch {
-      setRelatedMetricOptions([]);
-    }
-  }, []);
-
-  const fetchParentMetricOptions = useCallback(async (searchText = '') => {
-    try {
-      const response = await searchQuery({
-        pageNumber: 1,
-        pageSize: PAGE_SIZE_MEDIUM,
-        query: searchText,
-        searchIndex: SearchIndex.METRIC,
-      });
-
-      setParentMetricOptions(
-        response.hits.hits.flatMap((hit) => {
-          const source = hit._source;
-          const fullyQualifiedName = source.fullyQualifiedName ?? source.name;
-          if (!fullyQualifiedName) {
-            return [];
-          }
-          const reference: EntityReference = {
-            id: fullyQualifiedName,
-            type: EntityType.METRIC,
-            name: source.name,
-            displayName: source.displayName,
-            fullyQualifiedName,
-          };
-
-          return [
-            {
-              id: fullyQualifiedName,
-              label: getEntityName(source),
-              supportingText: fullyQualifiedName,
-              value: reference,
-            },
-          ];
-        })
-      );
-    } catch {
-      setParentMetricOptions([]);
-    }
-  }, []);
-
-  const handleUserTeamFocus = useCallback(
-    () => void fetchUserTeamOptions(),
-    [fetchUserTeamOptions]
-  );
-  const handleDomainFocus = useCallback(
-    () => void fetchDomainOptions(),
-    [fetchDomainOptions]
-  );
-  const handleParentMetricFocus = useCallback(
-    () => void fetchParentMetricOptions(),
-    [fetchParentMetricOptions]
-  );
-  const handleRelatedMetricFocus = useCallback(
-    () => void fetchRelatedMetricOptions(),
-    [fetchRelatedMetricOptions]
-  );
-
-  const debouncedUserTeamSearch = useMemo(
-    () =>
-      debounce(
-        (searchText: string) => void fetchUserTeamOptions(searchText),
-        250
-      ),
-    [fetchUserTeamOptions]
-  );
-  const debouncedDomainSearch = useMemo(
-    () =>
-      debounce(
-        (searchText: string) => void fetchDomainOptions(searchText),
-        250
-      ),
-    [fetchDomainOptions]
-  );
-  const debouncedRelatedMetricSearch = useMemo(
-    () =>
-      debounce(
-        (searchText: string) => void fetchRelatedMetricOptions(searchText),
-        250
-      ),
-    [fetchRelatedMetricOptions]
-  );
-  const debouncedParentMetricSearch = useMemo(
-    () =>
-      debounce(
-        (searchText: string) => void fetchParentMetricOptions(searchText),
-        250
-      ),
-    [fetchParentMetricOptions]
-  );
-
-  useEffect(
-    () => () => {
-      debouncedUserTeamSearch.cancel();
-      debouncedDomainSearch.cancel();
-      debouncedRelatedMetricSearch.cancel();
-      debouncedParentMetricSearch.cancel();
-    },
-    [
-      debouncedUserTeamSearch,
-      debouncedDomainSearch,
-      debouncedRelatedMetricSearch,
-      debouncedParentMetricSearch,
-    ]
   );
 
   const nameField: FieldProp = {
@@ -527,12 +271,8 @@ const AddMetricForm = ({
     name: 'owners',
     placeholder: t('label.select-field', { field: t('label.owner-plural') }),
     props: {
-      filterOption: () => true,
       multiple: true,
-      onFocus: handleUserTeamFocus,
-      onSearchChange: (searchText: string) =>
-        debouncedUserTeamSearch(searchText),
-      options: userTeamOptions,
+      ...getPickerFieldProps(ownersPicker, t('label.owner-plural')),
     },
     type: FieldTypes.USER_TEAM_SELECT_INPUT,
   };
@@ -543,12 +283,8 @@ const AddMetricForm = ({
     name: 'reviewers',
     placeholder: t('label.select-field', { field: t('label.reviewer-plural') }),
     props: {
-      filterOption: () => true,
       multiple: true,
-      onFocus: handleUserTeamFocus,
-      onSearchChange: (searchText: string) =>
-        debouncedUserTeamSearch(searchText),
-      options: userTeamOptions,
+      ...getPickerFieldProps(reviewersPicker, t('label.reviewer-plural')),
     },
     type: FieldTypes.USER_TEAM_SELECT_INPUT,
   };
@@ -559,11 +295,8 @@ const AddMetricForm = ({
     name: 'domains',
     placeholder: t('label.select-field', { field: t('label.domain-plural') }),
     props: {
-      filterOption: () => true,
       multiple: true,
-      onFocus: handleDomainFocus,
-      onSearchChange: (searchText: string) => debouncedDomainSearch(searchText),
-      options: domainOptions,
+      ...getPickerFieldProps(domainsPicker, t('label.domain-plural')),
     },
     type: FieldTypes.DOMAIN_SELECT,
   };
@@ -576,12 +309,12 @@ const AddMetricForm = ({
       field: t('label.related-metric-plural'),
     }),
     props: {
-      filterOption: () => true,
       multiple: true,
-      onFocus: handleRelatedMetricFocus,
-      onSearchChange: (searchText: string) =>
-        debouncedRelatedMetricSearch(searchText),
-      options: relatedMetricOptions,
+      entityLabel: t('label.metric-plural'),
+      isLoading: relatedMetricsPicker.isFetching,
+      onFocus: relatedMetricsPicker.onFocus,
+      onSearchChange: relatedMetricsPicker.onSearchChange,
+      options: relatedMetricsPicker.options,
     },
     type: FieldTypes.ASYNC_SELECT,
   };
@@ -592,11 +325,11 @@ const AddMetricForm = ({
     name: 'parentMetric',
     placeholder: t('label.select-field', { field: t('label.parent-metric') }),
     props: {
-      filterOption: () => true,
-      onFocus: handleParentMetricFocus,
-      onSearchChange: (searchText: string) =>
-        debouncedParentMetricSearch(searchText),
-      options: parentMetricOptions,
+      entityLabel: t('label.metric-plural'),
+      isLoading: parentMetricPicker.isFetching,
+      onFocus: parentMetricPicker.onFocus,
+      onSearchChange: parentMetricPicker.onSearchChange,
+      options: parentMetricPicker.options,
     },
     type: FieldTypes.ASYNC_SELECT,
   };

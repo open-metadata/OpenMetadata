@@ -11,7 +11,8 @@
  *  limitations under the License.
  */
 
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 
 jest.mock('../../../../../../rest/permissionAPI', () => ({
@@ -134,6 +135,52 @@ describe('AccessControlDebuggerPanel', () => {
     renderComponent();
 
     expect(evaluatePermission).not.toHaveBeenCalled();
+  });
+
+  it('shows loading instead of the previous users from the keystroke until the search answers', async () => {
+    const { searchQuery } = jest.requireMock(
+      '../../../../../../rest/searchAPI'
+    );
+    renderComponent();
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    await act(async () => {
+      await user.type(screen.getByRole('combobox'), 'jo');
+      jest.advanceTimersByTime(300);
+    });
+
+    expect(
+      await screen.findByRole('option', { name: 'John Doe (john_doe)' })
+    ).toBeInTheDocument();
+
+    let answerSearch: () => void = () => undefined;
+    searchQuery.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answerSearch = () =>
+          resolve({
+            hits: {
+              hits: [{ _source: { name: 'jane', displayName: 'Jane Roe' } }],
+            },
+          });
+      })
+    );
+    await act(async () => {
+      await user.keyboard('h');
+    });
+
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('option', { name: 'John Doe (john_doe)' })
+    ).not.toBeInTheDocument();
+
+    await act(async () => {
+      jest.advanceTimersByTime(300);
+    });
+    await act(async () => answerSearch());
+
+    expect(
+      await screen.findByRole('option', { name: 'Jane Roe (jane)' })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
   it('renders two-column layout', () => {

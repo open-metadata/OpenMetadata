@@ -161,3 +161,38 @@ def test_redshift_history_bounds(
         count = 2 if instance == RedshiftInstanceType.PROVISIONED else 1
         assert sql.count(f">= TIMESTAMP '{window.start:%Y-%m-%d} 00:00:00'") == count
         assert sql.count("< TIMESTAMP '2026-01-03 00:00:00'") == count
+
+
+@pytest.mark.parametrize("instance", list(RedshiftInstanceType))
+@pytest.mark.parametrize(
+    ("database", "schema"),
+    [("warehouse", "sales"), ("warehouse' OR 1=1 --", "sales' OR 1=1 --")],
+)
+def test_redshift_history_binds_database_and_schema(
+    runner: QueryRunner,
+    instance: RedshiftInstanceType,
+    database: str,
+    schema: str,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(
+        "metadata.profiler.metrics.system.redshift.system.get_redshift_instance_type", lambda _: instance
+    )
+    runner.session.get_bind().url.database = database
+    runner.schema_name = schema
+
+    RedshiftSystemMetricsComputer(runner.session, runner, WINDOWS[0]).get_system_metrics()
+
+    commands = executed_commands(runner)
+    assert len(commands) == 3
+    for call in commands:
+        sql = str(call.args[0])
+        assert database not in sql
+        assert schema not in sql
+        if instance == RedshiftInstanceType.PROVISIONED:
+            assert 'sti."database" = :database' in sql
+            assert 'sti."schema" = :schema' in sql
+        else:
+            assert "lower(data.database) = lower(:database)" in sql
+            assert "lower(data.schema) = lower(:schema)" in sql
+        assert call.args[1] == {"database": database, "schema": schema}

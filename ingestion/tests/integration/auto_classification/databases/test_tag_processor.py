@@ -267,3 +267,102 @@ def test_identifier_formats_are_persisted_by_classification_workflow(
             and (label.metadata is None or label.metadata.recognizer.recognizerId != configured_recognizer.id)
             for label in by_name["sg_nric_typo"].tags
         )
+
+
+def test_restart_uses_persisted_table_outcomes(
+    metadata,
+    bot_metadata,
+    load_metadata,
+    autoclassification_config,
+    db_service,
+    monkeypatch,
+):
+    """A tag write exception must replay after a fresh workflow replaces the runner."""
+    from unittest.mock import patch
+    from uuid import uuid4
+
+    from metadata.generated.schema.api.services.ingestionPipelines.createIngestionPipeline import (
+        CreateIngestionPipelineRequest,
+    )
+    from metadata.generated.schema.entity.data.table import Table
+    from metadata.generated.schema.entity.services.ingestionPipelines.ingestionPipeline import (
+        AirflowConfig,
+        IngestionPipeline,
+        PipelineType,
+    )
+    from metadata.generated.schema.metadataIngestion.workflow import SourceConfig
+    from metadata.generated.schema.type.entityReference import EntityReference
+    from metadata.pii.tag_processor import TagProcessor
+
+    class Interrupted(BaseException):
+        pass
+
+    config = deepcopy(autoclassification_config)
+    pipeline = metadata.create_or_update(
+        CreateIngestionPipelineRequest(
+            name=f"checkpoint_restart_{uuid4().hex[:8]}",
+            pipelineType=PipelineType.autoClassification,
+            sourceConfig=SourceConfig.model_validate(config["source"]["sourceConfig"]),
+            airflowConfig=AirflowConfig(),
+            service=EntityReference(id=db_service.id, type="databaseService"),
+        )
+    )
+    config["ingestionPipelineFQN"] = pipeline.fullyQualifiedName.root
+    config["pipelineRunId"] = str(uuid4())
+    # Re-analyze fixture columns even when another integration case already tagged them.
+    monkeypatch.setattr(TagProcessor, "filter_tags_to_analyze", lambda self, column, candidates: candidates)
+    failed_id = None
+    original_patch = OpenMetadata.patch_column_tags
+
+    def fail_one_tag_write(client, entity, column_tags, **kwargs):
+        nonlocal failed_id
+        if entity.name.root == "example_table":
+            failed_id = entity.id.root
+            raise RuntimeError("Simulated tag write failure")
+        return original_patch(client, entity, column_tags, **kwargs)
+
+    workflows = []
+    try:
+        first = AutoClassificationWorkflow.create(deepcopy(config))
+        workflows.append(first)
+        process_record = first._process_record
+        processed = 0
+        table_ids = []
+
+        def interrupt_after_tables(record):
+            nonlocal processed
+            table_ids.append(str(record.entity.id.root))
+            result = process_record(record)
+            processed += 1
+            if processed == 2:
+                raise Interrupted()
+            return result
+
+        with (
+            patch.object(OpenMetadata, "patch_column_tags", fail_one_tag_write),
+            patch.object(first, "_process_record", interrupt_after_tables),
+            pytest.raises(Interrupted),
+        ):
+            first.execute_internal()
+        assert failed_id is not None
+        markers = bot_metadata.lookup_checkpoints(pipeline.fullyQualifiedName.root, config["pipelineRunId"], table_ids)
+        assert len(markers) == 1
+        assert failed_id not in markers
+
+        retry = AutoClassificationWorkflow.create(deepcopy(config))
+        workflows.append(retry)
+        retry.execute_internal()
+        assert len(retry.steps[0].status.records) == 1
+        assert retry.steps[0].status.total_records == 2
+        assert retry.calculate_success() == 100
+        markers = bot_metadata.lookup_checkpoints(pipeline.fullyQualifiedName.root, config["pipelineRunId"], table_ids)
+        assert len(markers) == 2
+        table = bot_metadata.get_by_id(entity=Table, entity_id=failed_id, fields=["columns", "tags"])
+        assert any(column.tags for column in table.columns)
+        sample = bot_metadata.get_sample_data(table)
+        assert sample.sampleData.rows
+        assert len(sample.sampleData.rows) <= 50
+    finally:
+        for workflow in workflows:
+            workflow.stop()
+        metadata.delete(entity=IngestionPipeline, entity_id=pipeline.id, recursive=True, hard_delete=True)
