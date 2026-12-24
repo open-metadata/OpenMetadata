@@ -1,5 +1,6 @@
 package org.openmetadata.service.util;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -115,6 +116,19 @@ class FullyQualifiedNameTest {
   }
 
   @Test
+  void split_withoutQuotes_givesWhatLiesBetweenTheDots() {
+    assertArrayEquals(
+        new String[] {"svc", "a b", "récupère/email", "<x>"},
+        FullyQualifiedName.split("svc.a b.récupère/email.<x>"));
+  }
+
+  @Test
+  void split_withQuotes_keepsTheirDots() {
+    assertArrayEquals(
+        new String[] {"svc", "\"a.b\"", "c"}, FullyQualifiedName.split("svc.\"a.b\".c"));
+  }
+
+  @Test
   void test_isValid() {
     assertTrue(FullyQualifiedName.isValid("svc.db.schema.table"));
     assertTrue(FullyQualifiedName.isValid("\"a.1\".b.c"));
@@ -128,7 +142,8 @@ class FullyQualifiedNameTest {
   @Test
   void test_invalid() {
     // Empty quoted segments ("") and unbalanced quotes are not valid FQN segments either.
-    for (final String malformed : List.of("..a", "a..", "\"\"", "a.\"\".b", "\"", "a.\"b")) {
+    for (final String malformed :
+        List.of("..a", "a..", ".", "a..b", "\"\"", "a.\"\".b", "\"", "a.\"b")) {
       final IllegalArgumentException error =
           assertThrows(IllegalArgumentException.class, () -> FullyQualifiedName.split(malformed));
       assertEquals("Invalid fully qualified name " + malformed, error.getMessage());

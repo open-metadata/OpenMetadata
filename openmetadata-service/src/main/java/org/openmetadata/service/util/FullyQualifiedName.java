@@ -26,6 +26,8 @@ import org.antlr.v4.runtime.CharStreams;
 import org.antlr.v4.runtime.CommonTokenStream;
 import org.antlr.v4.runtime.misc.ParseCancellationException;
 import org.antlr.v4.runtime.tree.ParseTreeWalker;
+import org.apache.commons.lang3.ArrayUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.openmetadata.schema.FqnBaseListener;
 import org.openmetadata.schema.FqnLexer;
 import org.openmetadata.schema.FqnParser;
@@ -83,8 +85,25 @@ public class FullyQualifiedName {
   }
 
   public static String[] split(String string) {
-    SplitListener listener = new SplitListener();
-    walk(string, listener);
+    final String[] plain = splitPlain(string);
+    return plain == null ? splitParsed(string) : plain;
+  }
+
+  /**
+   * The names of an FQN without quotes, which are what lies between its dots, or null where only
+   * the parser can tell. Parsing every name takes most of the time of reading the tags of 10,000
+   * tables' columns.
+   */
+  private static String[] splitPlain(final String fqn) {
+    final String[] names =
+        fqn.indexOf('"') < 0 ? StringUtils.splitPreserveAllTokens(fqn, '.') : null;
+    final boolean plain = names != null && names.length > 0 && !ArrayUtils.contains(names, "");
+    return plain ? names : null;
+  }
+
+  private static String[] splitParsed(final String fqn) {
+    final SplitListener listener = new SplitListener();
+    walk(fqn, listener);
     return listener.split();
   }
 
