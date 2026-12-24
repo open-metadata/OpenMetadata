@@ -46,6 +46,16 @@ from metadata.sampler.sqlalchemy.unitycatalog.sampler import UnityCatalogSampler
             "my_schema.my_table.`Address` AS `Address`",
             "count(`Address`.`city`)",
         ),
+        (
+            "a`b",
+            "my_schema.my_table.`a``b` AS `a``b`",
+            "count(`a``b`.`city`)",
+        ),
+        (
+            "a`.`b",
+            "my_schema.my_table.`a``.``b` AS `a``.``b`",
+            "count(`a``.``b`.`city`)",
+        ),
     ],
 )
 def test_nested_field_sampling_keeps_parent_struct_in_cte(
@@ -53,7 +63,7 @@ def test_nested_field_sampling_keeps_parent_struct_in_cte(
     expected_selection: str,
     expected_metric: str,
 ) -> None:
-    nested_name = quoted_name(f"`{parent_name}`.`city`", False)
+    nested_name = quoted_name(f"`{parent_name.replace('`', '``')}`.`city`", False)
     table = sa.Table(
         "my_table",
         sa.MetaData(),
