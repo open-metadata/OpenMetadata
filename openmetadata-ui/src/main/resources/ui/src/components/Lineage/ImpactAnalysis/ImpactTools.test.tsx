@@ -68,6 +68,12 @@ describe('ImpactTools', () => {
     });
   });
 
+  it('offers the unused tables around a table', () => {
+    renderTools();
+
+    expect(screen.getByTestId('impact-unused-tables-button')).toBeVisible();
+  });
+
   it('looks for the first broken asset only upstream', () => {
     renderTools();
 

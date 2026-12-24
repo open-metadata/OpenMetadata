@@ -97,16 +97,18 @@ const SavedAnalyses = ({ query, onOpen }: SavedAnalysesProps) => {
             {analyses.map((analysis) => (
               <Box align="center" direction="row" gap={2} key={analysis.id}>
                 <Button
-                  className="tw:min-w-0 tw:flex-1 tw:justify-start"
+                  className="tw:min-w-0 tw:flex-1 tw:justify-start tw:*:data-text:min-w-0 tw:*:data-text:truncate"
                   color="tertiary"
                   data-testid={`open-analysis-${analysis.name}`}
                   size="sm"
-                  title={formatDateTime(analysis.seenAt)}
+                  title={`${analysis.name} · ${formatDateTime(
+                    analysis.seenAt
+                  )}`}
                   onClick={() => {
                     setIsListOpen(false);
                     onOpen(analysis);
                   }}>
-                  <span className="tw:block tw:truncate">{analysis.name}</span>
+                  {analysis.name}
                 </Button>
                 <ButtonUtility
                   color="tertiary"

@@ -32,6 +32,8 @@ import {
 } from '../generated/api/lineage/lineageScene';
 import { SavedLineageAnalyses } from '../generated/api/lineage/savedLineageAnalyses';
 import { SavedLineageAnalysis } from '../generated/api/lineage/savedLineageAnalysis';
+import { UnusedAssets } from '../generated/api/lineage/unusedAssets';
+import { UnusedAssetsRequest } from '../generated/api/lineage/unusedAssetsRequest';
 import { SaveLineageAnalysis } from '../generated/api/lineage/saveLineageAnalysis';
 import { LineageDirection } from '../generated/api/lineage/searchLineageRequest';
 import { AggregationRequest } from '../generated/search/aggregationRequest';
@@ -527,6 +529,16 @@ export const getLineageImpactOwners = async (query: LineageQuery) => {
   const response = await APIClient.post<ImpactOwners>(
     `${IMPACT_URL}/owners`,
     query
+  );
+
+  return response.data;
+};
+
+/** Assets with nothing downstream and no recent use, inside a schema, database or service. */
+export const getUnusedAssets = async (request: UnusedAssetsRequest) => {
+  const response = await APIClient.post<UnusedAssets>(
+    `${IMPACT_URL}/unused`,
+    request
   );
 
   return response.data;

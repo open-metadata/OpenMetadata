@@ -15,7 +15,7 @@ import type { AxiosError } from 'axios';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { EntityTabs, type EntityType } from '../../../enums/entity.enum';
+import { EntityTabs, EntityType } from '../../../enums/entity.enum';
 import {
   LineageDirection,
   type LineageQuery,
@@ -39,8 +39,9 @@ import {
 import ImpactCompareDrawer from './ImpactCompareDrawer';
 import SavedAnalyses from './SavedAnalyses';
 import TellOwnersModal, { type TellOwnersBy } from './TellOwnersModal';
+import UnusedTablesDrawer from './UnusedTablesDrawer';
 
-type OpenDrawer = 'compare' | 'firstBroken';
+type OpenDrawer = 'compare' | 'firstBroken' | 'unusedTables';
 
 interface ImpactToolsProps {
   root: EntityReference;
@@ -127,6 +128,15 @@ const ImpactTools = ({ root, query }: ImpactToolsProps) => {
         onClick={() => setTellOwnersBy('task')}>
         {t('label.open-task-plural')}
       </Button>
+      {root.type === EntityType.TABLE ? (
+        <Button
+          color="secondary"
+          data-testid="impact-unused-tables-button"
+          size="sm"
+          onClick={() => setOpenDrawer('unusedTables')}>
+          {t('label.impact-unused-tables')}
+        </Button>
+      ) : null}
       <SavedAnalyses
         query={query}
         onOpen={(analysis) => void openSaved(analysis)}
@@ -141,6 +151,11 @@ const ImpactTools = ({ root, query }: ImpactToolsProps) => {
         broken={query.roots[0]}
         isOpen={openDrawer === 'firstBroken'}
         name={getEntityName(root)}
+        onClose={() => setOpenDrawer(undefined)}
+      />
+      <UnusedTablesDrawer
+        isOpen={openDrawer === 'unusedTables'}
+        table={root}
         onClose={() => setOpenDrawer(undefined)}
       />
       <TellOwnersModal

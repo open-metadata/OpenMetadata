@@ -15,6 +15,7 @@ import { queryClient } from '../../queryClient';
 import type { LineageCompareRequest } from '../../generated/api/lineage/lineageCompareRequest';
 import type { LineagePathsRequest } from '../../generated/api/lineage/lineagePathsRequest';
 import type { LineageQuery } from '../../generated/api/lineage/lineageQuery';
+import type { UnusedAssetsRequest } from '../../generated/api/lineage/unusedAssetsRequest';
 import {
   compareLineage,
   getDataQualityLineage,
@@ -25,6 +26,7 @@ import {
   getLineagePagingData,
   getLineagePaths,
   getSavedLineageAnalyses,
+  getUnusedAssets,
 } from '../lineageAPI';
 
 /**
@@ -99,6 +101,14 @@ export const lineageOwnersQuery = (query: LineageQuery) =>
   queryOptions({
     queryKey: [...LINEAGE_QUERY_KEY, 'owners', query] as const,
     queryFn: () => getLineageImpactOwners(query),
+    staleTime: IMPACT_STALE_TIME,
+    retry: false,
+  });
+
+export const unusedAssetsQuery = (request: UnusedAssetsRequest) =>
+  queryOptions({
+    queryKey: [...LINEAGE_QUERY_KEY, 'unused', request] as const,
+    queryFn: () => getUnusedAssets(request),
     staleTime: IMPACT_STALE_TIME,
     retry: false,
   });
