@@ -60,6 +60,15 @@ export const getColumnDisplayName = (column?: {
   displayName?: string;
 }) => column?.displayName || getReadableColumnName(column?.name);
 
+export const hasDistinctDisplayName = (entity?: {
+  name?: string;
+  displayName?: string;
+}) => {
+  const displayName = entity?.displayName?.trim();
+
+  return Boolean(displayName) && displayName !== entity?.name?.trim();
+};
+
 export const getDomainDisplayName = (
   activeDomainEntityRef?: EntityReference,
   activeDomain?: string

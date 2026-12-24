@@ -39,16 +39,17 @@ const Searchbar = ({
   inputClassName = '',
   containerClassName = '',
   onSearch,
-  searchValue,
-  typingInterval = 0,
+  searchValue = '',
+  typingInterval = 1000,
   placeholder,
-  label,
+  label = '',
   removeMargin = false,
   showLoadingStatus = false,
   showClearSearch = true,
   searchBarDataTestId,
 }: SearchBarProps) => {
   const { t } = useTranslation();
+  const placeholderText = placeholder ?? `${t('label.search')}...`;
   const [userSearch, setUserSearch] = useState(searchValue ?? '');
   const [loadingState, setLoadingState] = useState<LoadingState>('initial');
   const searchTextRef = useRef(searchValue ?? '');
@@ -122,20 +123,13 @@ const Searchbar = ({
         icon={Search as any}
         inputClassName={inputClassName}
         inputDataTestId={searchBarDataTestId ?? 'searchbar'}
-        placeholder={placeholder}
+        placeholder={placeholderText}
         trailingSlot={trailingSlot}
         value={userSearch}
         onChange={handleChange}
       />
     </div>
   );
-};
-
-Searchbar.defaultProps = {
-  searchValue: '',
-  typingInterval: 1000,
-  placeholder: 'Search...',
-  label: '',
 };
 
 export default Searchbar;

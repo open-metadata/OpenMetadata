@@ -51,9 +51,7 @@ export const NavigationGuardModal = ({
               />
             </div>
             <div className="tw:z-10 tw:flex tw:flex-col tw:gap-0.5 tw:mt-4">
-              <span className="tw:text-md tw:font-semibold tw:text-primary">
-                {t('message.unsaved-changes')}
-              </span>
+              <Dialog.Title>{t('message.unsaved-changes')}</Dialog.Title>
               <p className="tw:text-sm tw:text-tertiary">
                 {t('message.unsaved-changes-description')}
               </p>

@@ -20,6 +20,7 @@ import { TableClass } from '../../../support/entity/TableClass';
 import { expect, test as base } from '../../../support/fixtures/base';
 import { UserClass } from '../../../support/user/UserClass';
 import { performAdminLogin } from '../../../utils/admin';
+import { settleAll } from '../../../utils/apiResponse';
 import { redirectToHomePage } from '../../../utils/common';
 import { getCurrentMillis } from '../../../utils/dateTime';
 import { waitForAllLoadersToDisappear } from '../../../utils/entity';
@@ -123,6 +124,23 @@ test.describe(
       );
 
       await afterAction();
+    });
+
+    test.afterAll(async ({ browser }) => {
+      const { apiContext, afterAction } = await performAdminLogin(browser);
+      try {
+        await settleAll(
+          [viewResultsUser, tableEditResultsUser].reduce<Promise<unknown>[]>(
+            (deletes, user) =>
+              user.responseData.id
+                ? [...deletes, user.delete(apiContext)]
+                : deletes,
+            []
+          )
+        );
+      } finally {
+        await afterAction();
+      }
     });
 
     test.describe('Positive - View Results', () => {

@@ -42,8 +42,6 @@ class CustomTimestamp(TypeDecorator):
         import struct  # pylint: disable=import-outside-toplevel
 
         if dialect.name == "mssql" and isinstance(value, bytes):
-            unpacked_value = struct.unpack("@Q", value)
-            if unpacked_value:
-                return unpacked_value[0]
-            return None
+            # SQL Server rowversion values use big-endian byte order.
+            return struct.unpack(">Q", value)[0]
         return value
