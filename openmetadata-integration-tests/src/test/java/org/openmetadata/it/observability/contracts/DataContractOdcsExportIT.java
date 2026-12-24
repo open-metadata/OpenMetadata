@@ -7,10 +7,13 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -22,6 +25,8 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
@@ -526,13 +531,44 @@ public class DataContractOdcsExportIT {
     assertEquals(governed.domain().getName(), exported.path("domain").asText());
   }
 
+  /** The export routes, each with its own version and fields parameters. */
+  enum ExportRoute {
+    JSON_BY_ID("/%1$s/odcs"),
+    YAML_BY_ID("/%1$s/odcs/yaml"),
+    JSON_BY_FQN("/name/%2$s/odcs"),
+    YAML_BY_FQN("/name/%2$s/odcs/yaml");
+
+    private final String path;
+
+    ExportRoute(String path) {
+      this.path = path;
+    }
+
+    /** JSON is YAML too, so one mapper reads the document of every route. */
+    JsonNode export(DataContract contract, String query) throws JsonProcessingException {
+      String fqn =
+          URLEncoder.encode(contract.getFullyQualifiedName(), StandardCharsets.UTF_8)
+              .replace("+", "%20");
+      return new YAMLMapper()
+          .readTree(
+              SdkClients.adminClient()
+                  .getHttpClient()
+                  .executeForString(
+                      HttpMethod.GET,
+                      "/v1/dataContracts" + path.formatted(contract.getId(), fqn) + query,
+                      null));
+    }
+  }
+
   /**
-   * A fields parameter adds to what an export loads and never narrows it: the owners, which only
-   * load when asked for, still come out. The four export routes build their fields the same way,
-   * so one route is enough.
+   * Every export route writes the requested version, not the default one, and a fields parameter
+   * adds to what it loads and never narrows it: the owners, which only load when asked for, still
+   * come out. What each version contains is covered by ODCSVersionedExportTest.
    */
-  @Test
-  void testODCSExportWithAFieldsParameterKeepsTheWholeDocument(TestNamespace ns) {
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(ExportRoute.class)
+  void testODCSExportHonoursTheVersionAndFieldsParameters(ExportRoute route, TestNamespace ns)
+      throws JsonProcessingException {
     User owner = UserTestFactory.createUser(ns, "odcs_fields_owner");
     DataContract contract =
         SdkClients.adminClient()
@@ -544,17 +580,11 @@ public class DataContractOdcsExportIT {
                     .withOwners(List.of(owner.getEntityReference()))
                     .withSla(hourlyRefresh(12)));
 
-    JsonNode withFields =
-        JsonUtils.readTree(
-            SdkClients.adminClient()
-                .getHttpClient()
-                .executeForString(
-                    HttpMethod.GET,
-                    "/v1/dataContracts/" + contract.getId() + "/odcs?fields=schema",
-                    null));
+    JsonNode exported = route.export(contract, "?odcsVersion=v3.0.2&fields=schema");
 
-    assertTrue(withFields.toString().contains(owner.getName()), withFields::toString);
-    assertEquals(exportOdcs(contract), withFields);
+    assertEquals("v3.0.2", exported.path("apiVersion").asText());
+    assertTrue(exported.toString().contains(owner.getName()), exported::toString);
+    assertEquals(route.export(contract, "?odcsVersion=v3.0.2"), exported);
   }
 
   /** Other asset types export too; a container in no data product or domain has neither label. */

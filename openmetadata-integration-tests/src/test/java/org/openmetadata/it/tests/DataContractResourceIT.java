@@ -37,10 +37,12 @@ import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.ServerCaches;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.ContractSLA;
+import org.openmetadata.schema.api.data.ContractSecurity;
 import org.openmetadata.schema.api.data.CreateContainer;
 import org.openmetadata.schema.api.data.CreateDataContract;
 import org.openmetadata.schema.api.data.CreateDatabaseSchema;
 import org.openmetadata.schema.api.data.CreateTable;
+import org.openmetadata.schema.api.data.Policy;
 import org.openmetadata.schema.entity.data.DataContract;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
@@ -698,6 +700,14 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
                 .withDataType(ColumnDataType.VARCHAR)
                 .withDescription("Name column"));
     ContractSLA sla = new ContractSLA().withAvailabilityTime("09:00 UTC");
+    ContractSecurity security =
+        new ContractSecurity()
+            .withDataClassification("Confidential")
+            .withPolicies(
+                List.of(
+                    new Policy()
+                        .withAccessPolicy("analyst-access")
+                        .withIdentities(List.of("analyst@example.com"))));
     CreateDataContract request =
         new CreateDataContract()
             .withName(ns.prefix("all_fields"))
@@ -708,6 +718,7 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
             .withSemantics(semanticsRules)
             .withSchema(schemaColumns)
             .withSla(sla)
+            .withSecurity(security)
             .withReviewers(List.of(shared.USER1_REF));
     DataContract contract = createEntity(request);
     assertEquals("Complete Data Contract", contract.getDisplayName());
@@ -718,6 +729,11 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     assertEquals(
         List.of("id", "name"), contract.getSchema().stream().map(Column::getName).toList());
     assertEquals("09:00 UTC", contract.getSla().getAvailabilityTime());
+    ContractSecurity stored =
+        SdkClients.adminClient().dataContracts().get(contract.getId().toString()).getSecurity();
+    assertEquals("Confidential", stored.getDataClassification());
+    assertEquals("analyst-access", stored.getPolicies().getFirst().getAccessPolicy());
+    assertEquals(List.of("analyst@example.com"), stored.getPolicies().getFirst().getIdentities());
     assertEquals(
         List.of(shared.USER1_REF.getId()),
         contract.getReviewers().stream().map(EntityReference::getId).toList());

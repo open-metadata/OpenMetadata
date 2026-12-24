@@ -70,6 +70,7 @@ class DataContractValidationIT {
   // A Run now job validates a table in about a second; the bound covers a loaded CI server.
   private static final Duration RUN_NOW_TIMEOUT = Duration.ofMinutes(2);
   private static final Duration RUN_NOW_POLL = Duration.ofMillis(250);
+  private static final Duration RUN_NOW_RESEND = Duration.ofSeconds(1);
   private static final Duration DQ_RESULT_TIMEOUT = Duration.ofSeconds(30);
 
   private TestNamespace classNs;
@@ -129,8 +130,7 @@ class DataContractValidationIT {
 
   /**
    * A Run now job validates the schema's tables one at a time in name order, so the changed marker's
-   * new result shows the second run already passed the unchanged table. A second run the in-flight
-   * guard drops gives the marker no new result and fails by timeout instead of passing.
+   * new result shows the second run already passed the unchanged table.
    */
   @Test
   void testRunNowOnASchemaContractSkipsTablesThatDidNotChange(TestNamespace ns) {
@@ -146,8 +146,7 @@ class DataContractValidationIT {
                     .withEntity(ownSchema.getEntityReference())
                     .withEntityStatus(EntityStatus.APPROVED)
                     .withSemantics(List.of(hasOneOwner())));
-    SdkClients.adminClient().dataContracts().validate(schemaContract.getId());
-    UUID markerFirst = awaitNewOwnResult(marker, null);
+    UUID markerFirst = runNowUntilNewOwnResult(schemaContract, marker, null);
     DataContractResult unchangedFirst = ownLatestResult(unchanged);
     assertNotNull(unchangedFirst, "the first run validates " + unchanged.getName());
 
@@ -159,8 +158,7 @@ class DataContractValidationIT {
                 .tables()
                 .get(marker.getId().toString())
                 .withDescription("Changed after the first run"));
-    SdkClients.adminClient().dataContracts().validate(schemaContract.getId());
-    awaitNewOwnResult(marker, markerFirst);
+    runNowUntilNewOwnResult(schemaContract, marker, markerFirst);
 
     assertEquals(
         unchangedFirst.getId(),
@@ -614,13 +612,23 @@ class DataContractValidationIT {
     return latest == null ? null : latest.getContractExecutionStatus();
   }
 
-  private static UUID awaitNewOwnResult(Table table, UUID previous) {
+  /**
+   * Run now drops a request while an earlier job of the same contract is finishing, which no route
+   * shows, so it is sent on every poll until the table has a result other than {@code previous}.
+   */
+  private static UUID runNowUntilNewOwnResult(
+      DataContract schemaContract, Table table, UUID previous) {
     return Awaitility.await(
             "a new own result of table %s (%s)".formatted(table.getName(), table.getId()))
         .atMost(RUN_NOW_TIMEOUT)
         .pollDelay(Duration.ZERO)
-        .pollInterval(RUN_NOW_POLL)
-        .until(() -> ownLatestResultId(table), id -> id != null && !id.equals(previous));
+        .pollInterval(RUN_NOW_RESEND)
+        .until(
+            () -> {
+              SdkClients.adminClient().dataContracts().validate(schemaContract.getId());
+              return ownLatestResultId(table);
+            },
+            id -> id != null && !id.equals(previous));
   }
 
   private static UUID ownLatestResultId(Table table) {

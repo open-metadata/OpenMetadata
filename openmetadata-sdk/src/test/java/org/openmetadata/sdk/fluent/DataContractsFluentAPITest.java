@@ -29,9 +29,11 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.openmetadata.schema.api.data.ContractSLA;
 import org.openmetadata.schema.api.data.CreateDataContract;
 import org.openmetadata.schema.entity.data.DataContract;
 import org.openmetadata.schema.entity.datacontract.DataContractResult;
+import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ContractExecutionStatus;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
@@ -99,6 +101,38 @@ public class DataContractsFluentAPITest {
     assertSame(table, sent.getEntity(), "entity");
     assertEquals("Created using fluent API", sent.getDescription(), "description");
     assertEquals(EntityStatus.APPROVED, sent.getEntityStatus(), "entity status");
+  }
+
+  @Test
+  void createSendsTheSchemaSlaAndReviewers() {
+    EntityReference reviewer = new EntityReference().withId(TABLE_ID).withType("user");
+    http.respond(HttpMethod.POST, "/v1/dataContracts", contract());
+
+    DataContracts.create()
+        .name("orders")
+        .withSchema(List.of(new Column().withName("id")))
+        .withSla(new ContractSLA().withAvailabilityTime("08:00 UTC"))
+        .withReviewers(List.of(reviewer))
+        .execute();
+
+    CreateDataContract sent = http.lastBody(CreateDataContract.class);
+    assertEquals(
+        List.of("id"), sent.getSchema().stream().map(Column::getName).toList(), "schema columns");
+    assertEquals("08:00 UTC", sent.getSla().getAvailabilityTime(), "SLA availability");
+    assertEquals(List.of(reviewer), sent.getReviewers(), "reviewers");
+  }
+
+  @Test
+  void createOrUpdateSendsAPutSoASecondCallUpdates() {
+    http.respond(HttpMethod.PUT, "/v1/dataContracts", contract());
+
+    DataContracts.create().name("orders").withDescription("Updated description").createOrUpdate();
+
+    assertEquals(List.of("PUT /v1/dataContracts"), http.requestLines(), "requests sent");
+    assertEquals(
+        "Updated description",
+        http.lastBody(CreateDataContract.class).getDescription(),
+        "description");
   }
 
   @Test

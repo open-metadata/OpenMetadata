@@ -75,6 +75,7 @@ class DataContractIndexTest {
 
     EntityReference entity = (EntityReference) doc.get("entity");
     assertEquals(Entity.TABLE, entity.getType());
+    assertEquals("svc.db.schema.orders", entity.getFullyQualifiedName());
     assertEquals("orders", entity.getDisplayName(), "displayName falls back to name");
     assertEquals(Entity.DATA_CONTRACT, doc.get("entityType"));
     assertEquals(List.of("alice"), doc.get("ownerName"));

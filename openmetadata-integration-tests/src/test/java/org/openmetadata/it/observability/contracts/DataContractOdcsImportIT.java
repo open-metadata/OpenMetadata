@@ -82,9 +82,13 @@ public class DataContractOdcsImportIT {
   @BeforeAll
   void createSharedSchema() {
     classNs = new TestNamespace(getClass().getSimpleName());
+    // Short names: a table's test suite is named after its FQN, which MySQL caps at 256, and with
+    // longer ones no test case could exist for the tests that check none is left behind.
     schema =
-        DatabaseSchemaTestFactory.createSimple(
-            classNs, DatabaseServiceTestFactory.createPostgres(classNs));
+        DatabaseSchemaTestFactory.createSimpleWithName(
+            "sc" + classNs.shortPrefix(),
+            classNs,
+            DatabaseServiceTestFactory.createPostgresWithName(classNs.shortPrefix("svc"), classNs));
   }
 
   @AfterAll
@@ -699,7 +703,7 @@ public class DataContractOdcsImportIT {
 
   /**
    * A merge-mode PUT keeps the contract's identity and everything the update omits (the schema, its
-   * quality rules and the SLA), and takes the update's description.
+   * quality rules and the SLA), and takes the update's description and status.
    */
   @Test
   void testODCSYamlMergeKeepsWhatTheUpdateOmits(TestNamespace ns) {
@@ -757,6 +761,8 @@ public class DataContractOdcsImportIT {
     assertEquals(created.getName(), merged.getName());
     assertEquals(created.getFullyQualifiedName(), merged.getFullyQualifiedName());
     assertEquals("Updated via merge mode", merged.getDescription());
+    assertEquals(EntityStatus.DRAFT, created.getEntityStatus());
+    assertEquals(EntityStatus.APPROVED, merged.getEntityStatus());
     assertEquals(List.of("id"), merged.getSchema().stream().map(Column::getName).toList());
     assertEquals(
         List.of("id_not_null"),
@@ -768,6 +774,43 @@ public class DataContractOdcsImportIT {
             .get(merged.getId().toString(), "sla")
             .getSla()
             .getRefreshFrequency());
+  }
+
+  /**
+   * A contract column whose type differs from the table's is reported and blocks neither the
+   * preview nor the import: a contract states expectations, not the physical schema.
+   */
+  @Test
+  void testODCSColumnTypeMismatchIsReportedAndDoesNotBlockTheImport(TestNamespace ns) {
+    Table table = createTable(ns);
+    String yaml =
+        """
+        apiVersion: v3.1.0
+        kind: DataContract
+        id: %s
+        name: %s
+        version: 1.0.0
+        status: active
+        schema:
+          - name: %s
+            logicalType: object
+            properties:
+              - name: id
+                logicalType: string
+        """
+            .formatted(UUID.randomUUID(), ns.prefix("odcs_mismatch"), table.getName());
+
+    ContractValidation preview =
+        SdkClients.adminClient().dataContracts().validateODCSYaml(yaml, table.getId(), "table");
+    DataContract imported =
+        SdkClients.adminClient().dataContracts().importFromODCSYaml(yaml, table.getId(), "table");
+
+    assertTrue(preview.getValid(), () -> preview.getOdcsImportReport().getIssues().toString());
+    assertEquals(0, preview.getSchemaValidation().getFailed());
+    assertEquals(
+        List.of("id: expected BIGINT, got STRING"),
+        preview.getSchemaValidation().getTypeMismatchFields());
+    assertEquals(List.of("id"), imported.getSchema().stream().map(Column::getName).toList());
   }
 
   @Test
@@ -1235,7 +1278,7 @@ public class DataContractOdcsImportIT {
         .tables()
         .create(
             new CreateTable()
-                .withName(ns.prefix("table_" + ns.uniqueShortId()))
+                .withName("table_" + ns.uniqueShortId())
                 .withDatabaseSchema(schema.getFullyQualifiedName())
                 .withColumns(columns));
   }
