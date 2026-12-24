@@ -1,0 +1,58 @@
+{
+  "$id": "https://open-metadata.org/schema/api/lineage/lineageBisection.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LineageBisection",
+  "description": "How far the search for the first broken asset has come.",
+  "javaType": "org.openmetadata.schema.api.lineage.LineageBisection",
+  "type": "object",
+  "definitions": {
+    "suspect": {
+      "javaType": "org.openmetadata.schema.api.lineage.LineageSuspect",
+      "type": "object",
+      "properties": {
+        "asset": { "$ref": "../../type/entityReference.json" },
+        "depth": {
+          "description": "Hops upstream of the broken asset.",
+          "type": "integer"
+        },
+        "bad": {
+          "description": "The asset is known to be wrong, from a check or a failing test.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "suspects": {
+      "description": "Assets that can still be the cause.",
+      "type": "integer"
+    },
+    "found": {
+      "description": "The first broken asset, once it is the only suspect.",
+      "$ref": "../../type/entityReference.json"
+    },
+    "next": {
+      "description": "The asset to check next: it splits the suspects most evenly.",
+      "$ref": "../../type/entityReference.json"
+    },
+    "checksLeft": {
+      "description": "About how many more checks it takes.",
+      "type": "integer"
+    },
+    "data": {
+      "description": "The suspects, nearest first, at most 100.",
+      "type": "array",
+      "items": { "$ref": "#/definitions/suspect" }
+    },
+    "hiddenAssets": {
+      "description": "Assets upstream that the caller may not view. The cause can be one of them.",
+      "type": "integer"
+    },
+    "truncatedBy": {
+      "existingJavaType": "org.openmetadata.schema.api.lineage.LineageTruncation"
+    }
+  },
+  "required": ["suspects", "data"],
+  "additionalProperties": false
+}

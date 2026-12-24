@@ -1,11 +1,18 @@
 package org.openmetadata.service.lineage.read;
 
+import static java.util.stream.Collectors.toSet;
+
+import java.util.Collection;
 import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 import java.util.function.Supplier;
+import org.openmetadata.schema.api.lineage.LineageDirection;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.lineage.model.LineageEdge;
 import org.openmetadata.service.lineage.model.LineageNode;
+import org.openmetadata.service.lineage.sql.SqlNodeStore;
 import org.openmetadata.service.lineage.store.LineageEdgeStore;
 import org.openmetadata.service.lineage.store.LineageNodeStore;
 
@@ -69,5 +76,33 @@ public final class LineageReads {
         : Entity.getCollectionDAO()
             .lineageEdgeDAO()
             .running(List.of(pipeline.nodeKey()), budget().maxEdges());
+  }
+
+  /** The assets inside a schema, database or service that have lineage, at most {@code limit}. */
+  public List<Integer> inside(final LineageNode container, final int limit) {
+    return Entity.getCollectionDAO().lineageNodeDAO().inside(container.fqnHash(), limit);
+  }
+
+  /** The keys of those of these assets that have lineage. */
+  public List<Integer> keysOf(final Collection<UUID> assetIds) {
+    return SqlNodeStore.keysOf(assetIds);
+  }
+
+  /** Those of these assets that lead to another one the caller can see. */
+  public Set<Integer> goingOn(
+      final Collection<Integer> from,
+      final LineageDirection direction,
+      final WalkVisibility visibility) {
+    final List<LineageEdge> leaving =
+        from.isEmpty() ? List.of() : edges.expand(from, direction, budget().maxEdges());
+    final Set<Integer> visible =
+        visibility
+            .among(leaving.stream().map(edge -> edge.far(direction)).collect(toSet()))
+            .visible()
+            .keySet();
+    return leaving.stream()
+        .filter(edge -> visible.contains(edge.far(direction)))
+        .map(edge -> edge.near(direction))
+        .collect(toSet());
   }
 }

@@ -1,0 +1,147 @@
+package org.openmetadata.service.resources.lineage;
+
+import static org.openmetadata.service.security.DefaultAuthorizer.getSubjectContext;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.POST;
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.ServiceUnavailableException;
+import jakarta.ws.rs.core.Context;
+import jakarta.ws.rs.core.HttpHeaders;
+import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
+import jakarta.ws.rs.core.SecurityContext;
+import jakarta.ws.rs.core.StreamingOutput;
+import java.io.IOException;
+import org.openmetadata.schema.api.lineage.LineageAnswer;
+import org.openmetadata.schema.api.lineage.LineageBisectRequest;
+import org.openmetadata.schema.api.lineage.LineageBisection;
+import org.openmetadata.schema.api.lineage.LineagePaths;
+import org.openmetadata.schema.api.lineage.LineagePathsRequest;
+import org.openmetadata.schema.api.lineage.LineageQuery;
+import org.openmetadata.service.lineage.analysis.ImpactCsv;
+import org.openmetadata.service.lineage.analysis.LineageAnalyses;
+import org.openmetadata.service.resources.Collection;
+import org.openmetadata.service.security.Authorizer;
+
+/**
+ * What a change to some assets reaches, or what they depend on. Every endpoint takes the same query,
+ * so the screen, its CSV, an agent and a build ask one question and get one answer. Nobody is told
+ * of an asset they may not view.
+ */
+@Path("/v1/lineage/impact")
+@Tag(name = "Lineage", description = "APIs related to lineage of data assets.")
+@Produces(MediaType.APPLICATION_JSON)
+@Consumes(MediaType.APPLICATION_JSON)
+@Collection(name = "lineageImpact")
+public class LineageImpactResource {
+  private static final String CSV = "text/csv; charset=UTF-8";
+
+  private final Authorizer authorizer;
+
+  public LineageImpactResource(final Authorizer authorizer) {
+    this.authorizer = authorizer;
+  }
+
+  @POST
+  @Operation(
+      operationId = "analyzeLineageImpact",
+      summary = "Analyze the impact of a change",
+      description =
+          "Answers with counts of every asset the change reaches, by depth and by the asked groups,"
+              + " and with one page of them.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "What the change reaches",
+            content = @Content(schema = @Schema(implementation = LineageAnswer.class))),
+        @ApiResponse(responseCode = "403", description = "The caller may not view a root"),
+        @ApiResponse(responseCode = "404", description = "A root does not exist")
+      })
+  public LineageAnswer analyze(
+      @Context final SecurityContext securityContext, @Valid @NotNull final LineageQuery query)
+      throws IOException {
+    if (Boolean.TRUE.equals(query.getExplain())) {
+      authorizer.authorizeAdmin(securityContext);
+    }
+    return analyses(securityContext).analysis().answer(query);
+  }
+
+  @POST
+  @Path("/paths")
+  @Operation(
+      operationId = "findLineagePaths",
+      summary = "Find why an asset is affected",
+      description = "Answers with the ways that lead to an asset from the roots, shortest first.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "The paths, none if the asset is not reached",
+            content = @Content(schema = @Schema(implementation = LineagePaths.class)))
+      })
+  public LineagePaths paths(
+      @Context final SecurityContext securityContext,
+      @Valid @NotNull final LineagePathsRequest request)
+      throws IOException {
+    return analyses(securityContext).analysis().paths(request);
+  }
+
+  @POST
+  @Path("/bisect")
+  @Operation(
+      operationId = "bisectLineage",
+      summary = "Find the first broken asset upstream",
+      description =
+          "Suggests which asset to check next. Ask again with what you found, until one is left.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "The assets that can still be the cause",
+            content = @Content(schema = @Schema(implementation = LineageBisection.class)))
+      })
+  public LineageBisection bisect(
+      @Context final SecurityContext securityContext,
+      @Valid @NotNull final LineageBisectRequest request)
+      throws IOException {
+    return analyses(securityContext).faults().narrow(request);
+  }
+
+  @POST
+  @Path("/csv")
+  @Produces("text/csv")
+  @Operation(
+      operationId = "exportLineageImpact",
+      summary = "Export an analysis as CSV",
+      description = "Writes every matching asset, not only one page, in the order of the query.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "One line for each asset, or for each column when columns were followed",
+            content = @Content(mediaType = "text/csv"))
+      })
+  public Response export(
+      @Context final SecurityContext securityContext, @Valid @NotNull final LineageQuery query)
+      throws IOException {
+    final ImpactCsv csv = analyses(securityContext).analysis().csv(query);
+    return Response.ok((StreamingOutput) csv::writeTo, CSV)
+        .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"impact-analysis.csv\"")
+        .build();
+  }
+
+  private static LineageAnalyses analyses(final SecurityContext securityContext) {
+    return LineageAnalyses.as(getSubjectContext(securityContext))
+        .orElseThrow(
+            () ->
+                new ServiceUnavailableException(
+                    "Impact analysis reads the lineage tables, which this server does not use."
+                        + " Set lineage.writeTables and lineage.readTables to true."));
+  }
+}

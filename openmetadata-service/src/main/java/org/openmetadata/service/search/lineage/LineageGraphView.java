@@ -15,15 +15,11 @@ import java.util.UUID;
 import java.util.stream.Stream;
 import org.openmetadata.schema.api.lineage.EsLineageData;
 import org.openmetadata.schema.api.lineage.LineageDirection;
-import org.openmetadata.schema.api.lineage.RelationshipRef;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
-import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.jdbi3.LineageRepository;
 import org.openmetadata.service.lineage.model.LineageEdge;
 import org.openmetadata.service.lineage.model.LineageNode;
 import org.openmetadata.service.lineage.read.EdgeDetailsReader;
-import org.openmetadata.service.lineage.read.MergedEdge;
 import org.openmetadata.service.lineage.read.WalkVisibility;
 
 /** Turns a drawn lineage into the response of the lineage endpoints. */
@@ -71,17 +67,10 @@ final class LineageGraphView {
 
   private Map<String, EsLineageData> edges(
       final Collection<LineageEdge> facts, final Map<Integer, LineageNode> named) {
-    final List<MergedEdge> merged = EdgeDetailsReader.merge(facts);
-    final Map<MergedEdge, LineageDetails> read = details.read(merged, named, true);
     final Map<String, EsLineageData> edges = new HashMap<>();
-    for (final MergedEdge edge : merged) {
-      final LineageNode from = named.get(edge.fromKey());
-      final LineageNode to = named.get(edge.toKey());
-      final EsLineageData data =
-          LineageRepository.buildEntityLineageData(from.reference(), to.reference(), read.get(edge))
-              .withToEntity(relationshipRef(to));
-      edges.put(data.getDocId(), data);
-    }
+    details
+        .view(EdgeDetailsReader.merge(facts), named, true)
+        .forEach(edge -> edges.put(edge.getDocId(), edge));
     return edges;
   }
 
@@ -134,14 +123,6 @@ final class LineageGraphView {
                             .withDocId(edge.getDocId())
                             .withFromEntity(edge.getFromEntity())));
     return entering;
-  }
-
-  private static RelationshipRef relationshipRef(final LineageNode node) {
-    return new RelationshipRef()
-        .withId(node.entityId())
-        .withType(node.entityType())
-        .withFullyQualifiedName(node.fqn())
-        .withFqnHash(node.fqnHash());
   }
 
   /** What can be shown of an asset that search does not have yet. */

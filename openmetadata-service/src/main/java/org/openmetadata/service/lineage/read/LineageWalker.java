@@ -19,7 +19,8 @@ public final class LineageWalker {
     final WalkProgress progress = WalkProgress.startingAt(request, nanoClock);
     while (progress.canGoDeeper()) {
       final List<LineageEdge> edges =
-          edgeStore.expand(progress.frontier(), request.direction(), progress.edgesLeft());
+          progress.withCarried(
+              edgeStore.expand(progress.frontier(), request.direction(), progress.edgesLeft()));
       progress.addHop(edges, request.visibility().among(progress.unseenIn(edges)));
     }
     return progress.toWalk();

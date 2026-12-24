@@ -47,6 +47,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.LayerPaging;
 import org.openmetadata.schema.type.lineage.NodeInformation;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.search.ColumnFilterMatcher;
 import org.openmetadata.service.search.ColumnMetadataCache;
@@ -66,6 +67,8 @@ public class ESLineageGraphBuilder
     implements LineageDocuments {
 
   private static final String ID_FIELD = "id";
+  private static final String VALUES = "values";
+  private static final String WITHOUT = "without";
   private static final List<String> COLUMN_METADATA_SOURCE_FIELDS =
       List.of(
           "fullyQualifiedName",
@@ -1691,6 +1694,43 @@ public class ESLineageGraphBuilder
         .collect(Collectors.toSet());
   }
 
+  @Override
+  public Set<UUID> withValue(final String field, final String value) throws IOException {
+    return documents(Map.of(field, Set.of(value)), null, List.of(ID_FIELD), List.of()).stream()
+        .map(document -> UUID.fromString(document.get(ID_FIELD).toString()))
+        .collect(Collectors.toSet());
+  }
+
+  @Override
+  public ValueCounts countValues(final Collection<UUID> ids, final String field, final int size)
+      throws IOException {
+    final Map<String, Integer> counts = new HashMap<>();
+    int without = 0;
+    for (final Set<String> batch : batches(ids.stream().map(UUID::toString).toList())) {
+      final SearchResponse<JsonData> response =
+          esClient.search(valuesOf(batch, field, size), JsonData.class);
+      response.aggregations().get(VALUES).sterms().buckets().array().stream()
+          .forEach(
+              bucket ->
+                  counts.merge(bucket.key().stringValue(), (int) bucket.docCount(), Integer::sum));
+      without += (int) response.aggregations().get(WITHOUT).missing().docCount();
+    }
+    return new ValueCounts(counts, without);
+  }
+
+  private static SearchRequest valuesOf(final Set<String> ids, final String field, final int size) {
+    return SearchRequest.of(
+        request ->
+            request
+                .index(Entity.getSearchRepository().getIndexOrAliasName(GLOBAL_SEARCH_ALIAS))
+                .size(0)
+                .query(query -> query.ids(wanted -> wanted.values(List.copyOf(ids))))
+                .aggregations(
+                    VALUES, values -> values.terms(terms -> terms.field(field).size(size)))
+                .aggregations(
+                    WITHOUT, without -> without.missing(missing -> missing.field(field))));
+  }
+
   private List<Map<String, Object>> documentsWithIds(
       final Collection<UUID> ids,
       final String queryFilter,
@@ -1699,24 +1739,33 @@ public class ESLineageGraphBuilder
       throws IOException {
     final List<Map<String, Object>> documents = new ArrayList<>();
     for (final Set<String> batch : batches(ids.stream().map(UUID::toString).toList())) {
-      final SearchRequest request =
-          EsUtils.getSearchRequest(
-              (LineageDirection) null,
-              GLOBAL_SEARCH_ALIAS,
-              queryFilter,
-              null,
-              Map.of("_id", batch),
-              0,
-              batch.size(),
-              null,
-              fields,
-              excluded);
-      esClient.search(request, JsonData.class).hits().hits().stream()
-          .filter(hit -> hit.source() != null)
-          .map(hit -> EsUtils.jsonDataToMap(hit.source()))
-          .forEach(documents::add);
+      documents.addAll(documents(Map.of("_id", batch), queryFilter, fields, excluded));
     }
     return documents;
+  }
+
+  private List<Map<String, Object>> documents(
+      final Map<String, Set<String>> having,
+      final String queryFilter,
+      final List<String> fields,
+      final List<String> excluded)
+      throws IOException {
+    final SearchRequest request =
+        EsUtils.getSearchRequest(
+            (LineageDirection) null,
+            GLOBAL_SEARCH_ALIAS,
+            queryFilter,
+            null,
+            having,
+            0,
+            MAX_SEARCH_HITS,
+            null,
+            fields,
+            excluded);
+    return esClient.search(request, JsonData.class).hits().hits().stream()
+        .filter(hit -> hit.source() != null)
+        .map(hit -> EsUtils.jsonDataToMap(hit.source()))
+        .toList();
   }
 
   @Override

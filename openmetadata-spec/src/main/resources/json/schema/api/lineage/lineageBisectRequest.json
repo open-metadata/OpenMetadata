@@ -1,0 +1,38 @@
+{
+  "$id": "https://open-metadata.org/schema/api/lineage/lineageBisectRequest.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LineageBisectRequest",
+  "description": "Looks for the first broken asset upstream of one that is wrong, as git bisect finds a bad commit. Send it again with each asset you checked added to good or bad. It assumes one cause, and that a fault travels downstream.",
+  "javaType": "org.openmetadata.schema.api.lineage.LineageBisectRequest",
+  "type": "object",
+  "properties": {
+    "broken": {
+      "description": "The asset that is wrong.",
+      "$ref": "lineageQuery.json#/definitions/lineageRoot"
+    },
+    "good": {
+      "description": "Assets that were checked and are right. Neither they nor anything upstream of them is the cause.",
+      "type": "array",
+      "items": { "$ref": "lineageQuery.json#/definitions/lineageRoot" },
+      "default": []
+    },
+    "bad": {
+      "description": "Assets that were checked and are wrong. The cause is one of them or upstream of them.",
+      "type": "array",
+      "items": { "$ref": "lineageQuery.json#/definitions/lineageRoot" },
+      "default": []
+    },
+    "useTests": {
+      "description": "Take an asset with a failing data quality test as wrong.",
+      "type": "boolean",
+      "default": true
+    },
+    "maxDepth": {
+      "type": "integer",
+      "minimum": 1,
+      "default": null
+    }
+  },
+  "required": ["broken"],
+  "additionalProperties": false
+}

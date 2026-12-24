@@ -468,10 +468,9 @@ public class LineageCountVisibilityIT {
   }
 
   /**
-   * Upstream counts of a pipeline also search, at every depth, for lineage that runs through that
-   * depth's assets as an edge's pipeline. The root pipeline feeds output from input; another
-   * pipeline, parent, feeds output too, and elsewhere carries lineage from a hidden table. That
-   * lineage is never walked from the root, so a restricted caller's totals must not count it.
+   * The root pipeline feeds output from input. Another pipeline, parent, feeds output too, and
+   * elsewhere carries lineage from a hidden table. That lineage does not lead to the root, so nobody's
+   * counts may include it, and they agree with the graph.
    */
   @Test
   void counts_pipelineRootUpstream_leaveOutLineageNoWalkRead(TestNamespace ns) {
@@ -510,10 +509,8 @@ public class LineageCountVisibilityIT {
     Counts all = counts(SdkClients.adminClient(), path);
     Counts seen = counts(restricted, path);
 
-    // The admin's count includes the hidden table, which only the pipeline-as-edge read reaches. A
-    // fixture that stopped reaching it would give the restricted caller 2 whatever the code does.
-    assertEquals(3, all.totalUpstream(), path + ": admin " + all + ", restricted " + seen);
     // input and parent, which the walk from the root reads and the caller may view.
+    assertEquals(2, all.totalUpstream(), path + ": admin " + all + ", restricted " + seen);
     assertEquals(2, seen.totalUpstream(), path + ": admin " + all + ", restricted " + seen);
   }
 

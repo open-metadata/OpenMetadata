@@ -1,0 +1,34 @@
+{
+  "$id": "https://open-metadata.org/schema/api/lineage/lineagePaths.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LineagePaths",
+  "description": "The ways that lead from the roots of a query to one asset, shortest first.",
+  "javaType": "org.openmetadata.schema.api.lineage.LineagePaths",
+  "type": "object",
+  "definitions": {
+    "path": {
+      "javaType": "org.openmetadata.schema.api.lineage.LineagePath",
+      "type": "object",
+      "properties": {
+        "edges": {
+          "description": "One edge for each hop, from the root on, with its pipeline, source and SQL.",
+          "type": "array",
+          "items": { "$ref": "esLineageData.json" }
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "paths": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/path" }
+    },
+    "more": {
+      "description": "There are more paths than were asked for.",
+      "type": "boolean"
+    }
+  },
+  "required": ["paths"],
+  "additionalProperties": false
+}

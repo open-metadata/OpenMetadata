@@ -1,0 +1,258 @@
+{
+  "$id": "https://open-metadata.org/schema/api/lineage/lineageQuery.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LineageQuery",
+  "description": "One question about lineage: where to start, what is changing, how far to look and what to answer with. The impact analysis screen, its link, its CSV, an agent and a build all send the same query. Only the roots are required.",
+  "javaType": "org.openmetadata.schema.api.lineage.LineageQuery",
+  "type": "object",
+  "definitions": {
+    "lineageRoot": {
+      "description": "An asset the analysis starts at. A schema, database, service or domain stands for the assets inside it.",
+      "javaType": "org.openmetadata.schema.api.lineage.LineageRoot",
+      "type": "object",
+      "properties": {
+        "type": {
+          "description": "Entity type of the asset.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Id of the asset. Give either the id or the fully qualified name.",
+          "$ref": "../../type/basic.json#/definitions/uuid"
+        },
+        "fullyQualifiedName": {
+          "$ref": "../../type/basic.json#/definitions/fullyQualifiedEntityName"
+        },
+        "columns": {
+          "description": "Columns of the asset that change, as fully qualified names. They are followed through renames.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": null
+        }
+      },
+      "required": ["type"],
+      "additionalProperties": false
+    },
+    "lineageChange": {
+      "description": "What happens to the roots. It decides which edges are followed and how each result is worded.",
+      "javaType": "org.openmetadata.schema.api.lineage.LineageChange",
+      "type": "string",
+      "enum": [
+        "deleteAsset",
+        "dropColumn",
+        "changeColumnType",
+        "changeCalculation",
+        "badLoad",
+        "unspecified"
+      ],
+      "default": "unspecified"
+    },
+    "unmappedEdges": {
+      "description": "What to say of an asset behind an edge that records no columns, when following columns.",
+      "javaType": "org.openmetadata.schema.api.lineage.UnmappedEdges",
+      "type": "string",
+      "enum": ["possiblyAffected", "affected", "hide"],
+      "default": "possiblyAffected"
+    },
+    "impactResult": {
+      "description": "affected: the change reaches the asset. possiblyAffected: it lies behind an edge that records no columns, so nobody can tell. noRecordedUse: the edge records columns, and none of them comes from a changed one. A column used only in a filter or a join may not be recorded.",
+      "javaType": "org.openmetadata.schema.api.lineage.ImpactResult",
+      "type": "string",
+      "enum": ["affected", "possiblyAffected", "noRecordedUse"]
+    },
+    "impactGroup": {
+      "description": "A property of the reached assets that they can be counted by.",
+      "javaType": "org.openmetadata.schema.api.lineage.ImpactGroup",
+      "type": "string",
+      "enum": [
+        "entityType",
+        "owner",
+        "domain",
+        "dataProduct",
+        "service",
+        "serviceType",
+        "database",
+        "databaseSchema",
+        "tier",
+        "tag",
+        "certification",
+        "glossaryTerm",
+        "depth",
+        "result"
+      ]
+    },
+    "impactSort": {
+      "description": "The order of the rows. Rows that are equal follow by name.",
+      "javaType": "org.openmetadata.schema.api.lineage.ImpactSort",
+      "type": "string",
+      "enum": ["depth", "name", "result", "tier", "usage", "furtherAssets"],
+      "default": "depth"
+    }
+  },
+  "properties": {
+    "roots": {
+      "description": "Where to start. Several roots give one merged result, as for a pull request that changes several assets.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/lineageRoot"
+      },
+      "minItems": 1,
+      "maxItems": 500
+    },
+    "change": {
+      "description": "Unspecified unless given.",
+      "$ref": "#/definitions/lineageChange"
+    },
+    "direction": {
+      "description": "Downstream, unless given, finds what depends on the roots. Upstream finds what they depend on.",
+      "$ref": "lineageDirection.json"
+    },
+    "fromDepth": {
+      "description": "The nearest hop to answer with. Nearer assets are still followed.",
+      "type": "integer",
+      "minimum": 1,
+      "default": 1
+    },
+    "toDepth": {
+      "description": "The farthest hop. Leave it out to go as far as the limits of one request allow.",
+      "type": "integer",
+      "minimum": 1,
+      "default": null
+    },
+    "includeDeleted": {
+      "description": "Also follow and answer with soft-deleted assets.",
+      "type": "boolean",
+      "default": false
+    },
+    "stopAt": {
+      "description": "Answer with these assets, and do not go past them.",
+      "javaType": "org.openmetadata.schema.api.lineage.LineageBoundary",
+      "type": "object",
+      "properties": {
+        "entityTypes": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": []
+        },
+        "services": {
+          "description": "Fully qualified names of services.",
+          "type": "array",
+          "items": { "type": "string" },
+          "default": []
+        }
+      },
+      "additionalProperties": false
+    },
+    "passThrough": {
+      "description": "Leave these entity types out of the answer, and keep following what lies beyond them.",
+      "type": "array",
+      "items": { "type": "string" },
+      "default": []
+    },
+    "endpointsOnly": {
+      "description": "Answer only with assets that have nothing further in this direction, such as reports.",
+      "type": "boolean",
+      "default": false
+    },
+    "edges": {
+      "description": "Which edges to follow. Everything left out follows them all.",
+      "javaType": "org.openmetadata.schema.api.lineage.LineageEdgeQuery",
+      "type": "object",
+      "properties": {
+        "sources": {
+          "description": "What reported the edge, such as QueryLineage or Manual.",
+          "type": "array",
+          "items": { "type": "string" },
+          "default": []
+        },
+        "pipelines": {
+          "description": "Ids of the pipelines or stored procedures that run the edge.",
+          "type": "array",
+          "items": { "$ref": "../../type/basic.json#/definitions/uuid" },
+          "default": []
+        },
+        "seenFrom": {
+          "description": "Only edges that were there at this time or later.",
+          "$ref": "../../type/basic.json#/definitions/timestamp"
+        },
+        "seenTo": {
+          "description": "Only edges that were there at this time or earlier.",
+          "$ref": "../../type/basic.json#/definitions/timestamp"
+        },
+        "withoutColumns": {
+          "$ref": "#/definitions/unmappedEdges"
+        }
+      },
+      "additionalProperties": false
+    },
+    "match": {
+      "description": "Which of the reached assets to answer with. It never changes what is followed.",
+      "javaType": "org.openmetadata.schema.api.lineage.LineageMatch",
+      "type": "object",
+      "properties": {
+        "filter": {
+          "description": "A search query, as the lineage endpoints take in query_filter.",
+          "type": "string"
+        },
+        "column": {
+          "description": "Part of a column name, when following columns.",
+          "type": "string"
+        },
+        "results": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/impactResult" },
+          "default": []
+        },
+        "failingTests": {
+          "description": "Only assets with a failing data quality test.",
+          "type": "boolean",
+          "default": false
+        },
+        "through": {
+          "description": "Only assets with a path that goes through this one.",
+          "$ref": "#/definitions/lineageRoot"
+        },
+        "avoiding": {
+          "description": "Only assets with a path that does not go through this one.",
+          "$ref": "#/definitions/lineageRoot"
+        }
+      },
+      "additionalProperties": false
+    },
+    "sort": {
+      "description": "By depth unless given.",
+      "$ref": "#/definitions/impactSort"
+    },
+    "groupBy": {
+      "description": "Count the matching assets by each of these properties.",
+      "type": "array",
+      "items": { "$ref": "#/definitions/impactGroup" },
+      "default": []
+    },
+    "includeEdges": {
+      "description": "Answer with the edges among the assets on the page and the roots, to draw them as a graph.",
+      "type": "boolean",
+      "default": false
+    },
+    "offset": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 0
+    },
+    "limit": {
+      "description": "How many rows to answer with. 0 answers with counts only.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000,
+      "default": 50
+    },
+    "explain": {
+      "description": "Also answer with the time and size of every step. Admins only.",
+      "type": "boolean",
+      "default": false
+    }
+  },
+  "required": ["roots"],
+  "additionalProperties": false
+}

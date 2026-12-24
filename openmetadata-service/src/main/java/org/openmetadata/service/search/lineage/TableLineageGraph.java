@@ -245,14 +245,13 @@ public final class TableLineageGraph {
 
   private Walk walk(final Question question, final LineageDirection direction, final int depth) {
     return reads.walk(
-        new WalkRequest(
-            keysOf(startOf(question.root(), direction, question.visibility())),
-            direction,
-            depth,
-            question.window(),
-            WalkRequest.NO_BOUNDARY,
-            question.visibility(),
-            reads.budget()));
+        WalkRequest.from(keysOf(startOf(question.root(), direction, question.visibility())))
+            .direction(direction)
+            .maxDepth(depth)
+            .edges(question.window())
+            .visibility(question.visibility())
+            .budget(reads.budget())
+            .build());
   }
 
   /** The assets behind the root that the request's filter matches. */

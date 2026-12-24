@@ -1,5 +1,7 @@
 package org.openmetadata.service.lineage.read;
 
+import static java.util.stream.Collectors.groupingBy;
+import static java.util.stream.Collectors.mapping;
 import static java.util.stream.Collectors.toCollection;
 
 import java.util.ArrayList;
@@ -13,6 +15,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.LongSupplier;
+import java.util.stream.Stream;
 import org.openmetadata.schema.api.lineage.LineageDirection;
 import org.openmetadata.schema.api.lineage.LineageTruncation;
 import org.openmetadata.service.lineage.model.LineageEdge;
@@ -28,6 +31,7 @@ final class WalkProgress {
   private final Map<Integer, LineageNode> nodes = new HashMap<>();
   private final List<LineageEdge> edges = new ArrayList<>();
   private final Set<Integer> ends = new HashSet<>();
+  private final Map<Integer, Set<Integer>> laterStarts;
   private Set<Integer> frontier;
   private int depth;
   private int edgesRead;
@@ -38,14 +42,33 @@ final class WalkProgress {
     this.request = request;
     this.nanoClock = nanoClock;
     this.startedAt = nanoClock.getAsLong();
-    this.frontier = new LinkedHashSet<>(request.roots());
+    this.laterStarts =
+        request.starts().entrySet().stream()
+            .collect(
+                groupingBy(
+                    Map.Entry::getValue,
+                    HashMap::new,
+                    mapping(Map.Entry::getKey, toCollection(LinkedHashSet::new))));
+    this.frontier = Set.of();
   }
 
   static WalkProgress startingAt(final WalkRequest request, final LongSupplier nanoClock) {
     final WalkProgress progress = new WalkProgress(request, nanoClock);
-    progress.nodes.putAll(request.visibility().among(progress.frontier).visible());
-    progress.frontier.forEach(root -> progress.depths.put(root, 0));
+    progress.nodes.putAll(request.visibility().among(request.starts().keySet()).visible());
+    progress.frontier = progress.withStartsAt(0, Set.of());
     return progress;
+  }
+
+  /** {@code reached} and the starts that count from this depth, unless they were reached before. */
+  private Set<Integer> withStartsAt(final int startDepth, final Set<Integer> reached) {
+    final Set<Integer> next = new LinkedHashSet<>(reached);
+    final Set<Integer> starts = laterStarts.remove(startDepth);
+    if (starts != null) {
+      starts.stream()
+          .filter(start -> depths.putIfAbsent(start, startDepth) == null)
+          .forEach(next::add);
+    }
+    return next;
   }
 
   boolean canGoDeeper() {
@@ -54,6 +77,18 @@ final class WalkProgress {
       truncation = LineageTruncation.TIME_LIMIT;
     }
     return more && truncation == null;
+  }
+
+  // Only from the start: the edges a pipeline runs are one hop from it.
+  private boolean carriesEdges() {
+    return depth == 0 && !request.carried().isEmpty();
+  }
+
+  /** The edges of this hop: those read, and at first those the starting pipelines run. */
+  List<LineageEdge> withCarried(final List<LineageEdge> read) {
+    return carriesEdges()
+        ? Stream.concat(request.carried().stream(), read.stream()).distinct().toList()
+        : read;
   }
 
   Collection<Integer> frontier() {
@@ -90,7 +125,7 @@ final class WalkProgress {
       }
     }
     frontier.stream().filter(node -> !left.contains(node)).forEach(ends::add);
-    frontier = arrive(reached, seen);
+    frontier = withStartsAt(depth, arrive(reached, seen));
     if (edgesRead > request.budget().maxEdges()) {
       truncation = LineageTruncation.EDGE_LIMIT;
     }

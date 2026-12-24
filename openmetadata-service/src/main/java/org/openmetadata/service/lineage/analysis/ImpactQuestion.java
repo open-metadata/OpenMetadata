@@ -1,0 +1,50 @@
+package org.openmetadata.service.lineage.analysis;
+
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Predicate;
+import lombok.Builder;
+import org.openmetadata.schema.api.lineage.LineageDirection;
+import org.openmetadata.schema.api.lineage.UnmappedEdges;
+import org.openmetadata.service.lineage.model.EdgeFilter;
+import org.openmetadata.service.lineage.model.LineageEdge;
+import org.openmetadata.service.lineage.model.LineageNode;
+import org.openmetadata.service.lineage.read.WalkBudget;
+import org.openmetadata.service.lineage.read.WalkRequest;
+import org.openmetadata.service.lineage.read.WalkVisibility;
+
+/**
+ * What is asked of a lineage, with every name looked up. {@code assets} change as a whole; {@code
+ * columns} change alone, by the asset they belong to. {@code carried} are the edges that changed
+ * pipelines run.
+ */
+@Builder
+public record ImpactQuestion(
+    List<LineageNode> assets,
+    Map<LineageNode, List<Integer>> columns,
+    List<LineageEdge> carried,
+    LineageDirection direction,
+    int maxDepth,
+    EdgeFilter edges,
+    UnmappedEdges unmapped,
+    Predicate<LineageNode> boundary,
+    WalkVisibility visibility,
+    WalkBudget budget) {
+
+  boolean isRoot(final int nodeKey) {
+    return assets.stream().anyMatch(asset -> asset.nodeKey() == nodeKey)
+        || columns.keySet().stream().anyMatch(asset -> asset.nodeKey() == nodeKey);
+  }
+
+  /** A walk that follows what the question says to follow. */
+  WalkRequest.WalkRequestBuilder walkFrom(final Collection<Integer> nodes) {
+    return WalkRequest.from(nodes)
+        .direction(direction)
+        .maxDepth(maxDepth)
+        .edges(edges)
+        .boundary(boundary)
+        .visibility(visibility)
+        .budget(budget);
+  }
+}

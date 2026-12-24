@@ -27,6 +27,15 @@ public interface LineageDocuments {
   /** Those of these assets that a search filter matches. */
   Set<UUID> matching(Collection<UUID> ids, String queryFilter) throws IOException;
 
+  /** The assets whose {@code field} holds {@code value}, up to what one search returns. */
+  Set<UUID> withValue(String field, String value) throws IOException;
+
+  /** How many of some assets have each value of a field, and how many have none. */
+  record ValueCounts(Map<String, Integer> byValue, int without) {}
+
+  /** Counts these assets by the values of {@code field}, the {@code size} most common ones. */
+  ValueCounts countValues(Collection<UUID> ids, String field, int size) throws IOException;
+
   /** {@code lineage} with only the columns the request's column filter matches. */
   SearchLineageResult filterColumns(SearchLineageResult lineage, SearchLineageRequest request);
 }

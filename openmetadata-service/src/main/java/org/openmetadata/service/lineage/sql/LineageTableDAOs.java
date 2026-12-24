@@ -21,6 +21,7 @@ import org.jdbi.v3.sqlobject.statement.SqlUpdate;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlQuery;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlUpdate;
+import org.openmetadata.service.lineage.model.LineageColumn;
 import org.openmetadata.service.lineage.model.LineageEdge;
 import org.openmetadata.service.lineage.model.LineageNode;
 
@@ -151,6 +152,8 @@ public interface LineageTableDAOs {
       String tempTables,
       String createdBy,
       String updatedBy) {}
+
+  record ColumnFunction(long edgeKey, int toColumnKey, String functionText) {}
 
   record EdgeMapping(
       long edgeKey,
@@ -320,6 +323,13 @@ public interface LineageTableDAOs {
                 methodNames = {"nodeKey", "name", "wholeName", "nameHash", "sortName"})
             List<NewColumn> columns);
 
+    // The primary key
+    @SqlQuery(
+        "SELECT column_key, node_key, name, whole_name FROM lineage_column"
+            + " WHERE column_key IN (<keys>)")
+    @RegisterConstructorMapper(LineageColumn.class)
+    List<LineageColumn> read(@BindList("keys") List<Integer> keys);
+
     @SqlUpdate(
         "UPDATE lineage_column SET name = :name, whole_name = :wholeName, name_hash = :nameHash,"
             + " sort_name = :sortName WHERE column_key = :columnKey")
@@ -394,6 +404,43 @@ public interface LineageTableDAOs {
     @RegisterRowMapper(LineageEdgeMapper.class)
     List<LineageEdge> running(
         @BindList("pipelines") List<Integer> pipelines, @Bind("limit") int limit);
+
+    // lineage_column_edge_down, then the primary key of lineage_edge
+    @SqlQuery(
+        "SELECT m.edge_key, m.from_column_key, m.to_column_key, e.via_key, e.source, e.created_at,"
+            + " e.last_seen_at FROM lineage_column_edge m"
+            + " JOIN lineage_edge e ON e.edge_key = m.edge_key"
+            + " WHERE m.from_column_key IN (<columns>) LIMIT :limit")
+    @RegisterRowMapper(LineageEdgeMapper.class)
+    List<LineageEdge> leavingColumns(
+        @BindList("columns") List<Integer> columns, @Bind("limit") int limit);
+
+    // lineage_column_edge_up, then the primary key of lineage_edge
+    @SqlQuery(
+        "SELECT m.edge_key, m.from_column_key, m.to_column_key, e.via_key, e.source, e.created_at,"
+            + " e.last_seen_at FROM lineage_column_edge m"
+            + " JOIN lineage_edge e ON e.edge_key = m.edge_key"
+            + " WHERE m.to_column_key IN (<columns>) LIMIT :limit")
+    @RegisterRowMapper(LineageEdgeMapper.class)
+    List<LineageEdge> enteringColumns(
+        @BindList("columns") List<Integer> columns, @Bind("limit") int limit);
+
+    /** Those of these edges that record at least one column mapping. */
+    // The primary key of lineage_edge, then that of lineage_column_edge, by edge_key
+    @SqlQuery(
+        "SELECT e.edge_key FROM lineage_edge e WHERE e.edge_key IN (<edges>) AND EXISTS"
+            + " (SELECT 1 FROM lineage_column_edge m WHERE m.edge_key = e.edge_key)")
+    List<Long> withColumns(@BindList("edges") List<Long> edges);
+
+    /** The functions these edges make a column with. */
+    // The primary key of lineage_column_edge, by (edge_key, to_column_key), then lineage_text
+    @SqlQuery(
+        "SELECT m.edge_key, m.to_column_key, x.body AS function_text FROM lineage_column_edge m"
+            + " JOIN lineage_text x ON x.text_key = m.function_key"
+            + " WHERE m.edge_key IN (<edges>) AND m.to_column_key IN (<columns>)")
+    @RegisterConstructorMapper(ColumnFunction.class)
+    List<ColumnFunction> functions(
+        @BindList("edges") List<Long> edges, @BindList("columns") List<Integer> columns);
 
     /** The edges run by this pipeline that the same source also reported without one. */
     // lineage_edge_via, then lineage_edge_fact
