@@ -1069,7 +1069,8 @@ class OSLineageGraphBuilderTest {
       osUtilsMock.when(() -> OsUtils.jsonDataToMap(any(JsonData.class))).thenReturn(downstreamDoc);
 
       stubOsClientSearch();
-      when(hitsMetadata.hits()).thenReturn(List.of(mockHit), List.of());
+      Mockito.lenient().when(mockHit.id()).thenReturn(downstreamDoc.get("id").toString());
+      when(hitsMetadata.hits()).thenReturn(List.of(mockHit));
 
       osUtilsMock
           .when(
@@ -1732,7 +1733,9 @@ class OSLineageGraphBuilderTest {
       when(hitB.source()).thenReturn(jsonB);
 
       stubOsClientSearch();
-      when(hitsMetadata.hits()).thenReturn(List.of(hitA, hitB), List.of());
+      Mockito.lenient().when(hitA.id()).thenReturn(docA.get("id").toString());
+      Mockito.lenient().when(hitB.id()).thenReturn(docB.get("id").toString());
+      when(hitsMetadata.hits()).thenReturn(List.of(hitA, hitB));
 
       osUtilsMock
           .when(() -> OsUtils.jsonDataToMap(any(JsonData.class)))

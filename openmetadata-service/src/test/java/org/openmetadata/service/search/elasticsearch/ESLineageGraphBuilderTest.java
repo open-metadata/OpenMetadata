@@ -1077,7 +1077,8 @@ class ESLineageGraphBuilderTest {
       esUtilsMock.when(() -> EsUtils.jsonDataToMap(any(JsonData.class))).thenReturn(downstreamDoc);
 
       stubEsClientSearch();
-      when(hitsMetadata.hits()).thenReturn(List.of(mockHit), List.of());
+      Mockito.lenient().when(mockHit.id()).thenReturn(downstreamDoc.get("id").toString());
+      when(hitsMetadata.hits()).thenReturn(List.of(mockHit));
 
       esUtilsMock
           .when(
@@ -1741,7 +1742,9 @@ class ESLineageGraphBuilderTest {
       when(hitB.source()).thenReturn(jsonB);
 
       stubEsClientSearch();
-      when(hitsMetadata.hits()).thenReturn(List.of(hitA, hitB), List.of());
+      Mockito.lenient().when(hitA.id()).thenReturn(docA.get("id").toString());
+      Mockito.lenient().when(hitB.id()).thenReturn(docB.get("id").toString());
+      when(hitsMetadata.hits()).thenReturn(List.of(hitA, hitB));
 
       esUtilsMock
           .when(() -> EsUtils.jsonDataToMap(any(JsonData.class)))

@@ -14,6 +14,7 @@
 package org.openmetadata.service.search.lineage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.service.Entity.FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD;
 import static org.openmetadata.service.search.SearchUtils.DOWNSTREAM_NODE_KEY;
@@ -44,6 +45,8 @@ import org.openmetadata.service.util.FullyQualifiedName;
 class LineageDepthWalkTest {
 
   private static final String ROOT = "svc.db.schema.root";
+  private static final String NO_VIEWS =
+      "{\"query\":{\"bool\":{\"must_not\":[{\"term\":{\"tableType\":\"view\"}}]}}}";
   private static final String LOOKER_FILTER =
       "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"service.displayName.keyword\":\"looker\"}}]}}}";
 
@@ -203,6 +206,66 @@ class LineageDepthWalkTest {
     assertEquals(builder.entity("shared").get("id"), entityOn(result, "shared").get("id"));
   }
 
+  /**
+   * The root's edges name three parents: one the walk reads, one soft-deleted and one the
+   * structural filter leaves out. Only the first is counted and listed.
+   */
+  @Test
+  void anUpstreamParentTheWalkCannotReadIsNotCountedOrListed() throws Exception {
+    builder.edge("kept", ROOT).edge("retired", ROOT).edge("view", ROOT);
+    builder.deleted("retired").filteredOut("view");
+
+    SearchLineageResult result = emptyResult();
+    Map<Integer, Integer> counts = builder.entityCountPage(result, upstream(NO_VIEWS), null);
+
+    assertEquals(Map.of(1, 1), counts);
+    assertEquals(Map.of(fqn("kept"), -1), depthsOnPage(result));
+  }
+
+  @Test
+  void anUpstreamParentWithNoDocumentFailsTheWalkInsteadOfShorteningIt() {
+    builder.edge("ghost", ROOT).forget("ghost");
+
+    assertThrows(
+        MissingLineageEntityException.class,
+        () -> builder.entityCountPage(emptyResult(), upstream(null), null));
+  }
+
+  /** The root's edge still names the parent's old id; the parent is read under its name. */
+  @Test
+  void anUpstreamParentRecreatedUnderItsNameIsStillCountedAndListed() throws Exception {
+    builder.edge("a", ROOT).recreate("a");
+
+    SearchLineageResult result = emptyResult();
+    Map<Integer, Integer> counts = builder.entityCountPage(result, upstream(null), null);
+
+    assertEquals(Map.of(1, 1), counts);
+    assertEquals(builder.entity("a").get("id"), entityOn(result, "a").get("id"));
+  }
+
+  @Test
+  void aPageNodeRecreatedSinceTheWalkIsReadByItsName() throws Exception {
+    builder.edge(ROOT, "a");
+    builder.entityCountPage(emptyResult(), downstream(1, 0, 50, null), null);
+    builder.recreate("a");
+
+    SearchLineageResult result = emptyResult();
+    builder.entityCountPage(result, downstream(1, 0, 50, null), null);
+
+    assertEquals(builder.entity("a").get("id"), entityOn(result, "a").get("id"));
+  }
+
+  @Test
+  void aPageNodeGoneFromTheIndexFailsThePage() throws Exception {
+    builder.edge(ROOT, "a");
+    builder.entityCountPage(emptyResult(), downstream(1, 0, 50, null), null);
+    builder.forget("a");
+
+    assertThrows(
+        MissingLineageEntityException.class,
+        () -> builder.entityCountPage(emptyResult(), downstream(1, 0, 50, null), null));
+  }
+
   @Test
   void wholeDocumentsAreLoadedForThePageOnly() throws Exception {
     for (int i = 0; i < 120; i++) {
@@ -288,6 +351,10 @@ class LineageDepthWalkTest {
     assertEquals(2 * hops, builder.hops);
   }
 
+  private static EntityCountLineageRequest upstream(String queryFilter) {
+    return downstream(1, 0, 50, queryFilter).withDirection(LineageDirection.UPSTREAM);
+  }
+
   private static EntityCountLineageRequest downstream(
       int depth, int from, int size, String queryFilter) {
     return new EntityCountLineageRequest()
@@ -337,6 +404,8 @@ class LineageDepthWalkTest {
   private static final class GraphBuilder extends AbstractLineageGraphBuilder {
     private final Map<String, Map<String, Object>> documents = new LinkedHashMap<>();
     private final Set<String> lookerIds = new HashSet<>();
+    private final Set<String> deletedIds = new HashSet<>();
+    private final Set<String> filteredIds = new HashSet<>();
     private final Set<String> hydrated = new HashSet<>();
     private int hops;
     private Runnable afterNextHop;
@@ -369,6 +438,32 @@ class LineageDepthWalkTest {
       if (looker) {
         lookerIds.add(documents.get(handle(name + "#" + type)).get("id").toString());
       }
+      return this;
+    }
+
+    /** Soft-deletes {@code name}: a walk that does not include deleted assets cannot read it. */
+    GraphBuilder deleted(String name) {
+      deletedIds.add(entity(name).get("id").toString());
+      return this;
+    }
+
+    /** Makes {@code name} one a structural filter leaves out. */
+    GraphBuilder filteredOut(String name) {
+      filteredIds.add(entity(name).get("id").toString());
+      return this;
+    }
+
+    /** Removes {@code name}'s document from the index; edges naming it stay on its children. */
+    GraphBuilder forget(String name) {
+      documents.remove(handle(name));
+      return this;
+    }
+
+    /** Indexes {@code name} again under a new id, as an asset deleted and recreated would be. */
+    GraphBuilder recreate(String name) {
+      Map<String, Object> document = new HashMap<>(entity(name));
+      document.put("id", UUID.randomUUID().toString());
+      documents.put(handle(name), document);
       return this;
     }
 
@@ -428,6 +523,8 @@ class LineageDepthWalkTest {
       List<Map<String, Object>> hits =
           documents.values().stream()
               .filter(document -> matchesAny(document, terms))
+              .filter(document -> deletedIds.contains(document.get("id")) == includeDeleted)
+              .filter(document -> queryFilter == null || !filteredIds.contains(document.get("id")))
               .map(document -> (Map<String, Object>) new HashMap<>(document))
               .toList();
       if (afterNextHop != null) {
