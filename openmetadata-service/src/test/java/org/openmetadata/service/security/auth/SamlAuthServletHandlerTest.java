@@ -271,6 +271,20 @@ class SamlAuthServletHandlerTest {
     verify(response).setStatus(HttpServletResponse.SC_BAD_REQUEST);
   }
 
+  /** A "/callback" ACS under the API names no base path, so no landing page under it is trusted. */
+  @Test
+  void handleLogin_rejectsAuthCallbackUnderAnApiCallbackAcs() {
+    when(serviceProviderConfig.getAcs())
+        .thenReturn("https://apps.example.com/openmetadata/api/v1/saml/callback");
+    when(request.getParameter("callback")).thenReturn(null);
+    when(request.getParameter("redirectUri"))
+        .thenReturn("https://apps.example.com/openmetadata/api/v1/saml/auth/callback");
+
+    handler.handleLogin(request, response);
+
+    verify(response).setStatus(HttpServletResponse.SC_BAD_REQUEST);
+  }
+
   @Test
   void handleLogin_trustsServerAuthCallbackRouteForIpv6Host() {
     when(serviceProviderConfig.getAcs()).thenReturn("http://[::1]:8585/api/v1/saml/acs");

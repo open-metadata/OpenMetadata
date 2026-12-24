@@ -1637,7 +1637,8 @@ public class AuthenticationCodeFlowHandler implements AuthServeletHandler {
   /**
    * The landing page under the base path of the configured callback URL. A deployment served under
    * a base path (BASE_PATH, #26551) lands on {@code <origin>/<base>/auth/callback}; the origin-only
-   * entry is kept for proxies that redirect the bare path.
+   * entry is kept for proxies that redirect the bare path
+   * (ADR:2026-12-24-login-redirect-targets-come-from-configuration).
    */
   private String landingPageUnderCallbackBasePath() {
     String callbackBaseUrl = baseUrlOf(client.getCallbackUrl());

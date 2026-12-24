@@ -80,8 +80,10 @@ import org.w3c.dom.NodeList;
 @Slf4j
 public class SamlAuthServletHandler implements AuthServeletHandler {
   private static final String AUTH_CALLBACK_PATH = "/auth/callback";
-  // The ACS paths SamlValidator accepts.
-  private static final List<String> ACS_SERVLET_PATHS = List.of("/api/v1/saml/acs", "/callback");
+  // The two ACS path forms SamlValidator accepts.
+  // ADR:2026-12-24-login-redirect-targets-come-from-configuration
+  private static final String ACS_SERVLET_PATH = "/api/v1/saml/acs";
+  private static final String CALLBACK_SERVLET_PATH = "/callback";
   private static final String MCP_RELAY_STATE_PREFIX = "mcp:";
   private static final String USER_FIELDS = "id,roles,teams,isAdmin,email";
   private static final String UNREADABLE_RESPONSE = "SAML response could not be read";
@@ -942,15 +944,16 @@ public class SamlAuthServletHandler implements AuthServeletHandler {
   }
 
   private static String basePathOfAcs(String acsPath) {
-    if (acsPath == null) {
-      return null;
+    String basePath = null;
+    if (acsPath != null && acsPath.endsWith(ACS_SERVLET_PATH)) {
+      basePath = acsPath.substring(0, acsPath.length() - ACS_SERVLET_PATH.length());
+    } else if (acsPath != null && acsPath.endsWith(CALLBACK_SERVLET_PATH)) {
+      String candidate = acsPath.substring(0, acsPath.length() - CALLBACK_SERVLET_PATH.length());
+      // The UI's callback servlet is mounted at the base path itself, never under the API, so a
+      // "/callback" below "/api/" names no base path and must not widen the trusted set.
+      basePath = candidate.contains("/api/") ? null : candidate;
     }
-    for (String servletPath : ACS_SERVLET_PATHS) {
-      if (acsPath.endsWith(servletPath)) {
-        return acsPath.substring(0, acsPath.length() - servletPath.length());
-      }
-    }
-    return null;
+    return basePath;
   }
 
   private String defaultSamlRedirectUri() {
