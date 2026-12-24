@@ -39,15 +39,24 @@ const mockUseAdvanceSearch = jest.fn();
 const mockUseSearchStore = jest.fn();
 
 const mockDebounceCancel = jest.fn();
+const mockDebounce: { held?: () => void; hold: boolean } = { hold: false };
 
 jest.mock('lodash', () => ({
   ...jest.requireActual('lodash'),
-  // The component debounces search; tests drive it synchronously and only
-  // assert that closing a dropdown cancels a pending keystroke.
+  // The component debounces search; tests drive it synchronously, unless one
+  // holds the call to observe the wait, and assert that closing a dropdown
+  // cancels a pending keystroke.
   debounce: (fn: (...args: unknown[]) => unknown) =>
-    Object.assign((...args: unknown[]) => fn(...args), {
-      cancel: mockDebounceCancel,
-    }),
+    Object.assign(
+      (...args: unknown[]) => {
+        if (mockDebounce.hold) {
+          mockDebounce.held = () => fn(...args);
+        } else {
+          fn(...args);
+        }
+      },
+      { cancel: mockDebounceCancel }
+    ),
 }));
 
 jest.mock('../../hooks/useCustomLocation/useCustomLocation', () => ({
@@ -197,6 +206,8 @@ const mockProps = {
 describe('ExploreQuickFilters component', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockDebounce.hold = false;
+    mockDebounce.held = undefined;
     mockUseCustomLocation.mockReturnValue({ search: '' });
     mockUseAdvanceSearch.mockReturnValue({ queryFilter: mockQueryFilter });
     mockUseSearchStore.mockReturnValue({ isNLPActive: false });
@@ -478,6 +489,48 @@ describe('ExploreQuickFilters component', () => {
   });
 
   describe('Search functionality', () => {
+    it('should report loading from the keystroke until the searched options arrive', async () => {
+      mockGetAggregationOptions.mockResolvedValue(
+        mockAdvancedFieldDefaultOptions
+      );
+      render(<ExploreQuickFilters {...mockProps} />);
+
+      expect(
+        screen.getByTestId('suggestions-loading-database.name')
+      ).toHaveTextContent('false');
+
+      mockDebounce.hold = true;
+      fireEvent.click(screen.getByTestId('onSearch-database.name'));
+
+      // Before the debounce fires, so the previous options are not offered.
+      expect(getAggregationOptions).not.toHaveBeenCalled();
+      expect(
+        screen.getByTestId('suggestions-loading-database.name')
+      ).toHaveTextContent('true');
+
+      await act(async () => {
+        mockDebounce.held?.();
+      });
+
+      expect(getAggregationOptions).toHaveBeenCalled();
+      expect(
+        screen.getByTestId('suggestions-loading-database.name')
+      ).toHaveTextContent('false');
+    });
+
+    it('should stop loading when the dropdown closes before the search fires', () => {
+      render(<ExploreQuickFilters {...mockProps} />);
+
+      mockDebounce.hold = true;
+      fireEvent.click(screen.getByTestId('onSearch-database.name'));
+      fireEvent.click(screen.getByTestId('onClose-database.name'));
+
+      expect(mockDebounceCancel).toHaveBeenCalled();
+      expect(
+        screen.getByTestId('suggestions-loading-database.name')
+      ).toHaveTextContent('false');
+    });
+
     it('should call getAggregationOptions on search with value', async () => {
       mockGetAggregationOptions.mockResolvedValue(
         mockAdvancedFieldDefaultOptions

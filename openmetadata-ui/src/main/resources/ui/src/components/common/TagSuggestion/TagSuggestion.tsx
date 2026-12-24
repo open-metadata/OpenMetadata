@@ -40,8 +40,6 @@ import GlossaryTermPicker from '../GlossaryTermPicker/GlossaryTermPicker';
 
 type TagSelectItem = SelectItemType & { labelColor?: string };
 
-const NO_DATA_OPTION_ID = '__no-data__';
-
 export type SelectOption = {
   label: string;
   value: string;
@@ -91,6 +89,8 @@ const TagSuggestion: FC<TagSuggestionProps> = ({
   const { t } = useTranslation();
   const isGlossary = tagType === TagSource.Glossary;
   const [options, setOptions] = useState<TagSelectItem[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
+  const latestFetch = useRef(0);
   const tagDataMap = useRef<Map<string, TagLabel>>(new Map());
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -106,8 +106,13 @@ const TagSuggestion: FC<TagSuggestionProps> = ({
   );
 
   const fetchOptions = async (searchText: string) => {
+    const request = ++latestFetch.current;
+    setIsLoading(true);
     try {
       const response = await tagClassBase.getTags(searchText, 1, true);
+      if (request !== latestFetch.current) {
+        return;
+      }
       const fetched: SelectOption[] = response?.data || [];
       fetched.forEach((opt) => {
         setBoundedTagData(tagDataMap.current, opt.value, opt.data as TagLabel);
@@ -125,7 +130,13 @@ const TagSuggestion: FC<TagSuggestionProps> = ({
         })
       );
     } catch {
-      setOptions([]);
+      if (request === latestFetch.current) {
+        setOptions([]);
+      }
+    } finally {
+      if (request === latestFetch.current) {
+        setIsLoading(false);
+      }
     }
   };
 
@@ -167,6 +178,8 @@ const TagSuggestion: FC<TagSuggestionProps> = ({
         searchDebounced.cancel();
         fetchOptions('');
       } else {
+        // Loading from the keystroke, so a tag of the previous search cannot be picked meanwhile.
+        setIsLoading(true);
         searchDebounced(searchText);
       }
     },
@@ -175,9 +188,6 @@ const TagSuggestion: FC<TagSuggestionProps> = ({
 
   const handleItemInserted = useCallback(
     (key: string | number) => {
-      if (String(key) === NO_DATA_OPTION_ID) {
-        return;
-      }
       // Ignore re-insertion of an already-selected tag; appending it again
       // would create a duplicate that flows into the payload.
       if (value.some((tag) => tag.tagFQN === String(key))) {
@@ -231,14 +241,6 @@ const TagSuggestion: FC<TagSuggestionProps> = ({
     []
   );
 
-  const displayOptions = useMemo<TagSelectItem[]>(
-    () =>
-      options.length > 0
-        ? options
-        : [{ id: NO_DATA_OPTION_ID, label: t('label.no-data') }],
-    [options, t]
-  );
-
   // A flat autocomplete cannot express the hierarchy or mutual exclusivity.
   if (isGlossary) {
     return (
@@ -259,9 +261,11 @@ const TagSuggestion: FC<TagSuggestionProps> = ({
       ref={containerRef}
       onPointerDown={handleFieldPointerDown}>
       <Autocomplete
+        entityLabel={t('label.tag-plural')}
         filterOption={() => true}
+        isLoading={isLoading}
         isRequired={required}
-        items={displayOptions}
+        items={options}
         label={label}
         placeholder={
           placeholder ??
@@ -287,23 +291,6 @@ const TagSuggestion: FC<TagSuggestionProps> = ({
         onSearchChange={handleSearchChange}>
         {(item) => {
           const tagItem = item as TagSelectItem;
-
-          if (tagItem.id === NO_DATA_OPTION_ID) {
-            return (
-              <Autocomplete.Item
-                isDisabled
-                data-testid="no-data-option"
-                id={NO_DATA_OPTION_ID}
-                key={NO_DATA_OPTION_ID}
-                label={tagItem.label}>
-                {() => (
-                  <span className="tw:text-sm tw:text-tertiary">
-                    {tagItem.label}
-                  </span>
-                )}
-              </Autocomplete.Item>
-            );
-          }
 
           return (
             <Autocomplete.Item

@@ -298,11 +298,21 @@ export const useTestCaseFilterOptions = () => {
     ]
   );
 
+  // Loading starts at the keystroke, not when the debounce fires, so the
+  // filter never reads "No data found" while its search is pending.
+  const searchFrom =
+    (debouncedFetch: (search: string) => void) => (search: string) => {
+      setIsOptionsLoading(true);
+      debouncedFetch(search);
+    };
+
   const onSearchByKey: Record<string, (search: string) => void> = {
-    [TEST_CASE_FILTERS.table]: debounceFetchTableData,
-    [TEST_CASE_FILTERS.tags]: debounceFetchTagOptions,
-    [TEST_CASE_FILTERS.service]: debounceFetchServiceOptions,
-    [TEST_CASE_FILTERS.dataProduct]: debounceFetchDataProductOptions,
+    [TEST_CASE_FILTERS.table]: searchFrom(debounceFetchTableData),
+    [TEST_CASE_FILTERS.tags]: searchFrom(debounceFetchTagOptions),
+    [TEST_CASE_FILTERS.service]: searchFrom(debounceFetchServiceOptions),
+    [TEST_CASE_FILTERS.dataProduct]: searchFrom(
+      debounceFetchDataProductOptions
+    ),
   };
 
   return {
