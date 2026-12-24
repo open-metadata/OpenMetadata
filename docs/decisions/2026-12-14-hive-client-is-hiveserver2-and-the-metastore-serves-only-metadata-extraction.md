@@ -46,9 +46,10 @@ against the catalog database instead of HiveServer2.
   where metadata extraction reads from.
 - A Hive deployment with a metastore has two live endpoints, and each is validated by the
   caller that depends on it: metadata and lineage ingestion prove the metastore, profiler and
-  auto-classification prove HiveServer2, and the UI test connection proves both in one saved
+  auto-classification prove HiveServer2, and the UI test connection checks both in one saved
   run, so a wrong metastore password fails the UI test instead of surfacing at the next
-  metadata ingestion.
+  metadata ingestion. Within a UI step HiveServer2 runs first, so its failure skips the
+  metastore for that step, and both engines share the run's single timeout budget.
 - A new consumer must choose its engine explicitly: `client` for table data,
   `metastore_client` for catalog reads. Defaulting a catalog reader to `client`, or a
   data-plane reader to the metastore, reintroduces the original bug.

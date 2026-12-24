@@ -31,6 +31,7 @@ from metadata.generated.schema.entity.services.connections.database.hiveConnecti
 )
 from metadata.generated.schema.entity.services.connections.database.hiveConnection import (
     HiveScheme,
+    HiveType,
 )
 from metadata.generated.schema.entity.services.connections.database.mysqlConnection import (
     MysqlConnection,
@@ -222,16 +223,20 @@ class HiveConnection(BaseConnection[HiveConnectionConfig, Engine]):
             name: partial(self._run_on_both_engines, name, step)
             for name, step in db_schema_test_fn(self.client, self.service_connection).items()
         }
-        result = test_connection_steps(
-            metadata=metadata,
-            test_fn=test_fn,
-            service_type=self.service_connection.type.value,
-            automation_workflow=automation_workflow,
-            timeout_seconds=timeout_seconds,
-        )
-        kill_active_connections(self.client)
-        if self._metastore_client is not None:
-            kill_active_connections(self._metastore_client)
+        try:
+            result = test_connection_steps(
+                metadata=metadata,
+                test_fn=test_fn,
+                service_type=HiveType.Hive.value,
+                automation_workflow=automation_workflow,
+                timeout_seconds=timeout_seconds,
+            )
+        finally:
+            try:
+                kill_active_connections(self.client)
+            finally:
+                if self._metastore_client is not None:
+                    kill_active_connections(self._metastore_client)
         return result
 
     def _run_on_both_engines(self, step_name: str, hiveserver2_step: Callable[[], object]) -> None:

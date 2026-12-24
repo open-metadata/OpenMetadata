@@ -1501,6 +1501,31 @@ class HiveUnitTest(TestCase):
         hiveserver2_step.assert_called_once_with()
         mock_get_metastore.assert_not_called()
 
+    @patch("metadata.ingestion.source.database.hive.connection.kill_active_connections")
+    @patch("metadata.ingestion.source.database.hive.connection.test_connection_steps")
+    @patch("metadata.ingestion.source.database.hive.connection.db_schema_test_fn")
+    def test_test_connection_automation_workflow_cleans_up_when_steps_raise(
+        self, mock_db_schema_test_fn, mock_test_steps, mock_kill
+    ):
+        """
+        Engine cleanup runs for both engines even when the UI test steps
+        raise, and the steps error is the one that propagates
+        """
+        mock_db_schema_test_fn.return_value = {"CheckAccess": Mock()}
+        mock_test_steps.side_effect = ValueError("steps failed")
+        hive_conn = HiveConnection(type="Hive", hostPort="localhost:10000", metastoreConnection=None)
+        handler = HiveConnectionHandler(hive_conn)
+        handler._client = Mock()
+        handler._metastore_client = Mock()
+
+        with self.assertRaisesRegex(ValueError, "steps failed"):
+            handler.test_connection(Mock(), automation_workflow=Mock())
+
+        self.assertEqual(
+            [call.args[0] for call in mock_kill.call_args_list],
+            [handler._client, handler._metastore_client],
+        )
+
     @patch("metadata.ingestion.source.database.hive.lineage.HiveConnectionHandler")
     @patch("metadata.ingestion.source.database.lineage_source.LineageSource.test_connection")
     def test_hive_lineage_validates_only_the_metastore(self, mock_super_test_connection, mock_handler_class):
