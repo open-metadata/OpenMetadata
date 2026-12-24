@@ -80,6 +80,8 @@ import org.w3c.dom.NodeList;
 @Slf4j
 public class SamlAuthServletHandler implements AuthServeletHandler {
   private static final String AUTH_CALLBACK_PATH = "/auth/callback";
+  // The ACS paths SamlValidator accepts.
+  private static final List<String> ACS_SERVLET_PATHS = List.of("/api/v1/saml/acs", "/callback");
   private static final String MCP_RELAY_STATE_PREFIX = "mcp:";
   private static final String USER_FIELDS = "id,roles,teams,isAdmin,email";
   private static final String UNREADABLE_RESPONSE = "SAML response could not be read";
@@ -895,7 +897,10 @@ public class SamlAuthServletHandler implements AuthServeletHandler {
   private Set<String> trustedSamlRedirects() {
     Set<String> trusted =
         SecurityUtil.trustedRedirects(
-            authConfig.getCallbackUrl(), samlSpCallback(), samlAuthCallback());
+            authConfig.getCallbackUrl(),
+            samlSpCallback(),
+            samlAuthCallback(false),
+            samlAuthCallback(true));
     trusted.addAll(listOrEmpty(authConfig.getAdditionalTrustedRedirectUris()));
     return trusted;
   }
@@ -910,7 +915,13 @@ public class SamlAuthServletHandler implements AuthServeletHandler {
     return samlConfig == null ? null : samlConfig.getSp();
   }
 
-  private String samlAuthCallback() {
+  /**
+   * The UI landing page on the ACS URL's host. With {@code underBasePath}, it sits under the path the
+   * ACS servlet is mounted below, so a deployment served under a base path (BASE_PATH, #26551) lands
+   * on {@code <origin>/<base>/auth/callback}; the origin-only entry is kept for proxies that
+   * redirect the bare path.
+   */
+  private String samlAuthCallback(boolean underBasePath) {
     ServiceProviderConfig sp = samlSp();
     String acs = sp == null ? null : sp.getAcs();
     String authCallback = null;
@@ -920,13 +931,26 @@ public class SamlAuthServletHandler implements AuthServeletHandler {
         if (uri.getScheme() != null && uri.getHost() != null) {
           URI origin =
               new URI(uri.getScheme(), null, uri.getHost(), uri.getPort(), null, null, null);
-          authCallback = origin + AUTH_CALLBACK_PATH;
+          String basePath = underBasePath ? basePathOfAcs(uri.getPath()) : "";
+          authCallback = basePath == null ? null : origin + basePath + AUTH_CALLBACK_PATH;
         }
       } catch (URISyntaxException e) {
         LOG.warn("Could not derive SAML server origin from ACS URL: {}", acs, e);
       }
     }
     return authCallback;
+  }
+
+  private static String basePathOfAcs(String acsPath) {
+    if (acsPath == null) {
+      return null;
+    }
+    for (String servletPath : ACS_SERVLET_PATHS) {
+      if (acsPath.endsWith(servletPath)) {
+        return acsPath.substring(0, acsPath.length() - servletPath.length());
+      }
+    }
+    return null;
   }
 
   private String defaultSamlRedirectUri() {

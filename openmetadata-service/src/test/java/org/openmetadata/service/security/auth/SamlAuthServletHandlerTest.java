@@ -222,6 +222,55 @@ class SamlAuthServletHandlerTest {
             request, response, "saml", "https://app.example.com/auth/callback", null, null, null);
   }
 
+  /** #26551: under a base path the UI lands on /<base>/auth/callback, below the ACS servlet's base. */
+  @Test
+  void handleLogin_trustsAuthCallbackRouteUnderTheAcsBasePath() {
+    when(serviceProviderConfig.getAcs())
+        .thenReturn("https://apps.example.com/openmetadata/api/v1/saml/acs");
+    when(request.getParameter("callback")).thenReturn(null);
+    when(request.getParameter("redirectUri"))
+        .thenReturn("https://apps.example.com/openmetadata/auth/callback");
+    when(sessionService.createPendingSession(
+            eq(request),
+            eq(response),
+            eq("saml"),
+            eq("https://apps.example.com/openmetadata/auth/callback"),
+            any(),
+            any(),
+            any()))
+        .thenReturn(new UserSession());
+
+    try (MockedStatic<SamlSettingsHolder> samlSettingsHolder =
+        mockStatic(SamlSettingsHolder.class)) {
+      samlSettingsHolder.when(SamlSettingsHolder::getSaml2Settings).thenReturn(null);
+
+      handler.handleLogin(request, response);
+    }
+
+    verify(sessionService)
+        .createPendingSession(
+            request,
+            response,
+            "saml",
+            "https://apps.example.com/openmetadata/auth/callback",
+            null,
+            null,
+            null);
+  }
+
+  @Test
+  void handleLogin_rejectsAuthCallbackUnderAnotherPathOnTheAcsHost() {
+    when(serviceProviderConfig.getAcs())
+        .thenReturn("https://apps.example.com/openmetadata/api/v1/saml/acs");
+    when(request.getParameter("callback")).thenReturn(null);
+    when(request.getParameter("redirectUri"))
+        .thenReturn("https://apps.example.com/other/auth/callback");
+
+    handler.handleLogin(request, response);
+
+    verify(response).setStatus(HttpServletResponse.SC_BAD_REQUEST);
+  }
+
   @Test
   void handleLogin_trustsServerAuthCallbackRouteForIpv6Host() {
     when(serviceProviderConfig.getAcs()).thenReturn("http://[::1]:8585/api/v1/saml/acs");
