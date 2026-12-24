@@ -16,6 +16,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
@@ -39,6 +40,7 @@ import org.openmetadata.service.jdbi3.TestCaseResultRepository;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.lineage.LineagePermissionFilter;
 import org.openmetadata.service.search.SearchListFilter;
+import org.openmetadata.service.search.lineage.LineageGraphs;
 import org.openmetadata.service.search.lineage.SearchLineagePermissionFilter;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
@@ -57,7 +59,7 @@ public class RootCauseAnalysisTool implements McpTool {
 
   private static final int MAX_DEPTH = 10;
   // Slimming budgets come from McpResponseTrim so RCA's lineage-derived payload stays within
-  // LLM/MCP context limits. The backend (searchDataQualityLineage / searchLineageWithDirection)
+  // LLM/MCP context limits. The backend (dataQualityLineage / the lineage graph)
   // is shared with the UI LineageResource and is never touched — we only transform the
   // in-memory result before returning it to the MCP client.
   private static final String RELATIONSHIP_SQL = "sql";
@@ -148,9 +150,11 @@ public class RootCauseAnalysisTool implements McpTool {
     UUID rootId = rootId(request);
     Response upstreamResponse =
         Entity.getSearchRepository()
-            .searchDataQualityLineage(
-                request.fqn(),
-                rootId,
+            .dataQualityLineage(
+                new EntityReference()
+                    .withId(rootId)
+                    .withType(request.entityType())
+                    .withFullyQualifiedName(request.fqn()),
                 request.upstreamDepth(),
                 request.queryFilter(),
                 request.includeDeleted(),
@@ -315,13 +319,7 @@ public class RootCauseAnalysisTool implements McpTool {
         "description", "Downstream entities that may be impacted by the identified failures");
     try {
       SearchLineageRequest downstreamRequest = downstreamRequest(request, rootId);
-      SearchLineageResult downstreamResult =
-          Entity.getSearchRepository()
-              .searchLineageWithDirection(downstreamRequest, request.subject());
-      downstreamResult =
-          SearchLineagePermissionFilter.forWholeLineage(request.authorizer())
-              .filter(
-                  request.securityContext(), request.subject(), downstreamResult, request.fqn());
+      SearchLineageResult downstreamResult = downstreamLineage(downstreamRequest, request);
       addDownstreamNodes(downstreamAnalysis, downstreamResult);
       addDownstreamEdges(downstreamAnalysis, downstreamResult, request.includeColumns());
     } catch (Exception e) {
@@ -330,6 +328,21 @@ public class RootCauseAnalysisTool implements McpTool {
           "error", "Failed to analyze downstream impact: " + McpResponseTrim.safeMessage(e));
     }
     return downstreamAnalysis;
+  }
+
+  private static SearchLineageResult downstreamLineage(
+      final SearchLineageRequest downstream, final RcaRequest request) throws IOException {
+    final Optional<SearchLineageResult> answer =
+        LineageGraphs.ask(request.subject(), graphs -> graphs.graph(downstream));
+    return answer.isPresent()
+        ? answer.get()
+        : SearchLineagePermissionFilter.forWholeLineage(request.authorizer())
+            .filter(
+                request.securityContext(),
+                request.subject(),
+                Entity.getSearchRepository()
+                    .searchLineageWithDirection(downstream, request.subject()),
+                request.fqn());
   }
 
   private static void addDownstreamNodes(

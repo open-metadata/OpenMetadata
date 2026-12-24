@@ -98,9 +98,11 @@ import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRec
 import org.openmetadata.service.lineage.LineageEdgePipeline;
 import org.openmetadata.service.lineage.LineageGraphPruner;
 import org.openmetadata.service.lineage.LineageStores;
+import org.openmetadata.service.lineage.analysis.LineageOverviews;
 import org.openmetadata.service.lineage.metrics.LineageMetrics;
 import org.openmetadata.service.lineage.metrics.LineageMetrics.EdgeResult;
 import org.openmetadata.service.lineage.model.EdgeEnds;
+import org.openmetadata.service.lineage.model.EdgeFilter;
 import org.openmetadata.service.lineage.read.EntityLineageReader;
 import org.openmetadata.service.lineage.write.LineageAdditions;
 import org.openmetadata.service.lineage.write.LineageWriter;
@@ -1314,8 +1316,7 @@ public class LineageRepository {
   private static SearchLineageResult lineageToExport(
       final SearchLineageRequest request, final SubjectContext subjectContext) throws IOException {
     final Optional<SearchLineageResult> answer =
-        LineageGraphs.ask(
-            subjectContext, request.getEntityType(), graphs -> graphs.whole(request, CSV_FIELDS));
+        LineageGraphs.ask(subjectContext, graphs -> graphs.whole(request, CSV_FIELDS));
     return answer.isPresent()
         ? answer.get()
         : SearchLineagePermissionFilter.filterLineageFor(
@@ -2055,14 +2056,12 @@ public class LineageRepository {
 
   private EntityLineage computeLineage(
       EntityReference primary, int upstreamDepth, int downstreamDepth) {
-    return Optional.of(primary)
-        .filter(asset -> !LineageGraphs.isCountedFromAssets(asset.getType()))
-        .flatMap(
-            asset ->
-                LineageStores.ask(
-                    false,
-                    reads ->
-                        new EntityLineageReader(reads).read(asset, upstreamDepth, downstreamDepth)))
+    return LineageStores.ask(
+            false,
+            reads ->
+                new EntityLineageReader(
+                        LineageOverviews.lineageAround(primary.getType(), EdgeFilter.ALL, reads))
+                    .read(primary, upstreamDepth, downstreamDepth))
         .orElseGet(() -> lineageFromRows(primary, upstreamDepth, downstreamDepth));
   }
 
@@ -2520,7 +2519,7 @@ public class LineageRepository {
               .withEndTime(endTime)
               .withIncludeSourceFields(SearchUtils.getRequiredLineageFields(includeSourceFields));
       final Optional<SearchLineageResult> answer =
-          LineageGraphs.ask(subjectContext, entityType, graphs -> graphs.page(request));
+          LineageGraphs.ask(subjectContext, graphs -> graphs.page(request));
       return renderLineageCsv(
           answer.isPresent() ? answer.get() : pageFromSearch(request, subjectContext), false);
     } catch (IOException e) {

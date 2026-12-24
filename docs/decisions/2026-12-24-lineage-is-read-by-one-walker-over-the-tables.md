@@ -34,8 +34,14 @@ disagreed. Columns could only be followed on what the browser had already loaded
 - **A column is followed through its recorded mappings.** An edge that records none is not silently
   dropped: what lies behind it is `possiblyAffected`, unless the query asks to hide it or to treat it
   as affected. An edge that records mappings, but not for this column, gives `noRecordedUse`.
-- **Lineage between services, domains and data products is still read from search.** It is counted
-  from the lineage of their assets, and the tables hold only that.
+- **Lineage between services, domains and data products is walked the same way,** over edges counted
+  from those of their assets (ADR:2026-12-24-lineage-overviews-are-counted-when-opened).
+- **Data quality lineage and the root cause tool walk the tables upstream** and keep the ways that
+  lead to an asset with a failing test. Search still says which assets have one.
+- **What a caller may view is decided once per asset and question,** and only where a policy depends
+  on the asset. Such a policy can read the tags of every column, so it is loaded for each asset the
+  walk reaches: about 1.3 seconds per 1,000 tables of 50 columns for a rule on tags, 0.2 for one on
+  owners. Everyone else is answered as fast as an admin.
 - `GET /v1/lineage/{entity}/{id}` reads the tables too, so it shows every reason for an edge merged
   into one, as the graph does.
 - **One answer holds at most 500,000 column mappings.** An edge between two wide tables has

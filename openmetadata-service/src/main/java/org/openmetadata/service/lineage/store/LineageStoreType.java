@@ -4,5 +4,7 @@ package org.openmetadata.service.lineage.store;
 public enum LineageStoreType {
   SQL,
   CACHE,
+  /** Counted from the edges between assets when it is asked for. */
+  COUNTED,
   SEARCH
 }

@@ -541,7 +541,7 @@ public class LineageResource {
       SecurityContext securityContext, SubjectContext subjectContext, SearchLineageRequest request)
       throws IOException {
     final Optional<SearchLineageResult> answer =
-        LineageGraphs.ask(subjectContext, request.getEntityType(), graphs -> graphs.graph(request));
+        LineageGraphs.ask(subjectContext, graphs -> graphs.graph(request));
     return answer.isPresent()
         ? answer.get()
         : searchLineageGraphInSearch(securityContext, subjectContext, request);
@@ -737,13 +737,8 @@ public class LineageResource {
     EntityReference root = authorizeLineageRoot(securityContext, entityType, fqn);
 
     return Entity.getSearchRepository()
-        .searchDataQualityLineage(
-            fqn,
-            root.getId(),
-            upstreamDepth + 1,
-            queryFilter,
-            deleted,
-            getSubjectContext(securityContext));
+        .dataQualityLineage(
+            root, upstreamDepth + 1, queryFilter, deleted, getSubjectContext(securityContext));
   }
 
   @GET
@@ -989,7 +984,7 @@ public class LineageResource {
             .withEndTime(endTime);
     final SubjectContext subjectContext = getSubjectContext(securityContext);
     final Optional<LineagePaginationInfo> answer =
-        LineageGraphs.ask(subjectContext, root.getType(), graphs -> graphs.counts(counted));
+        LineageGraphs.ask(subjectContext, graphs -> graphs.counts(counted));
     return answer.isPresent()
         ? answer.get()
         : countInSearch(securityContext, subjectContext, counted);
@@ -1216,7 +1211,7 @@ public class LineageResource {
             .withStartTime(startTime)
             .withEndTime(endTime);
     final Optional<SearchLineageResult> answer =
-        LineageGraphs.ask(subjectContext, root.getType(), graphs -> graphs.page(request));
+        LineageGraphs.ask(subjectContext, graphs -> graphs.page(request));
     return answer.isPresent()
         ? answer.get()
         : pageInSearch(securityContext, subjectContext, request);
@@ -1430,9 +1425,7 @@ public class LineageResource {
         SearchRepository.lineageToAggregateRequest(request, root, connectedVia);
     final Optional<SearchLineageResult> answer =
         LineageGraphs.ask(
-            subjectContext,
-            root.getType(),
-            graphs -> graphs.whole(whole, whole.getIncludeSourceFields()));
+            subjectContext, graphs -> graphs.whole(whole, whole.getIncludeSourceFields()));
     return answer.isPresent()
         ? answer.get()
         : wholeLineagePermissionFilter.filter(

@@ -7,6 +7,7 @@ import static org.openmetadata.service.lineage.sql.SharedRows.chunks;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.lineage.model.LineageNode;
@@ -21,8 +22,17 @@ public final class SqlNodeStore implements LineageNodeStore {
         .collect(toMap(LineageNode::nodeKey, identity()));
   }
 
-  /** The keys of those of these assets that have lineage. */
-  public static List<Integer> keysOf(final Collection<UUID> assetIds) {
+  @Override
+  public Optional<LineageNode> find(final UUID assetId) {
+    return Entity.getCollectionDAO()
+        .lineageNodeDAO()
+        .readAssets(List.of(assetId.toString()))
+        .stream()
+        .findFirst();
+  }
+
+  @Override
+  public List<Integer> keysOf(final Collection<UUID> assetIds) {
     return chunks(assetIds.stream().map(UUID::toString).toList()).stream()
         .flatMap(chunk -> Entity.getCollectionDAO().lineageNodeDAO().find(chunk).stream())
         .map(KeyRow::rowKey)

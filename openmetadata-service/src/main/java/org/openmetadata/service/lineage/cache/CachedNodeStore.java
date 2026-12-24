@@ -8,7 +8,9 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import org.openmetadata.service.lineage.model.LineageNode;
 import org.openmetadata.service.lineage.store.LineageNodeStore;
 
@@ -55,6 +57,17 @@ public final class CachedNodeStore implements LineageNodeStore {
       found.putAll(read);
     }
     return found;
+  }
+
+  /** Asked once per request, and the key it gives is what everything after it goes by. */
+  @Override
+  public Optional<LineageNode> find(final UUID assetId) {
+    return store.find(assetId);
+  }
+
+  @Override
+  public List<Integer> keysOf(final Collection<UUID> assetIds) {
+    return store.keysOf(assetIds);
   }
 
   void drop(final Set<Integer> nodeKeys) {

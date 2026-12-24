@@ -19,6 +19,7 @@ import org.openmetadata.schema.api.lineage.SearchLineageResult;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.lineage.model.LineageEdge;
 import org.openmetadata.service.lineage.model.LineageNode;
+import org.openmetadata.service.lineage.read.EdgeDetails;
 import org.openmetadata.service.lineage.read.EdgeDetailsReader;
 import org.openmetadata.service.lineage.read.WalkVisibility;
 
@@ -27,10 +28,10 @@ final class LineageGraphView {
   private static final String UPSTREAM_LINEAGE = "upstreamLineage";
   private static final int NO_PIPELINE = 0;
 
-  private final EdgeDetailsReader details;
+  private final EdgeDetails details;
   private final LineageDocuments documents;
 
-  LineageGraphView(final EdgeDetailsReader details, final LineageDocuments documents) {
+  LineageGraphView(final EdgeDetails details, final LineageDocuments documents) {
     this.details = details;
     this.documents = documents;
   }
@@ -80,7 +81,8 @@ final class LineageGraphView {
     final List<LineageNode> shown =
         drawn.depths().keySet().stream().map(drawn.named()::get).toList();
     final Map<UUID, Map<String, Object>> read =
-        documents.documents(shown.stream().map(LineageNode::entityId).toList(), fields);
+        documents.documents(
+            shown.stream().map(LineageNode::entityId).toList(), withoutLineage(fields));
     final Map<String, List<EsLineageData>> entering = entering(result);
     for (final LineageNode node : shown) {
       final Map<String, Object> document = read.getOrDefault(node.entityId(), unindexed(node));
@@ -96,6 +98,13 @@ final class LineageGraphView {
                   countOf(drawn, node, LineageDirection.UPSTREAM, depth < 0),
                   depth));
     }
+  }
+
+  // Asked for by name, the lineage comes from the tables like everything else about it.
+  private static List<String> withoutLineage(final Collection<String> fields) {
+    return fields.stream()
+        .filter(field -> !LineageDocuments.LINEAGE_FIELDS.contains(field))
+        .toList();
   }
 
   // An asset the walk went through has no neighbours where it counted none.
@@ -121,6 +130,7 @@ final class LineageGraphView {
                     .add(
                         new EsLineageData()
                             .withDocId(edge.getDocId())
+                            .withDocUniqueId(edge.getDocUniqueId())
                             .withFromEntity(edge.getFromEntity())));
     return entering;
   }

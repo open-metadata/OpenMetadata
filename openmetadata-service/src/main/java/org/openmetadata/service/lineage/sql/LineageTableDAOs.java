@@ -93,12 +93,19 @@ public interface LineageTableDAOs {
   /** {@code explained} is 1 when every edge into the node says how it comes about, and 0 if not. */
   record NodeExplained(int nodeKey, int explained) {}
 
-  record JoinedPair(int fromKey, int toKey) {}
+  /** Two assets that an edge joins, with the pipeline it runs through or 0. */
+  record JoinedPair(int fromKey, int toKey, int viaKey) {
+    public static final JoinedPair FIRST = new JoinedPair(0, 0, 0);
+
+    public boolean joinsTheSameAs(final JoinedPair other) {
+      return fromKey == other.fromKey && toKey == other.toKey;
+    }
+  }
 
   final class JoinedPairMapper implements RowMapper<JoinedPair> {
     @Override
     public JoinedPair map(final ResultSet row, final StatementContext context) throws SQLException {
-      return new JoinedPair(row.getInt(1), row.getInt(2));
+      return new JoinedPair(row.getInt(1), row.getInt(2), row.getInt(3));
     }
   }
 
@@ -405,6 +412,17 @@ public interface LineageTableDAOs {
   }
 
   interface EdgeDAO {
+    /**
+     * For MySQL: start at the columns asked for. A column that 10,000 others are made from makes
+     * it expect that much of every column, and it would read all mappings instead.
+     */
+    String FROM_THE_COLUMNS_ON = "/*+ JOIN_FIXED_ORDER() NO_BNL() */";
+
+    String PAIRS_AFTER =
+        " AND (from_key > :last.fromKey OR to_key > :last.toKey"
+            + " OR (to_key = :last.toKey AND via_key > :last.viaKey))"
+            + " GROUP BY from_key, to_key, via_key ORDER BY from_key, to_key, via_key LIMIT :limit";
+
     // lineage_edge_fact, by (from_key, to_key); the rest by primary key
     @SqlQuery(
         """
@@ -466,22 +484,28 @@ public interface LineageTableDAOs {
     List<LineageEdge> running(
         @BindList("pipelines") List<Integer> pipelines, @Bind("limit") int limit);
 
-    // lineage_column_edge_down, then the primary key of lineage_edge
+    // The primary key of lineage_column, lineage_column_edge_down, the primary key of lineage_edge
     @SqlQuery(
-        "SELECT m.edge_key, m.from_column_key, m.to_column_key, e.via_key, e.source, e.created_at,"
-            + " e.last_seen_at FROM lineage_column_edge m"
+        "SELECT "
+            + FROM_THE_COLUMNS_ON
+            + " m.edge_key, m.from_column_key, m.to_column_key, e.via_key, e.source, e.created_at,"
+            + " e.last_seen_at FROM lineage_column c"
+            + " JOIN lineage_column_edge m ON m.from_column_key = c.column_key"
             + " JOIN lineage_edge e ON e.edge_key = m.edge_key"
-            + " WHERE m.from_column_key IN (<columns>) LIMIT :limit")
+            + " WHERE c.column_key IN (<columns>) LIMIT :limit")
     @RegisterRowMapper(LineageEdgeMapper.class)
     List<LineageEdge> leavingColumns(
         @BindList("columns") List<Integer> columns, @Bind("limit") int limit);
 
-    // lineage_column_edge_up, then the primary key of lineage_edge
+    // The primary key of lineage_column, lineage_column_edge_up, the primary key of lineage_edge
     @SqlQuery(
-        "SELECT m.edge_key, m.from_column_key, m.to_column_key, e.via_key, e.source, e.created_at,"
-            + " e.last_seen_at FROM lineage_column_edge m"
+        "SELECT "
+            + FROM_THE_COLUMNS_ON
+            + " m.edge_key, m.from_column_key, m.to_column_key, e.via_key, e.source, e.created_at,"
+            + " e.last_seen_at FROM lineage_column c"
+            + " JOIN lineage_column_edge m ON m.to_column_key = c.column_key"
             + " JOIN lineage_edge e ON e.edge_key = m.edge_key"
-            + " WHERE m.to_column_key IN (<columns>) LIMIT :limit")
+            + " WHERE c.column_key IN (<columns>) LIMIT :limit")
     @RegisterRowMapper(LineageEdgeMapper.class)
     List<LineageEdge> enteringColumns(
         @BindList("columns") List<Integer> columns, @Bind("limit") int limit);
@@ -489,8 +513,9 @@ public interface LineageTableDAOs {
     /** Those of these edges that record at least one column mapping. */
     // The primary key of lineage_edge, then that of lineage_column_edge, by edge_key
     @SqlQuery(
-        "SELECT e.edge_key FROM lineage_edge e WHERE e.edge_key IN (<edges>) AND EXISTS"
-            + " (SELECT 1 FROM lineage_column_edge m WHERE m.edge_key = e.edge_key)")
+        "SELECT e.edge_key FROM lineage_edge e WHERE e.edge_key IN (<edges>)"
+            + " AND (SELECT m.to_column_key FROM lineage_column_edge m"
+            + " WHERE m.edge_key = e.edge_key LIMIT 1) IS NOT NULL")
     List<Long> withColumns(@BindList("edges") List<Long> edges);
 
     // The primary key of lineage_column_edge, by edge_key
@@ -507,15 +532,26 @@ public interface LineageTableDAOs {
     List<ColumnFunction> functions(
         @BindList("edges") List<Long> edges, @BindList("columns") List<Integer> columns);
 
-    /** The pairs of assets an edge joins, in the order of their keys. */
+    /** The pairs of assets an edge joins and through which pipeline, in the order of their keys. */
     // lineage_edge_fact, which holds all it reads
     @SqlQuery(
-        "SELECT from_key, to_key FROM lineage_edge WHERE from_key >= :from"
-            + " AND (from_key > :from OR to_key > :to)"
-            + " GROUP BY from_key, to_key ORDER BY from_key, to_key LIMIT :limit")
+        "SELECT from_key, to_key, via_key FROM lineage_edge WHERE from_key >= :last.fromKey"
+            + PAIRS_AFTER)
     @RegisterRowMapper(JoinedPairMapper.class)
-    List<JoinedPair> pairsAfter(
-        @Bind("from") int from, @Bind("to") int to, @Bind("limit") int limit);
+    List<JoinedPair> pairsAfter(@BindMethods("last") JoinedPair last, @Bind("limit") int limit);
+
+    /** As {@link #pairsAfter}, of the edges that were there between two times. */
+    // lineage_edge_fact for the order, and each row for its times
+    @SqlQuery(
+        "SELECT from_key, to_key, via_key FROM lineage_edge WHERE from_key >= :last.fromKey"
+            + " AND created_at <= :to AND last_seen_at >= :from"
+            + PAIRS_AFTER)
+    @RegisterRowMapper(JoinedPairMapper.class)
+    List<JoinedPair> pairsSeenAfter(
+        @BindMethods("last") JoinedPair last,
+        @Bind("from") long from,
+        @Bind("to") long to,
+        @Bind("limit") int limit);
 
     /** How many assets that are not deleted each of these leads to. */
     // lineage_edge_fact, by from_key, then the primary key of lineage_node

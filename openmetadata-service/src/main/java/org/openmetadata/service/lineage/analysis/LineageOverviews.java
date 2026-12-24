@@ -3,16 +3,14 @@ package org.openmetadata.service.lineage.analysis;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import java.time.Duration;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.locks.ReentrantLock;
 import org.openmetadata.schema.api.lineage.LineageOverview;
 import org.openmetadata.schema.api.lineage.OverviewBy;
-import org.openmetadata.schema.api.lineage.OverviewEdge;
-import org.openmetadata.schema.api.lineage.OverviewGroup;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.lineage.model.LineageNode;
-import org.openmetadata.service.lineage.sql.LineageTableDAOs.JoinedPair;
+import org.openmetadata.service.lineage.model.EdgeFilter;
+import org.openmetadata.service.lineage.read.EdgeDetails;
+import org.openmetadata.service.lineage.read.LineageReads;
 
 /**
  * Counts how groups of assets depend on each other by going through every edge once. Nothing is
@@ -20,94 +18,94 @@ import org.openmetadata.service.lineage.sql.LineageTableDAOs.JoinedPair;
  * (ADR:2026-12-24-lineage-overviews-are-counted-when-opened).
  */
 public final class LineageOverviews {
-  private static final int ROWS_PER_PAGE = 20_000;
-
   /** An overview that is counted faster than this is counted every time, so it is always current. */
   private static final Duration FAST = Duration.ofSeconds(1);
 
   private static final Duration REUSED_FOR = Duration.ofMinutes(5);
 
-  private static final Cache<OverviewBy, LineageOverview> SLOW =
+  private record Kept(CountedOverview overview, long startedAt, boolean slow) {}
+
+  private static final Cache<OverviewBy, Kept> LATEST =
       Caffeine.newBuilder()
           .maximumSize(OverviewBy.values().length)
           .expireAfterWrite(REUSED_FOR)
           .build();
 
+  /** A count holds every asset of the catalog, about 40 bytes each, so one runs at a time. */
+  private static final ReentrantLock COUNTING = new ReentrantLock();
+
   private LineageOverviews() {}
 
   /** {@code refresh} counts again even what takes long. */
   public static LineageOverview by(final OverviewBy by, final boolean refresh) {
-    LineageOverview overview = refresh ? null : SLOW.getIfPresent(by);
-    if (overview == null) {
-      final long started = System.nanoTime();
-      overview = count(by);
-      if (System.nanoTime() - started > FAST.toNanos()) {
-        SLOW.put(by, overview);
-      } else {
-        SLOW.invalidate(by);
-      }
-    }
-    return overview;
+    return latest(by, refresh).toAnswer();
   }
 
-  private static LineageOverview count(final OverviewBy by) {
-    final OverviewGrouping grouping = new OverviewGrouping();
-    final NodeGrouper grouper = NodeGrouper.by(by, grouping);
-    int last = 0;
-    List<LineageNode> page = nodesAfter(last);
-    while (!page.isEmpty()) {
-      page.stream()
-          .filter(node -> !node.deleted())
-          .forEach(node -> grouping.put(node.nodeKey(), grouper.groupsOf(node)));
-      last = page.getLast().nodeKey();
-      page = nodesAfter(last);
-    }
-    return new LineageOverview()
-        .withBy(by)
-        .withCountedAt(System.currentTimeMillis())
-        .withGroups(grouping.groups().stream().filter(group -> group.getAssets() > 0).toList())
-        .withEdges(edges(grouping));
+  /**
+   * The same as a lineage of its own, which can be walked, with the edges that were there during
+   * {@code window}. {@code details} reads what is stored of an edge someone drew.
+   */
+  public static GroupLineage asLineage(
+      final OverviewBy by, final EdgeFilter window, final EdgeDetails details) {
+    final boolean always = window.seenFrom() == null && window.seenTo() == null;
+    return new GroupLineage(always ? latest(by, false) : during(by, window), details);
   }
 
-  private static List<LineageNode> nodesAfter(final int nodeKey) {
-    return Entity.getCollectionDAO().lineageNodeDAO().after(nodeKey, ROWS_PER_PAGE);
+  /**
+   * The lineage that an entity of {@code type} is in: for a service, domain or data product the one
+   * between those, and otherwise {@code reads}, the one between assets.
+   */
+  public static LineageReads lineageAround(
+      final String type, final EdgeFilter window, final LineageReads reads) {
+    return groupsOf(type)
+        .map(by -> reads.over(asLineage(by, window, reads.details())))
+        .orElse(reads);
   }
 
-  private static List<OverviewEdge> edges(final OverviewGrouping grouping) {
-    final Map<Long, Integer> counts = new HashMap<>();
-    JoinedPair last = new JoinedPair(0, 0);
-    List<JoinedPair> page = pairsAfter(last);
-    while (!page.isEmpty()) {
-      page.forEach(pair -> count(pair, grouping, counts));
-      last = page.getLast();
-      page = pairsAfter(last);
-    }
-    final List<OverviewGroup> groups = grouping.groups();
-    return counts.entrySet().stream()
-        .map(
-            edge ->
-                new OverviewEdge()
-                    .withFrom(groups.get((int) (edge.getKey() >> Integer.SIZE)).getKey())
-                    .withTo(groups.get(edge.getKey().intValue()).getKey())
-                    .withAssetEdges(edge.getValue()))
-        .toList();
+  /** The groups that entities of this type are. Empty for an asset. */
+  public static Optional<OverviewBy> groupsOf(final String type) {
+    final Optional<OverviewBy> groups =
+        switch (type) {
+          case Entity.DOMAIN -> Optional.of(OverviewBy.DOMAIN);
+          case Entity.DATA_PRODUCT -> Optional.of(OverviewBy.DATA_PRODUCT);
+          default -> Optional.empty();
+        };
+    return Entity.getServiceEntityTypes().contains(type) ? Optional.of(OverviewBy.SERVICE) : groups;
   }
 
-  // Lineage inside one group is not shown: a group does not depend on itself.
-  private static void count(
-      final JoinedPair pair, final OverviewGrouping grouping, final Map<Long, Integer> counts) {
-    for (final int from : grouping.of(pair.fromKey())) {
-      for (final int to : grouping.of(pair.toKey())) {
-        if (from != to) {
-          counts.merge(((long) from << Integer.SIZE) | to, 1, Integer::sum);
+  private static CountedOverview latest(final OverviewBy by, final boolean refresh) {
+    final long askedAt = System.nanoTime();
+    Kept kept = LATEST.getIfPresent(by);
+    if (refresh || kept == null || !kept.slow()) {
+      COUNTING.lock();
+      try {
+        kept = LATEST.getIfPresent(by);
+        // One that started while this request waited knows everything written before it asked.
+        if (kept == null || kept.startedAt() - askedAt < 0) {
+          kept = count(by);
+          LATEST.put(by, kept);
         }
+      } finally {
+        COUNTING.unlock();
       }
     }
+    return kept.overview();
   }
 
-  private static List<JoinedPair> pairsAfter(final JoinedPair last) {
-    return Entity.getCollectionDAO()
-        .lineageEdgeDAO()
-        .pairsAfter(last.fromKey(), last.toKey(), ROWS_PER_PAGE);
+  private static Kept count(final OverviewBy by) {
+    final long startedAt = System.nanoTime();
+    final CountedOverview overview = OverviewCounter.count(by, OverviewCounter::allPairsAfter);
+    return new Kept(overview, startedAt, System.nanoTime() - startedAt > FAST.toNanos());
+  }
+
+  private static CountedOverview during(final OverviewBy by, final EdgeFilter window) {
+    final long from = window.seenFrom() == null ? 0 : window.seenFrom();
+    final long to = window.seenTo() == null ? Long.MAX_VALUE : window.seenTo();
+    COUNTING.lock();
+    try {
+      return OverviewCounter.count(by, last -> OverviewCounter.pairsSeenAfter(last, from, to));
+    } finally {
+      COUNTING.unlock();
+    }
   }
 }

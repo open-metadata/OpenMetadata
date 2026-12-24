@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.openmetadata.schema.api.lineage.ImpactResult;
 import org.openmetadata.schema.api.lineage.UnmappedEdges;
 import org.openmetadata.service.lineage.model.LineageColumn;
@@ -184,12 +185,19 @@ public final class ImpactAnalyzer {
       final Impact certain,
       final Map<Integer, Integer> from,
       final List<LineageEdge> leaving) {
+    final Set<Long> followed =
+        certain.columnEdges().stream().map(LineageEdge::edgeKey).collect(toSet());
+    final List<Long> notFollowed =
+        leaving.stream()
+            .map(LineageEdge::edgeKey)
+            .filter(edge -> !followed.contains(edge))
+            .toList();
     return EdgesBeyond.of(
         question.direction(),
         from,
         EdgeDetailsReader.merge(leaving),
-        columnStore.mapped(leaving.stream().map(LineageEdge::edgeKey).toList()),
-        certain.columnEdges().stream().map(LineageEdge::edgeKey).collect(toSet()));
+        columnStore.mapped(notFollowed),
+        followed);
   }
 
   /** What the edges that record columns say beyond the columns that were followed. */

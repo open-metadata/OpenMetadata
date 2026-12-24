@@ -33,6 +33,9 @@ import org.openmetadata.service.util.FullyQualifiedName;
 interface NodeGrouper {
   int[] groupsOf(LineageNode node);
 
+  /** Whether an entity of this type is itself one of the groups. */
+  boolean isGroup(String entityType);
+
   static NodeGrouper by(final OverviewBy by, final OverviewGrouping grouping) {
     return switch (by) {
       case SERVICE -> new ByService(grouping);
@@ -67,6 +70,11 @@ interface NodeGrouper {
         AssetContainers.typesInside(service).forEach(asset -> types.put(asset, service));
       }
       return types;
+    }
+
+    @Override
+    public boolean isGroup(final String entityType) {
+      return Entity.getServiceEntityTypes().contains(entityType);
     }
 
     @Override
@@ -105,6 +113,11 @@ interface NodeGrouper {
 
     ByDataProduct(final OverviewGrouping grouping) {
       this.products = new EntityGroups(Entity.DATA_PRODUCT, grouping);
+    }
+
+    @Override
+    public boolean isGroup(final String entityType) {
+      return Entity.DATA_PRODUCT.equals(entityType);
     }
 
     @Override
@@ -150,6 +163,11 @@ interface NodeGrouper {
                           new Container(
                               AssetContainers.typesInside(type),
                               domainsOf.get(container.getId()))));
+    }
+
+    @Override
+    public boolean isGroup(final String entityType) {
+      return Entity.DOMAIN.equals(entityType);
     }
 
     @Override
@@ -217,6 +235,11 @@ interface NodeGrouper {
               .tagged(tags.stream().map(FullyQualifiedName::buildHash).toList())
               .stream()
               .collect(Collectors.toSet());
+    }
+
+    @Override
+    public boolean isGroup(final String entityType) {
+      return false;
     }
 
     @Override

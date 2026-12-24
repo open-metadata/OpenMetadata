@@ -17,8 +17,10 @@ be searched by reading every edge, and names go stale when a container moves.
 1. **An edge is stored as facts.** A fact is what one source said, last, about one pair through one
    pipeline: `lineage_edge` is unique on from, to, pipeline and source. Column mappings are rows of
    `lineage_column_edge`, and a column is named by its path inside its asset.
-2. **In 2.2 the relationship row stays the truth and is the only copy read.** Every write to a
-   lineage row states the same change to `LineageWriter` in the same transaction. They agree when:
+2. **In 2.2 the relationship row stays the truth, and the tables are what is read**
+   (ADR:2026-12-24-lineage-is-read-by-one-walker-over-the-tables). Writes compare with the row, and
+   `lineage.readTables=false` goes back to reading it and search. Every write to a lineage row
+   states the same change to `LineageWriter` in the same transaction. They agree when:
    - a pair with no row has no fact;
    - a pair with a row has a fact with the row's source and pipeline that says what the row says.
      Other facts of the pair are what the row could not hold.
@@ -36,8 +38,9 @@ be searched by reading every edge, and names go stale when a container moves.
 6. **`lineage_change` names the assets whose neighbours changed**, not the edge: an edge that is
    gone cannot say what it joined. It is written before anything reads it, so that during a later
    rolling upgrade an older server's writes are already in it. It keeps one hour.
-7. **A column or table is added in the release that keeps it correct.** An asset's name, its deleted
-   flag, its service and its domains are not in these tables yet, because nothing reads them.
+7. **A column or table is added in the release that keeps it correct.** `lineage_node` holds an
+   asset's name and deleted flag, which a rename, a delete and a restore keep up to date. Its service
+   is the first part of its name. Its domains are not here: a count reads them where they are stored.
 
 The 2.2.0 migration fills the tables. Copying, repairing and checking are one operation
 (`LineageRowCopier`): make the tables say what the rows say, and report what differed.
@@ -56,4 +59,4 @@ in memory while it is compared.
 - An older server that still writes during a rolling upgrade, or `lineage.writeTables: false`, leaves
   the tables behind. Run `check-lineage --repair` afterwards.
 - Code that writes or deletes an `UPSTREAM` row itself must call `LineageStores.writeTables`.
-- Revisit point 2 when reads move to the tables: the row is then written from the merged facts.
+- Revisit point 2 in the release that removes the old rows: the tables are then the truth.

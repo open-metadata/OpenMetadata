@@ -45,6 +45,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
@@ -60,6 +61,7 @@ import org.openmetadata.service.lineage.LineageSceneMapper.SceneAsset;
 import org.openmetadata.service.lineage.LineageSceneSearch.SearchRootAssetsResult;
 import org.openmetadata.service.lineage.LineageSceneTasks.IOTask;
 import org.openmetadata.service.search.SearchRepository;
+import org.openmetadata.service.search.lineage.LineageGraphs;
 
 @Slf4j
 final class LineageSceneLoader {
@@ -119,11 +121,13 @@ final class LineageSceneLoader {
         // hydrated yet, which loses services reached only as upstream. The participant query
         // is already domain-scoped and the resolver prunes again after hydration.
         SearchLineageResult lineage =
-            repository.searchPlatformLineage(
-                DATA_ASSET_SEARCH_ALIAS,
-                rootLineageParticipantQuery(request),
-                request.includeDeleted(),
-                null);
+            LineageStores.readsTables()
+                ? participantsFromTables()
+                : repository.searchPlatformLineage(
+                    DATA_ASSET_SEARCH_ALIAS,
+                    rootLineageParticipantQuery(request),
+                    request.includeDeleted(),
+                    null);
         hydrateMissingRootLineageAssets(lineage);
         return lineage;
       }
@@ -139,28 +143,48 @@ final class LineageSceneLoader {
   }
 
   /**
+   * The assets that something leads to, with the edges into them. Only what the map shows of an
+   * asset is read from search: with their lineage, 10,000 documents can be more than one response
+   * holds.
+   */
+  private SearchLineageResult participantsFromTables() throws IOException {
+    final SearchLineageResult lineage = emptyLineage();
+    for (final Map<String, Object> asset : search.searchLineageParticipants().assets()) {
+      final String fqn = stringValue(asset, "fullyQualifiedName");
+      lineage.getNodes().put(fqn, new NodeInformation().withEntity(asset));
+    }
+    final List<UUID> led = search.idsOfLineageParticipants();
+    LineageGraphs.ask(null, graphs -> graphs.edgesIntoAssets(led))
+        .ifPresent(lineage::setUpstreamEdges);
+    return lineage;
+  }
+
+  /**
    * A focused scene is a page of lineage like the lineage graph's: with a node-level filter it is
    * cut from the whole filtered lineage, at most {@code size} nodes per level. A map counts no
    * children, so the page's cross links are drawn as its other edges.
    */
   private SearchLineageResult fetchFocusedLineage(LineageSeed seed, int size) throws IOException {
+    final SearchLineageRequest page =
+        new SearchLineageRequest()
+            .withFqn(seed.fqn())
+            .withEntityType(seed.entityType())
+            .withRootId(seed.id())
+            .withUpstreamDepth(request.upstreamDepth())
+            .withDownstreamDepth(request.downstreamDepth())
+            .withQueryFilter(request.queryFilterJson())
+            .withPreservePaths(true)
+            .withGraphPage(true)
+            .withIncludeDeleted(request.includeDeleted())
+            .withLayerSize(size)
+            .withIsConnectedVia(isConnectedVia(seed.entityType()))
+            .withIncludeSourceFields(getRequiredLineageFields(sourceFieldsForBand(request.band())));
+    final Optional<SearchLineageResult> answer =
+        LineageGraphs.ask(request.subjectContext(), graphs -> graphs.graph(page));
     return withCrossLinksAsEdges(
-        repository.searchLineage(
-            new SearchLineageRequest()
-                .withFqn(seed.fqn())
-                .withEntityType(seed.entityType())
-                .withRootId(seed.id())
-                .withUpstreamDepth(request.upstreamDepth())
-                .withDownstreamDepth(request.downstreamDepth())
-                .withQueryFilter(request.queryFilterJson())
-                .withPreservePaths(true)
-                .withGraphPage(true)
-                .withIncludeDeleted(request.includeDeleted())
-                .withLayerSize(size)
-                .withIsConnectedVia(isConnectedVia(seed.entityType()))
-                .withIncludeSourceFields(
-                    getRequiredLineageFields(sourceFieldsForBand(request.band()))),
-            request.subjectContext()));
+        answer.isPresent()
+            ? answer.get()
+            : repository.searchLineage(page, request.subjectContext()));
   }
 
   static SearchLineageResult withCrossLinksAsEdges(SearchLineageResult lineage) {

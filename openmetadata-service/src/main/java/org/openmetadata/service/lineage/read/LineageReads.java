@@ -14,7 +14,6 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.lineage.metrics.LineageMetrics;
 import org.openmetadata.service.lineage.model.LineageEdge;
 import org.openmetadata.service.lineage.model.LineageNode;
-import org.openmetadata.service.lineage.sql.SqlNodeStore;
 import org.openmetadata.service.lineage.store.LineageEdgeStore;
 import org.openmetadata.service.lineage.store.LineageNodeStore;
 import org.openmetadata.service.lineage.store.LineageStoreType;
@@ -31,7 +30,7 @@ public final class LineageReads {
 
   private final LineageEdgeStore edges;
   private final LineageNodeStore nodes;
-  private final EdgeDetailsReader details;
+  private final EdgeDetails details;
   private final PastEdgeStore.Changes changes;
   private final LineageEdgeStore columnEdges;
   private final LineageWalker walker;
@@ -43,7 +42,7 @@ public final class LineageReads {
       final LineageEdgeStore edges,
       final LineageEdgeStore columnEdges,
       final LineageNodeStore nodes,
-      final EdgeDetailsReader details,
+      final EdgeDetails details,
       final PastEdgeStore.Changes changes,
       final WalkBudget budget,
       final LargeWalks.Turn turn) {
@@ -70,6 +69,12 @@ public final class LineageReads {
         turn);
   }
 
+  /** The same limits over another lineage, such as the one between groups of assets. */
+  public <L extends LineageEdgeStore & LineageNodeStore & EdgeDetails> LineageReads over(
+      final L other) {
+    return new LineageReads(other, columnEdges, other, other, changes, budget, turn);
+  }
+
   public Walk walk(final WalkRequest request) {
     return walk(walker, edges.type(), request);
   }
@@ -94,7 +99,7 @@ public final class LineageReads {
     return nodes;
   }
 
-  public EdgeDetailsReader details() {
+  public EdgeDetails details() {
     return details;
   }
 
@@ -121,12 +126,7 @@ public final class LineageReads {
 
   /** The asset as lineage knows it. One without lineage gets a key that leads nowhere. */
   public LineageNode nodeOf(final EntityReference asset) {
-    return Entity.getCollectionDAO()
-        .lineageNodeDAO()
-        .readAssets(List.of(asset.getId().toString()))
-        .stream()
-        .findFirst()
-        .orElseGet(() -> LineageNode.of(NO_LINEAGE, asset));
+    return nodes.find(asset.getId()).orElseGet(() -> LineageNode.of(NO_LINEAGE, asset));
   }
 
   /** The edges a pipeline or stored procedure runs. */
@@ -145,7 +145,7 @@ public final class LineageReads {
 
   /** The keys of those of these assets that have lineage. */
   public List<Integer> keysOf(final Collection<UUID> assetIds) {
-    return SqlNodeStore.keysOf(assetIds);
+    return nodes.keysOf(assetIds);
   }
 
   /** Those of these assets that lead to another one the caller can see. */

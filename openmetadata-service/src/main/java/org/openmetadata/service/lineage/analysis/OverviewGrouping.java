@@ -29,14 +29,19 @@ final class OverviewGrouping {
   }
 
   void put(final int nodeKey, final int... numbersOfGroups) {
+    putGroup(nodeKey, numbersOfGroups);
+    for (final int number : numbersOfGroups) {
+      groups.get(number).setAssets(groups.get(number).getAssets() + 1);
+    }
+  }
+
+  /** As {@link #put}, for a node that is the group itself and not an asset in it. */
+  void putGroup(final int nodeKey, final int... numbersOfGroups) {
     if (numbersOfGroups.length > 0) {
       if (nodeKey >= groupsOf.length) {
         groupsOf = Arrays.copyOf(groupsOf, Math.max(nodeKey + 1, groupsOf.length * 2));
       }
       groupsOf[nodeKey] = numbersOfGroups;
-      for (final int number : numbersOfGroups) {
-        groups.get(number).setAssets(groups.get(number).getAssets() + 1);
-      }
     }
   }
 

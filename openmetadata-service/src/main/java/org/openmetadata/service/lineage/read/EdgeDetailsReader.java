@@ -11,13 +11,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
-import org.openmetadata.schema.api.lineage.EsLineageData;
-import org.openmetadata.schema.api.lineage.RelationshipRef;
 import org.openmetadata.schema.type.ColumnLineage;
 import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.schema.type.TempLineageTable;
 import org.openmetadata.schema.utils.JsonUtils;
-import org.openmetadata.service.jdbi3.LineageRepository;
 import org.openmetadata.service.lineage.model.LineageEdge;
 import org.openmetadata.service.lineage.model.LineageNode;
 import org.openmetadata.service.lineage.model.LineageSource;
@@ -26,7 +23,7 @@ import org.openmetadata.service.lineage.sql.LineageTableDAOs.EdgeMapping;
 import org.openmetadata.service.lineage.sql.LineageTableDAOs.EdgePayload;
 
 /** Reads everything known about edges, merged into the one edge a reader is shown for each pair. */
-public final class EdgeDetailsReader {
+public final class EdgeDetailsReader implements EdgeDetails {
   private record MappingKey(long edgeKey, String toColumn, int mappingNo) {}
 
   private final EdgeDetailRows rows;
@@ -49,10 +46,7 @@ public final class EdgeDetailsReader {
         .toList();
   }
 
-  /**
-   * The details of these edges. {@code nodes} holds their ends, and their pipelines unless the
-   * caller may not see one. Column mappings are the bulk of an edge, so they are read on request.
-   */
+  @Override
   public Map<MergedEdge, LineageDetails> read(
       final List<MergedEdge> edges,
       final Map<Integer, LineageNode> nodes,
@@ -71,34 +65,9 @@ public final class EdgeDetailsReader {
     return details;
   }
 
-  /** How many column mappings these edges have together. */
-  long countMappings(final Collection<Long> edgeKeys) {
+  @Override
+  public long countMappings(final Collection<Long> edgeKeys) {
     return rows.countMappings(edgeKeys);
-  }
-
-  /** These edges as the lineage endpoints answer with them. */
-  public List<EsLineageData> view(
-      final List<MergedEdge> edges,
-      final Map<Integer, LineageNode> nodes,
-      final boolean withColumns) {
-    final Map<MergedEdge, LineageDetails> details = read(edges, nodes, withColumns);
-    return edges.stream()
-        .map(
-            edge ->
-                LineageRepository.buildEntityLineageData(
-                        nodes.get(edge.fromKey()).reference(),
-                        nodes.get(edge.toKey()).reference(),
-                        details.get(edge))
-                    .withToEntity(end(nodes.get(edge.toKey()))))
-        .toList();
-  }
-
-  private static RelationshipRef end(final LineageNode node) {
-    return new RelationshipRef()
-        .withId(node.entityId())
-        .withType(node.entityType())
-        .withFullyQualifiedName(node.fqn())
-        .withFqnHash(node.fqnHash());
   }
 
   private static LineageDetails details(
