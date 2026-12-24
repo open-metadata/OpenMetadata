@@ -22,6 +22,7 @@ import com.fasterxml.jackson.databind.node.MissingNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -40,6 +41,14 @@ import org.openmetadata.service.migration.utils.v220.lineage.CopiedFact.Payload;
 /** Reads lineage as {@code entity_relationship} stores it and restates each row as an edge fact. */
 final class LineageRows {
   private static final int UPSTREAM = Relationship.UPSTREAM.ordinal();
+  private static final int PAGE_ROWS = 500;
+
+  /**
+   * One edge between wide assets can hold a megabyte. A page is parsed, restated and read back, which
+   * takes tens of times its size in memory, so it is this that has a limit and not only its rows.
+   */
+  private static final long PAGE_BYTES = 8L << 20;
+
   private static final String NO_PIPELINE = "";
   private static final String SOURCE = "source";
 
@@ -51,8 +60,7 @@ final class LineageRows {
   // hint
   // MySQL walks another index in toId order; PostgreSQL reads it as a comment.
   private static final String PAGE =
-      "SELECT /*+ INDEX(entity_relationship idx_er_relation_fromEntity_toId) */ "
-          + COLUMNS
+      "SELECT /*+ INDEX(entity_relationship idx_er_relation_fromEntity_toId) */ %s"
           + " FROM entity_relationship WHERE relation = :upstream AND fromEntity = :fromType"
           + " AND toId >= :toId AND (toId > :toId OR fromId > :fromId)"
           + " ORDER BY toId, fromId LIMIT :limit";
@@ -61,9 +69,7 @@ final class LineageRows {
           + " WHERE relation = :upstream AND fromEntity > :fromType";
   // The primary key, by fromId.
   private static final String BETWEEN =
-      "SELECT "
-          + COLUMNS
-          + " FROM entity_relationship WHERE relation = :upstream"
+      "SELECT fromId, toId, %s FROM entity_relationship WHERE relation = :upstream"
           + " AND fromId IN (<fromIds>) AND toId IN (<toIds>)";
 
   record Row(String fromId, String toId, String fromType, String toType, JsonNode details) {
@@ -102,26 +108,63 @@ final class LineageRows {
             .collect(toSet());
   }
 
+  /** How many rows to read at a time after {@code last}. None when the walk is finished. */
+  List<Integer> pageLengthsAfter(final Row last) {
+    return pageLengths(after(last, PAGE_ROWS, json.size(), rs -> rs.getLong(1)));
+  }
+
   /** The rows after {@code last} in the order of the walk, or none when it is finished. */
-  List<Row> pageAfter(final Row last, final int limit) {
-    List<Row> page = pageOfType(last, limit);
+  List<Row> pageAfter(final Row last, final int length) {
+    return after(last, length, COLUMNS, LineageRows::row);
+  }
+
+  /** Pages within the limits above, unless one row alone is not, given each row's size in order. */
+  static List<Integer> pageLengths(final List<Long> sizes) {
+    final List<Integer> lengths = new ArrayList<>();
+    long bytes = 0;
+    int rows = 0;
+    for (final long size : sizes) {
+      if (rows > 0 && bytes + size > PAGE_BYTES) {
+        lengths.add(rows);
+        bytes = 0;
+        rows = 0;
+      }
+      bytes += size;
+      rows++;
+    }
+    if (rows > 0) {
+      lengths.add(rows);
+    }
+    return lengths;
+  }
+
+  private interface RowReader<T> {
+    T read(ResultSet row) throws SQLException;
+  }
+
+  /** Reads up to {@code limit} rows after {@code last}, or none when the walk is finished. */
+  private <T> List<T> after(
+      final Row last, final int limit, final String columns, final RowReader<T> reader) {
+    List<T> page = afterInType(last, limit, columns, reader);
     Optional<String> type = Optional.of(last.fromType());
     while (page.isEmpty() && type.isPresent()) {
       type = nextType(type.get());
-      page = type.map(next -> pageOfType(Row.before(next), limit)).orElse(List.of());
+      page =
+          type.map(next -> afterInType(Row.before(next), limit, columns, reader)).orElse(List.of());
     }
     return page;
   }
 
-  private List<Row> pageOfType(final Row last, final int limit) {
+  private <T> List<T> afterInType(
+      final Row last, final int limit, final String columns, final RowReader<T> reader) {
     return handle
-        .createQuery(PAGE)
+        .createQuery(PAGE.formatted(columns))
         .bind("upstream", UPSTREAM)
         .bind("fromType", last.fromType())
         .bind("toId", last.toId())
         .bind("fromId", last.fromId())
         .bind("limit", limit)
-        .map((rs, ctx) -> row(rs))
+        .map((rs, ctx) -> reader.read(rs))
         .list();
   }
 
@@ -135,17 +178,19 @@ final class LineageRows {
             .one());
   }
 
+  private record Joined(Pair pair, String source) {}
+
   /** The pairs, among {@code pairs}, that a row still joins. */
   Set<Pair> joined(final Set<Pair> pairs) {
     return handle
-        .createQuery(BETWEEN)
+        .createQuery(BETWEEN.formatted(json.at(SOURCE)))
         .bind("upstream", UPSTREAM)
         .bindList("fromIds", pairs.stream().map(Pair::fromId).distinct().toList())
         .bindList("toIds", pairs.stream().map(Pair::toId).distinct().toList())
-        .map((rs, ctx) -> row(rs))
+        .map((rs, ctx) -> new Joined(new Pair(rs.getString(1), rs.getString(2)), rs.getString(3)))
         .stream()
-        .filter(Row::isEdge)
-        .map(Row::pair)
+        .filter(row -> !SourceCodes.isRollup(row.source()))
+        .map(Joined::pair)
         .collect(toSet());
   }
 

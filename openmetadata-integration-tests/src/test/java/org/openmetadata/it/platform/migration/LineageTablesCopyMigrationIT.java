@@ -213,6 +213,25 @@ class LineageTablesCopyMigrationIT {
         });
   }
 
+  @Test
+  void edgesTooLargeToShareAPageAreAllCopied() {
+    inScratch(
+        db -> {
+          Asset hub = db.asset("table", "svc.db.s.hub");
+          String sql = "select 1 ".repeat(600_000);
+          for (int i = 0; i < 4; i++) {
+            db.edge(
+                hub,
+                db.asset("table", "svc.db.s.wide" + i),
+                "{\"source\":\"QueryLineage\",\"sqlQuery\":\"%s\"}".formatted(sql + i));
+            db.edge(hub, db.asset("table", "svc.db.s.small" + i), "{\"source\":\"ViewLineage\"}");
+          }
+
+          assertEquals(new Result(8, 8, 0), db.run(Mode.REPAIR));
+          assertEquals(new Result(8, 0, 0), db.run(Mode.REPORT));
+        });
+  }
+
   private static void inScratch(Consumer<Lineage> body) {
     ScratchDatabase.withDatabase(
         scratch -> {

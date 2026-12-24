@@ -15,12 +15,19 @@ package org.openmetadata.service.migration.utils.v220.lineage;
 
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 
-/** The SQL that reads a text value out of the {@code json} column. */
+/** The SQL that reads a text value out of the {@code json} column, or how large the column is. */
 record JsonText(ConnectionType dialect) {
 
   String at(final String... path) {
     return dialect == ConnectionType.MYSQL
         ? "json ->> '$." + String.join(".", path) + "'"
         : "json #>> '{" + String.join(",", path) + "}'";
+  }
+
+  /** In bytes, uncompressed: pg_column_size would give the size PostgreSQL compresses it to. */
+  String size() {
+    final String size =
+        dialect == ConnectionType.MYSQL ? "JSON_STORAGE_SIZE(json)" : "OCTET_LENGTH(json::text)";
+    return "COALESCE(" + size + ", 0)";
   }
 }

@@ -43,7 +43,7 @@ import org.openmetadata.service.migration.utils.v220.lineage.StoredFacts.StoredP
 public final class LineageRowCopier {
   public static final String STEP_NAME = "copyLineageToEdgeFacts";
 
-  private static final int PAGE_ROWS = 500;
+  private static final int PAIRS_PER_PAGE = 500;
   private static final int LOG_EVERY_PAGES = 100;
 
   /**
@@ -106,20 +106,28 @@ public final class LineageRowCopier {
   private Result compareRows() {
     Result total = NOTHING;
     int pages = 0;
-    List<Row> page = rows.pageAfter(Row.START, PAGE_ROWS);
-    while (!page.isEmpty()) {
-      final List<Row> current = page;
-      total = total.plus(handle.inTransaction(transaction -> comparePage(current)));
-      pages++;
-      if (dialect == ConnectionType.POSTGRES && STATISTICS_AFTER_PAGES.contains(pages)) {
-        handle.execute(GATHER_STATISTICS);
+    Row last = Row.START;
+    List<Integer> lengths = rows.pageLengthsAfter(last);
+    while (!lengths.isEmpty()) {
+      for (final int length : lengths) {
+        final List<Row> page = rows.pageAfter(last, length);
+        total = total.plus(handle.inTransaction(transaction -> comparePage(page)));
+        last = page.isEmpty() ? last : page.getLast();
+        pages++;
+        afterPage(pages, total);
       }
-      if (pages % LOG_EVERY_PAGES == 0) {
-        LOG.info("Lineage tables: {} edges compared so far", total.edges());
-      }
-      page = rows.pageAfter(page.getLast(), PAGE_ROWS);
+      lengths = rows.pageLengthsAfter(last);
     }
     return total;
+  }
+
+  private void afterPage(final int pages, final Result total) {
+    if (dialect == ConnectionType.POSTGRES && STATISTICS_AFTER_PAGES.contains(pages)) {
+      handle.execute(GATHER_STATISTICS);
+    }
+    if (pages % LOG_EVERY_PAGES == 0) {
+      LOG.info("Lineage tables: {} edges compared so far", total.edges());
+    }
   }
 
   private Result comparePage(final List<Row> page) {
@@ -182,11 +190,11 @@ public final class LineageRowCopier {
   /** Finds the facts whose edge was deleted while only the rows were written. */
   private Result compareFacts() {
     Result total = NOTHING;
-    List<StoredPair> page = stored.pairsAfter(0, PAGE_ROWS);
+    List<StoredPair> page = stored.pairsAfter(0, PAIRS_PER_PAGE);
     while (!page.isEmpty()) {
       final List<StoredPair> current = page;
       total = total.plus(handle.inTransaction(transaction -> comparePairs(current)));
-      page = stored.pairsAfter(page.getLast().edgeKey(), PAGE_ROWS);
+      page = stored.pairsAfter(page.getLast().edgeKey(), PAIRS_PER_PAGE);
     }
     return total;
   }
