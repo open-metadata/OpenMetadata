@@ -144,3 +144,23 @@ def test_a_strict_percentage_threshold_fails(
     assert result.appliedThreshold is not None
     assert result.appliedThreshold.value == 20
     assert result.appliedThreshold.unit == ThresholdUnit.PERCENTAGE
+
+
+def test_city_names_with_uppercase_after_hyphen_are_found():
+    """CITY lookup must find names like Aix-Noulette, not report them unknown.
+
+    The shapes are binary-searched on casefolded names, so they have to be
+    sorted casefolded too. Sorting raw puts "Aix-Noulette" before
+    "Aix-en-..." (uppercase before lowercase), while the casefolded search
+    looks for it after, so the search walked past it and the row counted as
+    unknown location instead of valid.
+    """
+    validator = object.__new__(ColumnValuesToBeAtExpectedLocationValidator)
+    shapes = validator._get_shapes(1000, "CITY")
+
+    for name in ("Aix-Noulette", "Acy-Romance", "Paris"):
+        assert validator._search_location(shapes, name, "CITY"), name
+
+    target = next(shape for shape in shapes if shape["properties"]["libgeo"] == "Aix-Noulette")
+    point = target["geometry"].representative_point()
+    assert validator._validate_point("Aix-Noulette", "CITY", point.y, point.x, shapes) is True

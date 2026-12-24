@@ -316,7 +316,15 @@ class BaseColumnValuesToBeAtExpectedLocationValidator(BaseTestValidator):
             properties = feature["properties"]
             shapes.append({"geometry": polygon, "properties": properties})
 
-        return sorted(shapes, key=lambda x: x["properties"][geojson_property])
+        # _search_location binary-searches on casefolded values, so the sort
+        # key has to be casefolded too. Sorting raw puts a name like
+        # "Aix-Noulette" before "Aix-en-..." (uppercase before lowercase),
+        # while the casefolded search looks for it after, and the city is
+        # never found.
+        return sorted(
+            shapes,
+            key=lambda x: casefold_if_string(x["properties"][geojson_property]),
+        )
 
     def _search_location(self, shapes: list[dict], ref: Any, ref_type: str) -> list | None:
         """Search for the location in the shapes list
