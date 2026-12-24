@@ -316,6 +316,7 @@ const AsyncSelectList: FC<AsyncSelectListProps> = ({
       })}
       ref={containerRef}>
       <Autocomplete
+        aria-label={placeholder ?? t('label.tag-plural')}
         // eslint-disable-next-line jsx-a11y/no-autofocus -- callers opt in, e.g. the bulk-edit cell editor
         autoFocus={autoFocus || open}
         data-testid="tag-selector"

@@ -579,4 +579,19 @@ describe('Profiler › table settings', suiteTimeout(150_000), () => {
 
     expect(puts[2]).toEqual(SAVED_WITHOUT_SAMPLE);
   });
+
+  test('saves on Enter in a field', async () => {
+    const puts = serveProfilerConfig();
+    await openProfiler('data-quality', ADMIN);
+    await openSettings();
+
+    await userEvent.fill(modal().getByTestId('sample-data-count-input'), '100');
+    await userEvent.keyboard('{Enter}');
+
+    await expect.poll(() => puts).toHaveLength(1);
+
+    expect(puts[0].sampleDataCount).toBe(100);
+
+    await expect.element(modal()).not.toBeInTheDocument();
+  });
 });

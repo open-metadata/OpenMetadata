@@ -294,6 +294,7 @@ def _(elements, compiler, **kwargs):  # pylint: disable=unused-argument
                 COUNT(*) OVER () AS total_count
             FROM {table} AS median_inner
             WHERE median_inner.{dimension_col} = {table}.{dimension_col}
+              AND {col} IS NOT NULL
             ) temp
         WHERE temp.row_num = ROUND({percentile} * temp.total_count)
         )
@@ -312,6 +313,7 @@ def _(elements, compiler, **kwargs):  # pylint: disable=unused-argument
                 ROW_NUMBER() OVER (ORDER BY {col}) AS row_num,
                 COUNT(*) OVER () AS total_count
             FROM {table}
+            WHERE {col} IS NOT NULL
             ) temp
         WHERE temp.row_num = ROUND({percentile} * temp.total_count)
         )

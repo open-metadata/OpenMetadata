@@ -161,6 +161,31 @@ describe('useOntologyExplorer', () => {
     });
   });
 
+  it('opens a double-clicked node in a new tab without an opener', async () => {
+    const openSpy = jest.spyOn(window, 'open').mockImplementation(() => null);
+    const { result } = renderHook(() =>
+      useOntologyExplorer({ scope: 'global' })
+    );
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    act(() => {
+      result.current.handleGraphNodeDoubleClick({
+        id: filteredTerm.id,
+        label: 'Filtered term',
+        type: 'glossaryTerm',
+        fullyQualifiedName: filteredTerm.fullyQualifiedName,
+      });
+    });
+
+    expect(openSpy).toHaveBeenCalledWith(
+      expect.any(String),
+      '_blank',
+      'noopener,noreferrer'
+    );
+
+    openSpy.mockRestore();
+  });
+
   it('keeps saved edits across overlapping pages and branches until refresh', async () => {
     (getGlossariesById as jest.Mock).mockResolvedValue(filteredGlossary);
     const term = { ...filteredTerm, displayName: 'Old name' };

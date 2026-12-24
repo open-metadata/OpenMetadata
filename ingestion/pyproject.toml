@@ -78,7 +78,7 @@ test = [
     "freezegun",
     "faker==37.1.0",
     "factory-boy~=3.3.3",
-    "testcontainers~=4.8.0",
+    "testcontainers~=4.15.0",
     "skops",
     "socksio==1.*",
     "minio==7.2.5",

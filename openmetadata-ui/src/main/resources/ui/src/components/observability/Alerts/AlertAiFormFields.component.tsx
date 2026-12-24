@@ -248,6 +248,7 @@ function AlertAiFormFields({
           <div {...descriptionDoc}>
             <AlertAiSection title={t('label.description')}>
               <TextArea
+                aria-label={t('label.description')}
                 data-testid="description"
                 isDisabled={isFieldDisabled}
                 placeholder={t('label.description')}

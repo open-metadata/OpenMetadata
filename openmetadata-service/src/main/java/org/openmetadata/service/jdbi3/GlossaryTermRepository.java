@@ -74,6 +74,7 @@ import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
@@ -190,6 +191,7 @@ import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.IntakeFormValidator;
 import org.openmetadata.service.util.PostCommitActionQueue;
+import org.openmetadata.service.util.RequestEntityCache;
 import org.openmetadata.service.util.RestUtil;
 import org.openmetadata.service.workflows.searchIndex.ReindexingUtil;
 
@@ -1069,13 +1071,23 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     return writer != null && Boolean.TRUE.equals(writer.getIsBot());
   }
 
+  /** For an importer that has not looked the term up: finds the stored one by its name. */
+  public void validateForDryRun(
+      GlossaryTerm entity, Map<String, GlossaryTerm> dryRunCreatedEntities) {
+    if (entity.getParent() != null) {
+      final GlossaryTerm stored = findByNameInGlossary(entity);
+      validateForDryRun(
+          entity, stored == null ? null : stored.getFullyQualifiedName(), dryRunCreatedEntities);
+    }
+  }
+
   /**
    * Performs validation during CSV import (both dry-run and actual import).
    * Checks for circular self-references and move-to-child scenarios to prevent import issues.
    * This validation runs before entity creation/update to catch logical errors early.
    */
   public void validateForDryRun(
-      GlossaryTerm entity, Map<String, GlossaryTerm> dryRunCreatedEntities) {
+      GlossaryTerm entity, String storedFqn, Map<String, GlossaryTerm> dryRunCreatedEntities) {
     if (entity.getParent() == null) {
       return;
     }
@@ -1098,26 +1110,11 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     // First, check in-memory dryRunCreatedEntities for terms created earlier in this batch
     // This avoids redundant DB calls for large batch imports
     GlossaryTerm existingTerm = findTermByNameInBatch(entity, dryRunCreatedEntities);
-
-    // If not found in batch, check DB for pre-existing terms
-    if (existingTerm == null) {
-      String existingTermString =
-          daoCollection
-              .glossaryTermDAO()
-              .getGlossaryTermByNameAndGlossaryIgnoreCase(
-                  entity.getGlossary().getFullyQualifiedName(), entity.getName());
-      if (existingTermString != null && !existingTermString.isEmpty()) {
-        existingTerm = JsonUtils.readValue(existingTermString, GlossaryTerm.class);
-      }
-    }
-
-    if (existingTerm != null && existingTerm.getFullyQualifiedName() != null) {
-      String existingFqn = existingTerm.getFullyQualifiedName();
-      // If the new parent's FQN starts with the existing term's FQN,
-      // then we're trying to move the term under its own descendant
-      if (FullyQualifiedName.isParent(newParentFqn, existingFqn)) {
-        throw new IllegalArgumentException(invalidGlossaryTermMove(existingFqn, newParentFqn));
-      }
+    String existingFqn = existingTerm == null ? storedFqn : existingTerm.getFullyQualifiedName();
+    // If the new parent's FQN starts with the existing term's FQN,
+    // then we're trying to move the term under its own descendant
+    if (existingFqn != null && FullyQualifiedName.isParent(newParentFqn, existingFqn)) {
+      throw new IllegalArgumentException(invalidGlossaryTermMove(existingFqn, newParentFqn));
     }
   }
 
@@ -1530,6 +1527,10 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     addParentRelationship(entity);
     propertyGuard.writeReferencesOnCreate(entity);
     validateRelationCardinality(entity.getId(), listOrEmpty(entity.getRelatedTerms()));
+    storeTermRelations(entity);
+  }
+
+  void storeTermRelations(GlossaryTerm entity) {
     for (TermRelation termRelation : listOrEmpty(entity.getRelatedTerms())) {
       storeTermRelation(entity.getId(), termRelation, entity.getUpdatedBy());
     }
@@ -4224,6 +4225,157 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     }
   }
 
+  /**
+   * The term a CSV row edits: the stored term, so that fields without a column keep their value, or
+   * {@code row} itself when it creates one. A moved term still has its stored name, and is not in
+   * {@code dataProducts} when its row names the new path.
+   */
+  GlossaryTerm startImportRow(
+      final GlossaryTerm row, final Map<UUID, List<EntityReference>> dataProducts) {
+    final GlossaryTerm stored = findMatchForImport(row);
+    if (stored != null) {
+      // The stored row holds no references, and importing a deleted term restores it.
+      final List<EntityReference> readAhead = dataProducts.get(stored.getId());
+      stored
+          .withGlossary(row.getGlossary())
+          .withDataProducts(
+              readAhead == null ? getDataProducts(stored.getId(), GLOSSARY_TERM) : readAhead)
+          .withDeleted(false);
+    }
+    return stored == null ? row : stored;
+  }
+
+  Map<UUID, List<EntityReference>> getDataProductsByTerm(final List<String> fqns) {
+    final List<GlossaryTerm> terms = dao.findEntityByNames(fqns, Include.ALL);
+    final Map<UUID, List<EntityReference>> dataProducts =
+        batchFetchToIdsOneToMany(
+            terms, Relationship.HAS, Entity.DATA_PRODUCT, Include.NON_DELETED, Include.NON_DELETED);
+    terms.forEach(term -> dataProducts.putIfAbsent(term.getId(), new ArrayList<>()));
+    return dataProducts;
+  }
+
+  /**
+   * A row that moves or renames its term is written through the updater, which also renames its
+   * descendants and every tag that points at them; the bulk write of the other rows does not.
+   */
+  @Override
+  @Transaction
+  public List<GlossaryTerm> updateManyEntitiesForImport(
+      final List<GlossaryTerm> originals,
+      final List<GlossaryTerm> updates,
+      final String updatedBy,
+      final String impersonatedBy) {
+    final Map<Boolean, List<Integer>> rowsByRename =
+        IntStream.range(0, updates.size())
+            .boxed()
+            .collect(
+                Collectors.partitioningBy(row -> renames(originals.get(row), updates.get(row))));
+    final List<Integer> renames = rowsByRename.get(true);
+    final List<GlossaryTerm> written;
+    if (renames.isEmpty()) {
+      written = super.updateManyEntitiesForImport(originals, updates, updatedBy, impersonatedBy);
+    } else {
+      final List<GlossaryTerm> renamed = renames.stream().map(updates::get).toList();
+      final List<Integer> others =
+          rowsByRename.get(false).stream()
+              .filter(row -> !isRenamedLater(row, renames, updates))
+              .toList();
+      final Set<String> oldFqns =
+          renames.stream()
+              .map(row -> originals.get(row).getFullyQualifiedName())
+              .collect(Collectors.toSet());
+      updateEachForImport(renamed, updatedBy, impersonatedBy);
+      written = new ArrayList<>(renamed);
+      final List<GlossaryTerm> stored =
+          others.stream()
+              .map(row -> readAfterRenames(originals.get(row), updates.get(row), oldFqns))
+              .toList();
+      written.addAll(
+          updateManyEntitiesForImport(
+              stored, others.stream().map(updates::get).toList(), updatedBy, impersonatedBy));
+      // The bulk write clears its terms' relations in both directions, also those only a renamed
+      // term's row names.
+      renamed.forEach(this::storeTermRelations);
+    }
+    return written;
+  }
+
+  // The last row of a term wins, so a row before the one that renames the term is not written.
+  private static boolean isRenamedLater(
+      final int row, final List<Integer> renames, final List<GlossaryTerm> updates) {
+    return renames.stream()
+        .anyMatch(
+            rename -> rename > row && updates.get(rename).getId().equals(updates.get(row).getId()));
+  }
+
+  private static boolean renames(final GlossaryTerm original, final GlossaryTerm update) {
+    return !original.getFullyQualifiedName().equals(update.getFullyQualifiedName());
+  }
+
+  // Only a term at or under an old name was changed by the renames, so only that one is read again.
+  private GlossaryTerm readAfterRenames(
+      final GlossaryTerm original, final GlossaryTerm update, final Set<String> oldFqns) {
+    GlossaryTerm stored = original;
+    if (isAtOrUnder(original.getFullyQualifiedName(), oldFqns)) {
+      prepareInternal(update, true);
+      stored = find(update.getId(), Include.ALL, false);
+    }
+    return stored;
+  }
+
+  private static boolean isAtOrUnder(final String fqn, final Set<String> ancestors) {
+    String current = fqn;
+    while (current != null && !ancestors.contains(current)) {
+      current = FullyQualifiedName.getParentFQN(current);
+    }
+    return current != null;
+  }
+
+  boolean isStored(final UUID id) {
+    return dao.exists(dao.getTableName(), id);
+  }
+
+  /** Writes stored terms one by one, whether or not their rows move them. */
+  void updateEachForImport(
+      final List<GlossaryTerm> updates, final String updatedBy, final String impersonatedBy) {
+    checkModificationsAllowed(updates);
+    // The check reads the stored terms by id, so the updates stand for them.
+    authorizeImportedDomains(updates, updates, ChangeActor.recorded(updatedBy, impersonatedBy));
+    updates.forEach(update -> updateOneForImport(update, updatedBy, impersonatedBy));
+  }
+
+  /** Written as a PATCH, because a PUT keeps the stored value of a cell the file leaves empty. */
+  private void updateOneForImport(
+      final GlossaryTerm update, final String updatedBy, final String impersonatedBy) {
+    // An earlier row may have renamed this row's term or parent, so both are read again.
+    final GlossaryTerm original = findForImport(update.getId(), updatedBy);
+    final String storedFqn = original.getFullyQualifiedName();
+    prepareInternal(update, true);
+    update
+        .withTags(new ArrayList<>(listOrEmpty(update.getTags())))
+        .withVotes(original.getVotes())
+        .withUpdatedBy(updatedBy)
+        .withUpdatedAt(System.currentTimeMillis())
+        .withImpersonatedBy(impersonatedBy);
+    final EntityUpdater updater = getUpdater(original, update, Operation.PATCH, null);
+    updater.updateForImport();
+    update.setChangeDescription(updater.getIncrementalChangeDescription());
+    if (!storedFqn.equals(update.getFullyQualifiedName())) {
+      // The rows of one file share a request, whose cache still holds the old names of descendants.
+      RequestEntityCache.clear();
+    }
+  }
+
+  private GlossaryTerm findForImport(final UUID id, final String updatedBy) {
+    GlossaryTerm stored = find(id, Include.ALL, false);
+    if (Boolean.TRUE.equals(stored.getDeleted())) {
+      restoreEntity(updatedBy, id);
+      stored = find(id, Include.ALL, false);
+    }
+    setFieldsInBulk(putFields, List.of(stored));
+    return stored;
+  }
+
   @Override
   public GlossaryTerm findMatchForImport(GlossaryTerm entity) {
     GlossaryTerm original = super.findMatchForImport(entity);
@@ -4233,15 +4385,16 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
 
     // A glossary term may have been moved to a different parent causing its FQN to change. So check
     // with name field
-    String existingTermJson =
+    return findByNameInGlossary(entity);
+  }
+
+  private GlossaryTerm findByNameInGlossary(final GlossaryTerm term) {
+    final String json =
         daoCollection
             .glossaryTermDAO()
             .getGlossaryTermByNameAndGlossaryIgnoreCase(
-                entity.getGlossary().getFullyQualifiedName(), entity.getName());
-    if (existingTermJson != null && !existingTermJson.isEmpty()) {
-      return JsonUtils.readValue(existingTermJson, GlossaryTerm.class);
-    }
-    return null;
+                term.getGlossary().getFullyQualifiedName(), term.getName());
+    return nullOrEmpty(json) ? null : JsonUtils.readValue(json, GlossaryTerm.class);
   }
 
   @Override
