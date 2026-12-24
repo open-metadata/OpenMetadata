@@ -55,7 +55,7 @@ final class SharedRows {
         ids -> byNaturalKey(tables.lineageNodeDAO().findAdded(ids)));
   }
 
-  /** The keys of these texts by the text; null and empty texts are not stored. */
+  /** The keys of these texts by the text. A null text is not stored. */
   Map<String, Integer> textKeys(final Collection<String> texts) {
     final Map<String, NewText> byHash = new LinkedHashMap<>();
     texts.stream()

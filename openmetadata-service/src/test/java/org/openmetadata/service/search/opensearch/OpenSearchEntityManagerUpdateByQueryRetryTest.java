@@ -17,6 +17,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -29,7 +30,6 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.api.lineage.EsLineageData;
-import org.openmetadata.sdk.exception.SearchException;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.SearchIndexRetryQueue;
 import org.openmetadata.service.search.SearchRepository;
@@ -76,9 +76,9 @@ class OpenSearchEntityManagerUpdateByQueryRetryTest {
         .thenThrow(new IOException("connection refused"));
     final OpenSearchEntityManager entityManager = new OpenSearchEntityManager(client);
 
-    final SearchException failure =
+    final UncheckedIOException failure =
         assertThrows(
-            SearchException.class,
+            UncheckedIOException.class,
             () ->
                 entityManager.updateLineage(
                     "table_search_index", Pair.of("_id", "table-id"), new EsLineageData()));

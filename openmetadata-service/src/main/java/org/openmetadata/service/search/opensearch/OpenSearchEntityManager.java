@@ -17,6 +17,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -1070,8 +1071,8 @@ public class OpenSearchEntityManager implements EntityManagementClient {
     try {
       runReconciled("updateLineage", request, true);
     } catch (IOException e) {
-      throw new SearchException(
-          String.format("Could not update lineage in index %s: %s", indexName, e.getMessage()));
+      throw new UncheckedIOException(
+          String.format("Could not update lineage in index %s: %s", indexName, e.getMessage()), e);
     }
   }
 

@@ -45,6 +45,7 @@ import es.co.elastic.clients.elasticsearch.tasks.GetTasksResponse;
 import es.co.elastic.clients.json.JsonData;
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -1008,8 +1009,8 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
     try {
       runReconciled("updateLineage", request, true);
     } catch (IOException e) {
-      throw new SearchException(
-          String.format("Could not update lineage in index %s: %s", indexName, e.getMessage()));
+      throw new UncheckedIOException(
+          String.format("Could not update lineage in index %s: %s", indexName, e.getMessage()), e);
     }
   }
 
