@@ -552,24 +552,22 @@ class IndexMappingNestedFieldConsistencyTest {
   }
 
   @Test
-  void serviceIndexesMapFollowersAsKeyword() {
+  void followersAreMappedAsKeyword() {
     List<String> violations = new ArrayList<>();
     for (Map.Entry<String, JsonNode> entry : allMappings.entrySet()) {
-      String followersType =
-          IndexMappingProperties.topLevel(entry.getValue())
-              .path(FOLLOWERS_FIELD)
-              .path("type")
-              .asText();
-      if (entry.getKey().contains(SERVICE_KEY_MARKER) && !KEYWORD_TYPE.equals(followersType)) {
+      JsonNode followers = IndexMappingProperties.topLevel(entry.getValue()).path(FOLLOWERS_FIELD);
+      boolean mustDeclare = entry.getKey().contains(SERVICE_KEY_MARKER);
+      if ((mustDeclare || !followers.isMissingNode())
+          && !KEYWORD_TYPE.equals(followers.path("type").asText())) {
         violations.add(entry.getKey());
       }
     }
     assertTrue(
         violations.isEmpty(),
-        "Every service takes followers, and the Following views find them with a term query on "
-            + "followers (user ids). A service index that omits followers lets the engine map it "
-            + "dynamically as text, which that term never matches; an object mapping rejects the "
-            + "document. Violations: "
+        "The server writes followers as a list of user ids, so an object mapping rejects every "
+            + "followed document. Every service takes followers, and the Following views find them "
+            + "with a term query: a service index that omits followers lets the engine map it "
+            + "dynamically as text, which that term never matches. Violations: "
             + violations);
   }
 
