@@ -138,12 +138,9 @@ public final class AlertDiagnostics {
     return listOrEmpty(alert.getDestinations());
   }
 
-  // The alert's own rules, from when it started alerting: what it still has to send.
+  // The same filter delivery uses, from when the alert started alerting: what it still has to send.
   private static Predicate<ChangeEvent> matchingRules(EventSubscription alert, Long started) {
-    Long since = AlertMatching.alertingWatermark(alert, started);
-    return event ->
-        AlertMatching.isChangeEventAllowed(
-            event, alert.getFilteringRules(), since, AlertMatching.LOG_EVALUATION_ERROR);
+    return AlertMatching.alertFilter(alert, started, AlertMatching.LOG_EVALUATION_ERROR);
   }
 
   private static void setStatuses(

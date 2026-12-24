@@ -124,9 +124,16 @@ export const patchPipelineDetails = async (id: string, data: Operation[]) => {
   return response.data;
 };
 
+export type ListPipelineStatusParams = ListTestCaseResultsParams & {
+  /** Keeps runs with a task whose name contains it, narrowed to those tasks. */
+  search?: string;
+  /** Comma-separated task statuses; narrows each run's tasks the same way. */
+  taskStatus?: string;
+};
+
 export const getPipelineStatus = async (
   fqn: string,
-  params?: ListTestCaseResultsParams,
+  params?: ListPipelineStatusParams,
   signal?: AbortSignal
 ) => {
   const url = `${BASE_URL}/${getEncodedFqn(fqn)}/status`;

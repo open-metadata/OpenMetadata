@@ -60,6 +60,7 @@ export type SearchGlossaryTermsParams = ListParamsWithOffset & {
 };
 
 const BASE_URL = '/glossaries';
+const TERMS_BASE_URL = '/glossaryTerms';
 
 export const getGlossariesList = async (
   params?: ListParams,
@@ -410,11 +411,12 @@ export const searchGlossaryTerms = async (
 };
 
 export const searchGlossaryTermsPaginated = async (
-  params: SearchGlossaryTermsParams
+  params: SearchGlossaryTermsParams,
+  signal?: AbortSignal
 ) => {
   const response = await APIClient.get<PagingResponse<GlossaryTerm[]>>(
     '/glossaryTerms/search',
-    { params }
+    { params, signal }
   );
 
   return response.data;
@@ -645,4 +647,40 @@ export const getRelationTypeUsageCounts = async (): Promise<
     },
     {}
   );
+};
+
+export const getRelationPage = async (
+  {
+    glossary,
+    termId,
+    after,
+    edgeOffset,
+  }: {
+    glossary?: string;
+    termId?: string;
+    after?: string;
+    edgeOffset?: number;
+  },
+  signal: AbortSignal
+) => {
+  const { data } = await APIClient.get<GlossaryTermRelationGraph>(
+    termId
+      ? `${TERMS_BASE_URL}/${termId}/relationsGraph`
+      : `${TERMS_BASE_URL}/relationsGraph`,
+    {
+      signal,
+      params: termId
+        ? { includeHierarchy: true, nodeLimit: 51, edgeLimit: 50, edgeOffset }
+        : {
+            glossary,
+            after,
+            limit: 50,
+            nodeLimit: 100,
+            edgeLimit: 200,
+            edgeOffset,
+          },
+    }
+  );
+
+  return data;
 };

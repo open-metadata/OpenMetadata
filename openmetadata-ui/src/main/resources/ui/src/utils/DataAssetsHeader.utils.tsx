@@ -669,18 +669,8 @@ const getTableHeaderInfo: HeaderInfoBuilder = (dataAsset) => {
             />
           </>
         )}
-        {tableDetails?.usageSummary && (
-          <>
-            <HeaderDotSeparator />
-            <ExtraInfoLabel
-              label={t('label.usage')}
-              value={getUsagePercentile(
-                tableDetails.usageSummary?.weeklyStats?.percentileRank || 0,
-                false
-              )}
-            />
-          </>
-        )}
+        {/* A table's usage is drawn by TableUsageStrip below the header
+            (ADR:2026-12-16-table-usage-is-a-header-strip-not-a-header-property). */}
         {tableDetails?.profile?.columnCount && (
           <>
             <HeaderDotSeparator />

@@ -70,6 +70,8 @@ export interface DomainDetailPageTabProps {
   labelMap?: Record<EntityTabs, string>;
   feedCount?: FeedCounts;
   onFeedUpdate?: () => void;
+  // Takes the counts the feed tab reloads after a task on the domain is decided.
+  onUpdateFeedCount?: (feedCount: FeedCounts) => void;
   // Reloads the domain after a task on it is decided, so its status and fields are current.
   onUpdateEntityDetails?: () => void;
 }

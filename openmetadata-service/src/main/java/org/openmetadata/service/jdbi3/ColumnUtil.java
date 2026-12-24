@@ -5,9 +5,14 @@ import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.function.BiPredicate;
 import java.util.stream.Collectors;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.Field;
@@ -20,6 +25,111 @@ public final class ColumnUtil {
   private static final String ALL_COLUMNS = "all";
 
   private ColumnUtil() {}
+
+  // ADR:2026-12-17-a-column-update-reserves-exact-names-before-case-only-renames
+  static BiPredicate<Column, Column> disambiguateColumnMatch(
+      final List<Column> original,
+      final List<Column> updated,
+      final BiPredicate<Column, Column> columnMatch) {
+    final ColumnNameMatches names = matchColumnNames(original, updated, columnMatch);
+    // Repeated exact names (such as worksheet headers) share an FQN and keep legacy matching.
+    return (first, second) ->
+        (first.getName().equals(second.getName())
+                || second.getName().equals(names.caseOnlyMatches().get(first.getName()))
+                || names.repeatedNames().contains(first.getName()))
+            && columnMatch.test(first, second);
+  }
+
+  record ColumnNameMatches(Set<String> repeatedNames, Map<String, String> caseOnlyMatches) {}
+
+  static ColumnNameMatches matchColumnNames(
+      final List<Column> original,
+      final List<Column> updated,
+      final BiPredicate<Column, Column> columnMatch) {
+    final Set<String> repeatedNames = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+    final Set<String> sharedNames = indexColumnNames(original, repeatedNames);
+    sharedNames.retainAll(indexColumnNames(updated, repeatedNames));
+    final Map<String, String> caseOnlyMatches =
+        findCaseOnlyMatches(
+            groupRenameCandidates(original, sharedNames, repeatedNames),
+            groupRenameCandidates(updated, sharedNames, repeatedNames),
+            columnMatch);
+    caseOnlyMatches
+        .entrySet()
+        .removeIf(
+            match ->
+                sharedNames.contains(match.getKey()) || sharedNames.contains(match.getValue()));
+    return new ColumnNameMatches(repeatedNames, caseOnlyMatches);
+  }
+
+  private static Set<String> indexColumnNames(
+      final List<Column> columns, final Set<String> repeatedNames) {
+    final Set<String> names = new HashSet<>();
+    for (Column column : columns) {
+      if (!names.add(column.getName())) {
+        repeatedNames.add(column.getName());
+      }
+    }
+    return names;
+  }
+
+  private static Map<String, Map<String, List<Column>>> groupRenameCandidates(
+      final List<Column> columns, final Set<String> sharedNames, final Set<String> repeatedNames) {
+    // Shared names still count toward ambiguity where the updater uses legacy matching.
+    return columns.stream()
+        .filter(
+            column ->
+                !sharedNames.contains(column.getName()) || repeatedNames.contains(column.getName()))
+        .collect(
+            Collectors.groupingBy(
+                Column::getName,
+                () -> new TreeMap<>(String.CASE_INSENSITIVE_ORDER),
+                Collectors.groupingBy(Column::getName)));
+  }
+
+  private static Map<String, String> findCaseOnlyMatches(
+      final Map<String, Map<String, List<Column>>> original,
+      final Map<String, Map<String, List<Column>>> updated,
+      final BiPredicate<Column, Column> columnMatch) {
+    final Map<String, String> matches = new HashMap<>();
+    for (Map.Entry<String, Map<String, List<Column>>> group : original.entrySet()) {
+      final Map<String, List<Column>> candidates = updated.getOrDefault(group.getKey(), Map.of());
+      for (Map.Entry<String, List<Column>> stored : group.getValue().entrySet()) {
+        final String incoming =
+            findUniqueCompatibleName(stored.getValue(), candidates, columnMatch);
+        if (incoming != null
+            && stored
+                .getKey()
+                .equals(
+                    findUniqueCompatibleName(
+                        candidates.get(incoming), group.getValue(), columnMatch))) {
+          // The list diff matches in both directions.
+          matches.put(stored.getKey(), incoming);
+          matches.put(incoming, stored.getKey());
+        }
+      }
+    }
+    return matches;
+  }
+
+  private static String findUniqueCompatibleName(
+      final List<Column> columns,
+      final Map<String, List<Column>> candidatesByName,
+      final BiPredicate<Column, Column> columnMatch) {
+    final List<String> matches =
+        candidatesByName.entrySet().stream()
+            .filter(
+                entry ->
+                    columns.stream()
+                        .anyMatch(
+                            column ->
+                                entry.getValue().stream()
+                                    .anyMatch(candidate -> columnMatch.test(column, candidate))))
+            .map(Map.Entry::getKey)
+            .limit(2)
+            .toList();
+    return matches.size() == 1 ? matches.getFirst() : null;
+  }
 
   /**
    * Resolves a column by a dotted path relative to the table, walking nested children. Segments

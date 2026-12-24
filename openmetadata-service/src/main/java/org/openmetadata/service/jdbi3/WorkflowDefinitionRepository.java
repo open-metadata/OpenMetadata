@@ -27,6 +27,7 @@ import org.openmetadata.schema.governance.workflows.elements.EdgeDefinition;
 import org.openmetadata.schema.governance.workflows.elements.WorkflowNodeDefinitionInterface;
 import org.openmetadata.schema.governance.workflows.elements.nodes.userTask.ExpiryTimer;
 import org.openmetadata.schema.governance.workflows.elements.nodes.userTask.UserApprovalTaskDefinition;
+import org.openmetadata.schema.governance.workflows.elements.triggers.PeriodicBatchEntityTriggerDefinition;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.change.ChangeSource;
@@ -38,11 +39,13 @@ import org.openmetadata.service.governance.approval.ChangeRequestService;
 import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
 import org.openmetadata.service.governance.workflows.BatchExecutionPlan;
 import org.openmetadata.service.governance.workflows.EntityStatusWorkflows;
+import org.openmetadata.service.governance.workflows.LifecycleTransitionRules;
 import org.openmetadata.service.governance.workflows.SinkEntityTypeRule;
 import org.openmetadata.service.governance.workflows.Workflow;
 import org.openmetadata.service.governance.workflows.WorkflowExpressionValidator;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowTriggeringBots;
+import org.openmetadata.service.governance.workflows.elements.triggers.PeriodicBatchFilters;
 import org.openmetadata.service.resources.governance.WorkflowDefinitionResource;
 import org.openmetadata.service.secrets.WorkflowSinkSecrets;
 import org.openmetadata.service.secrets.masker.WorkflowDefinitionMasker;
@@ -444,6 +447,22 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
     validateExpressionInterpolation(workflowDefinition);
     // 9. Trigger filter entries are JSON Logic strings
     validateTriggerFilterEntries(workflowDefinition);
+    // 10. A lifecycle's transitions follow the rules its editor enforces
+    validateLifecycleTransitions(workflowDefinition);
+  }
+
+  private static void validateLifecycleTransitions(WorkflowDefinition workflowDefinition) {
+    if (workflowDefinition.getConfig() != null
+        && workflowDefinition.getConfig().getLifecycle() != null) {
+      List<String> problems =
+          LifecycleTransitionRules.problems(
+              workflowDefinition.getConfig().getLifecycle().getTransitions());
+      if (!problems.isEmpty()) {
+        throw BadRequestException.of(
+            "Workflow '%s' has an invalid lifecycle: %s"
+                .formatted(workflowDefinition.getName(), String.join("; ", problems)));
+      }
+    }
   }
 
   private static void validateTriggerFilterEntries(WorkflowDefinition workflowDefinition) {
@@ -634,6 +653,26 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
     validateBatchExecution(workflowDefinition);
     // Provider capabilities determine the entity types a sink can sync
     validateSinkEntityTypes(workflowDefinition);
+    // A periodic batch filter that is not a search query fails, or matches every entity, on each
+    // run
+    validatePeriodicBatchFilters(workflowDefinition);
+  }
+
+  /**
+   * Checked on write only, like the batch and sink rules: a stored filter that fails it still
+   * deploys, and its run reports the search error.
+   * ADR:2026-12-18-a-periodic-batch-filter-is-a-search-query-checked-on-save
+   */
+  private static void validatePeriodicBatchFilters(WorkflowDefinition workflowDefinition) {
+    if (workflowDefinition.getTrigger() instanceof PeriodicBatchEntityTriggerDefinition periodic
+        && periodic.getConfig() != null) {
+      List<String> invalid = PeriodicBatchFilters.invalidFilters(periodic.getConfig().getFilters());
+      if (!invalid.isEmpty()) {
+        throw BadRequestException.of(
+            "Workflow '%s': trigger %s must be a search query, a JSON object with a top-level \"query\", or empty"
+                .formatted(workflowDefinition.getName(), String.join(", ", invalid)));
+      }
+    }
   }
 
   /**

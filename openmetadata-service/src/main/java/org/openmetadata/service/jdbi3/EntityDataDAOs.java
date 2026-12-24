@@ -30,6 +30,7 @@ import java.util.UUID;
 import org.jdbi.v3.core.mapper.RowMapper;
 import org.jdbi.v3.core.statement.StatementContext;
 import org.jdbi.v3.sqlobject.CreateSqlObject;
+import org.jdbi.v3.sqlobject.config.RegisterConstructorMapper;
 import org.jdbi.v3.sqlobject.config.RegisterRowMapper;
 import org.jdbi.v3.sqlobject.customizer.Bind;
 import org.jdbi.v3.sqlobject.customizer.BindList;
@@ -67,6 +68,7 @@ import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlQuery;
 import org.openmetadata.service.resources.databases.DatasourceConfig;
 import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.jdbi.BindConcat;
+import org.openmetadata.service.util.jdbi.BindFQN;
 import org.openmetadata.service.util.jdbi.BindUUID;
 
 public interface EntityDataDAOs {
@@ -425,6 +427,10 @@ public interface EntityDataDAOs {
         @Bind("nameLike") String nameLike);
   }
 
+  record MetricUpstreamTable(UUID metricId, UUID tableId) {}
+
+  record MetricLinkedAsset(UUID metricId, UUID assetId, String assetType) {}
+
   interface MetricDAO extends EntityDAO<Metric> {
     String HIERARCHY_CTE =
         "WITH RECURSIVE metric_tree(root_id, member_id) AS ("
@@ -682,6 +688,43 @@ public interface EntityDataDAOs {
     List<String> pageMetricIds(
         @BindList("ids") List<String> ids, @Bind("limit") int limit, @Bind("offset") int offset);
 
+    /** One page of each metric's linked assets, ordered by asset id. */
+    @SqlQuery(
+        """
+        SELECT metricId, assetId, assetType FROM (
+          SELECT fromId AS metricId, toId AS assetId, toEntity AS assetType,
+            ROW_NUMBER() OVER (PARTITION BY fromId ORDER BY toId) AS linkNumber
+          FROM entity_relationship
+          WHERE fromId IN (<metricIds>) AND fromEntity = 'metric'
+            AND relation = :appliedTo AND deleted = FALSE
+        ) links
+        WHERE linkNumber > :offset AND linkNumber <= :offset + :pageSize
+        """)
+    @RegisterConstructorMapper(MetricLinkedAsset.class)
+    List<MetricLinkedAsset> findLinkedAssetsPage(
+        @BindList("metricIds") List<String> metricIds,
+        @Bind("appliedTo") int appliedTo,
+        @Bind("offset") int offset,
+        @Bind("pageSize") int pageSize);
+
+    /** Tables each metric is linked to (APPLIED_TO) and reads from (UPSTREAM), for all metrics. */
+    @SqlQuery(
+        """
+        SELECT up.toId AS metricId, up.fromId AS tableId
+        FROM entity_relationship up
+        JOIN entity_relationship applied ON applied.fromId = up.toId AND applied.toId = up.fromId
+          AND applied.fromEntity = 'metric' AND applied.relation = :appliedTo
+          AND applied.deleted = FALSE
+        JOIN table_entity t ON t.id = up.fromId AND (t.deleted IS NULL OR t.deleted = FALSE)
+        WHERE up.toId IN (<metricIds>) AND up.toEntity = 'metric' AND up.fromEntity = 'table'
+          AND up.relation = :upstream AND up.deleted = FALSE
+        """)
+    @RegisterConstructorMapper(MetricUpstreamTable.class)
+    List<MetricUpstreamTable> findUpstreamTables(
+        @BindList("metricIds") List<String> metricIds,
+        @Bind("appliedTo") int appliedTo,
+        @Bind("upstream") int upstream);
+
     @SqlQuery(
         "SELECT fromId FROM entity_relationship WHERE toId = :metricId "
             + "AND toEntity = 'metric' AND fromId IN (<assetIds>) AND relation = :relation "
@@ -765,6 +808,15 @@ public interface EntityDataDAOs {
       String condition =
           addHierarchyCondition(filter, filter.getConditionForEntity(getTableName()));
       return getCursorAtOffset(getTableName(), filter.getQueryParams(), condition, offset);
+    }
+
+    @Override
+    default CursorRow getCursorAfter(
+        ListFilter filter, String afterName, String afterId, int offset) {
+      String condition =
+          addHierarchyCondition(filter, filter.getConditionForEntity(getTableName()));
+      return getCursorAfter(
+          getTableName(), filter.getQueryParams(), condition, afterName, afterId, offset);
     }
 
     @ConnectionAwareSqlQuery(
@@ -1479,6 +1531,10 @@ public interface EntityDataDAOs {
       return "pipeline_entity";
     }
 
+    /** The id of the pipeline with this name, deleted or not; null when there is none. */
+    @SqlQuery("SELECT id FROM pipeline_entity WHERE fqnHash = :fqnHash")
+    String findIdByName(@BindFQN("fqnHash") String fqn);
+
     @Override
     default Class<Pipeline> getEntityClass() {
       return Pipeline.class;
@@ -1488,147 +1544,5 @@ public interface EntityDataDAOs {
     default String getNameHashColumn() {
       return "fqnHash";
     }
-
-    @Override
-    default List<String> listBefore(
-        ListFilter filter, int limit, String beforeName, String beforeId) {
-      String status = filter.getQueryParam("status");
-      if (status != null && !status.isEmpty()) {
-        // Remove status from filter to avoid SQL error
-        Map<String, String> params = new HashMap<>(filter.getQueryParams());
-        params.remove("status");
-        ListFilter cleanFilter = new ListFilter(filter.getInclude());
-        params.forEach(cleanFilter::addQueryParam);
-
-        // Build condition with status JOIN
-        String condition = cleanFilter.getCondition();
-        String statusCondition =
-            buildStatusJoinCondition(getTableName(), condition, status, beforeName, beforeId, true);
-        return listBeforeWithStatus(
-            statusCondition, getBindMap(cleanFilter, status, limit, beforeName, beforeId));
-      }
-      return EntityDAO.super.listBefore(filter, limit, beforeName, beforeId);
-    }
-
-    @Override
-    default List<String> listAfter(ListFilter filter, int limit, String afterName, String afterId) {
-      String status = filter.getQueryParam("status");
-      if (status != null && !status.isEmpty()) {
-        // Remove status from filter to avoid SQL error
-        Map<String, String> params = new HashMap<>(filter.getQueryParams());
-        params.remove("status");
-        ListFilter cleanFilter = new ListFilter(filter.getInclude());
-        params.forEach(cleanFilter::addQueryParam);
-
-        // Build condition with status JOIN
-        String condition = cleanFilter.getCondition();
-        String statusCondition =
-            buildStatusJoinCondition(getTableName(), condition, status, afterName, afterId, false);
-        return listAfterWithStatus(
-            statusCondition, getBindMap(cleanFilter, status, limit, afterName, afterId));
-      }
-      return EntityDAO.super.listAfter(filter, limit, afterName, afterId);
-    }
-
-    @Override
-    default int listCount(ListFilter filter) {
-      String status = filter.getQueryParam("status");
-      if (status != null && !status.isEmpty()) {
-        // Remove status from filter to avoid SQL error
-        Map<String, String> params = new HashMap<>(filter.getQueryParams());
-        params.remove("status");
-        ListFilter cleanFilter = new ListFilter(filter.getInclude());
-        params.forEach(cleanFilter::addQueryParam);
-
-        // Build condition with status JOIN
-        String condition = cleanFilter.getCondition();
-        String statusCondition = buildStatusCountCondition(getTableName(), condition, status);
-        return listCountWithStatus(statusCondition, getBindMap(cleanFilter, status, 0, null, null));
-      }
-      return EntityDAO.super.listCount(filter);
-    }
-
-    default String buildStatusJoinCondition(
-        String tableName,
-        String baseCondition,
-        String status,
-        String name,
-        String id,
-        boolean isBefore) {
-      String orderDirection = isBefore ? "DESC" : "ASC";
-      String nameComparison = isBefore ? "<" : ">";
-      String idComparison = isBefore ? "<" : ">";
-
-      return String.format(
-          "INNER JOIN ("
-              + "  SELECT entityFQNHash, JSON_UNQUOTE(JSON_EXTRACT(json, '$.executionStatus')) as execStatus "
-              + "  FROM entity_extension_time_series "
-              + "  WHERE extension = 'pipeline.pipelineStatus' "
-              + "    AND timestamp = (SELECT MAX(timestamp) FROM entity_extension_time_series eets2 "
-              + "                      WHERE eets2.entityFQNHash = entity_extension_time_series.entityFQNHash "
-              + "                      AND eets2.extension = 'pipeline.pipelineStatus') "
-              + ") latest_status ON %s.fqnHash = latest_status.entityFQNHash "
-              + "%s AND latest_status.execStatus = :status "
-              + "AND (%s.name %s :beforeAfterName OR (%s.name = :beforeAfterName AND %s.id %s :beforeAfterId)) "
-              + "ORDER BY %s.name %s, %s.id %s LIMIT :limit",
-          tableName,
-          baseCondition,
-          tableName,
-          nameComparison,
-          tableName,
-          tableName,
-          idComparison,
-          tableName,
-          orderDirection,
-          tableName,
-          orderDirection);
-    }
-
-    default String buildStatusCountCondition(
-        String tableName, String baseCondition, String status) {
-      return String.format(
-          "INNER JOIN ("
-              + "  SELECT entityFQNHash, JSON_UNQUOTE(JSON_EXTRACT(json, '$.executionStatus')) as execStatus "
-              + "  FROM entity_extension_time_series "
-              + "  WHERE extension = 'pipeline.pipelineStatus' "
-              + "    AND timestamp = (SELECT MAX(timestamp) FROM entity_extension_time_series eets2 "
-              + "                      WHERE eets2.entityFQNHash = entity_extension_time_series.entityFQNHash "
-              + "                      AND eets2.extension = 'pipeline.pipelineStatus') "
-              + ") latest_status ON %s.fqnHash = latest_status.entityFQNHash "
-              + "%s AND latest_status.execStatus = :status",
-          tableName, baseCondition);
-    }
-
-    default Map<String, Object> getBindMap(
-        ListFilter filter, String status, int limit, String name, String id) {
-      Map<String, Object> bindMap = new HashMap<>();
-      if (status != null) {
-        bindMap.put("status", status);
-      }
-      if (limit > 0) {
-        bindMap.put("limit", limit);
-      }
-      if (name != null) {
-        bindMap.put("beforeAfterName", name);
-      }
-      if (id != null) {
-        bindMap.put("beforeAfterId", id);
-      }
-      // Add filter params
-      bindMap.putAll(filter.getQueryParams());
-      return bindMap;
-    }
-
-    @SqlQuery("SELECT json FROM pipeline_entity <cond>")
-    List<String> listAfterWithStatus(
-        @Define("cond") String cond, @BindMap Map<String, Object> bindings);
-
-    @SqlQuery(
-        "SELECT json FROM (SELECT name, id, json FROM pipeline_entity <cond>) last_rows_subquery ORDER BY name, id")
-    List<String> listBeforeWithStatus(
-        @Define("cond") String cond, @BindMap Map<String, Object> bindings);
-
-    @SqlQuery("SELECT count(*) FROM pipeline_entity <cond>")
-    int listCountWithStatus(@Define("cond") String cond, @BindMap Map<String, Object> bindings);
   }
 }

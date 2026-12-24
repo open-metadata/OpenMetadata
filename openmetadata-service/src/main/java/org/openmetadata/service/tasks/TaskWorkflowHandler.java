@@ -68,9 +68,11 @@ import org.openmetadata.service.governance.approval.ApprovalDecisionService;
 import org.openmetadata.service.governance.approval.ApprovalDecisionService.ReviewOutcome;
 import org.openmetadata.service.governance.approval.ChangeRequestReview;
 import org.openmetadata.service.governance.approval.ChangeRequestTasks;
+import org.openmetadata.service.governance.workflows.LifecycleRestart;
 import org.openmetadata.service.governance.workflows.OntologyApprovalWorkflow;
 import org.openmetadata.service.governance.workflows.OntologyReviewReconciler;
 import org.openmetadata.service.governance.workflows.OntologyWorkflowDecision;
+import org.openmetadata.service.governance.workflows.StatusUpdateTasks;
 import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowHandler.TaskResolutionOutcome;
@@ -175,9 +177,35 @@ public class TaskWorkflowHandler {
   /**
    * Resolve a task, first recording the resolver's decision in the catalog when the task reviews a
    * change request. {@code review} names the revision the resolver reviewed and, when they decided
-   * change by change, their decision on each.
+   * change by change, their decision on each. The entity change the resolution causes cannot cancel
+   * the task (ADR:2026-12-09-resolving-a-task-is-never-cancelled-by-its-own-entity-change).
    */
   public Task resolveTask(
+      Task task,
+      String transitionId,
+      TaskResolutionType requestedResolutionType,
+      String newValue,
+      Object resolvedPayload,
+      String comment,
+      String user,
+      ChangeRequestReview review) {
+    Task resolved;
+    try (TaskResolutionScope ignored = TaskResolutionScope.open(task.getId())) {
+      resolved =
+          resolveInScope(
+              task,
+              transitionId,
+              requestedResolutionType,
+              newValue,
+              resolvedPayload,
+              comment,
+              user,
+              review);
+    }
+    return resolved;
+  }
+
+  private Task resolveInScope(
       Task task,
       String transitionId,
       TaskResolutionType requestedResolutionType,
@@ -837,9 +865,17 @@ public class TaskWorkflowHandler {
       }
 
       executeConfiguredActions(actions, task, entity, repository, user, effectivePayload, newValue);
+      if (approved && taskType == TaskEntityType.StatusUpdate) {
+        LifecycleRestart.afterApprovedRequest(
+            aboutRef, StatusUpdateTasks.requestedStage(task), user);
+      }
     } catch (Exception e) {
       LOG.error(
           "[TaskWorkflowHandler] Failed to apply entity changes for task '{}'", task.getId(), e);
+      if (StatusUpdateTasks.isMoveStillPending(task)) {
+        // The task stays open: approving it must not report a change that was not applied.
+        throw e;
+      }
     }
   }
 
@@ -1296,6 +1332,11 @@ public class TaskWorkflowHandler {
           task.getId(),
           e.getMessage(),
           e);
+      if (StatusUpdateTasks.isMoveStillPending(task)) {
+        // The stage move is the entire resolution: approving it must not report a move that
+        // was not applied.
+        throw e;
+      }
     }
   }
 

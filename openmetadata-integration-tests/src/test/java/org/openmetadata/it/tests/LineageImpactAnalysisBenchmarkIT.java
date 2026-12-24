@@ -342,7 +342,7 @@ class LineageImpactAnalysisBenchmarkIT {
     RequestOptions.Builder optionsBuilder =
         RequestOptions.builder()
             .queryParam("fqn", rootFqn)
-            .queryParam("entityType", "table")
+            .queryParam("type", "table")
             .queryParam("upstreamDepth", "0")
             .queryParam("downstreamDepth", String.valueOf(depth))
             .queryParam("includeDeleted", "false");

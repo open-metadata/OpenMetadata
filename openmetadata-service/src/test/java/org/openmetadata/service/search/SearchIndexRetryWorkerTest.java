@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Answers.CALLS_REAL_METHODS;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doNothing;
@@ -43,6 +44,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
@@ -206,6 +210,40 @@ class SearchIndexRetryWorkerTest {
 
     verify(searchClient).deleteEntity("openmetadata_topic_search_index", entityId);
     verify(searchClient).deleteEntity("topic_search_index_staged", entityId);
+  }
+
+  @Test
+  void aWorkerKeepsPollingAfterAnOutOfMemoryError() throws InterruptedException {
+    final CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    final SearchIndexRetryQueueDAO retryQueueDAO = mock(SearchIndexRetryQueueDAO.class);
+    when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(retryQueueDAO);
+    final SearchRepository searchRepository = mock(SearchRepository.class);
+    final SearchClient searchClient = mock(SearchClient.class);
+    when(searchRepository.getSearchClient()).thenReturn(searchClient);
+    when(searchClient.isClientAvailable()).thenReturn(true);
+    final AtomicReference<Thread> failedThread = new AtomicReference<>();
+    final CountDownLatch polledAgain = new CountDownLatch(1);
+    when(retryQueueDAO.claimPending(anyInt(), anyInt(), anyInt()))
+        .thenAnswer(
+            ignored -> {
+              if (failedThread.compareAndSet(null, Thread.currentThread())) {
+                throw new OutOfMemoryError("Java heap space");
+              }
+              if (failedThread.get() == Thread.currentThread()) {
+                polledAgain.countDown();
+              }
+              return List.of();
+            });
+    final SearchIndexRetryWorker retryWorker =
+        new SearchIndexRetryWorker(collectionDAO, searchRepository);
+
+    retryWorker.start();
+    try {
+      assertTrue(
+          polledAgain.await(20, TimeUnit.SECONDS), "the worker that hit the error must poll again");
+    } finally {
+      retryWorker.stop();
+    }
   }
 
   /** A live chunk delete the cluster refused reaches the queue, and the retry replays it. */

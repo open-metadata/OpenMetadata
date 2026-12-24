@@ -120,6 +120,7 @@ public class LdapAuthenticator implements AuthenticatorHandler {
   }
 
   static LDAPConnectionPool createLookupConnectionPool(LdapConfiguration ldapConfiguration) {
+    warnWhenAnyCertificateIsTrusted(ldapConfiguration);
     try {
       LDAPConnectionPool connectionPool =
           new LDAPConnectionPool(
@@ -131,6 +132,18 @@ public class LdapAuthenticator implements AuthenticatorHandler {
     } catch (LDAPException | GeneralSecurityException e) {
       LOG.error("[LDAP] Issue in creating a LookUp Connection", e);
       throw new IllegalStateException(LDAP_ERR_MSG, e);
+    }
+  }
+
+  private static void warnWhenAnyCertificateIsTrusted(LdapConfiguration ldapConfiguration) {
+    boolean trustsAnyCertificate =
+        Boolean.TRUE.equals(ldapConfiguration.getSslEnabled())
+            && ldapConfiguration.getTruststoreConfigType()
+                == LdapConfiguration.TruststoreConfigType.TRUST_ALL;
+    if (trustsAnyCertificate) {
+      LOG.warn(
+          "[LDAP] The TrustAll trust store accepts any directory certificate. Use it for"
+              + " development only; choose JVMDefault or CustomTrustStore in production.");
     }
   }
 

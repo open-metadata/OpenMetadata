@@ -12,7 +12,7 @@
  */
 
 import { Box, Button } from '@openmetadata/ui-core-components';
-import Form, { IChangeEvent } from '@rjsf/core';
+import Form, { getDefaultRegistry, IChangeEvent } from '@rjsf/core';
 import { FieldProps } from '@rjsf/utils';
 import validator from '@rjsf/validator-ajv8';
 import { forwardRef, useEffect, useMemo, useState } from 'react';
@@ -26,6 +26,7 @@ import CoreOneOfField from './fields/CoreOneOfField';
 import LayoutGridField from './fields/LayoutGridField';
 import { FormBuilderV1Props } from './FormBuilderV1.interface';
 import { CoreArrayFieldTemplate } from './templates/CoreArrayFieldTemplate';
+import { hasObjectItems } from './templates/CoreArrayFieldTemplate.utils';
 import { CoreFieldErrorTemplate } from './templates/CoreFieldErrorTemplate';
 import {
   CoreFieldTemplate,
@@ -40,12 +41,40 @@ import CorePasswordWidget from './widgets/CorePasswordWidget';
 import CoreRadioWidget from './widgets/CoreRadioWidget';
 import CoreSelectWidget from './widgets/CoreSelectWidget';
 import CoreTextAreaWidget from './widgets/CoreTextAreaWidget';
-const ArrayField = (props: FieldProps) =>
-  props.schema.uiFieldType === 'treeSelect' ? (
-    <CoreEnumMultiSelectField {...props} />
-  ) : (
-    <CoreArrayField {...props} />
+const RjsfArrayField = getDefaultRegistry().fields.ArrayField;
+
+// CoreArrayField edits a list of strings as chips. A list of objects (such as
+// a connection's mapping rules) needs RJSF's own field, which renders a form
+// per item; as chips, each object would be rendered as a React child and crash.
+// CoreArrayFieldTemplate titles each item itself, so the item's own object
+// title and description are blanked rather than repeated on every item.
+const withUntitledItems = (uiSchema: FieldProps['uiSchema']) => ({
+  ...uiSchema,
+  items: { 'ui:title': '', 'ui:description': '', ...uiSchema?.items },
+});
+
+const ArrayField = (props: FieldProps) => {
+  if (props.schema.uiFieldType === 'treeSelect') {
+    return <CoreEnumMultiSelectField {...props} />;
+  }
+
+  if (!hasObjectItems(props.schema, props.registry)) {
+    return <CoreArrayField {...props} />;
+  }
+  // Only CoreArrayFieldTemplate draws the numbered item headings; a form that
+  // brings its own array template keeps each item's own title.
+  const ownsItemTitles =
+    props.registry.templates.ArrayFieldTemplate === CoreArrayFieldTemplate;
+
+  return (
+    <RjsfArrayField
+      {...props}
+      uiSchema={
+        ownsItemTitles ? withUntitledItems(props.uiSchema) : props.uiSchema
+      }
+    />
   );
+};
 
 const defaultFields = {
   AnyOfField: CoreOneOfField,

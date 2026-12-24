@@ -179,6 +179,7 @@ export const BETA_SERVICES = [
   DatabaseServiceType.ServiceNow,
   DatabaseServiceType.Dremio,
   MetadataServiceType.Collibra,
+  MetadataServiceType.Purview,
   PipelineServiceType.Mulesoft,
   DatabaseServiceType.BurstIQ,
   DatabaseServiceType.StarRocks,
@@ -244,6 +245,7 @@ export const ADVANCED_PROPERTIES = [
   'maxClockSkew',
   'tokenValidity',
   'maxAge',
+  'assetMappings',
 ];
 
 export const CONNECTION_AUTH_TYPE_PROPERTY = 'authType';

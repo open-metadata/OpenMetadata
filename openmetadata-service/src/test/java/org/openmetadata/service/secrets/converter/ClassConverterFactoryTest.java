@@ -25,6 +25,7 @@ import org.openmetadata.schema.services.connections.database.SalesforceConnectio
 import org.openmetadata.schema.services.connections.database.TrinoConnection;
 import org.openmetadata.schema.services.connections.database.datalake.GCSConfig;
 import org.openmetadata.schema.services.connections.messaging.PubSubConnection;
+import org.openmetadata.schema.services.connections.metadata.PurviewConnection;
 import org.openmetadata.schema.services.connections.pipeline.AirflowConnection;
 import org.openmetadata.schema.services.connections.pipeline.MatillionConnection;
 import org.openmetadata.schema.services.connections.pipeline.OpenLineageConnection;
@@ -62,6 +63,7 @@ public class ClassConverterFactoryTest {
         PubSubConnection.class,
         PrefectConnection.class,
         MicrosoftFabricConnection.class,
+        PurviewConnection.class,
       })
   void testClassConverterIsSet(Class<?> clazz) {
     assertFalse(

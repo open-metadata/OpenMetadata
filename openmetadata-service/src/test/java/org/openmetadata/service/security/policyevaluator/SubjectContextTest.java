@@ -470,6 +470,51 @@ public class SubjectContextTest {
     return team;
   }
 
+  @Test
+  void testOwnerTeamPoliciesLoadOncePerBulkCheck() {
+    SubjectContext subjectContext = SubjectContext.getSubjectContext(user.getName());
+    List<EntityReference> owners = List.of(team131.getEntityReference());
+    List<String> expected = policyNames(subjectContext.getPolicies(owners));
+    TeamGraphFixture.resetQueryCount();
+    subjectContext.getPolicies(owners);
+    int oneCheck = TeamGraphFixture.queryCount();
+    assertTrue(oneCheck > 0);
+
+    TeamGraphFixture.resetQueryCount();
+    List<List<String>> threeChecks =
+        SubjectCache.withOwnerTeamPoliciesShared(
+            () ->
+                List.of(
+                    policyNames(subjectContext.getPolicies(owners)),
+                    policyNames(subjectContext.getPolicies(owners)),
+                    policyNames(subjectContext.getPolicies(owners))));
+    assertEquals(oneCheck, TeamGraphFixture.queryCount());
+    threeChecks.forEach(names -> assertEquals(expected, names));
+
+    // Nothing is shared once the bulk check ends.
+    TeamGraphFixture.resetQueryCount();
+    subjectContext.getPolicies(owners);
+    assertEquals(oneCheck, TeamGraphFixture.queryCount());
+
+    // team13 is team131's parent: the second owner must still skip what the first one walked.
+    List<EntityReference> nestedOwners =
+        List.of(team131.getEntityReference(), team13.getEntityReference());
+    List<String> nestedExpected = policyNames(subjectContext.getPolicies(nestedOwners));
+    assertEquals(
+        List.of(nestedExpected, nestedExpected),
+        SubjectCache.withOwnerTeamPoliciesShared(
+            () ->
+                List.of(
+                    policyNames(subjectContext.getPolicies(nestedOwners)),
+                    policyNames(subjectContext.getPolicies(nestedOwners)))));
+  }
+
+  private static List<String> policyNames(Iterator<PolicyContext> policies) {
+    List<String> names = new ArrayList<>();
+    policies.forEachRemaining(policy -> names.add(policy.getPolicyName()));
+    return names;
+  }
+
   void assertPolicyIterator(
       List<String> expectedPolicyOrder, Iterator<PolicyContext> actualPolicyIterator) {
     int count = 0;

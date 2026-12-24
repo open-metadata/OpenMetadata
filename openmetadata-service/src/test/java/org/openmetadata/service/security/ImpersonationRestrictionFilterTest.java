@@ -21,6 +21,8 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.service.resources.mcp.McpConnectionResource;
+import org.openmetadata.service.resources.mcp.McpOAuthClientResource;
 import org.openmetadata.service.resources.policies.PolicyResource;
 import org.openmetadata.service.resources.scim.ScimResource;
 import org.openmetadata.service.resources.system.SystemResource;
@@ -55,6 +57,13 @@ class ImpersonationRestrictionFilterTest {
             "createAccessToken");
 
     assertEquals(expected, identityEndpoints(UserResource.class));
+  }
+
+  @Test
+  void mcpGrantRevocationsAreBoundToTheFilter() {
+    assertEquals(
+        Set.of("revokeUser", "revokeUserOnClient"), identityEndpoints(McpConnectionResource.class));
+    assertEquals(Set.of("revokeTokens", "delete"), identityEndpoints(McpOAuthClientResource.class));
   }
 
   @Test

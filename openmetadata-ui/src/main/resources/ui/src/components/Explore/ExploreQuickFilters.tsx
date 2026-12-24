@@ -40,7 +40,8 @@ import {
   getQuickFilterWithDeletedFlag,
 } from '../../utils/ExplorePage/ExplorePageUtils';
 import {
-  getAggregationOptions,
+  getAggregationOptions as getDefaultAggregationOptions,
+  getAggregationOptionsWith,
   getCanonicalEntityType,
   getExploreQueryFilterMust,
 } from '../../utils/ExploreUtils';
@@ -118,6 +119,7 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
   fieldsWithNullValues = [],
   defaultQueryFilter,
   optionPageSize,
+  postAggregation,
   additionalActions,
   immediateApply = false,
   helperText,
@@ -202,10 +204,23 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
   // aggregation per open. A context change (another selected value, deleted
   // toggle, index, browse path) changes the key, so stale entries are simply
   // never read again; the cap keeps abandoned contexts from accumulating.
+  // Hosts that fetch options elsewhere (the lineage graph) pass postAggregation.
+  const getAggregationOptions = useMemo(
+    () =>
+      postAggregation
+        ? getAggregationOptionsWith(postAggregation)
+        : getDefaultAggregationOptions,
+    [postAggregation]
+  );
   const initialOptionsCacheRef = useRef(
     new Map<string, SearchDropdownOption[]>()
   );
   const INITIAL_OPTIONS_CACHE_MAX = 50;
+  // The key cannot see what a host's postAggregation scopes to (the lineage
+  // graph's root, depth and time window), so a new poster drops the cache.
+  useEffect(() => {
+    initialOptionsCacheRef.current.clear();
+  }, [postAggregation]);
   const getInitialOptionsCacheKey = (key: string) =>
     [
       key,
@@ -498,7 +513,14 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
     return () => {
       isCurrent = false;
     };
-  }, [hasStatusField, index, statusFacetQuery, independent, showDeleted]);
+  }, [
+    hasStatusField,
+    index,
+    statusFacetQuery,
+    independent,
+    showDeleted,
+    getAggregationOptions,
+  ]);
 
   const visibleFields = useMemo(
     () =>

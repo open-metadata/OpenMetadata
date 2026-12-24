@@ -50,8 +50,6 @@ class OntologyMetricsTest {
     OntologyMetrics.recordShaclValidation(true, true);
     OntologyMetrics.recordShaclValidation(true, false);
     OntologyMetrics.recordShaclValidation(false, true);
-    OntologyMetrics.recordInferenceRun(true);
-    OntologyMetrics.recordInferenceRun(false);
     OntologyMetrics.recordLockContention();
     OntologyMetrics.recordPackImport(true);
     OntologyMetrics.recordPackImport(false);
@@ -65,7 +63,6 @@ class OntologyMetricsTest {
     assertEquals(1, registry.get("ontology.query.rejected").counter().count());
     assertResultCount("ontology.rdf.rebuild", "completed", 1);
     assertResultCount("ontology.shacl.validation", "violates", 1);
-    assertResultCount("ontology.inference.run", "failed", 1);
     assertEquals(1, registry.get("ontology.lock.contention").counter().count());
     assertResultCount("ontology.pack.import", "completed", 1);
     assertResultCount("ontology.ai.request", "disabled", 1);

@@ -266,8 +266,17 @@ class SearchIndexFactoryTest {
   }
 
   @Test
-  void dashboardReindexFieldsIncludeCharts() {
-    assertReindexFields(Entity.DASHBOARD, "charts");
+  void dashboardReindexFieldsIncludeChartsAndUsageSummary() {
+    assertReindexFields(Entity.DASHBOARD, "charts", "usageSummary");
+  }
+
+  @Test
+  void usageRankedAssetReindexFieldsIncludeUsageSummary() {
+    // usageSummary is fields-gated in these repositories. A live usage report patches it into the
+    // doc directly, but a full reindex or a rebuild by reference loads only these fields, so
+    // without it the doc lost its usage and the usage-based ranking boosts had nothing.
+    assertReindexFields(Entity.MLMODEL, "usageSummary");
+    assertReindexFields(Entity.DATABASE_SCHEMA, "usageSummary");
   }
 
   @Test
@@ -301,8 +310,8 @@ class SearchIndexFactoryTest {
   }
 
   @Test
-  void pipelineReindexFieldsIncludeTasks() {
-    assertReindexFields(Entity.PIPELINE, "tasks");
+  void pipelineReindexFieldsIncludeTasksAndUsageSummary() {
+    assertReindexFields(Entity.PIPELINE, "tasks", "usageSummary");
   }
 
   @Test

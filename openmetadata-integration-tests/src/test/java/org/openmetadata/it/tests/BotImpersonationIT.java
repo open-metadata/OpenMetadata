@@ -9,6 +9,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -16,6 +21,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
+import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.factories.TableTestFactory;
+import org.openmetadata.it.tests.mcp.McpTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -44,6 +53,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.config.OpenMetadataConfig;
 import org.openmetadata.sdk.exceptions.ForbiddenException;
+import org.openmetadata.sdk.fluent.builders.TestCaseBuilder;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
@@ -67,6 +77,80 @@ public class BotImpersonationIT {
       "ApplicationBotImpersonationRole";
   private static final String USER_FIELDS = "roles,allowImpersonation";
   private static final String IMPERSONATE_HEADER = "X-Impersonate-User";
+
+  @Test
+  void test_mcpTestCaseOverwriteUsesImpersonatedWriter(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    String suffix = ns.uniqueShortId();
+    var service = DatabaseServiceTestFactory.createPostgresWithName("pg_" + suffix, ns);
+    var schema = DatabaseSchemaTestFactory.createSimpleWithName("s_" + suffix, ns, service);
+    var table =
+        TableTestFactory.createSimpleWithName("t_" + suffix, ns, schema.getFullyQualifiedName());
+    String name = ns.shortPrefix("audited_case");
+    var original =
+        admin
+            .testCases()
+            .create(
+                TestCaseBuilder.create(admin)
+                    .name(name)
+                    .forTable(table)
+                    .testDefinition("tableRowCountToEqual")
+                    .parameter("value", "100")
+                    .build());
+    User target = createTestCaseWriter(ns);
+    User botUser = createBotUser(ns, "mcpcase");
+    createBot(ns.prefix("imp_mcpcase_bot"), botUser, true);
+
+    Map<String, Object> toolCall =
+        McpTestUtils.createTestCaseToolCall(
+            name,
+            table.getFullyQualifiedName(),
+            "tableRowCountToEqual",
+            List.of(Map.of("name", "value", "value", "101")));
+    HttpRequest request =
+        HttpRequest.newBuilder(URI.create(SdkClients.baseUrl()).resolve("/mcp"))
+            .header("Authorization", "Bearer " + generateBotToken(botUser))
+            .header(IMPERSONATE_HEADER, target.getName())
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json, text/event-stream")
+            .timeout(Duration.ofSeconds(30))
+            .POST(HttpRequest.BodyPublishers.ofString(JsonUtils.pojoToJson(toolCall)))
+            .build();
+
+    HttpResponse<String> response =
+        HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+    assertEquals(200, response.statusCode(), response::body);
+    var stored = admin.testCases().get(original.getId().toString());
+    assertEquals("101", stored.getParameterValues().getFirst().getValue(), response::body);
+    assertEquals(target.getName(), stored.getUpdatedBy());
+  }
+
+  private static User createTestCaseWriter(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    String name = ns.shortPrefix("mcp_writer");
+    Rule allow =
+        new Rule()
+            .withName("testCaseWrites")
+            .withEffect(Rule.Effect.ALLOW)
+            .withOperations(List.of(MetadataOperation.CREATE, MetadataOperation.EDIT_ALL))
+            .withResources(List.of(Entity.TEST_CASE));
+    Policy policy =
+        admin.policies().create(new CreatePolicy().withName(name).withRules(List.of(allow)));
+    Role role =
+        admin
+            .roles()
+            .create(
+                new CreateRole()
+                    .withName(name)
+                    .withPolicies(List.of(policy.getFullyQualifiedName())));
+    return admin
+        .users()
+        .create(
+            new CreateUser()
+                .withName(name)
+                .withEmail(name + "@test.openmetadata.org")
+                .withRoles(List.of(role.getId())));
+  }
 
   @Test
   void test_createBotWithImpersonation_grantsFlagAndRole(TestNamespace ns) {

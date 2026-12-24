@@ -82,7 +82,6 @@ export const useIncidentManagerListPage = ({
     useIncidentList({
       filters,
       setUsers,
-      commonTestCasePermission,
       tableDetails,
     });
 

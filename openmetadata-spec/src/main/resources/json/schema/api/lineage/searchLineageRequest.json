@@ -10,6 +10,14 @@
       "description": "Entity Fqn to search lineage",
       "type": "string"
     },
+    "entityType": {
+      "description": "Entity type of the lineage root. Another entity type may share its FQN.",
+      "type": "string"
+    },
+    "rootId": {
+      "description": "Id of the lineage root. When set, the root is loaded by this id rather than by its FQN and entity type.",
+      "$ref": "../../type/basic.json#/definitions/uuid"
+    },
     "isConnectedVia": {
       "description": "Connected Via",
       "type": "boolean"
@@ -44,6 +52,15 @@
       "description": "Size of the search result.",
       "type": "integer",
       "default": 1000
+    },
+    "graphPage": {
+      "description": "With a node-level `queryFilter`: cut a page of the lineage graph, each parent with its first children and only the links to them, paged by `layerFrom`, `layerSize` and `parentFqn`. False returns every node the filter keeps, with every edge between them.",
+      "type": "boolean",
+      "default": false
+    },
+    "parentFqn": {
+      "description": "With a node-level `queryFilter` and `graphPage`: the node whose children `layerFrom` and `layerSize` page. The lineage is still walked from `fqn`, so these are the children its filtered paging count promised. Unset pages the children of `fqn`.",
+      "type": "string"
     },
     "queryFilter": {
       "description": "Query Filter",

@@ -64,6 +64,30 @@ class SettingsMergeTest {
   private static final DeploymentTemplate AUTHZ =
       DeploymentTemplate.parse(AUTH_TEMPLATE, "/authorizerConfiguration");
 
+  /** A deployment template that mirrors the shipped LDAP block and its trust store object. */
+  private static final DeploymentTemplate LDAP =
+      DeploymentTemplate.parse(
+          """
+          authenticationConfiguration:
+            clientType: ${AUTHENTICATION_CLIENT_TYPE:-public}
+            provider: ${AUTHENTICATION_PROVIDER:-basic}
+            ldapConfiguration:
+              host: ${AUTHENTICATION_LDAP_HOST:-}
+              maxPoolSize: ${AUTHENTICATION_LDAP_POOL_SIZE:-3}
+              dnAdminPassword: ${AUTHENTICATION_LDAP_ADMIN_PASSWORD:-""}
+              trustStoreConfig:
+                customTrustManagerConfig:
+                  trustStoreFilePath: ${AUTHENTICATION_LDAP_TRUSTSTORE_PATH:-}
+                  trustStoreFilePassword: ${AUTHENTICATION_LDAP_KEYSTORE_PASSWORD:-}
+                  trustStoreFileFormat: ${AUTHENTICATION_LDAP_SSL_KEY_FORMAT:-}
+                  verifyHostname: ${AUTHENTICATION_LDAP_SSL_VERIFY_CERT_HOST:-}
+                  examineValidityDates: ${AUTHENTICATION_LDAP_EXAMINE_VALIDITY_DATES:-}
+          """,
+          "/authenticationConfiguration");
+
+  private static final String TRUSTSTORE_VERIFY_HOSTNAME_POINTER =
+      "/ldapConfiguration/trustStoreConfig/customTrustManagerConfig/verifyHostname";
+
   private final SettingsMerge merge = new SettingsMerge();
 
   @Test
@@ -559,9 +583,75 @@ class SettingsMergeTest {
     assertEquals("https://new.example", result.stored().get("supportUrl").asText());
   }
 
+  @Test
+  void aCheckTheConfigurationFileNowTurnsOnReachesATrustStoreTheUiNeverEdited() {
+    // The trust store was reconciled while the file left verifyHostname empty, so it was never
+    // stored; the file now says true and the UI never edited the trust store.
+    String reconciledBefore = ldapTrustStore("ldap.example", "ks-p4ss", "/ts");
+    MergeResult result =
+        ldapAuth(
+            ConfigSourceMode.AUTO,
+            ldapTrustStore("ldap.example", "ks-p4ss", "/ts", true),
+            reconciledBefore,
+            reconciledBefore);
+
+    assertTrue(verifyHostname(result));
+  }
+
+  @Test
+  void dbModeLeavesATrustStoreCheckThatWasNeverStoredUnset() {
+    String reconciledBefore = ldapTrustStore("ldap.example", "ks-p4ss", "/ts");
+    MergeResult result =
+        ldapAuth(
+            ConfigSourceMode.DB,
+            ldapTrustStore("ldap.example", "ks-p4ss", "/ts", true),
+            reconciledBefore,
+            reconciledBefore);
+
+    assertTrue(result.stored().at(TRUSTSTORE_VERIFY_HOSTNAME_POINTER).isMissingNode());
+  }
+
   private MergeResult auth(
       ConfigSourceMode mode, String deployment, String stored, String lastApplied) {
     return merge.merge(authInput(mode, deployment, stored, lastApplied).build());
+  }
+
+  private MergeResult ldapAuth(
+      ConfigSourceMode mode, String deployment, String stored, String lastApplied) {
+    return merge.merge(
+        input(LDAP, mode, deployment, stored, lastApplied)
+            .policy(SettingsFieldPolicies.of(AUTHENTICATION_CONFIGURATION))
+            .build());
+  }
+
+  /** An LDAP authentication block whose trust-store object carries verifyHostname. */
+  private static String ldapTrustStore(
+      String host, String password, String filePath, boolean verifyHostname) {
+    return "{'provider':'ldap','clientType':'public','ldapConfiguration':{'host':'"
+        + host
+        + "','trustStoreConfig':{'customTrustManagerConfig':{'trustStoreFilePath':'"
+        + filePath
+        + "','trustStoreFilePassword':'"
+        + password
+        + "','trustStoreFileFormat':'JKS',"
+        + "'verifyHostname':"
+        + verifyHostname
+        + "}}}}";
+  }
+
+  /** An LDAP authentication block whose trust-store object omits the verifyHostname leaf. */
+  private static String ldapTrustStore(String host, String password, String filePath) {
+    return "{'provider':'ldap','clientType':'public','ldapConfiguration':{'host':'"
+        + host
+        + "','trustStoreConfig':{'customTrustManagerConfig':{'trustStoreFilePath':'"
+        + filePath
+        + "','trustStoreFilePassword':'"
+        + password
+        + "','trustStoreFileFormat':'JKS'}}}}";
+  }
+
+  private static boolean verifyHostname(MergeResult result) {
+    return result.stored().at(TRUSTSTORE_VERIFY_HOSTNAME_POINTER).asBoolean();
   }
 
   private MergeResult authz(

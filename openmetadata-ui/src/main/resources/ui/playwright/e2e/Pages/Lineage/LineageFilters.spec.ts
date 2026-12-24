@@ -985,8 +985,11 @@ test.describe('Lineage Filters', () => {
       await page.getByRole('tab', { name: 'Impact Analysis' }).click();
       await waitForAllLoadersToDisappear(page);
 
+      // The server draws a Dashboard -> Chart edge for the dashboard's chart
+      // (ADR:2026-12-04-the-server-owns-dashboard-to-chart-lineage), so the
+      // depth-1 table sees the depth-2 entities plus that chart.
       await expect(
-        page.getByRole('radio', { name: `Downstream ${count - 1}` })
+        page.getByRole('radio', { name: `Downstream ${count}` })
       ).toBeVisible();
 
       for (const entity of depth2ndEntities) {
@@ -997,8 +1000,9 @@ test.describe('Lineage Filters', () => {
         await page.getByRole('tab', { name: 'Impact Analysis' }).click();
         await waitForAllLoadersToDisappear(page);
 
+        const downstreamCount = entity === LineageDataClass.dashboard ? 1 : 0;
         await expect(
-          page.getByRole('radio', { name: `Downstream 0` })
+          page.getByRole('radio', { name: `Downstream ${downstreamCount}` })
         ).toBeVisible();
       }
     });

@@ -46,6 +46,7 @@ import {
 } from 'react';
 import type { Key } from 'react-aria-components';
 import { useTranslation } from 'react-i18next';
+import { LIST_PAGE_SIZE_OPTIONS } from '../../../../../../constants/constants';
 import { SEARCH_INDEXING_APPLICATION } from '../../../../../../constants/explore.constants';
 import { useLimitStore } from '../../../../../../context/LimitsProvider/useLimitsStore';
 import { TabSpecificField } from '../../../../../../enums/entity.enum';
@@ -60,6 +61,10 @@ import { Include } from '../../../../../../generated/type/include';
 import { useAuth } from '../../../../../../hooks/authHooks';
 import { useEntityPermissions } from '../../../../../../hooks/useEntityPermissions/useEntityPermissions';
 import {
+  useHashPagingParams,
+  useSettingsHash,
+} from '../../../../../../hooks/useSettingsHash';
+import {
   configureApp,
   deployApp,
   getApplicationByName,
@@ -68,14 +73,20 @@ import {
   triggerOnDemandApp,
   uninstallApp,
 } from '../../../../../../rest/applicationAPI';
-import { isCacheWarmupApplication } from '../../../../../../utils/ApplicationUtils';
+import {
+  isCacheWarmupApplication,
+  isMcpApplication,
+} from '../../../../../../utils/ApplicationUtils';
 import { getRelativeTime } from '../../../../../../utils/date-time/DateTimeUtils';
 import { getEntityName } from '../../../../../../utils/EntityNameUtils';
+import { getSafeHttpUrl } from '../../../../../../utils/StringUtils';
 import {
   showErrorToast,
   showSuccessToast,
 } from '../../../../../../utils/ToastUtils';
 import NoDataPlaceholder from '../../../../../common/EmptyPlaceholder/NoDataPlaceholder';
+import McpClientsTable from '../../../../../platform/settings/mcp/McpClientsTable/McpClientsTable';
+import McpConnectionsTable from '../../../../../platform/settings/mcp/McpConnectionsTable/McpConnectionsTable';
 import applicationsClassBase from '../../../../../Settings/Applications/AppDetails/ApplicationsClassBase';
 import { useApplicationsProvider } from '../../../../../Settings/Applications/ApplicationsProvider/ApplicationsProvider';
 import AppLiveIndexing from '../../../../../Settings/Applications/AppLiveIndexing/AppLiveIndexing.component';
@@ -85,11 +96,14 @@ import AppSchedule from '../../../../../Settings/Applications/AppSchedule/AppSch
 import type { AppPlugin } from '../../../../../Settings/Applications/plugins/AppPlugin';
 import { HintToggle } from './AppConfigForm';
 import {
+  APP_TAB_PARAM,
   SUB_PAGE_EDIT_SCHEDULE,
   SUB_PAGE_RUN_CONFIG,
   TAB_CONFIGURATION,
   TAB_LABEL_KEYS,
   TAB_LIVE_INDEXING,
+  TAB_MCP_CLIENTS,
+  TAB_MCP_CONNECTIONS,
   TAB_RUNS,
   TAB_SCHEDULE,
 } from './AppDetail.constants';
@@ -246,6 +260,24 @@ const MetaItem: FC<{
 const AppDetail: FC<AppDetailProps> = ({ fqn, onNavigate, onHeaderChange }) => {
   const { t } = useTranslation();
   const { isAdminUser } = useAuth();
+  const { state: hashState, setHash, updateParams } = useSettingsHash();
+  const {
+    page: connectionsPage,
+    resolvedPageSize: connectionsPageSize,
+    savePageSize,
+    setPage: setConnectionsPage,
+  } = useHashPagingParams(LIST_PAGE_SIZE_OPTIONS);
+  // In the modal the page lives in the settings hash, as the other settings panels keep it.
+  const connectionsPaging = {
+    currentPage: connectionsPage,
+    pageSize: connectionsPageSize,
+    handlePageChange: (page: number) =>
+      setConnectionsPage(page, undefined, undefined, connectionsPageSize),
+    handlePageSizeChange: (size: number) => {
+      savePageSize(size);
+      setConnectionsPage(1, undefined, undefined, size);
+    },
+  };
   const { getResourceLimit } = useLimitStore();
   const { plugins } = useApplicationsProvider();
   const [appData, setAppData] = useState<App>();
@@ -255,7 +287,6 @@ const AppDetail: FC<AppDetailProps> = ({ fqn, onNavigate, onHeaderChange }) => {
   const [action, setAction] = useState<AppAction>();
   // The action confirmation anchors to the "..." button in the page header.
   const manageButtonRef = useRef<HTMLButtonElement>(null);
-  const [selectedTab, setSelectedTab] = useState<Key>();
   const [showHint, setShowHint] = useState(false);
   const [subPage, setSubPage] = useState<AppSubPage>();
   const { canEditAll, canDelete, can } = useEntityPermissions(
@@ -468,6 +499,8 @@ const AppDetail: FC<AppDetailProps> = ({ fqn, onNavigate, onHeaderChange }) => {
       Boolean(isAdminUser),
       Boolean(jsonSchema)
     );
+    const showMcpAdministration =
+      isMcpApplication(appData.name) && Boolean(isAdminUser && jsonSchema);
 
     const candidates: (DetailTab & { show: boolean })[] = [
       {
@@ -520,6 +553,28 @@ const AppDetail: FC<AppDetailProps> = ({ fqn, onNavigate, onHeaderChange }) => {
             />
           )),
       },
+      // The same admin tables, and gate, as the legacy app page: they stay reachable while the
+      // operator has MCP turned off, so grants can still be ended.
+      {
+        id: TAB_MCP_CONNECTIONS,
+        show: showMcpAdministration,
+        content: (
+          <McpConnectionsTable
+            paging={connectionsPaging}
+            variant="muted"
+            onOpenBot={(botName) =>
+              setHash('bots', encodeURIComponent(botName), undefined, {
+                push: true,
+              })
+            }
+          />
+        ),
+      },
+      {
+        id: TAB_MCP_CLIENTS,
+        show: showMcpAdministration,
+        content: <McpClientsTable variant="muted" />,
+      },
       {
         id: TAB_RUNS,
         show: isAvailable && showSchedule,
@@ -544,7 +599,14 @@ const AppDetail: FC<AppDetailProps> = ({ fqn, onNavigate, onHeaderChange }) => {
   const tabs = getTabs();
   const PluginDetails = getPluginDetails(plugins, appData);
 
-  const activeTab = selectedTab ?? tabs[0]?.id;
+  const selectedTab = hashState.params[APP_TAB_PARAM];
+  const activeTab = tabs.some(({ id }) => id === selectedTab)
+    ? selectedTab
+    : tabs[0]?.id;
+  const selectTab = useCallback(
+    (key: Key) => updateParams({ [APP_TAB_PARAM]: String(key) }),
+    [updateParams]
+  );
   // Joined to a string so the header effect only re-runs when the set of tabs changes.
   const headerTabIds =
     PluginDetails || subPage ? '' : tabs.map(({ id }) => id).join(',');
@@ -573,6 +635,7 @@ const AppDetail: FC<AppDetailProps> = ({ fqn, onNavigate, onHeaderChange }) => {
     }
 
     const appName = getEntityName(appData);
+    const developerUrl = getSafeHttpUrl(appData.developerUrl);
 
     onHeaderChange({
       title: appName,
@@ -607,13 +670,13 @@ const AppDetail: FC<AppDetailProps> = ({ fqn, onNavigate, onHeaderChange }) => {
               developer: appData.developer,
             })}
           </MetaItem>
-          {appData.developerUrl && (
+          {developerUrl && (
             <Button
               noTextPadding
               className="tw:gap-1"
               color="link-color"
               data-testid="developer-website"
-              href={appData.developerUrl}
+              href={developerUrl}
               iconLeading={LinkExternal01}
               rel="noopener noreferrer"
               size="xs"
@@ -641,7 +704,7 @@ const AppDetail: FC<AppDetailProps> = ({ fqn, onNavigate, onHeaderChange }) => {
         <AppDetailTabs
           activeTab={activeTab}
           tabIds={headerTabIds.split(',')}
-          onSelectionChange={setSelectedTab}
+          onSelectionChange={selectTab}
         />
       ) : undefined,
     });
@@ -656,6 +719,7 @@ const AppDetail: FC<AppDetailProps> = ({ fqn, onNavigate, onHeaderChange }) => {
     subPageHeader,
     runtimeDisabled,
     runtimeDisabledReason,
+    selectTab,
     showHint,
     t,
   ]);

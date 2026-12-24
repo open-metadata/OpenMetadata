@@ -19,11 +19,18 @@ import {
   EntityReference,
   Spreadsheet,
 } from '../../../../generated/entity/data/spreadsheet';
+import { useColumnSearch } from '../../../../hooks/useColumnSearch';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
+import {
+  highlightSearchText,
+  renderHighlightedText,
+} from '../../../../utils/EntitySearchUtils';
 import { getColumnSorter } from '../../../../utils/EntitySortUtils';
 import { getEntityDetailsPath } from '../../../../utils/RouterUtils';
 import { descriptionTableObject } from '../../../../utils/TableColumn.util';
 import NoDataPlaceholder from '../../../common/EmptyPlaceholder/NoDataPlaceholder';
+import NoSearchResultsPlaceholder from '../../../common/EmptyPlaceholder/NoSearchResultsPlaceholder';
+import RichTextEditorPreviewerNew from '../../../common/RichTextEditor/RichTextEditorPreviewNew';
 import { ColumnsType } from '../../../common/Table/Table.interface';
 import Table from '../../../common/Table/TableV2';
 import { useGenericContext } from '../../../Customization/GenericProvider/GenericContext';
@@ -31,6 +38,10 @@ import { useGenericContext } from '../../../Customization/GenericProvider/Generi
 function WorkflowsTable() {
   const { t } = useTranslation();
   const { data: spreadsheetDetails } = useGenericContext<Spreadsheet>();
+
+  const { searchText, searchedData, searchProps } = useColumnSearch(
+    spreadsheetDetails.worksheets ?? []
+  );
 
   const columns: ColumnsType<EntityReference> = useMemo(
     () => [
@@ -49,23 +60,35 @@ function WorkflowsTable() {
                 record.type as EntityType,
                 record.fullyQualifiedName ?? ''
               )}>
-              {getEntityName(record)}
+              {renderHighlightedText(
+                highlightSearchText(getEntityName(record), searchText)
+              )}
             </Link>
           </div>
         ),
       },
-      ...descriptionTableObject<EntityReference>(),
+      ...descriptionTableObject<EntityReference>({
+        render: (text: string) => (
+          <RichTextEditorPreviewerNew
+            markdown={highlightSearchText(text, searchText)}
+          />
+        ),
+      }),
     ],
-    []
+    [searchText]
   );
 
   return (
     <Table
       columns={columns}
       data-testid="container-list-table"
-      dataSource={spreadsheetDetails.worksheets}
+      dataSource={searchedData}
       locale={{
-        emptyText: (
+        emptyText: searchText ? (
+          <div className="tw:relative tw:min-h-70">
+            <NoSearchResultsPlaceholder data-testid="search-error-placeholder" />
+          </div>
+        ) : (
           <div className="tw:relative tw:min-h-70">
             <NoDataPlaceholder
               icon={<Assets />}
@@ -78,6 +101,7 @@ function WorkflowsTable() {
       }}
       pagination={false}
       rowKey="id"
+      searchProps={searchProps}
       size="small"
     />
   );

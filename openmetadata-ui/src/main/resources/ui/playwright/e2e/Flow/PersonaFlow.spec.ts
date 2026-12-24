@@ -633,7 +633,7 @@ test.describe.serial('Team persona setting flow', () => {
       expect(teamPatchRevertResponseData.status()).toBe(200);
     });
 
-    await test.step('Team persona is not auto-applied as the user default persona', async () => {
+    await test.step('Team persona is the inherited default persona of its member', async () => {
       // Navigate to the Users tab in the Team page
       await adminPage.getByTestId('users').click();
 
@@ -650,29 +650,18 @@ test.describe.serial('Team persona setting flow', () => {
       await adminPage.getByTestId('persona-details-card').waitFor();
 
       const defaultPersonaChip = adminPage.getByTestId('default-persona-chip');
-      // Asserted so the negative check below cannot pass against a chip that
-      // never rendered.
-      await expect(defaultPersonaChip).toBeVisible();
 
-      // The inherited team persona must NOT be shown as the user's default
-      // persona.
-      //
-      // Deliberately not asserting the literal "No default persona"
-      // placeholder: when a user has no default persona the backend resolves
-      // the field to the *system* default persona, which is global state this
-      // test does not own. The sibling describe in this file sets and clears a
-      // system default, and the environment ships with one pre-seeded, so the
-      // placeholder only appears when unrelated work happens to have cleared
-      // it. The invariant under test is just that the team's persona is not
-      // auto-applied.
-      await expect(defaultPersonaChip).not.toContainText(
+      // A member with no default of their own falls back to the persona of their
+      // single-persona Group (ADR:2026-12-17-a-users-default-persona-falls-back-to-their-team-persona).
+      await expect(defaultPersonaChip).toContainText(
         teamPersona.responseData.displayName
       );
-
-      // The misleading inherited icon must not be rendered on the default persona
       await expect(
-        adminPage.locator('[data-testid="default-persona-chip"] .inherit-icon')
-      ).toHaveCount(0);
+        adminPage.getByTestId('default-persona-inherited')
+      ).toBeVisible();
+      await expect(
+        adminPage.getByTestId('inherited-persona-chip')
+      ).toContainText(teamPersona.responseData.displayName);
     });
   });
 

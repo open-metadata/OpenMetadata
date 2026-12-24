@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { expect } from '@playwright/test';
+import { expect, mergeTests } from '@playwright/test';
 import { SERVICE_TYPE } from '../../constant/service';
 import { DataProduct } from '../../support/domain/DataProduct';
 import { Domain } from '../../support/domain/Domain';
@@ -42,6 +42,7 @@ import { StoredProcedureClass } from '../../support/entity/StoredProcedureClass'
 import { TableClass } from '../../support/entity/TableClass';
 import { TopicClass } from '../../support/entity/TopicClass';
 import { WorksheetClass } from '../../support/entity/WorksheetClass';
+import { test as isolatedUserTest } from '../../support/fixtures/isolatedUser';
 import { Glossary } from '../../support/glossary/Glossary';
 import { GlossaryTerm } from '../../support/glossary/GlossaryTerm';
 import { TeamClass } from '../../support/team/TeamClass';
@@ -69,7 +70,14 @@ import {
   validateImportStatus,
 } from '../../utils/importUtils';
 import { visitServiceDetailsPage } from '../../utils/service';
-import { test } from '../fixtures/pages';
+import { test as base } from '../fixtures/pages';
+
+// An admin of its own per worker: the server caps each user at 5 queued or
+// running import/export jobs, and the shared admin's slots are taken by every
+// other import/export spec running in parallel.
+const test = mergeTests(base, isolatedUserTest);
+
+test.use({ isolatedUserOptions: { isAdmin: true } });
 
 const entities = [
   ApiEndpointClass,
@@ -303,11 +311,11 @@ test.describe(
       glossary: glossaryDetails,
     };
 
-    test.beforeEach(async ({ page }) => {
+    test.beforeEach(async ({ isolatedUserPage: page }) => {
       await redirectToHomePage(page);
     });
 
-    test('Database service', async ({ page, browser }) => {
+    test('Database service', async ({ isolatedUserPage: page, browser }) => {
       test.slow(true);
 
       // Bulk-edit-import runs at the service level with recursive=false and
@@ -448,7 +456,7 @@ test.describe(
       await afterAction();
     });
 
-    test('Database', async ({ page, browser }) => {
+    test('Database', async ({ isolatedUserPage: page, browser }) => {
       test.slow(true);
 
       // Navigates the service page and picks the database row by name — a
@@ -600,7 +608,7 @@ test.describe(
       await afterAction();
     });
 
-    test('Database Schema', async ({ page, browser }) => {
+    test('Database Schema', async ({ isolatedUserPage: page, browser }) => {
       test.slow(true);
 
       // Navigates service → database → schema; the shared listing pollutes

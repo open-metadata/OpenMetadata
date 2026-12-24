@@ -49,18 +49,66 @@ WHERE name = 'OrganizationPolicy'
                 CASE WHEN jsonb_typeof(json->'rules') = 'array' THEN json->'rules' END) AS r(rule)
        WHERE r.rule->>'name' = 'OrganizationPolicy-NoOwner-Rule');
 
--- Offer Table Diff on Vertica.
--- tableDiff.json gained Vertica, but test definitions are seed data and
--- initializeEntity() skips a row that already exists, so an upgraded deployment
--- keeps its previous list. An empty list already means "every service", so leave
--- it alone rather than narrowing it to one.
-UPDATE test_definition
-SET json = jsonb_set(json, '{supportedServices}',
-                     (json->'supportedServices') || '["Vertica"]'::jsonb)
-WHERE name = 'tableDiff'
-  AND CASE
-        WHEN jsonb_typeof(json->'supportedServices') = 'array'
-        THEN jsonb_array_length(json->'supportedServices') > 0
-             AND NOT (json->'supportedServices') @> '["Vertica"]'::jsonb
-        ELSE FALSE
-      END;
+-- Remove persisted Quartz jobs before the app so startup cannot load its retired class.
+DELETE FROM QRTZ_SIMPLE_TRIGGERS
+WHERE (SCHED_NAME, TRIGGER_NAME, TRIGGER_GROUP) IN (
+    SELECT t.SCHED_NAME, t.TRIGGER_NAME, t.TRIGGER_GROUP
+    FROM QRTZ_TRIGGERS t
+    JOIN QRTZ_JOB_DETAILS j USING (SCHED_NAME, JOB_NAME, JOB_GROUP)
+    WHERE j.JOB_CLASS_NAME = 'org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp');
+DELETE FROM QRTZ_CRON_TRIGGERS
+WHERE (SCHED_NAME, TRIGGER_NAME, TRIGGER_GROUP) IN (
+    SELECT t.SCHED_NAME, t.TRIGGER_NAME, t.TRIGGER_GROUP
+    FROM QRTZ_TRIGGERS t
+    JOIN QRTZ_JOB_DETAILS j USING (SCHED_NAME, JOB_NAME, JOB_GROUP)
+    WHERE j.JOB_CLASS_NAME = 'org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp');
+DELETE FROM QRTZ_SIMPROP_TRIGGERS
+WHERE (SCHED_NAME, TRIGGER_NAME, TRIGGER_GROUP) IN (
+    SELECT t.SCHED_NAME, t.TRIGGER_NAME, t.TRIGGER_GROUP
+    FROM QRTZ_TRIGGERS t
+    JOIN QRTZ_JOB_DETAILS j USING (SCHED_NAME, JOB_NAME, JOB_GROUP)
+    WHERE j.JOB_CLASS_NAME = 'org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp');
+DELETE FROM QRTZ_BLOB_TRIGGERS
+WHERE (SCHED_NAME, TRIGGER_NAME, TRIGGER_GROUP) IN (
+    SELECT t.SCHED_NAME, t.TRIGGER_NAME, t.TRIGGER_GROUP
+    FROM QRTZ_TRIGGERS t
+    JOIN QRTZ_JOB_DETAILS j USING (SCHED_NAME, JOB_NAME, JOB_GROUP)
+    WHERE j.JOB_CLASS_NAME = 'org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp');
+DELETE FROM QRTZ_FIRED_TRIGGERS
+WHERE (SCHED_NAME, JOB_NAME, JOB_GROUP) IN (
+    SELECT SCHED_NAME, JOB_NAME, JOB_GROUP FROM QRTZ_JOB_DETAILS
+    WHERE JOB_CLASS_NAME = 'org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp')
+  OR (SCHED_NAME, TRIGGER_NAME, TRIGGER_GROUP) IN (
+    SELECT t.SCHED_NAME, t.TRIGGER_NAME, t.TRIGGER_GROUP
+    FROM QRTZ_TRIGGERS t
+    JOIN QRTZ_JOB_DETAILS j USING (SCHED_NAME, JOB_NAME, JOB_GROUP)
+    WHERE j.JOB_CLASS_NAME = 'org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp');
+DELETE FROM QRTZ_TRIGGERS
+WHERE (SCHED_NAME, JOB_NAME, JOB_GROUP) IN (
+    SELECT SCHED_NAME, JOB_NAME, JOB_GROUP FROM QRTZ_JOB_DETAILS
+    WHERE JOB_CLASS_NAME = 'org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp');
+DELETE FROM QRTZ_JOB_DETAILS
+WHERE JOB_CLASS_NAME = 'org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp';
+-- A marketplace definition can register the retired implementation under a custom name.
+DELETE FROM entity_relationship
+WHERE fromId IN (
+    SELECT id FROM installed_apps
+    WHERE name = 'RdfInferenceApp'
+       OR json->>'className' = 'org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp'
+    UNION ALL SELECT id FROM apps_marketplace
+    WHERE name = 'RdfInferenceApp'
+       OR json->>'className' = 'org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp');
+DELETE FROM entity_relationship
+WHERE toId IN (
+    SELECT id FROM installed_apps
+    WHERE name = 'RdfInferenceApp'
+       OR json->>'className' = 'org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp'
+    UNION ALL SELECT id FROM apps_marketplace
+    WHERE name = 'RdfInferenceApp'
+       OR json->>'className' = 'org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp');
+DELETE FROM installed_apps
+WHERE name = 'RdfInferenceApp'
+   OR json->>'className' = 'org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp';
+DELETE FROM apps_marketplace
+WHERE name = 'RdfInferenceApp'
+   OR json->>'className' = 'org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp';

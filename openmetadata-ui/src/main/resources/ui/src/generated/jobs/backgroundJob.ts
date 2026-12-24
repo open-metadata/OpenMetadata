@@ -240,6 +240,8 @@ export enum JobType {
     CustomPropertyEnumCleanup = "CUSTOM_PROPERTY_ENUM_CLEANUP",
     DeleteEntity = "DELETE_ENTITY",
     DeleteToken = "DELETE_TOKEN",
+    DerivedAssigneeRefresh = "DERIVED_ASSIGNEE_REFRESH",
+    InheritedChangeFanOut = "INHERITED_CHANGE_FAN_OUT",
     MemoryGlossaryDerivation = "MEMORY_GLOSSARY_DERIVATION",
     OntologyBulk = "ONTOLOGY_BULK",
     OntologyPackInstall = "ONTOLOGY_PACK_INSTALL",

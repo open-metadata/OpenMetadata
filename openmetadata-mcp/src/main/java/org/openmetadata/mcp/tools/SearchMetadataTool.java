@@ -358,9 +358,12 @@ public class SearchMetadataTool implements McpTool {
 
   private Optional<PersonaSearchScope> personaSearchScope(
       CatalogSecurityContext securityContext, Map<String, Object> params) {
-    return McpParams.getBoolean(params, "ignorePersonaScope", false)
-        ? Optional.empty()
-        : personaSearchScopeProvider.resolve(securityContext);
+    // Relationship types are vocabulary shared by every glossary. No persona scope lists them, so a
+    // scoped search would find none.
+    boolean unscoped =
+        McpParams.getBoolean(params, "ignorePersonaScope", false)
+            || Entity.RELATIONSHIP_TYPE.equals(params.get("entityType"));
+    return unscoped ? Optional.empty() : personaSearchScopeProvider.resolve(securityContext);
   }
 
   /**
@@ -612,6 +615,8 @@ public class SearchMetadataTool implements McpTool {
         result.put(field, slimField(field, capBulkField(field, source.get(field), result)));
       }
     }
+    // A lifeCycle with no stage left after slimming is dropped rather than returned as null.
+    result.remove(LIFE_CYCLE_FIELD, null);
 
     addSlimTestCaseResult(source, result);
 

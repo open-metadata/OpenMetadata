@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { Locator, Page } from '@playwright/test';
-import { expect, test } from '../../support/fixtures/base';
+import { expect, test } from '../../support/fixtures/isolatedUser';
 
 import { RDG_ACTIVE_CELL_SELECTOR } from '../../constant/bulkImportExport';
 import { GlobalSettingOptions } from '../../constant/settings';
@@ -58,9 +58,11 @@ import {
 } from '../../utils/importUtils';
 import { waitForSearchIndexed } from '../../utils/polling';
 
-// use the admin user to login
+// An admin of its own per worker: the server caps each user at 5 queued or
+// running import/export jobs, and the shared admin's slots are taken by every
+// other import/export spec running in parallel.
 test.use({
-  storageState: 'playwright/.auth/admin.json',
+  isolatedUserOptions: { isAdmin: true },
   contextOptions: {
     permissions: ['clipboard-read', 'clipboard-write'],
   },
@@ -177,11 +179,11 @@ test.describe('Bulk Import Export', { tag: '@import-export' }, () => {
     }
   });
 
-  test.beforeEach(async ({ page }) => {
+  test.beforeEach(async ({ isolatedUserPage: page }) => {
     await redirectToHomePage(page);
   });
 
-  test('Database service', async ({ page }) => {
+  test('Database service', async ({ isolatedUserPage: page }) => {
     // 6 minutes to avoid test timeout happening some times in AUTs, since it add all the entities layer
     test.setTimeout(600_000);
 
@@ -409,7 +411,7 @@ test.describe('Bulk Import Export', { tag: '@import-export' }, () => {
     await afterAction();
   });
 
-  test('Database', async ({ page }) => {
+  test('Database', async ({ isolatedUserPage: page }) => {
     // 5 minutes to avoid test timeout happening some times in AUTs, since it add all the entities layer
     test.setTimeout(500_000);
 
@@ -572,7 +574,7 @@ test.describe('Bulk Import Export', { tag: '@import-export' }, () => {
     await afterAction();
   });
 
-  test('Database Schema', async ({ page }) => {
+  test('Database Schema', async ({ isolatedUserPage: page }) => {
     // 4 minutes to avoid test timeout happening some times in AUTs, since it add all the entities layer
     test.setTimeout(500_000);
 
@@ -708,7 +710,7 @@ test.describe('Bulk Import Export', { tag: '@import-export' }, () => {
     await afterAction();
   });
 
-  test('Table', async ({ page }) => {
+  test('Table', async ({ isolatedUserPage: page }) => {
     test.setTimeout(300_000);
 
     const tableEntity = new TableClass();
@@ -785,7 +787,7 @@ test.describe('Bulk Import Export', { tag: '@import-export' }, () => {
     await afterAction();
   });
 
-  test('Keyboard Delete selection', async ({ page }) => {
+  test('Keyboard Delete selection', async ({ isolatedUserPage: page }) => {
     test.slow(true);
 
     const dbEntity = new DatabaseClass();
@@ -947,7 +949,7 @@ test.describe('Bulk Import Export', { tag: '@import-export' }, () => {
     await afterAction();
   });
 
-  test('Range selection', async ({ page }) => {
+  test('Range selection', async ({ isolatedUserPage: page }) => {
     // 5 minutes to avoid test timeout happening some times in AUTs, since it add all the entities layer
     test.setTimeout(300_000);
 

@@ -33,6 +33,8 @@ import {
 import { getDerivedPermissionFlags } from '../../../../../../utils/PermissionDerivation';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../../../../utils/PermissionsUtils';
 import { showErrorToast } from '../../../../../../utils/ToastUtils';
+import McpClientsTable from '../../../../../platform/settings/mcp/McpClientsTable/McpClientsTable';
+import McpConnectionsTable from '../../../../../platform/settings/mcp/McpConnectionsTable/McpConnectionsTable';
 import applicationsClassBase from '../../../../../Settings/Applications/AppDetails/ApplicationsClassBase';
 import AppSchedule from '../../../../../Settings/Applications/AppSchedule/AppSchedule.component';
 import type { AppConfigFormProps } from './AppConfigForm';
@@ -93,8 +95,41 @@ const setPermissions = (permissions: Partial<OperationPermission>) =>
     ),
   });
 
+let mockIsAdminUser = true;
+const mockSetHash = jest.fn();
+let mockInitialHashParams: Record<string, string> = {};
+
 jest.mock('../../../../../../hooks/authHooks', () => ({
-  useAuth: () => ({ isAdminUser: true }),
+  useAuth: () => ({ isAdminUser: mockIsAdminUser }),
+}));
+
+jest.mock('../../../../../../hooks/useSettingsHash', () => ({
+  // The selected tab lives in the hash params, so the stand-in keeps them in state.
+  useSettingsHash: () => {
+    const { useCallback, useState } = jest.requireActual('react');
+    const [params, setParams] = useState(mockInitialHashParams);
+    // Stable, as the real hook's is: the header effect depends on it.
+    const updateParams = useCallback(
+      (next: Record<string, string>) =>
+        setParams((previous: Record<string, string>) => ({
+          ...previous,
+          ...next,
+        })),
+      []
+    );
+
+    return {
+      state: { tab: 'apps', subPath: '', params },
+      setHash: mockSetHash,
+      updateParams,
+    };
+  },
+  useHashPagingParams: () => ({
+    page: 1,
+    resolvedPageSize: 25,
+    savePageSize: jest.fn(),
+    setPage: jest.fn(),
+  }),
 }));
 
 const mockGetResourceLimit = jest.fn().mockResolvedValue(undefined);
@@ -129,6 +164,14 @@ jest.mock(
 );
 jest.mock('./McpConfigForm', () =>
   jest.fn(() => <div data-testid="mcp-config" />)
+);
+jest.mock(
+  '../../../../../platform/settings/mcp/McpConnectionsTable/McpConnectionsTable',
+  () => jest.fn(() => <div data-testid="mcp-connections" />)
+);
+jest.mock(
+  '../../../../../platform/settings/mcp/McpClientsTable/McpClientsTable',
+  () => jest.fn(() => <div data-testid="mcp-clients" />)
 );
 
 const baseApp = {
@@ -189,6 +232,8 @@ const tabNames = () => screen.getAllByRole('tab').map((tab) => tab.textContent);
 
 describe('AppDetail', () => {
   beforeEach(() => {
+    mockIsAdminUser = true;
+    mockInitialHashParams = {};
     jest.clearAllMocks();
     setPermissions({
       EditAll: true,
@@ -255,6 +300,113 @@ describe('AppDetail', () => {
     });
 
     expect(screen.getByTestId('mcp-config')).toBeInTheDocument();
+  });
+
+  it('adds the MCP connections and registered clients tabs for the MCP app', async () => {
+    await renderDetail({
+      name: 'McpApplication',
+      fullyQualifiedName: 'McpApplication',
+      scheduleType: ScheduleType.NoSchedule,
+    });
+
+    expect(tabNames()).toEqual([
+      'label.configuration',
+      'label.connection-plural',
+      'label.mcp-registered-clients',
+    ]);
+
+    fireEvent.click(
+      screen.getByRole('tab', { name: 'label.connection-plural' })
+    );
+
+    expect(await screen.findByTestId('mcp-connections')).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole('tab', { name: 'label.mcp-registered-clients' })
+    );
+
+    expect(await screen.findByTestId('mcp-clients')).toBeInTheDocument();
+    expect(McpClientsTable).toHaveBeenLastCalledWith(
+      { variant: 'muted' },
+      expect.anything()
+    );
+  });
+
+  it('opens the tab kept in the hash, and the first tab for one the app does not have', async () => {
+    mockInitialHashParams = { appTab: 'mcp-connections' };
+    const { unmount } = await renderDetail({
+      name: 'McpApplication',
+      fullyQualifiedName: 'McpApplication',
+      scheduleType: ScheduleType.NoSchedule,
+    });
+
+    expect(
+      screen.getByRole('tab', { name: 'label.connection-plural' })
+    ).toHaveAttribute('aria-selected', 'true');
+
+    unmount();
+    mockInitialHashParams = { appTab: 'mcp-connections' };
+    await renderDetail();
+
+    expect(screen.getByRole('tab', { name: 'label.schedule' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+  });
+
+  it('opens a bot from the connections tab inside the settings modal', async () => {
+    await renderDetail({
+      name: 'McpApplication',
+      fullyQualifiedName: 'McpApplication',
+      scheduleType: ScheduleType.NoSchedule,
+    });
+    fireEvent.click(
+      screen.getByRole('tab', { name: 'label.connection-plural' })
+    );
+    await screen.findByTestId('mcp-connections');
+    const { variant, onOpenBot } = jest.mocked(McpConnectionsTable).mock
+      .lastCall?.[0] as { variant: string; onOpenBot: (name: string) => void };
+
+    expect(variant).toBe('muted');
+
+    onOpenBot('my bot');
+
+    // Opening a view pushes, so Back returns to the MCP app.
+    expect(mockSetHash).toHaveBeenCalledWith('bots', 'my%20bot', undefined, {
+      push: true,
+    });
+  });
+
+  it('keeps the MCP connections and clients tabs while MCP is turned off', async () => {
+    await renderDetail({
+      name: 'McpApplication',
+      fullyQualifiedName: 'McpApplication',
+      scheduleType: ScheduleType.NoSchedule,
+      enabled: false,
+    });
+
+    expect(tabNames()).toEqual(
+      expect.arrayContaining([
+        'label.connection-plural',
+        'label.mcp-registered-clients',
+      ])
+    );
+  });
+
+  it('hides the MCP connections and clients tabs from a non-admin', async () => {
+    mockIsAdminUser = false;
+    await renderDetail({
+      name: 'McpApplication',
+      fullyQualifiedName: 'McpApplication',
+      scheduleType: ScheduleType.NoSchedule,
+    });
+
+    expect(
+      screen.queryByRole('tab', { name: 'label.connection-plural' })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('tab', { name: 'label.mcp-registered-clients' })
+    ).not.toBeInTheDocument();
   });
 
   it('lets an installed app plugin replace the tabs, as on the legacy page', async () => {

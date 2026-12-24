@@ -23,6 +23,10 @@ import { AxiosError } from 'axios';
 import DeleteModal from '../../../components/common/DeleteModal/DeleteModal';
 import UserPopOverCard from '../../../components/common/PopOverCard/UserPopOverCard';
 import { NO_DATA_PLACEHOLDER } from '../../../constants/constants';
+import {
+  ARTICLE_ANCHOR_PROPS,
+  QUICK_LINK_ANCHOR_PROPS,
+} from '../../../constants/KnowledgeCenter.constant';
 import { OwnerType } from '../../../enums/user.enum';
 
 import { FC, useCallback, useEffect, useMemo, useState } from 'react';
@@ -336,7 +340,7 @@ const KnowledgeCard: FC<KnowledgeCardProps> = ({
         className="tw:flex tw:flex-col tw:gap-2.5 tw:px-5 tw:py-4.5"
         data-testid={isQuickLink ? 'knowledge-link' : 'knowledge-page-link'}
         style={{ textDecoration: 'none', color: 'inherit' }}
-        target={isQuickLink ? '_blank' : '_self'}
+        {...(isQuickLink ? QUICK_LINK_ANCHOR_PROPS : ARTICLE_ANCHOR_PROPS)}
         to={path}
         onClick={handleQuickLinkRecentView}>
         {/* Row 1: title + timestamp */}

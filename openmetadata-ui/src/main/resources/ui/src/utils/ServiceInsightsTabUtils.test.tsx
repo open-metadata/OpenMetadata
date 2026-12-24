@@ -12,9 +12,11 @@
  */
 
 import { SystemChartType } from '../enums/DataInsight.enum';
+import { EntityType } from '../enums/entity.enum';
 import { DataInsightCustomChartResult } from '../rest/DataInsightAPI';
 import {
   filterDistributionChartItem,
+  getAssetsByServiceType,
   getPlatformInsightsChartDataFormattingMethod,
 } from './ServiceInsightsTabPureUtils';
 import { getFormattedTotalAssetsDataFromSocketData } from './ServiceInsightsTabUtils';
@@ -241,6 +243,28 @@ describe('ServiceInsightsTabUtils', () => {
 
       expect(result).toBeInstanceOf(Array);
       expect(result.length).toBeGreaterThan(0);
+    });
+
+    it('should count a search service by its search indexes', () => {
+      const searchSocketData: DataInsightCustomChartResult = {
+        results: [{ count: 7, group: 'searchIndex', term: 'term1', day: 1 }],
+      };
+
+      const result = getFormattedTotalAssetsDataFromSocketData(
+        searchSocketData,
+        'searchServices'
+      );
+
+      expect(result).toHaveLength(1);
+      expect(result[0].value).toBe(7);
+    });
+  });
+
+  describe('getAssetsByServiceType', () => {
+    it('should return the search index asset type for search services', () => {
+      expect(getAssetsByServiceType('searchServices')).toEqual([
+        EntityType.SEARCH_INDEX,
+      ]);
     });
   });
 });

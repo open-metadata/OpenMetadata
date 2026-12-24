@@ -408,12 +408,18 @@ export function resetBackendSyncState(): void {
   serverKnown = {};
 }
 
-// Hook to easily access current user's preferences
-export const useCurrentUserPreferences = () => {
+/**
+ * Saves the current user's preferences without subscribing to them, for
+ * callers that only write (a toggle on every page shouldn't re-render on
+ * each recent-view write).
+ */
+export const useSetCurrentUserPreference = () => {
   const currentUser = useApplicationStore((state) => state.currentUser);
-  const { preferences, setUserPreference } = usePersistentStorage();
   const userName = currentUser?.name;
   const currentUserId = currentUser?.id;
+  const setUserPreference = usePersistentStorage(
+    (state) => state.setUserPreference
+  );
 
   // Memoized (deps: userName, currentUserId, stable store action) so
   // consumers such as usePaging, which capture setPreference in the
@@ -438,6 +444,16 @@ export const useCurrentUserPreferences = () => {
     },
     [userName, currentUserId, setUserPreference]
   );
+
+  return setPreference;
+};
+
+// Hook to easily access current user's preferences
+export const useCurrentUserPreferences = () => {
+  const currentUser = useApplicationStore((state) => state.currentUser);
+  const userName = currentUser?.name;
+  const preferences = usePersistentStorage((state) => state.preferences);
+  const setPreference = useSetCurrentUserPreference();
 
   const resolvedPreferences = useMemo(
     () =>

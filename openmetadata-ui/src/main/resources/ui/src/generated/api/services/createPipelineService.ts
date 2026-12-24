@@ -428,6 +428,11 @@ export interface AirflowConnectionObject {
      */
     environmentId?: string;
     /**
+     * Microsoft Fabric REST API base URL. Change it only for a workspace with workspace-level
+     * private link.
+     */
+    apiEndpoint?: string;
+    /**
      * Azure Active Directory authority URI. Defaults to https://login.microsoftonline.com/
      */
     authorityUri?: string;
@@ -1458,6 +1463,12 @@ export interface DatabaseConnectionClass {
      * Password to connect to MSSQL.
      */
     password?: string;
+    /**
+     * Table or view to read lineage and usage query history from, instead of Query Store or the
+     * plan-cache DMVs. It must expose the columns database_name, query_text, start_time,
+     * end_time, duration, schema_name, query_type, user_name and aborted.
+     */
+    queryHistoryTable?: string;
     /**
      * Regex to only include/exclude schemas that matches the pattern.
      */

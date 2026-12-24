@@ -50,6 +50,7 @@ import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.tests.mcp.McpTestUtils;
 import org.openmetadata.it.util.CustomPropertyTestSupport;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SearchDocs;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.CreateBot;
 import org.openmetadata.schema.api.ai.CreateAIGovernancePolicy;
@@ -563,6 +564,32 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
     assertTrue(
         fetched.getTeams().stream().anyMatch(team -> department.getId().equals(team.getId())),
         "The existing legacy department membership must be retained");
+  }
+
+  /** SCIM links a user to the identity provider through externalId and scimUserName. */
+  @Test
+  void test_scimIdentityIsStoredAndKeptByPut(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    User user = createEntity(createRequest(ns.prefix("scimIdentityUser"), ns));
+    String userPath = "/v1/users/" + user.getId();
+
+    ArrayNode link = PATCH_MAPPER.createArrayNode();
+    link.addObject().put("op", "add").put("path", "/externalId").put("value", "idp-user-1");
+    link.addObject().put("op", "add").put("path", "/scimUserName").put("value", "idp@example.com");
+    client.getHttpClient().executeForString(HttpMethod.PATCH, userPath, link);
+    User linked = client.users().get(user.getId().toString());
+    assertEquals("idp-user-1", linked.getExternalId());
+    assertEquals("idp@example.com", linked.getScimUserName());
+
+    CreateUser put =
+        createRequest(user.getName(), ns)
+            .withEmail(user.getEmail())
+            .withDescription("edited by PUT");
+    client.getHttpClient().execute(HttpMethod.PUT, "/v1/users", put, User.class);
+    User afterPut = client.users().get(user.getId().toString());
+    assertEquals("edited by PUT", afterPut.getDescription());
+    assertEquals("idp-user-1", afterPut.getExternalId());
+    assertEquals("idp@example.com", afterPut.getScimUserName());
   }
 
   private static void seedLegacyTeamMembership(Team team, User user) {
@@ -3759,6 +3786,15 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
           Set.of(persona.getId()), referenceIds(imported.getPersonas()), importer.getKey());
       assertEquals(persona.getId(), imported.getDefaultPersona().getId(), importer.getKey());
       assertEquals(Set.of(domain.getId()), referenceIds(imported.getDomains()), importer.getKey());
+      SearchDocs.awaitDocAsserted(
+          "user_search_index",
+          user.getId(),
+          doc -> {
+            assertEquals("imported", doc.path("description").asText());
+            assertEquals(1, doc.path("personas").size(), importer.getKey());
+            assertEquals(
+                persona.getId().toString(), doc.path("defaultPersona").path("id").asText());
+          });
     }
   }
 

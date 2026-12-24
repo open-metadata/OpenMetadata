@@ -102,13 +102,6 @@ const TestSuiteDetailsPage = withPageSuspenseFallback(
   )
 );
 
-const AddCustomProperty = withPageSuspenseFallback(
-  React.lazy(
-    () =>
-      import('../Settings/CustomProperty/AddCustomProperty/AddCustomProperty')
-  )
-);
-
 const MarketPlacePage = withPageSuspenseFallback(
   React.lazy(() => import('../../pages/MarketPlacePage/MarketPlacePage'))
 );
@@ -339,6 +332,14 @@ const ColumnBulkOperationsPage = withPageSuspenseFallback(
 
 const AuthenticatedAppRouter: FunctionComponent = () => {
   const { permissions } = usePermissionProvider();
+  const workflowViewPermission = useMemo(
+    () =>
+      userPermissions.hasViewPermissions(
+        ResourceEntity.WORKFLOW_DEFINITION,
+        permissions
+      ),
+    [permissions]
+  );
   const { t } = useTranslation();
   const { plugins } = useApplicationsProvider();
 
@@ -392,7 +393,7 @@ const AuthenticatedAppRouter: FunctionComponent = () => {
       />
       <Route
         element={
-          <AdminProtectedRoute>
+          <AdminProtectedRoute hasPermission={workflowViewPermission}>
             <WorkflowsListPage />
           </AdminProtectedRoute>
         }
@@ -400,7 +401,7 @@ const AuthenticatedAppRouter: FunctionComponent = () => {
       />
       <Route
         element={
-          <AdminProtectedRoute>
+          <AdminProtectedRoute hasPermission={workflowViewPermission}>
             <WorkflowBuilderPage />
           </AdminProtectedRoute>
         }
@@ -530,10 +531,6 @@ const AuthenticatedAppRouter: FunctionComponent = () => {
       <Route element={<BotDetailsPage />} path={ROUTES.BOTS_PROFILE} />
       <Route element={<TaskDetailsPage />} path={ROUTES.TASK_DETAIL} />
       <Route
-        element={<AddCustomProperty />}
-        path={ROUTES.ADD_CUSTOM_PROPERTY}
-      />
-      <Route
         element={
           <RequestDescriptionPage
             pageTitle={t('message.request-description')}
@@ -574,53 +571,18 @@ const AuthenticatedAppRouter: FunctionComponent = () => {
         path={ROUTES.TEST_SUITES_EDIT_INGESTION}
       />
       <Route
-        element={
-          <AdminProtectedRoute
-            hasPermission={userPermissions.hasViewPermissions(
-              ResourceEntity.TEST_SUITE,
-              permissions
-            )}>
-            <DataQualityPage pageTitle={t('label.data-quality')} />
-          </AdminProtectedRoute>
-        }
+        element={<DataQualityPage pageTitle={t('label.data-quality')} />}
         path={ROUTES.DATA_QUALITY_WITH_SUB_TAB}
       />
       <Route
-        element={
-          <AdminProtectedRoute
-            hasPermission={userPermissions.hasViewPermissions(
-              ResourceEntity.TEST_SUITE,
-              permissions
-            )}>
-            <DataQualityPage pageTitle={t('label.data-quality')} />
-          </AdminProtectedRoute>
-        }
+        element={<DataQualityPage pageTitle={t('label.data-quality')} />}
         path={ROUTES.DATA_QUALITY_WITH_TAB}
       />
       <Route
-        element={
-          <AdminProtectedRoute
-            hasPermission={userPermissions.hasViewPermissions(
-              ResourceEntity.TEST_SUITE,
-              permissions
-            )}>
-            <DataQualityPage pageTitle={t('label.data-quality')} />
-          </AdminProtectedRoute>
-        }
+        element={<DataQualityPage pageTitle={t('label.data-quality')} />}
         path={ROUTES.DATA_QUALITY}
       />
-      <Route
-        element={
-          <AdminProtectedRoute
-            hasPermission={userPermissions.hasViewPermissions(
-              ResourceEntity.TEST_CASE,
-              permissions
-            )}>
-            <IncidentManagerPage />
-          </AdminProtectedRoute>
-        }
-        path={ROUTES.INCIDENT_MANAGER}
-      />
+      <Route element={<IncidentManagerPage />} path={ROUTES.INCIDENT_MANAGER} />
       <Route
         element={
           <AdminProtectedRoute
@@ -655,43 +617,19 @@ const AuthenticatedAppRouter: FunctionComponent = () => {
         ROUTES.TEST_CASE_DIMENSIONS_WITH_TAB,
       ].map((route) => (
         <Route
-          element={
-            <AdminProtectedRoute
-              hasPermission={userPermissions.hasViewPermissions(
-                ResourceEntity.TEST_CASE,
-                permissions
-              )}>
-              <IncidentManagerDetailPage />
-            </AdminProtectedRoute>
-          }
+          element={<IncidentManagerDetailPage />}
           key={route}
           path={route}
         />
       ))}
 
       <Route
-        element={
-          <AdminProtectedRoute
-            hasPermission={userPermissions.hasViewPermissions(
-              ResourceEntity.TEST_CASE,
-              permissions
-            )}>
-            <TestCaseVersionPage />
-          </AdminProtectedRoute>
-        }
+        element={<TestCaseVersionPage />}
         path={ROUTES.TEST_CASE_VERSION}
       />
 
       <Route
-        element={
-          <AdminProtectedRoute
-            hasPermission={userPermissions.hasViewPermissions(
-              ResourceEntity.TEST_CASE,
-              permissions
-            )}>
-            <TestCaseVersionPage />
-          </AdminProtectedRoute>
-        }
+        element={<TestCaseVersionPage />}
         path={ROUTES.TEST_CASE_DETAILS_WITH_TAB_VERSION}
       />
       <Route

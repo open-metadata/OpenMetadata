@@ -140,6 +140,7 @@ import org.openmetadata.service.fernet.Fernet;
 import org.openmetadata.service.governance.approval.ChangeRequestRecoveryScheduler;
 import org.openmetadata.service.governance.workflows.OntologyReviewReconciler;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
+import org.openmetadata.service.governance.workflows.inheritance.InheritedChangeFanOut;
 import org.openmetadata.service.jdbi3.BulkExecutor;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityCacheRepair;
@@ -241,6 +242,7 @@ import org.openmetadata.service.socket.SocketAddressFilter;
 import org.openmetadata.service.socket.WebSocketManager;
 import org.openmetadata.service.swagger.SwaggerBundle;
 import org.openmetadata.service.swagger.SwaggerBundleConfiguration;
+import org.openmetadata.service.tasks.DerivedAssigneeRefreshJob;
 import org.openmetadata.service.util.AsyncService;
 import org.openmetadata.service.util.CustomParameterNameProvider;
 import org.openmetadata.service.util.PerRequestContextCleanupFilter;
@@ -369,6 +371,7 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
     Entity.setJobDAO(jdbi.onDemand(JobDAO.class));
     Entity.setJdbi(jdbi);
     CsvAsyncJobManager.initialize(jdbi.onDemand(JobDAO.class));
+    CsvAsyncJobManager.configureLimits(catalogConfig.getBackgroundJobLimitsConfiguration());
 
     // Initialize bulk operation executor
     BulkExecutor.initialize(catalogConfig.getBulkOperationConfiguration());
@@ -619,6 +622,8 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
         OntologyPackInstallJobManager.HANDLER_NAME, OntologyPackInstallJobHandler.createDefault());
     registry.register(new ContextMemoryExtractionJobHandler());
     registry.register(new MemoryGlossaryDerivationJobHandler());
+    registry.register(new InheritedChangeFanOut());
+    registry.register(new DerivedAssigneeRefreshJob());
     return registry;
   }
 
@@ -852,7 +857,7 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
   }
 
   private void registerHealthCheck(Environment environment) {
-    // Liveness probe target — pure process-aliveness, intentionally NOT coupled to
+    // Liveness probe target — in-process state only, intentionally NOT coupled to
     // any downstream system. See OpenMetadataServerHealthCheck for the design rationale.
     environment
         .healthChecks()

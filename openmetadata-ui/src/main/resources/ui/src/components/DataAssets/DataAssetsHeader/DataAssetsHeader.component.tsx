@@ -35,7 +35,7 @@ import {
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
-import { get, isEmpty, isUndefined } from 'lodash';
+import { get, isEmpty, isUndefined, noop } from 'lodash';
 import { ServiceTypes } from 'Models';
 import QueryString from 'qs';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -66,7 +66,6 @@ import { EntityStatus } from '../../../generated/entity/data/glossaryTerm';
 import { Table } from '../../../generated/entity/data/table';
 import { Operation } from '../../../generated/entity/policies/policy';
 import { EntityReference } from '../../../generated/type/entityReference';
-import { LifeCycle } from '../../../generated/type/lifeCycle';
 import { Style } from '../../../generated/type/schema';
 import { useEntityDataContract } from '../../../hooks/governance/dataContract/useEntityDataContract';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
@@ -82,16 +81,9 @@ import { triggerOnDemandApp } from '../../../rest/applicationAPI';
 import { getDataQualityLineage } from '../../../rest/lineageAPI';
 import { getContainerAncestors } from '../../../rest/storageAPI';
 import {
-  ExtraInfoLabel,
   getDataAssetsHeaderInfo,
   HeaderDotSeparator,
-  isRecordedLifeCycleTimestamp,
 } from '../../../utils/DataAssetsHeader.utils';
-import {
-  DATE_TIME_12_HOUR_FORMAT,
-  formatDateTime,
-  formatDateTimeLong,
-} from '../../../utils/date-time/DateTimeUtils';
 import EntityLink from '../../../utils/EntityLink';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { getEntityFeedLink } from '../../../utils/EntityPureUtils';
@@ -120,6 +112,7 @@ import RetentionPeriod from '../../Database/RetentionPeriod/RetentionPeriod.comp
 import ContractLatestResultBadge from '../../DataContract/ContractLatestResultBadge/ContractLatestResultBadge';
 import { EntityPageTitle } from '../../Entity/EntityPageTitle/EntityPageTitle';
 import { EntityStatusBadge } from '../../Entity/EntityStatusBadge/EntityStatusBadge.component';
+import { useLifecycleManageMenu } from '../../Entity/EntityStatusBadge/useLifecycleManageMenu';
 import { LearningIcon } from '../../Learning/LearningIcon/LearningIcon.component';
 import IconColorModal from '../../Modals/IconColorModal/IconColorModal';
 import ChangeRequestsIndicator from '../../PendingChanges/ChangeRequestsIndicator.component';
@@ -133,8 +126,24 @@ import {
   DataAssetsWithFollowersField,
   EntitiesWithDomainField,
 } from './DataAssetsHeader.interface';
+import {
+  lifecycleRequestsOrNone,
+  lifecycleStatusOf,
+  listOrEmpty,
+} from './DataAssetsHeader.utils';
 import { FollowStarIcon } from './FollowStarIcon.component';
 import { StatItem } from './StatItem.component';
+import { TableUsageStrip } from './TableUsageStrip';
+
+/** A table's usage summary when its viewer may see usage; else none, so no strip. */
+const getShownTableUsage = (
+  entityType: EntityType,
+  dataAsset: DataAssetsHeaderProps['dataAsset'],
+  showsUsage: boolean
+) =>
+  entityType === EntityType.TABLE && showsUsage
+    ? (dataAsset as Table).usageSummary
+    : undefined;
 
 // Extracted so the boolean short-circuits live in their own complexity scope
 // instead of DataAssetsHeader's render body.
@@ -185,6 +194,7 @@ export const DataAssetsHeader = ({
   onProfilerSettingUpdate,
   onUpdateRetentionPeriod,
   extraDropdownContent,
+  lifecycleRequests,
   badge,
   headerActions,
   isDqAlertSupported = false,
@@ -287,6 +297,7 @@ export const DataAssetsHeader = ({
         dataAsset.fullyQualifiedName ?? '',
         {
           upstreamDepth: 1,
+          type: entityType,
         }
       );
 
@@ -298,7 +309,7 @@ export const DataAssetsHeader = ({
     } catch {
       setDqFailureCount(0);
     }
-  }, [isDqAlertSupported, dataAsset.fullyQualifiedName]);
+  }, [isDqAlertSupported, dataAsset.fullyQualifiedName, entityType]);
 
   const statusBadge = useMemo(() => {
     const shouldShowStatus =
@@ -313,11 +324,21 @@ export const DataAssetsHeader = ({
         entityId={dataAsset.id}
         entityType={entityType}
         fqn={dataAsset.fullyQualifiedName}
+        requestTaskId={lifecycleRequests?.pending?.taskId}
+        requestedStage={lifecycleRequests?.pending?.stage}
         showDivider={false}
         status={entityStatus}
       />
     ) : null;
-  }, [entityType, dataAsset]);
+  }, [entityType, dataAsset, lifecycleRequests]);
+
+  // The menu closes itself on an action, so the hook has nothing to close.
+  const lifecycleMenu = useLifecycleManageMenu(
+    lifecycleStatusOf(dataAsset),
+    lifecycleRequestsOrNone(lifecycleRequests),
+    noop,
+    getEntityName(dataAsset)
+  );
 
   const dqFailureAlert = useMemo(() => {
     const shouldRender =
@@ -792,30 +813,6 @@ export const DataAssetsHeader = ({
     );
   };
 
-  // lifeCycle.updated is when the asset last changed at its source, set by
-  // ingestion from the source's metadata or the usage workflow's query log; it
-  // is not when the entity was edited in OpenMetadata.
-  const renderSourceUpdatedAt = () => {
-    const sourceUpdatedAt = (dataAsset as { lifeCycle?: LifeCycle }).lifeCycle
-      ?.updated?.timestamp;
-
-    if (!isRecordedLifeCycleTimestamp(sourceUpdatedAt)) {
-      return null;
-    }
-
-    return (
-      <>
-        <HeaderDotSeparator />
-        <ExtraInfoLabel
-          dataTestId="source-updated-at"
-          label={t('label.updated-at-source')}
-          tooltip={formatDateTime(sourceUpdatedAt)}
-          value={formatDateTimeLong(sourceUpdatedAt, DATE_TIME_12_HOUR_FORMAT)}
-        />
-      </>
-    );
-  };
-
   const renderFollowAndVoteStats = () => {
     const followLabel = t(`label.${isFollowing ? 'un-follow' : 'follow'}`);
 
@@ -913,7 +910,10 @@ export const DataAssetsHeader = ({
       entityId={dataAsset.id}
       entityName={dataAsset.name}
       entityType={entityType}
-      extraDropdownContent={extraDropdownContent}
+      extraDropdownContent={[
+        ...listOrEmpty(extraDropdownContent),
+        ...lifecycleMenu.items,
+      ]}
       hardDeleteMessagePostFix={hardDeleteMessagePostFix}
       isRecursiveDelete={isRecursiveDelete}
       softDeleteMessagePostFix={softDeleteMessagePostFix}
@@ -1174,6 +1174,7 @@ export const DataAssetsHeader = ({
 
   return (
     <>
+      {lifecycleMenu.modals}
       <div
         className={classNames(
           'tw:relative tw:flex tw:flex-col tw:gap-5 tw:rounded-xl tw:border tw:border-border-secondary tw:bg-surface tw:p-5',
@@ -1245,8 +1246,15 @@ export const DataAssetsHeader = ({
           {renderRetentionAndMetricSection()}
 
           {extraInfo}
-          {renderSourceUpdatedAt()}
         </div>
+
+        <TableUsageStrip
+          usageSummary={getShownTableUsage(
+            entityType,
+            dataAsset,
+            isCustomizedView || flags.canViewUsage
+          )}
+        />
       </div>
 
       {renderFooterOverlays()}

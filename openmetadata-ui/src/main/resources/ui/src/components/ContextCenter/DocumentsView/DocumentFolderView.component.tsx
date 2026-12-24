@@ -313,8 +313,8 @@ const FolderTreeItem = ({
   } = deriveFolderFilesState({ folderState, isExpanded, isFolderLoading });
   const toggleLabel =
     isFolderFilesExpanded && !hasMore
-      ? t('label.show-less')
-      : t('label.view-more');
+      ? t('label.show-less-lowercase')
+      : t('label.show-more-lowercase');
 
   return (
     <Tree.Item

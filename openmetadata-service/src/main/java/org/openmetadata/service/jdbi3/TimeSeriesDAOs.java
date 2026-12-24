@@ -19,7 +19,6 @@ import static org.openmetadata.schema.type.Relationship.OWNS;
 import static org.openmetadata.service.jdbi3.locator.ConnectionType.MYSQL;
 import static org.openmetadata.service.jdbi3.locator.ConnectionType.POSTGRES;
 
-import com.fasterxml.jackson.core.type.TypeReference;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -40,7 +39,6 @@ import org.jdbi.v3.sqlobject.config.RegisterRowMapper;
 import org.jdbi.v3.sqlobject.customizer.Bind;
 import org.jdbi.v3.sqlobject.customizer.BindList;
 import org.jdbi.v3.sqlobject.customizer.BindMap;
-import org.jdbi.v3.sqlobject.customizer.BindMethods;
 import org.jdbi.v3.sqlobject.customizer.Define;
 import org.jdbi.v3.sqlobject.statement.SqlQuery;
 import org.jdbi.v3.sqlobject.statement.SqlUpdate;
@@ -48,7 +46,6 @@ import org.jdbi.v3.sqlobject.statement.UseRowMapper;
 import org.openmetadata.schema.analytics.WebAnalyticEvent;
 import org.openmetadata.schema.dataInsight.DataInsightChart;
 import org.openmetadata.schema.dataInsight.custom.DataInsightCustomChart;
-import org.openmetadata.schema.entity.data.PipelineStatus;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.tests.DataQualityDimension;
 import org.openmetadata.schema.tests.TestCase;
@@ -58,7 +55,6 @@ import org.openmetadata.schema.tests.type.IncidentGroupBy;
 import org.openmetadata.schema.tests.type.TestCaseResolutionStatusTypes;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.Relationship;
-import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlQuery;
@@ -94,6 +90,9 @@ public interface TimeSeriesDAOs {
 
   @CreateSqlObject
   EntityExtensionTimeSeriesDAO entityExtensionTimeSeriesDao();
+
+  @CreateSqlObject
+  PipelineStatusTimeSeriesDAO pipelineStatusTimeSeriesDao();
 
   @CreateSqlObject
   AppsDataStore appStoreDAO();
@@ -663,6 +662,46 @@ public interface TimeSeriesDAOs {
         @Define("pageOrder") String pageOrder,
         @Bind("offset") int offset);
 
+    /** Re-pointed at the active sort key for the same reason as {@link #getCursorAtOffset}. */
+    @Override
+    default CursorRow getCursorAfter(
+        ListFilter filter, String afterName, String afterId, int offset) {
+      SortSql sort = resolveSortSql(filter);
+
+      return getCursorAfterBySortKey(
+          getTableName(),
+          filter.getQueryParams(),
+          filter.getCondition(),
+          sort.sortKey(),
+          keysetCondition(sort.sortKey(), sort.afterCmp(), Cursor.after(afterId)),
+          sort.pageOrder(),
+          afterName,
+          afterId,
+          offset);
+    }
+
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT <sortKey> AS name, id FROM <table> <cond> <keysetCond> "
+                + "ORDER BY 1 <pageOrder>,2 LIMIT 1 OFFSET :offset",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT <sortKey> AS name, id FROM <table> <cond> <keysetCond> "
+                + "ORDER BY 1 <pageOrder>,2 LIMIT 1 OFFSET :offset",
+        connectionType = POSTGRES)
+    @RegisterRowMapper(EntityDAO.CursorRowMapper.class)
+    CursorRow getCursorAfterBySortKey(
+        @Define("table") String table,
+        @BindMap Map<String, ?> params,
+        @Define("cond") String cond,
+        @Define("sortKey") String sortKey,
+        @Define("keysetCond") String keysetCond,
+        @Define("pageOrder") String pageOrder,
+        @Bind("afterName") String afterName,
+        @Bind("afterId") String afterId,
+        @Bind("offset") int offset);
+
     @ConnectionAwareSqlQuery(
         value = "SELECT count(<nameHashColumn>) FROM <table> <mysqlCond>",
         connectionType = MYSQL)
@@ -910,577 +949,10 @@ public interface TimeSeriesDAOs {
   }
 
   interface EntityExtensionTimeSeriesDAO extends EntityTimeSeriesDAO {
-    record PipelineStatusFilter(
-        Long startTs,
-        Long endTs,
-        String statusesJson,
-        String taskNamePattern,
-        Long minDuration,
-        Long maxDuration,
-        Long beforeTs,
-        Long afterTs) {
-      static PipelineStatusFilter fromRequest(
-          Long startTs,
-          Long endTs,
-          String statuses,
-          String search,
-          Long minDuration,
-          Long maxDuration,
-          Long beforeTs,
-          Long afterTs) {
-        return new PipelineStatusFilter(
-            startTs,
-            endTs,
-            buildStatusesJson(statuses),
-            buildTaskNamePattern(search),
-            minDuration,
-            maxDuration,
-            beforeTs,
-            afterTs);
-      }
-
-      private static String buildStatusesJson(String statuses) {
-        return nullOrEmpty(statuses)
-            ? null
-            : JsonUtils.pojoToJson(Arrays.stream(statuses.split(",")).map(String::trim).toList());
-      }
-
-      private static String buildTaskNamePattern(String search) {
-        return nullOrEmpty(search)
-            ? null
-            : "%"
-                + search
-                    .toLowerCase(Locale.ROOT)
-                    .replace("!", "!!")
-                    .replace("%", "!%")
-                    .replace("_", "!_")
-                + "%";
-      }
-    }
-
-    String PIPELINE_DURATION_FILTER =
-        """
-        AND (:taskNamePattern IS NULL OR task_timings.matched > 0)
-        AND ((:minDuration IS NULL AND :maxDuration IS NULL) OR (
-          task_timings.maxEnd >= task_timings.minStart
-          AND (:minDuration IS NULL OR task_timings.maxEnd - task_timings.minStart >= :minDuration)
-          AND (:maxDuration IS NULL OR task_timings.maxEnd - task_timings.minStart <= :maxDuration)
-        ))
-        """;
-    String MYSQL_FILTERED_PIPELINE_STATUSES =
-        """
-        FROM entity_extension_time_series history
-        LEFT JOIN LATERAL (
-          SELECT COUNT(*) matched, MIN(task.startTime) minStart, MAX(task.endTime) maxEnd
-          FROM JSON_TABLE(history.json, '$.taskStatus[*]' COLUMNS (
-            name TEXT PATH '$.name',
-            startTime BIGINT PATH '$.startTime',
-            endTime BIGINT PATH '$.endTime'
-          )) task
-          WHERE (:taskNamePattern IS NOT NULL OR :minDuration IS NOT NULL OR :maxDuration IS NOT NULL)
-            AND (:taskNamePattern IS NULL
-              OR LOWER(task.name) COLLATE utf8mb4_bin LIKE :taskNamePattern ESCAPE '!')
-        ) task_timings ON TRUE
-        WHERE history.entityFQNHash = :entityFQNHash
-          AND history.extension = 'pipeline.pipelineStatus'
-          AND history.timestamp >= :startTs AND history.timestamp <= :endTs
-          AND (:statusesJson IS NULL
-            OR JSON_CONTAINS(CAST(:statusesJson AS JSON), JSON_EXTRACT(history.json, '$.executionStatus')))
-        """
-            + PIPELINE_DURATION_FILTER;
-    String POSTGRES_FILTERED_PIPELINE_STATUSES =
-        """
-        FROM entity_extension_time_series history
-        LEFT JOIN LATERAL (
-          SELECT COUNT(*) matched,
-            MIN((task.value->>'startTime')::bigint) minStart,
-            MAX((task.value->>'endTime')::bigint) maxEnd
-          FROM jsonb_array_elements(
-            COALESCE(NULLIF(history.json->'taskStatus', 'null'::jsonb), '[]'::jsonb)
-          ) task(value)
-          WHERE (:taskNamePattern IS NOT NULL OR :minDuration IS NOT NULL OR :maxDuration IS NOT NULL)
-            AND (:taskNamePattern IS NULL
-              OR LOWER(task.value->>'name') COLLATE "C" LIKE :taskNamePattern ESCAPE '!')
-        ) task_timings ON TRUE
-        WHERE history.entityFQNHash = :entityFQNHash
-          AND history.extension = 'pipeline.pipelineStatus'
-          AND history.timestamp >= :startTs AND history.timestamp <= :endTs
-          AND (:statusesJson IS NULL
-            OR CAST(:statusesJson AS jsonb) @> jsonb_build_array(history.json->>'executionStatus'))
-        """
-            + PIPELINE_DURATION_FILTER;
-    String MYSQL_PIPELINE_STATUS_SELECT =
-        """
-        SELECT history.json, CASE WHEN :taskNamePattern IS NULL THEN NULL ELSE (
-          SELECT JSON_ARRAYAGG(task.taskIndex)
-          FROM JSON_TABLE(history.json, '$.taskStatus[*]' COLUMNS (
-            taskIndex FOR ORDINALITY, name TEXT PATH '$.name'
-          )) task
-          WHERE LOWER(task.name) COLLATE utf8mb4_bin LIKE :taskNamePattern ESCAPE '!'
-        ) END taskIndexes
-        """;
-    String POSTGRES_PIPELINE_STATUS_SELECT =
-        """
-        SELECT history.json, CASE WHEN :taskNamePattern IS NULL THEN NULL ELSE (
-          SELECT jsonb_agg(task.taskIndex)
-          FROM jsonb_array_elements(
-            COALESCE(NULLIF(history.json->'taskStatus', 'null'::jsonb), '[]'::jsonb)
-          ) WITH ORDINALITY task(value, taskIndex)
-          WHERE LOWER(task.value->>'name') COLLATE "C" LIKE :taskNamePattern ESCAPE '!'
-        ) END taskIndexes
-        """;
-    String PIPELINE_STATUS_PAGE =
-        """
-        AND (:beforeTs IS NULL OR history.timestamp > :beforeTs)
-        AND (:afterTs IS NULL OR history.timestamp < :afterTs)
-        ORDER BY history.timestamp DESC LIMIT :limit
-        """;
-
-    /**
-     * The runtime of the run in row {@code eets}, null unless positive. The observability average and
-     * the runtime trend both select it, so the two agree
-     * (ADR:2026-11-06-pipeline-run-runtime-has-one-sql-definition).
-     */
-    String MYSQL_RUN_RUNTIME =
-        """
-        NULLIF(GREATEST(COALESCE(
-          (SELECT MAX(task.endTime) - MIN(task.startTime)
-            FROM JSON_TABLE(eets.json, '$.taskStatus[*]' COLUMNS (
-              startTime BIGINT PATH '$.startTime',
-              endTime BIGINT PATH '$.endTime'
-            )) task
-            WHERE task.startTime IS NOT NULL AND task.endTime IS NOT NULL),
-          JSON_EXTRACT(eets.json, '$.endTime') - eets.timestamp), 0), 0)
-        """;
-
-    String POSTGRES_RUN_RUNTIME =
-        """
-        NULLIF(GREATEST(COALESCE(
-          (SELECT MAX((task.value->>'endTime')::bigint) - MIN((task.value->>'startTime')::bigint)
-            FROM jsonb_array_elements(
-              COALESCE(NULLIF(eets.json->'taskStatus', 'null'::jsonb), '[]'::jsonb)
-            ) task(value)
-            WHERE task.value->>'startTime' IS NOT NULL AND task.value->>'endTime' IS NOT NULL),
-          (eets.json->>'endTime')::bigint - eets.timestamp), 0), 0)
-        """;
-    String PIPELINE_RUNS_BETWEEN =
-        """
-        FROM entity_extension_time_series eets
-        WHERE eets.entityFQNHash = :entityFQNHash
-          AND eets.extension = 'pipeline.pipelineStatus'
-          AND eets.timestamp >= :startTs AND eets.timestamp <= :endTs
-        """;
-
-    /** Null when no run in the range has a runtime. */
-    @ConnectionAwareSqlQuery(
-        value = "SELECT AVG(" + MYSQL_RUN_RUNTIME + ") " + PIPELINE_RUNS_BETWEEN,
-        connectionType = MYSQL)
-    @ConnectionAwareSqlQuery(
-        value = "SELECT AVG(" + POSTGRES_RUN_RUNTIME + ") " + PIPELINE_RUNS_BETWEEN,
-        connectionType = POSTGRES)
-    Double averagePipelineRuntime(
-        @BindFQN("entityFQNHash") String fqn,
-        @Bind("startTs") long startTs,
-        @Bind("endTs") long endTs);
-
-    @ConnectionAwareSqlQuery(
-        value = "SELECT COUNT(*) " + MYSQL_FILTERED_PIPELINE_STATUSES,
-        connectionType = MYSQL)
-    @ConnectionAwareSqlQuery(
-        value = "SELECT COUNT(*) " + POSTGRES_FILTERED_PIPELINE_STATUSES,
-        connectionType = POSTGRES)
-    int countPipelineStatuses(
-        @BindFQN("entityFQNHash") String fqn, @BindMethods PipelineStatusFilter filter);
-
-    @ConnectionAwareSqlQuery(
-        value =
-            MYSQL_PIPELINE_STATUS_SELECT + MYSQL_FILTERED_PIPELINE_STATUSES + PIPELINE_STATUS_PAGE,
-        connectionType = MYSQL)
-    @ConnectionAwareSqlQuery(
-        value =
-            POSTGRES_PIPELINE_STATUS_SELECT
-                + POSTGRES_FILTERED_PIPELINE_STATUSES
-                + PIPELINE_STATUS_PAGE,
-        connectionType = POSTGRES)
-    @RegisterRowMapper(PipelineStatusPageMapper.class)
-    List<PipelineStatus> listPipelineStatuses(
-        @BindFQN("entityFQNHash") String fqn,
-        @BindMethods PipelineStatusFilter filter,
-        @Bind("limit") int limit);
-
-    class PipelineStatusPageMapper implements RowMapper<PipelineStatus> {
-      @Override
-      public PipelineStatus map(ResultSet rs, StatementContext ctx) throws SQLException {
-        PipelineStatus status = JsonUtils.readValue(rs.getString("json"), PipelineStatus.class);
-        String indexesJson = rs.getString("taskIndexes");
-        if (indexesJson != null) {
-          List<Integer> indexes = JsonUtils.readValue(indexesJson, new TypeReference<>() {});
-          // SQL ordinality preserves task order without relying on JSON aggregate ordering.
-          status.setTaskStatus(
-              indexes.stream().sorted().map(i -> status.getTaskStatus().get(i - 1)).toList());
-        }
-        return status;
-      }
-    }
-
     @Override
     default String getTimeSeriesTableName() {
       return "entity_extension_time_series";
     }
-
-    @ConnectionAwareSqlQuery(
-        value =
-            "SELECT "
-                + "  DATE(FROM_UNIXTIME(eets.timestamp / 1000)) as date_key, "
-                + "  JSON_UNQUOTE(JSON_EXTRACT(eets.json, '$.executionStatus')) as status, "
-                + "  COUNT(*) as count "
-                + "FROM entity_extension_time_series eets "
-                + "INNER JOIN pipeline_entity pe ON eets.entityFQNHash = pe.fqnHash "
-                + "WHERE eets.extension = 'pipeline.pipelineStatus' "
-                + "  AND pe.deleted = 0 "
-                + "  AND eets.timestamp >= :startTs "
-                + "  AND eets.timestamp <= :endTs "
-                + "  <pipelineFqnFilter> "
-                + "  <serviceTypeFilter> "
-                + "  <serviceFilter> "
-                + "  <mysqlStatusFilter> "
-                + "  <domainFilter> "
-                + "  <ownerFilter> "
-                + "  <tierFilter> "
-                + "GROUP BY date_key, status "
-                + "ORDER BY date_key ASC",
-        connectionType = MYSQL)
-    @ConnectionAwareSqlQuery(
-        value =
-            "SELECT "
-                + "  DATE(TO_TIMESTAMP(eets.timestamp / 1000)) as date_key, "
-                + "  eets.json->>'executionStatus' as status, "
-                + "  COUNT(*) as count "
-                + "FROM entity_extension_time_series eets "
-                + "INNER JOIN pipeline_entity pe ON eets.entityFQNHash = pe.fqnHash "
-                + "WHERE eets.extension = 'pipeline.pipelineStatus' "
-                + "  AND pe.deleted = false "
-                + "  AND eets.timestamp >= :startTs "
-                + "  AND eets.timestamp <= :endTs "
-                + "  <pipelineFqnFilter> "
-                + "  <serviceTypeFilter> "
-                + "  <serviceFilter> "
-                + "  <postgresStatusFilter> "
-                + "  <domainFilter> "
-                + "  <ownerFilter> "
-                + "  <tierFilter> "
-                + "GROUP BY date_key, status "
-                + "ORDER BY date_key ASC",
-        connectionType = POSTGRES)
-    @RegisterRowMapper(SharedRowMappers.ExecutionTrendRowMapper.class)
-    List<SharedRowMappers.ExecutionTrendRow> getExecutionTrendData(
-        @Bind("startTs") Long startTs,
-        @Bind("endTs") Long endTs,
-        @Define("pipelineFqnFilter") String pipelineFqnFilter,
-        @Define("serviceTypeFilter") String serviceTypeFilter,
-        @Define("serviceFilter") String serviceFilter,
-        @Define("mysqlStatusFilter") String mysqlStatusFilter,
-        @Define("postgresStatusFilter") String postgresStatusFilter,
-        @Define("domainFilter") String domainFilter,
-        @Define("ownerFilter") String ownerFilter,
-        @Define("tierFilter") String tierFilter,
-        @Bind("psService") String psService,
-        @Bind("psServiceType") String psServiceType,
-        @Bind("psStatus") String psStatus,
-        @Bind("psTier") String psTier);
-
-    @ConnectionAwareSqlQuery(
-        value =
-            "WITH runtime_calc AS ( "
-                + "  SELECT "
-                + "    eets.*, "
-                + "    pe.fqnHash, "
-                + MYSQL_RUN_RUNTIME
-                + "    AS runtime "
-                + "  FROM entity_extension_time_series eets "
-                + "  INNER JOIN pipeline_entity pe ON eets.entityFQNHash = pe.fqnHash "
-                + "  WHERE eets.extension = 'pipeline.pipelineStatus' "
-                + "    AND pe.deleted = 0 "
-                + "    AND eets.timestamp >= :startTs "
-                + "    AND eets.timestamp <= :endTs "
-                + "    <pipelineFqnFilter> "
-                + "    <serviceTypeFilter> "
-                + "    <serviceFilter> "
-                + "    <mysqlStatusFilter> "
-                + "    <domainFilter> "
-                + "    <ownerFilter> "
-                + "    <tierFilter> "
-                + ") "
-                + "SELECT "
-                + "  DATE(FROM_UNIXTIME(timestamp / 1000)) as date_key, "
-                + "  MIN(timestamp) as first_timestamp, "
-                + "  MAX(runtime) as max_runtime, "
-                + "  MIN(runtime) as min_runtime, "
-                + "  AVG(runtime) as avg_runtime, "
-                + "  COUNT(DISTINCT fqnHash) as total_pipelines "
-                + "FROM runtime_calc "
-                + "WHERE runtime IS NOT NULL "
-                + "GROUP BY date_key "
-                + "ORDER BY date_key ASC",
-        connectionType = MYSQL)
-    @ConnectionAwareSqlQuery(
-        value =
-            "WITH runtime_calc AS ( "
-                + "  SELECT "
-                + "    eets.timestamp, "
-                + "    eets.json, "
-                + "    pe.fqnHash, "
-                + POSTGRES_RUN_RUNTIME
-                + "    AS runtime "
-                + "  FROM entity_extension_time_series eets "
-                + "  INNER JOIN pipeline_entity pe ON eets.entityFQNHash = pe.fqnHash "
-                + "  WHERE eets.extension = 'pipeline.pipelineStatus' "
-                + "    AND pe.deleted = false "
-                + "    AND eets.timestamp >= :startTs "
-                + "    AND eets.timestamp <= :endTs "
-                + "    <pipelineFqnFilter> "
-                + "    <serviceTypeFilter> "
-                + "    <serviceFilter> "
-                + "    <postgresStatusFilter> "
-                + "    <domainFilter> "
-                + "    <ownerFilter> "
-                + "    <tierFilter> "
-                + ") "
-                + "SELECT "
-                + "  DATE(TO_TIMESTAMP(timestamp / 1000)) as date_key, "
-                + "  MIN(timestamp) as first_timestamp, "
-                + "  MAX(runtime) as max_runtime, "
-                + "  MIN(runtime) as min_runtime, "
-                + "  AVG(runtime) as avg_runtime, "
-                + "  COUNT(DISTINCT fqnHash) as total_pipelines "
-                + "FROM runtime_calc "
-                + "WHERE runtime IS NOT NULL "
-                + "GROUP BY date_key "
-                + "ORDER BY date_key ASC",
-        connectionType = POSTGRES)
-    @RegisterRowMapper(SharedRowMappers.RuntimeTrendRowMapper.class)
-    List<SharedRowMappers.RuntimeTrendRow> getRuntimeTrendData(
-        @Bind("startTs") Long startTs,
-        @Bind("endTs") Long endTs,
-        @Define("pipelineFqnFilter") String pipelineFqnFilter,
-        @Define("serviceTypeFilter") String serviceTypeFilter,
-        @Define("serviceFilter") String serviceFilter,
-        @Define("mysqlStatusFilter") String mysqlStatusFilter,
-        @Define("postgresStatusFilter") String postgresStatusFilter,
-        @Define("domainFilter") String domainFilter,
-        @Define("ownerFilter") String ownerFilter,
-        @Define("tierFilter") String tierFilter,
-        @Bind("psService") String psService,
-        @Bind("psServiceType") String psServiceType,
-        @Bind("psStatus") String psStatus,
-        @Bind("psTier") String psTier);
-
-    @ConnectionAwareSqlQuery(
-        value =
-            "SELECT "
-                + "  JSON_UNQUOTE(JSON_EXTRACT(pe.json, '$.serviceType')) as service_type, "
-                + "  COUNT(*) as pipeline_count "
-                + "FROM pipeline_entity pe "
-                + "LEFT JOIN entity_extension_time_series eets "
-                + "  ON pe.fqnHash = eets.entityFQNHash "
-                + "  AND eets.extension = 'pipeline.pipelineStatus' "
-                + "WHERE pe.deleted = 0 "
-                + "  <serviceTypeFilter> "
-                + "  <serviceFilter> "
-                + "  <mysqlStatusFilter> "
-                + "  <domainFilter> "
-                + "  <ownerFilter> "
-                + "  <tierFilter> "
-                + "  <startTsFilter> "
-                + "  <endTsFilter> "
-                + "GROUP BY service_type",
-        connectionType = MYSQL)
-    @ConnectionAwareSqlQuery(
-        value =
-            "SELECT "
-                + "  pe.json->>'serviceType' as service_type, "
-                + "  COUNT(*) as pipeline_count "
-                + "FROM pipeline_entity pe "
-                + "LEFT JOIN entity_extension_time_series eets "
-                + "  ON pe.fqnHash = eets.entityFQNHash "
-                + "  AND eets.extension = 'pipeline.pipelineStatus' "
-                + "WHERE pe.deleted = false "
-                + "  <serviceTypeFilter> "
-                + "  <serviceFilter> "
-                + "  <postgresStatusFilter> "
-                + "  <domainFilter> "
-                + "  <ownerFilter> "
-                + "  <tierFilter> "
-                + "  <startTsFilter> "
-                + "  <endTsFilter> "
-                + "GROUP BY service_type",
-        connectionType = POSTGRES)
-    @RegisterRowMapper(SharedRowMappers.ServiceBreakdownRowMapper.class)
-    List<SharedRowMappers.ServiceBreakdownRow> getServiceBreakdown(
-        @Define("serviceTypeFilter") String serviceTypeFilter,
-        @Define("serviceFilter") String serviceFilter,
-        @Define("mysqlStatusFilter") String mysqlStatusFilter,
-        @Define("postgresStatusFilter") String postgresStatusFilter,
-        @Define("domainFilter") String domainFilter,
-        @Define("ownerFilter") String ownerFilter,
-        @Define("tierFilter") String tierFilter,
-        @Define("startTsFilter") String startTsFilter,
-        @Define("endTsFilter") String endTsFilter,
-        @Bind("psService") String psService,
-        @Bind("psServiceType") String psServiceType,
-        @Bind("psStatus") String psStatus,
-        @Bind("psTier") String psTier);
-
-    @ConnectionAwareSqlQuery(
-        value =
-            "SELECT "
-                + "  COUNT(DISTINCT pe.fqnHash) as total_pipelines, "
-                + "  COUNT(DISTINCT CASE WHEN eets.entityFQNHash IS NOT NULL THEN pe.fqnHash END) as active_pipelines, "
-                + "  COUNT(DISTINCT CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(eets.json, '$.executionStatus')) = 'Successful' THEN pe.fqnHash END) as successful_pipelines, "
-                + "  COUNT(DISTINCT CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(eets.json, '$.executionStatus')) = 'Failed' THEN pe.fqnHash END) as failed_pipelines "
-                + "FROM pipeline_entity pe "
-                + "LEFT JOIN entity_extension_time_series eets "
-                + "  ON pe.fqnHash = eets.entityFQNHash "
-                + "  AND eets.extension = 'pipeline.pipelineStatus' "
-                + "WHERE pe.deleted = 0 "
-                + "  <serviceTypeFilter> "
-                + "  <serviceFilter> "
-                + "  <mysqlStatusFilter> "
-                + "  <domainFilter> "
-                + "  <ownerFilter> "
-                + "  <tierFilter> "
-                + "  <startTsFilter> "
-                + "  <endTsFilter>",
-        connectionType = MYSQL)
-    @ConnectionAwareSqlQuery(
-        value =
-            "SELECT "
-                + "  COUNT(DISTINCT pe.fqnHash) as total_pipelines, "
-                + "  COUNT(DISTINCT CASE WHEN eets.entityFQNHash IS NOT NULL THEN pe.fqnHash END) as active_pipelines, "
-                + "  COUNT(DISTINCT CASE WHEN eets.json->>'executionStatus' = 'Successful' THEN pe.fqnHash END) as successful_pipelines, "
-                + "  COUNT(DISTINCT CASE WHEN eets.json->>'executionStatus' = 'Failed' THEN pe.fqnHash END) as failed_pipelines "
-                + "FROM pipeline_entity pe "
-                + "LEFT JOIN entity_extension_time_series eets "
-                + "  ON pe.fqnHash = eets.entityFQNHash "
-                + "  AND eets.extension = 'pipeline.pipelineStatus' "
-                + "WHERE pe.deleted = false "
-                + "  <serviceTypeFilter> "
-                + "  <serviceFilter> "
-                + "  <postgresStatusFilter> "
-                + "  <domainFilter> "
-                + "  <ownerFilter> "
-                + "  <tierFilter> "
-                + "  <startTsFilter> "
-                + "  <endTsFilter>",
-        connectionType = POSTGRES)
-    @RegisterRowMapper(SharedRowMappers.PipelineMetricsRowMapper.class)
-    SharedRowMappers.PipelineMetricsRow getPipelineMetricsData(
-        @Define("serviceTypeFilter") String serviceTypeFilter,
-        @Define("serviceFilter") String serviceFilter,
-        @Define("mysqlStatusFilter") String mysqlStatusFilter,
-        @Define("postgresStatusFilter") String postgresStatusFilter,
-        @Define("domainFilter") String domainFilter,
-        @Define("ownerFilter") String ownerFilter,
-        @Define("tierFilter") String tierFilter,
-        @Define("startTsFilter") String startTsFilter,
-        @Define("endTsFilter") String endTsFilter,
-        @Bind("psService") String psService,
-        @Bind("psServiceType") String psServiceType,
-        @Bind("psStatus") String psStatus,
-        @Bind("psTier") String psTier);
-
-    @ConnectionAwareSqlQuery(
-        value =
-            "SELECT pe.id, pe.json, "
-                + "(SELECT eets_inner.json FROM entity_extension_time_series eets_inner "
-                + " WHERE eets_inner.entityFQNHash = pe.fqnHash "
-                + " AND eets_inner.extension = 'pipeline.pipelineStatus' "
-                + " ORDER BY eets_inner.timestamp DESC LIMIT 1) as latest_status "
-                + "FROM pipeline_entity pe "
-                + "WHERE pe.deleted = 0 "
-                + "  <serviceFilter> "
-                + "  AND (:serviceType IS NULL OR JSON_UNQUOTE(JSON_EXTRACT(pe.json, '$.serviceType')) = :serviceType) "
-                + "  <domainFilter> "
-                + "  <ownerFilter> "
-                + "  <tierFilter> "
-                + "  AND (:search IS NULL OR pe.name LIKE CONCAT('%', :search, '%') OR JSON_UNQUOTE(JSON_EXTRACT(pe.json, '$.fullyQualifiedName')) LIKE CONCAT('%', :search, '%')) "
-                + "  <mysqlStatusFilter> "
-                + "ORDER BY pe.name "
-                + "LIMIT :limit OFFSET :offset",
-        connectionType = MYSQL)
-    @ConnectionAwareSqlQuery(
-        value =
-            "SELECT pe.id, pe.json, "
-                + "(SELECT eets_inner.json FROM entity_extension_time_series eets_inner "
-                + " WHERE eets_inner.entityFQNHash = pe.fqnHash "
-                + " AND eets_inner.extension = 'pipeline.pipelineStatus' "
-                + " ORDER BY eets_inner.timestamp DESC LIMIT 1) as latest_status "
-                + "FROM pipeline_entity pe "
-                + "WHERE pe.deleted = false "
-                + "  <serviceFilter> "
-                + "  AND (:serviceType IS NULL OR pe.json->>'serviceType' = :serviceType) "
-                + "  <domainFilter> "
-                + "  <ownerFilter> "
-                + "  <tierFilter> "
-                + "  AND (:search IS NULL OR pe.name LIKE '%' || :search || '%' OR pe.json->>'fullyQualifiedName' LIKE '%' || :search || '%') "
-                + "  <postgresStatusFilter> "
-                + "ORDER BY pe.name "
-                + "LIMIT :limit OFFSET :offset",
-        connectionType = POSTGRES)
-    @RegisterRowMapper(SharedRowMappers.PipelineSummaryRowMapper.class)
-    List<SharedRowMappers.PipelineSummaryRow> listPipelineSummariesFiltered(
-        @Define("serviceFilter") String serviceFilter,
-        @Bind("serviceType") String serviceType,
-        @Define("domainFilter") String domainFilter,
-        @Define("ownerFilter") String ownerFilter,
-        @Define("tierFilter") String tierFilter,
-        @Define("mysqlStatusFilter") String mysqlStatusFilter,
-        @Define("postgresStatusFilter") String postgresStatusFilter,
-        @Bind("search") String search,
-        @Bind("limit") int limit,
-        @Bind("offset") int offset,
-        @Bind("psService") String psService,
-        @Bind("psStatus") String psStatus,
-        @Bind("psTier") String psTier);
-
-    @ConnectionAwareSqlQuery(
-        value =
-            "SELECT COUNT(DISTINCT pe.id) "
-                + "FROM pipeline_entity pe "
-                + "WHERE pe.deleted = 0 "
-                + "  <serviceFilter> "
-                + "  AND (:serviceType IS NULL OR JSON_UNQUOTE(JSON_EXTRACT(pe.json, '$.serviceType')) = :serviceType) "
-                + "  <domainFilter> "
-                + "  <ownerFilter> "
-                + "  <tierFilter> "
-                + "  AND (:search IS NULL OR pe.name LIKE CONCAT('%', :search, '%') OR JSON_UNQUOTE(JSON_EXTRACT(pe.json, '$.fullyQualifiedName')) LIKE CONCAT('%', :search, '%')) "
-                + "  <mysqlStatusFilter>",
-        connectionType = MYSQL)
-    @ConnectionAwareSqlQuery(
-        value =
-            "SELECT COUNT(DISTINCT pe.id) "
-                + "FROM pipeline_entity pe "
-                + "WHERE pe.deleted = false "
-                + "  <serviceFilter> "
-                + "  AND (:serviceType IS NULL OR pe.json->>'serviceType' = :serviceType) "
-                + "  <domainFilter> "
-                + "  <ownerFilter> "
-                + "  <tierFilter> "
-                + "  AND (:search IS NULL OR pe.name LIKE '%' || :search || '%' OR pe.json->>'fullyQualifiedName' LIKE '%' || :search || '%') "
-                + "  <postgresStatusFilter>",
-        connectionType = POSTGRES)
-    int countPipelineSummariesFiltered(
-        @Define("serviceFilter") String serviceFilter,
-        @Bind("serviceType") String serviceType,
-        @Define("domainFilter") String domainFilter,
-        @Define("ownerFilter") String ownerFilter,
-        @Define("tierFilter") String tierFilter,
-        @Define("mysqlStatusFilter") String mysqlStatusFilter,
-        @Define("postgresStatusFilter") String postgresStatusFilter,
-        @Bind("search") String search,
-        @Bind("psService") String psService,
-        @Bind("psStatus") String psStatus,
-        @Bind("psTier") String psTier);
   }
 
   interface AppsDataStore {

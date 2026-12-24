@@ -1,5 +1,8 @@
 package org.openmetadata.mcp;
 
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+
 import io.dropwizard.core.setup.Environment;
 import io.dropwizard.jetty.MutableServletContextHandler;
 import io.modelcontextprotocol.common.McpTransportContext;
@@ -28,6 +31,7 @@ import org.openmetadata.mcp.server.transport.JsonRpcErrorBody;
 import org.openmetadata.mcp.server.transport.OAuthHttpStatelessServerTransportProvider;
 import org.openmetadata.mcp.tools.DefaultToolContext;
 import org.openmetadata.mcp.usage.McpUsageRecorder;
+import org.openmetadata.mcp.util.HiddenCharacters;
 import org.openmetadata.schema.api.configuration.MCPConfiguration;
 import org.openmetadata.schema.api.security.AuthenticationConfiguration;
 import org.openmetadata.schema.api.security.AuthorizerConfiguration;
@@ -56,6 +60,9 @@ import org.openmetadata.service.util.PerRequestContextCleaner;
 public class McpServer implements McpServerProvider {
   private static final String DEFAULT_MCP_BOT_NAME = McpAppConstants.MCP_APP_NAME + "Bot";
 
+  private static final String ICON_PATH = "/favicon.png";
+  private static final String PNG_MEDIA_TYPE = "image/png";
+
   protected volatile JwtFilter jwtFilter;
   protected Authorizer authorizer;
   protected Limits limits;
@@ -64,6 +71,9 @@ public class McpServer implements McpServerProvider {
   private Environment environment;
   private volatile String mcpBotName;
   volatile Supplier<String> expectedResourceSupplier;
+  // Where clients fetch the server icon; set once when the transport starts.
+  volatile String publicBaseUrl;
+  private final ToolCallLimiter toolCallLimiter = new ToolCallLimiter();
 
   // Default constructor for dynamic loading
   public McpServer() {
@@ -188,12 +198,12 @@ public class McpServer implements McpServerProvider {
     return (context, tool) -> refusalReason(tool, config.get()).isEmpty();
   }
 
-  static McpStatelessSyncServer buildServer(
+  McpStatelessSyncServer buildServer(
       McpStatelessServerTransport transport,
       McpSchema.ServerCapabilities capabilities,
       Supplier<MCPConfiguration> mcpConfig) {
     return io.modelcontextprotocol.server.McpServer.sync(transport)
-        .serverInfo(serverInfo(mcpConfig.get()))
+        .serverInfo(serverInfo(mcpConfig.get(), publicBaseUrl))
         .capabilities(capabilities)
         // SDK 2.x checks tools/call arguments against the tool schema by default. Kept off: the
         // tools accept looser shapes on purpose, see
@@ -205,13 +215,24 @@ public class McpServer implements McpServerProvider {
 
   // The name and version clients see in initialize come from the MCP settings, read at startup. A
   // blank value falls back to the schema default: the SDK refuses a server without them.
-  static McpSchema.Implementation serverInfo(MCPConfiguration config) {
+  static McpSchema.Implementation serverInfo(MCPConfiguration config, String baseUrl) {
     MCPConfiguration defaults = new MCPConfiguration();
     MCPConfiguration current = config == null ? defaults : config;
     return McpSchema.Implementation.builder(
             textOr(current.getMcpServerName(), defaults.getMcpServerName()),
             textOr(current.getMcpServerVersion(), defaults.getMcpServerVersion()))
+        .icons(icons(baseUrl))
         .build();
+  }
+
+  /**
+   * The logo the UI serves without sign-in at its root, so a client can show it next to the
+   * server: OpenMetadata's here, a distribution's own where its UI replaces the file.
+   */
+  static List<McpSchema.Icon> icons(String baseUrl) {
+    return nullOrEmpty(baseUrl)
+        ? null
+        : List.of(new McpSchema.Icon(baseUrl + ICON_PATH, PNG_MEDIA_TYPE, null, null));
   }
 
   private static String textOr(String value, String fallback) {
@@ -319,6 +340,7 @@ public class McpServer implements McpServerProvider {
               allowedOrigins);
       statelessOauthTransport.setContextPath(contextHandler.getContextPath());
       this.expectedResourceSupplier = authProvider::getIssuer;
+      this.publicBaseUrl = baseUrl;
       McpStatelessSyncServer server =
           buildServer(
               statelessOauthTransport,
@@ -479,20 +501,62 @@ public class McpServer implements McpServerProvider {
     CatalogSecurityContext securityContext = securityContextFrom(context);
     String userName = securityContext.getUserPrincipal().getName();
     String clientName = (String) context.get(AuthEnrichedMcpContextExtractor.CLIENT_NAME);
+    MCPConfiguration config = SecurityConfigurationManager.getCurrentMcpConfig();
     DefaultToolContext.CallToolOutcome outcome = null;
     try {
       ImpersonationContext.setImpersonatedBy(attributedBot(securityContext));
       outcome =
-          refusalReason(tool, SecurityConfigurationManager.getCurrentMcpConfig())
+          refusalReason(tool, config)
               .map(DefaultToolContext::forbidden)
+              .or(() -> overLimit(userName, config))
               .orElseGet(
                   () ->
-                      toolContext.callToolWithMetadata(
-                          authorizer, limits, tool.name(), securityContext, req));
-      return outcome.result();
+                      McpToolMetrics.timed(
+                          tool.name(),
+                          toolContext.callToolWithMetadata(
+                              authorizer, limits, tool.name(), securityContext, req)));
+      return withoutHiddenCharacters(outcome.result());
     } finally {
       recordUsage(tool.name(), userName, clientName, outcome);
     }
+  }
+
+  /**
+   * A distribution can write its own text blocks next to the structured payload, so every text block
+   * is cleaned here as well. ADR:2026-12-15-mcp-tool-results-drop-hidden-characters
+   */
+  static McpSchema.CallToolResult withoutHiddenCharacters(McpSchema.CallToolResult result) {
+    List<McpSchema.Content> content = listOrEmpty(result.content());
+    List<McpSchema.Content> visible = content.stream().map(McpServer::visible).toList();
+    return visible.equals(content)
+        ? result
+        : new McpSchema.CallToolResult(
+            visible, result.isError(), result.structuredContent(), result.meta());
+  }
+
+  private static McpSchema.Content visible(McpSchema.Content content) {
+    return content instanceof McpSchema.TextContent text
+        ? new McpSchema.TextContent(
+            text.annotations(), HiddenCharacters.strip(text.text()), text.meta())
+        : content;
+  }
+
+  /** ADR:2026-12-15-mcp-limits-tool-calls-per-user */
+  private Optional<DefaultToolContext.CallToolOutcome> overLimit(
+      String userName, MCPConfiguration config) {
+    int limit = toolCallsPerMinute(config);
+    return limit > 0 && !toolCallLimiter.tryAcquire(userName, limit)
+        ? Optional.of(
+            DefaultToolContext.rateLimited(
+                String.format(
+                    "Too many tool calls: the limit is %d a minute per user. Try again in a minute.",
+                    limit)))
+        : Optional.empty();
+  }
+
+  static int toolCallsPerMinute(MCPConfiguration config) {
+    Integer configured = config == null ? null : config.getToolCallsPerMinute();
+    return configured != null ? configured : new MCPConfiguration().getToolCallsPerMinute();
   }
 
   private void recordUsage(
@@ -502,6 +566,7 @@ public class McpServer implements McpServerProvider {
       DefaultToolContext.CallToolOutcome outcome) {
     boolean success = outcome != null && !Boolean.TRUE.equals(outcome.result().isError());
     Long latencyMs = outcome != null ? outcome.latencyMs() : null;
+    McpToolMetrics.count(toolName, outcome);
     McpToolCallUsage.ErrorCategory category = outcome != null ? outcome.errorCategory() : null;
     McpUsageRecorder.record(toolName, userName, success, latencyMs, category, clientName);
   }

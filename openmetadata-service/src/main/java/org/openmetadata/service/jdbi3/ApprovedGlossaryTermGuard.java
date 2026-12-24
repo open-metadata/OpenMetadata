@@ -13,6 +13,7 @@
 package org.openmetadata.service.jdbi3;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -25,14 +26,15 @@ import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.FieldInterface;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
+import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.TagLabel.LabelType;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.resources.tags.TagLabelUtil;
+import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
@@ -64,7 +66,7 @@ public final class ApprovedGlossaryTermGuard {
   public static Map<String, List<TagLabel>> tagsByTarget(
       EntityInterface<?> entity, Map<String, List<? extends FieldInterface>> fieldsByContainer) {
     Map<String, List<TagLabel>> tagsByTarget = new HashMap<>();
-    taggedTargets(entity, fieldsByContainer)
+    taggedTargets(new TaggedEntity(entity, fieldsByContainer), null)
         .forEach(target -> addTags(tagsByTarget, target.fqn(), target.tags()));
     return tagsByTarget;
   }
@@ -75,15 +77,13 @@ public final class ApprovedGlossaryTermGuard {
    * stored, or null for a create.
    */
   public static List<HeldTerm> holdNewlyApplied(TaggedEntity entity, TaggedEntity stored) {
-    Map<List<String>, String> storedFqnByPath = storedFqnByPath(stored);
-    Map<String, Set<String>> held =
-        heldTermHashesByTarget(
-            requestedByStoredTarget(entity, storedFqnByPath), storedTags(stored));
+    final List<TaggedTarget> targets = taggedTargets(entity, stored);
+    final Map<String, Set<String>> held =
+        heldTermHashesByTarget(requestedByStoredTarget(targets), storedTags(stored));
     List<HeldTerm> heldTerms = new ArrayList<>();
     if (!held.isEmpty()) {
-      for (TaggedTarget target : taggedTargets(entity.entity(), entity.fieldsByContainer())) {
-        Set<String> termHashes =
-            held.get(storedFqnByPath.getOrDefault(target.namePath(), target.fqn()));
+      for (TaggedTarget target : targets) {
+        final Set<String> termHashes = held.get(target.comparisonFqn());
         take(target, termHashes).forEach(label -> heldTerms.add(new HeldTerm(target.fqn(), label)));
       }
     }
@@ -119,7 +119,7 @@ public final class ApprovedGlossaryTermGuard {
    */
   public static int addToTargets(TaggedEntity entity, Map<String, TagLabel> labelsByTargetHash) {
     int added = 0;
-    for (TaggedTarget target : taggedTargets(entity.entity(), entity.fieldsByContainer())) {
+    for (TaggedTarget target : taggedTargets(entity, null)) {
       TagLabel label =
           target.fqn() == null
               ? null
@@ -198,27 +198,9 @@ public final class ApprovedGlossaryTermGuard {
         .collect(Collectors.toSet());
   }
 
-  // A move rewrites the FQNs of an entity's fields before the write re-keys their stored labels,
-  // so a field is matched to its stored self by its name path, not by its FQN.
-  private static Map<List<String>, String> storedFqnByPath(TaggedEntity stored) {
-    Map<List<String>, String> storedFqnByPath = new HashMap<>();
-    if (stored != null) {
-      taggedTargets(stored.entity(), stored.fieldsByContainer())
-          .forEach(target -> storedFqnByPath.putIfAbsent(target.namePath(), target.fqn()));
-    }
-    return storedFqnByPath;
-  }
-
-  private static Map<String, List<TagLabel>> requestedByStoredTarget(
-      TaggedEntity entity, Map<List<String>, String> storedFqnByPath) {
+  private static Map<String, List<TagLabel>> requestedByStoredTarget(List<TaggedTarget> targets) {
     Map<String, List<TagLabel>> tagsByTarget = new HashMap<>();
-    taggedTargets(entity.entity(), entity.fieldsByContainer())
-        .forEach(
-            target ->
-                addTags(
-                    tagsByTarget,
-                    storedFqnByPath.getOrDefault(target.namePath(), target.fqn()),
-                    target.tags()));
+    targets.forEach(target -> addTags(tagsByTarget, target.comparisonFqn(), target.tags()));
     return tagsByTarget;
   }
 
@@ -240,47 +222,88 @@ public final class ApprovedGlossaryTermGuard {
         .collect(Collectors.toSet());
   }
 
-  // A target is the entity (empty name path) or a field, named by its container path and the
-  // field names leading to it. Field names are matched the way columns are, ignoring case.
   private record TaggedTarget(
-      List<String> namePath,
       String fqn,
+      String storedFqn,
       List<TagLabel> tags,
       Supplier<List<TagLabel>> currentTags,
-      Consumer<List<TagLabel>> replaceTags) {}
+      Consumer<List<TagLabel>> replaceTags) {
+    // A move can change this target's FQN before the write re-keys its stored labels.
+    String comparisonFqn() {
+      return storedFqn == null ? fqn : storedFqn;
+    }
+  }
 
   private static List<TaggedTarget> taggedTargets(
-      EntityInterface<?> entity, Map<String, List<? extends FieldInterface>> fieldsByContainer) {
-    List<TaggedTarget> targets = new ArrayList<>();
+      final TaggedEntity taggedEntity, final TaggedEntity stored) {
+    final EntityInterface<?> entity = taggedEntity.entity();
+    final Map<String, List<? extends FieldInterface>> storedFieldsByContainer =
+        stored == null ? Map.of() : stored.fieldsByContainer();
+    final List<TaggedTarget> targets = new ArrayList<>();
     targets.add(
         new TaggedTarget(
-            List.of(),
             entity.getFullyQualifiedName(),
+            stored == null ? null : stored.entity().getFullyQualifiedName(),
             listOrEmpty(entity.getTags()),
             entity::getTags,
             entity::setTags));
-    fieldsByContainer.forEach(
-        (containerPath, fields) -> collectFields(fields, List.of(containerPath), targets));
+    taggedEntity
+        .fieldsByContainer()
+        .forEach(
+            (containerPath, fields) ->
+                collectFields(fields, storedFieldsByContainer.get(containerPath), targets));
     return targets;
   }
 
   private static void collectFields(
-      List<? extends FieldInterface> fields, List<String> parentPath, List<TaggedTarget> targets) {
+      final List<? extends FieldInterface> fields,
+      final List<? extends FieldInterface> storedFields,
+      final List<TaggedTarget> targets) {
+    final Map<String, FieldInterface> storedByName =
+        nullOrEmpty(fields) || nullOrEmpty(storedFields)
+            ? Map.of()
+            : storedFieldsByName(fields, storedFields);
     for (FieldInterface field : listOrEmpty(fields)) {
-      List<String> namePath =
-          Stream.concat(
-                  parentPath.stream(),
-                  Stream.of(String.valueOf(field.getName()).toLowerCase(Locale.ROOT)))
-              .toList();
+      final FieldInterface storedField = storedByName.get(matchingName(field));
       targets.add(
           new TaggedTarget(
-              namePath,
               field.getFullyQualifiedName(),
+              storedField == null ? null : storedField.getFullyQualifiedName(),
               listOrEmpty(field.getTags()),
               field::getTags,
               field::setTags));
-      collectFields(field.getChildren(), namePath, targets);
+      collectFields(
+          field.getChildren(), storedField == null ? null : storedField.getChildren(), targets);
     }
+  }
+
+  private static Map<String, FieldInterface> storedFieldsByName(
+      final List<? extends FieldInterface> fields,
+      final List<? extends FieldInterface> storedFields) {
+    final Map<String, FieldInterface> storedByName = new HashMap<>();
+    for (FieldInterface field : storedFields) {
+      storedByName.putIfAbsent(matchingName(field), field);
+    }
+    if (fields.getFirst() instanceof Column) {
+      final Map<String, String> caseOnlyMatches =
+          ColumnUtil.matchColumnNames(
+                  storedFields.stream().map(Column.class::cast).toList(),
+                  fields.stream().map(Column.class::cast).toList(),
+                  EntityUtil.columnMatch)
+              .caseOnlyMatches();
+      for (FieldInterface field : fields) {
+        final String storedName = caseOnlyMatches.get(field.getName());
+        if (storedName != null) {
+          storedByName.putIfAbsent(field.getName(), storedByName.get(storedName));
+        }
+      }
+    }
+    return storedByName;
+  }
+
+  private static String matchingName(final FieldInterface field) {
+    final String name = String.valueOf(field.getName());
+    return field instanceof Column ? name : name.toLowerCase(Locale.ROOT);
   }
 
   private static void addTags(

@@ -172,6 +172,63 @@ describe('useAssetSelectionState', () => {
     expect(result.current.totalCount).toBe(2);
   });
 
+  it('shows a toast and clears the list when the search request fails', async () => {
+    const networkError = new Error('Network Error');
+    (searchQuery as jest.Mock).mockResolvedValueOnce(
+      buildSearchResponse([buildHit('1')], 1)
+    );
+    const { result, rerender } = renderAssetSelectionState();
+
+    await waitFor(() => {
+      expect(result.current.items).toHaveLength(1);
+    });
+
+    (searchQuery as jest.Mock).mockRejectedValueOnce(networkError);
+    act(() => {
+      result.current.setSearch('margin');
+    });
+    rerender();
+
+    await waitFor(() => {
+      expect(showErrorToast).toHaveBeenCalledWith(networkError);
+    });
+
+    expect(result.current.items).toHaveLength(0);
+    expect(result.current.totalCount).toBe(0);
+    expect(result.current.isLoading).toBe(false);
+  });
+
+  it('ignores an earlier search that fails after a newer one resolved', async () => {
+    let rejectEarlier: (reason: Error) => void = jest.fn();
+    (searchQuery as jest.Mock).mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        rejectEarlier = reject;
+      })
+    );
+    (searchQuery as jest.Mock).mockResolvedValueOnce(
+      buildSearchResponse([buildHit('newer')], 1)
+    );
+    const { result, rerender } = renderAssetSelectionState();
+
+    act(() => {
+      result.current.setSearch('newer');
+    });
+    rerender();
+
+    await waitFor(() => {
+      expect(result.current.items).toHaveLength(1);
+    });
+
+    await act(async () => {
+      rejectEarlier(new Error('Network Error'));
+    });
+
+    expect(showErrorToast).not.toHaveBeenCalled();
+    expect(result.current.items).toHaveLength(1);
+    expect(result.current.totalCount).toBe(1);
+    expect(result.current.isLoading).toBe(false);
+  });
+
   it('should not fetch entities when open is false', async () => {
     renderAssetSelectionState({ open: false });
 
@@ -198,6 +255,21 @@ describe('useAssetSelectionState', () => {
         expect.objectContaining({ searchIndex: SearchIndex.DATA_ASSET })
       );
     });
+  });
+
+  it('gives the quick filters the caller exclusions and the list index', () => {
+    const excludeGlossaryTerms = {
+      query: {
+        bool: { must_not: [{ term: { entityType: 'glossaryTerm' } }] },
+      },
+    };
+    const { result } = renderAssetSelectionState({
+      type: AssetsOfEntity.METRIC,
+      queryFilter: excludeGlossaryTerms,
+    });
+
+    expect(result.current.assetsFilter).toEqual(excludeGlossaryTerms);
+    expect(result.current.activeFilter).toBe(SearchIndex.DATA_ASSET);
   });
 
   it('routes the search through POST /search/query when useQueryPost is set', async () => {

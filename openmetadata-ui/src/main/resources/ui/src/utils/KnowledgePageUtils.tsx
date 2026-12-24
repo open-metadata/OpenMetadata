@@ -12,6 +12,10 @@
  */
 import { get } from 'lodash';
 import {
+  ARTICLE_ANCHOR_PROPS,
+  QUICK_LINK_ANCHOR_PROPS,
+} from '../constants/KnowledgeCenter.constant';
+import {
   KnowledgePage,
   PageType,
   QuickLink,
@@ -114,7 +118,7 @@ export const getLink = (knowledgePage: KnowledgePage, testIdPrefix: string) => {
         knowledgePage.displayName || knowledgePage.fullyQualifiedName
       }`}
       key={knowledgePage.id}
-      target={isQuickLink ? '_blank' : '_self'}
+      {...(isQuickLink ? QUICK_LINK_ANCHOR_PROPS : ARTICLE_ANCHOR_PROPS)}
       to={path}>
       <Box align="center" gap={2}>
         {isQuickLink ? (

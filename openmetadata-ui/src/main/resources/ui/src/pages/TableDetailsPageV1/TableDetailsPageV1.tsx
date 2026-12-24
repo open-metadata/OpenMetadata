@@ -134,10 +134,10 @@ const fetchOpenIncidents = (tableFqn: string, canViewTests: boolean) =>
         originEntityFQN: tableFqn,
         latest: true,
         // The server picks each test case's latest status before applying this filter, so
-        // Resolved history can't fill the page. Count on `data`: `paging.total` is computed
-        // before that and still includes resolved test cases.
+        // Resolved history can't fill the page, and `paging.total` counts the same open
+        // test cases the page lists.
         testCaseResolutionStatusType: OPEN_INCIDENT_STATUSES,
-        // `latest` is only honoured together with a time range.
+        // An all-time range: `latest` ranks the same way with or without one.
         startTs: 0,
         endTs: Date.now(),
         limit: DQ_INDICATOR_FETCH_LIMIT,
@@ -394,7 +394,10 @@ const TableDetailsPageV1: React.FC = () => {
             limit: DQ_INDICATOR_FETCH_LIMIT,
           }),
           fetchOpenIncidents(tableFqn, viewTestCasePermission),
-          getDataQualityLineage(tableFqn, { upstreamDepth: 1 }),
+          getDataQualityLineage(tableFqn, {
+            upstreamDepth: 1,
+            type: EntityType.TABLE,
+          }),
         ]);
 
       // A slower response for the table the user just left must not overwrite this one.

@@ -32,15 +32,23 @@ import { useTranslation } from 'react-i18next';
 import { EntityType } from '../../../enums/entity.enum';
 import { MlFeature, Mlmodel } from '../../../generated/entity/data/mlmodel';
 import { TagSource } from '../../../generated/type/schema';
+import { useColumnSearch } from '../../../hooks/useColumnSearch';
 import { useFqn } from '../../../hooks/useFqn';
 import { useFqnDeepLink } from '../../../hooks/useFqnDeepLink';
 import { getLayoutGutter } from '../../../utils/common/layout.utils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
+import {
+  highlightSearchArrayElement,
+  highlightSearchText,
+  renderHighlightedText,
+} from '../../../utils/EntitySearchUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { createTagObject } from '../../../utils/TagsPureUtils';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
+import NoSearchResultsPlaceholder from '../../common/EmptyPlaceholder/NoSearchResultsPlaceholder';
 import { EntityAttachmentProvider } from '../../common/EntityDescription/EntityAttachmentProvider/EntityAttachmentProvider';
+import Searchbar from '../../common/SearchBarComponent/SearchBar.component';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
 import TableDescription from '../../Database/TableDescription/TableDescription.component';
 import TableTags from '../../Database/TableTags/TableTags.component';
@@ -75,7 +83,7 @@ const MlModelFeaturesList = () => {
   });
   const { mlFeatures, isDeleted, entityFqn } = useMemo(() => {
     return {
-      mlFeatures: data?.mlFeatures,
+      mlFeatures: data?.mlFeatures ?? [],
       isDeleted: data?.deleted,
       entityFqn: data?.fullyQualifiedName ?? '',
     };
@@ -83,7 +91,7 @@ const MlModelFeaturesList = () => {
 
   // Use deep link hook to handle URL-based column selection
   useFqnDeepLink({
-    data: mlFeatures || [],
+    data: mlFeatures,
     columnPart,
     fqn,
     setExpandedRowKeys: setExpandedRowKeys,
@@ -91,10 +99,12 @@ const MlModelFeaturesList = () => {
     selectedColumn: selectedColumn as MlFeature | null,
   });
 
+  const { searchText, searchedData, searchProps } = useColumnSearch(mlFeatures);
+
   // Sync displayed columns with GenericProvider for ColumnDetailPanel navigation
   useEffect(() => {
-    setDisplayedColumns(mlFeatures || []);
-  }, [mlFeatures, setDisplayedColumns]);
+    setDisplayedColumns(searchedData);
+  }, [searchedData, setDisplayedColumns]);
 
   // Ungated: isDeleted is threaded separately to each TableTags/TableDescription call as
   // `isReadOnly` below (SearchIndexFieldsTab.tsx/TopicSchema.tsx precedent), never folded
@@ -186,8 +196,19 @@ const MlModelFeaturesList = () => {
               {t('label.feature-plural-used')}
             </Typography>
           </Grid.Item>
+          <Grid.Item className="layout-column tw:mb-4" span={24}>
+            <Searchbar {...searchProps} removeMargin typingInterval={500} />
+          </Grid.Item>
 
-          {mlFeatures?.map((feature: MlFeature, index) => {
+          {isEmpty(searchedData) && (
+            <Grid.Item className="layout-column" span={24}>
+              <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+                <NoSearchResultsPlaceholder data-testid="search-error-placeholder" />
+              </div>
+            </Grid.Item>
+          )}
+
+          {searchedData.map((feature: MlFeature, index) => {
             return (
               <Grid.Item
                 className="layout-column"
@@ -211,7 +232,9 @@ const MlModelFeaturesList = () => {
                           onClick={(event) =>
                             handleColumnClick(feature, event)
                           }>
-                          {feature.name}
+                          {renderHighlightedText(
+                            highlightSearchText(feature.name, searchText)
+                          )}
                         </Typography>
                       </Grid.Item>
                       <Grid.Item className="layout-column" span={24}>
@@ -230,7 +253,14 @@ const MlModelFeaturesList = () => {
                             <Typography color="secondary">
                               {`${t('label.type')} :`}
                             </Typography>{' '}
-                            <Typography>{feature.dataType || '--'}</Typography>
+                            <Typography>
+                              {feature.dataType
+                                ? highlightSearchArrayElement(
+                                    feature.dataType,
+                                    searchText
+                                  )
+                                : '--'}
+                            </Typography>
                           </Box>
                           <Divider
                             className="tw:mx-2 tw:mt-1 tw:h-[0.9em] tw:min-h-0"
@@ -331,7 +361,10 @@ const MlModelFeaturesList = () => {
                             <TableDescription
                               columnData={{
                                 fqn: feature.fullyQualifiedName ?? '',
-                                field: feature.description,
+                                field: highlightSearchText(
+                                  feature.description,
+                                  searchText
+                                ),
                               }}
                               entityFqn={entityFqn}
                               entityType={EntityType.MLMODEL}

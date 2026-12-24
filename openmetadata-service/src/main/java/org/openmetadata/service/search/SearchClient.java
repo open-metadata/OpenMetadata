@@ -6,6 +6,7 @@ import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipRequest;
@@ -20,6 +21,7 @@ import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.exception.CustomExceptionMessage;
 import org.openmetadata.service.search.queries.SearchQueryDsl;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
+import org.openmetadata.service.util.PerRequestContextCleaner;
 
 public interface SearchClient
     extends IndexManagementClient,
@@ -969,6 +971,14 @@ public interface SearchClient
 
   boolean isNewClientAvailable();
 
+  /**
+   * True once one of this client's HTTP I/O threads has died. Unlike {@link #isClientAvailable()}
+   * it does no I/O and never recovers: only a restart replaces the thread.
+   */
+  default boolean hasDeadIoThread() {
+    return false;
+  }
+
   ElasticSearchConfiguration.SearchType getSearchType();
 
   <T> T getHighLevelClient();
@@ -1004,6 +1014,14 @@ public interface SearchClient
     return asyncExecutor;
   }
 
+  /**
+   * Runs a task on the shared async pool. Its thread never serves HTTP, so each task starts and ends
+   * with a clean per-request context (e.g. no entity cached on the thread by an earlier task).
+   */
+  default void submitAsync(Runnable task) {
+    getAsyncExecutor().submit(() -> PerRequestContextCleaner.runInCleanContext(task));
+  }
+
   SearchLineageResult searchLineage(SearchLineageRequest lineageRequest) throws IOException;
 
   SearchLineageResult searchLineageWithDirection(SearchLineageRequest lineageRequest)
@@ -1027,7 +1045,7 @@ public interface SearchClient
         fqn, upstreamDepth, downstreamDepth, queryFilter, includeDeleted, entityType, null, null);
   }
 
-  LineagePaginationInfo getLineagePaginationInfo(
+  default LineagePaginationInfo getLineagePaginationInfo(
       String fqn,
       int upstreamDepth,
       int downstreamDepth,
@@ -1036,6 +1054,30 @@ public interface SearchClient
       String entityType,
       Long startTime,
       Long endTime)
+      throws IOException {
+    return getLineagePaginationInfo(
+        fqn,
+        upstreamDepth,
+        downstreamDepth,
+        queryFilter,
+        includeDeleted,
+        entityType,
+        startTime,
+        endTime,
+        null);
+  }
+
+  /** {@code rootId} is the root the caller resolved; null finds it by FQN and entity type. */
+  LineagePaginationInfo getLineagePaginationInfo(
+      String fqn,
+      int upstreamDepth,
+      int downstreamDepth,
+      String queryFilter,
+      boolean includeDeleted,
+      String entityType,
+      Long startTime,
+      Long endTime,
+      UUID rootId)
       throws IOException;
 
   SearchLineageResult searchLineageByEntityCount(EntityCountLineageRequest request)

@@ -21,6 +21,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Queue;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.data.Database;
@@ -47,6 +48,19 @@ class InheritedFieldPropagationCheckTest {
             "%s %s propagateInheritedFields: %s"
                 .formatted(PARENT.getId(), CHANGE.getPreviousVersion(), SCROLLS_REFUSED.failure())),
         replays);
+  }
+
+  @Test
+  void aScriptErrorIsReportedOnceAndNotReplayed() {
+    watch(
+        taskId ->
+            ChildUpdateStatus.failedWith(
+                "script_exception: compile error",
+                Set.of("script_exception", "illegal_argument_exception")));
+
+    runChecks();
+
+    assertTrue(replays.isEmpty());
   }
 
   @Test

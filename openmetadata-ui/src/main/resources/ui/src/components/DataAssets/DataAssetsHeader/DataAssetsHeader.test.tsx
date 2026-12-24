@@ -18,7 +18,6 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { AUTO_PILOT_APP_NAME } from '../../../constants/Applications.constant';
 import { EntityTabs, EntityType } from '../../../enums/entity.enum';
@@ -29,6 +28,7 @@ import {
 } from '../../../generated/entity/data/container';
 import { ContractExecutionStatus } from '../../../generated/entity/data/dataContract';
 import type { Metric } from '../../../generated/entity/data/metric';
+import type { Table } from '../../../generated/entity/data/table';
 import { DatabaseServiceType } from '../../../generated/entity/services/databaseService';
 import { LabelType, State, TagSource } from '../../../generated/tests/testCase';
 import { AssetCertification } from '../../../generated/type/assetCertification';
@@ -43,11 +43,6 @@ import { getDataQualityLineage } from '../../../rest/lineageAPI';
 import { getContainerAncestors } from '../../../rest/storageAPI';
 import { ExtraInfoLink } from '../../../utils/DataAssetsHeader.utils';
 import { getDataContractStatusIcon } from '../../../utils/DataContract/DataContractUtils';
-import {
-  DATE_TIME_12_HOUR_FORMAT,
-  formatDateTime,
-  formatDateTimeLong,
-} from '../../../utils/date-time/DateTimeUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
 import { getEntityDetailsPath } from '../../../utils/RouterUtils';
@@ -425,70 +420,78 @@ describe('DataAssetsHeader component', () => {
     expect(screen.queryByTestId('metric-header-info')).not.toBeInTheDocument();
   });
 
-  it('shows when the asset was last updated at its source', async () => {
-    const twoHoursAgo = Date.now() - 2 * 60 * 60 * 1000;
-
+  // Hidden until the entity header is customizable on this release line.
+  it('does not show the source update time even when the source reported one', () => {
     render(
       <DataAssetsHeader
         {...mockProps}
         dataAsset={{
           ...mockProps.dataAsset,
-          lifeCycle: { updated: { timestamp: twoHoursAgo } },
+          lifeCycle: {
+            updated: { timestamp: Date.now() - 2 * 60 * 60 * 1000 },
+          },
         }}
       />
     );
-
-    const metadataRow = within(
-      screen.getByTestId('data-asset-header-metadata')
-    );
-    const sourceUpdated = metadataRow.getByTestId('source-updated-at');
 
     expect(
-      metadataRow.getByText('label.updated-at-source')
+      screen.getByTestId('data-asset-header-metadata')
     ).toBeInTheDocument();
-    expect(sourceUpdated).toHaveTextContent(
-      formatDateTimeLong(twoHoursAgo, DATE_TIME_12_HOUR_FORMAT)
-    );
-
-    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
-    // react-aria opens hover tooltips only after it has seen a pointer move.
-    fireEvent.mouseMove(document);
-    await user.hover(sourceUpdated);
-
-    expect(await screen.findByRole('tooltip')).toHaveTextContent(
-      formatDateTime(twoHoursAgo)
-    );
-  });
-
-  it('hides the source update time when the source never reported one', () => {
-    render(
-      <DataAssetsHeader
-        {...mockProps}
-        dataAsset={{
-          ...mockProps.dataAsset,
-          lifeCycle: { created: { timestamp: 1743724800000 } },
-        }}
-      />
-    );
-
     expect(
       screen.queryByText('label.updated-at-source')
     ).not.toBeInTheDocument();
     expect(screen.queryByTestId('source-updated-at')).not.toBeInTheDocument();
   });
 
-  it('hides the year-0001 placeholder older ingestion clients stored as the update time', () => {
-    render(
-      <DataAssetsHeader
-        {...mockProps}
-        dataAsset={{
-          ...mockProps.dataAsset,
-          lifeCycle: { updated: { timestamp: -62135596800000 } },
-        }}
-      />
+  describe('query usage strip', () => {
+    const withUsage = {
+      ...mockProps.dataAsset,
+      usageSummary: {
+        date: new Date('2026-12-16'),
+        dailyStats: { count: 128 },
+        weeklyStats: { count: 842, percentileRank: 68 },
+        monthlyStats: { count: 3620 },
+      },
+    };
+
+    it.each([
+      [true, true],
+      [false, false],
+    ])(
+      'on a table with ViewUsage %s, shows the strip: %s',
+      (canViewUsage, isShown) => {
+        render(
+          <DataAssetsHeader
+            {...mockProps}
+            dataAsset={withUsage as unknown as Table}
+            entityType={EntityType.TABLE}
+            permissions={{
+              ...DEFAULT_ENTITY_PERMISSION,
+              ViewUsage: canViewUsage,
+            }}
+          />
+        );
+
+        expect(screen.queryByTestId('table-usage-strip') !== null).toBe(
+          isShown
+        );
+      }
     );
 
-    expect(screen.queryByTestId('source-updated-at')).not.toBeInTheDocument();
+    it('is not shown on an entity that is not a table', () => {
+      render(
+        <DataAssetsHeader
+          {...mockProps}
+          dataAsset={withUsage as typeof mockProps.dataAsset}
+          permissions={{
+            ...DEFAULT_ENTITY_PERMISSION,
+            ViewUsage: true,
+          }}
+        />
+      );
+
+      expect(screen.queryByTestId('table-usage-strip')).not.toBeInTheDocument();
+    });
   });
 
   it('should render an explicitly supplied breadcrumb trail', () => {
@@ -733,6 +736,7 @@ describe('DataAssetsHeader component', () => {
 
     expect(getDataQualityLineage).toHaveBeenCalledWith('fullyQualifiedName', {
       upstreamDepth: 1,
+      type: EntityType.CONTAINER,
     });
 
     mockIsAlertSupported = false;

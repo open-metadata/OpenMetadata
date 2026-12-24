@@ -403,6 +403,8 @@ export type SearchRequest<
   explain?: boolean;
   filters?: string;
   excludeSourceFields?: string[];
+  /** `false` skips the facet aggregations for callers that only list hits. */
+  includeAggregations?: boolean;
   /** Pickers inside a form search every domain, not just the selected navbar domain. */
   skipDomainFilter?: boolean;
 } & (

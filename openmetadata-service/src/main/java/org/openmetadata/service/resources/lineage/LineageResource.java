@@ -35,6 +35,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Pattern;
+import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.DefaultValue;
@@ -52,12 +53,12 @@ import jakarta.ws.rs.core.Response.Status;
 import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
 import java.io.IOException;
-import java.util.Optional;
 import java.util.UUID;
 import org.openmetadata.schema.api.lineage.AddLineage;
 import org.openmetadata.schema.api.lineage.EntityCountLineageRequest;
 import org.openmetadata.schema.api.lineage.HydrateLineageRequest;
 import org.openmetadata.schema.api.lineage.HydrateLineageResponse;
+import org.openmetadata.schema.api.lineage.LineageAggregationRequest;
 import org.openmetadata.schema.api.lineage.LineageBand;
 import org.openmetadata.schema.api.lineage.LineageDirection;
 import org.openmetadata.schema.api.lineage.LineageLens;
@@ -65,6 +66,7 @@ import org.openmetadata.schema.api.lineage.LineagePaginationInfo;
 import org.openmetadata.schema.api.lineage.LineageScene;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
+import org.openmetadata.schema.search.AggregationRequest;
 import org.openmetadata.schema.type.EntitiesEdge;
 import org.openmetadata.schema.type.EntityLineage;
 import org.openmetadata.schema.type.EntityReference;
@@ -75,14 +77,18 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.csv.CsvAsyncJob;
 import org.openmetadata.service.csv.CsvAsyncJobArgs;
 import org.openmetadata.service.csv.CsvAsyncJobManager;
+import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.LineageRepository;
 import org.openmetadata.service.lineage.LineageHydrator;
 import org.openmetadata.service.lineage.LineagePermissionFilter;
 import org.openmetadata.service.lineage.LineageSceneResolver;
 import org.openmetadata.service.resources.Collection;
+import org.openmetadata.service.search.SearchRepository;
+import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
 import org.openmetadata.service.search.lineage.SearchLineagePermissionFilter;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.ImpersonationContext;
+import org.openmetadata.service.security.mask.TestCaseSearchMasker;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -103,6 +109,7 @@ public class LineageResource {
   private final LineageHydrator hydrator;
   private final LineagePermissionFilter lineagePermissionFilter;
   private final SearchLineagePermissionFilter searchLineagePermissionFilter;
+  private final SearchLineagePermissionFilter wholeLineagePermissionFilter;
   private final LineageSceneResolver sceneResolver;
 
   public LineageResource(Authorizer authorizer) {
@@ -111,7 +118,20 @@ public class LineageResource {
     this.hydrator = new LineageHydrator(authorizer);
     this.lineagePermissionFilter = new LineagePermissionFilter(authorizer);
     this.searchLineagePermissionFilter = new SearchLineagePermissionFilter(authorizer);
+    this.wholeLineagePermissionFilter = SearchLineagePermissionFilter.forWholeLineage(authorizer);
     this.sceneResolver = new LineageSceneResolver(hydrator);
+  }
+
+  /**
+   * A page of a node's children other than the root's is cut from the filtered walk from the root,
+   * so its counts hold only for a request that keeps the paths to a node-level filter's matches.
+   */
+  private static void validateParentPage(SearchLineageRequest request) {
+    if (request.getParentFqn() != null && !AbstractLineageGraphBuilder.isFilteredPage(request)) {
+      throw new BadRequestException(
+          "parent_fqn pages a node's children within a filtered lineage: it needs a query_filter on"
+              + " node fields and preserve_paths");
+    }
   }
 
   private static void validateTemporalBounds(Long startTime, Long endTime) {
@@ -166,18 +186,21 @@ public class LineageResource {
     }
   }
 
-  private void authorizeLineageSceneFocus(
+  /** Authorizes the scene's focus and returns its id, or null for an unfocused scene. */
+  private UUID authorizeLineageSceneFocus(
       SecurityContext securityContext, String focusFqn, String entityType, boolean includeDeleted) {
     boolean hasFocus = !nullOrEmpty(focusFqn);
     boolean hasEntityType = !nullOrEmpty(entityType);
     if (hasFocus != hasEntityType) {
       throw new IllegalArgumentException("focusFqn and entityType must be provided together");
     }
-    if (hasFocus) {
-      Include include = includeDeleted ? Include.DELETED : Include.NON_DELETED;
-      EntityReference focus = getLineageReferenceByName(entityType, focusFqn, include);
-      authorizeLineageReference(securityContext, focus, MetadataOperation.VIEW_BASIC);
+    if (!hasFocus) {
+      return null;
     }
+    Include include = includeDeleted ? Include.DELETED : Include.NON_DELETED;
+    EntityReference focus = getLineageReferenceByName(entityType, focusFqn, include);
+    authorizeLineageReference(securityContext, focus, MetadataOperation.VIEW_BASIC);
+    return focus.getId();
   }
 
   private void authorizeLineageReference(
@@ -198,25 +221,47 @@ public class LineageResource {
   }
 
   /**
-   * Search lineage roots its graph on the indexed entity with {@code fqn}; {@code type} is optional
-   * and the search never uses it to find the root. So the check covers that indexed entity, looked
-   * up the same way, whatever type the caller sent or left out. A root the index does not have yet
-   * falls back to the type and FQN the caller named, as before.
+   * The entity a search lineage request roots its graph on, authorized for the caller: by type and
+   * name from the database when the caller names the type, otherwise the single live indexed entity
+   * with that FQN (ADR:2026-12-07-search-lineage-roots-resolve-by-type-and-id).
    */
-  private void authorizeLineageRoot(SecurityContext securityContext, String entityType, String fqn)
-      throws IOException {
-    if (!nullOrEmpty(fqn) && !getSubjectContext(securityContext).isAdmin()) {
-      Entity.getSearchRepository()
-          .getLineageRoot(fqn)
-          .or(() -> namedLineageRoot(entityType, fqn))
-          .ifPresent(root -> authorizeLineageRootView(securityContext, root));
+  private EntityReference authorizeLineageRoot(
+      SecurityContext securityContext, String entityType, String fqn) throws IOException {
+    if (nullOrEmpty(fqn)) {
+      throw new IllegalArgumentException("fqn is required");
     }
+    EntityReference root =
+        nullOrEmpty(entityType)
+            ? indexedLineageRoot(fqn)
+            : Entity.getEntityReferenceByName(entityType, fqn, Include.ALL);
+    if (!getSubjectContext(securityContext).isAdmin()) {
+      authorizeLineageRootView(securityContext, root);
+    }
+    return root;
   }
 
-  private static Optional<EntityReference> namedLineageRoot(String entityType, String fqn) {
-    return !nullOrEmpty(entityType) && Entity.hasEntityRepository(entityType)
-        ? Optional.of(new EntityReference().withType(entityType).withFullyQualifiedName(fqn))
-        : Optional.empty();
+  /**
+   * The index names the root's type; its id comes from the database, so a stale copy of the
+   * document (e.g. one a failed delete left behind) cannot stand in for the entity.
+   */
+  private static EntityReference indexedLineageRoot(String fqn) throws IOException {
+    EntityReference indexed =
+        Entity.getSearchRepository()
+            .getLineageRoot(fqn)
+            .orElseThrow(() -> EntityNotFoundException.byName(fqn));
+    return Entity.hasEntityRepository(indexed.getType())
+        ? Entity.getEntityReferenceByName(indexed.getType(), fqn, Include.ALL)
+        : indexed;
+  }
+
+  /** The parent of a paged node needs the same view as a root; an unindexed parent is skipped. */
+  private void authorizeLineageParent(SecurityContext securityContext, String parentFqn)
+      throws IOException {
+    if (!nullOrEmpty(parentFqn) && !getSubjectContext(securityContext).isAdmin()) {
+      Entity.getSearchRepository()
+          .getLineageRoot(parentFqn)
+          .ifPresent(parent -> authorizeLineageRootView(securityContext, parent));
+    }
   }
 
   private void authorizeLineageRootView(SecurityContext securityContext, EntityReference root) {
@@ -399,10 +444,12 @@ public class LineageResource {
           @QueryParam("includeDeleted")
           boolean includeDeleted)
       throws IOException {
-    authorizeLineageSceneFocus(securityContext, focusFqn, entityType, includeDeleted);
+    UUID focusId =
+        authorizeLineageSceneFocus(securityContext, focusFqn, entityType, includeDeleted);
     return sceneResolver.getScene(
         focusFqn,
         entityType,
+        focusId,
         LineageLens.fromValue(lens),
         LineageBand.fromValue(band),
         upstreamDepth,
@@ -478,28 +525,47 @@ public class LineageResource {
           @QueryParam("endTime")
           Long endTime)
       throws IOException {
-    authorizeLineageRoot(securityContext, entityType, fqn);
+    EntityReference root = authorizeLineageRoot(securityContext, entityType, fqn);
     validateTemporalBounds(startTime, endTime);
     SubjectContext subjectContext = getSubjectContext(securityContext);
+    SearchLineageRequest request =
+        new SearchLineageRequest()
+            .withFqn(fqn)
+            .withEntityType(root.getType())
+            .withRootId(root.getId())
+            .withUpstreamDepth(upstreamDepth)
+            .withDownstreamDepth(downstreamDepth)
+            .withQueryFilter(queryFilter)
+            .withIncludeDeleted(deleted)
+            .withIsConnectedVia(isConnectedVia(root.getType()))
+            .withLayerFrom(from)
+            .withLayerSize(size)
+            .withGraphPage(true)
+            .withIncludeSourceFields(getRequiredLineageFields(includeSourceFields))
+            .withColumnFilter(columnFilter)
+            .withPreservePaths(preservePaths)
+            .withStartTime(startTime)
+            .withEndTime(endTime);
     SearchLineageResult lineage =
-        Entity.getSearchRepository()
-            .searchLineage(
-                new SearchLineageRequest()
-                    .withFqn(fqn)
-                    .withUpstreamDepth(upstreamDepth)
-                    .withDownstreamDepth(downstreamDepth)
-                    .withQueryFilter(queryFilter)
-                    .withIncludeDeleted(deleted)
-                    .withIsConnectedVia(isConnectedVia(entityType))
-                    .withLayerFrom(from)
-                    .withLayerSize(size)
-                    .withIncludeSourceFields(getRequiredLineageFields(includeSourceFields))
-                    .withColumnFilter(columnFilter)
-                    .withPreservePaths(preservePaths)
-                    .withStartTime(startTime)
-                    .withEndTime(endTime),
-                subjectContext);
-    return searchLineagePermissionFilter.filter(securityContext, subjectContext, lineage, fqn);
+        Entity.getSearchRepository().searchLineage(request, subjectContext);
+    return filterGraph(securityContext, subjectContext, lineage, request);
+  }
+
+  /**
+   * The graph as the caller may see it. A filtered page is checked against the whole lineage it is
+   * cut from, walked from the root, since its drawn edges are only each parent's links to its first
+   * children; see ADR:2026-12-10-lineage-graph-filters-apply-before-the-page-is-cut.
+   */
+  private SearchLineageResult filterGraph(
+      SecurityContext securityContext,
+      SubjectContext subjectContext,
+      SearchLineageResult lineage,
+      SearchLineageRequest request) {
+    return AbstractLineageGraphBuilder.isFilteredPage(request)
+        ? wholeLineagePermissionFilter.filterLineagePage(
+            securityContext, subjectContext, lineage, request)
+        : searchLineagePermissionFilter.filter(
+            securityContext, subjectContext, lineage, request.getFqn());
   }
 
   @GET
@@ -587,6 +653,11 @@ public class LineageResource {
           int size,
       @Parameter(
               description =
+                  "With a node-level `query_filter`: the node of the lineage of `fqn` whose children `from` and `size` page. The lineage is still walked from `fqn`, so the children are the ones its filtered count promised. Defaults to `fqn`.")
+          @QueryParam("parent_fqn")
+          String parentFqn,
+      @Parameter(
+              description =
                   "Column-level lineage filter. Supports filtering by column names, tags, or glossary terms (e.g., 'columnName:customer_id', 'tag:PII', 'glossary:BusinessTerm')")
           @QueryParam("column_filter")
           String columnFilter,
@@ -607,29 +678,36 @@ public class LineageResource {
           @QueryParam("endTime")
           Long endTime)
       throws IOException {
-    authorizeLineageRoot(securityContext, entityType, fqn);
+    SearchLineageRequest request =
+        new SearchLineageRequest()
+            .withFqn(fqn)
+            .withUpstreamDepth(upstreamDepth)
+            .withDownstreamDepth(downstreamDepth)
+            .withQueryFilter(queryFilter)
+            .withIncludeDeleted(deleted)
+            .withDirection(direction)
+            .withLayerFrom(from)
+            .withLayerSize(size)
+            .withGraphPage(true)
+            .withParentFqn(nullOrEmpty(parentFqn) ? null : parentFqn)
+            .withIncludeSourceFields(getRequiredLineageFields(includeSourceFields))
+            .withColumnFilter(columnFilter)
+            .withPreservePaths(preservePaths)
+            .withStartTime(startTime)
+            .withEndTime(endTime);
+    validateParentPage(request);
+    EntityReference root = authorizeLineageRoot(securityContext, entityType, fqn);
+    request
+        .withEntityType(root.getType())
+        .withRootId(root.getId())
+        .withIsConnectedVia(isConnectedVia(root.getType()));
+    // A node the caller cannot view is a 403 as a parent, as it is as a root.
+    authorizeLineageParent(securityContext, request.getParentFqn());
     validateTemporalBounds(startTime, endTime);
     SubjectContext subjectContext = getSubjectContext(securityContext);
     SearchLineageResult lineage =
-        Entity.getSearchRepository()
-            .searchLineageWithDirection(
-                new SearchLineageRequest()
-                    .withFqn(fqn)
-                    .withUpstreamDepth(upstreamDepth)
-                    .withDownstreamDepth(downstreamDepth)
-                    .withQueryFilter(queryFilter)
-                    .withIncludeDeleted(deleted)
-                    .withIsConnectedVia(isConnectedVia(entityType))
-                    .withDirection(direction)
-                    .withLayerFrom(from)
-                    .withLayerSize(size)
-                    .withIncludeSourceFields(getRequiredLineageFields(includeSourceFields))
-                    .withColumnFilter(columnFilter)
-                    .withPreservePaths(preservePaths)
-                    .withStartTime(startTime)
-                    .withEndTime(endTime),
-                subjectContext);
-    return searchLineagePermissionFilter.filter(securityContext, subjectContext, lineage, fqn);
+        Entity.getSearchRepository().searchLineageWithDirection(request, subjectContext);
+    return filterGraph(securityContext, subjectContext, lineage, request);
   }
 
   @GET
@@ -650,6 +728,7 @@ public class LineageResource {
       @Context UriInfo uriInfo,
       @Context SecurityContext securityContext,
       @Parameter(description = "fqn") @QueryParam("fqn") String fqn,
+      @Parameter(description = "entity type") @QueryParam("type") String entityType,
       @Parameter(description = "upstreamDepth") @QueryParam("upstreamDepth") int upstreamDepth,
       @Parameter(
               description =
@@ -660,11 +739,16 @@ public class LineageResource {
           @QueryParam("includeDeleted")
           boolean deleted)
       throws IOException {
-    authorizeLineageRoot(securityContext, Entity.TABLE, fqn);
+    EntityReference root = authorizeLineageRoot(securityContext, entityType, fqn);
 
     return Entity.getSearchRepository()
         .searchDataQualityLineage(
-            fqn, upstreamDepth + 1, queryFilter, deleted, getSubjectContext(securityContext));
+            fqn,
+            root.getId(),
+            upstreamDepth + 1,
+            queryFilter,
+            deleted,
+            getSubjectContext(securityContext));
   }
 
   @GET
@@ -699,14 +783,15 @@ public class LineageResource {
           boolean deleted,
       @Parameter(description = "entity type") @QueryParam("type") String entityType)
       throws IOException {
-    authorizeLineageRoot(securityContext, entityType, fqn);
+    EntityReference root = authorizeLineageRoot(securityContext, entityType, fqn);
     return dao.exportCsv(
         fqn,
         upstreamDepth,
         downstreamDepth,
         queryFilter,
         deleted,
-        entityType,
+        root.getType(),
+        root.getId(),
         getSubjectContext(securityContext));
   }
 
@@ -752,13 +837,13 @@ public class LineageResource {
           @QueryParam("endTime")
           Long endTime)
       throws IOException {
-    authorizeLineageRoot(securityContext, entityType, fqn);
+    EntityReference root = authorizeLineageRoot(securityContext, entityType, fqn);
     validateTemporalBounds(startTime, endTime);
     CsvAsyncJobArgs.LineageExportArgs args =
         new CsvAsyncJobArgs.LineageExportArgs()
             .setByEntityCount(false)
             .setFqn(fqn)
-            .setEntityType(entityType)
+            .setEntityType(root.getType())
             .setQueryFilter(queryFilter)
             .setDeleted(deleted)
             .setStartTime(startTime)
@@ -766,6 +851,66 @@ public class LineageResource {
             .setUpstreamDepth(upstreamDepth)
             .setDownstreamDepth(downstreamDepth);
     return acceptLineageExportJob(securityContext, args);
+  }
+
+  // ADR:2026-12-07-column-impact-csv-matches-the-visible-traversal
+  @GET
+  @Path("/exportColumnImpactAsync")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      operationId = "exportColumnImpact",
+      summary = "Export column mappings in one lineage direction",
+      responses = {
+        @ApiResponse(
+            responseCode = "202",
+            description = "Column Impact CSV export queued",
+            content =
+                @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = CSVExportResponse.class)))
+      })
+  public Response exportColumnImpactAsync(
+      @Context SecurityContext securityContext,
+      @Parameter(required = true) @QueryParam("fqn") String fqn,
+      @Parameter(required = true) @QueryParam("type") String entityType,
+      @Parameter(required = true) @QueryParam("direction") LineageDirection direction,
+      @Parameter(description = "Depth in the selected direction", required = true)
+          @QueryParam("depth")
+          Integer depth,
+      @Parameter(description = "Filter for lineage entities") @QueryParam("query_filter")
+          String queryFilter,
+      @Parameter(description = "Filter for column mappings") @QueryParam("column_filter")
+          String columnFilter,
+      @Parameter(description = "Inclusive lower edge time bound in epoch milliseconds")
+          @QueryParam("startTime")
+          Long startTime,
+      @Parameter(description = "Inclusive upper edge time bound in epoch milliseconds")
+          @QueryParam("endTime")
+          Long endTime)
+      throws IOException {
+    validateTemporalBounds(startTime, endTime);
+    if (nullOrEmpty(fqn) || nullOrEmpty(entityType)) {
+      throw new IllegalArgumentException("fqn and type are required.");
+    }
+    if (direction == null || depth == null || depth < 1) {
+      throw new IllegalArgumentException("A direction and a positive depth are required.");
+    }
+    authorizeLineageRoot(securityContext, entityType, fqn);
+    var args =
+        new CsvAsyncJobArgs.ColumnImpactExportArgs()
+            .setFqn(fqn)
+            .setEntityType(entityType)
+            .setDirection(direction)
+            .setDepth(depth)
+            .setQueryFilter(queryFilter)
+            .setColumnFilter(columnFilter)
+            .setStartTime(startTime)
+            .setEndTime(endTime)
+            .setImpersonatedBy(ImpersonationContext.getImpersonatedBy());
+    CsvAsyncJob job =
+        CsvAsyncJobManager.getInstance()
+            .createColumnImpactExportJob(securityContext.getUserPrincipal().getName(), args);
+    return acceptedLineageExport(job);
   }
 
   /**
@@ -778,6 +923,10 @@ public class LineageResource {
     CsvAsyncJob job =
         CsvAsyncJobManager.getInstance()
             .createLineageExportJob(securityContext.getUserPrincipal().getName(), args);
+    return acceptedLineageExport(job);
+  }
+
+  private Response acceptedLineageExport(CsvAsyncJob job) {
     CSVExportResponse response =
         new CSVExportResponse(job.getJobId(), "Export initiated successfully.");
     return Response.accepted().entity(response).type(MediaType.APPLICATION_JSON).build();
@@ -829,7 +978,7 @@ public class LineageResource {
           @QueryParam("endTime")
           Long endTime)
       throws IOException {
-    authorizeLineageRoot(securityContext, entityType, fqn);
+    EntityReference root = authorizeLineageRoot(securityContext, entityType, fqn);
     validateTemporalBounds(startTime, endTime);
     return Entity.getSearchRepository()
         .getLineagePaginationInfo(
@@ -838,9 +987,10 @@ public class LineageResource {
             downstreamDepth,
             queryFilter,
             deleted,
-            entityType,
+            root.getType(),
             startTime,
-            endTime);
+            endTime,
+            root.getId());
   }
 
   @GET
@@ -915,13 +1065,13 @@ public class LineageResource {
           @QueryParam("endTime")
           Long endTime)
       throws IOException {
-    authorizeLineageRoot(securityContext, entityType, fqn);
+    EntityReference root = authorizeLineageRoot(securityContext, entityType, fqn);
     validateTemporalBounds(startTime, endTime);
     CsvAsyncJobArgs.LineageExportArgs args =
         new CsvAsyncJobArgs.LineageExportArgs()
             .setByEntityCount(true)
             .setFqn(fqn)
-            .setEntityType(entityType)
+            .setEntityType(root.getType())
             .setQueryFilter(queryFilter)
             .setDeleted(deleted)
             .setStartTime(startTime)
@@ -1027,7 +1177,7 @@ public class LineageResource {
           @QueryParam("endTime")
           Long endTime)
       throws IOException {
-    authorizeLineageRoot(securityContext, entityType, fqn);
+    EntityReference root = authorizeLineageRoot(securityContext, entityType, fqn);
     validateTemporalBounds(startTime, endTime);
     if (nullOrEmpty(direction)) {
       throw new IllegalArgumentException("Lineage Direction is required.");
@@ -1036,6 +1186,8 @@ public class LineageResource {
     EntityCountLineageRequest request =
         new EntityCountLineageRequest()
             .withFqn(fqn)
+            .withEntityType(root.getType())
+            .withRootId(root.getId())
             .withDirection(direction)
             .withFrom(from)
             .withSize(size)
@@ -1045,7 +1197,7 @@ public class LineageResource {
             .withDownstreamDepth(downstreamDepth)
             .withQueryFilter(queryFilter)
             .withIncludeDeleted(deleted)
-            .withIsConnectedVia(isConnectedVia(entityType))
+            .withIsConnectedVia(isConnectedVia(root.getType()))
             .withIncludeSourceFields(getRequiredLineageFields(includeSourceFields))
             .withColumnFilter(columnFilter)
             .withPreservePaths(preservePaths)
@@ -1158,6 +1310,46 @@ public class LineageResource {
       @Context SecurityContext securityContext,
       @Valid HydrateLineageRequest request) {
     return hydrator.hydrate(uriInfo, securityContext, request);
+  }
+
+  @POST
+  @Path("/aggregate")
+  @Operation(
+      operationId = "aggregateLineage",
+      summary = "Aggregate a field over an entity's lineage",
+      description =
+          "Runs a field aggregation over every entity in the lineage of `fqn` within the given "
+              + "depths, not only the entities a lineage page has loaded. The lineage graph uses it "
+              + "to list the values its filters can take. The response has the shape of "
+              + "`POST /v1/search/aggregate`.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description =
+                "Aggregation over the lineage's entities, in the shape of `POST /v1/search/aggregate`",
+            content = @Content(mediaType = "application/json"))
+      })
+  public Response aggregateLineage(
+      @Context SecurityContext securityContext, @Valid LineageAggregationRequest request)
+      throws IOException {
+    EntityReference root =
+        authorizeLineageRoot(securityContext, request.getType(), request.getFqn());
+    validateTemporalBounds(request.getStartTime(), request.getEndTime());
+    SubjectContext subjectContext = getSubjectContext(securityContext);
+    SearchLineageResult lineage =
+        wholeLineagePermissionFilter.filter(
+            securityContext,
+            subjectContext,
+            Entity.getSearchRepository()
+                .lineageToAggregate(request, root, isConnectedVia(root.getType()), subjectContext),
+            request.getFqn());
+    AggregationRequest aggregation =
+        SearchRepository.scopeAggregationToLineage(request.getAggregation(), lineage);
+    return TestCaseSearchMasker.maskAggregation(
+        aggregation,
+        authorizer,
+        securityContext,
+        new TestCaseSearchMasker.AggregationContext(Entity.getSearchRepository(), subjectContext));
   }
 
   @GET

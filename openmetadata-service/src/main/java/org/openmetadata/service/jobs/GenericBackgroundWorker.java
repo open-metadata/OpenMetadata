@@ -19,6 +19,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.socket.WebSocketManager;
 import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.PerRequestContextCleaner;
 
 @Slf4j
 public class GenericBackgroundWorker implements Managed {
@@ -82,6 +83,15 @@ public class GenericBackgroundWorker implements Managed {
   // that reports no progress for a while — the gather phase of a large recursive
   // export, say — would look orphaned and be failed out from under itself.
   private void heartbeatInFlightJobs() {
+    try {
+      touchInFlightJobs();
+    } catch (Throwable failure) {
+      // A scheduled task that throws is never run again, so an Error must not escape.
+      logSurvivedFailure("Failed to heartbeat background jobs", failure);
+    }
+  }
+
+  private void touchInFlightJobs() {
     long now = System.currentTimeMillis();
     for (Long jobId : inFlightJobIds) {
       try {
@@ -145,19 +155,33 @@ public class GenericBackgroundWorker implements Managed {
       } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
         running = false;
-      } catch (Exception e) {
-        LOG.error("Unexpected error in background job worker: {}", e.getMessage(), e);
+      } catch (Throwable failure) {
+        // Nothing restarts this thread, so an Error (an OutOfMemoryError, say) must not end it.
+        logSurvivedFailure("Unexpected error in background job worker", failure);
         backoff = Math.min(backoff * 5, MAX_BACKOFF_SECONDS); // Exponential backoff with max limit
-        try {
-          sleep(backoff);
-        } catch (InterruptedException interruptedException) {
-          Thread.currentThread().interrupt();
-          running = false;
-        }
+        backOff(backoff);
       }
     }
 
     LOG.info("Background job worker terminated successfully.");
+  }
+
+  private void backOff(final int seconds) {
+    try {
+      sleep(seconds);
+    } catch (InterruptedException interruptedException) {
+      Thread.currentThread().interrupt();
+      running = false;
+    }
+  }
+
+  private static void logSurvivedFailure(final String message, final Throwable failure) {
+    try {
+      LOG.error("{}: {}", message, failure.getMessage(), failure);
+    } catch (Throwable loggingFailure) {
+      // Logging allocates and can fail again while the heap is exhausted. Dropping this line is
+      // better than letting the error end the thread that called us.
+    }
   }
 
   // Claims at most one PENDING job and hands it to the pool. Holds a worker
@@ -174,10 +198,7 @@ public class GenericBackgroundWorker implements Managed {
       Optional<BackgroundJob> jobOpt = jobDao.fetchPendingJob(memoryJobsInFlight.get() == 0);
       if (running && jobOpt.isPresent() && jobDao.claimPendingJob(jobOpt.get().getId()) > 0) {
         BackgroundJob job = jobOpt.get();
-        if (isMemoryJob(job)) {
-          memoryJobsInFlight.incrementAndGet();
-        }
-        workerPool.submit(() -> runClaimedJob(job));
+        handOff(job);
         slotHandedToTask = true;
         dispatched = true;
       } else if (jobOpt.isEmpty()) {
@@ -191,6 +212,23 @@ public class GenericBackgroundWorker implements Managed {
       }
     }
     return dispatched;
+  }
+
+  // Counts a memory job before submitting so the next poll sees it, and takes the count back if
+  // the hand-off fails; the poller survives that failure and a stuck count would block memory jobs.
+  private void handOff(final BackgroundJob job) {
+    final boolean memoryJob = isMemoryJob(job);
+    if (memoryJob) {
+      memoryJobsInFlight.incrementAndGet();
+    }
+    try {
+      workerPool.submit(() -> PerRequestContextCleaner.runInCleanContext(() -> runClaimedJob(job)));
+    } catch (Throwable failure) {
+      if (memoryJob) {
+        memoryJobsInFlight.decrementAndGet();
+      }
+      throw failure;
+    }
   }
 
   private void runClaimedJob(BackgroundJob job) {
@@ -250,9 +288,17 @@ public class GenericBackgroundWorker implements Managed {
   // requeue. Other types are still marked FAILED, which Collate's admin-ops jobs depend on.
   // ADR:2026-11-09-a-server-stop-leaves-memory-extraction-for-recovery
   static boolean isLeftForRecovery(BackgroundJob job, Throwable failure) {
-    return job.getJobType() == BackgroundJob.JobType.CONTEXT_MEMORY_EXTRACTION
+    return RECOVERED_AFTER_STOP.contains(job.getJobType())
         && Interruptions.isStopInterruption(failure);
   }
+
+  // A stopped inherited-change fan-out page or assignee refresh is requeued too, so it goes on
+  // after a restart.
+  private static final Set<BackgroundJob.JobType> RECOVERED_AFTER_STOP =
+      Set.of(
+          BackgroundJob.JobType.CONTEXT_MEMORY_EXTRACTION,
+          BackgroundJob.JobType.INHERITED_CHANGE_FAN_OUT,
+          BackgroundJob.JobType.DERIVED_ASSIGNEE_REFRESH);
 
   private void markJobAsFailedAndNotify(BackgroundJob job, BackgroundJobException e) {
     markJobAsFailed(job, e);

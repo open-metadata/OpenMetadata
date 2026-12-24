@@ -20,6 +20,9 @@ public interface IndexManagementClient {
    */
   boolean indexExists(String indexName);
 
+  /** Makes completed writes to the named index visible to subsequent searches. */
+  void refreshIndex(String indexName) throws IOException;
+
   /**
    * Create a new index with the given mapping.
    *

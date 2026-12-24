@@ -126,6 +126,39 @@ describe('useLogStream', () => {
     });
   });
 
+  it('opens with tail on the first connection and resumes with after only', async () => {
+    mockFetchEventSource
+      .mockImplementationOnce(async (_url, options: StreamOptions) => {
+        await options?.onopen?.({ ok: true, status: 200 } as Response);
+        send(options, {
+          eventType: LogStreamEventType.Logs,
+          logs: 'newest\n',
+          after: 'end-cursor',
+          before: 'older-cursor',
+        });
+        // A resumable end makes the hook reconnect straight away.
+        send(options, {
+          eventType: LogStreamEventType.Complete,
+          reason: LogStreamEndReason.IdleTimeout,
+        });
+      })
+      .mockImplementation(() => neverResolve());
+
+    const { result } = renderHook(() =>
+      useLogStream({ streamUrl: BASE_URL, enabled: true, tail: 1000 })
+    );
+
+    await flushAsync();
+    await flushAsync();
+
+    expect(result.current.logs).toBe('newest\n');
+    expect(result.current.before).toBe('older-cursor');
+    expect(mockFetchEventSource.mock.calls.map(([url]) => url)).toEqual([
+      `${BASE_URL}?tail=1000`,
+      `${BASE_URL}?after=end-cursor`,
+    ]);
+  });
+
   it('does not connect when disabled', async () => {
     renderStream(false);
 

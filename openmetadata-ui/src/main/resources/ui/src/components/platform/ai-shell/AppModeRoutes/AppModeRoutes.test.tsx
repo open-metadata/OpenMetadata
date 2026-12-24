@@ -259,6 +259,11 @@ describe('AppModeRoutes — classic-only settings routes', () => {
     '/marketplace',
     '/marketplace/apps/SearchIndexing',
     '/bots/ingestion-bot',
+    '/users/admin',
+    '/users/admin/task',
+    '/users/admin/activity_feed/tasks',
+    '/create-user',
+    '/create-user/bot',
   ])('serves the AI not-found page at %s', async (path) => {
     renderAt(path);
 

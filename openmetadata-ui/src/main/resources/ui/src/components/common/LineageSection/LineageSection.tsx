@@ -80,9 +80,12 @@ const LineageSection: React.FC<LineageSectionProps> = ({
 
       try {
         setIsLoading(true);
+        // Only the direct neighbours are shown, so only one hop is counted.
         const response = await getLineagePagingData({
           fqn: entityFqn,
           type: entityType,
+          upstreamDepth: 1,
+          downstreamDepth: 1,
         });
 
         setLineagePagingInfo(response);

@@ -16,7 +16,7 @@ import { FC, Key, useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import Loader from '../../common/Loader/Loader';
 import { AgentActionPermissions, AgentStatus } from '../AgentsPage.interface';
-import { NO_AGENT_PERMISSIONS } from '../utils/agents.utils';
+import { isAgentActive, NO_AGENT_PERMISSIONS } from '../utils/agents.utils';
 
 interface AgentOverflowMenuProps {
   allowedActions?: string[];
@@ -55,7 +55,7 @@ const AgentOverflowMenu: FC<AgentOverflowMenuProps> = ({
   // react-aria closes the menu synchronously in the same press handler that
   // fires `onAction`, so a state update would land too late to block it.
   const pendingActionRef = useRef<string | null>(null);
-  const isActive = status === 'running' || status === 'queued';
+  const isActive = isAgentActive(status);
 
   const handleOpenChange = useCallback((open: boolean) => {
     if (open || !pendingActionRef.current) {

@@ -17,6 +17,7 @@ jest.mock(
   { virtual: true }
 );
 
+import purview from '../assets/img/service-icon-purview.webp';
 import rill from '../assets/svg/service-icon-rill.svg';
 import { getServiceIcon, getServiceLogoThemeClass } from './ServiceIconUtils';
 
@@ -27,6 +28,10 @@ describe('ServiceIconUtils', () => {
 
   it('should return the Rill service icon', () => {
     expect(getServiceIcon('Rill')).toBe(rill);
+  });
+
+  it('gives Purview its own icon', () => {
+    expect(getServiceIcon('Purview')).toBe(purview);
   });
 });
 

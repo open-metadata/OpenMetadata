@@ -97,6 +97,7 @@ import { navigateToPersonaWithPagination } from '../../utils/persona';
 import { selectOnDemandSchedule } from '../../utils/scheduleInterval';
 import { settingClick } from '../../utils/sidebar';
 import { submitTestCaseForm } from '../../utils/testCases';
+import { clickAndWaitFor } from '../../utils/waitHelpers';
 import { test } from '../fixtures/pages';
 
 // Define entities that support Data Contracts
@@ -1535,7 +1536,13 @@ test.describe('Data Contracts', () => {
       state: 'visible',
     });
 
-    await page.getByTestId('contract-run-now-button').click();
+    // The run stores a Running result before its outcome; reloading before the validate call
+    // returns can show Running for good.
+    await clickAndWaitFor(
+      page,
+      page.getByTestId('contract-run-now-button'),
+      '/api/v1/dataContracts/*/validate'
+    );
 
     await reloadContractPage(page);
 
@@ -2433,53 +2440,6 @@ dataContractEntities.forEach((EntityClass) => {
               await expect(
                 page.getByTestId('data-contract-latest-result-btn')
               ).toContainText('Contract Failed');
-            }
-          );
-
-          await testPersona.step(
-            'Create Persona and assign user to it',
-            async () => {
-              await redirectToHomePage(page);
-
-              const personaGetResponse =
-                page.waitForResponse('/api/v1/personas**');
-              await settingClick(page, GlobalSettingOptions.PERSONA);
-              await personaGetResponse;
-
-              await waitForAllLoadersToDisappear(page, 'skeleton-card-loader');
-
-              // Navigate to persona details
-              await navigateToPersonaWithPagination(
-                page,
-                persona.data.name,
-                true
-              );
-              await page.getByRole('tab', { name: 'Users' }).click();
-
-              // Add user to persona
-              await page.getByTestId('add-persona-button').click();
-              await waitForAllLoadersToDisappear(page);
-
-              const searchUser = page.waitForResponse(
-                `/api/v1/search/query?q=*${encodeURIComponent(
-                  adminUser.getUserDisplayName()
-                )}*`
-              );
-              await page
-                .getByTestId('searchbar')
-                .fill(adminUser.getUserDisplayName());
-              await searchUser;
-
-              await page
-                .locator('[data-testid="owner-option"]')
-                .filter({ hasText: adminUser.getUserDisplayName() })
-                .click();
-
-              const personaResponse =
-                page.waitForResponse('/api/v1/personas/*');
-
-              await page.getByTestId('selectable-list-update-btn').click();
-              await personaResponse;
             }
           );
 

@@ -149,7 +149,8 @@ public class ActivityResource {
    * may point at a column or field, and its documented contract is to return an empty list for a
    * link that matches nothing. A link that resolves to no entity has no permissions to honour —
    * it can only match events about entities that no longer exist — so skip the check rather than
-   * turn an unknown link into a 404.
+   * turn an unknown link into a 404. A table column written in dot notation under an existing
+   * table is a malformed link, not an unknown one, so it gets a 400 naming the column link to use.
    */
   private void authorizeEntityLinkView(SecurityContext securityContext, String entityLink) {
     EntityReference target;

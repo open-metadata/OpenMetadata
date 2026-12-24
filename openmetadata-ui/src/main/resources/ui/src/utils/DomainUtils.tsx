@@ -173,7 +173,7 @@ export const renderDomainLink = (
       arrow
       excludeTriggerFromTabOrder
       title={domainDisplayName ?? getEntityName(domain)}
-      triggerClassName="tw:inline-flex tw:min-w-0 tw:max-w-full">
+      triggerClassName="tw:inline-flex tw:w-fit tw:min-w-0 tw:max-w-full">
       <Link
         className={classNames(
           'no-underline domain-link domain-link-text font-medium',
@@ -220,6 +220,7 @@ export const getDomainDetailTabs = ({
   feedCount,
   onFeedUpdate,
   onUpdateEntityDetails,
+  onUpdateFeedCount,
   onDeleteSubDomain,
   labelMap,
 }: DomainDetailPageTabProps) => {
@@ -315,6 +316,7 @@ export const getDomainDetailTabs = ({
                 urlFqn={domain.fullyQualifiedName}
                 onFeedUpdate={onFeedUpdate ?? noop}
                 onUpdateEntityDetails={onUpdateEntityDetails}
+                onUpdateFeedCount={onUpdateFeedCount}
               />
             ),
           },

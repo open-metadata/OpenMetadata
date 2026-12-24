@@ -21,4 +21,6 @@ export interface GlossaryHeaderProps {
   onAddGlossaryTerm: (glossaryTerm: GlossaryTerm | undefined) => void;
   /** Reloads the term once its proposal is decided, since the approval workflow moves its stage. */
   onProposalDecided?: () => void;
+  /** The page's open task count; it reloads once a task on the asset is decided. */
+  openTaskCount?: number;
 }

@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { expect, test } from '../../support/fixtures/base';
+import { expect, test } from '../../support/fixtures/isolatedUser';
 
 import { RDG_ACTIVE_CELL_SELECTOR } from '../../constant/bulkImportExport';
 import { SERVICE_TYPE } from '../../constant/service';
@@ -24,7 +24,10 @@ import { fillTextInputDetails, pressKeyXTimes } from '../../utils/importUtils';
 import { waitForSearchIndexed } from '../../utils/polling';
 import { visitServiceDetailsPage } from '../../utils/service';
 
-test.use({ storageState: 'playwright/.auth/admin.json' });
+// An admin of its own per worker: the server caps each user at 5 queued or
+// running import/export jobs, and the shared admin's slots are taken by every
+// other import/export spec running in parallel.
+test.use({ isolatedUserOptions: { isAdmin: true } });
 
 let opGlossary: Glossary;
 let opGlossaryTerm: GlossaryTerm;
@@ -67,12 +70,12 @@ test.describe('BulkEditEntity — OperationBadges and Search (all entity types)'
     await afterAction();
   });
 
-  test.beforeEach(async ({ page }) => {
+  test.beforeEach(async ({ isolatedUserPage: page }) => {
     await redirectToHomePage(page);
   });
 
   test('Glossary bulk edit shows NO_CHANGE badge and OperationSummary on unmodified rows', async ({
-    page,
+    isolatedUserPage: page,
   }) => {
     await opGlossary.visitEntityPage(page);
     await page.click('[data-testid="bulk-edit-table"]');
@@ -94,7 +97,7 @@ test.describe('BulkEditEntity — OperationBadges and Search (all entity types)'
   });
 
   test('Glossary bulk edit shows UPDATE badge and increments summary after editing a cell', async ({
-    page,
+    isolatedUserPage: page,
   }) => {
     await opGlossary.visitEntityPage(page);
     await page.click('[data-testid="bulk-edit-table"]');
@@ -129,7 +132,7 @@ test.describe('BulkEditEntity — OperationBadges and Search (all entity types)'
   });
 
   test('Glossary bulk edit Revert Changes restores all rows to NO_CHANGE', async ({
-    page,
+    isolatedUserPage: page,
   }) => {
     await opGlossary.visitEntityPage(page);
     await page.click('[data-testid="bulk-edit-table"]');
@@ -168,7 +171,7 @@ test.describe('BulkEditEntity — OperationBadges and Search (all entity types)'
   });
 
   test('Glossary bulk edit search filters rows and clear restores them', async ({
-    page,
+    isolatedUserPage: page,
   }) => {
     await opGlossary.visitEntityPage(page);
     await page.click('[data-testid="bulk-edit-table"]');
@@ -189,7 +192,7 @@ test.describe('BulkEditEntity — OperationBadges and Search (all entity types)'
   });
 
   test('Database service bulk edit shows NO_CHANGE badge and OperationSummary for all rows', async ({
-    page,
+    isolatedUserPage: page,
   }) => {
     await visitServiceDetailsPage(
       page,
@@ -212,7 +215,7 @@ test.describe('BulkEditEntity — OperationBadges and Search (all entity types)'
   });
 
   test('Database service bulk edit search filters rows and clear restores them', async ({
-    page,
+    isolatedUserPage: page,
   }) => {
     await visitServiceDetailsPage(
       page,

@@ -380,3 +380,7 @@ export const isAiGeneratedDraft = (
 ): boolean =>
   term.provider === ProviderType.Automation &&
   AWAITING_DECISION.has(term.entityStatus ?? EntityStatus.Approved);
+
+/** The entity type a glossary header shows: the glossary itself or one of its terms. */
+export const getGlossaryEntityType = (isGlossary: boolean) =>
+  isGlossary ? EntityType.GLOSSARY : EntityType.GLOSSARY_TERM;

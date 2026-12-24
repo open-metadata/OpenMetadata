@@ -285,6 +285,25 @@ describe('getKeyAction', () => {
     ['Escape with text', key('Escape'), typed, 'close'],
     ['Escape when empty', key('Escape'), { ...typed, query: '' }, 'close'],
     ['a letter', key('a'), typed, undefined],
+    ['Enter with NLQ', key('Enter'), { ...typed, isNlq: true }, 'explore'],
+    [
+      '⌘Enter with NLQ',
+      key('Enter', { metaKey: true }),
+      { ...typed, isNlq: true },
+      'run-action',
+    ],
+    [
+      'Enter with NLQ on the query action',
+      key('Enter'),
+      { ...typed, isNlq: true, isActionActive: true },
+      'explore',
+    ],
+    [
+      'Enter with NLQ before typing',
+      key('Enter'),
+      { ...typed, query: '', isNlq: true },
+      undefined,
+    ],
   ])('%s', (_name, event, context, expected) => {
     expect(getKeyAction(event, context)).toBe(expected);
   });

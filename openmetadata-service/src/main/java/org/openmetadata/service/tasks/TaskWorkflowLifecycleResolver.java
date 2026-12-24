@@ -39,6 +39,7 @@ import org.openmetadata.schema.type.TaskEntityType;
 import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.workflows.EntityStatusWorkflows;
 import org.openmetadata.service.jdbi3.TaskFormSchemaRepository;
 
@@ -228,6 +229,7 @@ public final class TaskWorkflowLifecycleResolver {
       case TagUpdate -> "TagUpdateTaskWorkflow";
       case OwnershipUpdate -> "OwnershipUpdateTaskWorkflow";
       case TierUpdate -> "TierUpdateTaskWorkflow";
+      case StatusUpdate -> "StatusUpdateTaskWorkflow";
       case DomainUpdate -> "DomainUpdateTaskWorkflow";
       case GlossaryApproval -> "GlossaryApprovalTaskWorkflow";
       case RequestApproval -> "RequestApprovalTaskWorkflow";
@@ -260,6 +262,7 @@ public final class TaskWorkflowLifecycleResolver {
       case "TagUpdateTaskWorkflow" -> TaskEntityType.TagUpdate;
       case "OwnershipUpdateTaskWorkflow" -> TaskEntityType.OwnershipUpdate;
       case "TierUpdateTaskWorkflow" -> TaskEntityType.TierUpdate;
+      case "StatusUpdateTaskWorkflow" -> TaskEntityType.StatusUpdate;
       case "DomainUpdateTaskWorkflow" -> TaskEntityType.DomainUpdate;
       case "GlossaryApprovalTaskWorkflow" -> TaskEntityType.GlossaryApproval;
       case "RequestApprovalTaskWorkflow" -> TaskEntityType.RequestApproval;
@@ -289,6 +292,7 @@ public final class TaskWorkflowLifecycleResolver {
           OwnershipUpdate,
           TierUpdate,
           DomainUpdate,
+          StatusUpdate,
           Suggestion,
           MetadataCompletion -> TaskCategory.MetadataUpdate;
       case GlossaryApproval, RequestApproval -> TaskCategory.Approval;
@@ -309,6 +313,7 @@ public final class TaskWorkflowLifecycleResolver {
         "OwnershipUpdateTaskWorkflow",
         "TierUpdateTaskWorkflow",
         "DomainUpdateTaskWorkflow",
+        "StatusUpdateTaskWorkflow",
         "GlossaryApprovalTaskWorkflow",
         "RequestApprovalTaskWorkflow",
         "SuggestionTaskWorkflow",
@@ -507,6 +512,25 @@ public final class TaskWorkflowLifecycleResolver {
 
   public static boolean isEntityEventWorkflow(UUID workflowDefinitionId) {
     return isEntityEventWorkflow(loadWorkflowDefinition(workflowDefinitionId));
+  }
+
+  /**
+   * As {@link #isEntityEventWorkflow(UUID)}, for a decision a failed read must not make: a workflow
+   * definition that cannot be read fails the call instead of reading as no entity workflow. One that
+   * no longer exists is none.
+   */
+  public static boolean isEntityEventWorkflowStrictly(UUID workflowDefinitionId) {
+    WorkflowDefinition workflowDefinition = null;
+    if (workflowDefinitionId != null) {
+      try {
+        workflowDefinition =
+            Entity.getEntity(
+                Entity.WORKFLOW_DEFINITION, workflowDefinitionId, "nodes", Include.ALL);
+      } catch (EntityNotFoundException e) {
+        LOG.debug("Workflow definition '{}' no longer exists", workflowDefinitionId);
+      }
+    }
+    return isEntityEventWorkflow(workflowDefinition);
   }
 
   private static boolean isEntityEventWorkflow(WorkflowDefinition workflow) {
@@ -775,6 +799,17 @@ public final class TaskWorkflowLifecycleResolver {
                   Map.of(
                       "currentTier", nullable(objectProperty()),
                       "newTier", objectProperty(),
+                      "reason", stringProperty())))
+          : null;
+      case StatusUpdate -> taskCategory == TaskCategory.MetadataUpdate
+          ? defaultSchema(
+              taskType,
+              taskCategory,
+              defaultWorkflowDefinitionRef(taskType),
+              schemaWithProperties(
+                  Map.of(
+                      "currentStatus", nullable(stringProperty()),
+                      "newStatus", stringProperty(),
                       "reason", stringProperty())))
           : null;
       case DomainUpdate -> taskCategory == TaskCategory.MetadataUpdate

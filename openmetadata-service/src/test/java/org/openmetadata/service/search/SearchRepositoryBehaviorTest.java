@@ -3,6 +3,7 @@ package org.openmetadata.service.search;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -32,6 +33,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.google.auth.oauth2.GoogleCredentials;
 import es.co.elastic.clients.elasticsearch.ElasticsearchClient;
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
@@ -65,6 +67,7 @@ import org.openmetadata.schema.EntityTimeSeriesInterface;
 import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipRequest;
 import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipResult;
 import org.openmetadata.schema.api.lineage.EntityCountLineageRequest;
+import org.openmetadata.schema.api.lineage.LineageAggregationRequest;
 import org.openmetadata.schema.api.lineage.LineagePaginationInfo;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
@@ -73,6 +76,8 @@ import org.openmetadata.schema.api.search.SearchSettings;
 import org.openmetadata.schema.configuration.LLMConfiguration;
 import org.openmetadata.schema.configuration.LLMEmbeddingsConfig;
 import org.openmetadata.schema.configuration.LLMEmbeddingsConfig.Provider;
+import org.openmetadata.schema.configuration.LLMGoogleConfig;
+import org.openmetadata.schema.configuration.LLMGoogleEmbeddingConfig;
 import org.openmetadata.schema.dataInsight.DataInsightChartResult;
 import org.openmetadata.schema.entity.classification.Tag;
 import org.openmetadata.schema.entity.context.ContextMemory;
@@ -99,6 +104,7 @@ import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.UsageDetails;
+import org.openmetadata.schema.type.lineage.NodeInformation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.search.IndexMappingLoader;
@@ -118,6 +124,8 @@ import org.openmetadata.service.search.indexes.ContextMemoryIndex;
 import org.openmetadata.service.search.indexes.DocBuildContext;
 import org.openmetadata.service.search.indexes.PipelineExecutionIndex;
 import org.openmetadata.service.search.indexes.SearchIndex;
+import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
+import org.openmetadata.service.search.lineage.LineageCacheKey;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.search.nlq.NLQServiceFactory;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
@@ -130,7 +138,10 @@ import org.openmetadata.service.search.vector.VectorEmbeddingHandler;
 import org.openmetadata.service.search.vector.VectorIndexService;
 import org.openmetadata.service.search.vector.VectorSearchQueryBuilder;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
+import org.openmetadata.service.search.vector.client.GoogleEmbeddingClient;
+import org.openmetadata.service.search.vector.client.VertexAIEmbeddingClient;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
+import org.openmetadata.service.util.FullyQualifiedName;
 
 class SearchRepositoryBehaviorTest {
 
@@ -1004,6 +1015,31 @@ class SearchRepositoryBehaviorTest {
     assertEquals("service.id", fieldCaptor.getValue().getLeft());
     assertEquals("service-id", fieldCaptor.getValue().getRight());
     assertEquals("New Service", updateCaptor.getValue().getRight().get(Entity.FIELD_DISPLAY_NAME));
+  }
+
+  @Test
+  void propagateInheritedFieldsToChildrenSubmitsNothingWhenTheChangeBuildsNoStatement()
+      throws IOException {
+    doReturn(
+            List.of(
+                new PropagationDescriptor(
+                    "parent", PropagationDescriptor.PropagationType.ENTITY_REFERENCE, null)))
+        .when(Entity.getEntityRepository(Entity.DATABASE_SERVICE))
+        .getSearchPropagationDescriptors();
+    EntityInterface<?> serviceEntity =
+        mockEntity(Entity.DATABASE_SERVICE, UUID.randomUUID(), "svc");
+    ChangeDescription changeDescription =
+        changeDescription(List.of(), List.of(), List.of(new FieldChange().withName("parent")));
+
+    repository.propagateInheritedFieldsToChildren(
+        Entity.DATABASE_SERVICE,
+        "service-id",
+        changeDescription,
+        DATABASE_SERVICE_MAPPING,
+        serviceEntity);
+
+    verify(searchClient, never())
+        .updateChildrenInBackground(anyList(), any(Pair.class), any(Pair.class));
   }
 
   @Test
@@ -2775,9 +2811,9 @@ class SearchRepositoryBehaviorTest {
     Pair<String, Map<String, Object>> updates =
         invokeGetInheritedFieldChanges(changeDescription, serviceEntity);
 
-    assertFalse(
-        updates.getLeft().contains("service.displayName"),
-        "NESTED_FIELD delete should be a no-op (no case in switch)");
+    assertEquals(
+        "ctx._source.service.displayName = params.displayName;", updates.getLeft().strip());
+    assertEquals("svc", updates.getRight().get(Entity.FIELD_DISPLAY_NAME));
   }
 
   @Test
@@ -3910,25 +3946,129 @@ class SearchRepositoryBehaviorTest {
   }
 
   @Test
-  void searchLineageForExportBuildsRequestFromParameters() throws IOException {
-    SearchLineageResult result = new SearchLineageResult();
-    when(searchClient.searchLineage(any(SearchLineageRequest.class))).thenReturn(result);
-
-    SearchLineageResult actual =
-        repository.searchLineageForExport(
+  void exportRequestBuildsTheWholeLineageSearchFromParameters() {
+    SearchLineageRequest request =
+        SearchRepository.exportRequest(
             "svc.db.schema.orders", 2, 3, "{\"term\":true}", true, Entity.TABLE);
 
-    ArgumentCaptor<SearchLineageRequest> requestCaptor =
-        ArgumentCaptor.forClass(SearchLineageRequest.class);
-    verify(searchClient).searchLineage(requestCaptor.capture());
-    assertEquals(result, actual);
-    assertEquals("svc.db.schema.orders", requestCaptor.getValue().getFqn());
-    assertEquals(2, requestCaptor.getValue().getUpstreamDepth());
-    assertEquals(3, requestCaptor.getValue().getDownstreamDepth());
-    assertEquals("{\"term\":true}", requestCaptor.getValue().getQueryFilter());
-    assertTrue(requestCaptor.getValue().getIncludeDeleted());
+    assertEquals("svc.db.schema.orders", request.getFqn());
+    assertEquals(2, request.getUpstreamDepth());
+    assertEquals(3, request.getDownstreamDepth());
+    assertEquals("{\"term\":true}", request.getQueryFilter());
+    assertTrue(request.getIncludeDeleted());
+    assertEquals(SearchUtils.isConnectedVia(Entity.TABLE), request.getIsConnectedVia());
+    assertNotEquals(Boolean.TRUE, request.getGraphPage());
+  }
+
+  @Test
+  void exportRequestStartsAtTheResolvedRoot() {
+    UUID rootId = UUID.randomUUID();
+    SearchLineageRequest request =
+        SearchRepository.exportRequest(
+            "svc.db.schema.orders", 1, 1, null, false, Entity.STORED_PROCEDURE, rootId);
+
+    assertEquals(Entity.STORED_PROCEDURE, request.getEntityType());
+    assertEquals(rootId, request.getRootId());
+  }
+
+  @Test
+  void aRequestsDomainAndViewChecksShareOneWalkOfTheWholeLineage() throws IOException {
+    when(searchClient.searchLineage(any(SearchLineageRequest.class)))
+        .thenReturn(new SearchLineageResult().withNodes(new HashMap<>()));
+    SearchLineageRequest page =
+        new SearchLineageRequest()
+            .withFqn("svc.db.schema.orders")
+            .withPreservePaths(true)
+            .withGraphPage(true)
+            .withQueryFilter("{\"query\":{\"term\":{\"serviceType\":\"Mysql\"}}}");
+
+    repository.lineageWalkedForPage(page, null);
+    repository.lineageWalkedForPage(page, null);
+    repository.lineageWalkedForPage(JsonUtils.deepCopy(page, SearchLineageRequest.class), null);
+
+    // Once for the request, and once more for an equal but separate request.
+    verify(searchClient, times(2)).searchLineage(any(SearchLineageRequest.class));
+  }
+
+  @Test
+  void scopeAggregationToLineageEvaluatesNameWildcardsInMemory() {
+    SearchLineageResult lineage =
+        new SearchLineageResult()
+            .withNodes(
+                Map.of(
+                    "Prod.DW.View_Dim_Countries",
+                    new NodeInformation()
+                        .withEntity(
+                            Map.of(
+                                "fullyQualifiedName",
+                                "Prod.DW.View_Dim_Countries",
+                                "displayName",
+                                "View_Dim_Countries")),
+                    "Prod.DW.Orders",
+                    new NodeInformation()
+                        .withEntity(
+                            Map.of(
+                                "fullyQualifiedName", "Prod.DW.Orders", "displayName", "Orders"))));
+    AggregationRequest request =
+        new AggregationRequest()
+            .withIndex("all")
+            .withFieldName("fullyQualifiedName")
+            .withFieldValue(".*")
+            .withQuery(
+                "{\"query\":{\"bool\":{\"must\":[{\"bool\":{\"should\":["
+                    + "{\"wildcard\":{\"fullyQualifiedName\":{\"value\":\"*countries*\",\"case_insensitive\":true}}},"
+                    + "{\"wildcard\":{\"displayName.keyword\":{\"value\":\"*countries*\",\"case_insensitive\":true}}}],"
+                    + "\"minimum_should_match\":1}}]}}}");
+
+    AggregationRequest scoped = SearchRepository.scopeAggregationToLineage(request, lineage);
+    JsonNode parsed = JsonUtils.readTree(scoped.getQuery());
+    JsonNode must = parsed.path("query").path("bool").path("must");
+
+    assertEquals(1, must.size(), "Wildcard clause should be stripped after in-memory matching");
+    JsonNode hashes = must.get(0).path("terms").path("fqnHash.keyword");
+    assertEquals(1, hashes.size());
     assertEquals(
-        SearchUtils.isConnectedVia(Entity.TABLE), requestCaptor.getValue().getIsConnectedVia());
+        FullyQualifiedName.buildHash("Prod.DW.View_Dim_Countries"), hashes.get(0).asText());
+  }
+
+  @Test
+  void lineageToAggregateStampsRootIdentityAndSharedGraphWalkFields() throws IOException {
+    UUID rootId = UUID.randomUUID();
+    EntityReference root =
+        new EntityReference().withId(rootId).withType(Entity.PIPELINE).withName("etl");
+    LineageAggregationRequest request =
+        new LineageAggregationRequest()
+            .withFqn("airflow.etl")
+            .withUpstreamDepth(2)
+            .withDownstreamDepth(3)
+            .withIncludeDeleted(false);
+    when(searchClient.searchLineage(any(SearchLineageRequest.class)))
+        .thenReturn(new SearchLineageResult());
+
+    repository.lineageToAggregate(request, root, true, null);
+
+    ArgumentCaptor<SearchLineageRequest> captor =
+        ArgumentCaptor.forClass(SearchLineageRequest.class);
+    verify(searchClient).searchLineage(captor.capture());
+    SearchLineageRequest walked = captor.getValue();
+    assertEquals(Entity.PIPELINE, walked.getEntityType());
+    assertEquals(rootId, walked.getRootId());
+    assertEquals(true, walked.getIsConnectedVia());
+    assertEquals(AbstractLineageGraphBuilder.GRAPH_WALK_FIELDS, walked.getIncludeSourceFields());
+
+    SearchLineageRequest filteredWalk =
+        new SearchLineageRequest()
+            .withFqn("airflow.etl")
+            .withEntityType(Entity.PIPELINE)
+            .withRootId(rootId)
+            .withUpstreamDepth(2)
+            .withDownstreamDepth(3)
+            .withIncludeDeleted(false)
+            .withIsConnectedVia(true)
+            .withLayerFrom(0)
+            .withLayerSize(AbstractLineageGraphBuilder.MAX_SEARCH_HITS)
+            .withIncludeSourceFields(AbstractLineageGraphBuilder.GRAPH_WALK_FIELDS);
+    assertEquals(LineageCacheKey.fromRequest(filteredWalk), LineageCacheKey.fromRequest(walked));
   }
 
   @Test
@@ -4036,6 +4176,27 @@ class SearchRepositoryBehaviorTest {
     assertThrows(
         IllegalStateException.class,
         () -> repository.createEmbeddingClient(embeddingConfigWithProvider(Provider.DJL)));
+  }
+
+  @Test
+  void googleEmbeddingsUseVertexOnlyWhenProjectIsSet() throws Exception {
+    LLMConfiguration config = embeddingConfigWithProvider(Provider.GOOGLE);
+    config.getEmbeddings().setGoogle(new LLMGoogleEmbeddingConfig());
+    config.setGoogle(new LLMGoogleConfig().withApiKey("fixture").withVertexProject("   "));
+    try (var adc = mockStatic(GoogleCredentials.class)) {
+      assertInstanceOf(GoogleEmbeddingClient.class, repository.createEmbeddingClient(config));
+      adc.verifyNoInteractions();
+      GoogleCredentials credentials = mock(GoogleCredentials.class);
+      adc.when(GoogleCredentials::getApplicationDefault).thenReturn(credentials);
+      config.getGoogle().withVertexProject("test-project");
+      assertInstanceOf(
+          VertexAIEmbeddingClient.class,
+          repository.createEmbeddingClient(config),
+          "Setting vertexProject selects Vertex AI embeddings even when apiKey is set for chat");
+      config.getGoogle().withApiKey(null);
+      assertInstanceOf(VertexAIEmbeddingClient.class, repository.createEmbeddingClient(config));
+      adc.verify(GoogleCredentials::getApplicationDefault, times(2));
+    }
   }
 
   private LLMConfiguration embeddingConfigWithProvider(Provider provider) {
@@ -4303,12 +4464,12 @@ class SearchRepositoryBehaviorTest {
     when(searchClient.searchPlatformLineage("alias", "{}", false)).thenReturn(lineageResult);
     when(searchClient.searchLineageWithDirection(lineageRequest)).thenReturn(lineageResult);
     when(searchClient.getLineagePaginationInfo(
-            "svc.db.orders", 1, 2, "{}", false, Entity.TABLE, null, null))
+            "svc.db.orders", 1, 2, "{}", false, Entity.TABLE, null, null, null))
         .thenReturn(paginationInfo);
     when(searchClient.searchLineageByEntityCount(entityCountRequest)).thenReturn(lineageResult);
     when(searchClient.searchEntityRelationship("svc.db.orders", 1, 2, "{}", false))
         .thenReturn(response);
-    when(searchClient.searchDataQualityLineage("svc.db.orders", 1, "{}", false, null))
+    when(searchClient.searchDataQualityLineage("svc.db.orders", null, 1, "{}", false, null))
         .thenReturn(response);
     when(searchClient.searchSchemaEntityRelationship("svc.db.orders", 1, 2, "{}", false))
         .thenReturn(response);
@@ -4325,7 +4486,8 @@ class SearchRepositoryBehaviorTest {
         repository.getLineagePaginationInfo("svc.db.orders", 1, 2, "{}", false, Entity.TABLE));
     assertSame(lineageResult, repository.searchLineageByEntityCount(entityCountRequest));
     assertSame(response, repository.searchEntityRelationship("svc.db.orders", 1, 2, "{}", false));
-    assertSame(response, repository.searchDataQualityLineage("svc.db.orders", 1, "{}", false));
+    assertSame(
+        response, repository.searchDataQualityLineage("svc.db.orders", null, 1, "{}", false));
     assertSame(
         response, repository.searchSchemaEntityRelationship("svc.db.orders", 1, 2, "{}", false));
     assertSame(

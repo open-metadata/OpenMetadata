@@ -44,8 +44,9 @@ const Pane = ({ withBar = true }: { withBar?: boolean }) => {
 
 // A scroll container 900px tall whose top is at 20px. The bar sits at 240px
 // and the pane at 300px, so the page holds 280px above the pane; the page's
-// height follows the pane's, as it would once laid out.
-const mountInScrollContainer = (withBar = true) => {
+// height follows the pane's, as it would once laid out, unless a fixed
+// `scrollHeight` holds it at the container's own height.
+const mountInScrollContainer = (withBar = true, scrollHeight?: number) => {
   const container = document.createElement('div');
   container.style.overflowY = 'auto';
   document.body.appendChild(container);
@@ -56,17 +57,23 @@ const mountInScrollContainer = (withBar = true) => {
   });
   Object.defineProperty(container, 'scrollHeight', {
     get: () =>
+      scrollHeight ??
       280 +
-      parseFloat(
-        container.querySelector<HTMLElement>('[data-testid="pane"]')?.style
-          .height || '0'
-      ),
+        parseFloat(
+          container.querySelector<HTMLElement>('[data-testid="pane"]')?.style
+            .height || '0'
+        ),
   });
   const tops: Record<string, number> = { bar: 240, pane: 300 };
   jest
     .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
     .mockImplementation(function (this: HTMLElement) {
-      return { top: tops[this.dataset.testid ?? ''] ?? 20 } as DOMRect;
+      const top = tops[this.dataset.testid ?? ''] ?? 20;
+
+      return {
+        top,
+        bottom: top + (parseFloat(this.style.height) || 0),
+      } as DOMRect;
     });
 
   const result = render(<Pane withBar={withBar} />, { container });
@@ -100,6 +107,14 @@ describe('usePageScrollPane', () => {
     expect(result.getByTestId('bar').style.position).toBe('sticky');
     expect(result.getByTestId('bar').style.top).toBe('0px');
     expect(observe).toHaveBeenCalled();
+  });
+
+  // A fixed-height container scrolling on its own, its content still shorter
+  // than it: the empty space under the pane is not the page's to keep.
+  it('fills a container its content does not fill yet', () => {
+    const { pane } = mountInScrollContainer(true, 900);
+
+    expect(pane.style.height).toBe('840px');
   });
 
   it('fills the whole container without a bar', () => {

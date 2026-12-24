@@ -18,6 +18,8 @@ import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -147,6 +149,65 @@ class JsonPatchUtilsTest {
     // Assertions
     assertTrue(operations.contains(MetadataOperation.EDIT_GLOSSARY_TERMS));
     assertEquals(1, operations.size());
+  }
+
+  /**
+   * The patch is tried before permissions are decided, so whether a test matches must not change
+   * what the caller is asked for. ADR:2026-12-15-a-failed-patch-does-not-answer-with-the-entity
+   */
+  @ParameterizedTest
+  @CsvSource({"test, A sample table", "test, a wrong guess", "TEST, a wrong guess"})
+  void aTagEditAsksForTheSameOperationsWhetherItsTestMatchesOrNot(String op, String guess) {
+    String patch =
+        """
+        [{"op": "add", "path": "/tags/-", "value": {"tagFQN": "PII.Sensitive",
+          "source": "Classification", "labelType": "Manual", "state": "Confirmed"}},
+         {"op": "%s", "path": "/description", "value": "%s"}]
+        """
+            .formatted(op, guess);
+
+    assertEquals(
+        Set.of(MetadataOperation.EDIT_TAGS, MetadataOperation.EDIT_DESCRIPTION),
+        JsonPatchUtils.getMetadataOperations(resourceContextMock, jsonPatch(patch)));
+  }
+
+  @Test
+  void aTagEditThatDoesNotApplyAsksForEveryLabelEditInsteadOfFailing() {
+    String patch =
+        """
+        [{"op": "add", "path": "/tags/-", "value": {"tagFQN": "PII.Sensitive",
+          "source": "Classification", "labelType": "Manual", "state": "Confirmed"}},
+         {"op": "remove", "path": "/owners/5"}]
+        """;
+
+    assertEquals(
+        Set.of(
+            MetadataOperation.EDIT_OWNERS,
+            MetadataOperation.EDIT_TAGS,
+            MetadataOperation.EDIT_TIER,
+            MetadataOperation.EDIT_CERTIFICATION,
+            MetadataOperation.EDIT_GLOSSARY_TERMS),
+        JsonPatchUtils.getMetadataOperations(resourceContextMock, jsonPatch(patch)));
+  }
+
+  /** A malformed operation is a patch that does not apply, not an error before permissions. */
+  @Test
+  void aTagEditWithAMalformedCopyStillAsksForEveryLabelEdit() {
+    String patch =
+        """
+        [{"op": "add", "path": "/tags/-", "value": {"tagFQN": "PII.Sensitive",
+          "source": "Classification", "labelType": "Manual", "state": "Confirmed"}},
+         {"op": "copy", "from": 5, "path": "/description"}]
+        """;
+
+    assertTrue(
+        JsonPatchUtils.getMetadataOperations(resourceContextMock, jsonPatch(patch))
+            .containsAll(
+                Set.of(
+                    MetadataOperation.EDIT_TAGS,
+                    MetadataOperation.EDIT_TIER,
+                    MetadataOperation.EDIT_CERTIFICATION,
+                    MetadataOperation.EDIT_GLOSSARY_TERMS)));
   }
 
   @Test

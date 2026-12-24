@@ -19,6 +19,10 @@ import {
   TreeSelectNode,
   Typography,
 } from '@openmetadata/ui-core-components';
+import {
+  ARTICLE_ANCHOR_PROPS,
+  QUICK_LINK_ANCHOR_PROPS,
+} from '../../../constants/KnowledgeCenter.constant';
 import { getLayoutGutter } from '../../../utils/common/layout.utils';
 
 import {
@@ -294,7 +298,9 @@ const KnowledgePages: FC = () => {
               <Link
                 className="no-underline w-max-95 truncate"
                 data-testid="page-link"
-                target={isQuickLink ? '_blank' : '_self'}
+                {...(isQuickLink
+                  ? QUICK_LINK_ANCHOR_PROPS
+                  : ARTICLE_ANCHOR_PROPS)}
                 to={
                   isQuickLink
                     ? getSafeHttpUrl(quickLink.url) ?? '#'

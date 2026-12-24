@@ -121,6 +121,26 @@ class TeamHierarchyResolverTest {
     assertThrows(UnsupportedOperationException.class, () -> node.parents().clear());
   }
 
+  /** A user load reads inherited roles and inherited domains from the same teams. */
+  @Test
+  void walkingOnceSharesOneWalkAcrossTheLookupsOfALoad() {
+    final Team root = team("onceRoot");
+    final List<EntityReference> groups = groupsUnder(team("onceDepartment", root), "once", 3);
+    final int oneWalk = closureReads(groups);
+
+    TeamGraphFixture.resetQueryCount();
+    final int readsInLoad =
+        TeamHierarchyResolver.walkingOnce(
+            () -> {
+              TeamHierarchyResolver.rolesForTeams(groups);
+              TeamHierarchyResolver.domainsForTeams(groups);
+              return TeamGraphFixture.queryCount();
+            });
+
+    assertEquals(oneWalk + 1, readsInLoad, "One walk plus the domain lookup");
+    assertEquals(oneWalk, closureReads(groups), "Nothing is shared once the load ends");
+  }
+
   private static int closureReads(final List<EntityReference> teams) {
     TeamGraphFixture.resetQueryCount();
     TeamHierarchyResolver.closure(teams);

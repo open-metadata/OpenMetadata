@@ -107,6 +107,28 @@ class GenericBackgroundWorkerTest {
     }
   }
 
+  @Test
+  void pollerKeepsRunningJobsAfterAnOutOfMemoryError() throws InterruptedException {
+    final JobDAO jobDao = mock(JobDAO.class);
+    final BackgroundJob queuedJob = job(5L, BackgroundJob.JobType.CSV_EXPORT);
+    when(jobDao.fetchPendingJob(anyBoolean()))
+        .thenThrow(new OutOfMemoryError("Java heap space"))
+        .thenReturn(Optional.of(queuedJob))
+        .thenReturn(Optional.empty());
+    when(jobDao.claimPendingJob(anyLong())).thenReturn(1);
+    when(jobDao.fetchJobById(anyLong())).thenReturn(Optional.empty());
+    final CountDownLatch ran = new CountDownLatch(1);
+    final GenericBackgroundWorker worker =
+        new GenericBackgroundWorker(jobDao, registry(countingDown(ran)));
+
+    worker.start();
+    try {
+      assertTrue(ran.await(15, TimeUnit.SECONDS), "a job queued after the error must still run");
+    } finally {
+      worker.stop();
+    }
+  }
+
   /** The handler reports the stop as a job failure; any other error takes the unexpected path. */
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
@@ -130,7 +152,7 @@ class GenericBackgroundWorkerTest {
   @ParameterizedTest
   @EnumSource(
       value = BackgroundJob.JobType.class,
-      names = "CONTEXT_MEMORY_EXTRACTION",
+      names = {"CONTEXT_MEMORY_EXTRACTION", "INHERITED_CHANGE_FAN_OUT", "DERIVED_ASSIGNEE_REFRESH"},
       mode = EnumSource.Mode.EXCLUDE)
   void stopDuringAnotherJobStillMarksItFailed(BackgroundJob.JobType type)
       throws InterruptedException {
@@ -147,6 +169,8 @@ class GenericBackgroundWorkerTest {
     "CONTEXT_MEMORY_EXTRACTION, true, false, true",
     "CONTEXT_MEMORY_EXTRACTION, false, true, true",
     "CONTEXT_MEMORY_EXTRACTION, false, false, false",
+    "INHERITED_CHANGE_FAN_OUT, true, false, true",
+    "DERIVED_ASSIGNEE_REFRESH, true, false, true",
     "CUSTOM_PROPERTY_ENUM_CLEANUP, true, false, false",
     "CUSTOM_PROPERTY_ENUM_CLEANUP, false, true, false"
   })
@@ -239,6 +263,20 @@ class GenericBackgroundWorkerTest {
       @Override
       public void runJob(BackgroundJob job) {
         throw failure;
+      }
+
+      @Override
+      public boolean sendStatusToWebSocket() {
+        return false;
+      }
+    };
+  }
+
+  private static JobHandler countingDown(final CountDownLatch ran) {
+    return new JobHandler() {
+      @Override
+      public void runJob(final BackgroundJob job) {
+        ran.countDown();
       }
 
       @Override

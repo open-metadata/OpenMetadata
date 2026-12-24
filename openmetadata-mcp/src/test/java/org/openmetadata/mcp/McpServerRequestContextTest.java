@@ -10,6 +10,12 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.Metrics;
+import io.micrometer.core.instrument.Tag;
+import io.micrometer.core.instrument.Timer;
+import io.micrometer.prometheusmetrics.PrometheusConfig;
+import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
 import io.modelcontextprotocol.common.McpTransportContext;
 import io.modelcontextprotocol.server.McpStatelessServerFeatures;
 import io.modelcontextprotocol.spec.McpSchema;
@@ -33,10 +39,12 @@ import org.mockito.Mockito;
 import org.openmetadata.mcp.prompts.DefaultPromptsContext;
 import org.openmetadata.mcp.tools.DefaultToolContext;
 import org.openmetadata.mcp.usage.McpUsageRecorder;
+import org.openmetadata.schema.api.configuration.MCPConfiguration;
 import org.openmetadata.schema.api.security.AuthenticationConfiguration;
 import org.openmetadata.schema.api.security.AuthorizerConfiguration;
 import org.openmetadata.schema.api.security.jwt.JWTTokenConfiguration;
 import org.openmetadata.schema.auth.ServiceTokenType;
+import org.openmetadata.schema.entity.app.mcp.McpToolCallUsage;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.limits.Limits;
@@ -46,6 +54,7 @@ import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.JwtFilter;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
+import org.openmetadata.service.security.auth.SecurityConfigurationManager;
 import org.openmetadata.service.security.jwt.JWTTokenGenerator;
 import org.openmetadata.service.util.PerRequestContextCleaner;
 import org.openmetadata.service.util.RequestEntityCache;
@@ -59,6 +68,9 @@ import org.openmetadata.service.util.RequestEntityCache;
 class McpServerRequestContextTest {
   private static final String BOT = "McpApplicationBot";
   private static final String TOOL = "test_tool";
+  // Only the metrics tests call it: the global registry hands every meter seen so far to each new
+  // registry, so a shared name would leak series between tests.
+  private static final String METRICS_TOOL = "metrics_tool";
   private static final long WAIT_SECONDS = 10;
 
   private final UUID policyId = UUID.randomUUID();
@@ -118,6 +130,89 @@ class McpServerRequestContextTest {
 
     assertThat(onWorker(this::isPolicyCached)).isFalse();
     assertThat(onWorker(ImpersonationContext::getImpersonatedBy)).isNull();
+  }
+
+  @Test
+  void toolCallIsCountedAndTimedByToolAndOutcomeOnly() {
+    DefaultToolContext toolContext = mock(DefaultToolContext.class);
+    when(toolContext.callToolWithMetadata(any(), any(), anyString(), any(), any()))
+        .thenReturn(validationError(42L));
+    PrometheusMeterRegistry meters = attachedMeters();
+    try {
+      callMetricsTool(serverFor(toolContext, jwtFilterFor("alice")));
+
+      String[] tags =
+          metricTags(McpToolMetrics.ERROR, McpToolCallUsage.ErrorCategory.VALIDATION.value());
+      Counter calls = meters.get(McpToolMetrics.CALLS).tags(tags).counter();
+      assertThat(calls.count()).isEqualTo(1.0);
+      assertThat(calls.getId().getTags())
+          .extracting(Tag::getKey)
+          .containsExactlyInAnyOrder(
+              McpToolMetrics.TOOL_TAG,
+              McpToolMetrics.OUTCOME_TAG,
+              McpToolMetrics.ERROR_CATEGORY_TAG);
+      Timer duration = meters.get(McpToolMetrics.DURATION).tags(tags).timer();
+      assertThat(duration.totalTime(TimeUnit.MILLISECONDS)).isEqualTo(42.0);
+      assertThat(meters.scrape())
+          .contains("mcp_tool_calls_total{", "mcp_tool_duration_seconds_bucket{");
+    } finally {
+      Metrics.removeRegistry(meters);
+    }
+  }
+
+  @Test
+  void successfulToolCallIsCountedAndTimedAsASuccess() {
+    DefaultToolContext toolContext = mock(DefaultToolContext.class);
+    when(toolContext.callToolWithMetadata(any(), any(), anyString(), any(), any()))
+        .thenReturn(successfulOutcome(7L));
+    PrometheusMeterRegistry meters = attachedMeters();
+    try {
+      callMetricsTool(serverFor(toolContext, jwtFilterFor("alice")));
+
+      String[] tags = metricTags(McpToolMetrics.SUCCESS, McpToolMetrics.NO_CATEGORY);
+      assertThat(meters.get(McpToolMetrics.CALLS).tags(tags).counter().count()).isEqualTo(1.0);
+      Timer duration = meters.get(McpToolMetrics.DURATION).tags(tags).timer();
+      assertThat(duration.totalTime(TimeUnit.MILLISECONDS)).isEqualTo(7.0);
+    } finally {
+      Metrics.removeRegistry(meters);
+    }
+  }
+
+  @Test
+  void refusedToolCallIsCountedButNotTimed() {
+    McpServer server = serverFor(mock(DefaultToolContext.class), jwtFilterFor("alice"));
+    MCPConfiguration disabled = new MCPConfiguration().withDisabledTools(Set.of(METRICS_TOOL));
+    PrometheusMeterRegistry meters = attachedMeters();
+    try (MockedStatic<SecurityConfigurationManager> config =
+        mockStatic(SecurityConfigurationManager.class)) {
+      config.when(SecurityConfigurationManager::getCurrentMcpConfig).thenReturn(disabled);
+
+      callMetricsTool(server);
+
+      String[] tags = metricTags(McpToolMetrics.ERROR, McpToolCallUsage.ErrorCategory.AUTH.value());
+      assertThat(meters.get(McpToolMetrics.CALLS).tags(tags).counter().count()).isEqualTo(1.0);
+      assertThat(meters.find(McpToolMetrics.DURATION).tags(tags).timer()).isNull();
+    } finally {
+      Metrics.removeRegistry(meters);
+    }
+  }
+
+  @Test
+  void toolCallThatThrowsIsCountedAsAnErrorWithNoLatency() {
+    DefaultToolContext toolContext = mock(DefaultToolContext.class);
+    when(toolContext.callToolWithMetadata(any(), any(), anyString(), any(), any()))
+        .thenThrow(new IllegalStateException("tool failed"));
+    McpServer server = serverFor(toolContext, jwtFilterFor("alice"));
+    PrometheusMeterRegistry meters = attachedMeters();
+    try {
+      assertThatThrownBy(() -> callMetricsTool(server)).hasMessage("tool failed");
+
+      String[] tags = metricTags(McpToolMetrics.ERROR, McpToolMetrics.NO_CATEGORY);
+      assertThat(meters.get(McpToolMetrics.CALLS).tags(tags).counter().count()).isEqualTo(1.0);
+      assertThat(meters.find(McpToolMetrics.DURATION).tags(tags).timer()).isNull();
+    } finally {
+      Metrics.removeRegistry(meters);
+    }
   }
 
   @Test
@@ -405,12 +500,47 @@ class McpServerRequestContextTest {
   }
 
   private static DefaultToolContext.CallToolOutcome successfulOutcome() {
+    return successfulOutcome(0L);
+  }
+
+  private static DefaultToolContext.CallToolOutcome successfulOutcome(long latencyMs) {
     McpSchema.CallToolResult result =
         McpSchema.CallToolResult.builder()
             .content(List.of(McpSchema.TextContent.builder("{}").build()))
             .isError(false)
             .build();
-    return new DefaultToolContext.CallToolOutcome(result, 0L, null);
+    return new DefaultToolContext.CallToolOutcome(result, latencyMs, null);
+  }
+
+  private static DefaultToolContext.CallToolOutcome validationError(long latencyMs) {
+    McpSchema.CallToolResult result =
+        McpSchema.CallToolResult.builder()
+            .content(List.of(McpSchema.TextContent.builder("{}").build()))
+            .isError(true)
+            .build();
+    return new DefaultToolContext.CallToolOutcome(
+        result, latencyMs, McpToolCallUsage.ErrorCategory.VALIDATION);
+  }
+
+  private static PrometheusMeterRegistry attachedMeters() {
+    PrometheusMeterRegistry meters = new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
+    Metrics.addRegistry(meters);
+    return meters;
+  }
+
+  private McpSchema.CallToolResult callMetricsTool(McpServer server) {
+    return callToolWith(server, METRICS_TOOL, new HashMap<>(), Map.of(), "token");
+  }
+
+  private static String[] metricTags(String outcome, String category) {
+    return new String[] {
+      McpToolMetrics.TOOL_TAG,
+      METRICS_TOOL,
+      McpToolMetrics.OUTCOME_TAG,
+      outcome,
+      McpToolMetrics.ERROR_CATEGORY_TAG,
+      category
+    };
   }
 
   private McpSchema.CallToolResult callOnWorker(McpServer server) throws Exception {

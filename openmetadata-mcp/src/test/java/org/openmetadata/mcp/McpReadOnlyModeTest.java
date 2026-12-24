@@ -21,6 +21,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -48,9 +49,11 @@ import org.openmetadata.service.security.auth.SecurityConfigurationManager;
 class McpReadOnlyModeTest {
 
   private static final String TOKEN = "token";
+  private static final String SEARCH_METADATA = "search_metadata";
 
   private static final Set<String> WITHHELD_TOOLS =
       Set.of(
+          DefaultToolContext.CREATE_TERM_RELATION,
           "create_entity",
           "patch_entity",
           "create_lineage",
@@ -74,6 +77,16 @@ class McpReadOnlyModeTest {
     WITHHELD_TOOLS.forEach(tool -> assertFalse(exposed.contains(tool), tool + " is a write tool"));
     assertEquals(tools.size() - WITHHELD_TOOLS.size(), exposed.size());
     assertTrue(exposed.contains("search_metadata"));
+  }
+
+  @Test
+  void relationSuggestionsRespectWriteControls() {
+    final String name = DefaultToolContext.CREATE_TERM_RELATION;
+    assertTrue(names(exposed(new McpServer().getTools(), new MCPConfiguration())).contains(name));
+    assertTrue(call(succeedingToolContext(), name, READ_ONLY).isError());
+    assertTrue(
+        call(succeedingToolContext(), name, new MCPConfiguration().withDisabledTools(Set.of(name)))
+            .isError());
   }
 
   @Test
@@ -109,6 +122,50 @@ class McpReadOnlyModeTest {
   }
 
   @Test
+  void aCallOverTheUsersToolCallLimitIsRefusedWithARetryHint() {
+    DefaultToolContext toolContext = succeedingToolContext();
+    McpServer server = new McpServer(toolContext, new DefaultPromptsContext());
+    MCPConfiguration oneCallAMinute = new MCPConfiguration().withToolCallsPerMinute(1);
+
+    McpSchema.CallToolResult first = call(server, SEARCH_METADATA, oneCallAMinute);
+    McpSchema.CallToolResult second = call(server, SEARCH_METADATA, oneCallAMinute);
+
+    assertSame(SUCCESS, first);
+    assertTrue(second.isError(), "the second call in the minute is over the limit");
+    assertEquals(429, ((Map<?, ?>) second.structuredContent()).get("statusCode"));
+    assertTrue(second.content().toString().contains("Try again in a minute"));
+    verify(toolContext, times(1)).callToolWithMetadata(any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void aTextBlockADistributionWritesItselfLosesItsHiddenCharacters() {
+    DefaultToolContext toolContext = mock(DefaultToolContext.class);
+    McpSchema.CallToolResult written =
+        McpSchema.CallToolResult.builder()
+            .content(
+                List.of(McpSchema.TextContent.builder("Orders\u202E\uDB40\uDC48 table").build()))
+            .isError(false)
+            .build();
+    when(toolContext.callToolWithMetadata(any(), any(), any(), any(), any()))
+        .thenReturn(new DefaultToolContext.CallToolOutcome(written, 1L, null));
+
+    McpSchema.CallToolResult result =
+        call(new McpServer(toolContext, new DefaultPromptsContext()), SEARCH_METADATA, null);
+
+    assertEquals("Orders table", ((McpSchema.TextContent) result.content().getFirst()).text());
+  }
+
+  @Test
+  void aZeroToolCallLimitNeverRefuses() {
+    McpServer server = new McpServer(succeedingToolContext(), new DefaultPromptsContext());
+    MCPConfiguration unlimited = new MCPConfiguration().withToolCallsPerMinute(0);
+
+    for (int call = 0; call < 3; call++) {
+      assertSame(SUCCESS, call(server, SEARCH_METADATA, unlimited));
+    }
+  }
+
+  @Test
   void aDisabledToolIsWithheldAndAnUnknownNameIsIgnored() {
     List<McpSchema.Tool> tools = new McpServer().getTools();
     MCPConfiguration config =
@@ -137,7 +194,7 @@ class McpReadOnlyModeTest {
     McpStatelessServerTransport transport = mock(McpStatelessServerTransport.class);
     McpServer mcpServer = new McpServer();
     McpStatelessSyncServer server =
-        McpServer.buildServer(transport, mcpServer.buildServerCapabilities(), () -> READ_ONLY);
+        mcpServer.buildServer(transport, mcpServer.buildServerCapabilities(), () -> READ_ONLY);
     mcpServer.addToolsToServer(server, mcpServer.getTools());
     ArgumentCaptor<McpStatelessServerHandler> handler =
         ArgumentCaptor.forClass(McpStatelessServerHandler.class);
@@ -192,7 +249,11 @@ class McpReadOnlyModeTest {
 
   private static McpSchema.CallToolResult call(
       DefaultToolContext toolContext, String toolName, MCPConfiguration mcpConfig) {
-    McpServer server = new McpServer(toolContext, new DefaultPromptsContext());
+    return call(new McpServer(toolContext, new DefaultPromptsContext()), toolName, mcpConfig);
+  }
+
+  private static McpSchema.CallToolResult call(
+      McpServer server, String toolName, MCPConfiguration mcpConfig) {
     server.jwtFilter = jwtFilterFor("alice");
     McpSchema.CallToolRequest request =
         McpSchema.CallToolRequest.builder(toolName).arguments(Map.of()).build();

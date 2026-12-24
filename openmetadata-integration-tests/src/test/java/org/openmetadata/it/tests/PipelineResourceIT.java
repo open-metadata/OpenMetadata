@@ -1,9 +1,11 @@
 package org.openmetadata.it.tests;
 
+import static java.util.stream.Collectors.toMap;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -15,7 +17,9 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -25,9 +29,11 @@ import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.PipelineServiceTestFactory;
+import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreatePipeline;
@@ -37,19 +43,32 @@ import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Pipeline;
 import org.openmetadata.schema.entity.data.PipelineStatus;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.events.AlertType;
+import org.openmetadata.schema.entity.events.Effect;
+import org.openmetadata.schema.entity.events.EventFilterRule;
+import org.openmetadata.schema.entity.events.EventSubscription;
+import org.openmetadata.schema.entity.events.FilteringRules;
+import org.openmetadata.schema.entity.events.PrefixCondition;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.services.PipelineService;
 import org.openmetadata.schema.type.AssetCertification;
 import org.openmetadata.schema.type.ChangeDescription;
+import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntitiesEdge;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.PipelineExecutionTrendList;
+import org.openmetadata.schema.type.PipelineMetrics;
+import org.openmetadata.schema.type.PipelineObservability;
+import org.openmetadata.schema.type.PipelineObservabilityResponse;
+import org.openmetadata.schema.type.PipelineRuntimeTrendList;
 import org.openmetadata.schema.type.PipelineSummary;
 import org.openmetadata.schema.type.Status;
 import org.openmetadata.schema.type.StatusType;
+import org.openmetadata.schema.type.TableObservabilityData;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.Task;
 import org.openmetadata.schema.type.api.BulkOperationResult;
@@ -61,9 +80,13 @@ import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.alerting.matching.AlertMatching;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.PipelineRepository;
+import org.openmetadata.service.jdbi3.TableRepository;
+import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.util.EntityUtil.Fields;
+import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
  * Integration tests for Pipeline entity operations.
@@ -75,6 +98,8 @@ import org.openmetadata.service.util.EntityUtil.Fields;
  */
 @Execution(ExecutionMode.CONCURRENT)
 public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
+  /** Where runs lived before they moved to their own table; rows left there are never read. */
+  private static final String SHARED_TABLE_PIPELINE_RUNS = "pipeline.pipelineStatus";
 
   private static final String CERTIFICATION_GOLD = "Certification.Gold";
 
@@ -422,6 +447,131 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
   }
 
   @Test
+  void test_hardDeletedPipelineLeavesNoRunsForItsNamesake(TestNamespace ns) throws Exception {
+    PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+    Pipeline pipeline = createPipelineWithRun(service, ns.prefix("pipeline_runs_hard_delete"));
+
+    hardDeleteEntity(pipeline.getId().toString());
+
+    assertEquals(0, countStoredRuns(pipeline));
+    assertEquals(0, countRuns(createPipelineNamed(service, pipeline.getName())));
+  }
+
+  @Test
+  void test_hardDeletedServiceLeavesNoRunsForItsPipelinesNamesakes(TestNamespace ns)
+      throws Exception {
+    PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+    Pipeline pipeline = createPipelineWithRun(service, ns.prefix("pipeline_runs_service_delete"));
+
+    SdkClients.adminClient()
+        .pipelineServices()
+        .delete(service.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+
+    assertEquals(0, countStoredRuns(pipeline));
+    PipelineService namesake = PipelineServiceTestFactory.createAirflow(ns, service.getName());
+    assertEquals(0, countRuns(createPipelineNamed(namesake, pipeline.getName())));
+  }
+
+  @Test
+  void test_createdPipelinesShowNoRunsLeftUnderTheirNames(TestNamespace ns) throws Exception {
+    PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+    String single = ns.prefix("pipeline_runs_left_single");
+    String bulk = ns.prefix("pipeline_runs_left_bulk");
+    String bulkFqn = FullyQualifiedName.add(service.getFullyQualifiedName(), bulk);
+    seedRunLeftBehind(FullyQualifiedName.add(service.getFullyQualifiedName(), single));
+    seedRunLeftBehind(bulkFqn);
+
+    Pipeline created = createPipelineNamed(service, single);
+    SdkClients.adminClient()
+        .pipelines()
+        .bulkCreateOrUpdate(
+            List.of(
+                new CreatePipeline().withName(bulk).withService(service.getFullyQualifiedName())));
+
+    assertEquals(0, countRuns(created));
+    assertEquals(0, countRuns(SdkClients.adminClient().pipelines().getByName(bulkFqn)));
+  }
+
+  private Pipeline createPipelineWithRun(PipelineService service, String name) throws Exception {
+    Pipeline pipeline = createPipelineNamed(service, name);
+    SdkClients.adminClient()
+        .pipelines()
+        .addPipelineStatus(
+            pipeline.getFullyQualifiedName(),
+            new PipelineStatus()
+                .withExecutionStatus(StatusType.Successful)
+                .withTimestamp(System.currentTimeMillis() - 60_000));
+    assertEquals(1, countRuns(pipeline));
+    return pipeline;
+  }
+
+  private Pipeline createPipelineNamed(PipelineService service, String name) {
+    return createEntity(
+        new CreatePipeline().withName(name).withService(service.getFullyQualifiedName()));
+  }
+
+  private static void seedRunLeftBehind(String pipelineFqn) {
+    String json =
+        TestSuiteBootstrap.getConnectionType() == ConnectionType.POSTGRES
+            ? "CAST(:json AS jsonb)"
+            : ":json";
+    String entityFQNHash = FullyQualifiedName.buildHash(pipelineFqn);
+    TestSuiteBootstrap.getJdbi()
+        .useHandle(
+            handle ->
+                handle
+                    .createUpdate(
+                        "INSERT INTO entity_extension_time_series"
+                            + " (entityFQNHash, extension, jsonSchema, json)"
+                            + " VALUES (:entityFQNHash, :extension, 'pipelineStatus', "
+                            + json
+                            + ")")
+                    .bind("entityFQNHash", entityFQNHash)
+                    .bind("extension", SHARED_TABLE_PIPELINE_RUNS)
+                    .bind(
+                        "json",
+                        JsonUtils.pojoToJson(
+                            new PipelineStatus()
+                                .withExecutionStatus(StatusType.Successful)
+                                .withTimestamp(System.currentTimeMillis() - 60_000)))
+                    .execute());
+    int seeded =
+        TestSuiteBootstrap.getJdbi()
+            .withHandle(
+                handle ->
+                    handle
+                        .createQuery(
+                            "SELECT COUNT(*) FROM entity_extension_time_series"
+                                + " WHERE entityFQNHash = :entityFQNHash AND extension = :extension")
+                        .bind("entityFQNHash", entityFQNHash)
+                        .bind("extension", SHARED_TABLE_PIPELINE_RUNS)
+                        .mapTo(Integer.class)
+                        .one());
+    assertEquals(1, seeded);
+  }
+
+  /** Rows a pipeline's runs occupy in its own table, whatever the API would show. */
+  private static int countStoredRuns(Pipeline pipeline) {
+    return TestSuiteBootstrap.getJdbi()
+        .withHandle(
+            handle ->
+                handle
+                    .createQuery(
+                        "SELECT COUNT(*) FROM pipeline_status_time_series WHERE pipelineId = :id")
+                    .bind("id", pipeline.getId().toString())
+                    .mapTo(Integer.class)
+                    .one());
+  }
+
+  private static int countRuns(Pipeline pipeline) throws Exception {
+    return SdkClients.adminClient()
+        .pipelines()
+        .listPipelineStatuses(pipeline.getFullyQualifiedName(), 0L, System.currentTimeMillis())
+        .getData()
+        .size();
+  }
+
+  @Test
   void test_listPipelinesByService(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
@@ -726,6 +876,175 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
     assertEquals(PipelineSummary.LastRunStatus.FAILED, summary.getLastRunStatus());
   }
 
+  /**
+   * Airflow keys a run by its logical date. A backfill of a 30-day-old slot that ran last is the
+   * latest run; a run keyed now that started two hours ago is not
+   * (ADR:2026-12-10-pipeline-runs-are-ordered-by-their-start-time).
+   */
+  @Test
+  void put_pipelineStatus_latestRunIsTheOneThatStartedLast_200_OK(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+    final Pipeline pipeline =
+        createEntity(
+            new CreatePipeline()
+                .withName(ns.prefix("pipeline_latest_run_start"))
+                .withService(service.getFullyQualifiedName())
+                .withTasks(List.of(new Task().withName("task1"))));
+    final String fqn = pipeline.getFullyQualifiedName();
+    final long now = System.currentTimeMillis();
+    final long scheduledSlot = now - Duration.ofHours(1).toMillis();
+    final long backfilledSlot = now - Duration.ofDays(30).toMillis();
+    final long backfillStart = now - Duration.ofMinutes(10).toMillis();
+    client
+        .pipelines()
+        .addPipelineStatus(
+            fqn,
+            airflowRun(
+                scheduledSlot, StatusType.Successful, now - Duration.ofMinutes(50).toMillis()));
+    client
+        .pipelines()
+        .addPipelineStatus(fqn, airflowRun(backfilledSlot, StatusType.Failed, backfillStart));
+    client
+        .pipelines()
+        .addPipelineStatus(
+            fqn, airflowRun(now, StatusType.Successful, now - Duration.ofHours(2).toMillis()));
+
+    final PipelineStatus latest =
+        client.pipelines().getByName(fqn, "pipelineStatus").getPipelineStatus();
+    assertEquals(backfilledSlot, latest.getTimestamp());
+    assertEquals(backfillStart, latest.getStartTime(), "The server sets it from the task");
+
+    final ResultList<PipelineSummary> summaries =
+        listPipelineSummaries(client, service.getName(), pipeline.getName(), 10, null);
+    assertEquals(
+        PipelineSummary.LastRunStatus.FAILED, summaries.getData().getFirst().getLastRunStatus());
+    final String failedOnly =
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/pipelines/summary?service="
+                    + encodeQueryValue(service.getName())
+                    + "&search="
+                    + encodeQueryValue(pipeline.getName())
+                    + "&status=Failed",
+                null);
+    assertEquals(
+        1,
+        JsonUtils.readValue(failedOnly, new TypeReference<ResultList<PipelineSummary>>() {})
+            .getData()
+            .size());
+
+    // The typed helper: the 2.1 SDK returns this list untyped.
+    final List<Long> lastThreeHours =
+        listPipelineStatuses(client, fqn, now - Duration.ofHours(3).toMillis(), now, "")
+            .getData()
+            .stream()
+            .map(PipelineStatus::getTimestamp)
+            .toList();
+    assertEquals(List.of(backfilledSlot, scheduledSlot, now), lastThreeHours);
+  }
+
+  private static PipelineStatus airflowRun(
+      final long logicalDate, final StatusType status, final long taskStart) {
+    return new PipelineStatus()
+        .withTimestamp(logicalDate)
+        .withExecutionStatus(status)
+        .withTaskStatus(
+            List.of(
+                new Status()
+                    .withName("task1")
+                    .withExecutionStatus(status)
+                    .withStartTime(taskStart)
+                    .withEndTime(taskStart + 60_000L)));
+  }
+
+  /**
+   * A run that started before the latest one, sent alone or in a batch, leaves the latest run in
+   * the pipeline's search document and in the bulk response. A client that knows a run's key finds
+   * it by key range whenever it started (ADR:2026-12-10-pipeline-runs-are-ordered-by-their-start-time).
+   */
+  @Test
+  void put_pipelineStatus_runThatStartedEarlierKeepsTheLatest_200_OK(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+    final Pipeline pipeline =
+        createEntity(
+            new CreatePipeline()
+                .withName(ns.prefix("pipeline_earlier_run_keeps_latest"))
+                .withService(service.getFullyQualifiedName())
+                .withTasks(List.of(new Task().withName("task1"))));
+    final String fqn = pipeline.getFullyQualifiedName();
+    final long now = System.currentTimeMillis();
+    final long latestKey = now - Duration.ofHours(1).toMillis();
+    client
+        .pipelines()
+        .addPipelineStatus(
+            fqn,
+            airflowRun(latestKey, StatusType.Successful, now - Duration.ofMinutes(10).toMillis()));
+    Awaitility.await()
+        .atMost(Duration.ofSeconds(30))
+        .until(() -> Long.valueOf(latestKey).equals(searchDocRunKey(client, pipeline)));
+
+    client
+        .pipelines()
+        .addPipelineStatus(
+            fqn, airflowRun(now, StatusType.Failed, now - Duration.ofHours(2).toMillis()));
+    final Pipeline bulkResponse =
+        client
+            .pipelines()
+            .addBulkPipelineStatus(
+                fqn,
+                List.of(
+                    airflowRun(
+                        now + 60_000L, StatusType.Failed, now - Duration.ofHours(3).toMillis())));
+
+    assertEquals(latestKey, bulkResponse.getPipelineStatus().getTimestamp());
+    Awaitility.await()
+        .during(Duration.ofSeconds(3))
+        .atMost(Duration.ofSeconds(10))
+        .until(() -> Long.valueOf(latestKey).equals(searchDocRunKey(client, pipeline)));
+    final String byKey =
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/pipelines/"
+                    + encodeQueryValue(fqn)
+                    + "/status?startTs=0&endTs="
+                    + now
+                    + "&minTimestamp="
+                    + now
+                    + "&maxTimestamp="
+                    + now,
+                null);
+    assertEquals(
+        List.of(now),
+        JsonUtils.readValue(byKey, new TypeReference<ResultList<PipelineStatus>>() {})
+            .getData()
+            .stream()
+            .map(PipelineStatus::getTimestamp)
+            .toList(),
+        "A run keyed now that started two hours ago is found by its key");
+  }
+
+  private static Long searchDocRunKey(final OpenMetadataClient client, final Pipeline pipeline) {
+    final String response =
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/search/query?q=id:"
+                    + pipeline.getId()
+                    + "&index=pipeline_search_index&from=0&size=1",
+                null);
+    final JsonNode hits = JsonUtils.readTree(response).path("hits").path("hits");
+    final JsonNode key =
+        hits.isEmpty() ? null : hits.get(0).path("_source").path("pipelineStatus").get("timestamp");
+    return key == null ? null : key.asLong();
+  }
+
   @Test
   void listPipelineSummaries_serviceTypeFilterIsBound(TestNamespace ns) {
     PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
@@ -755,6 +1074,164 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
             null, null, Fields.EMPTY_FIELDS, injectionFilter, 10, null, null);
     assertEquals(0, injectionResult.getPaging().getTotal());
     assertTrue(injectionResult.getData().isEmpty());
+  }
+
+  @Test
+  void get_pipelineMetricsWithServiceTypeFilterWorks(TestNamespace ns) {
+    PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+    CreatePipeline request = new CreatePipeline();
+    request.setName(ns.prefix("pipeline_metrics_service_type"));
+    request.setService(service.getFullyQualifiedName());
+    createEntity(request);
+    PipelineRepository repository =
+        (PipelineRepository) Entity.getEntityRepository(Entity.PIPELINE);
+
+    // Regression: a single MySQL-only JSON_UNQUOTE/JSON_EXTRACT serviceType fragment was spliced
+    // into the PostgreSQL query variants of getPipelineMetricsData and getServiceBreakdown, so
+    // filtering by serviceType failed on Postgres with dataAvailable=false + "Database
+    // unavailable". The fragment is now dialect-specific; the query must succeed on both dialects.
+    PipelineMetrics metrics =
+        repository.getPipelineMetrics(
+            null, service.getName(), "Airflow", null, null, null, null, null, null);
+    assertTrue(
+        metrics.getDataAvailable(), "metrics must be available when filtering by serviceType");
+    assertNull(metrics.getErrorMessage(), "no error expected when filtering by serviceType");
+    assertEquals(1, metrics.getTotalPipelines());
+    assertEquals(1, metrics.getServiceCount());
+    assertFalse(metrics.getServiceBreakdown().isEmpty());
+
+    // Non-matching serviceType: the query must still succeed (no dialect error) and match nothing.
+    PipelineMetrics noMatch =
+        repository.getPipelineMetrics(
+            null, service.getName(), "GluePipeline", null, null, null, null, null, null);
+    assertTrue(
+        noMatch.getDataAvailable(), "query must succeed even with a non-matching serviceType");
+    assertNull(noMatch.getErrorMessage());
+    assertEquals(0, noMatch.getTotalPipelines());
+
+    // Injection-style value is bound as a parameter, matching nothing on both dialects.
+    PipelineMetrics injected =
+        repository.getPipelineMetrics(
+            null, service.getName(), "Airflow' OR '1'='1", null, null, null, null, null, null);
+    assertTrue(injected.getDataAvailable());
+    assertNull(injected.getErrorMessage());
+    assertEquals(0, injected.getTotalPipelines());
+  }
+
+  @Test
+  void get_pipelineExecutionTrendWithServiceTypeFilterWorks(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+    CreatePipeline request = new CreatePipeline();
+    request.setName(ns.prefix("pipeline_exec_trend_service_type"));
+    request.setService(service.getFullyQualifiedName());
+    request.setTasks(Arrays.asList(new Task().withName("task1").withDescription("Task 1")));
+    Pipeline pipeline = createEntity(request);
+
+    long timestamp = System.currentTimeMillis();
+    Status taskStatus =
+        new Status()
+            .withName("task1")
+            .withExecutionStatus(StatusType.Successful)
+            .withStartTime(timestamp)
+            .withEndTime(timestamp + 60_000L);
+    PipelineStatus pipelineStatus =
+        new PipelineStatus()
+            .withExecutionStatus(StatusType.Successful)
+            .withTimestamp(timestamp)
+            .withEndTime(timestamp + 60_000L)
+            .withTaskStatus(Arrays.asList(taskStatus));
+    client.pipelines().addPipelineStatus(pipeline.getFullyQualifiedName(), pipelineStatus);
+
+    PipelineRepository repository =
+        (PipelineRepository) Entity.getEntityRepository(Entity.PIPELINE);
+    long startTs = timestamp - 60_000L;
+    long endTs = timestamp + 120_000L;
+
+    // Regression: the same MySQL-only serviceType fragment was spliced into the PostgreSQL variant
+    // of getExecutionTrendData. The query must succeed on both dialects.
+    PipelineExecutionTrendList trend =
+        repository.getPipelineExecutionTrend(
+            startTs, endTs, null, service.getName(), "Airflow", null, null, null, null, null, null);
+    assertNull(trend.getErrorMessage(), "execution trend must not error with serviceType filter");
+    assertTrue(
+        trend.getDataAvailable(), "execution trend must surface data with serviceType filter");
+    assertFalse(trend.getData().isEmpty());
+
+    PipelineExecutionTrendList noMatch =
+        repository.getPipelineExecutionTrend(
+            startTs,
+            endTs,
+            null,
+            service.getName(),
+            "GluePipeline",
+            null,
+            null,
+            null,
+            null,
+            null,
+            null);
+    assertNull(
+        noMatch.getErrorMessage(), "non-matching serviceType must not raise a dialect error");
+    assertTrue(noMatch.getData().isEmpty());
+  }
+
+  @Test
+  void get_pipelineRuntimeTrendWithServiceTypeFilterWorks(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+    CreatePipeline request = new CreatePipeline();
+    request.setName(ns.prefix("pipeline_runtime_trend_service_type"));
+    request.setService(service.getFullyQualifiedName());
+    request.setTasks(Arrays.asList(new Task().withName("task1").withDescription("Task 1")));
+    Pipeline pipeline = createEntity(request);
+
+    long startTime = System.currentTimeMillis();
+    long endTime = startTime + 600_000L;
+    Status taskStatus =
+        new Status()
+            .withName("task1")
+            .withExecutionStatus(StatusType.Successful)
+            .withStartTime(startTime)
+            .withEndTime(endTime);
+    PipelineStatus pipelineStatus =
+        new PipelineStatus()
+            .withExecutionStatus(StatusType.Successful)
+            .withTimestamp(endTime)
+            .withEndTime(endTime)
+            .withTaskStatus(Arrays.asList(taskStatus));
+    client.pipelines().addPipelineStatus(pipeline.getFullyQualifiedName(), pipelineStatus);
+
+    PipelineRepository repository =
+        (PipelineRepository) Entity.getEntityRepository(Entity.PIPELINE);
+    long startTs = startTime - 60_000L;
+    long endTs = endTime + 60_000L;
+
+    // Regression: the same MySQL-only serviceType fragment was spliced into the PostgreSQL variant
+    // of getRuntimeTrendData. The query must succeed on both dialects.
+    PipelineRuntimeTrendList trend =
+        repository.getPipelineRuntimeTrend(
+            startTs, endTs, null, service.getName(), "Airflow", null, null, null, null, null, null);
+    assertNull(trend.getErrorMessage(), "runtime trend must not error with serviceType filter");
+    assertTrue(trend.getDataAvailable(), "runtime trend must surface data with serviceType filter");
+    assertFalse(trend.getData().isEmpty());
+
+    PipelineRuntimeTrendList noMatch =
+        repository.getPipelineRuntimeTrend(
+            startTs,
+            endTs,
+            null,
+            service.getName(),
+            "GluePipeline",
+            null,
+            null,
+            null,
+            null,
+            null,
+            null);
+    assertNull(
+        noMatch.getErrorMessage(), "non-matching serviceType must not raise a dialect error");
+    assertTrue(noMatch.getData().isEmpty());
   }
 
   @Test
@@ -1392,6 +1869,76 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
         statuses.stream().map(PipelineStatus::getTimestamp).toList(), eventStatusTimestamps);
   }
 
+  /**
+   * An upgraded Airflow connector re-sends a failed run with its start and end times. The write is
+   * stored and emits its event, but a failed-run alert does not notify again; a run that becomes
+   * failed still does (ADR:2026-12-14-pipeline-alerts-notify-on-a-run-outcome-not-on-every-write).
+   */
+  @Test
+  void put_pipelineStatus_failedRunGainingItsTimesDoesNotAlertAgain_200_OK(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+    Pipeline pipeline =
+        createEntity(
+            new CreatePipeline()
+                .withName(ns.prefix("pipeline_alert_on_outcome"))
+                .withService(service.getFullyQualifiedName())
+                .withTasks(List.of(new Task().withName("task1"))));
+    String fqn = pipeline.getFullyQualifiedName();
+    long since = System.currentTimeMillis();
+    long failedKey = since - Duration.ofHours(2).toMillis();
+    long taskStart = since - Duration.ofMinutes(90).toMillis();
+    long becomesFailedKey = since - Duration.ofHours(1).toMillis();
+    long laterTaskStart = since - Duration.ofMinutes(30).toMillis();
+
+    client.pipelines().addPipelineStatus(fqn, airflowRun(failedKey, StatusType.Failed, taskStart));
+    client
+        .pipelines()
+        .addPipelineStatus(
+            fqn,
+            airflowRun(failedKey, StatusType.Failed, taskStart)
+                .withStartTime(taskStart - 30_000L)
+                .withEndTime(taskStart + 90_000L));
+    client
+        .pipelines()
+        .addPipelineStatus(fqn, airflowRun(becomesFailedKey, StatusType.Pending, laterTaskStart));
+    client
+        .pipelines()
+        .addPipelineStatus(fqn, airflowRun(becomesFailedKey, StatusType.Failed, laterTaskStart));
+
+    Map<ChangeEvent, Set<UUID>> written = new LinkedHashMap<>();
+    pipelineUpdateEvents(client, pipeline.getId(), since)
+        .forEach(
+            event ->
+                written.put(
+                    JsonUtils.convertValue(event, ChangeEvent.class), Set.of(UUID.randomUUID())));
+    assertEquals(4, written.size(), "every write is stored and emits its change event");
+
+    List<Long> alerted =
+        AlertMatching.getFilteredEvents(failedRunAlert(), written, null).keySet().stream()
+            .map(event -> eventStatusTimestamp(JsonUtils.valueToTree(event)))
+            .sorted()
+            .toList();
+    assertEquals(List.of(failedKey, becomesFailedKey), alerted);
+  }
+
+  private static EventSubscription failedRunAlert() {
+    return new EventSubscription()
+        .withId(UUID.randomUUID())
+        .withAlertType(AlertType.OBSERVABILITY)
+        .withFilteringRules(
+            new FilteringRules()
+                .withResources(List.of(Entity.PIPELINE))
+                .withRules(List.of())
+                .withActions(
+                    List.of(
+                        new EventFilterRule()
+                            .withName("failedRun")
+                            .withEffect(Effect.INCLUDE)
+                            .withCondition("matchPipelineState({'Failed'})")
+                            .withPrefixCondition(PrefixCondition.AND))));
+  }
+
   /** Every pipeline update event about one pipeline since a time, read through the cursor. */
   private static List<JsonNode> pipelineUpdateEvents(
       OpenMetadataClient client, UUID pipelineId, long since) {
@@ -1542,6 +2089,58 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
     return patchEntity(pipeline.getId().toString(), pipeline);
   }
 
+  /** A task status keeps a run with a task in that status and narrows its tasks to those. */
+  @Test
+  void list_pipelineStatuses_byTaskStatus_200_OK(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+    CreatePipeline request = new CreatePipeline();
+    request.setName(ns.prefix("pipeline_task_status_filter"));
+    request.setService(service.getFullyQualifiedName());
+    request.setTasks(List.of(new Task().withName("extract"), new Task().withName("load")));
+    String fqn = createEntity(request).getFullyQualifiedName();
+    long baseTime = System.currentTimeMillis() - 3600000;
+    client
+        .pipelines()
+        .addBulkPipelineStatus(
+            fqn,
+            List.of(
+                taskRun(baseTime, StatusType.Successful, StatusType.Failed),
+                taskRun(baseTime + 1000, StatusType.Successful, StatusType.Successful),
+                taskRun(baseTime + 2000, StatusType.Skipped, StatusType.Successful)));
+    long startTs = baseTime - 1;
+    long endTs = baseTime + 3000;
+
+    ResultList<PipelineStatus> failed =
+        listPipelineStatuses(client, fqn, startTs, endTs, "&taskStatus=Failed");
+    assertEquals(1, failed.getPaging().getTotal());
+    assertEquals(baseTime, failed.getData().getFirst().getTimestamp());
+    assertEquals(
+        List.of("load"),
+        failed.getData().getFirst().getTaskStatus().stream().map(Status::getName).toList());
+    assertEquals(
+        List.of(baseTime + 2000, baseTime),
+        listPipelineStatuses(client, fqn, startTs, endTs, "&taskStatus=Failed,Skipped")
+            .getData()
+            .stream()
+            .map(PipelineStatus::getTimestamp)
+            .toList());
+    assertEquals(
+        0,
+        listPipelineStatuses(client, fqn, startTs, endTs, "&taskStatus=Failed&search=extract")
+            .getPaging()
+            .getTotal());
+  }
+
+  private static PipelineStatus taskRun(
+      long timestamp, StatusType extractStatus, StatusType loadStatus) {
+    return successfulStatus(timestamp)
+        .withTaskStatus(
+            List.of(
+                new Status().withName("extract").withExecutionStatus(extractStatus),
+                new Status().withName("load").withExecutionStatus(loadStatus)));
+  }
+
   private static PipelineStatus successfulStatus(long timestamp) {
     return new PipelineStatus().withExecutionStatus(StatusType.Successful).withTimestamp(timestamp);
   }
@@ -1686,6 +2285,128 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
     assertNotNull(updatedPipeline.getPipelineStatus());
     assertEquals(StatusType.Successful, updatedPipeline.getPipelineStatus().getExecutionStatus());
     assertEquals(pipelineStatus.getTimestamp(), updatedPipeline.getPipelineStatus().getTimestamp());
+  }
+
+  /**
+   * A table observed by pipeline {@code dag_10} belongs to it alone: not to {@code dag_1}, whose FQN
+   * prefixes it, nor to {@code DAG_10}, which differs only in case. {@code dag_10} also gets nothing
+   * from {@code dagx10}: a {@code LIKE} on its key reads {@code _} as any character and matched it.
+   */
+  @Test
+  void get_pipelineObservability_matchesTheExactPipeline_200_OK(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+    final String baseName = ns.prefix("observed");
+    final Pipeline observed = createPipelineNamed(service, baseName + "_dag_10");
+    final Pipeline prefixNamesake = createPipelineNamed(service, baseName + "_dag_1");
+    final Pipeline caseVariant = createPipelineNamed(service, baseName + "_DAG_10");
+    final Pipeline wildcardNamesake = createPipelineNamed(service, baseName + "_dagx10");
+    final DatabaseSchema schema =
+        DatabaseSchemaTestFactory.createSimple(ns, DatabaseServiceTestFactory.createPostgres(ns));
+    final Table table = TableTestFactory.createSimple(ns, schema.getFullyQualifiedName());
+    final Table wildcardTable =
+        TableTestFactory.createWithName(ns, schema.getFullyQualifiedName(), "wildcard_table");
+    client
+        .tables()
+        .addPipelineObservability(
+            table.getId(),
+            List.of(new PipelineObservability().withPipeline(observed.getEntityReference())));
+    client
+        .tables()
+        .addPipelineObservability(
+            wildcardTable.getId(),
+            List.of(
+                new PipelineObservability().withPipeline(wildcardNamesake.getEntityReference())));
+
+    final Map<String, Integer> impactedAssetsByPipeline =
+        listPipelineSummaries(client, service.getName(), baseName, 10, null).getData().stream()
+            .collect(
+                toMap(PipelineSummary::getPipelineName, PipelineSummary::getImpactedAssetsCount));
+
+    assertAll(
+        () ->
+            assertEquals(
+                Map.of(
+                    observed.getName(), 1,
+                    prefixNamesake.getName(), 0,
+                    caseVariant.getName(), 0,
+                    wildcardNamesake.getName(), 1),
+                impactedAssetsByPipeline),
+        () -> assertEquals(List.of(table.getId()), observedTableIds(client, observed)),
+        () -> assertEquals(List.of(), observedTableIds(client, prefixNamesake)),
+        () -> assertEquals(List.of(), observedTableIds(client, caseVariant)),
+        () ->
+            assertEquals(
+                List.of(wildcardTable.getId()), observedTableIds(client, wildcardNamesake)));
+  }
+
+  @Test
+  void listPipelineSummaries_groupsSharedTablesAcrossExtensionPages(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+    final String baseName = ns.prefix("shared");
+    final Pipeline first = createPipelineNamed(service, baseName + "_a");
+    final Pipeline second = createPipelineNamed(service, baseName + "_b");
+    final DatabaseSchema schema =
+        DatabaseSchemaTestFactory.createSimple(ns, DatabaseServiceTestFactory.createPostgres(ns));
+    final Table shared = TableTestFactory.createSimple(ns, schema.getFullyQualifiedName());
+    final Table other =
+        TableTestFactory.createWithName(ns, schema.getFullyQualifiedName(), "other");
+    final PipelineObservability observation =
+        new PipelineObservability().withPipeline(first.getEntityReference());
+    client
+        .tables()
+        .addPipelineObservability(
+            shared.getId(),
+            List.of(
+                observation,
+                new PipelineObservability().withPipeline(second.getEntityReference())));
+    client.tables().addPipelineObservability(other.getId(), List.of(observation));
+
+    final var summaries =
+        listPipelineSummaries(client, service.getName(), baseName, 10, null).getData().stream()
+            .collect(toMap(PipelineSummary::getPipelineName, PipelineSummary::getImpactedAssets));
+    assertEquals(
+        Set.of(shared.getFullyQualifiedName(), other.getFullyQualifiedName()),
+        Set.copyOf(summaries.get(first.getName())));
+    assertEquals(List.of(shared.getFullyQualifiedName()), summaries.get(second.getName()));
+
+    final var dao = Entity.getCollectionDAO().entityExtensionDAO();
+    final List<String> keys =
+        List.of(first, second).stream()
+            .map(
+                p ->
+                    TableRepository.TABLE_PIPELINE_OBSERVABILITY_EXTENSION
+                        + "."
+                        + p.getFullyQualifiedName())
+            .toList();
+    final var page = dao.listExtensionKeys(keys, "", "", 1);
+    assertEquals(1, page.size());
+    final var cursor = page.getFirst();
+    final var rest = dao.listExtensionKeys(keys, cursor.extension(), cursor.id().toString(), 2);
+    assertEquals(2, rest.size());
+    assertEquals(keys.getFirst(), rest.getFirst().extension());
+    assertEquals(Set.of(shared.getId(), other.getId()), Set.of(cursor.id(), rest.getFirst().id()));
+    assertEquals(keys.getLast(), rest.getLast().extension());
+    assertEquals(shared.getId(), rest.getLast().id());
+  }
+
+  private static List<UUID> observedTableIds(
+      final OpenMetadataClient client, final Pipeline pipeline) {
+    final String response =
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/pipelines/name/"
+                    + URLEncoder.encode(pipeline.getFullyQualifiedName(), StandardCharsets.UTF_8)
+                    + "/observability",
+                null);
+    return JsonUtils.readValue(response, PipelineObservabilityResponse.class)
+        .getTableObservabilityData()
+        .stream()
+        .map(TableObservabilityData::getTableId)
+        .toList();
   }
 
   // ===================================================================

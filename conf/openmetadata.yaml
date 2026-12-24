@@ -450,6 +450,10 @@ configSource:
   confirmProviderChange: ${SECURITY_CONFIG_SOURCE_CONFIRM_PROVIDER_CHANGE:-false}
   watchIntervalSeconds: ${CONFIG_SOURCE_WATCH_INTERVAL_SECONDS:-10}
 
+mcpConfiguration:
+  # Tool calls one user may make a minute on each server; 0 turns the limit off.
+  toolCallsPerMinute: ${MCP_TOOL_CALLS_PER_MINUTE:-120}
+
 appConfiguration:
   # Tenant default app mode ("ai" or "classic") for users who have not chosen one.
   # Admins change it at runtime; user and persona app mode still win over it.
@@ -603,19 +607,19 @@ authenticationConfiguration:
     #optional
     maxPoolSize: ${AUTHENTICATION_LDAP_POOL_SIZE:-3}
     sslEnabled: ${AUTHENTICATION_LDAP_SSL_ENABLED:-}
-    truststoreConfigType: ${AUTHENTICATION_LDAP_TRUSTSTORE_TYPE:-TrustAll}
+    truststoreConfigType: ${AUTHENTICATION_LDAP_TRUSTSTORE_TYPE:-JVMDefault}
     trustStoreConfig:
       customTrustManagerConfig:
         trustStoreFilePath: ${AUTHENTICATION_LDAP_TRUSTSTORE_PATH:-}
         trustStoreFilePassword: ${AUTHENTICATION_LDAP_KEYSTORE_PASSWORD:-}
         trustStoreFileFormat: ${AUTHENTICATION_LDAP_SSL_KEY_FORMAT:-}
-        verifyHostname: ${AUTHENTICATION_LDAP_SSL_VERIFY_CERT_HOST:-}
-        examineValidityDates: ${AUTHENTICATION_LDAP_EXAMINE_VALIDITY_DATES:-}
+        verifyHostname: ${AUTHENTICATION_LDAP_SSL_VERIFY_CERT_HOST:-true}
+        examineValidityDates: ${AUTHENTICATION_LDAP_EXAMINE_VALIDITY_DATES:-true}
       hostNameConfig:
         allowWildCards: ${AUTHENTICATION_LDAP_ALLOW_WILDCARDS:-}
         acceptableHostNames: ${AUTHENTICATION_LDAP_ALLOWED_HOSTNAMES:-[]}
       jvmDefaultConfig:
-        verifyHostname: ${AUTHENTICATION_LDAP_SSL_VERIFY_CERT_HOST:-}
+        verifyHostname: ${AUTHENTICATION_LDAP_SSL_VERIFY_CERT_HOST:-true}
       trustAllConfig:
         examineValidityDates: ${AUTHENTICATION_LDAP_EXAMINE_VALIDITY_DATES:-true}
 
@@ -694,20 +698,26 @@ llmConfiguration:
       accessKeyId: ${AWS_ACCESS_KEY_ID:-""}
       secretAccessKey: ${AWS_SECRET_ACCESS_KEY:-""}
       sessionToken: ${AWS_SESSION_TOKEN:-""}
+      assumeRoleArn: ${AWS_IAM_ROLE_ARN:-""}
+      assumeRoleExternalId: "${AWS_IAM_ROLE_EXTERNAL_ID:-}"
+      assumeRoleSessionName: "${AWS_IAM_ROLE_SESSION_NAME:-OpenMetadataSession}"
     modelId: ${LLM_BEDROCK_MODEL_ID:-"eu.anthropic.claude-haiku-5-5"}
     maxTokens: ${LLM_BEDROCK_MAX_TOKENS:-4096}
   google:
     apiKey: ${LLM_GOOGLE_API_KEY:-""}
     modelId: ${LLM_GOOGLE_MODEL_ID:-"gemini-2.5-flash"}
+    # Set vertexProject to use Vertex AI with Application Default Credentials for Google embeddings.
+    vertexProject: ${LLM_GOOGLE_VERTEX_PROJECT:-""}
+    vertexLocation: ${LLM_GOOGLE_VERTEX_LOCATION:-"us-central1"}
     maxTokens: ${LLM_GOOGLE_MAX_TOKENS:-4096}
   anthropic:
     apiKey: ${LLM_ANTHROPIC_API_KEY:-""}
-    modelId: ${LLM_ANTHROPIC_MODEL_ID:-"claude-3-5-sonnet-20240620"}
+    modelId: ${LLM_ANTHROPIC_MODEL_ID:-"claude-sonnet-5-5"}
     baseUrl: ${LLM_ANTHROPIC_BASE_URL:-"https://api.anthropic.com"}
     maxTokens: ${LLM_ANTHROPIC_MAX_TOKENS:-4096}
   # Vector embeddings for semantic search. Credentials reuse the provider blocks above
-  # (bedrock.awsConfig, openai.apiKey/endpoint, google.apiKey). The embedding provider may differ
-  # from the chat provider above.
+  # (bedrock.awsConfig, openai.apiKey/endpoint, google.apiKey or Vertex AI settings).
+  # The embedding provider may differ from the chat provider above.
   embeddings:
     provider: ${EMBEDDING_PROVIDER:-bedrock}  # bedrock | openai | google | djl
     maxConcurrentRequests: ${MAX_CONCURRENT_EMBEDDING_REQUESTS:-10}
@@ -873,6 +883,14 @@ bulkOperation:
   queueSize: ${BULK_OPERATION_QUEUE_SIZE:-1000}
   # Timeout in seconds for entire bulk operation
   timeoutSeconds: ${BULK_OPERATION_TIMEOUT_SECONDS:-300}
+
+# Limits on import/export and ontology bulk background jobs. Past either, a submission gets 429.
+# (ADR:2026-12-11-csv-background-jobs-are-capped-per-user-and-overall)
+backgroundJobLimits:
+  # Jobs one user may have queued or running
+  maxActiveJobsPerUser: ${BACKGROUND_JOB_MAX_ACTIVE_PER_USER:-5}
+  # Jobs that may be queued across all users
+  maxQueuedJobs: ${BACKGROUND_JOB_MAX_QUEUED:-100}
 
 alerting:
   # A tick of an alert stops after the event it is processing once it has run this long, commits,

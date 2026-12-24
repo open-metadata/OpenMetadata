@@ -21,11 +21,17 @@ public class Workflow {
   public static final String TRIGGERING_VERSION_VARIABLE = "triggeringVersion";
   // The type of the change event that started the run. Only a create may carry no change to judge.
   public static final String TRIGGERING_EVENT_TYPE_VARIABLE = "triggeringEventType";
+  // Set on the run a lifecycle starts after an approved status request moved its entity.
+  public static final String LIFECYCLE_RESTART_VARIABLE = "lifecycleRestart";
   // The user of the one bot that made the triggering change, set only when some workflow on the
   // entity type lists that bot in triggeringBots. Each workflow's trigger filter starts the run
   // only
   // if its own triggeringBots list contains this bot.
   public static final String CHANGED_BY_BOT_VARIABLE = "changedByBot";
+  // Set only on a run started because a field the entity inherits changed on a parent: the
+  // parent and the fields, as an InheritedChange. The run judges that change instead of the
+  // entity's own stored one, which the parent's edit never touched.
+  public static final String INHERITED_CHANGE_VARIABLE = "inheritedChange";
   public static final String ENTITY_LIST_VARIABLE = "entityList";
   public static final String BATCH_SINK_PROCESSED_VARIABLE = "batchSinkProcessed";
   public static final String TRIGGERING_OBJECT_ID_VARIABLE = "triggeringObjectId";

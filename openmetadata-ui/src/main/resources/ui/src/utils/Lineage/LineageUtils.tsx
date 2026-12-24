@@ -22,6 +22,7 @@ import {
   Table,
 } from '@openmetadata/ui-core-components/icons';
 import { EImpactLevel } from '../../components/LineageTable/LineageTable.interface';
+import { DEFAULT_DOMAIN_VALUE } from '../../constants/constants';
 import { EntityType } from '../../enums/entity.enum';
 import { NodeData } from '../../interface/lineage.interface';
 import i18n from '../i18next/LocalUtil';
@@ -74,6 +75,18 @@ export const renderTruncatedPath = (path: string) => {
     />
   );
 };
+
+/**
+ * The domain the lineage graph is scoped to: the active domain of a
+ * domain-restricted user, or none.
+ */
+export const getLineageDomainScope = (
+  isDomainRestricted: boolean,
+  activeDomain: string
+): string | undefined =>
+  isDomainRestricted && activeDomain !== DEFAULT_DOMAIN_VALUE
+    ? activeDomain
+    : undefined;
 
 export const addBaseNodeDepthToNodes = (
   baseNodeDepth: number,

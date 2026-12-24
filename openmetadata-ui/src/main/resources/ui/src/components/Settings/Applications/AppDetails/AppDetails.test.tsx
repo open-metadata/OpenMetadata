@@ -40,6 +40,11 @@ jest.mock(
   () => jest.fn().mockReturnValue(<div>MockMcpClientsTable</div>)
 );
 
+jest.mock(
+  '../../../platform/settings/mcp/McpConnectionsTable/McpConnectionsTable',
+  () => jest.fn().mockReturnValue(<div>MockMcpConnectionsTable</div>)
+);
+
 jest.mock('../McpApplicationConfiguration/McpApplicationConfiguration', () =>
   jest.fn().mockReturnValue(<div>MockMcpApplicationConfiguration</div>)
 );
@@ -188,6 +193,16 @@ jest.mock('./ApplicationsClassBase', () => ({
 
 jest.mock('react-router-dom', () => ({
   useNavigate: jest.fn().mockImplementation(() => mockNavigate),
+}));
+
+// The connections table is mocked; its caller-owned paging needs no router here.
+jest.mock('../../../../hooks/paging/usePaging', () => ({
+  usePaging: () => ({
+    currentPage: 1,
+    pageSize: 25,
+    handlePageChange: jest.fn(),
+    handlePageSizeChange: jest.fn(),
+  }),
 }));
 
 const renderAppDetails = async () => {
@@ -353,8 +368,11 @@ describe('AppDetails component', () => {
       .getAllByRole('tab')
       .map((tab) => tab.textContent);
 
-    expect(tabNames.indexOf('label.mcp-registered-clients')).toBe(
+    expect(tabNames.indexOf('label.connection-plural')).toBe(
       tabNames.indexOf('label.configuration') + 1
+    );
+    expect(tabNames.indexOf('label.mcp-registered-clients')).toBe(
+      tabNames.indexOf('label.connection-plural') + 1
     );
   });
 

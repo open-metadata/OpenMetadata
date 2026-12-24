@@ -152,26 +152,38 @@ final class InheritedFieldPropagationCheck {
     return status;
   }
 
+  // A script error recurs on every replay of the same script, and each replay spends the engine's
+  // compile budget again, so it is reported once instead of queued.
   private void repairIfFailed(Watch watch, ChildUpdateStatus status) {
-    if (status.failed()) {
-      int repairs = repairsByParent.asMap().merge(watch.parent().getId(), 1, Integer::sum);
-      if (repairs <= MAX_REPAIRS_PER_PARENT) {
-        LOG.warn(
-            "Propagation task {} for {} failed ({}); queueing it for replay",
-            watch.taskId(),
-            watch.parent().getId(),
-            status.failure());
-        repair.queue(
-            watch.parent(),
-            watch.change(),
-            "propagateInheritedFields: %s".formatted(status.failure()));
-      } else {
-        LOG.error(
-            "Propagation for {} failed {} times within an hour; not queueing it again: {}",
-            watch.parent().getId(),
-            repairs,
-            status.failure());
-      }
+    if (status.failed() && status.replayable()) {
+      queueRepair(watch, status);
+    } else if (status.failed()) {
+      LOG.error(
+          "Propagation task {} for {} failed with a script error; not replaying it: {}",
+          watch.taskId(),
+          watch.parent().getId(),
+          status.failure());
+    }
+  }
+
+  private void queueRepair(Watch watch, ChildUpdateStatus status) {
+    int repairs = repairsByParent.asMap().merge(watch.parent().getId(), 1, Integer::sum);
+    if (repairs <= MAX_REPAIRS_PER_PARENT) {
+      LOG.warn(
+          "Propagation task {} for {} failed ({}); queueing it for replay",
+          watch.taskId(),
+          watch.parent().getId(),
+          status.failure());
+      repair.queue(
+          watch.parent(),
+          watch.change(),
+          "propagateInheritedFields: %s".formatted(status.failure()));
+    } else {
+      LOG.error(
+          "Propagation for {} failed {} times within an hour; not queueing it again: {}",
+          watch.parent().getId(),
+          repairs,
+          status.failure());
     }
   }
 }

@@ -15,7 +15,7 @@ import { Typography } from '@openmetadata/ui-core-components';
 import classNames from 'classnames';
 import React, { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { getSafeHttpUrl } from '../../../utils/StringUtils';
+import { getSafeEmbedUrl } from '../../../utils/StringUtils';
 import Loader from '../../common/Loader/Loader';
 import './storylane-tour.less';
 
@@ -36,9 +36,8 @@ export const StorylaneTour: React.FC<StorylaneTourProps> = ({
 }) => {
   const { t } = useTranslation();
   const [isLoading, setIsLoading] = useState(true);
-  // Same rule as VideoPlayer: the frame allows scripts and same-origin, so only
-  // an http(s) URL may become its src.
-  const tourUrl = getSafeHttpUrl(url);
+  // Same rule as VideoPlayer: refuse non-web and same-origin URLs.
+  const tourUrl = getSafeEmbedUrl(url);
 
   const handleLoad = useCallback(() => {
     setIsLoading(false);

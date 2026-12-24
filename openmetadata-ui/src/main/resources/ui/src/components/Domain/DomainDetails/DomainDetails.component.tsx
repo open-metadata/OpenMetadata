@@ -38,6 +38,7 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ManageButtonItemLabel } from '../../../components/common/ManageButtonContentItem/ManageButtonContentItem.component';
 import { EntityHeader } from '../../../components/Entity/EntityHeader/EntityHeader.component';
 import { EntityStatusBadge } from '../../../components/Entity/EntityStatusBadge/EntityStatusBadge.component';
+import { useLifecycleManageMenu } from '../../../components/Entity/EntityStatusBadge/useLifecycleManageMenu';
 import Voting from '../../../components/Entity/Voting/Voting.component';
 import { AssetsTabRef } from '../../../components/Glossary/GlossaryTerms/tabs/AssetsTabs.component';
 import EntityNameModal from '../../../components/Modals/EntityNameModal/EntityNameModal.component';
@@ -54,12 +55,17 @@ import { SearchIndex } from '../../../enums/search.enum';
 import { CreateDataProduct } from '../../../generated/api/domains/createDataProduct';
 import { CreateDomain } from '../../../generated/api/domains/createDomain';
 import { Domain } from '../../../generated/entity/domains/domain';
+import { Operation } from '../../../generated/entity/policies/policy';
 import { ChangeDescription } from '../../../generated/entity/type';
 import { PageType } from '../../../generated/system/ui/page';
 import { Style } from '../../../generated/type/tagLabel';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useCustomPages } from '../../../hooks/useCustomPages';
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
+import {
+  hasLifecycleRequests,
+  useLifecycleRequests,
+} from '../../../hooks/useLifecycleRequests';
 import { useMarketplaceStore } from '../../../hooks/useMarketplaceStore';
 import { VotingDataProps } from '../../../interface/entity/vote.interface';
 import { FeedCounts } from '../../../interface/feed.interface';
@@ -216,6 +222,7 @@ const DomainDetails = ({
   const {
     permissions: domainPermission,
     error: domainPermissionError,
+    can,
     canEditAll: editAllPermission,
     canEditDisplayName: editDisplayNamePermission,
     canCreate: createPermission,
@@ -816,6 +823,21 @@ const DomainDetails = ({
     []
   );
 
+  const lifecycleRequests = useLifecycleRequests({
+    entityType: EntityType.DOMAIN,
+    entityId: domain.id,
+    entityFqn: domain.fullyQualifiedName,
+    entityStatus: domain.entityStatus,
+    canRequest: can(Operation.CreateTask) && !isVersionsView,
+    openTaskCount: feedCount.openTaskCount,
+  });
+  const lifecycleMenu = useLifecycleManageMenu(
+    domain.entityStatus,
+    lifecycleRequests,
+    () => setShowActions(false),
+    getEntityName(domain)
+  );
+
   // Wrapped in an IIFE so the permission-driven ternaries are scoped to
   // their own function for cyclomatic-complexity purposes.
   const manageButtonContent: ManageMenuItem[] = (() => [
@@ -908,6 +930,7 @@ const DomainDetails = ({
           },
         ] as ManageMenuItem[])
       : []),
+    ...lifecycleMenu.items,
   ])();
 
   const tabs = useMemo(() => {
@@ -943,6 +966,7 @@ const DomainDetails = ({
       feedCount,
       onFeedUpdate: getEntityFeedCount,
       onUpdateEntityDetails: onRefresh,
+      onUpdateFeedCount: handleFeedCount,
     });
 
     return getDetailsTabWithNewLabel(
@@ -962,6 +986,7 @@ const DomainDetails = ({
     queryFilter,
     customizedPage?.tabs,
     feedCount,
+    handleFeedCount,
     openAssetDrawer,
     fetchDomainAssets,
     handleTabChange,
@@ -1005,9 +1030,11 @@ const DomainDetails = ({
     [tabs[0], activeTab]
   );
 
-  // A domain's lifecycle stage reads next to its name, as a data product's does.
+  // A domain's lifecycle stage reads next to its name, as a data product's does; a lifecycle
+  // playbook that takes requests shows it even where the domain runs no approval workflow.
   const statusBadge =
-    entityUtilClassBase.shouldShowEntityStatus(EntityType.DOMAIN) &&
+    (entityUtilClassBase.shouldShowEntityStatus(EntityType.DOMAIN) ||
+      hasLifecycleRequests(lifecycleRequests)) &&
     domain.entityStatus ? (
       // ml-2 restores the 12px gap after the copy/learning group's 4px.
       <Box className="tw:ml-2">
@@ -1015,6 +1042,8 @@ const DomainDetails = ({
           entityId={domain.id}
           entityType={EntityType.DOMAIN}
           fqn={domain.fullyQualifiedName}
+          requestTaskId={lifecycleRequests.pending?.taskId}
+          requestedStage={lifecycleRequests.pending?.stage}
           showDivider={false}
           status={domain.entityStatus}
         />
@@ -1271,6 +1300,7 @@ const DomainDetails = ({
 
   return (
     <>
+      {lifecycleMenu.modals}
       <HeaderBreadcrumb items={breadcrumbItems} />
       <div
         className={classNames('domain-page-container', {
