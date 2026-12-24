@@ -136,10 +136,18 @@ COMMENT ON TABLE ai_registry_skill_entity IS 'AI Registry Skill entities';
 -- (migration/utils/v220/DisplayNameSortKeys), per
 -- ADR:2026-10-22-guarded-index-ddl-runs-from-a-java-data-migration.
 
+-- The lane of a queued live graph write. A team's membership edges, and the deletes of teams and
+-- users that remove them, are drained ahead of other queued writes. The column is nullable with no
+-- default: a row queued before this migration, or by an older server, has no lane, and no
+-- membership write is drained ahead of it.
+-- ADR:2026-12-22-team-membership-graph-writes-have-their-own-lane
+ALTER TABLE rdf_live_write_queue ADD COLUMN IF NOT EXISTS lane SMALLINT;
+CREATE INDEX IF NOT EXISTS idx_rdf_live_write_queue_lane ON rdf_live_write_queue (lane, id);
+
 -- Lineage as a graph: one row for each reason an edge exists, and one for each column mapping.
 -- entity_relationship stays complete, so reads can go back to it; both are written together
 -- (ADR:2026-12-24-lineage-is-stored-as-edge-facts-beside-the-relationship-row). The v220 Java data
--- migration (migration/utils/v220/LineageRowCopier) fills them.
+-- migration (migration/utils/v220/lineage/LineageRowCopier) fills them.
 -- fqn, sort_name and deleted repeat what the asset itself says, so that lineage can be walked, sorted
 -- and paged without reading the asset. fqn_hash finds what is inside a schema, database or service.
 CREATE TABLE IF NOT EXISTS lineage_node (
