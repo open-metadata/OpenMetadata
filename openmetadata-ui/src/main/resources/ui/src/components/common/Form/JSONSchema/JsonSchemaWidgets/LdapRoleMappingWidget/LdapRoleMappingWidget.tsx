@@ -12,7 +12,6 @@
  */
 
 import {
-  Autocomplete,
   Box,
   Button,
   ButtonUtility,
@@ -23,21 +22,9 @@ import {
 } from '@openmetadata/ui-core-components';
 import { Plus, Trash01 } from '@openmetadata/ui-core-components/icons';
 import { WidgetProps } from '@rjsf/utils';
-import { AxiosError } from 'axios';
-import { debounce, uniqBy } from 'lodash';
-import {
-  FC,
-  Key,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { FC, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Role } from '../../../../../../generated/entity/teams/role';
-import { searchRoles } from '../../../../../../rest/rolesAPIV1';
-import { showErrorToast } from '../../../../../../utils/ToastUtils';
+import RoleNameSelect from '../../../../../platform/settings/RoleNameSelect/RoleNameSelect';
 
 interface RoleMappingEntry {
   id: string;
@@ -45,54 +32,15 @@ interface RoleMappingEntry {
   roles: string[];
 }
 
-interface RoleOption {
-  label: string;
-  value: string;
-}
-
 interface MappingError {
   [mappingId: string]: string;
 }
-
-const computeNextSearchResults = (
-  prev: Map<string, RoleOption[]>,
-  searchState: { availableRoles: RoleOption[]; mappings: RoleMappingEntry[] },
-  mappingId: string,
-  results: Role[]
-): Map<string, RoleOption[]> => {
-  const next = new Map(prev);
-  const { availableRoles, mappings } = searchState;
-  const currentMapping = mappings.find((mapping) => mapping.id === mappingId);
-  const selectedRoles = new Set(currentMapping?.roles ?? []);
-  const selectedRoleOptions = availableRoles.filter((role) =>
-    selectedRoles.has(role.value)
-  );
-  next.set(
-    mappingId,
-    uniqBy(
-      [
-        ...selectedRoleOptions,
-        ...results.map((role) => ({
-          label: role.displayName || role.name,
-          value: role.name,
-        })),
-      ],
-      'value'
-    )
-  );
-
-  return next;
-};
 
 const LdapRoleMappingWidget: FC<WidgetProps> = (props) => {
   const { t } = useTranslation();
   const { value, onChange, id, disabled, readonly } = props;
 
   const [mappings, setMappings] = useState<RoleMappingEntry[]>([]);
-  const [availableRoles, setAvailableRoles] = useState<RoleOption[]>([]);
-  const [searchResults, setSearchResults] = useState<Map<string, RoleOption[]>>(
-    new Map()
-  );
   const [errors, setErrors] = useState<MappingError>({});
 
   const idCounterRef = useRef(0);
@@ -113,12 +61,6 @@ const LdapRoleMappingWidget: FC<WidgetProps> = (props) => {
   );
 
   const isInitialMount = useRef(true);
-  const searchStateRef = useRef({
-    availableRoles: [] as RoleOption[],
-    mappings: [] as RoleMappingEntry[],
-  });
-
-  searchStateRef.current = { availableRoles, mappings };
 
   useEffect(() => {
     if (isInitialMount.current) {
@@ -142,23 +84,6 @@ const LdapRoleMappingWidget: FC<WidgetProps> = (props) => {
       isInitialMount.current = false;
     }
   }, [value, getStableId]);
-
-  useEffect(() => {
-    const fetchRoles = async () => {
-      try {
-        const results = await searchRoles('');
-        const roleOptions: RoleOption[] = results.map((role) => ({
-          label: role.displayName || role.name,
-          value: role.name,
-        }));
-        setAvailableRoles(roleOptions);
-      } catch (error) {
-        showErrorToast(error as AxiosError);
-      }
-    };
-
-    fetchRoles();
-  }, []);
 
   const checkDuplicates = useCallback(
     (newMappings: RoleMappingEntry[]) => {
@@ -255,51 +180,6 @@ const LdapRoleMappingWidget: FC<WidgetProps> = (props) => {
     [mappings, updateValue]
   );
 
-  const debouncedSearchRoles = useMemo(
-    () =>
-      debounce(async (mappingId: string, searchText: string) => {
-        try {
-          const results = await searchRoles(searchText);
-          setSearchResults((prev) =>
-            computeNextSearchResults(
-              prev,
-              searchStateRef.current,
-              mappingId,
-              results
-            )
-          );
-        } catch (err) {
-          showErrorToast(err as AxiosError);
-        }
-      }, 300),
-    []
-  );
-
-  useEffect(() => {
-    return () => {
-      debouncedSearchRoles.cancel();
-    };
-  }, [debouncedSearchRoles]);
-
-  const getRoleItems = (mappingId: string) =>
-    (searchResults.get(mappingId) ?? availableRoles).map((role) => ({
-      id: role.value,
-      label: role.label,
-    }));
-
-  const getSelectedRoleItems = (mapping: RoleMappingEntry) => {
-    const knownRoles = [
-      ...availableRoles,
-      ...(searchResults.get(mapping.id) ?? []),
-    ];
-
-    return mapping.roles.map((roleName) => ({
-      id: roleName,
-      label:
-        knownRoles.find((role) => role.value === roleName)?.label ?? roleName,
-    }));
-  };
-
   return (
     <div className="ldap-role-mapping-widget" data-testid={id}>
       <Box
@@ -357,35 +237,16 @@ const LdapRoleMappingWidget: FC<WidgetProps> = (props) => {
               </Grid.Item>
 
               <Grid.Item span={12}>
-                <Autocomplete
+                <RoleNameSelect
                   aria-label={t('label.openmetadata-role-plural')}
                   data-testid={`roles-select-${mapping.id}`}
-                  filterOption={() => true}
                   isDisabled={disabled || readonly}
-                  items={getRoleItems(mapping.id)}
                   placeholder={t('label.select-field', {
                     field: t('label.role-plural'),
                   })}
-                  selectedItems={getSelectedRoleItems(mapping)}
-                  onItemCleared={(key: Key) =>
-                    handleRolesChange(
-                      mapping.id,
-                      mapping.roles.filter((role) => role !== key)
-                    )
-                  }
-                  onItemInserted={(key: Key) =>
-                    handleRolesChange(mapping.id, [
-                      ...mapping.roles,
-                      String(key),
-                    ])
-                  }
-                  onSearchChange={(val) =>
-                    debouncedSearchRoles(mapping.id, val)
-                  }>
-                  {(item) => (
-                    <Autocomplete.Item id={item.id} label={item.label} />
-                  )}
-                </Autocomplete>
+                  value={mapping.roles}
+                  onChange={(roles) => handleRolesChange(mapping.id, roles)}
+                />
               </Grid.Item>
 
               <Grid.Item className="tw:flex tw:items-center" span={1}>

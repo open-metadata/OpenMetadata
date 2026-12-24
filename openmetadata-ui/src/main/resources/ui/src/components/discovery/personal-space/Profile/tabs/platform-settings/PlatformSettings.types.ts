@@ -23,6 +23,7 @@ export type PlatformSettingsPageId =
   | 'health-check'
   | 'profiler-configuration'
   | 'data-quality'
+  | 'metrics'
   | 'lineage'
   | 'brand-url'
   | 'data-asset-rules'

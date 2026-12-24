@@ -272,6 +272,37 @@ describe('useAsyncDataAssetOptions', () => {
     });
   });
 
+  it('reports loading from the keystroke and clears it when the list closes', () => {
+    jest.useFakeTimers();
+
+    const { result, rerender } = renderHook(
+      ({ isOpen }) =>
+        useAsyncDataAssetOptions({
+          ...DEFAULT_PARAMS,
+          debounceTimeout: 800,
+          isOpen,
+        }),
+      { initialProps: { isOpen: true } }
+    );
+
+    act(() => {
+      result.current.handleSearchChange('orders');
+    });
+
+    expect(result.current.isLoading).toBe(true);
+    expect(searchQuery).not.toHaveBeenCalled();
+
+    rerender({ isOpen: false });
+    act(() => {
+      jest.advanceTimersByTime(800);
+    });
+
+    expect(result.current.isLoading).toBe(false);
+    expect(searchQuery).not.toHaveBeenCalled();
+
+    jest.useRealTimers();
+  });
+
   it('handleScroll appends more options when near the bottom', async () => {
     (searchQuery as jest.Mock)
       .mockResolvedValueOnce(

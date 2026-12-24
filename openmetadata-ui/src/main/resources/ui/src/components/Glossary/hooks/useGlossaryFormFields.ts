@@ -17,7 +17,10 @@ import { ENTITY_NAME_REGEX } from '../../../constants/regex.constants';
 import { DataAssetRuleValidation } from '../../../context/RuleEnforcementProvider/RuleEnforcementProvider.interface';
 import { EntityReferenceOption } from '../AddGlossary/AddGlossary.interface';
 import { hasOwnerRuleViolation } from '../AddGlossary/AddGlossary.utils';
-import { EntityReferencePicker } from './useEntityReferenceOptions';
+import {
+  EntityReferencePicker,
+  getPickerFieldProps,
+} from './useEntityReferenceOptions';
 
 const NAME_MAX_LENGTH = 128;
 
@@ -29,19 +32,6 @@ interface UseGlossaryFormFieldsParams {
   ownersPicker: EntityReferencePicker;
   reviewersPicker: EntityReferencePicker;
 }
-
-const toPickerProps = ({
-  options,
-  onFocus,
-  onSearchChange,
-}: EntityReferencePicker) => ({
-  // The server already filtered the options by the search text.
-  filterOption: () => true,
-  multiple: true,
-  onFocus,
-  onSearchChange,
-  options,
-});
 
 /** Field configs shared by the glossary and glossary term forms. */
 export const useGlossaryFormFields = ({
@@ -123,7 +113,11 @@ export const useGlossaryFormFields = ({
       label: t('label.owner-plural'),
       name: 'owners',
       placeholder: t('label.select-field', { field: t('label.owner-plural') }),
-      props: { 'data-testid': 'owners', ...toPickerProps(ownersPicker) },
+      props: {
+        'data-testid': 'owners',
+        multiple: true,
+        ...getPickerFieldProps(ownersPicker, t('label.owner-plural')),
+      },
       rules: {
         validate: (owners: EntityReferenceOption[]) =>
           hasOwnerRuleViolation(owners, entityRules)
@@ -143,7 +137,11 @@ export const useGlossaryFormFields = ({
       placeholder: t('label.select-field', {
         field: t('label.reviewer-plural'),
       }),
-      props: { 'data-testid': 'reviewers', ...toPickerProps(reviewersPicker) },
+      props: {
+        'data-testid': 'reviewers',
+        multiple: true,
+        ...getPickerFieldProps(reviewersPicker, t('label.reviewer-plural')),
+      },
       type: FieldTypes.USER_TEAM_SELECT_INPUT,
     }),
     [reviewersPicker, t]

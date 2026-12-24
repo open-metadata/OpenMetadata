@@ -26,7 +26,10 @@ import { EntityType } from '../../../../enums/entity.enum';
 import { TestCaseResolutionStatusTypes as CreateStatusTypes } from '../../../../generated/api/tests/createTestCaseResolutionStatus';
 import { useApplicationStore } from '../../../../hooks/useApplicationStore';
 import { getEntityReferenceFromEntity } from '../../../../utils/EntityReferenceUtils';
-import { useUserTeamOptions } from '../../../Glossary/hooks/useEntityReferenceOptions';
+import {
+  getPickerFieldProps,
+  useUserTeamOptions,
+} from '../../../Glossary/hooks/useEntityReferenceOptions';
 import { toBulkStatusDetails } from './IncidentGroupBulk.utils';
 import {
   BULK_STATUS_TITLE_KEY,
@@ -98,12 +101,8 @@ const IncidentGroupBulkStatusModal = ({
           }),
           props: {
             'data-testid': 'bulk-status-assignee',
-            // The server already filtered the options by the search text.
-            filterOption: () => true,
             multiple: false,
-            onFocus: assigneePicker.onFocus,
-            onSearchChange: assigneePicker.onSearchChange,
-            options: assigneePicker.options,
+            ...getPickerFieldProps(assigneePicker, t('label.assignee-plural')),
           },
           required: true,
           rules: required(t('label.assignee')),
