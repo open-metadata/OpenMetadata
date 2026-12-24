@@ -172,15 +172,6 @@ class OpenLineageColumnMapperTest {
   }
 
   @Test
-  void lowerCaseFieldPathsLeaveOutPathsTwoColumnsShare() {
-    Map<String, String> byLowerCase =
-        OpenLineageColumnMapper.fqnsByLowerCaseFieldPath(
-            Map.of("UserUUID", "t.UserUUID", "id", "t.id", "Id", "t.Id"));
-
-    assertEquals(Map.of("useruuid", "t.UserUUID"), byLowerCase);
-  }
-
-  @Test
   void noColumnsGiveNoFieldPaths() {
     assertTrue(OpenLineageColumnMapper.fqnsByFieldPath(null).isEmpty());
   }

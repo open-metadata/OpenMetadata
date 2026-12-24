@@ -924,18 +924,6 @@ class OpenLineageMapperTest {
   }
 
   @Test
-  void mapRunEvent_fieldInAnotherCaseOfTwoStoredColumns_keepsItsSpelling() {
-    ColumnLineage columnLineage =
-        columnLineageBetween(
-            "ID",
-            List.of(storedColumn("id", INPUT_FQN + ".id"), storedColumn("Id", INPUT_FQN + ".Id")),
-            "target",
-            List.of());
-
-    assertEquals(List.of(INPUT_FQN + ".ID"), columnLineage.getFromColumns());
-  }
-
-  @Test
   void mapRunEvent_nestedFieldInAnotherCase_reachesTheStoredChild() {
     Column struct =
         storedColumn("payload", INPUT_FQN + ".payload")

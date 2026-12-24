@@ -19,11 +19,9 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -146,26 +144,6 @@ final class OpenLineageColumnMapper {
     Map<String, String> fqnsByFieldPath = new HashMap<>();
     addFqnsByFieldPath(columns, "", fqnsByFieldPath);
     return fqnsByFieldPath;
-  }
-
-  /**
-   * The field paths of {@link #fqnsByFieldPath} in lower case, for producers that report a column
-   * in another case than the catalog stores it (Spark reports an Iceberg schema's {@code UserUUID},
-   * an Athena or Glue connector stores {@code useruuid}). A lower-case path that two stored columns
-   * share is left out, so a field never reaches a column it does not name.
-   */
-  static Map<String, String> fqnsByLowerCaseFieldPath(Map<String, String> fqnsByFieldPath) {
-    Map<String, String> byLowerCase = new HashMap<>();
-    Set<String> ambiguous = new HashSet<>();
-    fqnsByFieldPath.forEach(
-        (path, fqn) -> {
-          String lowerCase = path.toLowerCase(Locale.ROOT);
-          if (byLowerCase.putIfAbsent(lowerCase, fqn) != null) {
-            ambiguous.add(lowerCase);
-          }
-        });
-    ambiguous.forEach(byLowerCase::remove);
-    return byLowerCase;
   }
 
   private static void addFqnsByFieldPath(

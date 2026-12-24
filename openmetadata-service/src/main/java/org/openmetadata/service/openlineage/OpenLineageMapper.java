@@ -23,7 +23,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -69,22 +68,24 @@ public class OpenLineageMapper {
 
   /**
    * The stored columns of one dataset, which say how a field is written in a column FQN. A field
-   * matches as sent, then with reserved keywords, then ignoring case when only one stored column
-   * has that path. A field with no stored column keeps its spelling, and the lineage write drops
-   * it.
+   * matches as sent, then with reserved keywords, then ignoring case. A field with no stored column
+   * keeps its spelling, and the lineage write drops it.
    */
-  private record DatasetColumns(
-      String datasetFqn,
-      Map<String, String> fqnsByFieldPath,
-      Map<String, String> fqnsByLowerCaseFieldPath) {
+  private record DatasetColumns(String datasetFqn, Map<String, String> fqnsByFieldPath) {
     String columnFqn(String field) {
       String storedName = OpenLineageColumnMapper.toStoredName(field);
       String storedFqn =
           fqnsByFieldPath.getOrDefault(
-              field,
-              fqnsByFieldPath.getOrDefault(
-                  storedName, fqnsByLowerCaseFieldPath.get(storedName.toLowerCase(Locale.ROOT))));
+              field, fqnsByFieldPath.getOrDefault(storedName, fqnIgnoringCase(storedName)));
       return storedFqn != null ? storedFqn : datasetFqn + "." + field;
+    }
+
+    private String fqnIgnoringCase(String fieldPath) {
+      return fqnsByFieldPath.entrySet().stream()
+          .filter(stored -> stored.getKey().equalsIgnoreCase(fieldPath))
+          .map(Map.Entry::getValue)
+          .findFirst()
+          .orElse(null);
     }
   }
 
@@ -299,12 +300,9 @@ public class OpenLineageMapper {
   }
 
   private DatasetColumns readColumns(EntityReference dataset) {
-    Map<String, String> fqnsByFieldPath =
-        OpenLineageColumnMapper.fqnsByFieldPath(entityResolver.storedColumns(dataset));
     return new DatasetColumns(
         dataset.getFullyQualifiedName(),
-        fqnsByFieldPath,
-        OpenLineageColumnMapper.fqnsByLowerCaseFieldPath(fqnsByFieldPath));
+        OpenLineageColumnMapper.fqnsByFieldPath(entityResolver.storedColumns(dataset)));
   }
 
   private EntityReference resolvePipeline(

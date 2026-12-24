@@ -56,7 +56,7 @@ v3 (2026-12-24): a producer can report a column in another case than the catalog
 reads an Iceberg table's schema as written (`UserUUID`), while the Athena and Glue connectors store
 the same column as `useruuid`. The server built `<datasetFqn>.UserUUID`, `validateLineageDetails`
 dropped it, and only the table edge reached the lineage graph; the connector has matched ignoring
-case since #31651. The server now tries a field ignoring case after its exact and reserved-keyword
-spellings, through `OpenLineageColumnMapper.fqnsByLowerCaseFieldPath`. A lower-case path that two
-stored columns share (`id` and `Id`) is left out of that lookup, so such a field keeps its spelling
-and is dropped rather than reaching a column it does not name; an exact match still wins.
+case since #31651. The server now tries a field ignoring case (`equalsIgnoreCase` on the stored
+field paths) after its exact and reserved-keyword spellings, so an exact match still wins. A table
+is assumed not to hold two columns whose names differ only in case; if it does, the field reaches
+one of them.
