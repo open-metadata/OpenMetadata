@@ -13,8 +13,9 @@ later version's SQL creates. That SQL has not run yet.
 
 It happened twice. The 2.0.0 step read four tables that 2.1.0 creates (PR #35935). The 2.0.5 step
 saves entities, and saving reads `custom_property_reference` from 2.1.0 and
-`pipeline_status_time_series` from 2.1.2, so an upgrade from 2.0.0 to 2.0.4 straight to 2.1.x
-restored nothing. The step only logs these failures.
+`pipeline_status_time_series` from 2.1.2, so an upgrade from 2.0.1 to 2.0.4 straight to 2.1.x
+restored nothing. (An upgrade from exactly 2.0.0 runs the changed 2.0.0 SQL again, so it has the
+first table.) The step only logs these failures.
 
 The rule from PR #37535, that a versioned step carries its own logic, stops this for the versions its
 guard covers on main. It leaves the 2.0.x and 2.1.0 steps as they are, and says one is rewritten when it breaks.
