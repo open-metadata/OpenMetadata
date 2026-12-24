@@ -534,6 +534,7 @@ const TestCaseFormBody: FC<TestCaseFormBodyProps> = ({
   const tablesCacheRef = useRef<TablesCache>(new Map());
   const [tableOptions, setTableOptions] = useState<FormSelectItem[]>([]);
   const [isTableLoading, setIsTableLoading] = useState(false);
+  const latestTableSearch = useRef(0);
 
   const [testDefinitions, setTestDefinitions] = useState<TestDefinition[]>([]);
   // Seed from the drawer-resolved edit definition so the parameter section is
@@ -787,6 +788,7 @@ const TestCaseFormBody: FC<TestCaseFormBodyProps> = ({
         return;
       }
 
+      const request = ++latestTableSearch.current;
       setIsTableLoading(true);
       try {
         const response = await searchQuery({
@@ -797,6 +799,10 @@ const TestCaseFormBody: FC<TestCaseFormBodyProps> = ({
           fetchSource: true,
           trackTotalHits: true,
         });
+        // A slower earlier search must not replace the latest one's tables.
+        if (request !== latestTableSearch.current) {
+          return;
+        }
 
         const cache = tablesCacheRef.current;
         response.hits.hits.forEach((hit) => {
@@ -822,9 +828,13 @@ const TestCaseFormBody: FC<TestCaseFormBodyProps> = ({
           })
         );
       } catch {
-        setTableOptions([]);
+        if (request === latestTableSearch.current) {
+          setTableOptions([]);
+        }
       } finally {
-        setIsTableLoading(false);
+        if (request === latestTableSearch.current) {
+          setIsTableLoading(false);
+        }
       }
     },
     [table]
@@ -1224,9 +1234,14 @@ const TestCaseFormBody: FC<TestCaseFormBodyProps> = ({
     props: {
       'data-testid': 'selectedTable',
       isDisabled: isTableFieldDisabled(table, isEditMode),
+      entityLabel: t('label.table-plural'),
       isLoading: isTableLoading,
       options: tableOptions,
-      onSearchChange: debouncedFetchTables,
+      // Loading from the keystroke, so a table of the previous search cannot be picked meanwhile.
+      onSearchChange: (searchValue: string) => {
+        setIsTableLoading(true);
+        debouncedFetchTables(searchValue);
+      },
       onFocus: () => {
         if (tableOptions.length === 0) {
           fetchTables();

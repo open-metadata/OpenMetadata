@@ -51,6 +51,7 @@ import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.resources.EntityResource;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.seeding.SeedDataGate;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 @Path("/v1/relationshipTypes")
@@ -72,7 +73,8 @@ public class RelationshipTypeResource
 
   @Override
   public void initialize(final OpenMetadataApplicationConfig config) throws IOException {
-    RelationshipTypeSeedLoader.load(repository);
+    RelationshipTypeSeedLoader.load(
+        repository, Entity.getSearchRepository(), SeedDataGate.getInstance().shouldSeed());
   }
 
   public static class RelationshipTypeList extends ResultList<RelationshipType> {}

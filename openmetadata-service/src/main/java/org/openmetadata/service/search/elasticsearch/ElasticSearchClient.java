@@ -657,9 +657,7 @@ public class ElasticSearchClient implements SearchClient {
               while (hasMoreResults) {
                 List<EntityReference> entities =
                     ReindexingUtil.findReferenceInElasticSearchAcrossAllIndexes(
-                        matchingKey,
-                        ReindexingUtil.escapeDoubleQuotes(sourceRef.getFullyQualifiedName()),
-                        from);
+                        matchingKey, sourceRef.getFullyQualifiedName(), from);
 
                 reindexEntities(entities);
 

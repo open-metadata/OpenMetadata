@@ -8,6 +8,7 @@ import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.statement.SqlLogger;
 import org.jdbi.v3.core.statement.StatementContext;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.security.policyevaluator.SubjectCache;
 
 /** Counts matching SQL statements via a thread-safe multiplexed {@link SqlLogger}. */
@@ -17,9 +18,11 @@ public final class SqlQueryCounter implements SqlLogger, AutoCloseable {
   private static final StackWalker STACK_WALKER = StackWalker.getInstance();
   private static final ThreadLocal<List<Frame>> TEST_STACK_FRAMES = new ThreadLocal<>();
   private static final String SUBJECT_CACHE_CLASS_PREFIX = SubjectCache.class.getName();
+  private static final String SETTINGS_LOADER_CLASS =
+      SettingsCache.class.getName() + "$SettingsLoader";
   private static final String SHARED_OWNER_POLICIES_SCOPE_METHOD = "withOwnerTeamPoliciesShared";
-  private static final Predicate<StatementContext> EXCLUDING_SUBJECT_CACHE_RELOADS =
-      excludingFrames(SqlQueryCounter::isSubjectCacheReloadFrame);
+  private static final Predicate<StatementContext> EXCLUDING_CACHE_RELOADS =
+      excludingFrames(frame -> isSubjectCacheReloadFrame(frame) || isSettingsReloadFrame(frame));
 
   private final JdbiSqlLoggerRegistry.Registration registration;
   private final TestRequestScope.Scope requestScope;
@@ -29,11 +32,11 @@ public final class SqlQueryCounter implements SqlLogger, AutoCloseable {
   private final AtomicInteger count = new AtomicInteger();
 
   /**
-   * Counts statements issued on the calling thread, excluding {@link SubjectCache} reloads triggered
-   * when concurrent tests invalidate the shared subject cache.
+   * Counts statements issued on the calling thread, excluding {@link SubjectCache} and {@link
+   * SettingsCache} reloads: both caches expire, and concurrent tests invalidate them.
    */
   public SqlQueryCounter(final Jdbi jdbi, final String fragment) {
-    this(jdbi, fragment, callingThread(), EXCLUDING_SUBJECT_CACHE_RELOADS, null);
+    this(jdbi, fragment, callingThread(), EXCLUDING_CACHE_RELOADS, null);
   }
 
   /**
@@ -41,10 +44,10 @@ public final class SqlQueryCounter implements SqlLogger, AutoCloseable {
    *
    * <p>Opens a re-entrant {@link TestRequestScope} so outbound requests carry {@code X-OM-Test-Id}
    * and only statements belonging to this test's correlated requests are counted. Statements
-   * executed inside {@link SubjectCache} reloads are excluded by default.
+   * executed inside {@link SubjectCache} and {@link SettingsCache} reloads are excluded by default.
    */
   public static SqlQueryCounter forRequests(final Jdbi jdbi, final String fragment) {
-    return forRequests(jdbi, fragment, EXCLUDING_SUBJECT_CACHE_RELOADS);
+    return forRequests(jdbi, fragment, EXCLUDING_CACHE_RELOADS);
   }
 
   /** As {@link #forRequests(Jdbi, String)}, on the server's own {@link Jdbi} (R2c). */
@@ -60,8 +63,8 @@ public final class SqlQueryCounter implements SqlLogger, AutoCloseable {
 
   /**
    * As {@link #forRequests(Jdbi, String)}, narrowing the match further with {@code statement} on
-   * top of the active {@link TestRequestScope} correlation ID and default {@link SubjectCache}
-   * reload exclusion.
+   * top of the active {@link TestRequestScope} correlation ID and the default exclusion of cache
+   * reloads.
    */
   public static SqlQueryCounter forRequests(
       final Jdbi jdbi, final String fragment, final Predicate<StatementContext> statement) {
@@ -69,9 +72,9 @@ public final class SqlQueryCounter implements SqlLogger, AutoCloseable {
     Objects.requireNonNull(fragment, "fragment");
     Objects.requireNonNull(statement, "statement");
     final Predicate<StatementContext> filter =
-        statement == EXCLUDING_SUBJECT_CACHE_RELOADS
-            ? EXCLUDING_SUBJECT_CACHE_RELOADS
-            : EXCLUDING_SUBJECT_CACHE_RELOADS.and(statement);
+        statement == EXCLUDING_CACHE_RELOADS
+            ? EXCLUDING_CACHE_RELOADS
+            : EXCLUDING_CACHE_RELOADS.and(statement);
     final TestRequestScope.Scope scope = TestRequestScope.open();
     final String scopeId = scope.id();
     try {
@@ -89,7 +92,7 @@ public final class SqlQueryCounter implements SqlLogger, AutoCloseable {
 
   SqlQueryCounter(
       final Jdbi jdbi, final String fragment, final Predicate<StatementContext> inScope) {
-    this(jdbi, fragment, inScope, EXCLUDING_SUBJECT_CACHE_RELOADS, null);
+    this(jdbi, fragment, inScope, EXCLUDING_CACHE_RELOADS, null);
   }
 
   private SqlQueryCounter(
@@ -127,11 +130,11 @@ public final class SqlQueryCounter implements SqlLogger, AutoCloseable {
   }
 
   /**
-   * Matches statements not executed inside a {@link SubjectCache} reload. Applied by default on
+   * Matches statements not executed inside a {@link SubjectCache} or {@link SettingsCache} reload. Applied by default on
    * {@link #SqlQueryCounter(Jdbi, String)} and {@link #forRequests(Jdbi, String, Predicate)}.
    */
-  public static Predicate<StatementContext> excludingSubjectCacheReloads() {
-    return EXCLUDING_SUBJECT_CACHE_RELOADS;
+  public static Predicate<StatementContext> excludingCacheReloads() {
+    return EXCLUDING_CACHE_RELOADS;
   }
 
   static Predicate<StatementContext> excludingClassPrefix(final String classPrefix) {
@@ -164,6 +167,11 @@ public final class SqlQueryCounter implements SqlLogger, AutoCloseable {
   private static boolean isSubjectCacheReloadFrame(final Frame frame) {
     return frame.className().startsWith(SUBJECT_CACHE_CLASS_PREFIX)
         && !SHARED_OWNER_POLICIES_SCOPE_METHOD.equals(frame.methodName());
+  }
+
+  // SettingsCache.inTransaction runs its caller's SQL, so only the loader itself is a reload.
+  private static boolean isSettingsReloadFrame(final Frame frame) {
+    return SETTINGS_LOADER_CLASS.equals(frame.className());
   }
 
   static void withStackFramesForTest(final List<Frame> frames, final Runnable work) {

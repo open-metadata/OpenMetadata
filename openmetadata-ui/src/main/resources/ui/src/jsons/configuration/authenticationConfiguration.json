@@ -25,10 +25,6 @@
         "public",
         "confidential"
       ],
-      "enumNames": [
-        "Public",
-        "Confidential"
-      ],
       "default": "public"
     },
     "provider": {

@@ -36,6 +36,7 @@ import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLException;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.http.client.utils.URIBuilder;
+import org.json.JSONException;
 import org.json.JSONObject;
 import org.openmetadata.schema.ServiceEntityInterface;
 import org.openmetadata.schema.api.configuration.pipelineServiceClient.PipelineServiceClientConfiguration;
@@ -77,6 +78,7 @@ public class AirflowRESTClient extends PipelineServiceClient {
 
   private volatile List<String> apiEndpointSegments;
   private static final String DAG_ID = "dag_id";
+  private static final String WAS_PAUSED = "wasPaused";
   private static final String CONF = "conf";
   private static final String APP_CONFIG_OVERRIDE = "appConfigOverride";
   private static final String SOURCE_CONFIG_OVERRIDE = "sourceConfigOverride";
@@ -530,7 +532,7 @@ public class AirflowRESTClient extends PipelineServiceClient {
         response = post(toggleUrl, requestPayload.toString());
         if (response.statusCode() == 200) {
           ingestionPipeline.setEnabled(false);
-          return getResponse(200, response.body());
+          return getResponse(200, response.body()).withWasRunning(wasRunning(response.body()));
         } else if (response.statusCode() == 404) {
           ingestionPipeline.setDeployed(false);
           return getResponse(404, response.body());
@@ -541,7 +543,7 @@ public class AirflowRESTClient extends PipelineServiceClient {
         response = post(toggleUrl, requestPayload.toString());
         if (response.statusCode() == 200) {
           ingestionPipeline.setEnabled(true);
-          return getResponse(200, response.body());
+          return getResponse(200, response.body()).withWasRunning(wasRunning(response.body()));
         } else if (response.statusCode() == 404) {
           ingestionPipeline.setDeployed(false);
           return getResponse(404, response.body());
@@ -1005,6 +1007,21 @@ public class AirflowRESTClient extends PipelineServiceClient {
       sessionCookies = cookies;
       LOG.debug("Stored {} session cookies", cookies.size());
     }
+  }
+
+  /**
+   * Whether the DAG was running before a pause or resume, from the plugin's {@code wasPaused}; null
+   * when the plugin is older and does not report it.
+   */
+  static Boolean wasRunning(final String body) {
+    Boolean wasRunning = null;
+    try {
+      final JSONObject reply = new JSONObject(body);
+      wasRunning = reply.has(WAS_PAUSED) ? !reply.getBoolean(WAS_PAUSED) : null;
+    } catch (JSONException e) {
+      LOG.debug("Airflow toggle reply is not the expected JSON: {}", e.getMessage());
+    }
+    return wasRunning;
   }
 
   private PipelineServiceClientResponse getResponse(int code, String body) {

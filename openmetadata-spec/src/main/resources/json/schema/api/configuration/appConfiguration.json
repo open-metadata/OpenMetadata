@@ -18,6 +18,30 @@
       "enum": ["alphabetical", "sourceOrder", null],
       "default": null
     },
+    "metricSettings": {
+      "description": "Reusable units and initial selections for the metric creation form.",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.api.configuration.MetricSettings",
+      "properties": {
+        "customUnits": {
+          "description": "Additional measurement units stored on metrics as OTHER with a custom unit.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "defaultUnit": {
+          "description": "A built-in measurement unit code or a reusable unit name.",
+          "type": "string"
+        },
+        "defaultType": {
+          "$ref": "../../entity/data/metric.json#/definitions/metricType"
+        },
+        "defaultGranularity": {
+          "$ref": "../../entity/data/metric.json#/definitions/metricGranularity"
+        }
+      },
+      "additionalProperties": false
+    },
     "defaultTimeFormat": {
       "description": "Tenant-wide default time format for UI display.",
       "type": ["string"],

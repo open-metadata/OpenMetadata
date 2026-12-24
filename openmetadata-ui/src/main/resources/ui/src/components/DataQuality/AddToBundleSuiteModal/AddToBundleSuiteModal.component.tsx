@@ -20,7 +20,7 @@ import {
 } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
 import { debounce } from 'lodash';
-import { Key, useCallback, useEffect, useMemo, useState } from 'react';
+import { Key, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { PAGE_SIZE_BASE } from '../../../constants/constants';
@@ -51,6 +51,7 @@ const AddToBundleSuiteModal: React.FC<AddToBundleSuiteModalProps> = ({
   const [optionsLoading, setOptionsLoading] = useState(false);
   const [inputValue, setInputValue] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const latestSearch = useRef(0);
 
   const selectedIds = useMemo(
     () =>
@@ -61,6 +62,7 @@ const AddToBundleSuiteModal: React.FC<AddToBundleSuiteModalProps> = ({
   );
 
   const fetchLogicalSuites = useCallback(async (searchText: string) => {
+    const request = ++latestSearch.current;
     setOptionsLoading(true);
     try {
       const result = await getListTestSuitesBySearch({
@@ -69,6 +71,9 @@ const AddToBundleSuiteModal: React.FC<AddToBundleSuiteModalProps> = ({
         testSuiteType: TestSuiteType.logical,
         includeEmptyTestSuites: true,
       });
+      if (request !== latestSearch.current) {
+        return;
+      }
       setOptions(
         result.data.map((ts: TestSuite) => ({
           label: getEntityName(ts),
@@ -77,10 +82,14 @@ const AddToBundleSuiteModal: React.FC<AddToBundleSuiteModalProps> = ({
         }))
       );
     } catch (error) {
-      showErrorToast(error as AxiosError);
-      setOptions([]);
+      if (request === latestSearch.current) {
+        showErrorToast(error as AxiosError);
+        setOptions([]);
+      }
     } finally {
-      setOptionsLoading(false);
+      if (request === latestSearch.current) {
+        setOptionsLoading(false);
+      }
     }
   }, []);
 
@@ -111,6 +120,7 @@ const AddToBundleSuiteModal: React.FC<AddToBundleSuiteModalProps> = ({
   const handleInputChange = (value: string) => {
     setInputValue(value);
     setSelectedSuiteId(undefined);
+    setOptionsLoading(true);
     debouncedSearch(value);
   };
 
@@ -119,6 +129,8 @@ const AddToBundleSuiteModal: React.FC<AddToBundleSuiteModalProps> = ({
     setSelectedSuiteId(suiteId);
     if (suiteId) {
       debouncedSearch.cancel();
+      latestSearch.current++;
+      setOptionsLoading(false);
       setInputValue(
         options.find((option) => option.value === suiteId)?.label ?? ''
       );
@@ -177,10 +189,11 @@ const AddToBundleSuiteModal: React.FC<AddToBundleSuiteModalProps> = ({
               allowsEmptyCollection
               aria-label={t('label.bundle-suite')}
               data-testid="bundle-suite-select"
-              emptyState={optionsLoading ? t('label.loading') : undefined}
+              entityLabel={t('label.bundle-suite-plural')}
               fontSize="sm"
               inputValue={inputValue}
               isDisabled={submitting}
+              isLoading={optionsLoading}
               items={suiteItems}
               placeholder={t('label.select-field', {
                 field: t('label.bundle-suite'),

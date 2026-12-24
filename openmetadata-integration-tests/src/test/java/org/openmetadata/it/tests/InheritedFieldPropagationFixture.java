@@ -34,30 +34,32 @@ import java.util.concurrent.Future;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 import org.awaitility.Awaitility;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.schema.api.classification.CreateClassification;
+import org.openmetadata.schema.api.classification.CreateTag;
 import org.openmetadata.schema.api.data.CreateDatabase;
 import org.openmetadata.schema.api.data.CreateDatabaseSchema;
 import org.openmetadata.schema.api.data.CreateTable;
-import org.openmetadata.schema.api.teams.CreateUser;
+import org.openmetadata.schema.entity.classification.Classification;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.services.DatabaseService;
-import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.Column;
-import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.fluent.builders.ColumnBuilder;
 import org.openmetadata.service.Entity;
 
 /**
  * Children, parents and the engine's record of their propagation tasks, shared by the propagation
- * ITs. Every task lookup is filtered on a value only the calling test owns (its own owner, domain or
- * table id), so another writer's tasks never count.
+ * ITs. Every task lookup is filtered on a value only the calling test owns (its own tag or display
+ * name), so another writer's tasks never count.
  */
 final class InheritedFieldPropagationFixture {
   static final ObjectMapper MAPPER = new ObjectMapper();
@@ -81,21 +83,33 @@ final class InheritedFieldPropagationFixture {
             .formatted(MAX_TRIALS));
   }
 
-  /** Two users of the test's own, so a propagation of either is found by its id alone. */
-  static List<EntityReference> ownOwners(OpenMetadataClient admin, TestNamespace ns) {
-    return List.of("owner_a", "owner_b").stream()
+  /** Two tags of the test's own, so a propagation of either is found by its name alone. */
+  static List<TagLabel> ownTags(OpenMetadataClient admin, TestNamespace ns) {
+    Classification classification =
+        admin
+            .classifications()
+            .create(
+                new CreateClassification()
+                    .withName("%s_tags".formatted(ns.shortPrefix()))
+                    .withDescription("Propagation conflict test tags"));
+    ns.trackRoot(Entity.CLASSIFICATION, classification);
+    return Stream.of("tag_a", "tag_b")
         .map(
-            label -> {
-              String name = "%s_%s".formatted(ns.shortPrefix(), label);
-              User user =
-                  admin
-                      .users()
-                      .create(
-                          new CreateUser()
-                              .withName(name)
-                              .withEmail(name + "@test.openmetadata.org"));
-              return ns.trackRoot(Entity.USER, user).getEntityReference();
-            })
+            name ->
+                admin
+                    .tags()
+                    .create(
+                        new CreateTag()
+                            .withName(name)
+                            .withClassification(classification.getFullyQualifiedName())
+                            .withDescription("Propagation conflict test tag")))
+        .map(
+            tag ->
+                new TagLabel()
+                    .withTagFQN(tag.getFullyQualifiedName())
+                    .withSource(TagLabel.TagSource.CLASSIFICATION)
+                    .withLabelType(TagLabel.LabelType.MANUAL)
+                    .withState(TagLabel.State.CONFIRMED))
         .toList();
   }
 
@@ -116,7 +130,7 @@ final class InheritedFieldPropagationFixture {
       create.withDomains(List.of(domain.getFullyQualifiedName()));
     }
     DatabaseSchema schema = client.databaseSchemas().create(create);
-    return client.databaseSchemas().get(schema.getId().toString(), "owners,domains");
+    return client.databaseSchemas().get(schema.getId().toString(), "tags,domains");
   }
 
   static List<String> createTables(
@@ -156,11 +170,23 @@ final class InheritedFieldPropagationFixture {
         .toList();
   }
 
-  /** {@code value} is what only this change's propagation carries: its owner or domain id. */
+  /** {@code value} is what only this change's propagation carries: its tag's name. */
   static Trial changeWhileChildrenAreWritten(
       List<String> children, DatabaseSchema changed, OpenMetadataClient client, String value)
       throws Exception {
     long changedAt = System.currentTimeMillis();
+    updateWhileChildrenAreWritten(children, changed, client);
+    List<JsonNode> finished = finishedTasksSince(changedAt, TABLE_TARGETS, 1, value);
+    long skipped =
+        finished.stream()
+            .mapToLong(
+                hit -> hit.path("_source").path("response").path("version_conflicts").asLong(0))
+            .sum();
+    return new Trial(skipped, System.currentTimeMillis());
+  }
+
+  static void updateWhileChildrenAreWritten(
+      List<String> children, DatabaseSchema changed, OpenMetadataClient client) throws Exception {
     ExecutorService writer = Executors.newSingleThreadExecutor();
     try {
       Future<?> childWrites = writer.submit(() -> writeChildrenUntil(children, CHILD_WRITES));
@@ -169,13 +195,6 @@ final class InheritedFieldPropagationFixture {
     } finally {
       writer.shutdownNow();
     }
-    List<JsonNode> finished = finishedTasksSince(changedAt, TABLE_TARGETS, 1, value);
-    long skipped =
-        finished.stream()
-            .mapToLong(
-                hit -> hit.path("_source").path("response").path("version_conflicts").asLong(0))
-            .sum();
-    return new Trial(skipped, System.currentTimeMillis());
   }
 
   // Partial writes of a field the propagation does not touch: a conflicted child keeps the value
@@ -266,30 +285,47 @@ final class InheritedFieldPropagationFixture {
         .toList();
   }
 
-  static Map<String, List<String>> childrenWithoutOwner(List<String> children, String owner)
+  /** The children whose document does not carry exactly this tag, with the tags it has. */
+  static Map<String, List<String>> childrenWithoutTag(List<String> children, String tagFqn)
+      throws Exception {
+    return childrenWithout(
+        children,
+        source ->
+            StreamSupport.stream(source.path("tags").spliterator(), false)
+                .map(tag -> tag.path("tagFQN").asText())
+                .toList(),
+        tagFqn);
+  }
+
+  /** The children whose document names their schema otherwise, with the name it has. */
+  static Map<String, List<String>> childrenWithoutSchemaDisplayName(
+      List<String> children, String displayName) throws Exception {
+    return childrenWithout(
+        children,
+        source -> List.of(source.path("databaseSchema").path("displayName").asText()),
+        displayName);
+  }
+
+  private static Map<String, List<String>> childrenWithout(
+      List<String> children, Function<JsonNode, List<String>> valuesOf, String expected)
       throws Exception {
     ObjectNode body = MAPPER.createObjectNode();
     body.put("size", children.size());
-    body.putArray("_source").add("owners");
+    body.putArray("_source").add("tags").add("databaseSchema");
     ArrayNode ids = body.putObject("query").putObject("ids").putArray("values");
     children.forEach(ids::add);
     search("POST", "/%s/_refresh".formatted(index(TABLE_INDEX)), null);
-    Map<String, List<String>> ownersById =
+    Map<String, List<String>> valuesById =
         StreamSupport.stream(
                 hits(search("POST", "/%s/_search".formatted(index(TABLE_INDEX)), body.toString()))
                     .spliterator(),
                 false)
             .collect(
                 Collectors.toMap(
-                    hit -> hit.path("_id").asText(),
-                    hit ->
-                        StreamSupport.stream(
-                                hit.path("_source").path("owners").spliterator(), false)
-                            .map(o -> o.path("id").asText())
-                            .toList()));
-    assertEquals(children.size(), ownersById.size(), "every child has a document");
-    return ownersById.entrySet().stream()
-        .filter(child -> !child.getValue().equals(List.of(owner)))
+                    hit -> hit.path("_id").asText(), hit -> valuesOf.apply(hit.path("_source"))));
+    assertEquals(children.size(), valuesById.size(), "every child has a document");
+    return valuesById.entrySet().stream()
+        .filter(child -> !child.getValue().equals(List.of(expected)))
         .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
   }
 

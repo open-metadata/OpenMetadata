@@ -12,6 +12,7 @@
  */
 import { useEffect, useState } from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
+import { expect, screen } from 'storybook/test';
 import { Alert, Building07, Mail01, User01 } from '../icons';
 import { Button } from '../components/base/buttons/button';
 import { Input } from '../components/base/input/input';
@@ -220,6 +221,58 @@ export const CustomHeader: Story = {
         </ModalOverlay>
       </DialogTrigger>
     );
+  },
+};
+
+// ─── Dialog.Title in a hand-laid-out header ───────────────────────────────────
+
+export const TitleInCustomHeader: Story = {
+  name: 'Dialog.Title in a custom header',
+  render: () => {
+    const [isOpen, setIsOpen] = useState(false);
+
+    return (
+      <>
+        <Button color="secondary" onPress={() => setIsOpen(true)}>
+          Open preview
+        </Button>
+        <ModalOverlay isOpen={isOpen} onOpenChange={setIsOpen}>
+          <Modal>
+            <Dialog showCloseButton onClose={() => setIsOpen(false)}>
+              <Dialog.Header className="tw:flex tw:items-center tw:gap-3 tw:pr-12">
+                <FeaturedIcon
+                  color="gray"
+                  icon={Building07}
+                  size="md"
+                  theme="modern"
+                />
+                <Dialog.Title ellipsis size="text-lg">
+                  AI context for Data Steward
+                </Dialog.Title>
+              </Dialog.Header>
+              <Dialog.Content>
+                <p className="tw:text-sm tw:text-tertiary">
+                  The dialog is opened without a trigger, so its name comes only
+                  from Dialog.Title.
+                </p>
+              </Dialog.Content>
+              <Dialog.Footer>
+                <Button color="secondary" onPress={() => setIsOpen(false)}>
+                  Close
+                </Button>
+              </Dialog.Footer>
+            </Dialog>
+          </Modal>
+        </ModalOverlay>
+      </>
+    );
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole('button', { name: 'Open preview' }));
+
+    await expect(
+      await screen.findByRole('dialog', { name: 'AI context for Data Steward' })
+    ).toBeVisible();
   },
 };
 

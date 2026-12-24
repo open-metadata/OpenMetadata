@@ -12,9 +12,10 @@
 
 import logging
 
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import String, column, create_engine, inspect, text
+from sqlalchemy.dialects import postgresql
 
-from metadata.utils.sqlalchemy_utils import get_all_table_ddls
+from metadata.utils.sqlalchemy_utils import compile_literal_sql, get_all_table_ddls
 
 
 def test_get_all_table_ddls_failure_logs_warning(caplog):
@@ -39,3 +40,9 @@ def test_get_all_table_ddls_failure_logs_warning(caplog):
         )
     finally:
         engine.dispose()
+
+
+def test_compile_literal_sql_without_schema_translate_map():
+    predicate = column("name", String()) == "a%b"
+
+    assert compile_literal_sql(predicate, postgresql.dialect()) == "name = 'a%b'"
