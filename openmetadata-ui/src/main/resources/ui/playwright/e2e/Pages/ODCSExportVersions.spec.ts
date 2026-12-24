@@ -75,7 +75,7 @@ test.describe('ODCS export versions', { tag: ['@Governance'] }, () => {
     'exports v3.1.0 by default',
     migratedTo.split(
       'src/test/browser/data-contracts/DataContractOdcsImportExport.browser.test.tsx',
-      'DataContractResourceIT#testNativeCustomPropertiesExportAsValidOdcsAcrossAllRoutes'
+      'DataContractOdcsExportIT#testODCSExportHonoursTheVersionAndFieldsParameters'
     ),
     async ({ page }) => {
       await table.visitEntityPage(page);
@@ -148,7 +148,7 @@ test.describe('ODCS export versions', { tag: ['@Governance'] }, () => {
     'exports each selected published version',
     migratedTo.split(
       'src/test/browser/data-contracts/DataContractOdcsImportExport.browser.test.tsx',
-      'DataContractResourceIT#testNativeCustomPropertiesExportAsValidOdcsAcrossAllRoutes'
+      'DataContractOdcsExportIT#testODCSExportHonoursTheVersionAndFieldsParameters'
     ),
     async ({ page }) => {
       await table.visitEntityPage(page);

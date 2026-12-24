@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-11 (initial)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** ODCSVersionedExportTest#scalarColumnsWithChildrenRetainTheirDeclaredType; ODCSVersionedExportTest#structuredColumnsRetainChildrenAndOmitScalarGrandchildren; DataContractResourceIT#testODCSExportScalarColumnWithChildren
+- **Guard:** ODCSVersionedExportTest#scalarColumnsWithChildrenRetainTheirDeclaredType; ODCSVersionedExportTest#structuredColumnsRetainChildrenAndOmitScalarGrandchildren; DataContractOdcsExportIT#testODCSExportScalarColumnWithChildren
 - **Related:** [#37450](https://github.com/open-metadata/OpenMetadata/pull/37450); ADR:2026-11-05-odcs-exports-use-versioned-schema-backed-mappers
 
 ## Context
