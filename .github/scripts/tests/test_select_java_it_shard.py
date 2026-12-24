@@ -741,7 +741,7 @@ def _repo_plan_runners(capsys: pytest.CaptureFixture[str]) -> int:
     return total
 
 
-@pytest.mark.parametrize("cap", [26, 20, 12])
+@pytest.mark.parametrize("cap", [20, 16, 12])
 def test_the_repo_plan_takes_the_runners_its_cap_file_allows(
     cap: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
