@@ -33,5 +33,5 @@ class ExasolProfilerInterface(SQAProfilerInterface):
 
         logger.debug(f"Computing {metrics.name()} metric for {runner.table_name}")
         computer = cast("type[ExasolSystemMetricsComputer]", self.system_metrics_class)
-        instance = computer(self.session, runner, self.system_metrics_window)
+        instance = computer(runner.session, runner, self.system_metrics_window)
         return instance.get_system_metrics()

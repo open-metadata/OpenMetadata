@@ -49,6 +49,7 @@ from metadata.ingestion.connections.session import create_and_bind_thread_safe_s
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.mixins.sqalchemy.sqa_mixin import SQAInterfaceMixin
 from metadata.profiler.api.models import ThreadPoolMetrics
+from metadata.profiler.constants import MAX_THREADS
 from metadata.profiler.interface.profiler_interface import ProfilerInterface
 from metadata.profiler.metrics.core import HybridMetric, MetricTypes, StaticMetric
 from metadata.profiler.metrics.registry import Metrics
@@ -72,7 +73,6 @@ thread_local = threading.local()
 OVERFLOW_ERROR_CODES = {
     "snowflake": {100046, 100058},
 }
-MAX_THREADS = 20
 MIN_THREADS = 5
 
 
@@ -404,7 +404,9 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
         Returns:
             dictionnary of results
         """
-        logger.debug(f"No implementation found for {self.session.get_bind().dialect.name} for {metrics.name()} metric")
+        logger.debug(
+            f"No implementation found for {runner.session.get_bind().dialect.name} for {metrics.name()} metric"
+        )
         return []
 
     def _create_thread_safe_runner(self, session, column=None):
@@ -560,7 +562,8 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
                 except concurrent.futures.TimeoutError as exc:
                     if requested_type == MetricTypes.System and self.stage_system_profiles:
                         stop_staging.set()
-                        future.cancel()
+                        if not future.cancel():
+                            self.pending_staging.append(future)
                         system_failed = True
                         self.status.failed_profiler(
                             f"System profile staging timed out after {self.timeout_seconds} seconds",
@@ -635,4 +638,13 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
     def close(self):
         """Clean up session"""
         self.session.close()
+        self._dispose_pool_when_idle()
+
+    def _dispose_pool_when_idle(self, _completed=None):
+        # A timed-out collector may still have a live cursor or need another connection.
+        while self.pending_staging:
+            future = self.pending_staging.pop()
+            if not future.done():
+                future.add_done_callback(self._dispose_pool_when_idle)
+                return
         self.connection.pool.dispose()

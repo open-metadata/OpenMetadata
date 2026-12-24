@@ -62,6 +62,18 @@ class ProfilerWorkflow(IngestionWorkflow):
 
         self.steps = (profiler_processor, sink)
 
+    def execute_internal(self) -> None:
+        processor, sink = self.steps
+        for record in self.source.run():
+            if record is not None:
+                response = processor.run(record)
+                if response is not None:
+                    sink.run(response)
+                for scan in processor.drain_system_profiles(wait=False):
+                    sink.run(scan)
+        for scan in processor.drain_system_profiles(wait=True):
+            sink.run(scan)
+
     def test_connection(self) -> None:
         @retry_with_docker_host(config=self.config.source)
         def main(self):

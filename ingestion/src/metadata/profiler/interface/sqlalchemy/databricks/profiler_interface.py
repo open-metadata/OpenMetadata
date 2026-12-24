@@ -62,7 +62,7 @@ class DatabricksProfilerInterface(SQAProfilerInterface):
         logger.debug(f"Computing {metrics.name()} metric for {runner.table_name}")
         computer = cast("type[DatabricksSystemMetricsComputer]", self.system_metrics_class)
         instance = computer(
-            session=self.session,
+            session=runner.session,
             runner=runner,
             window=self.system_metrics_window,
             catalog=self.service_connection_config.catalog,

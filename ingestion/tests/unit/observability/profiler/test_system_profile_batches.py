@@ -13,6 +13,7 @@ from json import loads
 from threading import Event, current_thread
 from types import SimpleNamespace
 from unittest.mock import Mock
+from uuid import uuid4
 
 import pytest
 
@@ -20,12 +21,13 @@ from metadata.generated.schema.entity.services.connections.database.sqliteConnec
 from metadata.ingestion.ometa.mixins.table_mixin import OMetaTableMixin
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.sink.metadata_rest import MetadataRestSink
-from metadata.profiler.interface.sqlalchemy.profiler_interface import SQAProfilerInterface
+from metadata.profiler.interface.sqlalchemy.exasol.profiler_interface import ExasolProfilerInterface
 from metadata.profiler.metrics.static.row_count import RowCount
 from metadata.profiler.metrics.system.exasol.system import get_metric_result
 from metadata.profiler.metrics.system.system import System
 from metadata.profiler.processor.core import Profiler
 from metadata.profiler.processor.processor import ProfilerProcessor
+from metadata.workflow.profiler import ProfilerWorkflow
 
 
 class ProfileClient(OMetaTableMixin):
@@ -54,20 +56,25 @@ class ProfileClient(OMetaTableMixin):
 
 class Dataset:
     __tablename__ = "foo"
+    __table__ = SimpleNamespace(name="foo")
 
 
-def profile(client, events, sink_type="metadata-rest", *, thread_count=1, timeout_seconds=43200):
-    class SourceInterface(SQAProfilerInterface):
+def make_record(client, events, *, thread_count=1, timeout_seconds=43200, metrics=(System, RowCount), collector=None):
+    class SourceInterface(ExasolProfilerInterface):
         def get_columns(self):
             return []
 
         def _compute_table_metrics(self, *args, **kwargs):
             return {"rowCount": 1}
 
-        def _compute_system_metrics(self, *args, session, **kwargs):
+    class CursorCollector:
+        def __init__(self, session, runner, window):
+            self.session = session
+
+        def get_system_metrics(self):
             if isinstance(events, list):
                 return events
-            connection = session.connection()
+            connection = self.session.connection()
 
             def read_cursor():
                 for event in events:
@@ -83,20 +90,37 @@ def profile(client, events, sink_type="metadata-rest", *, thread_count=1, timeou
         sample_query=None,
         _sample_config=None,
     )
-    interface = SourceInterface(
-        SQLiteConnection(databaseMode=":memory:?check_same_thread=False"),
-        client,
-        client.table,
-        None,
-        sampler,
-        thread_count=thread_count,
-        timeout_seconds=timeout_seconds,
-    )
-    source = SimpleNamespace(
-        interface=interface,
-        get_profiler_runner=lambda *_: Profiler(System, RowCount, profiler_interface=interface),
-    )
-    processor = ProfilerProcessor.create(
+
+    def get_profiler_runner(entity, _config):
+        interface = SourceInterface(
+            SQLiteConnection(databaseMode=":memory:?check_same_thread=False"),
+            client,
+            entity,
+            None,
+            sampler,
+            thread_count=thread_count,
+            timeout_seconds=timeout_seconds,
+        )
+        interface.system_metrics_class = collector or CursorCollector
+        source.interface = interface
+        return Profiler(*metrics, profiler_interface=interface)
+
+    source = SimpleNamespace(get_profiler_runner=get_profiler_runner)
+    return SimpleNamespace(entity=client.table, profiler_source=source)
+
+
+def profile(client, events, sink_type="metadata-rest", **kwargs):
+    processor = create_processor(client, sink_type)
+    response = processor.run(make_record(client, events, **kwargs))
+    if response is None:
+        return processor.status.failures
+    sink = MetadataRestSink.create({}, client)
+    sink.run(response)
+    return processor.status.failures + sink.status.failures
+
+
+def create_processor(client, sink_type="metadata-rest"):
+    return ProfilerProcessor.create(
         {
             "source": {"type": "sqlite", "serviceName": "test", "sourceConfig": {"config": {"type": "Profiler"}}},
             "processor": {"type": "orm-profiler", "config": {}},
@@ -105,12 +129,6 @@ def profile(client, events, sink_type="metadata-rest", *, thread_count=1, timeou
         },
         client,
     )
-    response = processor.run(SimpleNamespace(entity=client.table, profiler_source=source))
-    if response is None:
-        return processor.status.failures
-    sink = MetadataRestSink.create({}, client)
-    sink.run(response)
-    return processor.status.failures + sink.status.failures
 
 
 def events(count):
@@ -134,6 +152,88 @@ def test_lazy_scan_waits_for_each_batch_before_reading_more(base_table, sink_typ
     assert client.completed == [3]
     assert len(client.table_writes) == 1
     assert not client.table_writes[0].get("systemProfile")
+
+
+def test_system_only_publishes_without_empty_table_write(base_table):
+    client = ProfileClient(base_table)
+    assert not profile(client, events(1), metrics=(System,))
+    assert client.batches == [list(events(1))]
+    assert client.completed == [1]
+    assert not client.table_writes
+
+
+def test_timed_out_collector_keeps_worker_connection_until_exit(base_table):
+    client = ProfileClient(base_table)
+    release = Event()
+    workers = []
+    connections = []
+    results = []
+
+    class BlockingCollector:
+        def __init__(self, session, runner, window):
+            self.connection = session.connection()
+
+        def get_system_metrics(self):
+            workers.append(current_thread())
+            connections.append(self.connection)
+            assert release.wait(timeout=15)
+            results.append(self.connection.exec_driver_sql("SELECT 1").scalar())
+            return events(1)
+
+    try:
+        failures = profile(client, None, collector=BlockingCollector, timeout_seconds=1)
+        assert "timed out" in failures[0].error
+        assert len(client.table_writes) == 1
+        assert not connections[0].closed
+    finally:
+        release.set()
+        for worker in workers:
+            worker.join(timeout=15)
+
+    assert results == [1]
+    assert connections[0].closed
+    assert not client.batches
+    assert not client.completed
+
+
+def test_blocked_upload_defers_later_scans_without_repeating_table_writes(base_table):
+    client = ProfileClient(base_table)
+    processor = create_processor(client)
+    sink = MetadataRestSink.create({}, client)
+    release = Event()
+    uploads = []
+    expected_ids = []
+    put = client.put
+
+    def blocked_put(path, **kwargs):
+        if path.endswith("/0"):
+            uploads.append(path.split("/systemProfile/")[0].split("/")[-1])
+            assert release.wait(timeout=15)
+            return 0
+        return put(path, **kwargs)
+
+    def records():
+        try:
+            for index in range(4):
+                client.table = base_table.model_copy(update={"id": type(base_table.id)(root=uuid4())})
+                expected_ids.append(str(client.table.id.root))
+                yield make_record(client, events(1), timeout_seconds=1)
+                assert len(client.table_writes) == index + 1
+                assert len(uploads) == 1
+        finally:
+            release.set()
+
+    client.put = blocked_put
+    workflow = ProfilerWorkflow.__new__(ProfilerWorkflow)
+    workflow.source = SimpleNamespace(run=records)
+    workflow.steps = (processor, sink)
+    workflow.execute_internal()
+
+    assert uploads == expected_ids
+    assert client.completed == [1, 1, 1]
+    assert len(client.table_writes) == 4
+    assert len(processor.status.failures) == 1
+    assert "timed out" in processor.status.failures[0].error
 
 
 def test_empty_scan_writes_only_table_profile(base_table):

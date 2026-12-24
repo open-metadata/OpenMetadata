@@ -95,8 +95,15 @@ next batch. SQLAlchemy collectors can use the worker session throughout iteratio
 system history untouched.
 
 Readers see the previous system history until all numbered batches for a table are published in one
-transaction. The sink then writes table and column profiles once in a separate request. If that
-request fails, the complete system scan remains visible.
+transaction. The sink writes table and column metrics separately when available. A System-only
+scan can publish without an ordinary profile. A failed ordinary write leaves the scan visible.
+
+A timed-out query or upload may keep running. Its scan is reported as failed and cannot publish.
+The worker keeps its database session until it exits. The workflow allows up to `threadCount`
+outstanding system workers (at most 20, or one with automatic thread selection). While all are
+busy, the workflow writes ordinary metrics and queues up to 50 table references. It runs the
+waiting scans as workers finish. When the queue fills or the source ends, the workflow waits for
+capacity. If no worker finishes within `timeoutSeconds`, the workflow fails with the pending count.
 
 After an interruption or a lost response, replay the whole window with a new scan ID. Each event
 replaces the value for its table, operation timestamp and operation. Collectors must supply the

@@ -49,9 +49,7 @@ class TestExasolProfilerInterface:
         runner.schema_name = "sales"
         profiler_interface.system_metrics_class = ExasolSystemMetricsComputer
         row = SimpleNamespace(database="DEFAULT", schema="SALES", table="USERS", starttime=datetime(2026, 1, 1), rows=3)
-        profiler_interface.session.execute.side_effect = lambda _, params: (
-            [row] if params["operation"] == "INSERT" else []
-        )
+        runner.session.execute.side_effect = lambda _, params: [row] if params["operation"] == "INSERT" else []
 
         result = profiler_interface._compute_system_metrics(metrics, runner)
 

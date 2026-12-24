@@ -13,6 +13,10 @@ Profiler Processor Step
 """
 
 import traceback
+from collections import deque
+from collections.abc import Iterator
+from concurrent.futures import FIRST_COMPLETED, Future
+from concurrent.futures import wait as wait_for_workers
 from typing import cast
 
 from metadata.generated.schema.entity.services.ingestionPipelines.status import (
@@ -30,6 +34,8 @@ from metadata.ingestion.api.step import Step  # noqa: TC001
 from metadata.ingestion.api.steps import Processor
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.profiler.api.models import ProfilerProcessorConfig, ProfilerResponse
+from metadata.profiler.constants import MAX_THREADS
+from metadata.profiler.metrics.system.system import DEFAULT_SYSTEM_METRICS_BATCH_SIZE
 from metadata.profiler.processor.core import Profiler  # noqa: TC001
 from metadata.profiler.source.model import ProfilerSourceAndEntity
 from metadata.utils.dependency_injector.dependency_injector import (
@@ -68,24 +74,59 @@ class ProfilerProcessor(Processor):
             self.config.source.sourceConfig.config,
         )  # Used to satisfy type checked
 
+        self._staging_limit = max(1, min(self.source_config.threadCount or 1, MAX_THREADS))
+        self._pending: set[Future] = set()
+        self._deferred: deque[ProfilerSourceAndEntity] = deque()
+
+    def _staging_full(self) -> bool:
+        self._pending = {future for future in self._pending if not future.done()}
+        return len(self._pending) >= self._staging_limit
+
+    def drain_system_profiles(self, *, wait: bool) -> Iterator[ProfilerResponse]:
+        """Apply backpressure at one batch of waiting records and flush before workflow completion."""
+        while self._deferred:
+            if self._staging_full():
+                if not wait and len(self._deferred) < DEFAULT_SYSTEM_METRICS_BATCH_SIZE:
+                    break
+                done, _ = wait_for_workers(
+                    self._pending, timeout=self.source_config.timeoutSeconds, return_when=FIRST_COMPLETED
+                )
+                if not done:
+                    raise TimeoutError(f"System profile workers still blocked with {len(self._deferred)} scans pending")
+            result = self._process(self._deferred.popleft(), system_only=True)
+            if result.right is not None:
+                yield result.right
+
     @property
     def name(self) -> str:
         return "Profiler"
 
     def _run(self, record: ProfilerSourceAndEntity) -> Either[ProfilerResponse]:
+        return self._process(record, system_only=False)
+
+    def _process(self, record: ProfilerSourceAndEntity, *, system_only: bool) -> Either[ProfilerResponse]:
         if not record.entity.columns:
             logger.warning(
                 "Table '%s' has no columns — continuing to run profiler for table-level metrics",
                 record.entity.fullyQualifiedName.root,
             )
 
-        profiler_runner: Profiler = record.profiler_source.get_profiler_runner(record.entity, self.profiler_config)
-
+        profiler_runner: Profiler | None = None
         try:
+            profiler_runner = record.profiler_source.get_profiler_runner(record.entity, self.profiler_config)
             profiler_runner.profiler_interface.stage_system_profiles = (
                 self.config.sink is not None and self.config.sink.type.replace("_", "-") == "metadata-rest"
             )
-            profile: ProfilerResponse = profiler_runner.process()
+            if system_only:
+                profile = profiler_runner.process_deferred_system()
+            else:
+                if self._staging_full() and profiler_runner.metric_filter.system_metrics:
+                    # Keep the source record only. A fresh runner opens its session when capacity returns.
+                    self._deferred.append(record)
+                    profiler_runner.defer_system = True
+                profile = profiler_runner.process()
+                if profile.profile is None and profile.system_profile_scan is None:
+                    profile = None
         except Exception as exc:
             self.status.failed(
                 StackTraceError(
@@ -94,14 +135,15 @@ class ProfilerProcessor(Processor):
                     stackTrace=traceback.format_exc(),
                 )
             )
-            self.status.failures.extend(record.profiler_source.interface.status.failures)
         else:
-            # at this point we know we have an interface variable since we the `try` block above didn't raise
-            self.status.records.extend(record.profiler_source.interface.status.records)
-            self.status.failures.extend(record.profiler_source.interface.status.failures)  # type: ignore
+            self.status.records.extend(profiler_runner.profiler_interface.status.records)
             return Either(right=profile)
         finally:
-            profiler_runner.close()
+            if profiler_runner is not None:
+                interface = profiler_runner.profiler_interface
+                self.status.failures.extend(interface.status.failures)
+                self._pending.update(interface.pending_staging)
+                profiler_runner.close()
 
         return Either()
 

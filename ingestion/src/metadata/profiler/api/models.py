@@ -59,7 +59,7 @@ class ProfilerResponse(ConfigModel):
     """
 
     table: Table
-    profile: CreateTableProfileRequest
+    profile: CreateTableProfileRequest | None
     system_profile_scan: SystemProfileScan | None = None
 
     def __str__(self):

@@ -1131,12 +1131,6 @@ class MetadataRestSink(Sink):  # pylint: disable=too-many-public-methods
     @_run_dispatch.register
     def write_profiler_response(self, record: ProfilerResponse) -> Either[Table]:
         """Cleanup "`" character in columns and ingest"""
-        column_profile = record.profile.columnProfile
-        for column in column_profile:
-            column.name = column.name.replace("`", "")
-
-        record.profile.columnProfile = column_profile
-
         if record.system_profile_scan:
             try:
                 self.metadata.publish_system_profiles(record.table, record.system_profile_scan)
@@ -1148,6 +1142,12 @@ class MetadataRestSink(Sink):  # pylint: disable=too-many-public-methods
                         stackTrace=traceback.format_exc(),
                     )
                 )
+
+        if record.profile is None:
+            return Either(right=record.table)
+
+        for column in record.profile.columnProfile:
+            column.name = column.name.replace("`", "")
 
         table = self.metadata.ingest_profile_data(
             table=record.table,
