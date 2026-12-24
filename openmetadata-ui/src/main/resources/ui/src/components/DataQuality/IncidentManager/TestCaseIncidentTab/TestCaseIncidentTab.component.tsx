@@ -11,21 +11,15 @@
  *  limitations under the License.
  */
 
-import { Typography } from '@openmetadata/ui-core-components';
+import { Box, Typography } from '@openmetadata/ui-core-components';
 import {
   Check,
   TotalOccurrences,
 } from '@openmetadata/ui-core-components/icons';
+import { AxiosError } from 'axios';
 import classNames from 'classnames';
-import { isEmpty } from 'lodash';
-import {
-  lazy,
-  RefObject,
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-} from 'react';
+import { first, isEmpty } from 'lodash';
+import { lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
 import { observerOptions } from '../../../../constants/Mydata.constants';
@@ -36,31 +30,42 @@ import {
 import { EntityType } from '../../../../enums/entity.enum';
 import { useElementInView } from '../../../../hooks/useElementInView';
 import { useFqn } from '../../../../hooks/useFqn';
-import { useTestCaseStore } from '../../../../pages/IncidentManager/IncidentManagerDetailPage/useTestCase.store';
+import {
+  getIncidentStateId,
+  useIncidentHistory,
+} from '../../../../hooks/useIncidentHistory';
+import { getListTestCaseIncidentByStateId } from '../../../../rest/incidentManagerAPI';
 import {
   getTaskById,
   getTaskCounts,
   Task,
   TaskStatusGroup,
 } from '../../../../rest/tasksAPI';
+import { taskToSelect } from '../../../../utils/TaskListPureUtils';
 import { isTaskTerminalStatus } from '../../../../utils/TaskNavigationUtils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
-import TaskListV1 from '../../../ActivityFeed/ActivityFeedList/TaskListV1.component';
 import { useActivityFeedProvider } from '../../../ActivityFeed/ActivityFeedProvider/ActivityFeedProvider';
+import {
+  useFeedTasks,
+  useLoadMoreWhenInView,
+} from '../../../ActivityFeed/ActivityFeedProvider/useFeedLists';
 import withSuspenseFallback from '../../../AppRouter/withSuspenseFallback';
+import NoDataPlaceholder from '../../../common/EmptyPlaceholder/NoDataPlaceholder';
 import Loader from '../../../common/Loader/Loader';
+import InboxTaskListItem from '../../../discovery/personal-space/InboxPage/components/InboxTaskListItem';
 
 // Viewport minus the navbar, the 60px tab bar and an 8px gap.
 const PANE_CLASS =
-  'tw:h-[calc(100vh-var(--navbar-height)-68px)] tw:w-1/2 tw:shrink-0 tw:overflow-y-scroll';
+  'tw:h-[calc(100vh-var(--navbar-height)-68px)] tw:w-1/2 tw:shrink-0';
 
 type TaskFilter = 'open' | 'close';
 
-const TaskTabNew = withSuspenseFallback(
-  lazy(() =>
-    import('../../../Entity/Task/TaskTab/TaskTabNew.component').then((m) => ({
-      default: m.TaskTabNew,
-    }))
+const TaskDetailPanel = withSuspenseFallback(
+  lazy(
+    () =>
+      import(
+        '../../../discovery/personal-space/InboxPage/components/TaskDetailPanel'
+      )
   )
 );
 
@@ -132,18 +137,7 @@ const useLinkedIncidentSelection = (
 const TestCaseIncidentTab = () => {
   const { t } = useTranslation();
   const { fqn: decodedFqn } = useFqn();
-  const { testCase } = useTestCaseStore();
-
-  const owners = useMemo(() => testCase?.owners, [testCase]);
-
-  const {
-    getTaskData,
-    loading,
-    entityPaging,
-    tasks,
-    selectedTask,
-    setActiveTask,
-  } = useActivityFeedProvider();
+  const { selectedTask, setActiveTask } = useActivityFeedProvider();
   const [elementRef, isInView] = useElementInView({
     ...observerOptions,
     root: document.querySelector('#center-container'),
@@ -152,6 +146,8 @@ const TestCaseIncidentTab = () => {
   const [taskFilter, setTaskFilter] = useState<TaskFilter>('open');
   const [openTasksCount, setOpenTasksCount] = useState(0);
   const [closedTasksCount, setClosedTasksCount] = useState(0);
+  // A just-resolved incident stays selected even before the closed list holds it.
+  const [resolvedTaskId, setResolvedTaskId] = useState<string>();
   const { isLoadingLinkedTask, isLinkedTaskSelected } =
     useLinkedIncidentSelection(
       decodedFqn,
@@ -159,9 +155,22 @@ const TestCaseIncidentTab = () => {
       setActiveTask,
       setTaskFilter
     );
+  const statusGroup =
+    taskFilter === 'open' ? TaskStatusGroup.Open : TaskStatusGroup.Closed;
+  const taskList = useFeedTasks({
+    entityType: EntityType.TEST_CASE,
+    fqn: decodedFqn,
+    taskStatusGroup: statusGroup,
+    enabled: !isLoadingLinkedTask,
+  });
+  const { items: tasks } = taskList;
+  const loading = taskList.isBusy;
+  const isSelectionPinned =
+    isLinkedTaskSelected ||
+    (resolvedTaskId !== undefined && selectedTask?.id === resolvedTaskId);
   const displayedTasks = useMemo(() => {
     if (
-      !isLinkedTaskSelected ||
+      !isSelectionPinned ||
       !selectedTask ||
       tasks.some(({ id }) => id === selectedTask.id)
     ) {
@@ -169,12 +178,9 @@ const TestCaseIncidentTab = () => {
     }
 
     return [selectedTask, ...tasks];
-  }, [isLinkedTaskSelected, selectedTask, tasks]);
+  }, [isSelectionPinned, selectedTask, tasks]);
   const showTaskDetails =
-    !isLoadingLinkedTask && (!loading || isLinkedTaskSelected);
-
-  const statusGroup =
-    taskFilter === 'open' ? TaskStatusGroup.Open : TaskStatusGroup.Closed;
+    !isLoadingLinkedTask && (!loading || isSelectionPinned);
 
   const fetchCounts = useCallback(async () => {
     if (!decodedFqn) {
@@ -189,55 +195,20 @@ const TestCaseIncidentTab = () => {
     }
   }, [decodedFqn]);
 
-  const handleFeedFetchFromFeedList = useCallback(
-    (after?: string) => {
-      getTaskData(
-        undefined,
-        after,
-        EntityType.TEST_CASE,
-        decodedFqn,
-        statusGroup
-      );
-    },
-    [decodedFqn, getTaskData, statusGroup]
-  );
-
   useEffect(() => {
     if (decodedFqn && !isLoadingLinkedTask) {
-      handleFeedFetchFromFeedList();
       fetchCounts();
     }
-  }, [
-    decodedFqn,
-    handleFeedFetchFromFeedList,
-    fetchCounts,
-    isLoadingLinkedTask,
-  ]);
+  }, [decodedFqn, fetchCounts, isLoadingLinkedTask]);
+
+  useLoadMoreWhenInView(taskList, isInView);
 
   useEffect(() => {
-    if (!decodedFqn || isLoadingLinkedTask) {
-      return;
+    const nextTask = taskToSelect(displayedTasks, selectedTask, undefined);
+    if (!isLoadingLinkedTask && nextTask) {
+      setActiveTask(nextTask);
     }
-    if (isInView && entityPaging.after && !loading) {
-      handleFeedFetchFromFeedList(entityPaging.after);
-    }
-  }, [
-    entityPaging,
-    loading,
-    isInView,
-    decodedFqn,
-    handleFeedFetchFromFeedList,
-    isLoadingLinkedTask,
-  ]);
-
-  const handleTaskClick = useCallback(
-    (task: Task) => {
-      if (selectedTask?.id !== task?.id) {
-        setActiveTask(task);
-      }
-    },
-    [setActiveTask, selectedTask]
-  );
+  }, [displayedTasks, isLoadingLinkedTask, selectedTask, setActiveTask]);
 
   const loader = useMemo(() => (loading ? <Loader /> : null), [loading]);
 
@@ -245,10 +216,78 @@ const TestCaseIncidentTab = () => {
     setTaskFilter(filter);
   };
 
-  const handleAfterTaskClose = () => {
+  const refreshTasks = () => {
     fetchCounts();
-    handleFeedFetchFromFeedList();
-    handleUpdateTaskFilter('close');
+    taskList.refetch();
+  };
+
+  // The page header reads the incident's status from this shared history, so
+  // publish the latest status after every transition or assignee change.
+  const incidentStateId = getIncidentStateId(selectedTask);
+  const { addStatuses } = useIncidentHistory(incidentStateId, false);
+  const publishIncidentStatus = async () => {
+    if (!incidentStateId || !selectedTask) {
+      return;
+    }
+    try {
+      // The workflow files every new status under the task id, also for a
+      // migrated incident whose older history sits under another state id.
+      const { data } = await getListTestCaseIncidentByStateId(selectedTask.id, {
+        limit: 1,
+      });
+      const latest = first(data);
+      if (latest) {
+        addStatuses([latest]);
+      }
+    } catch (error) {
+      // The header keeps its last status, so say the change did not reach it.
+      showErrorToast(error as AxiosError);
+    }
+  };
+
+  const handleTaskUpdated = () => {
+    refreshTasks();
+    publishIncidentStatus();
+  };
+
+  // Ack and reassign keep the incident open; only a terminal status moves it
+  // to the closed list, where it stays selected.
+  const handleTaskResolved = (task: Task) => {
+    handleTaskUpdated();
+    if (isTaskTerminalStatus(task.status)) {
+      handleUpdateTaskFilter('close');
+      setResolvedTaskId(task.id);
+      setActiveTask(task);
+    }
+  };
+
+  const renderTaskList = () => {
+    if (isLoadingLinkedTask || (loading && isEmpty(displayedTasks))) {
+      return <Loader />;
+    }
+
+    if (isEmpty(displayedTasks)) {
+      return (
+        <div className="tw:relative tw:min-h-60" data-testid="no-tasks">
+          <NoDataPlaceholder
+            title={t('label.no-entity', { entity: t('label.task-plural') })}
+          />
+        </div>
+      );
+    }
+
+    return (
+      <Box className="tw:px-3 tw:pb-3" direction="col" gap={2} id="taskData">
+        {displayedTasks.map((task) => (
+          <InboxTaskListItem
+            isActive={selectedTask?.id === task.id}
+            key={task.id}
+            task={task}
+            onClick={setActiveTask}
+          />
+        ))}
+      </Box>
+    );
   };
 
   const handleOpenCloseTaskClick = (currentFilter: TaskFilter) => {
@@ -264,7 +303,10 @@ const TestCaseIncidentTab = () => {
       className="h-full incident-page-issue-tab tw:flex"
       data-testid="issue-tab-container">
       <div
-        className={classNames('left-container', PANE_CLASS)}
+        className={classNames(
+          'left-container tw:overflow-y-scroll',
+          PANE_CLASS
+        )}
         data-testid="left-container"
         id="left-container">
         <div className="d-flex gap-4 p-sm p-x-lg">
@@ -291,44 +333,32 @@ const TestCaseIncidentTab = () => {
           </Typography>
         </div>
 
-        <TaskListV1
-          activeFeedId={selectedTask?.id}
-          emptyPlaceholderText={t('label.no-entity', {
-            entity: t('label.task-plural'),
-          })}
-          isLoading={
-            isLoadingLinkedTask || (loading && isEmpty(displayedTasks))
-          }
-          selectedTask={selectedTask}
-          taskList={displayedTasks}
-          onTaskClick={isLoadingLinkedTask ? undefined : handleTaskClick}
-        />
+        {renderTaskList()}
         {!isEmpty(tasks) && loader}
         <div
           className="w-full"
           data-testid="observer-element"
           id="observer-element"
-          ref={elementRef as RefObject<HTMLDivElement>}
+          ref={elementRef}
           style={{ height: '2px' }}
         />
       </div>
       <div
         className={classNames(
-          'right-container tw:overflow-x-hidden tw:border-l tw:border-secondary',
+          'right-container tw:overflow-hidden tw:border-l tw:border-secondary',
           PANE_CLASS
         )}
         data-testid="right-container">
         {loader}
         {showTaskDetails && selectedTask && (
-          <div id="task-panel">
-            <TaskTabNew
-              entityType={EntityType.TEST_CASE}
-              isForFeedTab={false}
-              owners={owners}
-              task={selectedTask}
-              onAfterClose={handleAfterTaskClose}
-            />
-          </div>
+          <TaskDetailPanel
+            fallbackTask={selectedTask}
+            key={selectedTask.id}
+            taskId={selectedTask.id}
+            onCommentsChanged={refreshTasks}
+            onResolved={handleTaskResolved}
+            onTaskUpdated={handleTaskUpdated}
+          />
         )}
       </div>
     </div>

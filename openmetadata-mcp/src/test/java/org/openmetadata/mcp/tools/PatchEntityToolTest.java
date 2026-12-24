@@ -192,6 +192,7 @@ class PatchEntityToolTest {
     assertThat(result.get("relatedEntities"))
         .isEqualTo(List.of(Map.of("id", query.getId().toString(), "type", Entity.QUERY)));
     assertThat(memory.getRelatedEntities()).containsExactly(query);
+    ToolOutputSchemas.assertMatchesOutputSchema("patch_entity", result);
   }
 
   @Test

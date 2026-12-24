@@ -659,7 +659,9 @@ describe('Test EntityPopoverCard component', () => {
     });
 
     await waitFor(() =>
-      expect(getAlertsFromName).toHaveBeenCalledWith(mockAlertFQN)
+      expect(getAlertsFromName).toHaveBeenCalledWith(mockAlertFQN, {
+        fields: 'filteringRules',
+      })
     );
   });
 
@@ -703,7 +705,9 @@ describe('Test EntityPopoverCard component', () => {
     });
 
     await waitFor(() =>
-      expect(getAlertsFromName).toHaveBeenCalledWith(mockAlertFQN)
+      expect(getAlertsFromName).toHaveBeenCalledWith(mockAlertFQN, {
+        fields: 'filteringRules',
+      })
     );
   });
 
@@ -881,7 +885,10 @@ describe('Test EntityPopoverCard component', () => {
     });
 
     await waitFor(() =>
-      expect(getTestSuiteByName).toHaveBeenCalledWith(mockTestSuiteFQN)
+      expect(getTestSuiteByName).toHaveBeenCalledWith(mockTestSuiteFQN, {
+        fields: 'summary,pipelines',
+        include: 'all',
+      })
     );
   });
 
@@ -894,7 +901,11 @@ describe('Test EntityPopoverCard component', () => {
       );
     });
 
-    await waitFor(() => expect(getKPIByName).toHaveBeenCalledWith(mockKPIFQN));
+    await waitFor(() =>
+      expect(getKPIByName).toHaveBeenCalledWith(mockKPIFQN, {
+        fields: 'kpiResult',
+      })
+    );
   });
 
   it('EntityPopoverCard should call search index API if entity type is SEARCH_INDEX', async () => {
@@ -1232,10 +1243,10 @@ describe('Test EntityPopoverCard component', () => {
     });
 
     await waitFor(() =>
-      expect(getTestCaseByFqn).toHaveBeenCalledWith(
-        mockTestCaseFQN,
-        expect.any(Object)
-      )
+      expect(getTestCaseByFqn).toHaveBeenCalledWith(mockTestCaseFQN, {
+        fields: ['testCaseResult', 'incidentStatus'],
+        include: 'all',
+      })
     );
   });
 });

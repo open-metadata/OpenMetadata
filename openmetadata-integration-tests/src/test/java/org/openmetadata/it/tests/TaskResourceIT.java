@@ -138,6 +138,12 @@ import org.openmetadata.service.jdbi3.TaskRepository;
  */
 @Execution(ExecutionMode.CONCURRENT)
 public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
+
+  // A form binds to every task of its type and category on the server. These tests bind theirs to
+  // custom tasks of the MetadataUpdate category, which no other test files and no workflow creates;
+  // the lock keeps them from installing two forms on that pair at once.
+  private static final TaskCategory OWN_FORM_CATEGORY = TaskCategory.MetadataUpdate;
+  private static final String OWN_FORM_LOCK = "task-form-schema-custom-task-metadata-update";
   private static final String SORT_ORDER_ASC = "asc";
 
   private static final String REQUESTED_DESCRIPTION = "Description requested by the creator";
@@ -303,6 +309,27 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
   // ==================== Task-Specific Tests ====================
 
   @Test
+  void testCreateTaskAboutDotNotationColumnIsRejected(TestNamespace ns) {
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema dbSchema = DatabaseSchemaTestFactory.createSimple(ns, service);
+    Table table = TableTestFactory.createSimple(ns, dbSchema.getFullyQualifiedName());
+    String tableFqn = table.getFullyQualifiedName();
+    String columnName = table.getColumns().getFirst().getName();
+    CreateTask request =
+        new CreateTask()
+            .withName(ns.prefix("dot-column-task"))
+            .withCategory(TaskCategory.MetadataUpdate)
+            .withType(TaskEntityType.DescriptionUpdate)
+            .withAbout("<#E::table::%s.%s>".formatted(tableFqn, columnName));
+
+    InvalidRequestException error =
+        assertThrows(InvalidRequestException.class, () -> createEntity(request));
+
+    String expectedLink = "<#E::table::%s::columns::%s>".formatted(tableFqn, columnName);
+    assertTrue(error.getMessage().contains(expectedLink), error.getMessage());
+  }
+
+  @Test
   void testCreateTaskWithPriority(TestNamespace ns) {
     CreateTask request =
         new CreateTask()
@@ -334,18 +361,13 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
   }
 
   @Test
-  @ResourceLock("task-form-schema-custom-task-custom")
+  @ResourceLock(OWN_FORM_LOCK)
   void testCreateTaskValidatesPayloadAgainstTaskFormSchema(TestNamespace ns) {
     TaskFormSchema schemaOverride =
         new TaskFormSchema()
             .withTaskType(TaskEntityType.CustomTask.value())
-            .withTaskCategory(TaskCategory.Custom.value())
-            .withFormSchema(
-                new FormSchema()
-                    .withAdditionalProperty("type", "object")
-                    .withAdditionalProperty("required", List.of("reviewNotes"))
-                    .withAdditionalProperty(
-                        "properties", Map.of("reviewNotes", Map.of("type", "string"))));
+            .withTaskCategory(OWN_FORM_CATEGORY.value())
+            .withFormSchema(requiringReviewNotes());
     TaskFormSchemaOverrideContext schemaOverrideContext =
         overrideTaskFormSchema(schemaOverride, ns);
 
@@ -353,7 +375,7 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
       CreateTask invalidRequest =
           new CreateTask()
               .withName(ns.prefix("invalid-custom-task"))
-              .withCategory(TaskCategory.Custom)
+              .withCategory(OWN_FORM_CATEGORY)
               .withType(TaskEntityType.CustomTask)
               .withPayload(Map.of("approved", true));
 
@@ -364,7 +386,7 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
       CreateTask validRequest =
           new CreateTask()
               .withName(ns.prefix("valid-custom-task"))
-              .withCategory(TaskCategory.Custom)
+              .withCategory(OWN_FORM_CATEGORY)
               .withType(TaskEntityType.CustomTask)
               .withPayload(Map.of("reviewNotes", "ready for approval"));
 
@@ -378,12 +400,12 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
   }
 
   @Test
-  @ResourceLock("task-form-schema-custom-task-custom")
+  @ResourceLock(OWN_FORM_LOCK)
   void testResolveTaskUsesSchemaDrivenPayloadAndExecution(TestNamespace ns) {
     TaskFormSchema schemaOverride =
         new TaskFormSchema()
             .withTaskType(TaskEntityType.CustomTask.value())
-            .withTaskCategory(TaskCategory.Custom.value())
+            .withTaskCategory(OWN_FORM_CATEGORY.value())
             .withFormSchema(
                 new FormSchema()
                     .withAdditionalProperty("type", "object")
@@ -438,7 +460,7 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
               .create(
                   new CreateTask()
                       .withName(ns.prefix("custom-resolution-task"))
-                      .withCategory(TaskCategory.Custom)
+                      .withCategory(OWN_FORM_CATEGORY)
                       .withType(TaskEntityType.CustomTask)
                       .withAbout(entityLink("table", table.getFullyQualifiedName()))
                       .withPayload(
@@ -470,12 +492,12 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
   }
 
   @Test
-  @ResourceLock("task-form-schema-custom-task-custom")
+  @ResourceLock(OWN_FORM_LOCK)
   void testResolveTaskValidatesResolutionPayloadAgainstTaskFormSchema(TestNamespace ns) {
     TaskFormSchema schemaOverride =
         new TaskFormSchema()
             .withTaskType(TaskEntityType.CustomTask.value())
-            .withTaskCategory(TaskCategory.Custom.value())
+            .withTaskCategory(OWN_FORM_CATEGORY.value())
             .withFormSchema(
                 new FormSchema()
                     .withAdditionalProperty("type", "object")
@@ -526,7 +548,7 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
               .create(
                   new CreateTask()
                       .withName(ns.prefix("custom-resolution-invalid"))
-                      .withCategory(TaskCategory.Custom)
+                      .withCategory(OWN_FORM_CATEGORY)
                       .withType(TaskEntityType.CustomTask)
                       .withAbout(entityLink("table", table.getFullyQualifiedName()))
                       .withPayload(
@@ -550,6 +572,51 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
     } finally {
       restoreTaskFormSchema(schemaOverrideContext);
     }
+  }
+
+  @Test
+  @ResourceLock(OWN_FORM_LOCK)
+  void aDeletedTaskFormNoLongerValidatesNewTasks(TestNamespace ns) {
+    TaskFormSchema form =
+        SdkClients.adminClient()
+            .taskFormSchemas()
+            .create(
+                new TaskFormSchema()
+                    .withId(UUID.randomUUID())
+                    .withName(ns.prefix("deleted-form"))
+                    .withTaskType(TaskEntityType.CustomTask.value())
+                    .withTaskCategory(OWN_FORM_CATEGORY.value())
+                    .withFormSchema(requiringReviewNotes()));
+    try {
+      assertThrows(
+          InvalidRequestException.class,
+          () -> createOwnFormTask(ns.prefix("before-delete")),
+          "the form requires reviewNotes");
+    } finally {
+      SdkClients.adminClient()
+          .taskFormSchemas()
+          .delete(form.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+    }
+
+    assertNotNull(createOwnFormTask(ns.prefix("after-delete")).getId());
+  }
+
+  private static Task createOwnFormTask(String name) {
+    return SdkClients.adminClient()
+        .tasks()
+        .create(
+            new CreateTask()
+                .withName(name)
+                .withCategory(OWN_FORM_CATEGORY)
+                .withType(TaskEntityType.CustomTask)
+                .withPayload(Map.of("approved", true)));
+  }
+
+  private static FormSchema requiringReviewNotes() {
+    return new FormSchema()
+        .withAdditionalProperty("type", "object")
+        .withAdditionalProperty("required", List.of("reviewNotes"))
+        .withAdditionalProperty("properties", Map.of("reviewNotes", Map.of("type", "string")));
   }
 
   @Test
@@ -1769,6 +1836,122 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
   }
 
   @Test
+  void testListReturnsEachTasksAssigneesCreatorAndAboutAsAGetByIdDoes(TestNamespace ns) {
+    SharedEntities shared = SharedEntities.get();
+    Table table = createTableWithDomainAndOwners(ns, null, List.of(shared.USER1_REF));
+    String goneName = "bulkgoneassignee" + UUID.randomUUID().toString().substring(0, 8);
+    User gone =
+        SdkClients.adminClient()
+            .users()
+            .create(new CreateUser().withName(goneName).withEmail(goneName + "@test.om.org"));
+    Task manyAssignees =
+        SdkClients.adminClient()
+            .tasks()
+            .create(
+                createTaskRequestAboutTable(ns, "bulk-assignees-many", table)
+                    .withAssignees(
+                        List.of(
+                            shared.USER2.getFullyQualifiedName(),
+                            shared.TEAM1.getFullyQualifiedName(),
+                            shared.USER1.getFullyQualifiedName())));
+    Task deletedAssignee =
+        SdkClients.adminClient()
+            .tasks()
+            .create(
+                createTaskRequestAboutTable(ns, "bulk-assignees-gone", table)
+                    .withAssignees(List.of(gone.getFullyQualifiedName())));
+    SdkClients.adminClient().users().delete(gone.getId());
+    String fields = "about,assignees,createdBy";
+
+    ListResponse<Task> listed =
+        SdkClients.adminClient()
+            .tasks()
+            .listWithFilters(
+                Map.of("aboutEntity", table.getFullyQualifiedName(), "fields", fields));
+
+    Task listedGone = taskIn(listed, deletedAssignee);
+    assertEquals(List.of(goneName), namesOf(listedGone.getAssignees()));
+    assertEquals(
+        List.of(Boolean.TRUE),
+        listedGone.getAssignees().stream().map(EntityReference::getDeleted).toList());
+    for (Task listedTask : List.of(taskIn(listed, manyAssignees), listedGone)) {
+      Task byId = SdkClients.adminClient().tasks().get(listedTask.getId().toString(), fields);
+      assertEquals(namesOf(byId.getAssignees()), namesOf(listedTask.getAssignees()));
+      assertEquals(
+          byId.getAssignees().stream().map(EntityReference::getType).toList(),
+          listedTask.getAssignees().stream().map(EntityReference::getType).toList());
+      assertEquals(byId.getCreatedBy().getId(), listedTask.getCreatedBy().getId());
+      assertEquals(table.getFullyQualifiedName(), listedTask.getAbout().getFullyQualifiedName());
+      assertEquals(byId.getAbout().getId(), listedTask.getAbout().getId());
+    }
+    assertEquals(3, taskIn(listed, manyAssignees).getAssignees().size());
+  }
+
+  @Test
+  void testListBatchedFieldsMatchGetForSharedPeopleFieldSubsetsAndNoAssignees(TestNamespace ns) {
+    SharedEntities shared = SharedEntities.get();
+    Table table = createTableWithDomainAndOwners(ns, null, List.of(shared.USER1_REF));
+    List<String> user1 = List.of(shared.USER1.getFullyQualifiedName());
+    Task first =
+        SdkClients.user1Client()
+            .tasks()
+            .create(createTaskRequestAboutTable(ns, "shared-people-1", table).withAssignees(user1));
+    Task second =
+        SdkClients.user1Client()
+            .tasks()
+            .create(createTaskRequestAboutTable(ns, "shared-people-2", table).withAssignees(user1));
+    // Owners become the default assignees, so only a task about an unowned table has none.
+    Table unownedTable = createTableWithDomainAndOwners(ns, null, List.of());
+    Task unassigned =
+        SdkClients.adminClient()
+            .tasks()
+            .create(createTaskRequestAboutTable(ns, "no-assignees", unownedTable));
+    String allFields = "about,assignees,createdBy";
+
+    ListResponse<Task> listed =
+        SdkClients.adminClient()
+            .tasks()
+            .listWithFilters(
+                Map.of("aboutEntity", table.getFullyQualifiedName(), "fields", allFields));
+
+    for (Task created : List.of(first, second)) {
+      Task listedTask = taskIn(listed, created);
+      Task byId = SdkClients.adminClient().tasks().get(created.getId().toString(), allFields);
+      assertEquals(
+          List.of(shared.USER1.getId()),
+          listedTask.getAssignees().stream().map(EntityReference::getId).toList());
+      assertEquals(referencesOf(byId.getAssignees()), referencesOf(listedTask.getAssignees()));
+      assertEquals(
+          referencesOf(List.of(byId.getCreatedBy())),
+          referencesOf(List.of(listedTask.getCreatedBy())));
+    }
+    ListResponse<Task> listedUnowned =
+        SdkClients.adminClient()
+            .tasks()
+            .listWithFilters(
+                Map.of("aboutEntity", unownedTable.getFullyQualifiedName(), "fields", allFields));
+    Task unassignedById =
+        SdkClients.adminClient().tasks().get(unassigned.getId().toString(), allFields);
+    assertTrue(listOrEmpty(unassignedById.getAssignees()).isEmpty());
+    assertEquals(
+        listOrEmpty(unassignedById.getAssignees()),
+        listOrEmpty(taskIn(listedUnowned, unassigned).getAssignees()));
+
+    ListResponse<Task> assigneesOnly =
+        SdkClients.adminClient()
+            .tasks()
+            .listWithFilters(
+                Map.of("aboutEntity", table.getFullyQualifiedName(), "fields", "assignees"));
+    Task subset = taskIn(assigneesOnly, first);
+    Task subsetById = SdkClients.adminClient().tasks().get(first.getId().toString(), "assignees");
+    assertEquals(namesOf(subsetById.getAssignees()), namesOf(subset.getAssignees()));
+    assertNull(subset.getAbout());
+    assertNull(subset.getCreatedBy());
+    assertEquals(subsetById.getAbout(), subset.getAbout());
+    assertEquals(subsetById.getCreatedBy(), subset.getCreatedBy());
+  }
+
+  @Test
   void testListGivesReviewersAndDomainsInTheOrderAGetDoes(TestNamespace ns) {
     SharedEntities shared = SharedEntities.get();
     String assignee = shared.USER1.getFullyQualifiedName();
@@ -2581,6 +2764,7 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
 
     assertEquals(2, countByAbout.getTotal(), "Should have 2 tasks about the table");
     assertEquals(1, countByAbout.getOpen(), "One task should still be open");
+    assertEquals(1, countByAbout.getCompleted(), "The resolved task should be completed");
   }
 
   /**
@@ -2694,6 +2878,52 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
     assertTrue(
         filtered.getData().stream().anyMatch(t -> t.getId().equals(created.getId())),
         "Filtered tasks should include the task about the table");
+  }
+
+  /** A column's task is about its table, so the table's list, count and search all include it. */
+  @Test
+  void testColumnTaskIsListedUnderItsTablesAboutEntity(TestNamespace ns) throws Exception {
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+    Table table =
+        TableTestFactory.createWithName(ns, schema.getFullyQualifiedName(), "column_task_table");
+    Table otherTable =
+        TableTestFactory.createWithName(ns, schema.getFullyQualifiedName(), "other_column_table");
+    Task columnTask = createColumnDescriptionTask(ns, "column-task", table);
+    Task otherColumnTask = createColumnDescriptionTask(ns, "other-column-task", otherTable);
+
+    assertEquals(table.getFullyQualifiedName(), columnTask.getAbout().getFullyQualifiedName());
+
+    ListParams params = new ListParams();
+    params.addFilter("aboutEntity", table.getFullyQualifiedName());
+    List<UUID> listed =
+        SdkClients.adminClient().tasks().list(params).getData().stream().map(Task::getId).toList();
+    assertTrue(listed.contains(columnTask.getId()), "The table lists its column's task");
+    assertFalse(
+        listed.contains(otherColumnTask.getId()), "Another table's column task is not listed");
+    assertEquals(
+        1,
+        SdkClients.adminClient()
+            .tasks()
+            .getCountByAboutEntity(table.getFullyQualifiedName())
+            .getTotal(),
+        "The table's count includes its column's task and not another table's");
+
+    List<UUID> searched = searchTaskIdsAbout(table.getFullyQualifiedName(), columnTask.getName());
+    assertTrue(searched.contains(columnTask.getId()), "Search about the table finds it");
+    assertFalse(searched.contains(otherColumnTask.getId()));
+  }
+
+  private Task createColumnDescriptionTask(TestNamespace ns, String name, Table table) {
+    String columnName = table.getColumns().getFirst().getName();
+    return createEntity(
+        new CreateTask()
+            .withName(ns.prefix(name))
+            .withCategory(TaskCategory.MetadataUpdate)
+            .withType(TaskEntityType.DescriptionUpdate)
+            .withAbout(
+                "<#E::table::%s::columns::%s>"
+                    .formatted(table.getFullyQualifiedName(), columnName)));
   }
 
   @Test
@@ -5693,6 +5923,19 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
     assertTrue(
         lastNameField.getTags().stream().anyMatch(t -> "PII.None".equals(t.getTagFQN())),
         "Request schema field should include the approved tag");
+  }
+
+  private static List<List<Object>> referencesOf(List<EntityReference> references) {
+    return listOrEmpty(references).stream()
+        .map(
+            reference ->
+                Arrays.<Object>asList(
+                    reference.getId(),
+                    reference.getType(),
+                    reference.getName(),
+                    reference.getFullyQualifiedName(),
+                    reference.getDisplayName()))
+        .toList();
   }
 
   private Table createTableWithDomainAndOwners(

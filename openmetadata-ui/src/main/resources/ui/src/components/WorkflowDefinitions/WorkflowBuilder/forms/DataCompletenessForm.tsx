@@ -65,7 +65,7 @@ const convertScoringLevelsToQualityBands = (
     name: level.levelName,
     minimumScore:
       typeof level.threshold === 'string'
-        ? parseFloat(level.threshold) || 0
+        ? Number.parseFloat(level.threshold) || 0
         : level.threshold,
   }));
 };
@@ -293,6 +293,7 @@ export const DataCompletenessForm: React.FC<DataCompletenessFormProps> = ({
               <div className="tw:flex tw:w-1/3 tw:min-w-0 tw:items-center tw:gap-2">
                 <div className="tw:min-w-0 tw:flex-1">
                   <Input
+                    aria-label={t('label.threshold-percentage')}
                     isDisabled={isFormDisabled}
                     type="number"
                     value={String(level.threshold)}
@@ -300,7 +301,7 @@ export const DataCompletenessForm: React.FC<DataCompletenessFormProps> = ({
                       handleScoringLevelChange(
                         index,
                         'threshold',
-                        value === '' ? '' : parseInt(value) || 0
+                        value === '' ? '' : Number.parseInt(value) || 0
                       );
                     }}
                   />

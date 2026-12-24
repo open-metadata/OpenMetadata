@@ -48,7 +48,7 @@ const AVATAR_INITIAL_SIZE: Record<AvatarSize, TypographySize> = {
   '2xl': 'display-xs',
 };
 
-const SMALL_LOADER_SIZES: AvatarSize[] = ['xxs', 'xs'];
+const SMALL_LOADER_SIZES: Set<AvatarSize> = new Set(['xxs', 'xs']);
 
 const ProfilePicture = ({
   name,
@@ -77,7 +77,7 @@ const ProfilePicture = ({
   const placeholder =
     !profileURL && isPicLoading ? (
       <Loader
-        size={SMALL_LOADER_SIZES.includes(size) ? 'x-small' : 'small'}
+        size={SMALL_LOADER_SIZES.has(size) ? 'x-small' : 'small'}
         type={isSolid ? 'white' : 'default'}
       />
     ) : (

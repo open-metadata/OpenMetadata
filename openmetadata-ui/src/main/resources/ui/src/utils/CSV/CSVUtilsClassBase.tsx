@@ -86,7 +86,6 @@ import { ENTITY_TYPE_OPTIONS } from '../../constants/BulkImport.constant';
 import {
   PAGE_SIZE_LARGE,
   PAGE_SIZE_MEDIUM,
-  PLACEHOLDER_ROUTE_ENTITY_TYPE,
   ROUTES,
 } from '../../constants/constants';
 import {
@@ -119,6 +118,7 @@ import {
 } from '../CustomProperty.utils';
 import { getEntityName } from '../EntityNameUtils';
 import Fqn from '../Fqn';
+import { getSettingOptionByEntityType } from '../GlobalSettingsUtils';
 import { t } from '../i18next/LocalUtil';
 import { getSettingPath } from '../RouterUtils';
 import { getTermQuery } from '../SearchPureUtils';
@@ -1514,16 +1514,13 @@ const InlineCustomPropertiesEditor = ({
 
   const handleClearAll = () => setDraft({});
 
-  const handleOpenCustomPropertySettings = () => {
-    window.open(
-      ROUTES.ADD_CUSTOM_PROPERTY.replace(
-        PLACEHOLDER_ROUTE_ENTITY_TYPE,
-        entityType
-      ),
-      '_blank',
-      'noopener,noreferrer'
+  const handleOpenCustomPropertySettings = () =>
+    openBulkEditPickerPath(
+      getSettingPath(
+        GlobalSettingsMenuCategory.CUSTOM_PROPERTIES,
+        getSettingOptionByEntityType(getCustomPropertyEntityType(entityType))
+      )
     );
-  };
 
   const handleComplete = () => {
     onComplete(

@@ -10,7 +10,6 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { migratedTo } from '../../constant/migration';
 import { GlobalSettingOptions } from '../../constant/settings';
 import { expect, test } from '../../support/fixtures/base';
 import {
@@ -29,26 +28,18 @@ import { settingClick } from '../../utils/sidebar';
 
 test.use({ storageState: 'playwright/.auth/admin.json' });
 
-const MIGRATED = migratedTo.browser(
-  'src/test/browser/settings/ApplicationsSettingsModal.browser.test.tsx'
-);
-
 test.describe.serial('Data Insight Report Application', () => {
   test.beforeAll(
     'remove Data insight report application if exists',
     async ({ browser }) => {
       const { apiContext, afterAction } = await createNewPage(browser);
       try {
-        await apiContext.get('/api/v1/apps/name/DataInsightsReportApplication');
-
         await apiContext.delete(
           '/api/v1/apps/name/DataInsightsReportApplication?hardDelete=true'
         );
-      } catch {
-        // Do Nothing
+      } finally {
+        await afterAction();
       }
-
-      await afterAction();
     }
   );
 
@@ -56,14 +47,14 @@ test.describe.serial('Data Insight Report Application', () => {
     await redirectToHomePage(page);
 
     const appsResponse = page.waitForResponse(
-      `/api/v1/apps?limit=12&include=non-deleted`
+      `/api/v1/apps?limit=48&include=non-deleted`
     );
 
     await settingClick(page, GlobalSettingOptions.APPLICATIONS);
     await appsResponse;
   });
 
-  test('Install application', MIGRATED, async ({ page }) => {
+  test('Install application', async ({ page }) => {
     await page.click('[data-testid="add-application"]');
 
     await page.click(
@@ -84,7 +75,7 @@ test.describe.serial('Data Insight Report Application', () => {
     ).toBeVisible();
   });
 
-  test('Edit application', MIGRATED, async ({ page }) => {
+  test('Edit application', async ({ page }) => {
     await page.click(
       '[data-testid="data-insights-report-application-card"] [data-testid="config-btn"]'
     );

@@ -17,12 +17,11 @@ import {
   OwnerChip,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { Minus } from '@openmetadata/ui-core-components/icons';
+import { Minus, Plus } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { isEmpty } from 'lodash';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as AddIcon } from '../../../../../assets/svg/added-icon.svg';
 import {
   MAX_VISIBLE_OWNERS_FOR_FEED_CARD,
   MAX_VISIBLE_OWNERS_FOR_FEED_TAB,
@@ -142,7 +141,7 @@ function ActivityOwnersFeed({
         // gap-y: when the chips wrap under the label, keep them off it.
         <Box align="center" className="tw:gap-y-2" wrap="wrap">
           <Box align="center" className="tw:min-w-0" wrap="wrap">
-            <AddIcon className="text-success-hover" height={16} width={16} />
+            <Plus className="tw:text-fg-success-secondary" size={16} />
             <Typography className="owners-label">
               {t('label.owner-plural-with-colon')}
             </Typography>

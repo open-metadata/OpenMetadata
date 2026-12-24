@@ -455,6 +455,56 @@ describe('ExplorePageV1', () => {
     );
   });
 
+  it('writes the custom property filter to the URL and drops it when cleared', async () => {
+    const mockNavigate = jest.fn();
+    (useNavigate as jest.Mock).mockReturnValue(mockNavigate);
+    (useCustomLocation as jest.Mock).mockReturnValue({
+      pathname: 'pathname',
+      search: '?currentPage=3&pageSize=25',
+    });
+
+    let capturedCallback:
+      | ExploreProps['onChangeCustomPropertyFilter']
+      | undefined;
+    (ExploreV1 as jest.Mock).mockImplementation(
+      ({
+        onChangeCustomPropertyFilter,
+      }: {
+        onChangeCustomPropertyFilter?: ExploreProps['onChangeCustomPropertyFilter'];
+      }) => {
+        capturedCallback = onChangeCustomPropertyFilter;
+
+        return <p>ExploreV1</p>;
+      }
+    );
+
+    render(<ExplorePageV1 {...mockProps} />);
+    await screen.findByText('ExploreV1');
+
+    const filter = JSON.stringify({ query: { term: { entityType: 'table' } } });
+
+    act(() => {
+      capturedCallback?.(filter);
+    });
+
+    const applied = new URLSearchParams(mockNavigate.mock.calls[0][0].search);
+
+    expect(applied.get('customPropertyFilter')).toBe(filter);
+    expect(applied.get('currentPage')).toBe('1');
+    expect(applied.get('pageSize')).toBe('25');
+    expect(mockNavigate.mock.calls[0][0].pathname).toEqual(
+      getExploreTabPath('tables')
+    );
+
+    act(() => {
+      capturedCallback?.('');
+    });
+
+    const cleared = new URLSearchParams(mockNavigate.mock.calls[1][0].search);
+
+    expect(cleared.has('customPropertyFilter')).toBe(false);
+  });
+
   it('navigates once with both sort field and order when the sort changes', async () => {
     const mockNavigate = jest.fn();
     (useNavigate as jest.Mock).mockReturnValue(mockNavigate);

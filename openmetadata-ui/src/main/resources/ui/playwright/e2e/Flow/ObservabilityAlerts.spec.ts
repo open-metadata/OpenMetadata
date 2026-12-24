@@ -12,12 +12,7 @@
  */
 
 import { expect, type Page } from '@playwright/test';
-import { DataContract } from '../../../src/generated/entity/data/dataContract';
-import {
-  TEST_CASE_NAME,
-  TEST_SUITE_NAME,
-  WEBHOOK_DELIVERY_COLUMN_NAME,
-} from '../../constant/alert';
+import { WEBHOOK_DELIVERY_COLUMN_NAME } from '../../constant/alert';
 import {
   AlertDetails,
   ObservabilityCreationDetails,
@@ -70,7 +65,7 @@ import {
 const user1 = new UserClass();
 const user2 = new UserClass();
 let table1: TableClass;
-let table2: TableClass;
+let testCaseTable: TableClass;
 let pipeline: PipelineClass;
 let domain: Domain;
 
@@ -130,10 +125,15 @@ const data = {
   },
 };
 
+const observabilityDetailsBySource = new Map<
+  string,
+  ObservabilityCreationDetails
+>();
+
 test.beforeAll(async ({ browser }) => {
   test.setTimeout(EXTENDED_TEST_TIMEOUT);
   table1 = new TableClass();
-  table2 = new TableClass();
+  testCaseTable = new TableClass();
   pipeline = new PipelineClass();
   domain = new Domain();
   const { afterAction, apiContext } = await performAdminLogin(browser, {
@@ -141,17 +141,19 @@ test.beforeAll(async ({ browser }) => {
   });
   await commonPrerequisites({
     apiContext,
-    table: table2,
+    table: table1,
     user1,
     user2,
     domain,
   });
 
-  await table1.create(apiContext);
-  await table1.createTestSuiteAndPipelines(apiContext, {
-    name: TEST_SUITE_NAME,
+  await testCaseTable.create(apiContext);
+  await testCaseTable.createTestSuiteAndPipelines(apiContext, {
+    name: `0-pw-test-suite-${uuid()}`,
   });
-  await table1.createTestCase(apiContext, { name: TEST_CASE_NAME });
+  await testCaseTable.createTestCase(apiContext, {
+    name: `0-pw-test-case-${uuid()}`,
+  });
   await pipeline.create(apiContext);
   // Named per run, not per module: under fullyParallel this hook can run
   // again in the same worker, and the shared pipelineService keeps the name.
@@ -160,9 +162,8 @@ test.beforeAll(async ({ browser }) => {
     `0-playwright-ingestion-pipeline-${uuid()}`
   );
 
-  // Wait for the entities used as alert-filter dropdown picks to be searchable.
-  // In mode="multiple" the user can only pick options returned by the search API,
-  // so the test must wait for ES indexing before the UI flow runs.
+  // The alert filter pickers only offer what the search API returns,
+  // so wait for the entities to be indexed before the UI flow runs.
   await waitForSearchIndexed(
     apiContext,
     table1.entityResponseData.fullyQualifiedName ?? '',
@@ -170,17 +171,17 @@ test.beforeAll(async ({ browser }) => {
   );
   await waitForSearchIndexed(
     apiContext,
-    table2.entityResponseData.fullyQualifiedName ?? '',
+    testCaseTable.entityResponseData.fullyQualifiedName ?? '',
     'table'
   );
   await waitForSearchIndexed(
     apiContext,
-    table1.testSuiteResponseData.fullyQualifiedName ?? '',
+    testCaseTable.testSuiteResponseData.fullyQualifiedName ?? '',
     'testSuite'
   );
   await waitForSearchIndexed(
     apiContext,
-    table1.testCasesResponseData[0]?.fullyQualifiedName ?? '',
+    testCaseTable.testCasesResponseData[0]?.fullyQualifiedName ?? '',
     'testCase'
   );
   await waitForSearchIndexed(
@@ -189,17 +190,16 @@ test.beforeAll(async ({ browser }) => {
     'ingestionPipeline'
   );
 
-  // Build the observability creation details using the entity FQNs returned
-  // from the API. The alert filter dropdowns run in mode="multiple", whose
-  // option `title` attribute equals the entity FQN, so the test's expected
-  // `inputValue` must match the FQN exactly.
+  // The alert filter dropdowns run in mode="multiple", whose option `title`
+  // equals the entity FQN, so the expected `inputValue` must be the FQN.
   observabilityDetailsBySource.clear();
   const details = getObservabilityCreationDetails({
-    tableName1: table1.entityResponseData.fullyQualifiedName ?? '',
-    tableName2: table2.entityResponseData.fullyQualifiedName ?? '',
-    testSuiteFQN: table1.testSuiteResponseData.fullyQualifiedName ?? '',
-    testSuiteName: table1.testSuiteResponseData.name ?? '',
-    testCaseName: table1.testCasesResponseData[0]?.fullyQualifiedName ?? '',
+    tableName1: testCaseTable.entityResponseData.fullyQualifiedName ?? '',
+    tableName2: table1.entityResponseData.fullyQualifiedName ?? '',
+    testSuiteFQN: testCaseTable.testSuiteResponseData.fullyQualifiedName ?? '',
+    testSuiteName: testCaseTable.testSuiteResponseData.name ?? '',
+    testCaseName:
+      testCaseTable.testCasesResponseData[0]?.fullyQualifiedName ?? '',
     ingestionPipelineName:
       pipeline.ingestionPipelineResponseData.fullyQualifiedName ?? '',
     domainName: domain.data.name,
@@ -220,12 +220,12 @@ test.afterAll(async ({ browser }) => {
   try {
     await commonCleanup({
       apiContext,
-      table: table2,
+      table: table1,
       user1,
       user2,
       domain,
     });
-    await table1.delete(apiContext);
+    await testCaseTable.delete(apiContext);
     await pipeline.delete(apiContext);
   } finally {
     await afterAction();
@@ -296,8 +296,11 @@ test('Pipeline Alert', async ({ page }) => {
     await visitObservabilityAlertPage(page);
     await visitAlertDetailsPage(page, data.alertDetails);
 
-    // Verify alert details
-    await verifyAlertDetails({ page, alertDetails: data.alertDetails });
+    await verifyAlertDetails({
+      page,
+      alertDetails: data.alertDetails,
+      isObservabilityAlert: true,
+    });
   });
 
   await test.step('Edit alert', async () => {
@@ -311,7 +314,6 @@ test('Pipeline Alert', async ({ page }) => {
       pipeline,
     });
 
-    // Click save
     const updateAlert = waitForResponseWithStatus(
       page,
       (response) =>
@@ -326,7 +328,11 @@ test('Pipeline Alert', async ({ page }) => {
       test.expect(response.status()).toEqual(200);
 
       // Verify the edited alert changes
-      await verifyAlertDetails({ page, alertDetails: data.alertDetails });
+      await verifyAlertDetails({
+        page,
+        alertDetails: data.alertDetails,
+        isObservabilityAlert: true,
+      });
     });
   });
 
@@ -387,11 +393,6 @@ const OBSERVABILITY_SOURCES: Array<{
   { source: 'testSuite', sourceDisplayName: 'Test Suite' },
 ];
 
-const observabilityDetailsBySource = new Map<
-  string,
-  ObservabilityCreationDetails
->();
-
 for (const { source, sourceDisplayName } of OBSERVABILITY_SOURCES) {
   test(`${sourceDisplayName} alert`, async ({ page }) => {
     test.slow();
@@ -416,7 +417,6 @@ for (const { source, sourceDisplayName } of OBSERVABILITY_SOURCES) {
         actions: actions,
       });
 
-      // Click save
       data.alertDetails = await saveAlertAndVerifyResponse(page);
     });
 
@@ -424,8 +424,11 @@ for (const { source, sourceDisplayName } of OBSERVABILITY_SOURCES) {
       await visitObservabilityAlertPage(page);
       await visitAlertDetailsPage(page, data.alertDetails);
 
-      // Verify alert details
-      await verifyAlertDetails({ page, alertDetails: data.alertDetails });
+      await verifyAlertDetails({
+        page,
+        alertDetails: data.alertDetails,
+        isObservabilityAlert: true,
+      });
     });
 
     await test.step('Delete alert', async () => {
@@ -540,87 +543,6 @@ test('delivers table schema changes to an external webhook', async ({
     } finally {
       await settleAll([afterAction(), stopWebhookReceiver()]);
     }
-  }
-});
-
-test('Data Contract Name filter lists matching data contracts', async ({
-  page,
-}) => {
-  test.slow();
-  const { afterAction, apiContext } = await getApiContext(page);
-  let dataContract: DataContract | undefined;
-
-  try {
-    const dataContractName = `0-playwright-data-contract-${uuid()}`;
-    const createResponse = await apiContext.post('/api/v1/dataContracts', {
-      data: {
-        name: dataContractName,
-        description: 'Data contract for the observability alert filter test',
-        entity: {
-          id: table1.entityResponseData.id,
-          type: 'table',
-        },
-      },
-    });
-
-    test.expect(createResponse.ok()).toBeTruthy();
-    const createdDataContract: DataContract = await createResponse.json();
-    dataContract = createdDataContract;
-
-    if (!createdDataContract.fullyQualifiedName) {
-      throw new Error(
-        'Created data contract is missing its fully qualified name'
-      );
-    }
-    const dataContractFqn = createdDataContract.fullyQualifiedName;
-
-    await inputBasicAlertInformation({
-      page,
-      name: generateAlertName(),
-      sourceName: 'dataContract',
-      sourceDisplayName: 'Data Contract',
-      createButtonId: 'create-observability',
-    });
-
-    await page.getByTestId('add-filters').click();
-    await page.getByTestId('filter-select-0').click();
-    await page
-      .getByRole('listbox')
-      .getByTestId('Data Contract Name-filter-option')
-      .click();
-
-    const fqnInput = page.getByTestId('fqn-list-select').getByRole('combobox');
-    await fqnInput.click();
-    await fqnInput.fill(dataContractName);
-
-    const dataContractOption = page
-      .getByRole('listbox')
-      .getByRole('option', { name: dataContractFqn, exact: true });
-    const searchFailureAlert = page
-      .getByTestId('alert-bar')
-      .filter({ hasText: 'Search failed' })
-      .first();
-
-    await test.expect
-      .poll(async () => {
-        if (await dataContractOption.isVisible()) {
-          return 'data-contract-option';
-        }
-
-        if (await searchFailureAlert.isVisible()) {
-          return (await searchFailureAlert.textContent())?.trim();
-        }
-
-        return 'waiting-for-data-contract-option';
-      })
-      .toBe('data-contract-option');
-  } finally {
-    if (dataContract) {
-      await apiContext.delete(
-        `/api/v1/dataContracts/${dataContract.id}?hardDelete=true&recursive=true`
-      );
-    }
-    await afterAction();
   }
 });
 

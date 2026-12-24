@@ -12,7 +12,7 @@
  */
 
 import classNames from 'classnames';
-import React, { useCallback, useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { usePermissionProvider } from '../../../../context/PermissionProvider/PermissionProvider';
@@ -22,9 +22,18 @@ import { useActiveModuleStore } from '../state/useActiveModule';
 import { emitIntent } from '../useIntent';
 import ContextCenterSubNavSections from './ContextCenterSubNavSections';
 import MainPanel from './MainPanel';
-import { buildMainNavItems, resolveActiveSubNavKey } from './navConfig';
+import {
+  buildMainNavItems,
+  buildSubNavs,
+  resolveActiveSubNavKey,
+  resolveSubNavHref,
+} from './navConfig';
 import Rail, { RailItem } from './Rail';
 import './sidebar.less';
+import {
+  applySubNavVisibility,
+  filterSubNavConfig,
+} from './sidebarCustomization';
 import SubPanel from './SubPanel';
 import SubRail from './SubRail';
 import { useContextCenterBadges } from './useContextCenterBadges';
@@ -36,17 +45,23 @@ import { useMainCollapse, useSubCollapse } from './useSidebarState';
 // static nav items.
 const CONTEXT_CENTER_SUBNAV_KEY = 'context-center';
 
-const Sidebar: React.FC = () => {
+const Sidebar = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { pathname, state } = useLocation();
+  const { pathname, search, state } = useLocation();
   const modules = useAllAppModules();
 
   const mainNavItems = useMemo(() => buildMainNavItems(modules), [modules]);
 
   // Apply the selected persona's sidebar customization (order + visibility +
   // top-level/More split) to the module-derived nav items.
-  const { nodes: mainNavNodes } = useCustomizedMainNav(mainNavItems);
+  const { nodes: customizedNodes, hiddenSubNavIds } =
+    useCustomizedMainNav(mainNavItems);
+  const subNavs = useMemo(() => buildSubNavs(modules), [modules]);
+  const mainNavNodes = useMemo(
+    () => applySubNavVisibility(customizedNodes, subNavs, hiddenSubNavIds),
+    [customizedNodes, subNavs, hiddenSubNavIds]
+  );
 
   // Derive the sub-nav from the STICKY active module (kept in sync with the URL
   // by `useSyncActiveModule`), not the raw pathname: module-less shared pages
@@ -59,8 +74,10 @@ const Sidebar: React.FC = () => {
       ? modules.find((m) => m.id === activeModuleId)
       : undefined;
 
-    return activeModule?.subNav ?? null;
-  }, [activeModuleId, modules]);
+    return activeModule?.subNav
+      ? filterSubNavConfig(activeModule.subNav, hiddenSubNavIds)
+      : null;
+  }, [activeModuleId, modules, hiddenSubNavIds]);
 
   const inSubMode = activeSubNav !== null;
 
@@ -150,7 +167,8 @@ const Sidebar: React.FC = () => {
     const activeKey = resolveActiveSubNavKey(
       activeSubNav.sections,
       pathname,
-      state
+      state,
+      search
     );
 
     return activeSubNav.sections
@@ -183,22 +201,35 @@ const Sidebar: React.FC = () => {
           icon,
           activeIcon: item.railActiveIcon ?? item.activeIcon,
           label: t(item.railLabelKey ?? item.labelKey),
-          href: item.path,
+          href:
+            item.path &&
+            resolveSubNavHref(activeSubNav, item.path, pathname, search),
           onClick: () => handleSubRailItemClick(item),
           isActive: activeKey === item.key,
         };
 
         return [railItem];
       });
-  }, [activeSubNav, pathname, state, handleSubRailItemClick, permissions, t]);
+  }, [
+    activeSubNav,
+    pathname,
+    search,
+    state,
+    handleSubRailItemClick,
+    permissions,
+    t,
+  ]);
 
   return (
     <div
-      className={classNames('ask-sidebar', {
-        'ask-sidebar--collapsed': collapsed,
-        'ask-sidebar--sub': inSubMode,
-        'ask-sidebar--sub-collapsed': subCollapsed,
-      })}
+      className={classNames(
+        'ask-sidebar tw:max-md:min-w-0! tw:max-md:max-w-[calc(100%_-_var(--tw-spacing)*3)]!',
+        {
+          'ask-sidebar--collapsed': collapsed,
+          'ask-sidebar--sub': inSubMode,
+          'ask-sidebar--sub-collapsed': subCollapsed,
+        }
+      )}
       data-testid="ask-sidebar">
       <MainPanel nodes={mainNavNodes} onCollapse={handleToggleMain} />
       {showRail ? (

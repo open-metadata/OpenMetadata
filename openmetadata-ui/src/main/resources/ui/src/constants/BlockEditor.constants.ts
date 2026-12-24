@@ -10,12 +10,14 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import {
+  CalloutDanger as IconDanger,
+  CalloutInfo as IconInfo,
+  CalloutNote as IconNote,
+  CalloutWarning as IconWarning,
+} from '@openmetadata/ui-core-components/icons';
 import type { EditorOptions } from '@tiptap/core';
 import type { LinkOptions } from '@tiptap/extension-link';
-import { ReactComponent as IconDanger } from '../assets/svg/callout-danger.svg';
-import { ReactComponent as IconInfo } from '../assets/svg/callout-info.svg';
-import { ReactComponent as IconNote } from '../assets/svg/callout-note.svg';
-import { ReactComponent as IconWarning } from '../assets/svg/callout-warning.svg';
 
 export { ADMONITION_TYPES } from './regex.constants';
 

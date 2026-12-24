@@ -29,13 +29,16 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.Relationship;
+import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.jdbi3.PolicyRepository;
 
 /**
  * In-memory stand-in for the {@code entity_relationship} rows and reference lookups that {@link
@@ -61,6 +64,34 @@ public final class TeamGraphFixture {
     QUERIES.set(0);
     TeamHierarchyResolver.invalidateAll();
     Entity.setCollectionDAO(collectionDAO());
+  }
+
+  /**
+   * Tears down the in-memory relationship DAO, cached entities, and global entity registrations so
+   * later test classes on the same Surefire JVM fork do not inherit unstubbed repository mocks.
+   */
+  public static void uninstall() {
+    ROWS.clear();
+    REFS.clear();
+    QUERIES.set(0);
+    TeamHierarchyResolver.invalidateAll();
+    EntityRepository.CACHE_WITH_ID.invalidateAll();
+    EntityRepository.CACHE_WITH_NAME.invalidateAll();
+    SubjectCache.invalidateAll();
+    Entity.cleanup();
+  }
+
+  /**
+   * Registers a policy repository that lists no policies. List access reads the policies attached
+   * to teams through it; a test that leaves an unstubbed policy repository registered would
+   * otherwise make every later test in the same JVM fail on a null page.
+   */
+  @SuppressWarnings("unchecked")
+  public static void registerNoTeamPolicies() {
+    PolicyRepository policies = mock(PolicyRepository.class);
+    when(policies.listAfter(any(), any(), any(), anyInt(), any()))
+        .thenReturn(new ResultList<>(List.of()));
+    Entity.registerEntity(Policy.class, Entity.POLICY, policies);
   }
 
   /** Relationship reads served since {@link #install()} or {@link #resetQueryCount()}. */

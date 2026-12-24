@@ -1,7 +1,7 @@
 # Downstream builds extend AI-mode search through `app-mode.globalSearch.sources` and `app-mode.globalSearch.queryAction`
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-24 (initial)
+- **Revisions:** v1 2026-11-24 (initial) · v2 2026-12-14 (a slow source delays only its own section)
 - **Deciders:** Rohit0301
 - **Guard:** `GlobalSearchModal.test.tsx` (contributed sources and query action), `GlobalSearch.utils.test.ts` (`getUsableSources`)
 - **Related:** #38564, open-metadata/openmetadata-collate#8916
@@ -41,3 +41,9 @@ row on the typed query. OSS must not import Collate code or ship assistant or ch
 Without contributions the search covers OpenMetadata's types only. Renaming either id or changing
 a contribution's shape breaks downstream builds silently, so change them only together with the
 consumers and amend this record.
+
+## Amendment
+v2 (2026-12-14): results are now published as each section lands
+(ADR:2026-12-14-ai-mode-global-search-shows-sections-as-they-land), so a slow source no longer
+delays the results fetched with it, only its own section. On the source's own tab the previous list
+stays until that source answers. A plugin should still honour `signal` and keep its search fast.

@@ -13,6 +13,11 @@
 
 @import (reference) '../../../styles/variables.less';
 
+// Kept as LESS: the graph layout depends on its context (the fullscreen
+// parent, `:has()` on the inspector, a narrow-width media query) and sizes
+// react-reflex and G6 DOM that no prop exposes. It reads Tailwind bridge
+// variables only.
+
 .knowledge-graph-container {
   height: @asset-details-tab-pane-height;
   min-height: calc(var(--tw-spacing) * 140);

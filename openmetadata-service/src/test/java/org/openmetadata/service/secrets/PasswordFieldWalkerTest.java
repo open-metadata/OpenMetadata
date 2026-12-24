@@ -16,7 +16,9 @@ package org.openmetadata.service.secrets;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.annotations.PasswordField;
 
@@ -50,6 +52,29 @@ class PasswordFieldWalkerTest {
     assertEquals("TOP", credentials.getPassword());
     assertEquals("NESTED", credentials.getEndpoint().getToken());
     assertEquals("SECOND", credentials.getServers().getLast().getApiKey());
+  }
+
+  @Test
+  void visitsTheStringEntriesOfAPasswordMapAndStoresWhatTheVisitorReturns() {
+    Map<String, Object> headers = new LinkedHashMap<>();
+    headers.put("X-Api-Key", "key");
+    headers.put("X-Retries", 3);
+    headers.put("X-Token", "token");
+    HeaderCredentials credentials = new HeaderCredentials(headers);
+    List<List<String>> visited = new ArrayList<>();
+
+    PasswordFieldWalker.walk(
+        credentials,
+        List.of("root"),
+        (fieldPath, value) -> {
+          visited.add(fieldPath);
+          return value.toUpperCase();
+        });
+
+    assertEquals(
+        List.of(List.of("root", "headers", "X-Api-Key"), List.of("root", "headers", "X-Token")),
+        visited);
+    assertEquals(Map.of("X-Api-Key", "KEY", "X-Retries", 3, "X-Token", "TOKEN"), headers);
   }
 
   @Test
@@ -90,6 +115,19 @@ class PasswordFieldWalkerTest {
 
     public void setServers(List<Server> servers) {
       this.servers = servers;
+    }
+  }
+
+  public static final class HeaderCredentials {
+    private final Map<String, Object> headers;
+
+    HeaderCredentials(Map<String, Object> headers) {
+      this.headers = headers;
+    }
+
+    @PasswordField
+    public Map<String, Object> getHeaders() {
+      return headers;
     }
   }
 

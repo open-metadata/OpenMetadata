@@ -430,3 +430,6 @@ export const STORED_PROCEDURE_DUMMY_DATA: StoredProcedure = {
     },
   ],
 };
+
+// Option value of the Schema tab's Description column filter.
+export const MISSING_DESCRIPTION_FILTER_VALUE = 'missingDescription';

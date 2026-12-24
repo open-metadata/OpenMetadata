@@ -17,7 +17,6 @@ import path from 'path';
 import { defineConfig, loadEnv, type PluginOption, type Rolldown } from 'vite';
 import viteCompression from 'vite-plugin-compression';
 import { nodePolyfills } from 'vite-plugin-node-polyfills';
-import svgr from 'vite-plugin-svgr';
 import tsconfigPaths from 'vite-tsconfig-paths';
 import { createChunkClassifier, type ModuleGraph } from './vite/chunks';
 import {
@@ -25,6 +24,7 @@ import {
   htmlBasePathTransform,
   injectCriticalPreloads,
   noEnumOnlyChunks,
+  serviceIconsAsFiles,
 } from './vite/plugins';
 
 // Test Login reuses the registered /callback redirect URI. In a packaged deployment the backend
@@ -87,9 +87,9 @@ export default defineConfig(async ({ mode }) => {
       isProductionBundle && !isPlaywrightBundle && noEnumOnlyChunks(),
       isProductionBundle && !isPlaywrightBundle && bundleGraphReport(),
       htmlBasePathTransform(),
+      serviceIconsAsFiles(),
       tailwindcss(),
       react(),
-      svgr(),
       tsconfigPaths(),
       nodePolyfills({
         include: ['process', 'buffer'],
@@ -124,21 +124,30 @@ export default defineConfig(async ({ mode }) => {
     ].filter(Boolean) as PluginOption[],
 
     resolve: {
-      alias: {
-        lodash: 'lodash-es',
-        process: 'process/browser',
-        Quill: path.resolve(__dirname, 'node_modules/quill'),
-        '@': path.resolve(__dirname, 'src'),
+      alias: [
+        // Only the bare specifier: a dependency's CommonJS `require('lodash/defaultsDeep')`
+        // (json-schema-merge-allof, which RJSF uses to merge `allOf`) needs real lodash,
+        // because lodash-es would hand it a module namespace instead of the function.
+        { find: /^lodash$/, replacement: 'lodash-es' },
+        { find: 'process', replacement: 'process/browser' },
+        {
+          find: 'Quill',
+          replacement: path.resolve(__dirname, 'node_modules/quill'),
+        },
+        { find: '@', replacement: path.resolve(__dirname, 'src') },
         // Luxon ships both an ESM (build/es6/luxon.mjs) and a CJS (build/node/luxon.js)
         // entry. Without this alias, transitive deps that `require('luxon')` (via the
         // CJS path) and our own ESM `import { DateTime } from 'luxon'` end up pulling
         // in BOTH builds — visualizer shows 466 KB of luxon in the bundle. Forcing
         // every resolution through the ESM entry deduplicates.
-        luxon: path.resolve(
-          __dirname,
-          'node_modules/luxon/build/es6/luxon.mjs'
-        ),
-      },
+        {
+          find: 'luxon',
+          replacement: path.resolve(
+            __dirname,
+            'node_modules/luxon/build/es6/luxon.mjs'
+          ),
+        },
+      ],
       extensions: ['.ts', '.tsx', '.js', '.jsx', '.css', '.less', '.svg'],
       // Resolve dependencies through their node_modules-relative path rather
       // than following symlinks out of the project root. Two setups need this:
@@ -245,7 +254,7 @@ export default defineConfig(async ({ mode }) => {
       assetsDir: 'assets',
       copyPublicDir: true,
       sourcemap: false,
-      // Modern browsers only. Antd 5 / React 18 / Vite 7 already need at least
+      // Modern browsers only. React 18 / Vite 7 already need at least
       // these versions; declaring the target lets esbuild emit native async/await,
       // optional chaining, nullish coalescing, and top-level await — no
       // polyfills, no transpilation overhead. Matches Linear's "no ES5" decision
@@ -259,7 +268,7 @@ export default defineConfig(async ({ mode }) => {
       chunkSizeWarningLimit: 1500,
       // Vite auto-emits <link rel="modulepreload"> for the entry chunk's
       // sync-imported sibling chunks. Keep that behaviour, but drop the polyfill
-      // — OpenMetadata's React 18 / Antd 5 / Vite 7 toolchain already targets
+      // — OpenMetadata's React 18 / Vite 7 toolchain already targets
       // modern browsers that support modulepreload natively (Chrome 66+, Edge
       // 79+, Safari 17+, Firefox 115+). The polyfill is a small JS shim plus
       // one extra script request; on a fast first-paint path even small wins
@@ -268,10 +277,10 @@ export default defineConfig(async ({ mode }) => {
       rollupOptions: {
         // `/silent-callback` renders a dedicated HTML entry so its
         // dependency graph is exactly `oidc-client` + the tiny
-        // `silentCallbackEntry.ts` — no React, no antd, none of the
+        // `silentCallbackEntry.ts` — no React, no UI library, none of the
         // shared app-utils that Rollup's `experimentalMinChunkSize`
         // merger was folding into the small SPA entry (which pulled
-        // `vendor-antd` in as a `<link rel=modulepreload>` sibling and
+        // a UI vendor chunk in as a `<link rel=modulepreload>` sibling and
         // broke scenario 7 of SsoScenarios.spec). Playwright's coarse
         // E2E build keeps a single entry — the merged
         // `app-e2e-runtime`/`vendor-e2e-framework` layout depends on it
@@ -376,6 +385,7 @@ export default defineConfig(async ({ mode }) => {
 
     optimizeDeps: {
       include: [
+        '@zip.js/zip.js/lib/zip-core-native.js',
         'antlr4',
         '@azure/msal-browser',
         '@azure/msal-react',
@@ -398,9 +408,6 @@ export default defineConfig(async ({ mode }) => {
         'echarts/renderers',
         'echarts-for-react/esm/core',
       ],
-      esbuildOptions: {
-        target: 'esnext',
-      },
     },
 
     cacheDir: 'node_modules/.vite',
@@ -414,7 +421,9 @@ export default defineConfig(async ({ mode }) => {
         env.BRAND_NAME || 'OpenMetadata'
       ),
       'process.env.DEV_SERVER_TARGET': JSON.stringify(devServerTarget),
-      'process.env.SSO_SERVER_URL': JSON.stringify(env.VITE_SSO_SERVER_URL || ''),
+      'process.env.SSO_SERVER_URL': JSON.stringify(
+        env.VITE_SSO_SERVER_URL || ''
+      ),
       global: 'globalThis',
     },
   };

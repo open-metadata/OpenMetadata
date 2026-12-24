@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { startCase } from 'lodash';
-import defaultServiceIconUrl from '../assets/svg/default-service-icon.svg';
+import defaultServiceLogo from '../assets/img/service-icon-default.webp';
 import { ExplorePageTabs } from '../enums/Explore.enum';
 import { APIServiceType } from '../generated/entity/services/apiService';
 import { DashboardServiceType } from '../generated/entity/services/dashboardService';
@@ -102,6 +102,7 @@ const SERVICE_TYPE_LABELS: Record<string, string> = {
   qliksense: 'Qlik Sense',
   saperp: 'SAP ERP',
   saphana: 'SAP Hana',
+  saps4hanaapplication: 'SAP S/4HANA Application',
   saps4hana: 'SAP S/4HANA',
   sqlite: 'SQLite',
 };
@@ -204,7 +205,7 @@ export const DataAssetServiceLogo = ({
       SERVICE_ICON_ALIASES[normalizedServiceType] ?? normalizedServiceType
     ) ??
     getServiceIcon(DEFAULT_ICON_KEYS[category]) ??
-    defaultServiceIconUrl;
+    defaultServiceLogo;
 
   return <img alt="" className={className} src={logo} />;
 };

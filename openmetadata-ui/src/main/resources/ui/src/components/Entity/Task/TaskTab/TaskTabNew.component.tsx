@@ -23,7 +23,6 @@ import {
   Modal,
   ModalOverlay,
   Owner,
-  SkeletonParagraph,
   Tooltip,
   Typography,
 } from '@openmetadata/ui-core-components';
@@ -31,7 +30,7 @@ import {
   AppRdfInferenceMaterialization,
   Assignees as AssigneesIcon,
   Column,
-  Database01,
+  Database,
   Edit01,
   IconProps,
   Key01,
@@ -70,6 +69,10 @@ import {
 import { AccessType } from '../../../../generated/type/dataAccessRequestPayload';
 import { useAuth } from '../../../../hooks/authHooks';
 import { useApplicationStore } from '../../../../hooks/useApplicationStore';
+import {
+  getIncidentStateId,
+  useIncidentHistory,
+} from '../../../../hooks/useIncidentHistory';
 import Assignees from '../../../../pages/TasksPage/shared/Assignees';
 import {
   Option,
@@ -151,6 +154,7 @@ import {
   hasVotedInCurrentStage,
   isTaskPendingFurtherApproval,
   isTaskTerminalStatus,
+  resolveTaskLink,
 } from '../../../../utils/TaskNavigationUtils';
 import { getNormalizedTaskPayload } from '../../../../utils/TaskPayloadUtils';
 import {
@@ -162,6 +166,7 @@ import {
 import { showErrorToast, showSuccessToast } from '../../../../utils/ToastUtils';
 import CommentCard from '../../../ActivityFeed/ActivityFeedCardNew/CommentCard.component';
 import { useActivityFeedProvider } from '../../../ActivityFeed/ActivityFeedProvider/ActivityFeedProvider';
+import { useFeedActions } from '../../../ActivityFeed/ActivityFeedProvider/useFeedActions';
 import withSuspenseFallback from '../../../AppRouter/withSuspenseFallback';
 import CommentComposer from '../../../common/CommentComposer/CommentComposer';
 import InlineEdit from '../../../common/InlineEdit/InlineEdit.component';
@@ -255,7 +260,7 @@ const TaskPayloadSchemaFields = withSuspenseFallback(
 );
 
 const DAR_FIELD_ICONS: Record<string, FC<IconProps>> = {
-  accessType: Database01,
+  accessType: Database,
   columns: Column,
   duration: Version,
   reason: AppRdfInferenceMaterialization,
@@ -385,15 +390,11 @@ export const TaskTabNew = ({
   const { t } = useTranslation();
   const [editablePayload, setEditablePayload] = useState<TaskPayload>();
   const { isAdminUser } = useAuth();
-  const {
-    postFeed,
-    updateTask,
-    setActiveTask,
-    fetchUpdatedThread,
-    updateTestCaseIncidentStatus,
-    testCaseResolutionStatus,
-    isPostsLoading,
-  } = useActivityFeedProvider();
+  const { setActiveTask } = useActivityFeedProvider();
+  const { postFeed, updateTask, fetchUpdatedTask } = useFeedActions();
+  const incidentStateId = getIncidentStateId(task);
+  const { statuses: testCaseResolutionStatus, addStatuses } =
+    useIncidentHistory(incidentStateId);
   const { fieldPath, suggestedValue } = useMemo(
     () => getNormalizedTaskPayload(task),
     [task]
@@ -717,9 +718,7 @@ export const TaskTabNew = ({
     }));
 
   const handleTaskLinkClick = useCallback(() => {
-    navigate({
-      pathname: getTaskDetailPathFromTask(task),
-    });
+    navigate(resolveTaskLink(getTaskDetailPathFromTask(task)));
   }, [navigate, task]);
 
   const taskLinkTitleElement = useMemo(
@@ -772,13 +771,17 @@ export const TaskTabNew = ({
     ]
   );
 
-  const refreshIncidentStatus = async (taskId: string) => {
-    const refreshed = await getListTestCaseIncidentByStateId(taskId, {
+  const refreshIncidentStatus = async () => {
+    if (!incidentStateId) {
+      return;
+    }
+    const refreshed = await getListTestCaseIncidentByStateId(incidentStateId, {
       limit: 1,
     });
     const latest = refreshed?.data?.[0];
     if (latest) {
-      updateTestCaseIncidentStatus([...testCaseResolutionStatus, latest]);
+      addStatuses([latest]);
+      await fetchUpdatedTask(task.id);
     }
   };
 
@@ -802,6 +805,7 @@ export const TaskTabNew = ({
         })
       );
       const taskRemainsOpen = isTaskPendingFurtherApproval(updatedTask);
+      setShowEditTaskModel(false);
       showSuccessToast(
         taskRemainsOpen
           ? t('message.vote-recorded-waiting-for-other-approvers')
@@ -811,10 +815,10 @@ export const TaskTabNew = ({
       setActiveTask(updatedTask);
       updateTask(updatedTask);
 
-      await refreshIncidentStatus(task.id);
+      await refreshIncidentStatus();
 
       if (taskRemainsOpen) {
-        await fetchUpdatedThread(task.id, true);
+        await fetchUpdatedTask(task.id);
       } else {
         rest.onAfterClose?.();
       }
@@ -1143,7 +1147,7 @@ export const TaskTabNew = ({
       });
       setActiveTask(updatedTask);
       updateTask(updatedTask);
-      await refreshIncidentStatus(taskId);
+      await refreshIncidentStatus();
       setIsEditAssignee(false);
     } catch (error) {
       showErrorToast(error as AxiosError);
@@ -1173,7 +1177,7 @@ export const TaskTabNew = ({
         comment: testCaseFailureComment || undefined,
         payload: testCaseFailureReason ? { testCaseFailureReason } : undefined,
       });
-      await refreshIncidentStatus(taskId);
+      await refreshIncidentStatus();
       rest.onAfterClose?.();
       setShowEditTaskModel(false);
     } catch (error) {
@@ -1260,6 +1264,7 @@ export const TaskTabNew = ({
     computeWorkflowTaskAccess({
       isRequestApproval: task.type === TaskEntityType.RequestApproval,
       hasChangeRequest: Boolean(changeRequestId),
+      isStatusRequest: task.type === TaskEntityType.StatusUpdate,
       isAssignee,
       isPartOfAssigneeTeam: Boolean(isPartOfAssigneeTeam),
       hasEditAccess,
@@ -1821,16 +1826,6 @@ export const TaskTabNew = ({
   );
 
   const comments = useMemo(() => {
-    if (isPostsLoading) {
-      return (
-        <Box className="m-y-md" direction="col" gap={4}>
-          <SkeletonParagraph />
-          <SkeletonParagraph />
-          <SkeletonParagraph />
-        </Box>
-      );
-    }
-
     const sortedComments = orderBy(
       task.comments ?? [],
       ['createdAt'],
@@ -1856,7 +1851,7 @@ export const TaskTabNew = ({
               onDelete={async () => {
                 try {
                   await deleteTaskComment(task.id, comment.id);
-                  await fetchUpdatedThread(task.id, true);
+                  await fetchUpdatedTask(task.id);
                 } catch (error) {
                   // The REST helpers throw without surfacing anything of their
                   // own. Rethrow after toasting so the card leaves the
@@ -1870,7 +1865,7 @@ export const TaskTabNew = ({
               onEdit={async (message) => {
                 try {
                   await editTaskComment(task.id, comment.id, message);
-                  await fetchUpdatedThread(task.id, true);
+                  await fetchUpdatedTask(task.id);
                 } catch (error) {
                   showErrorToast(error as AxiosError);
 
@@ -1882,7 +1877,7 @@ export const TaskTabNew = ({
         })}
       </div>
     );
-  }, [task, closeFeedEditor, isPostsLoading, currentUser, fetchUpdatedThread]);
+  }, [task, closeFeedEditor, currentUser, fetchUpdatedTask]);
 
   useEffect(() => {
     closeFeedEditor();

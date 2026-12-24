@@ -16,11 +16,11 @@ import { createTask } from '../../../rest/tasksAPI';
 import i18n from '../../../utils/i18next/LocalUtil';
 import UpdateDescription from './UpdateDescriptionPage';
 const mockNavigate = jest.fn();
+const DEFAULT_SEARCH = '?field=columns&value=shop_id';
+let mockSearch = DEFAULT_SEARCH;
 
 jest.mock('../../../hooks/useCustomLocation/useCustomLocation', () => {
-  return jest
-    .fn()
-    .mockImplementation(() => ({ search: '?field=columns&value=shop_id' }));
+  return jest.fn().mockImplementation(() => ({ search: mockSearch }));
 });
 
 jest.mock('../../../hoc/withPageLayout', () => ({
@@ -57,6 +57,16 @@ const mockTableData = {
       tags: [],
       constraint: 'PRIMARY_KEY',
       ordinalPosition: 1,
+    },
+    {
+      name: 'shop.no',
+      dataType: 'VARCHAR',
+      dataTypeDisplay: 'varchar',
+      description: 'Shop number, a column whose name has a dot.',
+      fullyQualifiedName:
+        'sample_data.ecommerce_db.shopify.dim_location."shop.no"',
+      tags: [],
+      ordinalPosition: 2,
     },
   ],
 };
@@ -195,5 +205,47 @@ describe('UpdateDescriptionPage', () => {
     expect(
       await screen.findByText('RichTextEditor.component')
     ).toBeInTheDocument();
+  });
+
+  describe('for a column whose name has a dot', () => {
+    const { getColumnObjectByPath } = jest.requireMock(
+      '../../../utils/TaskFieldUtils'
+    );
+    const defaultImplementation = getColumnObjectByPath.getMockImplementation();
+
+    beforeEach(() => {
+      mockSearch = '?field=columns&value=""shop.no""';
+      getColumnObjectByPath.mockImplementation(
+        jest.requireActual('../../../utils/TaskFieldUtils')
+          .getColumnObjectByPath
+      );
+    });
+
+    afterEach(() => {
+      mockSearch = DEFAULT_SEARCH;
+      getColumnObjectByPath.mockImplementation(defaultImplementation);
+    });
+
+    it('should take the current description from that column, not the table', async () => {
+      const mockCreateTask = createTask as jest.Mock;
+      render(
+        <UpdateDescription pageTitle={i18n.t('label.update-description')} />
+      );
+      const submitBtn = await screen.findByTestId('submit-btn');
+
+      await act(async () => {
+        fireEvent.click(submitBtn);
+      });
+
+      expect(mockCreateTask).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          payload: {
+            newDescription: 'Shop number, a column whose name has a dot.',
+            currentDescription: 'Shop number, a column whose name has a dot.',
+            fieldPath: 'columns."shop.no".description',
+          },
+        })
+      );
+    });
   });
 });

@@ -54,6 +54,7 @@ import Fqn from '../../../utils/Fqn';
 import {
   getEntityTasksPath,
   getTaskDisplayId,
+  resolveTaskLink,
 } from '../../../utils/TaskNavigationUtils';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 import ProfilePicture from '../../common/ProfilePicture/ProfilePicture';
@@ -381,9 +382,11 @@ const TaskChip = ({
       <Link
         className="tw:rounded-xs"
         data-testid={`task-${request.id}`}
-        to={getEntityTasksPath(
-          request.entityType as EntityType,
-          request.entityFullyQualifiedName
+        to={resolveTaskLink(
+          getEntityTasksPath(
+            request.entityType as EntityType,
+            request.entityFullyQualifiedName
+          )
         )}>
         <Badge color="gray" size="sm" type="color">
           {number ? t('label.task-number', { number }) : t('label.task')}

@@ -13,7 +13,8 @@
 /**
  * The Test Library listing at /test-library: columns, search, sort and filters
  * held in the URL, paging resets, the refetch state, the details panel, the
- * enable switch and what each persona may do with a row.
+ * enable switch and what each persona may do with a row; and the AI-mode page
+ * at /observability/test-library.
  */
 import { http } from 'msw';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
@@ -26,6 +27,8 @@ import {
   TestPlatform,
 } from '../../../../generated/tests/testDefinition';
 import { queryClient } from '../../../../queryClient';
+import { serveObservability } from '../../app-mode/appMode';
+import { openPicker } from '../../entity-matrix/entityMatrix';
 import { makeTestCase, serveTestCases } from '../../fixtures/dataQuality';
 import { many } from '../../fixtures/entities';
 import { encodeCursor } from '../../fixtures/paging';
@@ -39,7 +42,7 @@ import {
 import { worker } from '../../msw';
 import { networkIdle } from '../../network';
 import { describePaginatedList } from '../../paginationContract';
-import { currentUrl, renderApp } from '../../renderWithApp';
+import { currentUrl, renderAiApp, renderApp } from '../../renderWithApp';
 import { scaled, suiteTimeout } from '../../timeouts';
 
 const USER_TABLE = makeTestDefinition(1, { displayName: 'Alpha rule' });
@@ -93,7 +96,7 @@ const mount = async (
   { persona = ADMIN, definitions = DEFINITIONS } = {}
 ) => {
   servePersona(persona);
-  const server = serveTestDefinitions(definitions);
+  const server = serveTestDefinitions(definitions, persona);
   const screen = await renderApp(url, persona.user);
 
   await expect
@@ -184,8 +187,11 @@ describe('Test Library listing', suiteTimeout(120_000), () => {
     await expect
       .element(page.getByTestId('test-definition-search'))
       .toHaveValue('charlie');
-    expect(server.calls.length).toBeGreaterThan(before);
-    expect(lastCall(server.calls).searchParams.get('q')).toBe('charlie');
+    // The input shows the URL term on first render; the search request starts later, from an effect.
+    await expect.poll(() => server.calls.length).toBeGreaterThan(before);
+    await expect
+      .poll(() => lastCall(server.calls).searchParams.get('q'))
+      .toBe('charlie');
     await expect.poll(rowNames).toEqual(['Charlie rule']);
   });
 
@@ -593,4 +599,86 @@ describePaginatedList({
   items: many(40, (i) => makeTestDefinition(i)),
   itemLabel: (definition) => definition.displayName ?? definition.name,
   rowSelector: '[data-testid="test-definition-table"] tbody tr',
+});
+
+describe('Test Library in AI mode', suiteTimeout(120_000), () => {
+  test('searches, opens a definition from its name and lists its test cases', async () => {
+    const testCase = makeTestCase(1, {
+      testDefinition: {
+        id: USER_TABLE.id ?? '',
+        type: 'testDefinition',
+        name: USER_TABLE.name,
+        fullyQualifiedName: USER_TABLE.fullyQualifiedName,
+      },
+    });
+    const testCaseCalls = serveTestCases([testCase]);
+    servePersona(ADMIN);
+    serveObservability();
+    const server = serveTestDefinitions(DEFINITIONS);
+    await renderAiApp('/observability/test-library', ADMIN.user);
+
+    await expect.element(table(), { timeout: scaled(60_000) }).toBeVisible();
+
+    await userEvent.fill(
+      page.getByTestId('test-definition-search'),
+      USER_TABLE.fullyQualifiedName ?? ''
+    );
+
+    await expect
+      .poll(sent(server.calls, 'q'))
+      .toBe(USER_TABLE.fullyQualifiedName);
+    await expect
+      .element(page.getByTestId(SYSTEM_COLUMN.name))
+      .not.toBeInTheDocument();
+
+    await userEvent.click(page.getByTestId(USER_TABLE.name));
+
+    const panel = page.getByTestId('test-definition-details-panel');
+
+    await expect
+      .element(panel.getByTestId('test-definition-details-name'))
+      .toHaveTextContent('Alpha rule');
+    await expect
+      .element(panel.getByText(testCase.displayName ?? ''))
+      .toBeVisible();
+    expect(lastCall(testCaseCalls).searchParams.get('testDefinition')).toBe(
+      USER_TABLE.fullyQualifiedName
+    );
+    expect(location.pathname).toBe('/observability/test-library');
+
+    await userEvent.click(panel.getByRole('button', { name: 'Close' }));
+
+    await expect.element(panel).not.toBeInTheDocument();
+  });
+
+  test('the Test Platforms filter keeps an All option once it has a value, and All clears it', async () => {
+    servePersona(ADMIN);
+    serveObservability();
+    const server = serveTestDefinitions(DEFINITIONS);
+    await renderAiApp('/observability/test-library', ADMIN.user);
+
+    await expect.element(table(), { timeout: scaled(60_000) }).toBeVisible();
+
+    const platforms = page.getByRole('button', { name: 'Test Platforms' });
+    const option = (name: string) =>
+      page.getByRole('option', { name, exact: true });
+
+    await openPicker(platforms, option('All'));
+    await userEvent.click(option(TestPlatform.Deequ));
+
+    await expect.poll(() => urlParam('testPlatforms')).toBe('Deequ');
+    await expect.poll(sent(server.calls, 'testPlatform')).toBe('Deequ');
+    await expect.element(platforms).toHaveTextContent('Deequ');
+    // The closing list stays mounted while it animates out; openPicker would
+    // take its options for the reopened list.
+    await expect.element(option('All')).not.toBeInTheDocument();
+
+    await openPicker(platforms, option('All'));
+    // All is a real option, not the placeholder that vanishes once picked.
+    await userEvent.click(option('All'));
+
+    await expect.poll(() => urlParam('testPlatforms')).toBeNull();
+    await expect.poll(sent(server.calls, 'testPlatform')).toBeNull();
+    await expect.element(platforms).toHaveTextContent('All');
+  });
 });

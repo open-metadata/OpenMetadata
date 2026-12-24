@@ -36,7 +36,7 @@ import {
   isTagsTaskType,
 } from '../../../utils/TaskActionUtils';
 import { showSuccessToast } from '../../../utils/ToastUtils';
-import { useActivityFeedProvider } from '../ActivityFeedProvider/ActivityFeedProvider';
+import { useActivityFeedActions } from '../ActivityFeedProvider/ActivityFeedProvider';
 import TaskFeedCardFromTask from './TaskFeedCardFromTask.component';
 
 const MOCK_TASK: Task = {
@@ -85,7 +85,7 @@ jest.mock('react-router-dom', () => ({
 }));
 
 jest.mock('../ActivityFeedProvider/ActivityFeedProvider', () => ({
-  useActivityFeedProvider: jest.fn().mockImplementation(() => ({
+  useActivityFeedActions: jest.fn().mockImplementation(() => ({
     setActiveTask: jest.fn(),
     showTaskDrawer: jest.fn(),
   })),
@@ -275,7 +275,7 @@ describe('TaskFeedCardFromTask', () => {
   it('opens the task replies from the keyboard when there are no comments', async () => {
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     const showTaskDrawer = jest.fn();
-    (useActivityFeedProvider as jest.Mock).mockReturnValue({
+    (useActivityFeedActions as jest.Mock).mockReturnValue({
       setActiveTask: jest.fn(),
       showTaskDrawer,
     });
@@ -299,7 +299,7 @@ describe('TaskFeedCardFromTask', () => {
   it('opens the task replies and lets the click select the card', async () => {
     const showTaskDrawer = jest.fn();
     const onTaskClick = jest.fn();
-    (useActivityFeedProvider as jest.Mock).mockReturnValue({
+    (useActivityFeedActions as jest.Mock).mockReturnValue({
       setActiveTask: jest.fn(),
       showTaskDrawer,
     });
@@ -317,6 +317,41 @@ describe('TaskFeedCardFromTask', () => {
 
     expect(showTaskDrawer).toHaveBeenCalledWith(MOCK_TASK);
     expect(onTaskClick).toHaveBeenCalledWith(MOCK_TASK);
+  });
+
+  it('does not select the card again while it is open', async () => {
+    const onTaskClick = jest.fn();
+
+    await act(async () => {
+      render(
+        <TaskFeedCardFromTask
+          isActive
+          task={MOCK_TASK}
+          onTaskClick={onTaskClick}
+        />,
+        { wrapper: MemoryRouter }
+      );
+    });
+
+    fireEvent.click(screen.getByTestId('task-feed-card'));
+
+    expect(onTaskClick).not.toHaveBeenCalled();
+  });
+
+  it('does not re-render when its list re-renders with the same props', async () => {
+    const onTaskClick = jest.fn();
+    const { rerender } = render(
+      <TaskFeedCardFromTask task={MOCK_TASK} onTaskClick={onTaskClick} />,
+      { wrapper: MemoryRouter }
+    );
+    await waitFor(() => expect(useActivityFeedActions).toHaveBeenCalled());
+    (useActivityFeedActions as jest.Mock).mockClear();
+
+    rerender(
+      <TaskFeedCardFromTask task={MOCK_TASK} onTaskClick={onTaskClick} />
+    );
+
+    expect(useActivityFeedActions).not.toHaveBeenCalled();
   });
 
   it('hides quick Approve/Reject from an unassigned admin on a workflow change-request review', async () => {

@@ -110,20 +110,23 @@ const EntityLinkAnchor: React.FC<{
   const handleClick = (e: React.MouseEvent) => {
     if (e.metaKey || e.ctrlKey) {
       e.preventDefault();
-      window.open(entityPath, '_blank');
+      window.open(entityPath, '_blank', 'noopener,noreferrer');
     }
   };
+
+  const linkClassName = `entity-markdown-link ${className || ''}`;
 
   return (
     <EntityPopOverCard
       entityFQN={entityInfo.fullyQualifiedName}
       entityType={entityInfo.entityType}>
-      <Link
-        className={`entity-markdown-link ${className || ''}`}
-        to={entityPath}
-        onClick={handleClick}>
-        {children}
-      </Link>
+      {entityUtilClassBase.isPagelessEntityType(entityInfo.entityType) ? (
+        <span className={linkClassName}>{children}</span>
+      ) : (
+        <Link className={linkClassName} to={entityPath} onClick={handleClick}>
+          {children}
+        </Link>
+      )}
     </EntityPopOverCard>
   );
 };

@@ -386,6 +386,26 @@ describe('MembersUsersPanel', () => {
     ).not.toBeInTheDocument();
   });
 
+  it('shows the roles a user inherits from teams in the roles column', async () => {
+    mockGetUsers.mockResolvedValue({
+      data: [
+        {
+          ...usersPage({}).data[0],
+          roles: [],
+          inheritedRoles: [
+            { id: 'r2', type: 'role', name: 'DataConsumer', inherited: true },
+          ],
+        },
+      ],
+      paging: { total: 1 },
+    });
+    renderComponent();
+
+    expect(await screen.findByTestId('role-link')).toHaveTextContent(
+      'DataConsumer'
+    );
+  });
+
   it('shows the display name in the name column and the email beside it', async () => {
     renderComponent();
 

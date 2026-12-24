@@ -44,7 +44,8 @@
         "MicrosoftFabricPipeline",
         "Data360Pipeline",
         "SapBw4HanaPipeline",
-        "TableauPipeline"
+        "TableauPipeline",
+        "Lobster"
       ],
       "javaEnums": [
         {
@@ -130,6 +131,9 @@
         },
         {
           "name": "TableauPipeline"
+        },
+        {
+          "name": "Lobster"
         }
       ]
     },
@@ -227,6 +231,9 @@
             },
             {
               "$ref": "./connections/pipeline/tableauPipelineConnection.json"
+            },
+            {
+              "$ref": "./connections/pipeline/lobsterConnection.json"
             }
           ]
         }

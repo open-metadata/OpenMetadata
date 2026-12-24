@@ -77,9 +77,17 @@ public class Migration extends MigrationProcessImpl {
   public void runDataMigration() {
     // First, so no later step loads an entity still typed DeltaLake:
     // ADR:2026-10-13-a-removed-connector-is-retired-in-the-first-data-migration-step
-    retireDeltaLakeServices(handle, POSTGRES, getPipelineServiceClient());
+    retireDeltaLakeServices(handle, POSTGRES, this::getPipelineServiceClient);
     ODCSCustomPropertiesMigration.migrate(handle, POSTGRES);
-    ConversationMigration.migrate(handle, POSTGRES);
+    // The cutover re-reads the archived legacy thread snapshot and re-inserts every legacy
+    // thread/reply/mention with INSERT ... ON CONFLICT DO NOTHING. That guards against duplicates
+    // but not against deletions a user made through the V2 API after the first run, so the cutover
+    // runs at most once per database.
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        ConversationMigration.STEP_NAME,
+        () -> ConversationMigration.migrate(handle, POSTGRES));
     ConversationReferenceMigration.migrate(handle, POSTGRES);
     refreshConversationNotificationTemplates();
     addCreateConversationRuleToDataConsumerPolicy(collectionDAO);

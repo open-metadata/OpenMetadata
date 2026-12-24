@@ -166,6 +166,7 @@ describe('GlobalSearchTabBar', () => {
       more: ['domain', 'tag'],
       results: { domain: { count: 4, rows: [] } },
       shown: ['assets'],
+      showTabHint: false,
       totalCount: 13,
       onChange,
       onSearchEverything,

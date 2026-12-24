@@ -26,6 +26,7 @@ import type {
   HoverCardBadge,
   HoverCardFactResult,
   HoverCardLiveFact,
+  HoverCardPill,
   HoverCardRow,
   HoverCardStatus,
   HoverCardView,
@@ -48,6 +49,34 @@ export type HoverCardFactState =
   | { state: 'error'; reason: string }
   | { state: 'success'; result: HoverCardFactResult };
 
+/** How a status value reads on the card: its dot colour and its label. */
+export interface StatusPresentation {
+  status: HoverCardStatus['status'];
+  labelKey: string;
+}
+
+/** The status a type's map gives `key`; none for a key the map does not list. */
+export const getMappedStatus = <K extends string>(
+  map: Partial<Record<K, StatusPresentation>>,
+  key: K | undefined,
+  t: TFunction,
+  time?: number
+): HoverCardStatus | undefined => {
+  const presentation = key ? map[key] : undefined;
+
+  return presentation
+    ? { status: presentation.status, label: t(presentation.labelKey), time }
+    : undefined;
+};
+
+/** A pill; the card hides it while its value is missing. */
+export const toPill = (
+  id: string,
+  label: string,
+  value: ContextCardPill['value'],
+  tone?: ContextCardPill['tone']
+): ContextCardPill => ({ id, label, value, tone });
+
 export const getHoverCardTypeLabel = (entityType: string): string =>
   EntityTypeName[entityType as keyof typeof EntityTypeName] ??
   startCase(entityType);
@@ -64,11 +93,19 @@ const NAME_ONLY_FQN_TYPES = new Set<string>([
   EntityType.BOT,
 ]);
 
+/**
+ * Types opened by an id rather than an FQN: an incident by its `stateId`. The
+ * header names the type until the entity loads, and when it cannot be read.
+ */
+const ID_KEYED_TYPES = new Set<string>([EntityType.INCIDENT]);
+
 // Quotes only keep a dotted name together in the FQN; the card shows the name.
 const getFqnParts = (entityType: string, fqn: string): string[] => {
   let parts: string[] = [];
 
-  if (NAME_ONLY_FQN_TYPES.has(entityType)) {
+  if (ID_KEYED_TYPES.has(entityType)) {
+    parts = [getHoverCardTypeLabel(entityType)];
+  } else if (NAME_ONLY_FQN_TYPES.has(entityType)) {
     parts = fqn ? [Fqn.unquoteName(fqn)] : [];
   } else if (fqn) {
     parts = Fqn.split(fqn).map((part) => Fqn.unquoteName(part));
@@ -114,7 +151,7 @@ export const splitTagsBySource = (tags: TagLabel[] = []) => ({
 export const getTierPills = (
   tags: TagLabel[] | undefined,
   t: TFunction
-): ContextCardPill[] => {
+): HoverCardPill[] => {
   const { tier } = splitTagsBySource(tags);
 
   return tier
@@ -123,6 +160,7 @@ export const getTierPills = (
           id: 'tier',
           label: t('label.tier'),
           value: tier.displayName || tier.name || tier.tagFQN,
+          linksTo: { type: EntityType.TAG, fqn: tier.tagFQN },
         },
       ]
     : [];
@@ -355,5 +393,15 @@ export const applyHoverCardFacts = (
       pills = fact.pills(t).map((pill) => ({ ...pill, isLoading: true }));
     }
 
-    return { ...current, status, strip, pills: [...current.pills, ...pills] };
+    // A pill the card already shows (an app's schedule type when it has no
+    // cron) wins over the fact's pill of the same id.
+    const shownIds = new Set(current.pills.map((pill) => pill.id));
+    const newPills = pills.filter((pill) => !shownIds.has(pill.id));
+
+    return {
+      ...current,
+      status,
+      strip,
+      pills: [...current.pills, ...newPills],
+    };
   }, view);

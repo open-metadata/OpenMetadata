@@ -10,10 +10,40 @@ public final class SharedResourceLocks {
 
   public static final String SEARCH_SETTINGS = "searchSettings";
   public static final String TABLE_COLUMN_CUSTOM_PROPERTIES = "customProperties:tableColumn";
+  public static final String TOPIC_FIELD_CUSTOM_PROPERTIES = "customProperties:topicField";
 
-  /** The 2.1.0 custom-property reference migration scans the whole shared database. */
-  public static final String CUSTOM_PROPERTY_REFERENCE_MIGRATION =
-      "migration:customPropertyReferences";
+  /**
+   * Native-ontology imports and the hard deletes that clean them up deadlock one another on
+   * MySQL's shared definition tables when they overlap, more often than the deadlock retry absorbs.
+   */
+  public static final String NATIVE_ONTOLOGY_IMPORTS = "nativeOntologyImports";
+
+  /**
+   * Approval-holding (Enforce) workflows: each adds a gating rule and a signal subscriber for its
+   * entity type, and the classes that deploy them assert on the rules and requests they own.
+   */
+  public static final String GOVERNANCE_HOOK_WORKFLOWS = "governanceHookWorkflows";
+
+  /** Runs of the seeded SearchIndexingApplication, whose latest run record every trigger reads. */
+  public static final String SEARCH_INDEX_APP = "SEARCH_INDEX_APP";
+
+  /** The static AWSSecretsManager instance, which its LocalStack test resets for each method. */
+  public static final String AWS_SECRETS_MANAGER = "awsSecretsManager";
+
+  /** The static AWSSSMSecretsManager instance, which its LocalStack test resets for each method. */
+  public static final String AWS_SSM_SECRETS_MANAGER = "awsSsmSecretsManager";
+
+  /** An alert reconcile round repairs the job and trigger of every alert on the server. */
+  public static final String ALERT_RECONCILER = "alertReconciler";
+
+  /** The shared Data Insights snapshot streams, their aliases and the capture checkpoints. */
+  public static final String DATA_INSIGHTS_STREAMS = "dataInsightsStreams";
+
+  /** Whether MCP answers at all: the MCP app and the MCP configuration setting. */
+  public static final String MCP_AVAILABILITY = "mcpAvailability";
+
+  /** The in-process {@code rdf.dereferenceableIris} setting the LOD endpoint reads. */
+  public static final String RDF_DEREFERENCEABLE_IRIS = "rdfConfig:dereferenceableIris";
 
   private SharedResourceLocks() {}
 }

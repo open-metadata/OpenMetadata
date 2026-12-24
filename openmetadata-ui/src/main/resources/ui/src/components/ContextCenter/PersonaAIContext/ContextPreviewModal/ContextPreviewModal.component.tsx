@@ -43,7 +43,6 @@ import { showErrorToast } from '../../../../utils/ToastUtils';
 import CopyButton from '../../../common/CopyButton/CopyButton';
 import Loader from '../../../common/Loader/Loader';
 import RichTextEditorPreviewNew from '../../../common/RichTextEditor/RichTextEditorPreviewNew';
-import './context-preview-modal.less';
 
 interface ContextPreviewModalProps {
   open: boolean;
@@ -77,7 +76,7 @@ const getHeadingStateClass = (isActive: boolean, isNested: boolean) => {
 
 const getHeadingClassName = (isActive: boolean, isNested: boolean) => {
   const sizeClass = isNested
-    ? 'persona-context-toc-mono tw:ml-5.5 tw:w-[calc(100%-1.375rem)] tw:truncate tw:px-2 tw:py-0.75 tw:text-[12px]'
+    ? 'persona-context-toc-mono tw:font-mono tw:ml-5.5 tw:w-[calc(100%-1.375rem)] tw:truncate tw:px-2 tw:py-0.75 tw:text-[12px]'
     : 'tw:w-full tw:truncate tw:px-2.5 tw:py-1.75 tw:text-[13px]';
 
   return [
@@ -521,11 +520,11 @@ export const ContextPreviewModal = ({
               <Box align="center" gap={4} justify="between">
                 <Box align="center" className="tw:min-w-0" gap={2}>
                   <Stars01 className="tw:size-5 tw:shrink-0 tw:text-brand-secondary" />
-                  <Typography ellipsis size="text-lg" weight="semibold">
+                  <Dialog.Title ellipsis size="text-lg">
                     {t('label.ai-context-for-entity', {
                       entity: personaDisplayName,
                     })}
-                  </Typography>
+                  </Dialog.Title>
                 </Box>
                 <Box align="center" className="tw:shrink-0" gap={2}>
                   <Tabs

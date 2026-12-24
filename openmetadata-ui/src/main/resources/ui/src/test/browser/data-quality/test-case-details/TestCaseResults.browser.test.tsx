@@ -12,8 +12,9 @@
  */
 /**
  * The results tab of the test case details page: the result history (chart,
- * tiles, run details card) in AI mode, as the Playwright specs it replaces
- * open it, and the failed-rows sample on the classic page.
+ * tiles, run details card, the failure threshold a run was judged against) in
+ * AI mode, as the Playwright specs it replaces open it, and the failed-rows
+ * sample on the classic page.
  */
 import { toastQueue } from '@openmetadata/ui-core-components';
 import { describe, expect, test } from 'vitest';
@@ -22,6 +23,7 @@ import {
   TestCase,
   TestCaseResult,
   TestCaseStatus,
+  ThresholdUnit,
 } from '../../../../generated/tests/testCase';
 import {
   makeFailedRowsSample,
@@ -79,12 +81,33 @@ const aborted = (timestamp: number, overrides: Partial<TestCaseResult> = {}) =>
     ...overrides,
   });
 
-/** The results tab in AI mode, with `results` as the run history. */
+/** A not-null test on `user_id`, whose current threshold is 50% of rows. */
+const notNull = (latest: TestCaseResult): TestCase =>
+  makeTestCase(1, {
+    column: 'user_id',
+    status: latest.testCaseStatus,
+    testDefinition: {
+      id: '7e5d0000-0000-4000-8000-000000000001',
+      type: 'testDefinition',
+      name: 'columnValuesToBeNotNull',
+      fullyQualifiedName: 'columnValuesToBeNotNull',
+    },
+    parameterValues: [
+      { name: 'threshold', value: '50' },
+      { name: 'thresholdUnit', value: ThresholdUnit.Percentage },
+    ],
+    testCaseResult: latest,
+  });
+
+/**
+ * The results tab in AI mode, with `results` as the run history of
+ * `testCase`, a row count test by default.
+ */
 const openResults = async (
   results: TestCaseResult[],
-  options: Omit<TestCasePageOptions, 'results'> = {}
+  options: Omit<TestCasePageOptions, 'results'> = {},
+  testCase = rowCountToEqual(1, results[results.length - 1])
 ) => {
-  const testCase = rowCountToEqual(1, results[results.length - 1]);
   servePersona(ADMIN);
   const server = serveTestCasePage(testCase, {
     testDefinition: ROW_COUNT_TO_EQUAL,
@@ -300,6 +323,56 @@ describe('Test case result history', suiteTimeout(180_000), () => {
         )
     ).toHaveLength(2);
   });
+
+  test.each([
+    {
+      name: 'a strict run fails with no tolerance',
+      status: TestCaseStatus.Failed,
+      applied: { applied: true, value: 0, unit: ThresholdUnit.Absolute },
+      threshold: 'No tolerance',
+      failed: '3 row(s) (3.00%)',
+    },
+    {
+      name: 'a relative run passes within 5% of rows',
+      status: TestCaseStatus.Success,
+      applied: { applied: true, value: 5, unit: ThresholdUnit.Percentage },
+      threshold: '5% of rows',
+      failed: '3.00% (3 row(s))',
+    },
+  ])(
+    'shows the threshold the run recorded: $name',
+    async ({ status, applied, threshold, failed }) => {
+      // 3 null rows in 100. The card reads the run's own threshold, not the
+      // test's current 50%.
+      const run = makeTestCaseResult(Date.now() - MINUTE, status, {
+        result: 'Found 3 null rows out of 100 evaluated (3.00%).',
+        appliedThreshold: applied,
+        failedRows: 3,
+        passedRows: 97,
+        failedRowsPercentage: 3,
+        passedRowsPercentage: 97,
+        testResultValue: [{ name: 'nullCount', value: '3' }],
+      });
+      await openResults(
+        [run],
+        { testDefinition: { parameterDefinition: [] } },
+        notNull(run)
+      );
+
+      const card = runDetails();
+
+      await expect.element(card).toHaveAttribute('data-status', status);
+      await expect
+        .element(card.getByTestId('run-details-threshold'))
+        .toHaveTextContent(threshold);
+      await expect
+        .element(card.getByTestId('run-details-failed'))
+        .toHaveTextContent(failed);
+      await expect
+        .element(card.getByTestId('run-details-evaluated'))
+        .toHaveTextContent('100 row(s)');
+    }
+  );
 
   test('shows a failed results request as an error, and loads the run on Retry', async () => {
     const run = measured(Date.now() - MINUTE, TestCaseStatus.Failed, 110);

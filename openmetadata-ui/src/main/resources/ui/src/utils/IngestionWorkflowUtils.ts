@@ -20,9 +20,11 @@ import {
 } from 'lodash';
 import { ServiceCategory } from '../enums/service.enum';
 import {
+  ClassificationLanguage,
   Pipeline,
   PipelineType as WorkflowType,
 } from '../generated/api/services/ingestionPipelines/createIngestionPipeline';
+import { DatabaseServiceType } from '../generated/entity/services/databaseService';
 import apiServiceMetadataPipeline from '../jsons/ingestionSchemas/apiServiceMetadataPipeline.json';
 import dashboardMetadataPipeline from '../jsons/ingestionSchemas/dashboardServiceMetadataPipeline.json';
 import databaseAutoClassificationPipeline from '../jsons/ingestionSchemas/databaseServiceAutoClassificationPipeline.json';
@@ -44,6 +46,25 @@ import storageMetadataPipeline from '../jsons/ingestionSchemas/storageServiceMet
 import testSuitePipeline from '../jsons/ingestionSchemas/testSuitePipeline.json';
 import ProfilerConfigurationClassBase from '../pages/ProfilerConfigurationPage/ProfilerConfigurationClassBase';
 import { t } from './i18next/LocalUtil';
+
+export const getHiddenSystemMetricsFields = (
+  pipeline: WorkflowType,
+  service: string | undefined
+): ('systemMetricsJobProjectIds' | 'systemMetricsLookbackDays')[] => {
+  if (pipeline !== WorkflowType.Profiler) {
+    return [];
+  }
+  if (
+    !service ||
+    !ProfilerConfigurationClassBase.getSystemMetricsServices().has(service)
+  ) {
+    return ['systemMetricsJobProjectIds', 'systemMetricsLookbackDays'];
+  }
+
+  return service === DatabaseServiceType.BigQuery
+    ? []
+    : ['systemMetricsJobProjectIds'];
+};
 
 // Keyed lookup instead of a switch — each entry mirrors one former case label,
 // with METADATA_SERVICES/DATABASE_SERVICES sharing a value like the original
@@ -174,6 +195,14 @@ export const getSchemaByWorkflowType = (
   } as RJSFSchema;
 };
 
+// Edit forms also load saved API configs, where the server accepts non-canonical Any values.
+export const isAnyClassificationLanguage = (value: unknown): boolean =>
+  typeof value === 'string' &&
+  value.trim().toLowerCase() === ClassificationLanguage.Any;
+
+const normalizeSpacyModel = (value: string): string | undefined =>
+  value.trim() || undefined;
+
 /**
  *
  * @param workFlowData Pipeline
@@ -204,6 +233,24 @@ export const cleanWorkFlowData = (workFlowData: Pipeline): Pipeline => {
     }
   });
 
+  if ('spacyModel' in cleanedWorkFlowData) {
+    const classificationLanguage =
+      'classificationLanguage' in cleanedWorkFlowData
+        ? cleanedWorkFlowData.classificationLanguage
+        : undefined;
+    const model = isAnyClassificationLanguage(classificationLanguage)
+      ? undefined
+      : cleanedWorkFlowData.spacyModel;
+    const spacyModel =
+      typeof model === 'string' ? normalizeSpacyModel(model) : model;
+
+    if (spacyModel === undefined) {
+      delete cleanedWorkFlowData.spacyModel;
+    } else {
+      cleanedWorkFlowData.spacyModel = spacyModel;
+    }
+  }
+
   return cleanedWorkFlowData;
 };
 
@@ -212,6 +259,50 @@ const OWNER_CONFIG_MAP_FIELDS = [
   'databaseSchema',
   'table',
 ] as const;
+
+const spacyModelSchema =
+  databaseAutoClassificationPipeline.properties.spacyModel;
+const SPACY_MODEL_PATTERN = new RegExp(spacyModelSchema.pattern);
+
+/**
+ * Flags invalid spaCy model package names on auto-classification workflows. The shared
+ * transformErrors filters out Ajv `pattern` and `maxLength` errors, so without this a
+ * user would not see inline feedback when entering an invalid model identifier.
+ */
+export const validateSpacyModel = (
+  formData: Pipeline | undefined,
+  errors: FormValidation<Pipeline>
+): FormValidation<Pipeline> => {
+  const classificationLanguage =
+    formData && 'classificationLanguage' in formData
+      ? formData.classificationLanguage
+      : undefined;
+
+  if (isAnyClassificationLanguage(classificationLanguage)) {
+    return errors;
+  }
+
+  const spacyModel =
+    formData &&
+    'spacyModel' in formData &&
+    typeof formData.spacyModel === 'string'
+      ? normalizeSpacyModel(formData.spacyModel)
+      : undefined;
+
+  if (
+    spacyModel !== undefined &&
+    (spacyModel.length > spacyModelSchema.maxLength ||
+      !SPACY_MODEL_PATTERN.test(spacyModel))
+  ) {
+    (errors as FormValidation<{ spacyModel?: string }>).spacyModel?.addError(
+      t('message.field-text-is-invalid', {
+        fieldText: spacyModelSchema.title,
+      })
+    );
+  }
+
+  return errors;
+};
 
 /**
  * Flags ownerConfig map rows that were given a name but no owner. RJSF seeds such a row's value
@@ -247,6 +338,16 @@ export const validateOwnerConfigMaps = (
       emptyRows.forEach(([name]) => mapErrors[name]?.addError(message));
     }
   });
+
+  return errors;
+};
+
+export const validateIngestionWorkflowData = (
+  formData: Pipeline | undefined,
+  errors: FormValidation<Pipeline>
+): FormValidation<Pipeline> => {
+  validateOwnerConfigMaps(formData, errors);
+  validateSpacyModel(formData, errors);
 
   return errors;
 };

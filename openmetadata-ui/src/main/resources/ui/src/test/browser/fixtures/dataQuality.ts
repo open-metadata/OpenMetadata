@@ -17,7 +17,10 @@ import {
 } from 'fast-json-patch';
 import { isUndefined } from 'lodash';
 import { http, HttpResponse } from 'msw';
+import { cleanup } from 'vitest-browser-react';
 import { ResourceEntity } from '../../../enums/permissions.enum';
+import { CreateIngestionPipeline } from '../../../generated/api/services/ingestionPipelines/createIngestionPipeline';
+import { CreateTestCase } from '../../../generated/api/tests/createTestCase';
 import { TableData } from '../../../generated/entity/data/table';
 import { Operation } from '../../../generated/entity/policies/policy';
 import {
@@ -42,6 +45,11 @@ import {
   TestCaseStatus,
 } from '../../../generated/tests/testCase';
 import {
+  IncidentGroupBy,
+  TestCaseIncidentGroup,
+  TestCaseResolutionStatusTypes as GroupStatusTypes,
+} from '../../../generated/tests/testCaseIncidentGroup';
+import {
   Severities,
   TestCaseResolutionStatus,
   TestCaseResolutionStatusTypes,
@@ -50,6 +58,7 @@ import { TestDefinition } from '../../../generated/tests/testDefinition';
 import { TestSuite } from '../../../generated/tests/testSuite';
 import { EntityHistory } from '../../../generated/type/entityHistory';
 import { EntityReference } from '../../../generated/type/entityReference';
+import { queryClient } from '../../../queryClient';
 import {
   INCIDENT_TRANSITION_ID,
   ResolveTask,
@@ -57,7 +66,7 @@ import {
 import { EMPTY_LIST, worker } from '../msw';
 import { named, uid } from './entities';
 import { serveEntity } from './entityPage';
-import { isListPage, offsetPage } from './paging';
+import { cursorPage, isListPage, offsetPage } from './paging';
 import { ADMIN, permissionsFor, Persona } from './personas';
 import { makeTable, TABLE_FQN } from './table';
 
@@ -234,6 +243,13 @@ export const serveTestCases = (
       const rows = testCases.filter((testCase) =>
         keep.every((test) => test(testCase))
       );
+      // The search index sorts by the name keyword when the list asks for it.
+      if (url.searchParams.get('sortField') === 'name.keyword') {
+        rows.sort((a, b) => a.name.localeCompare(b.name));
+        if (url.searchParams.get('sortType') === 'desc') {
+          rows.reverse();
+        }
+      }
 
       const page = offsetPage(rows, url);
 
@@ -311,9 +327,16 @@ const INCIDENT_FILTERS: Record<
  * GET /dataQuality/testCases/testCaseIncidentStatus/search/list. `latest=true`
  * keeps the newest status of each incident (`stateId`); status, test case,
  * assignee (by name) and `originEntityFQN` (the test case's table) filters
- * apply. Records every request.
+ * apply. With `includePermissions=true` the persona's permissions on each
+ * row's test case come back in `entityPermissions`, keyed by test case id, as
+ * the incident listing answers; `testCases` supplies the owners its
+ * conditional rules are evaluated against. Records every request.
  */
-export const serveIncidents = (statuses: TestCaseResolutionStatus[]) => {
+export const serveIncidents = (
+  statuses: TestCaseResolutionStatus[],
+  persona: Persona = ADMIN,
+  testCases: TestCase[] = []
+) => {
   const calls: URL[] = [];
   worker.use(
     http.get(
@@ -349,8 +372,25 @@ export const serveIncidents = (statuses: TestCaseResolutionStatus[]) => {
         const rows = candidates.filter(
           (status) => matchesParams(status) && inOrigin(status)
         );
+        const page = offsetPage(rows, url);
 
-        return HttpResponse.json(offsetPage(rows, url));
+        return HttpResponse.json(
+          url.searchParams.get('includePermissions') === 'true'
+            ? {
+                ...page,
+                entityPermissions: Object.fromEntries(
+                  page.data.map(({ testCaseReference }) => [
+                    testCaseReference?.id,
+                    permissionsFor(
+                      persona,
+                      ResourceEntity.TEST_CASE,
+                      testCases.find(({ id }) => id === testCaseReference?.id)
+                    ),
+                  ])
+                ),
+              }
+            : page
+        );
       }
     )
   );
@@ -834,4 +874,300 @@ export const serveTestCasePage = (
   );
 
   return server;
+};
+
+/** The server holds every parameter value as a string (`"true"`, not `true`). */
+const storedAsStrings = (testCase: TestCase): TestCase => ({
+  ...testCase,
+  parameterValues: testCase.parameterValues?.map(({ name, value }) => ({
+    name,
+    value: value === undefined ? value : String(value),
+  })),
+});
+
+/**
+ * POST, PATCH and DELETE /dataQuality/testCases. A created test case joins
+ * `testCases`, so a list served from that array (`serveTestCases`) shows it; a
+ * PATCH applies the JSON patch to it and a DELETE removes it, as
+ * TestCaseResource does. Records each created body, each patch and each
+ * DELETE's query string.
+ */
+export const serveTestCaseWrites = (
+  testCases: TestCase[],
+  definitions: TestDefinition[]
+) => {
+  const server = {
+    created: [] as CreateTestCase[],
+    patches: [] as PatchOperation[][],
+    deletes: [] as string[],
+  };
+  worker.use(
+    http.post('/api/v1/dataQuality/testCases', async ({ request }) => {
+      const body = (await request.json()) as CreateTestCase;
+      server.created.push(body);
+      const entityFQN = body.entityLink
+        .replace(/^<#E::table::/, '')
+        .replace(/>$/, '')
+        .replace('::columns::', '.');
+      const definition = definitions.find(
+        ({ fullyQualifiedName }) => fullyQualifiedName === body.testDefinition
+      );
+      const created: TestCase = storedAsStrings({
+        ...body,
+        id: uid('7e57ca5e', server.created.length),
+        fullyQualifiedName: `${entityFQN}.${body.name}`,
+        entityFQN,
+        // The server resolves the dimension's name to its reference.
+        dataQualityDimension: body.dataQualityDimension
+          ? reference(
+              { name: body.dataQualityDimension },
+              'dataQualityDimension'
+            )
+          : undefined,
+        testDefinition: reference(
+          { ...definition, name: body.testDefinition },
+          'testDefinition'
+        ),
+        testSuite: reference(makeBasicTestSuite(), 'testSuite'),
+        testSuites: [makeBasicTestSuite()],
+        deleted: false,
+      });
+      testCases.push(created);
+
+      return HttpResponse.json(created, { status: 201 });
+    }),
+    http.patch(
+      '/api/v1/dataQuality/testCases/:id',
+      async ({ params, request }) => {
+        const ops = (await request.json()) as PatchOperation[];
+        server.patches.push(ops);
+        const index = testCases.findIndex(({ id }) => id === params.id);
+        testCases[index] = storedAsStrings(
+          applyPatch(deepClone(testCases[index]), ops).newDocument
+        );
+
+        return HttpResponse.json(testCases[index]);
+      }
+    ),
+    http.delete('/api/v1/dataQuality/testCases/:id', ({ params, request }) => {
+      server.deletes.push(new URL(request.url).search);
+      const index = testCases.findIndex(({ id }) => id === params.id);
+      const [deleted] = testCases.splice(index, 1);
+
+      return HttpResponse.json(deleted);
+    })
+  );
+
+  return server;
+};
+
+/**
+ * The test suite pipelines. GET /services/ingestionPipelines lists the
+ * pipelines of the requested `testSuite`; POST creates one, which later lists
+ * show, with its service resolved from `suites` as the server resolves the
+ * reference; POST …/deploy/:id deploys it. Records each created body and each
+ * deployed id.
+ */
+export const serveTestSuitePipelines = (
+  suites: TestSuite[] = [],
+  pipelines: IngestionPipeline[] = []
+) => {
+  const server = {
+    created: [] as CreateIngestionPipeline[],
+    deployed: [] as string[],
+  };
+  worker.use(
+    http.get('/api/v1/services/ingestionPipelines', ({ request }) => {
+      const url = new URL(request.url);
+      const testSuite = url.searchParams.get('testSuite');
+      const rows = pipelines.filter(
+        (pipeline) =>
+          !testSuite || pipeline.service?.fullyQualifiedName === testSuite
+      );
+
+      return HttpResponse.json(cursorPage(rows, url));
+    }),
+    http.post('/api/v1/services/ingestionPipelines', async ({ request }) => {
+      const body = (await request.json()) as CreateIngestionPipeline;
+      server.created.push(body);
+      const suite = suites.find(({ id }) => id === body.service.id);
+      const service = suite ? reference(suite, 'testSuite') : body.service;
+      const created: IngestionPipeline = {
+        ...body,
+        domains: undefined,
+        id: uid('919e11e0', server.created.length),
+        fullyQualifiedName: `${service.fullyQualifiedName}.${body.name}`,
+        service,
+        deployed: false,
+        enabled: true,
+      };
+      pipelines.push(created);
+
+      return HttpResponse.json(created, { status: 201 });
+    }),
+    http.post(
+      '/api/v1/services/ingestionPipelines/deploy/:id',
+      ({ params }) => {
+        server.deployed.push(String(params.id));
+
+        return HttpResponse.json({ code: 200 });
+      }
+    )
+  );
+
+  return server;
+};
+
+/**
+ * One group of open incidents as GET …/testCaseIncidentStatus/incidentGroups
+ * returns it: a table group is keyed by FQN, any other by entity id.
+ */
+export const makeIncidentGroup = (
+  groupBy: IncidentGroupBy,
+  entity: Pick<
+    TestCaseIncidentGroup,
+    'id' | 'name' | 'fullyQualifiedName' | 'displayName'
+  >,
+  overrides: Partial<TestCaseIncidentGroup> = {}
+): TestCaseIncidentGroup => ({
+  ...entity,
+  groupBy,
+  incidentCount: 1,
+  statusCounts: [
+    {
+      status: GroupStatusTypes.Assigned,
+      count: overrides.incidentCount ?? 1,
+    },
+  ],
+  firstSeen: RESULT_TIMESTAMP,
+  lastSeen: RESULT_TIMESTAMP,
+  ...overrides,
+});
+
+/** A table group's FQN, any other group's entity id. */
+const incidentGroupKey = (group: TestCaseIncidentGroup) =>
+  group.groupBy === IncidentGroupBy.Table ? group.fullyQualifiedName : group.id;
+
+const GROUP_SEVERITY_RANK = (group: TestCaseIncidentGroup) =>
+  group.severity ? Number(group.severity.replace('Severity', '')) : 6;
+
+const GROUP_SORT: Record<
+  string,
+  (a: TestCaseIncidentGroup, b: TestCaseIncidentGroup) => number
+> = {
+  incidentCount: (a, b) => a.incidentCount - b.incidentCount,
+  // Severity1 is the worst, so descending puts it first.
+  severity: (a, b) => GROUP_SEVERITY_RANK(b) - GROUP_SEVERITY_RANK(a),
+  lastSeen: (a, b) => (a.lastSeen ?? 0) - (b.lastSeen ?? 0),
+};
+
+/**
+ * The grouped incident listing. GET …/incidentGroups answers the groups of
+ * the requested `groupBy`, narrowed by the repeatable `status` (a status the
+ * group counts) and `severity` (`none` is no severity) params and by `group`
+ * (a table group's FQN, any other's id), ordered by `sortField`/`sortType`
+ * (incident count by default) and paged by `page`/`limit`. GET
+ * …/testCaseIncidentStatus lists a group's incidents: those of `testCases`
+ * matching `originEntityFQN` (the test case's table), `testDefinition`,
+ * `testCaseFQN`, the `severity` list and the `testCaseResolutionStatusType`
+ * list. Records every request of both. Register it after `serveTestCasePage`,
+ * whose `/dataQuality/testCases/:id` read also matches the incident list.
+ */
+export const serveIncidentGroups = (
+  groups: TestCaseIncidentGroup[],
+  incidents: TestCaseResolutionStatus[] = [],
+  testCases: TestCase[] = []
+) => {
+  const server = { groupRequests: [] as URL[], incidentRequests: [] as URL[] };
+  const testCaseOf = (incident: TestCaseResolutionStatus) =>
+    testCases.find(({ id }) => id === incident.testCaseReference?.id);
+  worker.use(
+    http.get(
+      '/api/v1/dataQuality/testCases/testCaseIncidentStatus/incidentGroups',
+      ({ request }) => {
+        const url = new URL(request.url);
+        server.groupRequests.push(url);
+        const params = url.searchParams;
+        const statuses = params.getAll('status');
+        const severities = params.getAll('severity');
+        const key = params.get('group');
+        const keep: ((group: TestCaseIncidentGroup) => boolean)[] = [
+          (group) => group.groupBy === params.get('groupBy'),
+          (group) =>
+            !statuses.length ||
+            Boolean(
+              group.statusCounts?.some(({ status }) =>
+                statuses.includes(status)
+              )
+            ),
+          (group) =>
+            !severities.length || severities.includes(group.severity ?? 'none'),
+          (group) => key === null || incidentGroupKey(group) === key,
+        ];
+        const rows = groups.filter((group) =>
+          keep.every((test) => test(group))
+        );
+        rows.sort(GROUP_SORT[params.get('sortField') ?? 'incidentCount']);
+        if (params.get('sortType') !== 'asc') {
+          rows.reverse();
+        }
+        const limit = Number(params.get('limit') ?? 10);
+        const start = (Number(params.get('page') ?? 1) - 1) * limit;
+
+        return HttpResponse.json({
+          data: rows.slice(start, start + limit),
+          paging: { total: rows.length },
+        });
+      }
+    ),
+    http.get(
+      '/api/v1/dataQuality/testCases/testCaseIncidentStatus',
+      ({ request }) => {
+        const url = new URL(request.url);
+        server.incidentRequests.push(url);
+        const params = url.searchParams;
+        const matches = (value: string | undefined, param: string) =>
+          !params.has(param) || value === params.get(param);
+        const inList = (value: string | undefined, param: string) =>
+          !params.has(param) || csv(url, param).includes(value ?? 'none');
+        const keep: ((incident: TestCaseResolutionStatus) => boolean)[] = [
+          (incident) =>
+            matches(testCaseOf(incident)?.entityFQN, 'originEntityFQN'),
+          (incident) =>
+            matches(
+              testCaseOf(incident)?.testDefinition.fullyQualifiedName,
+              'testDefinition'
+            ),
+          (incident) =>
+            matches(testCaseOf(incident)?.fullyQualifiedName, 'testCaseFQN'),
+          (incident) => inList(incident.severity, 'severity'),
+          (incident) =>
+            inList(
+              incident.testCaseResolutionStatusType,
+              'testCaseResolutionStatusType'
+            ),
+        ];
+        const rows = incidents.filter((incident) =>
+          keep.every((test) => test(incident))
+        );
+
+        return HttpResponse.json({
+          data: rows,
+          paging: { total: rows.length },
+        });
+      }
+    )
+  );
+
+  return server;
+};
+
+/**
+ * A reload: unmounts the app and drops every cached query, so `mount` starts
+ * the page from its URL alone.
+ */
+export const remount = async (mount: () => Promise<unknown>) => {
+  await cleanup();
+  queryClient.clear();
+  await mount();
 };

@@ -3,15 +3,20 @@ package org.openmetadata.it.tests.alerts;
 import static org.openmetadata.schema.entity.events.SubscriptionDestination.SubscriptionCategory.EXTERNAL;
 
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.schema.api.events.AlertFilteringInput;
 import org.openmetadata.schema.api.events.CreateEventSubscription;
 import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.events.AlertType;
+import org.openmetadata.schema.entity.events.Argument;
+import org.openmetadata.schema.entity.events.ArgumentsInput;
+import org.openmetadata.schema.entity.events.Effect;
 import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.schema.entity.events.EventSubscriptionOffset;
 import org.openmetadata.schema.entity.events.SubscriptionDestination;
@@ -87,17 +92,60 @@ final class AlertFixtures {
       String name,
       String consumerClassName,
       List<SubscriptionDestination> destinations) {
-    CreateEventSubscription request =
-        new CreateEventSubscription()
-            .withName(ns.prefix(name))
-            .withAlertType(AlertType.NOTIFICATION)
-            .withResources(List.of(Entity.TABLE))
-            .withClassName(consumerClassName)
-            .withEnabled(true)
-            .withBatchSize(100)
-            .withPollInterval(ONE_DAY_SECONDS)
-            .withDestinations(destinations);
-    return stored(SdkClients.adminClient().eventSubscriptions().create(request).getId());
+    return created(ns, tableAlertRequest(ns, name, consumerClassName, destinations));
+  }
+
+  /** A table alert that matches only the events of {@code tableFqn}. */
+  static EventSubscription tableAlert(
+      TestNamespace ns,
+      String name,
+      String consumerClassName,
+      List<SubscriptionDestination> destinations,
+      String tableFqn) {
+    return created(
+        ns,
+        tableAlertRequest(ns, name, consumerClassName, destinations)
+            .withInput(onlyTables(List.of(tableFqn))));
+  }
+
+  /** Lets through only the events of these tables, so an alert reads no other test's events. */
+  static AlertFilteringInput onlyTables(List<String> tableFqns) {
+    // Mutable: the repository sorts filters in place when a test creates the alert in process.
+    return new AlertFilteringInput().withFilters(new ArrayList<>(List.of(onlyEntities(tableFqns))));
+  }
+
+  /** Lets through only the events of these entities, of whatever type. */
+  static ArgumentsInput onlyEntities(List<String> fqns) {
+    return new ArgumentsInput()
+        .withName("filterByFqn")
+        .withEffect(Effect.INCLUDE)
+        .withArguments(
+            new ArrayList<>(List.of(new Argument().withName("fqnList").withInput(fqns))));
+  }
+
+  private static CreateEventSubscription tableAlertRequest(
+      TestNamespace ns,
+      String name,
+      String consumerClassName,
+      List<SubscriptionDestination> destinations) {
+    return new CreateEventSubscription()
+        .withName(ns.prefix(name))
+        .withAlertType(AlertType.NOTIFICATION)
+        .withResources(List.of(Entity.TABLE))
+        .withClassName(consumerClassName)
+        .withEnabled(true)
+        .withBatchSize(100)
+        .withPollInterval(ONE_DAY_SECONDS)
+        .withDestinations(destinations);
+  }
+
+  // Tracked, so the alert is hard-deleted after the test: a leftover alert stays a scheduled job
+  // that
+  // reads every later event of its types.
+  private static EventSubscription created(TestNamespace ns, CreateEventSubscription request) {
+    EventSubscription alert = SdkClients.adminClient().eventSubscriptions().create(request);
+    ns.trackRoot(Entity.EVENT_SUBSCRIPTION, alert.getId());
+    return stored(alert.getId());
   }
 
   // Never from a cache: a test thread keeps what it read before, as any thread does.
@@ -131,6 +179,11 @@ final class AlertFixtures {
 
   static long offsetOf(UUID alertId) {
     return JsonUtils.readValue(position(alertId), EventSubscriptionOffset.class).getCurrentOffset();
+  }
+
+  /** The offset of the newest change event stored, by any test. */
+  static long latestOffset() {
+    return Entity.getCollectionDAO().changeEventDAO().getLatestOffset();
   }
 
   // Straight into the job store, for states no API call produces.

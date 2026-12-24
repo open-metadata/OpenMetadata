@@ -158,15 +158,6 @@ jest.mock('../../../../assets/svg/upstream.svg', () => ({
   ),
 }));
 
-jest.mock('../../../../assets/svg/ic-task-empty.svg', () => ({
-  __esModule: true,
-  ReactComponent: (props: React.SVGProps<SVGSVGElement>) => (
-    <svg data-testid="no-data-icon" {...props}>
-      <title>NoDataIcon</title>
-    </svg>
-  ),
-}));
-
 // Mock ErrorPlaceHolderNew component
 // Mock ERROR_PLACEHOLDER_TYPE enum
 jest.mock('../../../../enums/common.enum', () => ({
@@ -468,6 +459,19 @@ describe('LineageTabContent', () => {
       lineageCards.forEach((card) => {
         expect(card.querySelector('.lineage-item-header')).toBeInTheDocument();
         expect(card.querySelector('.lineage-card-content')).toBeInTheDocument();
+      });
+    });
+
+    it('should open lineage item links in a new tab without an opener', () => {
+      const { container } = render(<LineageTabContent {...defaultProps} />);
+
+      const links = container.querySelectorAll('.lineage-item-link');
+
+      expect(links.length).toBeGreaterThan(0);
+
+      links.forEach((link) => {
+        expect(link).toHaveAttribute('target', '_blank');
+        expect(link).toHaveAttribute('rel', 'noopener noreferrer');
       });
     });
 

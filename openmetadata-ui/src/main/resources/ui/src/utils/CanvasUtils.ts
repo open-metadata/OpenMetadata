@@ -28,6 +28,10 @@ import { EntityChildren } from '../interface/lineage.interface';
 import { getEdgePathData } from './EntityLineageEdgeUtils';
 import { getExportViewportForNodes } from './EntityLineageLayoutUtils';
 import { getEntityChildrenAndLabel } from './EntityLineageNodeUtils';
+import {
+  drawArchitectureLayerBandsUnder,
+  getArchitectureLayerBandsForExport,
+} from './Lineage/architectureLayerCanvas.utils';
 
 export interface BoundingBox {
   minX: number;
@@ -66,7 +70,7 @@ export function setupCanvas(
   return ctx;
 }
 
-const BASE_HEIGHT_ENTITY_TYPES: string[] = [
+const BASE_HEIGHT_ENTITY_TYPES: Set<string> = new Set([
   EntityType.METRIC,
   EntityType.DRIVE_SERVICE,
   EntityType.DATABASE_SERVICE,
@@ -79,7 +83,7 @@ const BASE_HEIGHT_ENTITY_TYPES: string[] = [
   EntityType.SEARCH_SERVICE,
   EntityType.SECURITY_SERVICE,
   EntityType.API_SERVICE,
-];
+]);
 
 const getBaseNodeHeightFromType = (
   entityType: string,
@@ -90,7 +94,7 @@ const getBaseNodeHeightFromType = (
 
   let baseHeight = childrenPresent ? NODE_HEIGHT_WITH_CHILDREN : NODE_HEIGHT;
 
-  if (BASE_HEIGHT_ENTITY_TYPES.includes(entityType)) {
+  if (BASE_HEIGHT_ENTITY_TYPES.has(entityType)) {
     baseHeight = NODE_BASE_HEIGHT;
   }
 
@@ -704,6 +708,9 @@ function drawEdgeArrowMarker(
   );
 }
 
+/** The colour drawEdgesForExport strokes every edge and arrow in, as [r, g, b]. */
+export const EXPORT_EDGE_RGB = [177, 177, 183] as const;
+
 export function drawEdgesForExport(
   edges: Edge[],
   nodeMap: Map<string, Node>,
@@ -746,7 +753,7 @@ export function drawEdgesForExport(
     }
 
     const isColumnLineage = edge.data?.isColumnLineage ?? false;
-    const strokeColor = 'rgb(177, 177, 183)';
+    const strokeColor = `rgb(${EXPORT_EDGE_RGB.join(', ')})`;
 
     ctx.strokeStyle = strokeColor;
     ctx.lineWidth = isColumnLineage ? 1 : 2;
@@ -792,7 +799,7 @@ export const getLineagePngExportOptions = (
     const nodeMap = new Map(nodes.map((node) => [node.id, node]));
     const { columnsInCurrentPages } = useLineageStore.getState();
 
-    return drawEdgesForExport(
+    const edgesCanvas = drawEdgesForExport(
       edges,
       nodeMap,
       viewport,
@@ -801,6 +808,16 @@ export const getLineagePngExportOptions = (
       padding,
       pixelRatio,
       columnsInCurrentPages
+    );
+
+    // The layer bands are drawn outside the captured viewport, so draw them
+    // here, under the edges, in the same frame.
+    return drawArchitectureLayerBandsUnder(
+      edgesCanvas,
+      getArchitectureLayerBandsForExport(nodes),
+      viewport,
+      padding,
+      pixelRatio
     );
   },
   // The canvases leave off-screen nodes out of the DOM. Mount them for the

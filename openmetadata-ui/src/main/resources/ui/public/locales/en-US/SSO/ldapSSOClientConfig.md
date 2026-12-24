@@ -371,12 +371,13 @@ $$section
 
 - **Definition:** Type of SSL truststore configuration for secure LDAP connections.
 - **Options:** TrustAll | JVMDefault | HostName | CustomTrustStore
+- **Default:** JVMDefault in the shipped configuration file
 - **Example:** CustomTrustStore
 - **Why it matters:** Determines how SSL certificates are validated.
 - **Note:**
   - **TrustAll:** Accept all certificates (unsafe for production)
   - **JVMDefault:** Use Java's default certificate store
-  - **HostName:** Verify hostname matching
+  - **HostName:** Use Java's default certificate store, and accept only the listed host names
   - **CustomTrustStore:** Use custom certificate store
 
 ### Trust Store Types:
@@ -392,8 +393,9 @@ $$
 $$section
 #### Hostname Verification $(id="hostNameConfig")
 
-- **Definition:** Hostname verification settings for SSL connections.
-- **Use case:** When certificate hostname doesn't match LDAP server hostname.
+- **Definition:** Accepts a certificate issued by a CA in Java's default trust store for one of the listed host names.
+- **Use case:** When the certificate's host name differs from the LDAP server host name, for example behind a load balancer.
+- **Note:** For self-signed or internal CA certificates, use Custom Trust Manager.
 $$
 
 $$section
@@ -417,20 +419,20 @@ $$section
 #### Verify Hostname $(id="verifyHostname")
 
 - **Definition:** Whether to verify the hostname in the certificate matches the LDAP server hostname.
-- **Default:** false
+- **Default:** `true` in the shipped configuration. If the value is left empty, the check is off.
 - **Example:** true
-- **Why it matters:** Prevents man-in-the-middle attacks by ensuring certificate hostname matches.
-- **Note:** Enable for production security
+- **Why it matters:** Ensures the certificate belongs to the LDAP server you connect to.
+- **Note:** Turn on in production
 $$
 
 $$section
 #### Examine Validity Dates $(id="examineValidityDates")
 
 - **Definition:** Check if certificates are within their valid date range.
-- **Default:** false
+- **Default:** `true` in the shipped configuration. If the value is left empty, the check is off.
 - **Example:** true
 - **Why it matters:** Prevents using expired or not-yet-valid certificates.
-- **Note:** Should be enabled in production
+- **Note:** Turn on in production
 $$
 
 $$section

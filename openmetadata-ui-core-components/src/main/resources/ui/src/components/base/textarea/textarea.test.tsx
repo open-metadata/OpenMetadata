@@ -13,7 +13,7 @@
 
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { TextAreaBase } from './textarea';
+import { TextArea, TextAreaBase } from './textarea';
 
 describe('TextAreaBase theme semantics', () => {
   it('draws the resize grip from the semantic border token', () => {
@@ -102,5 +102,23 @@ describe('TextAreaBase autoSize', () => {
 
     expect(textArea.style.height).toBe('');
     expect(textArea).not.toHaveClass('tw:resize-none');
+  });
+});
+
+describe('TextArea accessible name', () => {
+  it('names an unlabelled text area by its placeholder', () => {
+    render(<TextArea placeholder="Paste YAML" />);
+
+    expect(
+      screen.getByRole('textbox', { name: 'Paste YAML' })
+    ).toBeInTheDocument();
+  });
+
+  it('prefers the visible label over the placeholder', () => {
+    render(<TextArea label="Description" placeholder="Paste YAML" />);
+
+    expect(
+      screen.getByRole('textbox', { name: /^Description/ })
+    ).toBeInTheDocument();
   });
 });

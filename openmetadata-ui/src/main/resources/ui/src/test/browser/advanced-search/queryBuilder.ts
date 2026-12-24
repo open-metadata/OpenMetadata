@@ -151,21 +151,40 @@ export const fieldSelect = (index: number, depth = 0) =>
   );
 
 /**
+ * Somewhere outside a box to click, so it commits and closes its popup. The
+ * modal's title by default; a query builder outside the modal (such as a
+ * form's conditions) passes its own.
+ */
+export interface LeaveOption {
+  leave?: () => Locator;
+}
+
+/**
  * Picks a field, then (for nested groups such as Custom Properties) each
  * sub-level, starting at `from`.
  */
-export const pickField = async (index: number, path: string[], from = 0) => {
+export const pickField = async (
+  index: number,
+  path: string[],
+  from = 0,
+  { leave }: LeaveOption = {}
+) => {
   for (const [offset, label] of path.entries()) {
-    await pickOption(fieldSelect(index, from + offset), label);
+    await pickOption(fieldSelect(index, from + offset), label, { leave });
   }
 };
 
-export const pickOperator = (index: number, operator: string) =>
+export const pickOperator = (
+  index: number,
+  operator: string,
+  { leave }: LeaveOption = {}
+) =>
   pickOption(
     rule(index).getByTestId('advanced-search-operator-select'),
     operator,
     {
       filter: false,
+      leave,
     }
   );
 
@@ -358,6 +377,40 @@ export const openExplore = async (
   return screen;
 };
 
+/**
+ * Opens an Explore quick filter. Filters past the bar's cap wait under
+ * "More filters"; picking one there adds it to the bar and opens it.
+ */
+export const openQuickFilter = async (
+  testIdLabel: string,
+  menuLabel = testIdLabel
+) => {
+  const trigger = page.getByTestId(`search-dropdown-${testIdLabel}`);
+  const moreFilters = page.getByTestId('explore-more-filters');
+  // Wait for the bar's filter triggers (browse and tab search show different
+  // sets) before choosing: an instant check while Explore is still loading
+  // would send an on-bar filter to the menu. Only filter buttons count; the
+  // More filters trigger is a button too, and its label span has a
+  // search-dropdown- id.
+  await expect
+    .poll(
+      () =>
+        document.querySelectorAll(
+          '[data-testid="explore-quick-filters"] button[data-testid^="search-dropdown-"]'
+        ).length
+    )
+    .toBeGreaterThan(0);
+  if (trigger.query()) {
+    await userEvent.click(trigger.first());
+
+    return;
+  }
+  await userEvent.click(moreFilters);
+  await userEvent.click(
+    page.getByRole('menuitem', { name: menuLabel, exact: true })
+  );
+};
+
 const valueCell = (index: number) =>
   rule(index).getByTestId('advanced-search-value');
 
@@ -399,10 +452,11 @@ export const fillRule = async (
     field,
     operator,
     value,
-  }: { field: string; operator: string; value?: string }
+    leave = modalTitle,
+  }: { field: string; operator: string; value?: string } & LeaveOption
 ) => {
-  await pickField(index, [field]);
-  await pickOperator(index, operator);
+  await pickField(index, [field], 0, { leave });
+  await pickOperator(index, operator, { leave });
   if (value === undefined) {
     return;
   }
@@ -428,9 +482,7 @@ export const fillRule = async (
     await pickSuggestion(cell, value);
   }
   // Leave no popup open over the next control.
-  await userEvent.click(
-    modal().getByRole('heading', { includeHidden: true }).first()
-  );
+  await userEvent.click(leave());
 };
 
 /** The `query_filter` of the result search a `search` sent, parsed. */

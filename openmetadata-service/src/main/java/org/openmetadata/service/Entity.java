@@ -88,6 +88,7 @@ import org.openmetadata.service.util.ClasspathScanIndex;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.SharedInheritanceScope;
 
 @Slf4j
 public final class Entity {
@@ -236,6 +237,7 @@ public final class Entity {
   //
   public static final String AI_APPLICATION = "aiApplication";
   public static final String LLM_MODEL = "llmModel";
+  public static final String AI_SKILL = "aiSkill";
   public static final String PROMPT_TEMPLATE = "promptTemplate";
   public static final String AGENT_EXECUTION = "agentExecution";
   public static final String AI_GOVERNANCE_POLICY = "aiGovernancePolicy";
@@ -261,6 +263,7 @@ public final class Entity {
   //
   public static final String TABLE_COLUMN = "tableColumn";
   public static final String DASHBOARD_DATA_MODEL_COLUMN = "dashboardDataModelColumn";
+  public static final String TOPIC_FIELD = "topicField";
 
   //
   // Policy entity
@@ -649,7 +652,14 @@ public final class Entity {
   public static <T> T getEntityForInheritance(
       String entityType, UUID id, String fields, Include include) {
     EntityRepository<?> repo = Entity.getEntityRepository(entityType);
-    return (T) repo.getForInheritance(id, repo.getFields(fields), include);
+    final Fields parentFields = repo.getFields(fields);
+    return (T)
+        SharedInheritanceScope.load(
+            entityType,
+            id,
+            parentFields,
+            include,
+            () -> repo.getForInheritance(id, parentFields, include));
   }
 
   @SuppressWarnings("unchecked")
@@ -955,6 +965,7 @@ public final class Entity {
             TAG,
             CLASSIFICATION,
             AI_APPLICATION,
+            AI_SKILL,
             LLM_MODEL)
         .contains(entityType);
   }

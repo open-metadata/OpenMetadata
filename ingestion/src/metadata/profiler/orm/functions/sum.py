@@ -17,7 +17,7 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.functions import GenericFunction
 
 from metadata.profiler.metrics.core import CACHE
-from metadata.profiler.orm.registry import CustomTypes, Dialects
+from metadata.profiler.orm.registry import Dialects
 
 
 class SumFn(GenericFunction):
@@ -57,15 +57,18 @@ def _(element, compiler, **kw):
     return f"SUM(CAST({proc} AS NUMERIC))"
 
 
+@compiles(SumFn, Dialects.Exasol)
+def _(element, compiler, **kw):
+    """Exasol has no 32-bit integers to overflow, and a BIGINT cast would round DECIMAL and DOUBLE values"""
+    proc = compiler.process(element.clauses, **kw)
+    return f"SUM({proc})"
+
+
 @compiles(SumFn, Dialects.MySQL)
 def _(element, compiler, **kw):
-    """MySQL uses (UN)SIGNED INTEGER to cast to BIGINT
-    https://dev.mysql.com/doc/refman/8.0/en/cast-functions.html
-    """
+    """MySQL widens integer sums to DECIMAL natively, preserving signed and unsigned values."""
     proc = compiler.process(element.clauses, **kw)
-    if isinstance(element.type, CustomTypes.LARGEINT.value):
-        return f"SUM({proc})"
-    return f"SUM(CAST({proc} AS UNSIGNED INTEGER))"
+    return f"SUM({proc})"
 
 
 @compiles(SumFn, Dialects.Snowflake)
