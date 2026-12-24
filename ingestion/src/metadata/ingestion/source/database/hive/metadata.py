@@ -16,8 +16,10 @@ import traceback
 from collections.abc import Iterable
 from typing import cast
 
+from pydantic import BaseModel
 from pyhive.sqlalchemy_hive import HiveDialect
 from sqlalchemy import text
+from sqlalchemy.engine import Engine
 from sqlalchemy.engine.interfaces import ReflectedColumn
 from sqlalchemy.engine.reflection import Inspector
 
@@ -34,6 +36,7 @@ from metadata.generated.schema.metadataIngestion.workflow import (
     Source as WorkflowSource,
 )
 from metadata.ingestion.api.steps import InvalidSourceException
+from metadata.ingestion.connections.connection import BaseConnection
 from metadata.ingestion.connections.test_connections import raise_test_connection_exception
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.database.common_db_source import (
@@ -79,10 +82,10 @@ class HiveSource(CommonDbSourceService):
 
     service_connection: HiveConnection
 
-    def _select_engine(self, connection, service_connection):
+    def _select_engine(self, connection: BaseConnection | None, service_connection: BaseModel) -> Engine:
         # Metadata extraction reads the catalog in bulk from the metastore
         # when configured; profiler/data quality keep the HiveServer2 client.
-        metastore = connection.metastore_client if connection is not None else None
+        metastore = connection.metastore_client if isinstance(connection, HiveConnectionHandler) else None
         return metastore if metastore is not None else super()._select_engine(connection, service_connection)
 
     def test_connection(self) -> None:

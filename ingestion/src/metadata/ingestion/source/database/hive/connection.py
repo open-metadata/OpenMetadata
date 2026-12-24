@@ -13,10 +13,11 @@
 Source connection handler
 """
 
+from collections.abc import Callable
 from copy import deepcopy
 from enum import Enum
-from functools import singledispatch
-from typing import Any
+from functools import partial, singledispatch
+from typing import Any, cast
 from urllib.parse import quote_plus
 
 from pydantic import ValidationError
@@ -38,7 +39,6 @@ from metadata.generated.schema.entity.services.connections.database.postgresConn
     PostgresConnection,
 )
 from metadata.generated.schema.entity.services.connections.testConnectionResult import (
-    StatusType,
     TestConnectionResult,
 )
 from metadata.ingestion.connections.builders import (
@@ -50,10 +50,14 @@ from metadata.ingestion.connections.builders import (
 )
 from metadata.ingestion.connections.connection import BaseConnection
 from metadata.ingestion.connections.test_connections import (
+    SourceConnectionException,
+    db_schema_test_fn,
     test_connection_db_schema_sources,
+    test_connection_steps,
 )
 from metadata.ingestion.models.custom_pydantic import _CustomSecretStr
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
+from metadata.ingestion.source.connections_utils import kill_active_connections
 from metadata.ingestion.source.database.hive.custom_hive_connection import (
     CustomHiveConnection,
 )
@@ -198,41 +202,49 @@ class HiveConnection(BaseConnection[HiveConnectionConfig, Engine]):
         Test connection. This can be executed either as part
         of a metadata workflow or during an Automation Workflow
         """
-        result = test_connection_db_schema_sources(
+        if automation_workflow is None:
+            # Callers without an automation workflow (profiler,
+            # auto-classification) read table data from HiveServer2 only.
+            # Metadata and lineage ingestion validate the metastore through
+            # test_metastore_connection instead, so nothing here may depend
+            # on the metastore.
+            return test_connection_db_schema_sources(
+                metadata=metadata,
+                engine=self.client,
+                service_connection=self.service_connection,
+                automation_workflow=automation_workflow,
+                timeout_seconds=timeout_seconds,
+            )
+        # The UI test saves one run per automation workflow, so every step
+        # runs on HiveServer2 and then on the metastore inside that single
+        # run; a second run would overwrite the first run's steps.
+        test_fn = {
+            name: partial(self._run_on_both_engines, name, step)
+            for name, step in db_schema_test_fn(self.client, self.service_connection).items()
+        }
+        result = test_connection_steps(
             metadata=metadata,
-            engine=self.client,
-            service_connection=self.service_connection,
+            test_fn=test_fn,
+            service_type=self.service_connection.type.value,
             automation_workflow=automation_workflow,
             timeout_seconds=timeout_seconds,
         )
-        if automation_workflow is not None:
-            # Automation workflow results are persisted per run by
-            # test_connection_db_schema_sources, so a second run would
-            # overwrite the HiveServer2 steps in the UI. Validating the
-            # metastore there needs definition steps of its own; until then
-            # the UI path validates HiveServer2, which it never contacted
-            # before this fix, and ingestion validates both. Return before
-            # reading metastore_client so building that engine (which can
-            # fetch IAM credentials) cannot fail a saved HiveServer2 result.
-            return result
-        metastore = self.metastore_client
-        if metastore is None:
-            return result
-        # A configured metastore is a second live endpoint; a green
-        # HiveServer2 result must not hide a broken metastore (or vice versa).
-        metastore_result = test_connection_db_schema_sources(
-            metadata=metadata,
-            engine=metastore,
-            service_connection=self.service_connection,
-            automation_workflow=automation_workflow,
-            timeout_seconds=timeout_seconds,
-        )
-        for step in metastore_result.steps or []:
-            step.name = f"{step.name} (metastore)"
-        result.steps = [*(result.steps or []), *(metastore_result.steps or [])]
-        if StatusType.Failed in (result.status, metastore_result.status):
-            result.status = StatusType.Failed
+        kill_active_connections(self.client)
+        if self._metastore_client is not None:
+            kill_active_connections(self._metastore_client)
         return result
+
+    def _run_on_both_engines(self, step_name: str, hiveserver2_step: Callable[[], object]) -> None:
+        hiveserver2_step()
+        if get_validated_metastore_connection(self.service_connection.metastoreConnection) is None:
+            return
+        try:
+            # Built inside the step so an engine that cannot be built (for
+            # example an IAM failure) fails the step instead of the run.
+            metastore = cast("Engine", self.metastore_client)
+            db_schema_test_fn(metastore, self.service_connection)[step_name]()
+        except Exception as exc:
+            raise SourceConnectionException(f"Hive metastore: {exc}") from exc
 
 
 def get_validated_metastore_connection(

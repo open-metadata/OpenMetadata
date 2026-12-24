@@ -1,12 +1,14 @@
 # The Hive client is HiveServer2, and a configured metastore serves only metadata extraction
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-14 (initial)
+- **Revisions:** v1 2026-12-14 (initial); v2 2026-12-24 (test-connection validation per caller:
+  lineage metastore-only, profiler HiveServer2-only, UI both engines in one run)
 - **Deciders:** Sai Harsha Vinay Kudikala
 - **Guard:** `HiveUnitTest.test_get_client_with_mysql_connection_object`,
   `HiveUnitTest.test_hive_source_extracts_and_validates_only_the_metastore`,
-  `HiveUnitTest.test_test_connection_validates_both_engines`,
-  `HiveUnitTest.test_test_connection_automation_workflow_validates_only_hiveserver2`
+  `HiveUnitTest.test_test_connection_without_automation_workflow_validates_only_hiveserver2`,
+  `HiveUnitTest.test_test_connection_automation_workflow_validates_both_engines_in_one_run`,
+  `HiveUnitTest.test_hive_lineage_validates_only_the_metastore`
 - **Related:** #40602, #40606
 
 ## Context
@@ -27,20 +29,26 @@ against the catalog database instead of HiveServer2.
   `CommonDbSourceService._select_engine` override, falling back to the default client when no
   metastore is configured.
 - Test-connection validation follows the engine each caller actually uses. Metadata ingestion
-  (`HiveSource.test_connection`) validates only the metastore when one is configured, so it
-  does not depend on HiveServer2. The UI automation path validates only HiveServer2, because
-  its results are persisted per run and a second validation run would overwrite the HiveServer2
-  steps; validating the metastore there needs definition steps of its own. Every other caller
-  of `HiveConnection.test_connection` validates both engines, so a green result for one cannot
-  hide a broken other.
+  (`HiveSource.test_connection`) and lineage ingestion (`HiveLineageSource.test_connection`,
+  which reads view definitions from OpenMetadata) validate only the metastore when one is
+  configured, so neither depends on HiveServer2. Callers of `HiveConnection.test_connection`
+  without an automation workflow (profiler, auto-classification) validate only HiveServer2,
+  the engine they read table data from, so they do not depend on the metastore. The UI
+  automation path validates both: its results are persisted per run and a second validation
+  run would overwrite the first run's steps, so each definition step runs on HiveServer2 and
+  then on the metastore inside the single saved run, with metastore errors prefixed
+  `Hive metastore:` and the metastore engine built inside the step so a build failure fails
+  that step instead of the run.
 
 ## Consequences
 
 - Configuring a metastore no longer changes where data-plane queries run; it only changes
   where metadata extraction reads from.
 - A Hive deployment with a metastore has two live endpoints, and each is validated by the
-  caller that depends on it. The UI test connection does not yet prove the metastore works;
-  revisit when the metastore gets its own test-connection definition steps.
+  caller that depends on it: metadata and lineage ingestion prove the metastore, profiler and
+  auto-classification prove HiveServer2, and the UI test connection proves both in one saved
+  run, so a wrong metastore password fails the UI test instead of surfacing at the next
+  metadata ingestion.
 - A new consumer must choose its engine explicitly: `client` for table data,
   `metastore_client` for catalog reads. Defaulting a catalog reader to `client`, or a
   data-plane reader to the metastore, reintroduces the original bug.

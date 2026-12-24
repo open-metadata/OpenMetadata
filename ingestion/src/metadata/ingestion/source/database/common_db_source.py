@@ -60,6 +60,7 @@ from metadata.generated.schema.type.basic import (
     SourceUrl,
 )
 from metadata.ingestion.api.models import Either
+from metadata.ingestion.connections.connection import BaseConnection
 from metadata.ingestion.connections.session import create_and_bind_thread_safe_session
 from metadata.ingestion.models.ometa_classification import OMetaTagAndClassification
 from metadata.ingestion.models.patch_request import PatchedEntity, PatchRequest
@@ -195,7 +196,7 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
         self.context.set_threads(self.source_config.threads)
         super().__init__()
 
-    def _select_engine(self, connection, service_connection) -> Engine:
+    def _select_engine(self, connection: BaseConnection | None, service_connection: BaseModel) -> Engine:
         """Engine for metadata extraction. Sources with a separate metadata
         endpoint (e.g. Hive metastore) override this; the connection's default
         client stays the data-plane engine for profiler/data quality."""
