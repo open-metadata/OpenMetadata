@@ -256,21 +256,6 @@ export const getUniqueLineageNodes = (lineage: EntityLineageResponse) =>
     'id'
   );
 
-// A graph large enough for a preview is far too tall to fit at the minimum
-// zoom, so after a preview the view keeps the zoom the preview fitted and
-// follows the root to where the whole layout placed it.
-export const getRecenterAfterLayout = (
-  recenter: string | boolean | undefined,
-  isPreviewDrawn: boolean,
-  layoutedNodes: Node[]
-) => {
-  const rootFqn: string | undefined = layoutedNodes.find(
-    (node) => node.data?.isRootNode
-  )?.data.node.fullyQualifiedName;
-
-  return isPreviewDrawn && recenter === true && rootFqn ? rootFqn : recenter;
-};
-
 export type PendingRedraw = {
   lineageData: EntityLineageResponse;
   recenter?: string | boolean;

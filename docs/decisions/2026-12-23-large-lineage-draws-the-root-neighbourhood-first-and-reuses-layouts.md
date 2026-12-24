@@ -41,14 +41,15 @@ second later, and stops when the last layout is drawn.
   It runs on its own worker, so `layoutGraph` callers (Lineage map, knowledge graph) are never ended.
   A cancelled layout is not an error: it logs nothing and leaves the layer columns alone.
   `redrawLineage` also drops a layout that finishes after a newer redraw started.
-- After a preview, the whole layout keeps the preview's zoom and centres on the root instead of
-  fitting the graph: a graph that needs a preview is far too tall to fit at the minimum zoom (2,551
-  nodes stand 440,000 px tall), and fitting it showed neither the root nor the preview's area.
+- The preview is fitted to the view, and the whole layout is fitted again once it is drawn, as on
+  a graph small enough for one pass. Users asked for the whole lineage in view, so we kept that over
+  keeping the root in view.
 - ELK routes edges as `POLYLINE`. React Flow draws the edges and reads only node positions;
   orthogonal routing spent about half of a dense graph's time on bends and widened the gap between
-  layers to over 10,000 px on an 800-node multi-parent graph (polyline: 2,400-3,600 px). On small
-  graphs polyline adds a slope allowance to the 280 px gap (680 → 796 px between node origins in the
-  10-pair fixture).
+  layers to over 10,000 px on an 800-node multi-parent graph (polyline: 2,400-3,600 px).
+- Polyline widens a gap with its steepest edge instead: a 2,551-node fan-in put the root 8,800 px
+  right of its parents, past the edge of a fitted view. Columns are therefore placed at ELK's
+  column order with a fixed 280 px gap (680 px between node origins), on every graph shape.
 
 ## Consequences
 A large graph shows its neighbourhood within about 2 s and the rest fills in when the worker

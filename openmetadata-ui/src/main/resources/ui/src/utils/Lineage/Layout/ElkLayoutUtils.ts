@@ -211,6 +211,26 @@ const GROUPED_LAYOUT_OPTIONS: LayoutOptions = {
 
 type Layout = { nodes: Node[]; edges: Edge[] };
 
+/** Gap between columns, as ELK's `nodeNodeBetweenLayers`. */
+const COLUMN_GAP = 280;
+
+/**
+ * Maps each column's ELK x to a fixed spacing. React Flow draws its own edges,
+ * but ELK's polyline router widens a gap with the steepest edge crossing it:
+ * a 2,500-node fan-in put the root 11,000 px right of its parents, past the
+ * edge of a fitted view.
+ */
+const getColumnX = (children: ElkNode[]) => {
+  const xs = [...new Set(children.map((n) => Math.round(n.x ?? 0)))].sort(
+    (a, b) => a - b
+  );
+  const columnXs = new Map(
+    xs.map((x, column) => [x, xs[0] + column * (NODE_WIDTH + COLUMN_GAP)])
+  );
+
+  return (x = 0) => columnXs.get(Math.round(x)) ?? x;
+};
+
 /**
  * Whether `error` is ELKUtil's `LayoutCancelledError`, checked by name so this
  * module does not import ELKUtil eagerly.
@@ -285,10 +305,13 @@ export const getELKLayoutedElements = async (
       partitions ? GROUPED_LAYOUT_OPTIONS : undefined
     );
 
+    const children = layoutedGraph?.children ?? [];
+    const columnX = getColumnX(children);
+
     return new Map(
-      (layoutedGraph?.children ?? []).map((n) => [
+      children.map((n) => [
         n.id,
-        { x: n.x ?? 0, y: n.y ?? 0, height: n.height },
+        { x: columnX(n.x), y: n.y ?? 0, height: n.height },
       ])
     );
   };

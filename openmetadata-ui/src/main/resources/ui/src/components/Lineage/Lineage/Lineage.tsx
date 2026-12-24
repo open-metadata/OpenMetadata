@@ -149,7 +149,6 @@ import {
   computeUniqueNodes,
   getDirectionalDepthConfig,
   getLineageFetchKey,
-  getRecenterAfterLayout,
   getTracedNodeIds,
   getUniqueLineageNodes,
   mapNodesByFqn,
@@ -548,12 +547,10 @@ export const Lineage = ({
 
       setIsRepositioning(true);
 
-      let isPreviewDrawn = false;
       const drawPreview = (preview: { nodes: Node[]; edges: Edge[] }) => {
         if (!isLatestRedraw()) {
           return;
         }
-        isPreviewDrawn = true;
         setNodes(preview.nodes);
         setEdges(preview.edges);
         recenterLineage(
@@ -593,7 +590,7 @@ export const Lineage = ({
       setColumnsHavingLineage(columnsLineageSet);
 
       await recenterLineage(
-        getRecenterAfterLayout(recenter, isPreviewDrawn, visibleNodes),
+        recenter,
         visibleNodes,
         activeReactFlowInstance,
         zoomValue

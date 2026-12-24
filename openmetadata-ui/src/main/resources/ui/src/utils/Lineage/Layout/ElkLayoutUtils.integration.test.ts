@@ -80,11 +80,15 @@ const columnOrder = (nodes: Node[], memberIds: Set<string>) =>
 const ELK_LAYOUT_TIMEOUT_MS = 30000;
 
 /** 631 nodes in columns of 30, 150 and 450, each with 1-3 parents. */
-const buildMultiParentGraph = () => {
+const buildMultiParentGraph = ({ upstream = false } = {}) => {
   const pad = (index: number) => String(index).padStart(3, '0');
   const root = 'svc.db.root';
+  const prefix = upstream ? 'u' : 'd';
   const column = (depth: number, size: number) =>
-    Array.from({ length: size }, (_, i) => `svc.db.d${depth}_${pad(i)}`);
+    Array.from(
+      { length: size },
+      (_, i) => `svc.db.${prefix}${depth}_${pad(i)}`
+    );
   const columns = [column(1, 30), column(2, 150), column(3, 450)];
   const parentsOf = new Map<string, string[]>(
     columns[0].map((id) => [id, [root]])
@@ -102,7 +106,9 @@ const buildMultiParentGraph = () => {
     );
   });
   const edges = [...parentsOf].flatMap(([child, parents]) =>
-    parents.map((parent) => edge(parent, child))
+    parents.map((parent) =>
+      upstream ? edge(child, parent) : edge(parent, child)
+    )
   );
 
   return { root, columns, parentsOf, edges };
@@ -250,6 +256,13 @@ describe('createNodes + getELKLayoutedElements ordering', () => {
       );
 
       expect(Date.now() - startedAt).toBeLessThan(15000);
+
+      // ELK's polyline router put the root 8,800 px right of its parents.
+      const columnXs = [
+        ...new Set(layouted.map((node) => node.position.x)),
+      ].sort((a, b) => a - b);
+
+      expect(columnXs).toEqual([0, 1, 2].map((i) => columnXs[0] + i * 680));
       expect(columnOrder(layouted, new Set(parents))).toEqual(parents);
       expect(
         columnOrder(layouted, new Set(parents.flatMap(childrenOf)))
@@ -448,6 +461,53 @@ describe('getELKLayoutedElements on a redraw and on a large graph', () => {
       await expect(newer).resolves.toMatchObject({
         nodes: [{ id: root }, { id: 'svc.db.new' }],
       });
+    },
+    ELK_LAYOUT_TIMEOUT_MS
+  );
+
+  it(
+    'draws the nearest layers on both sides of the root first',
+    async () => {
+      const downstream = buildMultiParentGraph();
+      const upstream = buildMultiParentGraph({ upstream: true });
+      const { root } = downstream;
+      const nodes = createNodes(
+        shuffle(
+          [root, ...downstream.columns.flat(), ...upstream.columns.flat()].map(
+            table
+          )
+        ),
+        [],
+        root,
+        new Map(),
+        new Map()
+      );
+      const previews: { nodes: Node[]; edges: Edge[] }[] = [];
+
+      await getELKLayoutedElements(
+        nodes,
+        [...downstream.edges, ...upstream.edges],
+        new Map(),
+        (preview) => previews.push(preview)
+      );
+
+      expect(previews).toHaveLength(1);
+
+      const shown = previews[0].nodes.filter((node) => !node.hidden);
+      const xOf = (id: string) =>
+        shown.find((node) => node.id === id)?.position.x ?? Number.NaN;
+
+      expect(new Set(shown.map((node) => node.id))).toEqual(
+        new Set([
+          root,
+          ...downstream.columns[0],
+          ...downstream.columns[1],
+          ...upstream.columns[0],
+          ...upstream.columns[1],
+        ])
+      );
+      expect(xOf(upstream.columns[0][0])).toBeLessThan(xOf(root));
+      expect(xOf(downstream.columns[0][0])).toBeGreaterThan(xOf(root));
     },
     ELK_LAYOUT_TIMEOUT_MS
   );
