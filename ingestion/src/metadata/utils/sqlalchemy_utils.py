@@ -36,7 +36,7 @@ def compile_literal_sql(
         statement.compile(
             dialect=dialect,
             schema_translate_map=schema_translate_map,
-            render_schema_translate=True,
+            render_schema_translate=schema_translate_map is not None,
             compile_kwargs={"literal_binds": True},
         )
     )
