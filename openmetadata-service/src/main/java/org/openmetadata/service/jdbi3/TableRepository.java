@@ -1119,13 +1119,7 @@ public class TableRepository extends EntityRepository<Table> {
     if (systemProfiles != null && !systemProfiles.isEmpty()) {
       try (var ignored = phase("tableProfileDataStoreSystem")) {
         for (SystemProfile systemProfile : createTableProfile.getSystemProfile()) {
-          entityProfile =
-              new EntityProfile()
-                  .withProfileData(systemProfile)
-                  .withId(UUID.randomUUID())
-                  .withProfileType(CreateEntityProfile.ProfileTypeEnum.SYSTEM)
-                  .withTimestamp(systemProfile.getTimestamp())
-                  .withEntityReference(table.getEntityReference());
+          entityProfile = systemEntityProfile(table, systemProfile);
           // system metrics timestamp is the one of the operation. We'll need to
           // update the entry if it already exists in the database
           String storedSystemProfile =
@@ -1156,6 +1150,37 @@ public class TableRepository extends EntityRepository<Table> {
     // Profiles are time-series rows that no entity hook sees; the graph carries the latest one.
     RdfUpdater.updateEntity(table);
     return table.withProfile(createTableProfile.getTableProfile());
+  }
+
+  static EntityProfile systemEntityProfile(Table table, SystemProfile profile) {
+    return new EntityProfile()
+        .withProfileData(profile)
+        .withId(UUID.randomUUID())
+        .withProfileType(CreateEntityProfile.ProfileTypeEnum.SYSTEM)
+        .withTimestamp(profile.getTimestamp())
+        .withEntityReference(table.getEntityReference());
+  }
+
+  public void stageSystemProfiles(
+      UUID tableId, UUID scanId, int batch, List<SystemProfile> profiles) {
+    var scan = new TableSystemProfileScan(tableId.toString(), scanId);
+    daoCollection.useTransaction(
+        dao -> {
+          lockProfileTable(dao, tableId);
+          scan.stage(dao.entityExtensionTimeSeriesDao(), batch, profiles);
+        });
+  }
+
+  public void publishSystemProfiles(UUID tableId, UUID scanId, int batchCount) {
+    var scan = new TableSystemProfileScan(tableId.toString(), scanId);
+    daoCollection.useTransaction(
+        dao -> scan.publish(dao, lockProfileTable(dao, tableId), batchCount));
+  }
+
+  private static Table lockProfileTable(CollectionDAO dao, UUID tableId) {
+    // Lock before the first consistent read so a waiting retry sees the committed receipt.
+    var tables = dao.tableDAO();
+    return tables.jsonToEntity(tables.findJsonByIdForUpdate(tableId, NON_DELETED), tableId);
   }
 
   private void validateProfilerTimestamps(CreateTableProfile createTableProfile) {
@@ -2050,6 +2075,7 @@ public class TableRepository extends EntityRepository<Table> {
   }
 
   private void cleanupTable(String deletedBy, Table table, Set<UUID> referrersBeingDeleted) {
+    daoCollection.entityExtensionTimeSeriesDao().deleteSystemProfileScans(table.getId().toString());
     deleteResidualTestCases(table, deletedBy);
     deleteResidualExecutableTestSuite(table, deletedBy);
     dropConstraintsReferringToDeletedTable(deletedBy, table, referrersBeingDeleted);

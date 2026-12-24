@@ -43,6 +43,7 @@ from metadata.generated.schema.tests.customMetric import (
     CustomMetric as CustomMetricEntity,  # noqa: TC001
 )
 from metadata.generated.schema.type.basic import ProfileSampleType, Timestamp
+from metadata.ingestion.models.profile_data import SystemProfileScan
 from metadata.profiler.api.models import ProfilerResponse, ThreadPoolMetrics
 from metadata.profiler.constants import COLUMN_COUNT, CREATE_DATETIME, SIZE_IN_BYTES
 from metadata.profiler.interface.profiler_interface import ProfilerInterface  # noqa: TC001
@@ -121,7 +122,9 @@ class Profiler(Generic[TMetric]):
         # Initialize profiler results
         self._table_results: dict[str, Any] = {}
         self._column_results: dict[str, Any] = {}
-        self._system_results: list[dict] | None = []
+        self.defer_system = False
+        self._empty_system_scan = False
+        self._system_results: SystemProfileScan | list[SystemProfile] | None = None
 
         # We will get columns from the property
         self._columns: list[Column] | None = None
@@ -192,8 +195,8 @@ class Profiler(Generic[TMetric]):
             return {include_col.columnName for include_col in self.include_columns}
         return {}
 
-    def _check_profile_and_handle(self, profile: CreateTableProfileRequest) -> CreateTableProfileRequest:
-        """Return the profile if it contains data, otherwise raise.
+    def _check_profile_and_handle(self, profile: CreateTableProfileRequest) -> CreateTableProfileRequest | None:
+        """Omit an empty ordinary profile when a completed system scan can be published independently.
 
         Args:
             profile (CreateTableProfileRequest): profile data
@@ -205,13 +208,16 @@ class Profiler(Generic[TMetric]):
             CreateTableProfileRequest: the validated profile data
         """
         for attrs, val in profile.tableProfile:
-            if attrs not in {"timestamp", "profileSample", "profileSampleType"} and val is not None:
+            if attrs not in {"timestamp", "profileSample", "profileSampleType", "executionSource"} and val is not None:
                 return profile
 
         for col_element in profile.columnProfile:
             for attrs, val in col_element:
-                if attrs not in {"timestamp", "name"} and val is not None:
+                if attrs not in {"timestamp", "name", "executionSource"} and val is not None:
                     return profile
+
+        if self.defer_system or self._empty_system_scan or isinstance(self._system_results, SystemProfileScan):
+            return None
 
         raise RuntimeError(
             f"No profile data computed for {self.profiler_interface.table_entity.fullyQualifiedName.root}"
@@ -348,7 +354,7 @@ class Profiler(Generic[TMetric]):
                     column=None,  # column name
                     table=self.table,  # table name
                 )
-                for system_metric in system_metrics
+                for system_metric in {metric.name(): metric for metric in system_metrics}.values()
             ]
 
         return []
@@ -429,20 +435,54 @@ class Profiler(Generic[TMetric]):
     def profile_entity(self) -> None:
         """Get all the metrics for a given table"""
         table_metrics = self._prepare_table_metrics()
-        system_metrics = self._prepare_system_metrics()
-        column_metrics = self._prepare_column_metrics()
+        system_metrics = [] if self.defer_system else self._prepare_system_metrics()
+        column_metrics = MetricFilter.filter_empty_metrics(self._prepare_column_metrics())
 
         all_metrics = [
             *system_metrics,
             *table_metrics,
             *column_metrics,
         ]
-        profile_results = self.profiler_interface.get_all_metrics(
-            all_metrics,
-        )
+        if not all_metrics and self.defer_system:
+            return
+        profile_results = self.profiler_interface.get_all_metrics(all_metrics)
         self._table_results = profile_results["table"]
         self._column_results = profile_results["columns"]
-        self._system_results = profile_results.get("system")
+        system = profile_results.get("system")
+        if (
+            system is not None
+            and not isinstance(system, SystemProfileScan)
+            and self.profiler_interface.stage_system_profiles
+        ):
+            system = self.profiler_interface.ometa_client.stage_system_profiles(
+                self.profiler_interface.table_entity, system
+            )
+        self._empty_system_scan = (
+            bool(system_metrics)
+            and not table_metrics
+            and not column_metrics
+            and "system" in profile_results
+            and system is None
+        )
+        self._system_results = system
+
+    def process_deferred_system(self) -> ProfilerResponse | None:
+        """Collect only the pending scan. Ordinary metrics already went to the sink."""
+        metrics = self._prepare_system_metrics()
+        if not metrics:
+            raise RuntimeError("No system metric available for deferred scan")
+        results = self.profiler_interface.get_all_metrics(metrics)
+        if "system" not in results:
+            if not self.profiler_interface.status.failures:
+                raise RuntimeError("Deferred system scan did not complete")
+            return None
+        scan = results["system"]
+        if scan is None:
+            logger.info("No system events for %s", self.profiler_interface.table_entity.fullyQualifiedName)
+            return None
+        if not isinstance(scan, SystemProfileScan):
+            raise TypeError("Deferred system scan did not return a staged scan")
+        return ProfilerResponse(table=self.profiler_interface.table_entity, profile=None, system_profile_scan=scan)
 
     def compute_metrics(self) -> Profiler:
         """Run the whole profiling using multithreading"""
@@ -463,12 +503,12 @@ class Profiler(Generic[TMetric]):
         logger.debug(f"Computing profile metrics for {self.profiler_interface.table_entity.fullyQualifiedName.root}...")
         self.compute_metrics()
 
-        profile = self.get_profile()
-        self._check_profile_and_handle(profile)
+        profile = self._check_profile_and_handle(self.get_profile())
 
         table_profile = ProfilerResponse(
             table=self.profiler_interface.table_entity,
             profile=profile,
+            system_profile_scan=self._system_results if isinstance(self._system_results, SystemProfileScan) else None,
         )
 
         return table_profile  # noqa: RET504
@@ -536,15 +576,12 @@ class Profiler(Generic[TMetric]):
                 customMetrics=self._table_results.get("customMetrics"),
             )
 
-            if self._system_results:
-                system_profile = [SystemProfile.model_validate(system_result) for system_result in self._system_results]
-            else:
-                system_profile = None
-
             return CreateTableProfileRequest(
                 tableProfile=table_profile,
                 columnProfile=column_profile,
-                systemProfile=system_profile,
+                systemProfile=None
+                if isinstance(self._system_results, SystemProfileScan)
+                else self._system_results or None,
             )
 
         except ValidationError as err:

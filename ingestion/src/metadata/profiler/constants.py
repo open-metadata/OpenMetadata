@@ -16,6 +16,7 @@ from metadata.generated.schema.entity.data.table import DataType
 BINARY_DATA_TYPES = frozenset({DataType.BINARY, DataType.VARBINARY, DataType.BLOB, DataType.BYTES, DataType.BYTEA})
 PROFILER_DATA_TYPE_KEY = "openmetadata.profiler.data_type"
 
+MAX_THREADS = 20
 ROW_COUNT = "rowCount"
 COLUMN_COUNT = "columnCount"
 COLUMN_NAMES = "columnNames"
