@@ -13,6 +13,8 @@
 
 package org.openmetadata.service.clients.pipeline.k8s;
 
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.annotations.VisibleForTesting;
@@ -77,6 +79,7 @@ import org.openmetadata.schema.security.ssl.ValidateSSLClientConfig;
 import org.openmetadata.schema.security.ssl.VerifySSL;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.PipelineServiceClientInterface;
+import org.openmetadata.sdk.exception.IngestionRunnerUnavailableException;
 import org.openmetadata.sdk.exception.PipelineServiceClientException;
 import org.openmetadata.service.clients.pipeline.PipelineServiceClient;
 import org.openmetadata.service.clients.pipeline.config.WorkflowConfigBuilder;
@@ -100,6 +103,7 @@ import org.slf4j.MDC;
 public class K8sPipelineClient extends PipelineServiceClient {
 
   private static final String PLATFORM = "Kubernetes";
+  private static final String SUSPEND = "suspend";
 
   // K8s resource naming prefixes
   private static final String CONFIG_MAP_PREFIX = "om-config-";
@@ -712,7 +716,9 @@ public class K8sPipelineClient extends PipelineServiceClient {
 
       if (!errors.isEmpty()) {
         LOG.warn("Errors during pipeline deletion [correlationId={}]: {}", correlationId, errors);
-        return buildResponse(500, "Pipeline deleted with errors: " + String.join("; ", errors));
+        // The repository handles only this exception; a failure response read as a success.
+        throw new IngestionRunnerUnavailableException(
+            "Pipeline deleted with errors: " + String.join("; ", errors));
       }
 
       LOG.info("Pipeline deleted successfully [correlationId={}]", correlationId);
@@ -766,8 +772,10 @@ public class K8sPipelineClient extends PipelineServiceClient {
           spec = new HashMap<>(spec);
           cronOMJob.put("spec", spec);
         }
-        boolean currentlySuspended = Boolean.TRUE.equals(spec.getOrDefault("suspend", false));
-        spec.put("suspend", !currentlySuspended);
+        // Set from the flag given, not flipped from the job's state, so a repeat is a no-op.
+        final boolean resume = !Boolean.TRUE.equals(ingestionPipeline.getEnabled());
+        final boolean wasRunning = !Boolean.TRUE.equals(spec.get(SUSPEND));
+        spec.put(SUSPEND, !resume);
 
         executeWithRetry(
             () ->
@@ -781,11 +789,11 @@ public class K8sPipelineClient extends PipelineServiceClient {
                         cronOMJob)
                     .execute());
 
-        String newState = currentlySuspended ? "enabled" : "disabled";
-        ingestionPipeline.setEnabled(currentlySuspended);
+        final String newState = resume ? "enabled" : "disabled";
+        ingestionPipeline.setEnabled(resume);
         LOG.info("Pipeline {} is now {} [correlationId={}]", pipelineName, newState, correlationId);
 
-        return buildSuccessResponse("Pipeline " + newState);
+        return buildSuccessResponse("Pipeline " + newState).withWasRunning(wasRunning);
       }
 
       V1CronJob cronJob =
@@ -793,8 +801,9 @@ public class K8sPipelineClient extends PipelineServiceClient {
               () ->
                   batchApi.readNamespacedCronJob(cronJobName, k8sConfig.getNamespace()).execute());
 
-      boolean currentlySuspended = Boolean.TRUE.equals(cronJob.getSpec().getSuspend());
-      cronJob.getSpec().setSuspend(!currentlySuspended);
+      final boolean resume = !Boolean.TRUE.equals(ingestionPipeline.getEnabled());
+      final boolean wasRunning = !Boolean.TRUE.equals(cronJob.getSpec().getSuspend());
+      cronJob.getSpec().setSuspend(!resume);
 
       executeWithRetry(
           () ->
@@ -802,11 +811,11 @@ public class K8sPipelineClient extends PipelineServiceClient {
                   .replaceNamespacedCronJob(cronJobName, k8sConfig.getNamespace(), cronJob)
                   .execute());
 
-      String newState = currentlySuspended ? "enabled" : "disabled";
-      ingestionPipeline.setEnabled(currentlySuspended);
+      final String newState = resume ? "enabled" : "disabled";
+      ingestionPipeline.setEnabled(resume);
       LOG.info("Pipeline {} is now {} [correlationId={}]", pipelineName, newState, correlationId);
 
-      return buildSuccessResponse("Pipeline " + newState);
+      return buildSuccessResponse("Pipeline " + newState).withWasRunning(wasRunning);
 
     } catch (ApiException e) {
       if (e.getCode() == 404) {
@@ -1469,6 +1478,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
                                 : k8sConfig.getPodAnnotations()))
                 .spec(
                     new V1PodSpec()
+                        .volumes(nullIfEmpty(k8sConfig.getExtraVolumes()))
                         .serviceAccountName(k8sConfig.getServiceAccountName())
                         .restartPolicy(RESTART_POLICY_NEVER)
                         .terminationGracePeriodSeconds(60L) // Give exit handler more time
@@ -1488,6 +1498,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
                         .containers(
                             List.of(
                                 new V1Container()
+                                    .volumeMounts(nullIfEmpty(k8sConfig.getExtraVolumeMounts()))
                                     .name(CONTAINER_NAME_INGESTION)
                                     .image(k8sConfig.getIngestionImage())
                                     .imagePullPolicy(k8sConfig.getImagePullPolicy())
@@ -1577,6 +1588,8 @@ public class K8sPipelineClient extends PipelineServiceClient {
             .serviceAccountName(k8sConfig.getServiceAccountName())
             .command(List.of(PYTHON_MAIN_PY, MAIN_PY))
             .env(mainEnv)
+            .volumes(k8sConfig.getExtraVolumes())
+            .volumeMounts(k8sConfig.getExtraVolumeMounts())
             .resources(
                 new V1ResourceRequirements()
                     .requests(k8sConfig.getResourceRequests())
@@ -1656,6 +1669,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
                                 : k8sConfig.getPodAnnotations()))
                 .spec(
                     new V1PodSpec()
+                        .volumes(nullIfEmpty(k8sConfig.getExtraVolumes()))
                         .serviceAccountName(k8sConfig.getServiceAccountName())
                         .restartPolicy(RESTART_POLICY_NEVER)
                         .terminationGracePeriodSeconds(60L) // Give exit handler more time
@@ -1675,6 +1689,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
                         .containers(
                             List.of(
                                 new V1Container()
+                                    .volumeMounts(nullIfEmpty(k8sConfig.getExtraVolumeMounts()))
                                     .name(CONTAINER_NAME_INGESTION)
                                     .image(k8sConfig.getIngestionImage())
                                     .imagePullPolicy(k8sConfig.getImagePullPolicy())
@@ -1715,6 +1730,10 @@ public class K8sPipelineClient extends PipelineServiceClient {
             buildIngestionOMJobSpec(
                 pipeline, runId, configOverride, service, null, buildLabels(pipeline, runId)))
         .build();
+  }
+
+  private static <T> List<T> nullIfEmpty(final List<T> values) {
+    return nullOrEmpty(values) ? null : values;
   }
 
   private V1PodSecurityContext buildPodSecurityContext() {
@@ -1849,6 +1868,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
                         .metadata(new V1ObjectMeta().labels(labels).annotations(podAnnotations()))
                         .spec(
                             new V1PodSpec()
+                                .volumes(nullIfEmpty(k8sConfig.getExtraVolumes()))
                                 .serviceAccountName(k8sConfig.getServiceAccountName())
                                 .restartPolicy(RESTART_POLICY_NEVER)
                                 .securityContext(buildPodSecurityContext())
@@ -1859,6 +1879,8 @@ public class K8sPipelineClient extends PipelineServiceClient {
                                 .containers(
                                     List.of(
                                         new V1Container()
+                                            .volumeMounts(
+                                                nullIfEmpty(k8sConfig.getExtraVolumeMounts()))
                                             .name(CONTAINER_NAME_AUTOMATION)
                                             .image(k8sConfig.getIngestionImage())
                                             .imagePullPolicy(k8sConfig.getImagePullPolicy())

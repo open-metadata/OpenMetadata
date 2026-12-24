@@ -62,7 +62,11 @@ export interface ProgressUpdate {
 export interface GlobalCounter {
     done?:       number;
     entityType?: string;
-    total?:      number | null;
+    /**
+     * Completed entities recovered from checkpoints, included in done
+     */
+    restored?: number;
+    total?:    number | null;
 }
 
 /**

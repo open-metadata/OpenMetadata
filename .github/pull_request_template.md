@@ -67,20 +67,27 @@ List the user-visible scenarios this PR exercises. Example:
 <!--
 - [ ] I added unit tests for the new/changed logic.
 - Files added/updated:
-- Coverage on changed classes (run `mvn jacoco:report` for backend, `yarn test:coverage` for UI,
-  `make unit_ingestion` for ingestion). Target is 90% line coverage on changed classes.
-- Coverage %: <e.g., 92% on EntityRepository.java>
+- Java: `make java_affected_run` lists the changed lines and branches no test ran (JaCoCo, unit
+  tests and ITs merged). Answer each in the test plan; there is no percentage target (E9).
+- UI and ingestion: coverage on changed files (`yarn test:coverage`, `make unit_ingestion`).
 -->
+
+#### Test plan
+
+<!-- Written by the test-plan skill. One row per behaviour the PR adds or changes. -->
+
+| Behaviour | Existing test | New test | Kind | Package | Why this kind | What it adds | Cost |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+
+Tests deleted because a new test makes them redundant:
 
 #### Backend integration tests
 <!--
 - [ ] I added integration tests in `openmetadata-integration-tests/` for new/changed API endpoints.
 - [ ] Not applicable (no backend API changes).
+- [ ] New or changed ITs own their data and run concurrently: no new `@Isolated`, serial tag or GLOBAL lock, or the class Javadoc and this PR name the server-wide state it tests.
 - Files added/updated:
 
-(For now the integration tests run nightly and on a `java` dispatch, not in the merge queue:
-ADR:2026-12-10-java-integration-lanes-are-out-of-the-merge-queue-until-they-fit-their-limit. Delete
-these three lines when they are back in the merge queue.)
 PR checks run only the Java unit tests; the integration tests run in the merge queue and JavaUIIT /
 search-it nightly. For PR creation, record focused checks and list broader checks as pending. Merge readiness
 requires the full impacted plan. Tests are selected from

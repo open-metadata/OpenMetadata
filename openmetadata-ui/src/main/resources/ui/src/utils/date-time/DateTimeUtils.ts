@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { capitalize, isNaN, isNil, toInteger, toNumber } from 'lodash';
+import { capitalize, isNaN, isNil, toNumber } from 'lodash';
 import { DateTime, Duration, ToRelativeCalendarOptions } from 'luxon';
 import {
   DAY_SECONDS,
@@ -369,9 +369,12 @@ export const getEpochMillisForFutureDays = (days: number) =>
   DateTime.now().plus({ days }).toMillis();
 export const getUnixSecondsForPastDays = (days: number) =>
   DateTime.now().minus({ days }).toUnixInteger();
+// Counts calendar days in the viewer's zone: any time on the end date's own day is 0,
+// any earlier day is negative (ADR:2026-12-21-an-unmet-kpi-is-overdue-once-its-end-date-has-passed).
 export const getDaysRemaining = (timestamp: number) =>
-  toInteger(
-    -DateTime.now().diff(DateTime.fromMillis(timestamp), ['days']).days
+  Math.floor(
+    DateTime.fromMillis(timestamp).endOf('day').diff(DateTime.now(), 'days')
+      .days
   );
 
 export const isValidDateFormat = (format: string) => {

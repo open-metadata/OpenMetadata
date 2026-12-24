@@ -120,8 +120,13 @@ function NotificationRecentEvents({
     []
   );
 
+  // A fetch superseded by a later one (filter or page change) must not touch state.
+  const latestRequestIdRef = useRef(0);
+
   const getAlertRecentEvents = useCallback(
     async (paginationOffset = 0, limit = pageSize) => {
+      const requestId = ++latestRequestIdRef.current;
+      const isStale = () => latestRequestIdRef.current !== requestId;
       try {
         setLoading(true);
         const { data, paging } = await getAlertEventsFromId({
@@ -137,12 +142,19 @@ function NotificationRecentEvents({
           },
         });
 
+        if (isStale()) {
+          return;
+        }
         setAlertRecentEvents(data);
         setPaging(paging);
       } catch (e) {
-        showErrorToast(e as AxiosError);
+        if (!isStale()) {
+          showErrorToast(e as AxiosError);
+        }
       } finally {
-        setLoading(false);
+        if (!isStale()) {
+          setLoading(false);
+        }
       }
     },
     [id, filter, pageSize]

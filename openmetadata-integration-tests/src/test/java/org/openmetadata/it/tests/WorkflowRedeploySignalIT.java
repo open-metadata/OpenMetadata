@@ -21,8 +21,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.domains.CreateDomain;
@@ -37,10 +39,13 @@ import org.openmetadata.service.Entity;
  * redeploys must still start the workflow: the signal used to reach no live trigger version, so
  * the entity silently stayed in the stage it was created in.
  *
- * <p>Isolated because the workflow it deploys applies to every marked domain created meanwhile.
+ * <p>The workflow's trigger filter excludes every domain whose name lacks the test's namespaced
+ * marker, so domains other classes create never start it.
  */
-@Isolated
 @Execution(ExecutionMode.SAME_THREAD)
+@ResourceLock(
+    value = SharedResourceLocks.GOVERNANCE_HOOK_WORKFLOWS,
+    mode = ResourceAccessMode.READ_WRITE)
 @ExtendWith(TestNamespaceExtension.class)
 public class WorkflowRedeploySignalIT {
   private static final String WORKFLOWS_PATH = "/v1/governance/workflowDefinitions";

@@ -234,6 +234,7 @@ const LineageTabContent: React.FC<LineageTabContentProps> = ({
                 item.entity.fullyQualifiedName ||
                 `${item.direction}-${item.path}`
               }
+              rel="noopener noreferrer"
               target="_blank"
               to={getEntityLinkFromType(
                 item.entity.fullyQualifiedName ?? '',

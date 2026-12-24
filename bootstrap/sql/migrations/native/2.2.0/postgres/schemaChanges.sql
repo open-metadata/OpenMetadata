@@ -130,3 +130,16 @@ CREATE INDEX IF NOT EXISTS ai_registry_skill_name_index ON ai_registry_skill_ent
 CREATE INDEX IF NOT EXISTS ai_registry_skill_deleted_index ON ai_registry_skill_entity(deleted);
 
 COMMENT ON TABLE ai_registry_skill_entity IS 'AI Registry Skill entities';
+
+-- The display-name sort key of the entity lists (displayNameSort column and index on MySQL, an
+-- expression index on PostgreSQL) is added by the v220 Java data migration
+-- (migration/utils/v220/DisplayNameSortKeys), per
+-- ADR:2026-10-22-guarded-index-ddl-runs-from-a-java-data-migration.
+
+-- The lane of a queued live graph write. A team's membership edges, and the deletes of teams and
+-- users that remove them, are drained ahead of other queued writes. The column is nullable with no
+-- default: a row queued before this migration, or by an older server, has no lane, and no
+-- membership write is drained ahead of it.
+-- ADR:2026-12-22-team-membership-graph-writes-have-their-own-lane
+ALTER TABLE rdf_live_write_queue ADD COLUMN IF NOT EXISTS lane SMALLINT;
+CREATE INDEX IF NOT EXISTS idx_rdf_live_write_queue_lane ON rdf_live_write_queue (lane, id);

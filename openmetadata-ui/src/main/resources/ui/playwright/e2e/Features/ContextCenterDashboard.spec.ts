@@ -386,84 +386,71 @@ test.describe('Context Center - Dashboard', () => {
   // ─── 5. Header Actions — Upload & Create ─────────────────────────────────
 
   test.describe('Header Actions', () => {
-    test(
-      'Upload File button opens the upload modal and uploaded file appears in the recent documents list',
-      migratedTo.browser(
-        'src/pages/ContextCenterPage/ContextCenterDashboardPage/ContextCenterDashboardPage.browser.test.tsx'
-      ),
-      async ({ page }) => {
-        test.slow();
+    test('Upload File button opens the upload modal and uploaded file appears in the recent documents list', async ({
+      page,
+    }) => {
+      test.slow();
 
-        await navigateToDashboard(page);
+      await navigateToDashboard(page);
 
-        await openUploadModal(page);
-        const modal = page.getByRole('dialog', { name: /upload documents/i });
+      await openUploadModal(page);
+      const modal = page.getByRole('dialog', { name: /upload documents/i });
 
-        const fileName = `cc-dashboard-upload-${uuid()}.txt`;
-        const fileInput = page.getByTestId('file-upload-input');
-        await fileInput.waitFor({ state: 'attached' });
-        await fileInput.setInputFiles({
-          name: fileName,
-          mimeType: 'text/plain',
-          buffer: Buffer.from('dashboard upload modal fixture'),
-        });
-        await expect(
-          modal.getByText(fileName).filter({ visible: true })
-        ).not.toHaveCount(0);
+      const fileName = `cc-dashboard-upload-${uuid()}.txt`;
+      const fileInput = page.getByTestId('file-upload-input');
+      await fileInput.waitFor({ state: 'attached' });
+      await fileInput.setInputFiles({
+        name: fileName,
+        mimeType: 'text/plain',
+        buffer: Buffer.from('dashboard upload modal fixture'),
+      });
+      await expect(
+        modal.getByText(fileName).filter({ visible: true })
+      ).not.toHaveCount(0);
 
-        const uploadResPromise = page.waitForResponse(
-          '/api/v1/contextCenter/drive/files/upload'
-        );
-        await modal.getByRole('button', { name: /attach/i }).click();
-        const uploadRes = await uploadResPromise;
-        expect(uploadRes.status()).toBe(201);
-        const uploadedDocument = (await uploadRes.json()) as { id: string };
-        contextFileIdsToCleanup.add(uploadedDocument.id);
+      const uploadResPromise = page.waitForResponse(
+        '/api/v1/contextCenter/drive/files/upload'
+      );
+      await modal.getByRole('button', { name: /attach/i }).click();
+      const uploadRes = await uploadResPromise;
+      expect(uploadRes.status()).toBe(201);
+      const uploadedDocument = (await uploadRes.json()) as { id: string };
+      contextFileIdsToCleanup.add(uploadedDocument.id);
 
-        await expect(modal).not.toBeVisible();
+      await expect(modal).not.toBeVisible();
 
-        const documentCard = page.getByTestId('document-detail-card');
-        await expect(documentCard.getByText(fileName)).toBeVisible();
-      }
-    );
+      const documentCard = page.getByTestId('document-detail-card');
+      await expect(documentCard.getByText(fileName)).toBeVisible();
+    });
 
-    test(
-      'Create > Quick Link creates a quick link that appears in the Articles pillar card recent list',
-      migratedTo.browser(
-        'src/pages/ContextCenterPage/ContextCenterDashboardPage/ContextCenterDashboardPage.browser.test.tsx'
-      ),
-      async ({ page }) => {
-        test.slow();
+    test('Create > Quick Link creates a quick link that appears in the Articles pillar card recent list', async ({
+      page,
+    }) => {
+      test.slow();
 
-        await navigateToDashboard(page);
+      await navigateToDashboard(page);
 
-        const quickLink = {
-          displayName: `CC Dashboard Quick Link ${uuid()}`,
-          url: 'https://docs.open-metadata.org',
-          description: 'Dashboard quick link creation fixture',
-        };
+      const quickLink = {
+        displayName: `CC Dashboard Quick Link ${uuid()}`,
+        url: 'https://docs.open-metadata.org',
+        description: 'Dashboard quick link creation fixture',
+      };
 
-        const createResPromise = page.waitForResponse(
-          (res) =>
-            res.url().includes('/api/v1/contextCenter/pages') &&
-            res.request().method() === 'POST'
-        );
-        await createQuickLink(page, quickLink, dataAsset);
-        const createRes = await createResPromise;
-        expect(createRes.status()).toBe(201);
-        const createdQuickLink = (await createRes.json()) as { id: string };
-        contextArticleIdsToCleanup.add(createdQuickLink.id);
+      const createResPromise = page.waitForResponse(
+        (res) =>
+          res.url().includes('/api/v1/contextCenter/pages') &&
+          res.request().method() === 'POST'
+      );
+      await createQuickLink(page, quickLink, dataAsset);
+      const createRes = await createResPromise;
+      expect(createRes.status()).toBe(201);
+      const createdQuickLink = (await createRes.json()) as { id: string };
+      contextArticleIdsToCleanup.add(createdQuickLink.id);
 
-        const articleCard = page.getByTestId('article-detail-card');
-        const seededQuickLink = articleCard.getByText(quickLink.displayName);
-        const isStillInTopThree = await seededQuickLink
-          .isVisible({ timeout: 5_000 })
-          .catch(() => false);
-        if (isStillInTopThree) {
-          await expect(seededQuickLink).toBeVisible();
-        }
-      }
-    );
+      await expect(
+        page.getByTestId('article-detail-card').getByText(quickLink.displayName)
+      ).toBeVisible();
+    });
   });
 
   // ─── 6. Pillar Card Navigation ────────────────────────────────────────────

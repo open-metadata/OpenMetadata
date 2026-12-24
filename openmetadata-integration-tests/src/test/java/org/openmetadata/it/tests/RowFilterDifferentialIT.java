@@ -26,8 +26,8 @@ import java.util.stream.Stream;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -44,6 +44,7 @@ import org.openmetadata.it.factories.StorageServiceTestFactory;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.policies.CreatePolicy;
@@ -70,11 +71,11 @@ import org.slf4j.LoggerFactory;
  *
  * <p>The count of a listing covers every row of the type, so a row another class creates between
  * two reads would change it, and the {@link Scenario#OWNER_ALLOWED} cases edit seeded policies that
- * every user holds. The class is {@code @Isolated}: JUnit runs no other test class beside it, and
+ * every user holds. The class runs alone ({@link TestLane#SERIAL}): no other test class runs beside it, and
  * the fixture is built once for all cases.
  */
-@Isolated(
-    "Compares totals with every row of a type, and edits the seeded policies every user holds")
+// Compares totals with every row of a type, and edits the seeded policies every user holds
+@Tag(TestLane.SERIAL)
 public class RowFilterDifferentialIT {
   private static final Logger LOG = LoggerFactory.getLogger(RowFilterDifferentialIT.class);
   private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -353,7 +354,7 @@ public class RowFilterDifferentialIT {
   /**
    * Runs {@code body} while the two seeded rules that let every user view every row are removed:
    * the Organization's ViewAll rule and the Data Consumer rule of its default role. The seeded owner
-   * rule is then the only view grant of a user without roles. The class is {@code @Isolated}, so no
+   * rule is then the only view grant of a user without roles. The class runs alone, so no
    * other test reads the policies while they are edited, and each rule is put back.
    */
   private static void withTheOwnerRuleAsTheOnlyViewGrant(ThrowingRunnable body) throws Exception {
