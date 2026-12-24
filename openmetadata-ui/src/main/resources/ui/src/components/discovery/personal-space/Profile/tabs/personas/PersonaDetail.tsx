@@ -243,6 +243,7 @@ const PersonaDetail: FC<PersonaDetailProps> = ({
           // on mount rather than from an effect here.
           // eslint-disable-next-line jsx-a11y/no-autofocus -- user just asked to rename
           autoFocus
+          aria-label={t('label.display-name')}
           className="tw:text-lg tw:font-bold"
           data-testid="persona-rename-input"
           value={renameValue}
@@ -422,50 +423,52 @@ const PersonaDetail: FC<PersonaDetailProps> = ({
       direction="col"
       gap={4}>
       <Card className="tw:mb-2" size="sm" variant="muted">
-        <Card.Content className="tw:flex tw:flex-col tw:gap-2">
-          <Box align="center" direction="row" gap={2}>
-            <Typography className="tw:text-primary" weight="medium">
-              {t('label.description')}
-            </Typography>
-            {canEditDescription && !isEditingDesc && (
-              <ButtonUtility
-                data-testid="edit-persona-description-btn"
-                icon={Edit}
-                tooltip={String(
-                  t('label.edit-entity', { entity: t('label.description') })
-                )}
-                tooltipPlacement="right"
-                onPress={() => setIsEditingDesc(true)}
-              />
+        <Card.Content>
+          <Box direction="col" gap={2}>
+            <Box align="center" direction="row" gap={2}>
+              <Typography className="tw:text-primary" weight="medium">
+                {t('label.description')}
+              </Typography>
+              {canEditDescription && !isEditingDesc && (
+                <ButtonUtility
+                  data-testid="edit-persona-description-btn"
+                  icon={Edit}
+                  tooltip={String(
+                    t('label.edit-entity', { entity: t('label.description') })
+                  )}
+                  tooltipPlacement="right"
+                  onPress={() => setIsEditingDesc(true)}
+                />
+              )}
+            </Box>
+            {isEditingDesc ? (
+              <Box direction="col" gap={2}>
+                <RichTextEditor
+                  className="new-form-style"
+                  initialValue={persona.description ?? ''}
+                  ref={descEditorRef}
+                />
+                <Box direction="row" gap={2} justify="end">
+                  <Button
+                    color="tertiary"
+                    isDisabled={isSavingDesc}
+                    size="sm"
+                    onPress={() => setIsEditingDesc(false)}>
+                    {t('label.cancel')}
+                  </Button>
+                  <Button
+                    color="primary"
+                    isLoading={isSavingDesc}
+                    size="sm"
+                    onPress={handleSaveDescription}>
+                    {t('label.save')}
+                  </Button>
+                </Box>
+              </Box>
+            ) : (
+              descriptionPreview
             )}
           </Box>
-          {isEditingDesc ? (
-            <Box direction="col" gap={2}>
-              <RichTextEditor
-                className="new-form-style"
-                initialValue={persona.description ?? ''}
-                ref={descEditorRef}
-              />
-              <Box direction="row" gap={2} justify="end">
-                <Button
-                  color="tertiary"
-                  isDisabled={isSavingDesc}
-                  size="sm"
-                  onPress={() => setIsEditingDesc(false)}>
-                  {t('label.cancel')}
-                </Button>
-                <Button
-                  color="primary"
-                  isLoading={isSavingDesc}
-                  size="sm"
-                  onPress={handleSaveDescription}>
-                  {t('label.save')}
-                </Button>
-              </Box>
-            </Box>
-          ) : (
-            descriptionPreview
-          )}
         </Card.Content>
       </Card>
 

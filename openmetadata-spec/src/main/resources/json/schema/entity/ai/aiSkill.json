@@ -1,0 +1,270 @@
+{
+  "$id": "https://open-metadata.org/schema/entity/ai/aiSkill.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AISkill",
+  "$comment": "@om-entity-type",
+  "description": "A reusable set of Markdown instructions and supporting files that an agent can load to perform a task.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.entity.ai.AISkill",
+  "javaInterfaces": [
+    "org.openmetadata.schema.EntityInterface<org.openmetadata.schema.type.EntityStatus>",
+    "org.openmetadata.schema.CreationAudited"
+  ],
+  "definitions": {
+    "aiSkillFile": {
+      "javaType": "org.openmetadata.schema.entity.ai.AISkillFile",
+      "type": "object",
+      "description": "A text file packaged with the skill in addition to its SKILL.md instructions.",
+      "properties": {
+        "path": {
+          "description": "Portable, package-relative file path.",
+          "type": "string",
+          "maxLength": 255,
+          "minLength": 1,
+          "pattern": "^(?:[a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$"
+        },
+        "kind": {
+          "description": "Purpose of the file, such as Reference, Script, Template or Data.",
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "content": {
+          "description": "Optional text content of the file.",
+          "type": "string",
+          "maxLength": 16384
+        },
+        "sizeBytes": {
+          "description": "Size of the source file in bytes.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65536
+        }
+      },
+      "required": [
+        "path",
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "aiSkillSource": {
+      "javaType": "org.openmetadata.schema.entity.ai.AISkillSource",
+      "type": "object",
+      "description": "Provenance of the skill definition.",
+      "properties": {
+        "type": {
+          "description": "Where the skill is maintained.",
+          "type": "string",
+          "enum": [
+            "Managed",
+            "Git"
+          ]
+        },
+        "repo": {
+          "description": "Source repository of a Git-managed skill.",
+          "type": "string",
+          "maxLength": 2048
+        },
+        "path": {
+          "description": "Skill directory in the source repository.",
+          "type": "string",
+          "maxLength": 1024
+        },
+        "ref": {
+          "description": "Source revision, tag or branch.",
+          "type": "string",
+          "maxLength": 256
+        },
+        "license": {
+          "description": "License governing the skill.",
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "id": {
+      "description": "Unique identifier of the AI Skill.",
+      "$ref": "../../type/basic.json#/definitions/uuid"
+    },
+    "name": {
+      "description": "Name that identifies this AI Skill.",
+      "$ref": "../../type/basic.json#/definitions/entityName"
+    },
+    "fullyQualifiedName": {
+      "description": "Fully qualified name of the AI Skill.",
+      "$ref": "../../type/basic.json#/definitions/fullyQualifiedEntityName"
+    },
+    "displayName": {
+      "description": "Display name for the AI Skill.",
+      "type": "string"
+    },
+    "description": {
+      "description": "Description of the AI Skill, its purpose, and usage.",
+      "$ref": "../../type/basic.json#/definitions/markdown"
+    },
+    "instructions": {
+      "description": "Markdown instructions served as SKILL.md.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 65536,
+      "pattern": "[\\s\\S]*\\S[\\s\\S]*"
+    },
+    "trigger": {
+      "description": "When an agent should load this skill.",
+      "type": "string",
+      "maxLength": 2048
+    },
+    "allowedTools": {
+      "description": "Names of tools the skill declares it uses. Tool authorization is determined by the runtime.",
+      "type": "array",
+      "uniqueItems": true,
+      "maxItems": 128,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "^\\s*\\S[\\s\\S]*$",
+        "maxLength": 256
+      }
+    },
+    "runtime": {
+      "description": "Agent runtime supported by this skill.",
+      "type": "string",
+      "maxLength": 256
+    },
+    "files": {
+      "description": "Supporting files relative to the skill package root. SKILL.md is provided by instructions.",
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "$ref": "#/definitions/aiSkillFile"
+      }
+    },
+    "source": {
+      "$ref": "#/definitions/aiSkillSource"
+    },
+    "owners": {
+      "description": "Owners of this AI Skill",
+      "$ref": "../../type/entityReferenceList.json"
+    },
+    "reviewers": {
+      "description": "Users or teams responsible for reviewing this skill.",
+      "$ref": "../../type/entityReferenceList.json"
+    },
+    "followers": {
+      "description": "Followers of this AI Skill",
+      "$ref": "../../type/entityReferenceList.json"
+    },
+    "tags": {
+      "description": "Tags for this AI Skill",
+      "type": "array",
+      "items": {
+        "$ref": "../../type/tagLabel.json"
+      },
+      "default": null
+    },
+    "domains": {
+      "description": "Domains the AI Skill belongs to",
+      "$ref": "../../type/entityReferenceList.json"
+    },
+    "dataProducts": {
+      "description": "Data products this AI Skill is part of",
+      "$ref": "../../type/entityReferenceList.json"
+    },
+    "entityStatus": {
+      "description": "Governance approval status of the AI Skill.",
+      "$ref": "../../type/status.json"
+    },
+    "certification": {
+      "$ref": "../../type/assetCertification.json"
+    },
+    "extension": {
+      "description": "Entity extension data with custom attributes",
+      "$ref": "../../type/basic.json#/definitions/entityExtension"
+    },
+    "votes": {
+      "description": "Votes on the entity",
+      "$ref": "../../type/votes.json"
+    },
+    "lifeCycle": {
+      "description": "Life Cycle properties of the entity",
+      "$ref": "../../type/lifeCycle.json"
+    },
+    "version": {
+      "description": "Metadata version of the entity",
+      "$ref": "../../type/entityHistory.json#/definitions/entityVersion"
+    },
+    "updatedAt": {
+      "description": "Last update time in Unix epoch milliseconds",
+      "$ref": "../../type/basic.json#/definitions/timestamp"
+    },
+    "updatedBy": {
+      "description": "User who made the update",
+      "type": "string"
+    },
+    "impersonatedBy": {
+      "description": "Bot user that performed the action on behalf of the actual user.",
+      "$ref": "../../type/basic.json#/definitions/impersonatedBy"
+    },
+    "href": {
+      "description": "Link to this resource",
+      "$ref": "../../type/basic.json#/definitions/href"
+    },
+    "changeDescription": {
+      "description": "Change that led to this version",
+      "$ref": "../../type/entityHistory.json#/definitions/changeDescription"
+    },
+    "incrementalChangeDescription": {
+      "description": "Change that led to this version",
+      "$ref": "../../type/entityHistory.json#/definitions/changeDescription"
+    },
+    "deleted": {
+      "description": "When true, indicates the entity has been soft deleted",
+      "type": "boolean",
+      "default": false
+    },
+    "sourceHash": {
+      "description": "Source hash of the entity",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32
+    },
+    "createdAt": {
+      "description": "Timestamp in Unix epoch time milliseconds corresponding to when this entity was created in OpenMetadata.",
+      "$ref": "../../type/basic.json#/definitions/timestamp"
+    },
+    "createdBy": {
+      "description": "User or Bot who created this entity in OpenMetadata.",
+      "type": "string"
+    },
+    "usedByAgents": {
+      "description": "Registered AI applications and agents declared to load this skill.",
+      "type": "array",
+      "items": {
+        "$ref": "../../type/entityReference.json"
+      },
+      "maxItems": 64,
+      "default": null
+    },
+    "dataSources": {
+      "description": "Catalog data assets referenced by this skill.",
+      "type": "array",
+      "items": {
+        "$ref": "../../type/entityReference.json"
+      },
+      "maxItems": 64,
+      "default": null
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "instructions"
+  ],
+  "additionalProperties": false
+}

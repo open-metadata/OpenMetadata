@@ -112,7 +112,7 @@ jobs:
       - name: Populate Playwright system deps cache
         id: warm-apt
         continue-on-error: true
-        uses: awalsh128/cache-apt-pkgs-action@v2.0.0
+        uses: awalsh128/cache-apt-pkgs-action@v2.0.4
         with:
           packages: >-
             fonts-ipafont-gothic fonts-freefont-ttf fonts-tlwg-loma-otf
@@ -144,7 +144,7 @@ jobs:
         continue-on-error: true
         working-directory: openmetadata-ui/src/main/resources/ui
         run: |
-          corepack enable
+          npm install -g yarn@1.22.22
           for attempt in 1 2 3; do
             YARN_HTTP_TIMEOUT=100000 yarn install --mode=skip-build --immutable && break
             if [[ "$attempt" -eq 3 ]]; then

@@ -36,4 +36,9 @@ export interface PipelineServiceClientResponse {
      * Ingestion version being used.
      */
     version?: string;
+    /**
+     * For a schedule pause or resume, whether the schedule was running before the call. Not set
+     * when the orchestrator cannot tell.
+     */
+    wasRunning?: boolean;
 }

@@ -48,6 +48,7 @@ import {
   Users01,
   Workflow,
 } from '@openmetadata/ui-core-components/icons';
+import { AI_REGISTRY_ASSETS } from '../constants/aiRegistry.constants';
 import { getEntitySettingIcon } from '../constants/Assets.constants';
 import {
   GlobalSettingOptions,
@@ -658,6 +659,17 @@ class GlobalSettingsClassBase {
                 key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.SEARCH_SETTINGS}.${GlobalSettingOptions.COLUMN}`,
                 ...getEntitySettingIcon(EntityType.TABLE_COLUMN),
               },
+              ...AI_REGISTRY_ASSETS.map(
+                ({ entityType, labelKey, settingsPath }) => ({
+                  label: t(`${labelKey}-plural`),
+                  description: t('message.search-settings-for-entity', {
+                    entity: t(labelKey),
+                  }),
+                  isProtected: Boolean(isAdminUser),
+                  key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.SEARCH_SETTINGS}.${settingsPath}`,
+                  ...getEntitySettingIcon(entityType),
+                })
+              ),
             ].sort((a, b) => a.label.localeCompare(b.label)),
           },
           {
@@ -863,6 +875,15 @@ class GlobalSettingsClassBase {
             ...getEntitySettingIcon(EntityType.TABLE_COLUMN),
           },
           {
+            label: t('label.schema-field-plural'),
+            description: t('message.define-custom-property-for-entity', {
+              entity: t('label.schema-field-plural'),
+            }),
+            isProtected: Boolean(isAdminUser),
+            key: `${GlobalSettingsMenuCategory.CUSTOM_PROPERTIES}.${GlobalSettingOptions.TOPIC_FIELDS}`,
+            ...getEntitySettingIcon(EntityType.TOPIC_FIELD),
+          },
+          {
             label: t('label.glossary-term-plural'),
             description: t('message.define-custom-property-for-entity', {
               entity: t('label.glossary-term'),
@@ -997,7 +1018,12 @@ class GlobalSettingsClassBase {
             description: t(
               'message.governance-workflow-definitions-description'
             ),
-            isProtected: Boolean(isAdminUser),
+            isProtected:
+              Boolean(isAdminUser) ||
+              userPermissions.hasViewPermissions(
+                ResourceEntity.WORKFLOW_DEFINITION,
+                permissions
+              ),
             key: `${GlobalSettingsMenuCategory.GOVERNANCE}.${GlobalSettingOptions.WORKFLOW_DEFINITIONS}`,
             icon: Workflow,
           },

@@ -37,7 +37,7 @@ import { DataType } from '../../../generated/entity/data/table';
 import { ColumnTestSummaryDefinition } from '../../../generated/tests/testCase';
 import { useLineageStore } from '../../../hooks/useLineageStore';
 import { EntityChildrenItem } from '../../../interface/lineage.interface';
-import { getEntityName } from '../../../utils/EntityNameUtils';
+import { getColumnDisplayName } from '../../../utils/EntityNameUtils';
 import { t } from '../../../utils/i18next/LocalUtil';
 import { onColumnMouseEnter } from '../../../utils/Lineage/handlers/columnInteractions';
 import { getColumnDataTypeIcon } from '../../../utils/TableUtils';
@@ -246,7 +246,10 @@ const getColumnNameContent = (
           })}
         </div>
       )}
-      <ColumnNameLabel name={getEntityName(column)} parentPath={parentPath} />
+      <ColumnNameLabel
+        name={getColumnDisplayName(column)}
+        parentPath={parentPath}
+      />
     </>
   );
 };
@@ -333,7 +336,11 @@ const ColumnContentInner = ({
       onMouseDown={handleClick}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}>
-      <div className="custom-node-column-row tw:group">
+      <div
+        className={classNames('custom-node-column-row tw:group', {
+          // Room for the absolutely positioned column menu.
+          'tw:pr-7': onColumnLineageEdit && fullyQualifiedName,
+        })}>
         <div className="custom-node-name-container">
           {columnNameContentRender}
         </div>
@@ -358,7 +365,7 @@ const ColumnContentInner = ({
           </div>
         )}
         {onColumnLineageEdit && fullyQualifiedName && (
-          <span className="lineage-column-menu tw:flex tw:items-center tw:opacity-0 tw:group-hover:opacity-100 tw:focus-within:opacity-100">
+          <span className="lineage-column-menu tw:absolute tw:top-1/2 tw:right-1 tw:flex tw:-translate-y-1/2 tw:items-center tw:opacity-0 tw:group-hover:opacity-100 tw:focus-within:opacity-100">
             <LineageColumnMenu
               onEdit={(direction, triggerRef) =>
                 onColumnLineageEdit(fullyQualifiedName, direction, triggerRef)

@@ -11,7 +11,6 @@
  *  limitations under the License.
  */
 import {
-  Badge,
   Box,
   Dot,
   PageHeader,
@@ -100,15 +99,6 @@ const OntologyExplorerPage = () => {
         gap={4}>
         <PageHeader
           hasStats
-          badge={
-            <Badge
-              color="blue-light"
-              data-testid="beta-badge"
-              size="sm"
-              type="color">
-              {t('label.beta').toUpperCase()}
-            </Badge>
-          }
           breadcrumb={
             <HeaderBreadcrumb
               noMargin

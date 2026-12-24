@@ -73,9 +73,11 @@ import type {
   HoverCardView,
 } from './hoverCard.types';
 import {
+  getMappedStatus,
   getMinimalHoverCardView,
   getTextRows,
   HoverCardEntityFields,
+  StatusPresentation,
 } from './hoverCard.utils';
 
 const MINUTE_MS = 60_000;
@@ -84,11 +86,6 @@ const UNIT_MS: Record<string, number> = {
   hour: 60 * MINUTE_MS,
   day: 24 * 60 * MINUTE_MS,
 };
-
-interface StatusPresentation {
-  status: HoverCardStatus['status'];
-  labelKey: string;
-}
 
 interface GovernanceViewParts {
   status?: HoverCardStatus;
@@ -134,19 +131,6 @@ export const getPeopleRow = (
 /** "PRODUCTION" → "Production": the enums are upper case on the wire. */
 const toEnumLabel = (value?: string) =>
   value ? startCase(value.toLowerCase()) : undefined;
-
-const getStatus = <K extends string>(
-  map: Record<K, StatusPresentation>,
-  key: K | undefined,
-  t: TFunction,
-  time?: number
-): HoverCardStatus | undefined => {
-  const presentation = key ? map[key] : undefined;
-
-  return presentation
-    ? { status: presentation.status, label: t(presentation.labelKey), time }
-    : undefined;
-};
 
 /** "1 parent, 4 children"; no value when neither side was returned. */
 const joinCounts = (
@@ -234,6 +218,22 @@ export const DOMAIN_HOVER_CARD_CONFIG: HoverCardConfig<Domain> = {
   ],
 };
 
+const ENTITY_STATUS_PRESENTATION: Record<EntityStatus, StatusPresentation> = {
+  [EntityStatus.Approved]: { status: 'success', labelKey: 'label.approved' },
+  [EntityStatus.InReview]: { status: 'brand', labelKey: 'label.in-review' },
+  [EntityStatus.Draft]: { status: 'gray', labelKey: 'label.draft' },
+  [EntityStatus.Rejected]: { status: 'error', labelKey: 'label.rejected' },
+  [EntityStatus.Deprecated]: {
+    status: 'warning',
+    labelKey: 'label.deprecated',
+  },
+  [EntityStatus.Archived]: { status: 'gray', labelKey: 'label.archived' },
+  [EntityStatus.Unprocessed]: {
+    status: 'gray',
+    labelKey: 'label.unprocessed',
+  },
+};
+
 const getDataProductSla = (sla: SlaDefinition | undefined, t: TFunction) =>
   sla?.dataFreshness
     ? t('label.fresh-within', {
@@ -249,12 +249,12 @@ export const DATA_PRODUCT_HOVER_CARD_CONFIG: HoverCardConfig<DataProduct> = {
     getGovernanceHoverCardView(dataProduct, EntityType.DATA_PRODUCT, fqn, t, {
       // A data product's FQN is its name alone; its place is its domain.
       path: (dataProduct.domains ?? []).map((domain) => getEntityName(domain)),
+      status: getMappedStatus(
+        ENTITY_STATUS_PRESENTATION,
+        dataProduct.entityStatus,
+        t
+      ),
       pills: [
-        {
-          id: 'lifecycle',
-          label: t('label.lifecycle-stage'),
-          value: toEnumLabel(dataProduct.lifecycleStage),
-        },
         {
           id: 'visibility',
           label: t('label.visibility'),
@@ -303,22 +303,6 @@ export const GLOSSARY_HOVER_CARD_CONFIG: HoverCardConfig<Glossary> = {
     }),
 };
 
-const GLOSSARY_TERM_STATUS: Record<EntityStatus, StatusPresentation> = {
-  [EntityStatus.Approved]: { status: 'success', labelKey: 'label.approved' },
-  [EntityStatus.InReview]: { status: 'brand', labelKey: 'label.in-review' },
-  [EntityStatus.Draft]: { status: 'gray', labelKey: 'label.draft' },
-  [EntityStatus.Rejected]: { status: 'error', labelKey: 'label.rejected' },
-  [EntityStatus.Deprecated]: {
-    status: 'warning',
-    labelKey: 'label.deprecated',
-  },
-  [EntityStatus.Archived]: { status: 'gray', labelKey: 'label.archived' },
-  [EntityStatus.Unprocessed]: {
-    status: 'gray',
-    labelKey: 'label.unprocessed',
-  },
-};
-
 /**
  * A term records no time for its status alone. Its last change dates the
  * status only when that change set it; any other edit would misdate it.
@@ -340,8 +324,8 @@ export const GLOSSARY_TERM_HOVER_CARD_CONFIG: HoverCardConfig<GlossaryTerm> = {
     getGlossaryTermByFQN(fqn, { fields, include: Include.All }),
   toCard: (term, fqn, t) =>
     getGovernanceHoverCardView(term, EntityType.GLOSSARY_TERM, fqn, t, {
-      status: getStatus(
-        GLOSSARY_TERM_STATUS,
+      status: getMappedStatus(
+        ENTITY_STATUS_PRESENTATION,
         term.entityStatus,
         t,
         getTermStatusTime(term)
@@ -493,21 +477,19 @@ const getContractSla = (sla: ContractSLA | undefined, t: TFunction) => {
 };
 
 // Typed as Date, but JSON carries the ISO string.
-const toDate = (value?: Date | string) => {
+const toDate = (value?: Date | string | number) => {
   const date = value ? new Date(value) : undefined;
 
   return date && !Number.isNaN(date.getTime()) ? date : undefined;
 };
 
-/** "Jan – Dec 2026"; an open end shows only the known side. */
+/** "Jan – Dec 2026" (or the given format); an open end shows only the known side. */
 export const formatEffectiveRange = (
-  from?: Date | string,
-  until?: Date | string
+  from?: Date | string | number,
+  until?: Date | string | number,
+  options: Intl.DateTimeFormatOptions = { month: 'short', year: 'numeric' }
 ) => {
-  const format = new Intl.DateTimeFormat(undefined, {
-    month: 'short',
-    year: 'numeric',
-  });
+  const format = new Intl.DateTimeFormat(undefined, options);
   const start = toDate(from);
   const end = toDate(until);
   let range: string | undefined;
@@ -539,7 +521,7 @@ export const DATA_CONTRACT_HOVER_CARD_CONFIG: HoverCardConfig<DataContract> = {
   fetch: (fqn, fields) => getContract(fqn, { fields, include: Include.All }),
   toCard: (contract, fqn, t) =>
     getGovernanceHoverCardView(contract, EntityType.DATA_CONTRACT, fqn, t, {
-      status: getStatus(
+      status: getMappedStatus(
         CONTRACT_RESULT_STATUS,
         contract.latestResult?.status,
         t,
@@ -655,7 +637,11 @@ export const ONTOLOGY_CONCEPT_HOVER_CARD_CONFIG: HoverCardConfig<OntologyConcept
       getGovernanceHoverCardView(concept, EntityType.ONTOLOGY_CONCEPT, fqn, t, {
         status: concept.deprecated
           ? { status: 'warning', label: t('label.deprecated') }
-          : getStatus(ONTOLOGY_CONCEPT_STATUS, concept.lifecycleStatus, t),
+          : getMappedStatus(
+              ONTOLOGY_CONCEPT_STATUS,
+              concept.lifecycleStatus,
+              t
+            ),
         pills: [
           {
             id: 'synonyms',

@@ -10,17 +10,13 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import {
-  Badge,
-  Box,
-  Button,
-  Typography,
-} from '@openmetadata/ui-core-components';
+import { Box, Button } from '@openmetadata/ui-core-components';
 import { ArrowRight } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { KEY_HINT } from './GlobalSearch.constants';
 import { GlobalSearchFooterAction } from './GlobalSearch.types';
+import Hint from './GlobalSearchKeyHint';
 
 export interface GlobalSearchFooterProps {
   action?: GlobalSearchFooterAction;
@@ -29,28 +25,12 @@ export interface GlobalSearchFooterProps {
   /** Short name of the query action, shown when one is available. */
   actionHint?: string;
   showActionHint: boolean;
-  showTabHint: boolean;
 }
 
 // The key-hint strip is not a control, so it is a plain pill-shaped box; the
 // footer link beside it is a core pill Button.
 const PILL_CLASS =
   'tw:pointer-events-auto tw:flex tw:h-10 tw:items-center tw:rounded-full tw:border tw:border-secondary tw:bg-overlay-surface tw:shadow-lg';
-
-const Hint = ({ label, keys }: { label?: string; keys: string[] }) => (
-  <Box align="center" gap={2}>
-    <Typography color="secondary" size="text-xs" weight="medium">
-      {label}
-    </Typography>
-    <Box gap={1}>
-      {keys.map((key) => (
-        <Badge color="gray" key={key} size="sm" type="modern">
-          {key}
-        </Badge>
-      ))}
-    </Box>
-  </Box>
-);
 
 /**
  * Floats over the bottom of the result list: the contextual link on the left
@@ -61,7 +41,6 @@ const GlobalSearchFooter = ({
   enterLabel,
   actionHint,
   showActionHint,
-  showTabHint,
 }: GlobalSearchFooterProps) => {
   const { t } = useTranslation();
 
@@ -90,13 +69,16 @@ const GlobalSearchFooter = ({
       </Box>
       <Box className={`${PILL_CLASS} tw:pr-2 tw:pl-4`} gap={4}>
         {enterLabel ? (
-          <Hint keys={[KEY_HINT.enter]} label={enterLabel} />
+          <>
+            <Hint
+              keys={[KEY_HINT.up, KEY_HINT.down]}
+              label={t('label.navigate')}
+            />
+            <Hint keys={[KEY_HINT.enter]} label={enterLabel} />
+          </>
         ) : null}
         {showActionHint ? (
           <Hint keys={[KEY_HINT.mod, KEY_HINT.enter]} label={actionHint} />
-        ) : null}
-        {showTabHint ? (
-          <Hint keys={[KEY_HINT.tab]} label={t('label.filter-plural')} />
         ) : null}
         <Hint keys={[KEY_HINT.esc]} label={t('label.close')} />
       </Box>

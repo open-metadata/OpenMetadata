@@ -88,6 +88,12 @@ describe('Input', () => {
       screen.getByRole('textbox', { name: /Display name/ })
     );
   });
+
+  it('keeps the placeholder as the name when aria-label is passed as undefined', () => {
+    render(<Input aria-label={undefined} placeholder="Search" />);
+
+    expect(screen.getByRole('textbox', { name: 'Search' })).toBeInTheDocument();
+  });
 });
 
 describe('PasswordInput', () => {
@@ -97,5 +103,28 @@ describe('PasswordInput', () => {
 
     expect(ref.current).toBeInstanceOf(HTMLInputElement);
     expect(ref.current).toHaveAttribute('type', 'password');
+  });
+
+  it('names the field by its visible label', () => {
+    render(<PasswordInput label="Password" />);
+
+    expect(screen.getByLabelText(/^Password/)).toHaveAttribute(
+      'type',
+      'password'
+    );
+  });
+
+  it('uses an explicit aria-label alone, not joined with its visible label', () => {
+    render(<PasswordInput aria-label="Secret" label="Client Secret" />);
+
+    expect(
+      screen.getByLabelText('Secret', { exact: true })
+    ).not.toHaveAttribute('aria-labelledby');
+  });
+
+  it('keeps the placeholder as the name when aria-label is passed as undefined', () => {
+    render(<PasswordInput aria-label={undefined} placeholder="Secret" />);
+
+    expect(screen.getByLabelText('Secret')).toHaveAttribute('type', 'password');
   });
 });

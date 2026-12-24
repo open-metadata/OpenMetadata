@@ -20,6 +20,7 @@ export const ALERT_AI_OAUTH_TOKEN_URL_PLACEHOLDER =
   'https://auth.example.com/oauth/token';
 export const ALERT_AI_FORM_MODAL_ID = 'alert-form-modal';
 export const SEARCHABLE_ARGUMENTS = new Set([
+  'dataProductIdList',
   'domainList',
   'entityIdList',
   'entityNameList',

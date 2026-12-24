@@ -11,16 +11,13 @@
  *  limitations under the License.
  */
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
-import { JWT_EXPIRY_TIME_MAP, LOGIN_ERROR_MESSAGE } from '../../constant/login';
-import { migratedTo } from '../../constant/migration';
+import { JWT_EXPIRY_TIME_MAP } from '../../constant/login';
 import { expect, test } from '../../support/fixtures/base';
 import { UserClass } from '../../support/user/UserClass';
 import { performAdminLogin } from '../../utils/admin';
 import {
-  generateRandomUsername,
   getDefaultAdminAPIContext,
   redirectToHomePage,
-  toastNotification,
   visitOwnProfilePage,
 } from '../../utils/common';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
@@ -29,8 +26,6 @@ import { updateJWTTokenExpiryTime } from '../../utils/login';
 
 const user = new UserClass();
 const CREDENTIALS = user.data;
-const invalidEmail = 'userTest@openmetadata.org';
-const invalidPassword = 'testUsers@123';
 
 test.describe.configure({
   // 5 minutes max for refresh token tests
@@ -143,70 +138,6 @@ test.describe(
         `${CREDENTIALS.firstName}${CREDENTIALS.lastName}`
       );
     });
-
-    // The UI base64-encodes the password before POSTing it to
-    // /api/v1/auth/login and the server decodes those bytes as UTF-8. `btoa`
-    // maps every character to a single Latin-1 byte, so a non-ASCII password
-    // was reconstructed as a different string and the login was rejected —
-    // issue #28694.
-    test(
-      'Signin with a password containing non-ASCII characters',
-      migratedTo.javaIT('UserResourceIT#test_login_acceptsNonAsciiPassword'),
-      async ({ page, browser }) => {
-        const { apiContext, afterAction } = await getDefaultAdminAPIContext(
-          browser
-        );
-        const nonAsciiUser = new UserClass({
-          ...generateRandomUsername(),
-          password: 'T\u00ebst\u00a7123\u00a3aA!',
-        });
-
-        try {
-          await nonAsciiUser.create(apiContext);
-          await signInThroughForm(page, nonAsciiUser);
-
-          await expect
-            .poll(() => new URL(page.url()).pathname)
-            .not.toContain('/signin');
-
-          await page.getByTestId('dropdown-profile').click();
-
-          await expect(page.getByTestId('nav-user-name')).toContainText(
-            `${nonAsciiUser.data.firstName}${nonAsciiUser.data.lastName}`
-          );
-        } finally {
-          await nonAsciiUser.delete(apiContext);
-          await afterAction();
-        }
-      }
-    );
-
-    test(
-      'Signin using invalid credentials',
-      migratedTo.javaIT(
-        'LoginLockoutIT#anUnknownEmailAndAWrongPasswordGetTheSameAnswer'
-      ),
-      async ({ page }) => {
-        await page.goto(`/signin`, { waitUntil: 'domcontentloaded' });
-        // Login with invalid email
-        await page.fill('input[name="email"]', invalidEmail);
-        await page.fill('input[name="password"]', CREDENTIALS.password);
-        const loginResponse = page.waitForResponse(`/api/v1/auth/login`);
-        await page.locator('[data-testid="login"]').click();
-        await loginResponse;
-
-        await toastNotification(page, LOGIN_ERROR_MESSAGE);
-
-        // Login with invalid password
-        await page.fill('input[name="email"]', CREDENTIALS.email);
-        await page.fill('input[name="password"]', invalidPassword);
-        const loginResponse2 = page.waitForResponse(`/api/v1/auth/login`);
-        await page.locator('[data-testid="login"]').click();
-        await loginResponse2;
-
-        await toastNotification(page, LOGIN_ERROR_MESSAGE);
-      }
-    );
 
     test.describe('Token renewal', () => {
       test('Refresh should work', async ({ page: page1, browser }) => {

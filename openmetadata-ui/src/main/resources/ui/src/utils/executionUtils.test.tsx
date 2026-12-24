@@ -11,48 +11,49 @@
  *  limitations under the License.
  */
 
+import { Tooltip } from '@openmetadata/ui-core-components';
+import { render, screen } from '@testing-library/react';
+import { Fragment, isValidElement, type Key, type ReactNode } from 'react';
+import { MenuOptions } from '../constants/execution.constants';
 import { StatusType, Task } from '../generated/entity/data/pipeline';
 import { TreeNode } from '../interface/tree.interface';
-import { formatDuration } from './date-time/DateTimeUtils';
+import { formatDateTime, formatDuration } from './date-time/DateTimeUtils';
 import {
   buildCompleteTree,
   getTableViewData,
   getTreeData,
+  getTreeViewData,
   ViewDataInterface,
 } from './executionUtils';
 
 describe('getTableViewData', () => {
   it('carries task metrics and a safe log link into the view rows', () => {
-    const rows = getTableViewData(
-      [
-        {
-          timestamp: 1715404800000,
-          executionStatus: StatusType.Successful,
-          taskStatus: [
-            {
-              name: 'load_orders',
-              executionStatus: StatusType.Successful,
-              startTime: 1715404800000,
-              endTime: 1715404802000,
-              logLink: 'https://orchestrator.example/runs/1',
-              metrics: {
-                rowsRead: 1234,
-                rowsWritten: 1200,
-                rowsFiltered: 34,
-                executionTimeMs: 1500,
-              },
+    const rows = getTableViewData([
+      {
+        timestamp: 1715404800000,
+        executionStatus: StatusType.Successful,
+        taskStatus: [
+          {
+            name: 'load_orders',
+            executionStatus: StatusType.Successful,
+            startTime: 1715404800000,
+            endTime: 1715404802000,
+            logLink: 'https://orchestrator.example/runs/1',
+            metrics: {
+              rowsRead: 1234,
+              rowsWritten: 1200,
+              rowsFiltered: 34,
+              executionTimeMs: 1500,
             },
-            {
-              name: 'notify',
-              executionStatus: StatusType.Successful,
-              logLink: 'javascript:alert(1)',
-            },
-          ],
-        },
-      ],
-      StatusType.Successful,
-      undefined
-    );
+          },
+          {
+            name: 'notify',
+            executionStatus: StatusType.Successful,
+            logLink: 'javascript:alert(1)',
+          },
+        ],
+      },
+    ]);
 
     expect(rows).toHaveLength(2);
     expect(rows?.[0]).toMatchObject({
@@ -67,33 +68,79 @@ describe('getTableViewData', () => {
   });
 
   it('falls back to the reported execution time only when start or end is missing', () => {
-    const rows = getTableViewData(
-      [
-        {
-          timestamp: 1715404800000,
-          executionStatus: StatusType.Successful,
-          taskStatus: [
-            {
-              name: 'with_wall_clock',
-              executionStatus: StatusType.Successful,
-              startTime: 1715404800000,
-              endTime: 1715404802000,
-              metrics: { executionTimeMs: 90000 },
-            },
-            {
-              name: 'reported_only',
-              executionStatus: StatusType.Successful,
-              metrics: { executionTimeMs: 90000 },
-            },
-          ],
-        },
-      ],
-      StatusType.Successful,
-      undefined
-    );
+    const rows = getTableViewData([
+      {
+        timestamp: 1715404800000,
+        executionStatus: StatusType.Successful,
+        taskStatus: [
+          {
+            name: 'with_wall_clock',
+            executionStatus: StatusType.Successful,
+            startTime: 1715404800000,
+            endTime: 1715404802000,
+            metrics: { executionTimeMs: 90000 },
+          },
+          {
+            name: 'reported_only',
+            executionStatus: StatusType.Successful,
+            metrics: { executionTimeMs: 90000 },
+          },
+        ],
+      },
+    ]);
 
     expect(rows?.[0].duration).toBe(formatDuration(2000));
     expect(rows?.[1].duration).toBe(formatDuration(90000));
+  });
+
+  it('dates a run by when it started, not by its logical-date key', () => {
+    const logicalDate = 1704067200000;
+    const startedAt = 1765843200000;
+    const rows = getTableViewData([
+      {
+        timestamp: logicalDate,
+        startTime: startedAt,
+        executionStatus: StatusType.Failed,
+        taskStatus: [{ name: 'backfill', executionStatus: StatusType.Failed }],
+      },
+      {
+        timestamp: logicalDate,
+        executionStatus: StatusType.Successful,
+        taskStatus: [
+          { name: 'legacy', executionStatus: StatusType.Successful },
+        ],
+      },
+    ]);
+
+    expect(rows?.[0].timestamp).toBe(formatDateTime(startedAt));
+    expect(rows?.[0].key).toBe(logicalDate);
+    expect(rows?.[1].timestamp).toBe(formatDateTime(logicalDate));
+  });
+});
+
+describe('getTreeViewData', () => {
+  const executions = [
+    {
+      timestamp: 1715404800000,
+      executionStatus: StatusType.Failed,
+      taskStatus: [
+        { name: 'extract', executionStatus: StatusType.Successful },
+        { name: 'load', executionStatus: StatusType.Failed },
+      ],
+    },
+  ];
+
+  it('keeps every task for the all option', () => {
+    expect(Object.keys(getTreeViewData(executions, MenuOptions.all))).toEqual([
+      'extract',
+      'load',
+    ]);
+  });
+
+  it('keeps only the tasks in the selected status', () => {
+    expect(
+      Object.keys(getTreeViewData(executions, MenuOptions[StatusType.Failed]))
+    ).toEqual(['load']);
   });
 });
 
@@ -397,6 +444,108 @@ describe('executionUtils', () => {
 
       expect(treeDataList).toEqual([]);
       expect(treeLabelList).toEqual([]);
+    });
+  });
+
+  describe('getTreeData badge (Tooltip) keys', () => {
+    // Walks the React element tree built by getTreeData and returns every
+    // <Tooltip> element's React key. The badge list lives inside each task
+    // node's `title`, so this bypasses rendering to check key uniqueness and
+    // format directly.
+    const collectTooltipKeys = (node: ReactNode): Key[] => {
+      if (Array.isArray(node)) {
+        return node.flatMap((child) => collectTooltipKeys(child));
+      }
+      if (!isValidElement(node)) {
+        return [];
+      }
+      const own: Key[] =
+        node.type === Tooltip && node.key != null ? [node.key] : [];
+
+      return [...own, ...collectTooltipKeys(node.props.children as ReactNode)];
+    };
+
+    const assertNoDuplicateKeyWarning = (consoleError: jest.SpyInstance) => {
+      // React 18 logs `console.error('Warning: Encountered two children with
+      // the same key, `%s`. ...', key, componentStack)` — match on the first
+      // arg so the assertion holds regardless of trailing-argument count.
+      const duplicateKeyWarnings = consoleError.mock.calls.filter(
+        ([msg]) => typeof msg === 'string' && msg.includes('same key')
+      );
+
+      expect(duplicateKeyWarnings).toHaveLength(0);
+    };
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    // Two distinct runs of `load` that both Failed and both start within the
+    // same calendar minute (09:30:00 and 09:30:40), plus a control run in the
+    // following minute. `formatDateTime` renders minute precision, so the two
+    // same-minute runs share a `status.timestamp` value — the collision the
+    // badge key must avoid.
+    const sameMinuteExecutions = [
+      {
+        timestamp: 1765843200000,
+        startTime: 1765843200000,
+        executionStatus: StatusType.Failed,
+        taskStatus: [{ name: 'load', executionStatus: StatusType.Failed }],
+      },
+      {
+        timestamp: 1765843260000,
+        startTime: 1765843240000,
+        executionStatus: StatusType.Failed,
+        taskStatus: [{ name: 'load', executionStatus: StatusType.Failed }],
+      },
+      {
+        timestamp: 1765843800000,
+        startTime: 1765843800000,
+        executionStatus: StatusType.Failed,
+        taskStatus: [{ name: 'load', executionStatus: StatusType.Failed }],
+      },
+    ];
+
+    it('renders one badge per run with no duplicate React key for same-minute, same-status runs', () => {
+      const consoleError = jest.spyOn(console, 'error').mockImplementation();
+      const viewData = getTreeViewData(sameMinuteExecutions, MenuOptions.all);
+      const { treeDataList } = getTreeData(makeTasks({ load: [] }), viewData);
+
+      render(
+        <div>
+          {treeDataList.map((node) => (
+            <Fragment key={node.key}>{node.title}</Fragment>
+          ))}
+        </div>
+      );
+
+      // `StatusBadge` is the Tooltip trigger; it renders with aria-label
+      // "result". A dropped/repeated badge would surface as a length mismatch.
+      expect(screen.getAllByLabelText('result')).toHaveLength(3);
+
+      assertNoDuplicateKeyWarning(consoleError);
+    });
+
+    it('keeps existing badge keys when a newer run is prepended', () => {
+      const getKeys = (executions: typeof sameMinuteExecutions) =>
+        getTreeData(
+          makeTasks({ load: [] }),
+          getTreeViewData(executions, MenuOptions.all)
+        ).treeDataList.flatMap((node) => collectTooltipKeys(node.title));
+
+      const before = getKeys(sameMinuteExecutions);
+      const after = getKeys([
+        {
+          timestamp: 1765843860000,
+          startTime: 1765843860000,
+          executionStatus: StatusType.Failed,
+          taskStatus: [{ name: 'load', executionStatus: StatusType.Failed }],
+        },
+        ...sameMinuteExecutions,
+      ]);
+
+      expect(after).toHaveLength(4);
+      expect(after.slice(1)).toEqual(before);
     });
   });
 });

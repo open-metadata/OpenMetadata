@@ -28,6 +28,7 @@ from typing import Any
 from sqlalchemy import Column, inspect, text
 from sqlalchemy import column as sa_column
 from sqlalchemy.exc import DBAPIError, ProgrammingError, ResourceClosedError
+from sqlalchemy.orm import Session as SQLAlchemySession
 from sqlalchemy.orm import scoped_session
 from sqlalchemy.sql.elements import Label
 
@@ -104,7 +105,7 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
     ):
         """Instantiate SQA Interface object"""
         self.session_factory = None
-        self.session = None
+        self.session: SQLAlchemySession
 
         super().__init__(
             service_connection_config=service_connection_config,
@@ -524,6 +525,8 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
 
                 try:
                     profile, column, metric_type = future.result(timeout=self.timeout_seconds)
+                    if metric_type is None:
+                        continue
                     if metric_type != MetricTypes.System.value and not isinstance(profile, dict):
                         profile = dict()  # noqa: C408
                     if metric_type == MetricTypes.Table.value:

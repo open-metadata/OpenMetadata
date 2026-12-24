@@ -7,10 +7,12 @@
   and Bots are admin-only again; a hash naming a hidden tab keeps the no-access state); v6
   2026-10-21 (route builders stay pure paths; links resolve through `getSettingsLink` at the
   call site); v7 2026-10-21 (names in hash segments are URL-encoded once and decoded once by
-  the panel's parser); v8 2026-10-23 (user links open the Members user page; Members follows classic's view permissions again)
+  the panel's parser); v8 2026-10-23 (user links open the Members user page; Members follows classic's view permissions again); v9 2026-12-17
+  (AI mode serves no `/users/*` or `/create-user/*` page; the standalone add-custom-property route is removed)
 - **Deciders:** Chirag Madlani
 - **Guard:** `AppModeRoutes.test.tsx` ("classic-only settings routes": the AI shell serves its
-  not-found page for `/settings/*`, `/marketplace/*` and `/bots/*`, ahead of a plugin fallback);
+  not-found page for `/settings/*`, `/marketplace/*` and `/bots/*`, ahead of a plugin fallback, and for
+  `/users/*` and `/create-user/*`); `AuthenticatedAppRouter.test.tsx` (classic keeps the user page);
   `SettingsModalLinkUtils.test.ts` (the path-to-hash table, its round-trip through each panel's
   parser, names with spaces, `%`, `/`, `#`, `?` and dots reaching each panel's API once-encoded,
   classic vs AI output of `getSettingsLink`, the builders staying paths in AI mode, and the
@@ -64,8 +66,20 @@ URLs alive as a second way in, and the redirect needed its own permission rules.
   to the same read-only detail under `#profile/<name>` by the Profile page, which holds the
   permissions. Rich text stores mentions as absolute classic URLs no builder sees, so in the AI
   shell `useSettingsLinkInterceptor` (mounted in `AppShell`) turns a click on any same-origin link
-  `settingsPathToHash` maps into the modal hash over the current page. The classic `/users/*` route stays, and the classic-only surfaces (the legacy user
-  page, the classic nav and My Data widgets) keep plain `getUserPath`.
+  `settingsPathToHash` maps into the modal hash over the current page. Classic-only surfaces (the legacy user page,
+  the classic nav and My Data widgets) keep plain `getUserPath`.
+- **AI mode serves no `/users/*` or `/create-user/*` page either.** They join the
+  classic-only paths in `AppModeRoutes`, so a
+  direct load (bookmark, reload, an emailed or stored link) lands on the AI not-found page instead of rendering the
+  classic page inside the AI shell. No redirect, for the same reasons as settings. Classic mode keeps the pages.
+  Task paths stay pure too: `getEntityTasksPath(USER)` returns `/users/<n>/activity_feed/tasks`, and the call sites
+  AI mode reaches resolve it with `resolveTaskLink` (`getSettingsLink` without the unmapped-path warning) at click or
+  render time. A home widget whose Classic branch opens a `/users/*` tab gates on `isAiShell()` (the stored mode is
+  AI, or an app-mode session holds the shell), never `useIsAiMode` alone, so a session over a Classic stored mode
+  does not reach that not-found page.
+  The standalone `/custom-properties/<entityType>/add-field` page is gone in both modes: classic adds a property in
+  the custom-properties settings page's drawer, AI mode in the modal, and the CSV editor links that settings page. `/customize-page/*` stays: the shared home page's
+  Customize button and Collate's Ask Collate sidebar editor open it in both modes.
 - **`settingsPathToHash` is the contract.** Classic path segments map to modal tabs and to the
   sub-paths each panel's own parser reads. A downstream distribution's settings pages join only
   by matching it. Collate's `/settings/billing/<page>` maps to `#billing/<page>`, so its billing

@@ -14,9 +14,10 @@ Unit tests for the MongoDB NoSQL profiler adaptor.
 
 import json
 from datetime import datetime
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
+import pytest
 from bson import Decimal128, ObjectId
 
 from metadata.generated.schema.entity.data.table import (
@@ -28,9 +29,18 @@ from metadata.generated.schema.entity.data.table import (
     DataType,
     Table,
 )
+from metadata.generated.schema.entity.services.connections.database.mongoDBConnection import (
+    MongoDBConnection,
+)
+from metadata.generated.schema.type.basic import ProfileSampleType
 from metadata.generated.schema.type.entityReference import EntityReference
+from metadata.generated.schema.type.samplingConfig import ProfileSampleConfig, SampleConfigType
+from metadata.generated.schema.type.staticSamplingConfig import StaticSamplingConfig
 from metadata.profiler.adaptors.mongodb import AggregationFunction, MongoDB
 from metadata.profiler.metrics.registry import Metrics
+from metadata.sampler.models import SampleConfig
+from metadata.sampler.nosql.sampler import NoSQLSampler
+from metadata.sampler.sampler_config import DatabaseSamplerConfig
 from metadata.utils.sqa_like_column import SQALikeColumn
 
 
@@ -50,6 +60,112 @@ def _make_table() -> Table:
             )
         ],
     )
+
+
+@pytest.mark.parametrize(
+    "sample_type, sample_size, expected_limit",
+    [
+        (ProfileSampleType.ROWS, 2, 2),
+        (ProfileSampleType.PERCENTAGE, 50, 2),
+        (ProfileSampleType.PERCENTAGE, 10, 1),
+    ],
+)
+def test_custom_query_respects_sample_limit(sample_type, sample_size, expected_limit):
+    client = MagicMock()
+    collection = client["analytics"]["events"]
+    records = [{"ref_id": i} for i in range(1, 6)]
+    collection.count_documents.return_value = len(records)
+    cursor = collection.find.return_value
+    cursor.__iter__.return_value = records
+    cursor.limit.side_effect = lambda limit: records[:limit]
+    config = DatabaseSamplerConfig(
+        sample_query='{"ref_id": {"$gte": 1}}',
+        sample_config=SampleConfig(
+            profileSampleConfig=ProfileSampleConfig(
+                sampleConfigType=SampleConfigType.STATIC,
+                config=StaticSamplingConfig(profileSample=sample_size, profileSampleType=sample_type),
+            ),
+        ),
+    )
+
+    with patch("metadata.sampler.nosql.sampler.get_ssl_connection", return_value=client):
+        sampler = NoSQLSampler(
+            service_connection_config=MongoDBConnection(hostPort="localhost:27017"),
+            ometa_client=MagicMock(),
+            entity=_make_table(),
+            config=config,
+        )
+
+    result = sampler.fetch_sample_data(sampler.get_columns())
+
+    assert result.rows == [[str(record["ref_id"])] for record in records[:expected_limit]]
+    collection.find.assert_called_once_with({"ref_id": {"$gte": 1}})
+    cursor.limit.assert_called_once_with(expected_limit)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        '{"$where": "return true"}',
+        '{"$and": [{"ref_id": 1}, {"$or": [{"$where": "return true"}]}]}',
+        '{"$expr": {"$eq": [1, 1]}}',
+        '{"$expr": {"$function": {"body": "function() { return true; }", "args": [], "lang": "js"}}}',
+        '{"items": {"$elemMatch": {"$accumulator": {}}}}',
+        '{"$lookup": {}}',
+        '{"\\u0024where": "return true"}',
+    ],
+)
+def test_custom_query_rejects_unsupported_operators(query):
+    client = MagicMock()
+    table = _make_table()
+
+    with pytest.raises(ValueError, match="Unsupported MongoDB filter operator"):
+        MongoDB(client).query(table, table.columns, query, 2)
+
+    client["analytics"]["events"].find.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "query_filter",
+    [
+        {},
+        {"ref_id": 1},
+        {
+            "$and": [
+                {"ref_id": {"$gte": 1, "$lt": 5}},
+                {
+                    "$or": [
+                        {"metadata.source": {"$in": ["$where", "web"]}},
+                        {"items": {"$elemMatch": {"active": True}}},
+                    ]
+                },
+            ]
+        },
+        {"name": {"$regex": "^test", "$options": "i"}, "deleted": {"$exists": False}},
+    ],
+)
+def test_custom_query_preserves_supported_filters(query_filter):
+    client = MagicMock()
+    collection = client["analytics"]["events"]
+    records = [{"ref_id": 1}]
+    collection.find.return_value.limit.return_value = records
+    table = _make_table()
+
+    result = MongoDB(client).query(table, table.columns, json.dumps(query_filter), 2)
+
+    assert result == records
+    collection.find.assert_called_once_with(query_filter)
+
+
+@pytest.mark.parametrize("query", ["[]", "null", "1", '"text"'])
+def test_custom_query_requires_json_object(query):
+    client = MagicMock()
+    table = _make_table()
+
+    with pytest.raises(ValueError, match="Input should be a valid dictionary"):
+        MongoDB(client).query(table, table.columns, query, 2)
+
+    client["analytics"]["events"].find.assert_not_called()
 
 
 def test_get_aggregates_converts_bson_objectid_for_column_profile():

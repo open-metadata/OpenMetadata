@@ -80,9 +80,9 @@ const CreateFolderModal: FC<CreateFolderModalProps> = ({
             <div className="tw:bg-brand-primary tw:p-2 tw:mb-2 tw:w-max tw:leading-0 tw:rounded-xl">
               <FolderPlus className="tw:text-fg-brand-primary" size={32} />
             </div>
-            <Typography className="tw:mb-3" size="text-md" weight="semibold">
+            <Dialog.Title className="tw:mb-3">
               {t('label.create-new-folder')}
-            </Typography>
+            </Dialog.Title>
             <div className="tw:flex tw:flex-col tw:gap-1.5">
               <Typography
                 className="tw:text-secondary"

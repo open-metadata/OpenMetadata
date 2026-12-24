@@ -67,7 +67,6 @@
     "lastLoginTime",
     "lastModifiedBy",
     "latestResult",
-    "lifecycleStage",
     "location",
     "models",
     "modifiedTime",
@@ -292,7 +291,8 @@
       "lifeCycle"
     ],
     "glossary": [
-      "mutuallyExclusive"
+      "mutuallyExclusive",
+      "propertyDefinitions"
     ],
     "glossaryTerm": [
       "style",
@@ -303,7 +303,9 @@
       "relatedTerms",
       "references",
       "conceptMappings",
-      "mutuallyExclusive"
+      "mutuallyExclusive",
+      "propertyDefinitions",
+      "propertyValues"
     ],
     "classification": [
       "disabled",
@@ -459,6 +461,15 @@
       "sourceCode",
       "deploymentUrl",
       "documentation",
+      "lifeCycle"
+    ],
+    "aiSkill": [
+      "instructions",
+      "trigger",
+      "allowedTools",
+      "runtime",
+      "files",
+      "source",
       "lifeCycle"
     ],
     "promptTemplate": [

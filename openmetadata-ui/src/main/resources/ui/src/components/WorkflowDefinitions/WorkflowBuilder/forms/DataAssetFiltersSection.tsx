@@ -63,9 +63,11 @@ export const DataAssetFiltersSection: React.FC<
     return null;
   }
 
-  const selectedDataAssets = dataAssetFilters.map((df) => df.dataAsset);
+  const selectedDataAssets = new Set(
+    dataAssetFilters.map((df) => df.dataAsset)
+  );
   const hasAvailableAssets = dataAssets.some(
-    (asset) => !selectedDataAssets.includes(asset)
+    (asset) => !selectedDataAssets.has(asset)
   );
   const isDisabled =
     isFormDisabled ||
@@ -137,8 +139,7 @@ export const DataAssetFiltersSection: React.FC<
               <Card className="tw:absolute tw:left-0 tw:right-0 tw:top-full tw:mt-1 tw:z-50 tw:max-h-55 tw:overflow-y-auto">
                 <div className="tw:flex tw:flex-col">
                   {dataAssets.map((dataAsset) => {
-                    const isAlreadySelected =
-                      selectedDataAssets.includes(dataAsset);
+                    const isAlreadySelected = selectedDataAssets.has(dataAsset);
 
                     return (
                       <Button

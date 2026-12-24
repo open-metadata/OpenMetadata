@@ -40,19 +40,20 @@ import {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ENTITY_PATH } from '../../../constants/constants';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
 import { EntityType } from '../../../enums/entity.enum';
 import { Column, TableConstraint } from '../../../generated/entity/data/table';
-import { Type } from '../../../generated/entity/type';
 import { TagLabel, TagSource } from '../../../generated/type/tagLabel';
+import { useEntityTypeCustomProperties } from '../../../hooks/useEntityTypeCustomProperties';
 import { LineageData } from '../../../interface/lineage.interface';
-import { getTypeByFQN } from '../../../rest/metadataTypeAPI';
 import { getColumnByFQN, updateTableColumn } from '../../../rest/tableAPI';
 import { listTestCases } from '../../../rest/testAPI';
 import { calculateTestCaseStatusCounts } from '../../../utils/DataQuality/DataQualityPureUtils';
 import EntityLink from '../../../utils/EntityLink';
-import { getEntityName } from '../../../utils/EntityNameUtils';
+import {
+  getColumnDisplayName,
+  getReadableColumnName,
+} from '../../../utils/EntityNameUtils';
 import { renderHighlightedText } from '../../../utils/EntitySearchUtils';
 import { toEntityData } from '../../../utils/EntitySummaryPanelPureUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
@@ -80,6 +81,7 @@ import DataQualityTab from '../../Explore/EntitySummaryPanel/DataQualityTab/Data
 import LineageTabContent from '../../Explore/EntitySummaryPanel/LineageTab/LineageTabContent';
 import EntityNameModal from '../../Modals/EntityNameModal/EntityNameModal.component';
 import { EntityName } from '../../Modals/EntityNameModal/EntityNameModal.interface';
+import { CHILD_FIELD_CONFIG } from './ColumnDetailPanel.constants';
 import {
   ColumnDetailPanelProps,
   ColumnFieldUpdate,
@@ -159,7 +161,6 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
   });
   const [lineageData] = useState<LineageData | null>(null);
   const [isLineageLoading] = useState<boolean>(false);
-  const [entityTypeDetail, setEntityTypeDetail] = useState<Type>();
   const [activeColumn, setActiveColumn] = useState<Column>(column);
   const [lineageFilter, setLineageFilter] = useState<'upstream' | 'downstream'>(
     'downstream'
@@ -175,6 +176,14 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
   const { canViewCustomFields, canViewTests } = useMemo(
     () => getDerivedPermissionFlags(permissions, deleted),
     [permissions, deleted]
+  );
+
+  const { customProperties } = useEntityTypeCustomProperties(
+    canViewCustomFields ? CHILD_FIELD_CONFIG[entityType]?.typePath : undefined
+  );
+  const entityTypeDetail = useMemo(
+    () => ({ customProperties }),
+    [customProperties]
   );
 
   const flattenedColumns = useMemo(
@@ -283,15 +292,13 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
       return;
     }
 
-    if (
-      entityType === EntityType.TABLE &&
-      fetchedColumnFqnRef.current !== targetFqn
-    ) {
+    const childFieldConfig = CHILD_FIELD_CONFIG[entityType];
+    if (childFieldConfig && fetchedColumnFqnRef.current !== targetFqn) {
       try {
         setIsColumnDataLoading(true);
         const latestColumn = await getColumnByFQN(targetFqn, {
           entityType,
-          fields: 'tags,customMetrics,extension,profile',
+          fields: childFieldConfig.fields,
         });
 
         setActiveColumn((prev) => {
@@ -595,21 +602,6 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
   );
 
   useEffect(() => {
-    const fetchEntityTypeDetail = async () => {
-      try {
-        const res = await getTypeByFQN(ENTITY_PATH.column);
-        setEntityTypeDetail(res);
-      } catch (error) {
-        showErrorToast(error as AxiosError);
-      }
-    };
-
-    if (canViewCustomFields && entityType === EntityType.TABLE) {
-      fetchEntityTypeDetail();
-    }
-  }, [canViewCustomFields, entityType]);
-
-  useEffect(() => {
     setActiveColumn(column);
   }, [column]);
 
@@ -778,9 +770,13 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
     return (
       <div className="tw:h-auto">
         <CustomPropertiesSection
-          emptyStateMessage={t('label.table-entity-text', {
-            entityText: t('label.column-plural'),
-          })}
+          emptyStateMessage={
+            entityType === EntityType.TOPIC
+              ? t('label.schema-field-plural')
+              : t('label.table-entity-text', {
+                  entityText: t('label.column-plural'),
+                })
+          }
           entityData={toEntityData(activeColumn)}
           entityTypeDetail={entityTypeDetail}
           hasEditPermissions={hasEditPermission.customProperties}
@@ -816,11 +812,11 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
                 'tw:max-w-32 tw:cursor-pointer tw:font-normal tw:text-utility-gray-400 hover:tw:underline':
                   !isLastItem,
               })}
-              title={getEntityName(breadcrumb)}
+              title={getColumnDisplayName(breadcrumb)}
               onClick={
                 isLastItem ? undefined : () => handleBreadcrumbClick(breadcrumb)
               }>
-              {getEntityName(breadcrumb)}
+              {getColumnDisplayName(breadcrumb)}
             </Typography>
             {index < breadcrumbPath.length - 1 && (
               <ChevronRight
@@ -874,7 +870,7 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
         className="tw:text-utility-gray-400 tw:text-xs"
         data-testid="entity-name"
         ellipsis={{ tooltip: true }}>
-        {renderHighlightedText(activeColumn.name || '')}
+        {renderHighlightedText(getReadableColumnName(activeColumn.name))}
       </Typography>
     );
   }
@@ -940,7 +936,7 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
                     excludeTriggerFromTabOrder
                     delay={500}
                     placement="top left"
-                    title={getEntityName(activeColumn)}
+                    title={getColumnDisplayName(activeColumn)}
                     triggerClassName="tw:block tw:min-w-0">
                     <Typography
                       ellipsis
@@ -949,10 +945,12 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
                       size="text-md"
                       weight="semibold">
                       {renderHighlightedText(
-                        (activeColumn as { displayName?: string })
-                          .displayName ||
-                          activeColumn.name ||
-                          ''
+                        getColumnDisplayName(
+                          activeColumn as {
+                            name?: string;
+                            displayName?: string;
+                          }
+                        )
                       )}
                     </Typography>
                   </Tooltip>

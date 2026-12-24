@@ -16,12 +16,11 @@ entity instance:
 If live and reindex paths diverge for any of the four facets, the second
 pass fails and the offending facet is named in the assertion message.
 
-The doc shape of both passes is now asserted per entity type by the Java IT
+The doc shape of both passes is asserted per entity type by the Java IT
 `SearchFacetSeparationIT` (`liveIndexKeepsFacetsSeparate`,
-`reindexEntitiesKeepsFacetsSeparate`), so these tests are tagged
-`@migrated-java-it`. Only Table (`ExploreFilterSeparation.spec.ts`, with
-`keepLive: true`) keeps its live pass untagged, as the one end-to-end check
-through Explore.
+`reindexEntitiesKeepsFacetsSeparate`). Only Table
+(`ExploreFilterSeparation.spec.ts`) still runs the live pass here, as the one
+end-to-end check through Explore.
 
 ## Adding a new entity
 
@@ -52,16 +51,6 @@ to the object-based one (as was done for `DatabaseClass` /
 | Entity | Spec |
 |---|---|
 | Table | `ExploreFilterSeparation.spec.ts` |
-| Dashboard | `Dashboard.spec.ts` |
-| Topic | `Topic.spec.ts` |
-| Pipeline | `Pipeline.spec.ts` |
-| MlModel | `MlModel.spec.ts` |
-| Container | `Container.spec.ts` |
-| ApiEndpoint | `ApiEndpoint.spec.ts` |
-| StoredProcedure | `StoredProcedure.spec.ts` |
-| Metric | `Metric.spec.ts` |
-| Database | `Database.spec.ts` |
-| DatabaseSchema | `DatabaseSchema.spec.ts` |
 
 ## Painless-mutation cascade
 

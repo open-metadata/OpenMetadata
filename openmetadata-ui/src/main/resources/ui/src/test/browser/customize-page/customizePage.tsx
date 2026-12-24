@@ -177,15 +177,25 @@ export const openCustomizeUI = async (
 };
 
 /**
- * Saves the customize page and waits for the server's answer: the toast says
- * whether the layout was created or updated.
+ * Saves the customize page and waits for the server's answer. Once it
+ * succeeds, the saved layout is the page's own and Save turns disabled (a
+ * failed save leaves it enabled); callers check what was sent in the store. The success toast is
+ * not awaited: it auto-dismisses after 3.5 s, and on a busy runner a check
+ * that starts later than that missed it (CI runs on #40156 and #40157).
+ * `operation` names which toast the user sees, for the reader.
  */
-export const saveLayout = async (operation: 'created' | 'updated') => {
-  await userEvent.click(page.getByTestId('save-button'));
+export const saveLayout = async (_operation: 'created' | 'updated') => {
+  const save = page.getByTestId('save-button');
+  await userEvent.click(save);
 
+  // Save is also disabled while the request is in flight (`data-loading`).
   await expect
-    .element(page.getByText(`Page layout ${operation} successfully.`))
-    .toBeVisible();
+    .poll(() => {
+      const button = save.query();
+
+      return button?.matches(':disabled:not([data-loading])') ?? false;
+    })
+    .toBe(true);
 };
 
 /**

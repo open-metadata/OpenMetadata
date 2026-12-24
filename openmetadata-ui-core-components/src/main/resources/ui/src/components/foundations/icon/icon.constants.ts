@@ -22,7 +22,7 @@ import {
   Code01,
   CreditCard01,
   Cube01,
-  Database01,
+  Database,
   Dataflow04,
   File01,
   FileSearch01,
@@ -67,7 +67,8 @@ export const ICON_MAP: Record<
 > = {
   Cube01: Cube01,
   Home02: Home02,
-  Database01: Database01,
+  // Saved style.iconURL values still reference 'Database01'.
+  Database01: Database,
   Globe01: Globe01,
   Users01: Users01,
   Tag01: Tag01,

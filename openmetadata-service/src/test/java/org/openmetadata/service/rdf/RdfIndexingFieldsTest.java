@@ -35,7 +35,22 @@ class RdfIndexingFieldsTest {
 
     assertEquals(
         List.of("columns", "domains", "followers", "owners"),
-        RdfIndexingFields.forSupportedFields(supportedFields));
+        RdfIndexingFields.forSupportedFields(Entity.TABLE, supportedFields));
+  }
+
+  @Test
+  void aSkillReindexRequestsOnlyMetadata() {
+    final Set<String> fields =
+        Set.of(
+            "instructions",
+            "files",
+            "changeDescription",
+            "incrementalChangeDescription",
+            "trigger",
+            "runtime");
+    assertEquals(
+        List.of("runtime", "trigger"),
+        RdfIndexingFields.forSupportedFields(Entity.AI_SKILL, fields));
   }
 
   @Test
@@ -56,6 +71,6 @@ class RdfIndexingFieldsTest {
 
     assertEquals(
         List.of("pipelineStatus", "profile", "tableConstraints", "usageSummary"),
-        RdfIndexingFields.forSupportedFields(supportedFields));
+        RdfIndexingFields.forSupportedFields(Entity.TABLE, supportedFields));
   }
 }

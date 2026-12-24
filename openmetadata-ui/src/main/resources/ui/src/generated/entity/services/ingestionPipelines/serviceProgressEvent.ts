@@ -87,7 +87,11 @@ export interface ProgressUpdate {
 export interface GlobalCounter {
     done?:       number;
     entityType?: string;
-    total?:      number | null;
+    /**
+     * Completed entities recovered from checkpoints, included in done
+     */
+    restored?: number;
+    total?:    number | null;
 }
 
 /**
@@ -1476,6 +1480,16 @@ export interface Pipeline {
      */
     markDeletedTopics?: boolean;
     /**
+     * Number of messages to sample from each topic when 'Generate Sample Data' is enabled.
+     * Sampling stops early, with fewer messages, when a topic has no more to read within the
+     * per-topic polling window. Pub/Sub does not sample messages.
+     *
+     * No. of messages to fetch during sample data ingestion.
+     *
+     * Number of sample rows to ingest when 'Generate Sample Data' is enabled
+     */
+    sampleDataCount?: number;
+    /**
      * Regex to only fetch topics that matches the pattern.
      */
     topicFilterPattern?: FilterPattern;
@@ -1490,11 +1504,15 @@ export interface Pipeline {
      */
     classificationFilterPattern?: FilterPattern;
     /**
-     * Language used for classification. Supported languages include: en (English).
+     * Language used for auto classification recognizers. Use 'any' to run all recognizers
+     * regardless of their configured language, using each language's default model. For
+     * specific languages, only recognizers that support that language will be used, and an
+     * optional spaCy model override may be configured.
      *
      * Language to use for auto classification recognizers. Use 'any' to run all recognizers
-     * regardless of their configured language. For specific languages, only recognizers that
-     * support that language will be used.
+     * regardless of their configured language, using each language's default model. For
+     * specific languages, only recognizers that support that language will be used, and an
+     * optional spaCy model override may be configured.
      */
     classificationLanguage?: ClassificationLanguage;
     /**
@@ -1516,11 +1534,12 @@ export interface Pipeline {
      */
     enableAutoClassification?: boolean;
     /**
-     * No. of messages to fetch during sample data ingestion.
-     *
-     * Number of sample rows to ingest when 'Generate Sample Data' is enabled
+     * Optional installed spaCy model package name to use instead of the default model for the
+     * selected classification language (for example, en_core_web_trf). Leave blank to use the
+     * language default. The model must already be installed in the ingestion environment. Not
+     * supported when classificationLanguage is 'any'.
      */
-    sampleDataCount?: number;
+    spacyModel?: string;
     /**
      * Option to turn on/off storing sample data. If enabled, we will ingest sample data for
      * each topic.
@@ -1559,6 +1578,18 @@ export interface Pipeline {
      * Whether to randomize the sample data or not.
      */
     randomizedSample?: boolean;
+    /**
+     * Only the system metric uses this list of additional BigQuery projects that run jobs
+     * against these tables. The billing project (or the table project if unset) is always
+     * included. The profiler needs bigquery.jobs.listAll in each project.
+     */
+    systemMetricsJobProjectIds?: string[];
+    /**
+     * Number of UTC calendar days of activity to collect for the system metric (1–30),
+     * including the day the run starts. The default of 2 covers today and yesterday in UTC.
+     * Available history depends on database retention.
+     */
+    systemMetricsLookbackDays?: number;
     /**
      * Number of threads to use during metric computations
      */
@@ -1891,8 +1922,6 @@ export interface Pipeline {
  *
  * RDF indexing application configuration.
  *
- * Scheduled RDF inference materialization configuration.
- *
  * Configuration for the AutoPilot Application.
  */
 export interface CollateAIAppConfig {
@@ -2068,8 +2097,6 @@ export interface CollateAIAppConfig {
     enableDistributedClaim?: boolean;
     /**
      * Force cache warmup even if another instance is detected (use with caution).
-     *
-     * Recompute every rule even when no rule is dirty.
      */
     force?: boolean;
     /**
@@ -2106,11 +2133,6 @@ export interface CollateAIAppConfig {
      * request retries.
      */
     relationshipIsolationMaxFailures?: number;
-    /**
-     * Optional rule that must exist. The run still computes every rule, because rules read each
-     * other's conclusions.
-     */
-    ruleName?: string;
     /**
      * Enter the retention period for comments on Activity Events in days. Use 0 to retain
      * activity comments forever.
@@ -2954,14 +2976,20 @@ export enum ConnectionMode {
  *
  * Index settings applied to live (post-promote) search indexes. Tune for read freshness,
  * durability, and HA. These do not affect bulk reindex throughput; bulkIndexOverrides
- * controls that. number_of_shards is intentionally omitted — it can only be set at index
- * creation time and the staged-index reindex flow uses the static mapping JSON for creation.
+ * controls that. numberOfShards is applied when the staged index is created, since shards
+ * cannot change on an existing index.
  */
 export interface IndexSettings {
     /**
      * Replica shard count. 1 for HA on multi-node clusters; 0 for single-node.
      */
     numberOfReplicas?: number;
+    /**
+     * Primary shard count of the staged index, set when it is created. Unset keeps the cluster
+     * default (5 on AWS OpenSearch). 1 is enough for most catalogs and keeps single-node
+     * clusters under cluster.max_shards_per_node during a reindex.
+     */
+    numberOfShards?: number;
     /**
      * How often new writes become searchable. '1s' = near-real-time (default; required if
      * users/agents read-after-write). Higher values reduce CPU/segment churn but delay search
@@ -3139,14 +3167,18 @@ export interface AppLimitsConfig {
 }
 
 /**
- * Language used for classification. Supported languages include: en (English).
+ * Language used for auto classification recognizers. Use 'any' to run all recognizers
+ * regardless of their configured language, using each language's default model. For
+ * specific languages, only recognizers that support that language will be used, and an
+ * optional spaCy model override may be configured.
  *
  * Supported languages for auto classification recognizers (ISO 639-1 codes). Use 'any' to
  * apply all recognizers regardless of their configured language.
  *
  * Language to use for auto classification recognizers. Use 'any' to run all recognizers
- * regardless of their configured language. For specific languages, only recognizers that
- * support that language will be used.
+ * regardless of their configured language, using each language's default model. For
+ * specific languages, only recognizers that support that language will be used, and an
+ * optional spaCy model override may be configured.
  */
 export enum ClassificationLanguage {
     AF = "af",
@@ -4201,6 +4233,8 @@ export interface ServiceConnection {
  *
  * Sap Hana Database Connection Config
  *
+ * Logical business entities exposed by SAP S/4HANA OData services over HTTPS.
+ *
  * MongoDB Connection Config
  *
  * Cassandra Connection Config
@@ -4335,6 +4369,11 @@ export interface ServiceConnection {
  *
  * Tableau Pipeline Connection Config
  *
+ * Lobster Connection Config. Reads the Lobster_data profiles either from the exports
+ * Lobster writes (QuickReport and per-profile XML exports) in a local folder, an S3 bucket
+ * or an Azure Blob container, or from a Lobster database, which also holds the run
+ * history.
+ *
  * MlFlow Connection Config
  *
  * Sklearn Connection Config
@@ -4361,6 +4400,8 @@ export interface ServiceConnection {
  *
  * Custom Search Service connection to build a source that is not supported by OpenMetadata
  * yet.
+ *
+ * Apache Solr Connection.
  *
  * Apache Ranger Connection Config
  *
@@ -4389,7 +4430,9 @@ export interface AirflowConnectionObject {
      */
     docURL?: string;
     /**
-     * OpenAPI Schema source config. Either a URL or a file path must be provided.
+     * OpenAPI Schema source config. Provide exactly one of: a schema URL (openAPISchemaURL), a
+     * local file path (openAPISchemaFilePath), or an S3 file (openAPISchemaS3URL with
+     * awsCredentials).
      */
     openAPISchemaConnection?: OpenAPISchemaConnection;
     /**
@@ -4459,6 +4502,8 @@ export interface AirflowConnectionObject {
      * OpenSearch Type
      *
      * Custom search service type
+     *
+     * Solr Type
      */
     type?: AirflowConnectionType;
     /**
@@ -4694,9 +4739,16 @@ export interface AirflowConnectionObject {
      *
      * Tableau Server URL.
      *
+     * Base URL of the Lobster_data web interface, used to link each pipeline to its profile.
+     * The exports only contain the server's local address, so no link is created without this
+     * value.
+     *
      * Host and port of the ElasticSearch service.
      *
      * Host and port of the OpenSearch service.
+     *
+     * Base URL of the Solr instance, e.g. `http://localhost:8983/solr`. For SolrCloud, point at
+     * any node of the cluster.
      *
      * Apache Ranger Admin URL.
      */
@@ -4805,6 +4857,8 @@ export interface AirflowConnectionObject {
      * password to connect  to the Atlas.
      *
      * Password to connect to the Collibra.
+     *
+     * Password to connect to Solr.
      */
     password?: string;
     /**
@@ -4949,6 +5003,9 @@ export interface AirflowConnectionObject {
      *
      * Username to connect to the Collibra. This user should have privileges to read all the
      * metadata in Collibra.
+     *
+     * Username to connect to Solr. This user should have privileges to read all the metadata in
+     * Solr.
      */
     username?: string;
     /**
@@ -5016,8 +5073,13 @@ export interface AirflowConnectionObject {
      * Airflow.
      *
      * Matillion Auth Configuration
+     *
+     * Where to read the Lobster profiles from: the location of the QuickReport and
+     * ExportProfiles XML files, or a Lobster database. Every .xml file in an export location is
+     * read, so it must hold only Lobster exports. The database is only read, so a login with
+     * read access is enough. Run history is ingested only from the database.
      */
-    connection?: ConnectionClass;
+    connection?: SupersetConnectionClass | string;
     /**
      * Tableau API version. If not provided, the version will be used from the tableau server.
      *
@@ -5222,6 +5284,9 @@ export interface AirflowConnectionObject {
      * Whether to import Hex project categories as OpenMetadata tags
      *
      * Include Tags for Indexing
+     *
+     * Migrate Purview classifications and labels as tags under the classification set in
+     * classificationName.
      */
     includeTags?: boolean;
     /**
@@ -5342,9 +5407,8 @@ export interface AirflowConnectionObject {
      */
     taxonomyProjectID?: string[];
     /**
-     * Location used to query INFORMATION_SCHEMA.JOBS_BY_PROJECT to fetch usage data. You can
-     * pass multi-regions, such as `us` or `eu`, or you specific region. Australia and Asia
-     * multi-regions are not yet in GA.
+     * BigQuery location used for usage and profiler system metrics. Enter a multi-region such
+     * as `us` or `eu`, or the name of a single region.
      */
     usageLocation?: string;
     /**
@@ -5511,6 +5575,10 @@ export interface AirflowConnectionObject {
      * schema_name, start_time, end_time, duration, aborted, and cost columns.
      *
      * Table name to fetch the query history.
+     *
+     * Table or view to read lineage and usage query history from, instead of Query Store or the
+     * plan-cache DMVs. It must expose the columns database_name, query_text, start_time,
+     * end_time, duration, schema_name, query_type, user_name and aborted.
      *
      * Table name to fetch the query history. When set, this overrides the default
      * 'mysql.general_log' (or 'mysql.slow_log' when 'useSlowLogs' is enabled). The custom table
@@ -5812,6 +5880,14 @@ export interface AirflowConnectionObject {
      */
     includeStreams?: boolean;
     /**
+     * Read QUERY_HISTORY, ACCESS_HISTORY and DESCRIBE TRANSACTION during metadata ingestion to
+     * collect verified source modification timestamps. Requires Snowflake Enterprise Edition or
+     * higher and permission to read history and describe transactions. These reads can add
+     * warehouse time and credit cost. Disabled by default; source creation timestamps are still
+     * ingested. Independent of the useAccessHistory lineage setting.
+     */
+    includeTableUpdateHistory?: boolean;
+    /**
      * Ingest transient tables alongside permanent ones.
      */
     includeTransientTables?: boolean;
@@ -5882,6 +5958,11 @@ export interface AirflowConnectionObject {
      * processed.
      */
     skipColdStorage?: boolean;
+    /**
+     * Approved service names or absolute paths on the SAP host. Omit to discover services
+     * through the SAP Gateway catalog.
+     */
+    services?: string[];
     /**
      * Couchbase connection Bucket options.
      */
@@ -6311,7 +6392,12 @@ export interface AirflowConnectionObject {
      */
     glossaryFilterPattern?: FilterPattern;
     accountName?:           string;
-    assetMappings?:         AssetMapping[];
+    /**
+     * Optional. Regular-expression rules for Purview asset types the connector does not match
+     * on its own, or to override how it matches one. A rule for a Purview type replaces the
+     * built-in matching for that type.
+     */
+    assetMappings?: AssetMapping[];
     /**
      * Azure Active Directory authority URI. Defaults to https://login.microsoftonline.com/
      */
@@ -6331,17 +6417,49 @@ export interface AirflowConnectionObject {
      */
     identityLimit?: number;
     /**
+     * Migrate Purview custom attributes as custom properties on assets, glossaries, glossary
+     * terms, domains and data products.
+     */
+    includeCustomProperties?: boolean;
+    /**
+     * Migrate Purview descriptions onto existing assets and their columns. Glossary terms,
+     * domains and data products always keep their description, which OpenMetadata requires.
+     */
+    includeDescriptions?: boolean;
+    /**
+     * Migrate Purview glossaries and terms. When disabled, term assignments on assets are
+     * skipped as well.
+     */
+    includeGlossaries?: boolean;
+    /**
      * Use classic description when userDescription is absent. Disabled by default because scans
      * can populate description.
      */
     includeLegacyDescriptions?: boolean;
-    maxRetries?:                number;
+    /**
+     * Migrate lineage curated in Purview, including column lineage, between existing assets.
+     */
+    includeLineage?: boolean;
+    /**
+     * Migrate Purview owner and expert contacts, matched to existing OpenMetadata users and
+     * teams.
+     */
+    includeOwners?: boolean;
+    maxRetries?:    number;
     /**
      * Replace existing curated descriptions when true. Existing owners and labels are retained
      * and merged.
      */
-    overwriteMetadata?:      boolean;
-    requestTimeoutSeconds?:  number;
+    overwriteMetadata?:     boolean;
+    requestTimeoutSeconds?: number;
+    /**
+     * Optional. The OpenMetadata services holding the assets Purview describes, for example the
+     * Azure SQL and Snowflake services. Each Purview asset is matched to the listed service its
+     * source belongs to, read from the service's connection (host, account or workspace). Leave
+     * empty to consider every service; assets whose source fits none, or several, are reported
+     * and skipped.
+     */
+    targetServices?:         TargetService[];
     unifiedCatalogEndpoint?: string;
     /**
      * Pipeline Service Number Of Status
@@ -6369,11 +6487,11 @@ export interface AirflowConnectionObject {
      * Optional. Underlying SSISDB connection. When omitted, the connector runs in file-only
      * mode and run history is not extracted.
      */
-    databaseConnection?: DatabaseConnectionClass;
+    databaseConnection?: Connection;
     /**
      * Underlying storage connection
      */
-    packageConnection?: S3ConnectionClass | string;
+    packageConnection?: SSISProjectsLocationLocalPathS3BucketOrAzureBlobContainerS3Connection | string;
     /**
      * Fivetran API Secret.
      */
@@ -6499,6 +6617,11 @@ export interface AirflowConnectionObject {
      */
     environmentId?: string;
     /**
+     * Microsoft Fabric REST API base URL. Change it only for a workspace with workspace-level
+     * private link.
+     */
+    apiEndpoint?: string;
+    /**
      * The Microsoft Fabric workspace ID where the pipelines are located.
      */
     workspaceId?: string;
@@ -6524,6 +6647,14 @@ export interface AirflowConnectionObject {
      * administrator.
      */
     includeExtractRefreshes?: boolean;
+    /**
+     * JSON object mapping a Lobster database alias to the OpenMetadata database service, or
+     * service.database, that holds its tables. A profile's input SQL is then looked up there;
+     * an alias that is not listed, or not found, is searched in every
+     * lineageInformation.dbServiceNames service. Alias names match in any case. Example:
+     * {"erp_alias": "erp_mssql.ERP"}
+     */
+    databaseAliasMap?: string;
     /**
      * Regex to only fetch MlModels with names matching the pattern.
      */
@@ -6561,6 +6692,8 @@ export interface AirflowConnectionObject {
     containerName?: string;
     /**
      * Connection Timeout in Seconds
+     *
+     * Connection timeout in seconds when talking to the Solr instance.
      */
     connectionTimeoutSecs?: number;
     /**
@@ -6580,7 +6713,8 @@ export interface AirflowConnectionObject {
     /**
      * Specific shared drive ID to connect to
      *
-     * SharePoint drive ID. If not provided, default document library will be used
+     * SharePoint drive (document library) ID. If not provided, every document library of the
+     * site is ingested.
      */
     driveId?: string;
     /**
@@ -7707,8 +7841,15 @@ export interface DataLakeConfigurationSource {
  * Matillion ETL Auth Config.
  *
  * Matillion Data Productivity Cloud Auth Config.
+ *
+ * ADLS Connection.
+ *
+ * Mssql Database Connection Config
+ *
+ * Optional. Underlying SSISDB connection. When omitted, the connector runs in file-only
+ * mode and run history is not extracted.
  */
-export interface ConnectionClass {
+export interface SupersetConnectionClass {
     /**
      * Password for Superset.
      *
@@ -7717,6 +7858,8 @@ export interface ConnectionClass {
      * Password to connect to SQLite. Blank for in-memory database.
      *
      * Password to connect to the Matillion.
+     *
+     * Password to connect to MSSQL.
      */
     password?: string;
     /**
@@ -7727,8 +7870,11 @@ export interface ConnectionClass {
     provider?: Provider;
     /**
      * SSL Configuration details.
+     *
+     * SSL/TLS certificate configuration for client authentication. Provide CA certificate,
+     * client certificate, and private key for mutual TLS authentication.
      */
-    sslConfig?: ConnectionSSLConfig;
+    sslConfig?: SupersetConnectionSSLConfig;
     /**
      * Username for Superset.
      *
@@ -7744,6 +7890,9 @@ export interface ConnectionClass {
      *
      * Username to connect to the Matillion. This user should have privileges to read all the
      * metadata in Matillion.
+     *
+     * Username to connect to MSSQL. This user should have privileges to read all the metadata
+     * in MsSQL.
      */
     username?: string;
     /**
@@ -7787,11 +7936,15 @@ export interface ConnectionClass {
      * Host and port of the SQLite service. Blank for in-memory database.
      *
      * Matillion Host
+     *
+     * Host and port of the MSSQL service.
      */
     hostPort?: string;
     /**
      * Ingest data from all databases in Postgres. You can use databaseFilterPattern on top of
      * this.
+     *
+     * Ingest data from all databases in Mssql. You can use databaseFilterPattern on top of this.
      */
     ingestAllDatabases?: boolean;
     /**
@@ -7808,7 +7961,7 @@ export interface ConnectionClass {
     /**
      * SQLAlchemy driver scheme options.
      */
-    scheme?:  ConnectionScheme;
+    scheme?:  SupersetConnectionScheme;
     sslMode?: SSLMode;
     /**
      * Regex to only include/exclude stored procedures that matches the pattern.
@@ -7850,6 +8003,10 @@ export interface ConnectionClass {
      * Table name to fetch the query history. When set, this overrides the default
      * 'mysql.general_log' (or 'mysql.slow_log' when 'useSlowLogs' is enabled). The custom table
      * must expose columns compatible with the selected log path.
+     *
+     * Table or view to read lineage and usage query history from, instead of Query Store or the
+     * plan-cache DMVs. It must expose the columns database_name, query_text, start_time,
+     * end_time, duration, schema_name, query_type, user_name and aborted.
      */
     queryHistoryTable?: string;
     /**
@@ -7914,6 +8071,37 @@ export interface ConnectionClass {
      * Matillion DPC region. Determines the API base URL.
      */
     region?: Region;
+    /**
+     * Container Name of the data source.
+     */
+    containerName?: string;
+    /**
+     * Azure Credentials
+     */
+    credentials?: AzureCredentials;
+    /**
+     * ODBC driver version in case of pyodbc connection.
+     */
+    driver?: string;
+    /**
+     * Request SSL/TLS encryption for the MSSQL connection. Honoured directly by mssql+pyodbc.
+     * mssql+pytds encrypts only when a CA certificate is supplied in SSL Configuration, and
+     * logs a warning otherwise. mssql+pymssql takes no TLS settings at all - encryption is
+     * decided by FreeTDS configuration.
+     */
+    encrypt?: boolean;
+    /**
+     * Discover SQL Server synonyms and record them as alternate names (aliases) on the table
+     * they resolve to. Also enables alias resolution when building lineage.
+     */
+    includeSynonyms?: boolean;
+    /**
+     * Trust the server certificate without validation. Set to false in production to validate
+     * server certificates against the certificate authority. On mssql+pytds the certificate
+     * chain is always validated against the supplied CA certificate and only the host name
+     * check is dropped.
+     */
+    trustServerCertificate?: boolean;
 }
 
 /**
@@ -8030,7 +8218,10 @@ export enum Region {
 /**
  * SQLAlchemy driver scheme options.
  */
-export enum ConnectionScheme {
+export enum SupersetConnectionScheme {
+    MssqlPymssql = "mssql+pymssql",
+    MssqlPyodbc = "mssql+pyodbc",
+    MssqlPytds = "mssql+pytds",
     MysqlPymysql = "mysql+pymysql",
     PgspiderPsycopg2 = "pgspider+psycopg2",
     PostgresqlPsycopg2 = "postgresql+psycopg2",
@@ -8074,7 +8265,7 @@ export enum ConnectionScheme {
  * SSL certificate configuration for validating the server certificate when fetching dbt
  * artifacts.
  */
-export interface ConnectionSSLConfig {
+export interface SupersetConnectionSSLConfig {
     /**
      * The CA certificate used for SSL validation.
      */
@@ -8111,11 +8302,15 @@ export enum SSLMode {
  * Service type.
  *
  * S3 service type
+ *
+ * ADLS service type
  */
 export enum S3Type {
+    Adls = "ADLS",
     Backend = "Backend",
     MatillionDPC = "MatillionDPC",
     MatillionETL = "MatillionETL",
+    Mssql = "Mssql",
     Mysql = "Mysql",
     Postgres = "Postgres",
     RESTAPI = "RestAPI",
@@ -8232,7 +8427,7 @@ export interface PurpleGCPCredentials {
  * Optional. Underlying SSISDB connection. When omitted, the connector runs in file-only
  * mode and run history is not extracted.
  */
-export interface DatabaseConnectionClass {
+export interface Connection {
     connectionArguments?: { [key: string]: any };
     connectionOptions?:   { [key: string]: string };
     /**
@@ -8273,6 +8468,12 @@ export interface DatabaseConnectionClass {
      * Password to connect to MSSQL.
      */
     password?: string;
+    /**
+     * Table or view to read lineage and usage query history from, instead of Query Store or the
+     * plan-cache DMVs. It must expose the columns database_name, query_text, start_time,
+     * end_time, duration, schema_name, query_type, user_name and aborted.
+     */
+    queryHistoryTable?: string;
     /**
      * Regex to only include/exclude schemas that matches the pattern.
      */
@@ -8614,7 +8815,9 @@ export interface NifiCredentialsConfiguration {
 }
 
 /**
- * OpenAPI Schema source config. Either a URL or a file path must be provided.
+ * OpenAPI Schema source config. Provide exactly one of: a schema URL (openAPISchemaURL), a
+ * local file path (openAPISchemaFilePath), or an S3 file (openAPISchemaS3URL with
+ * awsCredentials).
  *
  * Open API Schema URL Connection Config
  *
@@ -8670,7 +8873,7 @@ export interface OracleConnectionType {
  *
  * ADLS Connection.
  */
-export interface S3ConnectionClass {
+export interface SSISProjectsLocationLocalPathS3BucketOrAzureBlobContainerS3Connection {
     awsConfig?: AWSCredentials;
     /**
      * Bucket Names of the data source.
@@ -9033,6 +9236,22 @@ export interface SSLCertificates {
 }
 
 /**
+ * An OpenMetadata service whose assets Purview describes.
+ */
+export interface TargetService {
+    /**
+     * Only when Purview names this source differently from the service's connection, for
+     * example through a private endpoint or an alias. Copy it from the start of one of its
+     * assets' fully qualified names in Purview, for example myserver.database.windows.net.
+     */
+    purviewServer?: string;
+    /**
+     * Name of the OpenMetadata service.
+     */
+    service: string;
+}
+
+/**
  * Client SSL/TLS settings.
  */
 export enum SSLTLSSettings {
@@ -9145,6 +9364,10 @@ export enum TokenType {
  *
  * Custom search service type
  *
+ * Solr Type
+ *
+ * Solr service type
+ *
  * Apache Ranger service type
  *
  * Google Drive service type
@@ -9223,6 +9446,7 @@ export enum AirflowConnectionType {
     Kinesis = "Kinesis",
     KinesisFirehose = "KinesisFirehose",
     Lightdash = "Lightdash",
+    Lobster = "Lobster",
     Looker = "Looker",
     MCP = "Mcp",
     MariaDB = "MariaDB",
@@ -9276,6 +9500,7 @@ export enum AirflowConnectionType {
     SapERP = "SapErp",
     SapHana = "SapHana",
     SapS4Hana = "SapS4Hana",
+    SapS4HanaApplication = "SapS4HanaApplication",
     SapSuccessFactors = "SapSuccessFactors",
     ServiceNow = "ServiceNow",
     SharePoint = "SharePoint",
@@ -9284,6 +9509,7 @@ export enum AirflowConnectionType {
     Sklearn = "Sklearn",
     Snowflake = "Snowflake",
     Snowplow = "Snowplow",
+    Solr = "Solr",
     Spark = "Spark",
     Spline = "Spline",
     Ssas = "SSAS",

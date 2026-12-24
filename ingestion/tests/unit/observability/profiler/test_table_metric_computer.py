@@ -35,8 +35,10 @@ from metadata.profiler.orm.functions.table_metric_computer import (
     ImpalaTableMetricComputer,
     MSSQLTableMetricComputer,
     MySQLTableMetricComputer,
+    PostgresTableMetricComputer,
     SAPHanaTableMetricComputer,
     TeradataTableMetricComputer,
+    TimescaleTableMetricComputer,
     TrinoTableMetricComputer,
     VerticaTableMetricComputer,
     table_metric_computer_factory,
@@ -1075,3 +1077,65 @@ class TestMySQLTableMetricComputer:
     def test_missing_catalog_row_returns_none(self):
         result = self._run_doris_metric_computer(table_rows=None, include_catalog_row=False)
         assert result is None
+
+
+class TestPostgresTableMetricComputer:
+    @pytest.mark.parametrize("table_type", [TableType.Regular, TableType.View])
+    def test_unanalyzed_reltuples_falls_back_to_counting(self, table_type):
+        """pg_class.reltuples is -1 until a table is analyzed, and always for a view on PostgreSQL 14+."""
+        session = _build_mock_session()
+        session.execute.return_value.first.return_value = MagicMock(rowCount=-1)
+        computer = _build_computer(session, PostgresTableMetricComputer, table_type=table_type)
+        with patch.object(BaseTableMetricComputer, "compute", return_value="fallback"):
+            assert computer.compute() == "fallback"
+
+    def test_analyzed_reltuples_is_returned(self):
+        session = _build_mock_session()
+        result = MagicMock(rowCount=5)
+        session.execute.return_value.first.return_value = result
+        computer = _build_computer(session, PostgresTableMetricComputer)
+        with patch.object(BaseTableMetricComputer, "compute", return_value="fallback"):
+            assert computer.compute() is result
+
+
+class TestTimescaleTableMetricComputer:
+    @pytest.mark.parametrize(
+        "schema_name, table_name, expected_fqn",
+        [
+            ("public", "events", '"public"."events"'),
+            ('sch"ema', "events", '"sch""ema"."events"'),
+            ("public", 'ta"ble', '"public"."ta""ble"'),
+            ('Mixed.Schema"Name', 'Table""%Name', '"Mixed.Schema""Name"."Table""""%Name"'),
+        ],
+    )
+    def test_approximate_metrics_quote_regclass_identifier(self, schema_name: str, table_name: str, expected_fqn: str):
+        session = _build_mock_session()
+        session.execute.return_value.first.side_effect = [(1,), Mock(row_count=7, size_bytes=100)]
+        computer = _build_computer(session, TimescaleTableMetricComputer)
+        computer._schema_name = schema_name
+        computer._table_name = table_name
+
+        result = computer.compute()
+
+        assert result is not None
+        assert result.rowCount == 7
+        assert result.sizeInBytes == 100
+        assert session.execute.call_args.args[1] == {"fqn": expected_fqn}
+
+
+class TestMSSQLTableMetricComputer:
+    def test_view_is_counted_directly(self):
+        """sys.tables holds no views, so the DMV query would find no row for one."""
+        session = _build_mock_session()
+        computer = _build_computer(session, MSSQLTableMetricComputer, table_type=TableType.View)
+        with patch.object(BaseTableMetricComputer, "compute", return_value="fallback"):
+            assert computer.compute() == "fallback"
+        session.execute.assert_not_called()
+
+    def test_table_reads_the_dmvs(self):
+        session = _build_mock_session()
+        result = MagicMock(rowCount=5)
+        session.execute.return_value.first.return_value = result
+        computer = _build_computer(session, MSSQLTableMetricComputer)
+        assert computer.compute() is result
+        assert "dm_db_partition_stats" in _emitted(session)

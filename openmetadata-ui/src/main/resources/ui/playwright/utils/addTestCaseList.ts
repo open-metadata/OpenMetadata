@@ -11,16 +11,10 @@
  *  limitations under the License.
  */
 
-import { expect, Locator, Page } from '@playwright/test';
+import { expect, Page } from '@playwright/test';
 
 export const ADD_TEST_CASE_SELECTION_CARD =
   '[data-testid="test-case-selection-card"]';
-
-export interface AddTestCaseListFilterContext {
-  page: Page;
-  filtersRoot: Locator;
-  waitAfterFilterUpdate: () => Promise<void>;
-}
 
 // The filters sit below the fold of the modal's scroll area. Playwright's
 // own scroll-before-click dispatches its scroll event after the popover has
@@ -173,13 +167,6 @@ export async function addTestCaseListResetFilters(
   await clearStatusResponse;
 }
 
-export async function addTestCaseListToggleSelectAll(page: Page) {
-  const selectAllBtn = page.getByTestId('select-all-test-cases');
-  await expect(selectAllBtn).toBeVisible();
-  await selectAllBtn.click();
-  await selectAllBtn.click();
-}
-
 export async function addTestCaseListFilterByTestTypeInAddTestCasesDialog(
   page: Page,
   label: 'Table' | 'All'
@@ -215,10 +202,4 @@ export async function addTestCaseListResetFiltersInAddTestCasesDialog(
   columnName: string
 ) {
   return addTestCaseListResetFilters(page, tableFqn, columnName);
-}
-
-export async function addTestCaseListToggleSelectAllInAddTestCasesDialog(
-  page: Page
-) {
-  return addTestCaseListToggleSelectAll(page);
 }

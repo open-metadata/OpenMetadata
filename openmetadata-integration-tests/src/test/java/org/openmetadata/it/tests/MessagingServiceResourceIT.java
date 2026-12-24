@@ -464,6 +464,72 @@ public class MessagingServiceResourceIT
     assertPasswordsNotMasked(persistedConnection, "Bot GET after masked PATCH");
   }
 
+  /**
+   * Clearing the SASL password in the edit-connection form sends a JSON-patch remove for it. The
+   * stored secret must go, so the next read has no password at all rather than the mask.
+   */
+  @Test
+  void patch_removeSaslPassword_dropsTheStoredSecret(TestNamespace ns) {
+    MessagingService service = createKafkaServiceWithCredentials(ns, "patch_remove_secret");
+    ArrayNode patch = JsonUtils.getObjectMapper().createArrayNode();
+    patch.addObject().put("op", "remove").put("path", "/connection/config/saslPassword");
+    patch
+        .addObject()
+        .put("op", "replace")
+        .put("path", "/connection/config/bootstrapServers")
+        .put("value", "roundtrip-broker:9092");
+
+    SdkClients.adminClient().messagingServices().patch(service.getId(), patch);
+
+    KafkaConnection adminView =
+        extractKafkaConnection(
+            SdkClients.adminClient()
+                .messagingServices()
+                .getByName(service.getFullyQualifiedName()));
+    assertEquals("roundtrip-broker:9092", adminView.getBootstrapServers());
+    assertNull(adminView.getSaslPassword(), "Admin GET after remove must not show a mask");
+    assertNull(
+        extractKafkaConnection(
+                SdkClients.ingestionBotClient().messagingServices().get(service.getId()))
+            .getSaslPassword(),
+        "The stored saslPassword must be gone");
+  }
+
+  /**
+   * The edit-connection form sends an empty string when the schema registry topic suffix is
+   * cleared. The server must keep it as "", not drop it back to the schema's "-value" default.
+   */
+  @Test
+  void patch_kafkaTopicSuffixToEmpty_keepsTheEmptyString(TestNamespace ns) {
+    MessagingService service =
+        createEntity(
+            new CreateMessagingService()
+                .withName(ns.prefix("kafka_topic_suffix"))
+                .withServiceType(MessagingServiceType.Kafka)
+                .withConnection(
+                    new MessagingConnection()
+                        .withConfig(
+                            new KafkaConnection()
+                                .withBootstrapServers("localhost:9092")
+                                .withSchemaRegistryURL(URI.create("http://localhost:8081"))
+                                .withSchemaRegistryTopicSuffixName("-value"))));
+    String suffixPath = "/connection/config/schemaRegistryTopicSuffixName";
+
+    ArrayNode patch = JsonUtils.getObjectMapper().createArrayNode();
+    patch.addObject().put("op", "replace").put("path", suffixPath).put("value", "");
+    SdkClients.adminClient().messagingServices().patch(service.getId(), patch);
+
+    assertEquals(
+        "",
+        JsonUtils.valueToTree(
+                SdkClients.adminClient()
+                    .messagingServices()
+                    .getByName(service.getFullyQualifiedName()))
+            .at(suffixPath)
+            .textValue(),
+        "GET after the patch must return the empty topic suffix");
+  }
+
   @Test
   void test_regularUserListMessagingServices_connectionHidden(TestNamespace ns) {
     MessagingService service = createKafkaServiceWithCredentials(ns, "user_list_hidden");

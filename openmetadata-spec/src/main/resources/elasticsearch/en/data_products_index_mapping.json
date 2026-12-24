@@ -230,10 +230,6 @@
         "type": "keyword",
         "normalizer": "lowercase_normalizer"
       },
-      "lifecycleStage": {
-        "type": "keyword",
-        "normalizer": "lowercase_normalizer"
-      },
       "version": {
         "type": "float"
       },

@@ -37,7 +37,11 @@ public interface LogTailSource {
    * A slice of log content plus the opaque cursor that points just past it. Clients hand the cursor
    * back to resume a stream where it stopped.
    */
-  record LogChunk(String content, String cursor) {
+  record LogChunk(String content, String cursor, long startOffset, long endOffset) {
+
+    public LogChunk(String content, String cursor) {
+      this(content, cursor, -1, -1);
+    }
 
     public boolean isEmpty() {
       return content == null || content.isEmpty();

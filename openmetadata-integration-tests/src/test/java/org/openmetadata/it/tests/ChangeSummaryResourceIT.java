@@ -19,6 +19,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
@@ -34,6 +36,7 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.TaskCategory;
 import org.openmetadata.schema.type.TaskEntityType;
+import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.fluent.Tables;
 import org.openmetadata.sdk.fluent.builders.ColumnBuilder;
@@ -303,6 +306,38 @@ public class ChangeSummaryResourceIT {
             .get("columns.name.description");
     assertNotNull(nameEntry, "Expected changeSummary entry for columns.name.description");
     assertEquals(described.getUpdatedBy(), nameEntry.get("changedBy"));
+  }
+
+  /**
+   * A PATCH carrying {@code changeSource} records that source for each field it changes, which is
+   * what the UI's description source badge reads; a PATCH without one records a manual edit.
+   */
+  @ParameterizedTest
+  @EnumSource(
+      value = ChangeSource.class,
+      names = {"SUGGESTED", "AUTOMATED", "PROPAGATED", "MANUAL"})
+  void testPatchRecordsItsChangeSourceForDescriptionAndColumn(
+      final ChangeSource source, final TestNamespace ns) throws Exception {
+    final Table table = createTestTableWithColumns(ns);
+    final JsonNode patch =
+        MAPPER.valueToTree(
+            List.of(
+                Map.of("op", "add", "path", "/description", "value", "Table " + source),
+                Map.of(
+                    "op", "add", "path", "/columns/1/description", "value", "Column " + source)));
+    final RequestOptions options =
+        source == ChangeSource.MANUAL
+            ? RequestOptions.builder().build()
+            : RequestOptions.builder().queryParam("changeSource", source.value()).build();
+
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(HttpMethod.PATCH, "/v1/tables/" + table.getId(), patch, options);
+
+    final Map<String, Map<String, Object>> entries =
+        extractChangeSummary(getChangeSummary("table", table.getFullyQualifiedName()));
+    assertEquals(source.value(), entries.get("description").get("changeSource"));
+    assertEquals(source.value(), entries.get("columns.name.description").get("changeSource"));
   }
 
   // --- Helper methods ---

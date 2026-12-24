@@ -170,10 +170,15 @@ public final class OntologyConceptSqlGenerator {
     private final SqlEngineFamily family;
     private final TypedStatement.Builder sql = TypedStatement.builder();
     private final OntologySelectText select;
-    private final OntologyStatementProjection list = new OntologyStatementProjection();
+    private final OntologyStatementProjection list;
     private final List<MappedTable> read = new ArrayList<>();
 
     Draft(final MappedTable first) {
+      this(first, OntologyStatementMasks.NONE);
+    }
+
+    Draft(final MappedTable first, final OntologyStatementMasks mask) {
+      list = new OntologyStatementProjection(mask);
       family = SqlEngineFamily.ofServiceType(first.serviceType());
       select = new OntologySelectText(sql, family.dialect());
       read.add(first);
@@ -214,15 +219,20 @@ public final class OntologyConceptSqlGenerator {
 
   /** The key, the display name and the bound columns of the identity table, at most 25 rows. */
   static RecordStatement find(final MappedClass type, final String matchText) {
+    return find(type, matchText, OntologyStatementMasks.NONE);
+  }
+
+  static RecordStatement find(
+      final MappedClass type, final String matchText, final OntologyStatementMasks mask) {
     final MappedTable identity = type.identity();
-    final Draft draft = new Draft(identity);
+    final Draft draft = new Draft(identity, mask);
     draft.list.key(type, FIRST).values(type, identity, FIRST);
     draft.list.writeTo(draft.select.select(FIND_ROWS));
     draft.select.from(identity.fullyQualifiedName(), FIRST);
     keyIsSet(draft.select, identity, FIRST);
     rowFilter(draft.select, identity, FIRST);
     if (matchText != null && !matchText.isEmpty()) {
-      match(draft.select, type, matchText);
+      match(draft.select, type, matchText, mask);
     }
     draft.select.limit(FIND_ROWS);
     return draft.finished(FIND_ROWS, false);
@@ -235,11 +245,19 @@ public final class OntologyConceptSqlGenerator {
    */
   static RecordStatement open(
       final MappedClass type, final List<MappedTable> contributing, final List<?> key) {
+    return open(type, contributing, key, OntologyStatementMasks.NONE);
+  }
+
+  static RecordStatement open(
+      final MappedClass type,
+      final List<MappedTable> contributing,
+      final List<?> key,
+      final OntologyStatementMasks mask) {
     final MappedTable identity = type.identity();
     final List<TypedValue> values = TypedValues.key(identity.key(), key);
     final List<MappedTable> joined =
         contributing.stream().filter(table -> !type.dataColumns(table).isEmpty()).toList();
-    final Draft draft = new Draft(identity);
+    final Draft draft = new Draft(identity, mask);
     draft.list.key(type, FIRST).values(type, identity, FIRST);
     for (int index = 0; index < joined.size(); index++) {
       draft.list.values(type, joined.get(index), alias(index + 1));
@@ -267,6 +285,14 @@ public final class OntologyConceptSqlGenerator {
    */
   static RecordStatement expand(
       final OntologyRelationPath path, final List<?> key, final List<?> after) {
+    return expand(path, key, after, OntologyStatementMasks.NONE);
+  }
+
+  static RecordStatement expand(
+      final OntologyRelationPath path,
+      final List<?> key,
+      final List<?> after,
+      final OntologyStatementMasks mask) {
     final MappedTable identity = path.start().identity();
     final List<TypedValue> values = TypedValues.key(identity.key(), key);
     final MappedTable related = path.related().identity();
@@ -274,7 +300,7 @@ public final class OntologyConceptSqlGenerator {
     final List<TypedValue> following =
         continued ? TypedValues.key(related.key(), after, AFTER) : List.of();
     final String last = alias(path.joins().size());
-    final Draft draft = new Draft(identity);
+    final Draft draft = new Draft(identity, mask);
     draft.list.key(path.start(), FIRST).key(path.related(), last).displayName(path.related(), last);
     draft.list.writeTo(draft.select.select(EXPAND_ROWS + 1));
     chain(draft, path);
@@ -391,7 +417,10 @@ public final class OntologyConceptSqlGenerator {
    * TypedValues#searchText} parsed and is never rewritten on the way.
    */
   private static void match(
-      final OntologySelectText select, final MappedClass type, final String matchText) {
+      final OntologySelectText select,
+      final MappedClass type,
+      final String matchText,
+      final OntologyStatementMasks mask) {
     final PropertyColumn name =
         type.displayName()
             .orElseThrow(
@@ -400,6 +429,12 @@ public final class OntologyConceptSqlGenerator {
                         "Class %s binds no display name column on its identity table, so it takes"
                             + " no match text",
                         type.iri()));
+    if (mask.hides(type.identity(), name.path())) {
+      throw new BadRequestException(
+          String.format(
+              "Class %s takes no match text, because the mask withholds its display name column",
+              type.iri()));
+    }
     final TypedValue text = TypedValues.searchText(type.identity().require(name.path()), matchText);
     final boolean anyCase = matchText.equals(matchText.toLowerCase(Locale.ROOT));
     final TypedStatement.Builder sql = select.where();

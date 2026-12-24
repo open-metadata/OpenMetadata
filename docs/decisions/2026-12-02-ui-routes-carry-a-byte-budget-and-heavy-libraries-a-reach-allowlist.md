@@ -1,9 +1,10 @@
 # Key UI routes carry a byte budget beyond startup, and heavy libraries a static-reach allowlist
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-02 (initial) · v2 2026-12-04 (another build runs the report; lazy edges and the import-cycle metric)
+- **Revisions:** v1 2026-12-02 (initial) · v2 2026-12-04 (another build runs the report; lazy edges and the import-cycle metric) · v3 2026-12-04 (budgets run nightly, not on pull requests)
 - **Deciders:** chirag-madlani
-- **Guard:** `openmetadata-ui/src/main/resources/ui/scripts/check-bundle-chunks.mjs`
+- **Guard:** `.github/workflows/ui-bundle-budget-nightly.yml` running
+  `openmetadata-ui/src/main/resources/ui/scripts/check-bundle-chunks.mjs`
   (`ROUTE_BEYOND_BOOT_BYTES`, `BANNED_STATIC_REACH`), logic and tests in `scripts/bundle-route-budget*.mjs`
 - **Related:** #39564, #39559, #39418, #39560,
   ADR:2026-11-02-ui-bundle-groups-the-entry-graph-and-isolates-silent-callback
@@ -59,3 +60,10 @@ Brotli budgets still cover what goes over the wire.
   other through static and lazy imports (packages and virtual modules excluded). `bundle:check`
   prints its size; it is not gated until #7947 has brought it down (1,029 modules on 2026-12-04).
 
+## Amendment v3 — 2026-12-04
+
+- **The budgets run nightly, not on pull requests.** `ui-bundle-budget-nightly.yml` builds `main`
+  each night, runs `bundle:check` and posts any breach, with its import chain, to Slack. A release is
+  not cut every night, so a regression has time to be fixed before it ships, and an unrelated pull
+  request is never blocked by a budget. `ui-checkstyle` still builds the UI on pull requests for the
+  bundle runtime check, which is about correctness, not size.

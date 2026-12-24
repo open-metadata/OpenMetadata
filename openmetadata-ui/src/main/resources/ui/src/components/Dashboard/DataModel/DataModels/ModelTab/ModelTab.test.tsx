@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { act, render, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { ColumnsType } from '../../../../common/Table/Table.interface';
 import { useGenericContext } from '../../../../Customization/GenericProvider/GenericContext';
 import ModelTab from './ModelTab.component';
@@ -74,7 +75,7 @@ const getColumnByKey = (key: string) =>
   capturedColumns.find((col) => 'key' in col && col.key === key);
 
 const renderModelTab = async () => {
-  render(<ModelTab />);
+  render(<ModelTab />, { wrapper: MemoryRouter });
   // Table is mocked, so the columns prop it's called with is captured synchronously on
   // mount — but also wait for the mocked getDataModelColumnsByFQN effect to settle, so its
   // state update doesn't leak (as an act() warning, or a stray render) into whichever test
@@ -181,5 +182,50 @@ describe('ModelTab permission wiring', () => {
     ) as React.ReactElement;
 
     expect(nameEl.props.hasEditPermission).toBe(true);
+  });
+});
+
+describe('ModelTab name column', () => {
+  beforeEach(() => {
+    capturedColumns = [];
+    (useGenericContext as jest.Mock).mockReturnValue({
+      data: { fullyQualifiedName: 'test-data-model', columns: [] },
+      permissions: {},
+      openColumnDetailPanel: jest.fn(),
+      selectedColumn: null,
+      setDisplayedColumns: jest.fn(),
+    });
+  });
+
+  it.each([
+    ['differs from', 'Test Column', true],
+    ['equals', 'test-column', false],
+    ['is blank for', '  ', false],
+  ])(
+    'sets showName when the display name %s the name',
+    async (_, displayName, showName) => {
+      await renderModelTab();
+
+      const nameEl = getColumnByKey('name')?.render?.(
+        undefined,
+        { ...mockRecord, displayName },
+        0
+      ) as React.ReactElement;
+
+      expect(nameEl.props.showName).toBe(showName);
+    }
+  );
+
+  it('compares the display name with the readable name of a reserved-keyword column', async () => {
+    await renderModelTab();
+
+    const nameEl = getColumnByKey('name')?.render?.(
+      undefined,
+      { ...mockRecord, name: 'a__reserved__arrow__b', displayName: 'a>b' },
+      0
+    ) as React.ReactElement;
+
+    expect(nameEl.props.name).toBe('a>b');
+    expect(nameEl.props.showName).toBe(false);
   });
 });

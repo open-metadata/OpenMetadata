@@ -26,14 +26,16 @@ import java.util.stream.Stream;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.openmetadata.it.factories.AIRegistryAssetTestFactory;
 import org.openmetadata.it.factories.APIServiceTestFactory;
 import org.openmetadata.it.factories.DashboardServiceTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.factories.LLMServiceTestFactory;
 import org.openmetadata.it.factories.MessagingServiceTestFactory;
 import org.openmetadata.it.factories.MlModelServiceTestFactory;
 import org.openmetadata.it.factories.PipelineServiceTestFactory;
@@ -42,6 +44,7 @@ import org.openmetadata.it.factories.StorageServiceTestFactory;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.policies.CreatePolicy;
@@ -68,11 +71,11 @@ import org.slf4j.LoggerFactory;
  *
  * <p>The count of a listing covers every row of the type, so a row another class creates between
  * two reads would change it, and the {@link Scenario#OWNER_ALLOWED} cases edit seeded policies that
- * every user holds. The class is {@code @Isolated}: JUnit runs no other test class beside it, and
+ * every user holds. The class runs alone ({@link TestLane#SERIAL}): no other test class runs beside it, and
  * the fixture is built once for all cases.
  */
-@Isolated(
-    "Compares totals with every row of a type, and edits the seeded policies every user holds")
+// Compares totals with every row of a type, and edits the seeded policies every user holds
+@Tag(TestLane.SERIAL)
 public class RowFilterDifferentialIT {
   private static final Logger LOG = LoggerFactory.getLogger(RowFilterDifferentialIT.class);
   private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -114,6 +117,13 @@ public class RowFilterDifferentialIT {
           Map.entry(Entity.STORAGE_SERVICE, "/v1/services/storageServices"),
           Map.entry(Entity.SEARCH_SERVICE, "/v1/services/searchServices"),
           Map.entry(Entity.API_SERVICE, "/v1/services/apiServices"),
+          Map.entry(Entity.AI_APPLICATION, "/v1/aiApplications"),
+          Map.entry(Entity.AI_SKILL, "/v1/aiSkills"),
+          Map.entry(Entity.PROMPT_TEMPLATE, "/v1/promptTemplates"),
+          Map.entry(Entity.LLM_MODEL, "/v1/llmModels"),
+          Map.entry(Entity.MCP_SERVER, "/v1/mcpServers"),
+          Map.entry(Entity.LLM_SERVICE, "/v1/services/llmServices"),
+          Map.entry(Entity.MCP_SERVICE, "/v1/services/mcpServices"),
           Map.entry(Entity.GLOSSARY, "/v1/glossaries"),
           Map.entry(Entity.CLASSIFICATION, "/v1/classifications"),
           Map.entry(Entity.DATABASE, "/v1/databases"),
@@ -319,7 +329,7 @@ public class RowFilterDifferentialIT {
     Set<String> mineReadable = mine(type, readable);
     Set<String> mineRefused = mine(type, new HashSet<>(everyRow.values()));
     mineRefused.removeAll(mineReadable);
-    Listed listed = listAll(caller, collection);
+    Listed listed = listAll(caller, collection, ListAccess.isRegistryListing(type) ? 2 : PAGE_SIZE);
 
     assertEquals(
         new TreeSet<>(readable),
@@ -344,7 +354,7 @@ public class RowFilterDifferentialIT {
   /**
    * Runs {@code body} while the two seeded rules that let every user view every row are removed:
    * the Organization's ViewAll rule and the Data Consumer rule of its default role. The seeded owner
-   * rule is then the only view grant of a user without roles. The class is {@code @Isolated}, so no
+   * rule is then the only view grant of a user without roles. The class runs alone, so no
    * other test reads the policies while they are edited, and each rule is put back.
    */
   private static void withTheOwnerRuleAsTheOnlyViewGrant(ThrowingRunnable body) throws Exception {
@@ -433,7 +443,7 @@ public class RowFilterDifferentialIT {
   /** What a caller's listing returned, walked forward by `after` and then backward by `before`. */
   private record Listed(List<String> forward, List<String> viaBefore, List<Integer> totals) {}
 
-  private static Listed listAll(Caller caller, String collection) throws Exception {
+  private static Listed listAll(Caller caller, String collection, int pageSize) throws Exception {
     List<String> forward = new ArrayList<>();
     List<Integer> totals = new ArrayList<>();
     List<String> lastPage = new ArrayList<>();
@@ -442,13 +452,13 @@ public class RowFilterDifferentialIT {
     int pages = 0;
     try {
       do {
-        JsonNode page = get(caller.client(), pageUrl(collection, PAGE_SIZE, after));
+        JsonNode page = get(caller.client(), pageUrl(collection, pageSize, after));
         lastPage = names(page);
         forward.addAll(lastPage);
         totals.add(page.path("paging").path("total").asInt(-1));
         before = page.path("paging").path("before").asText(null);
         after = page.path("paging").path("after").asText(null);
-        assertTrue(lastPage.size() <= PAGE_SIZE, "page of " + lastPage.size());
+        assertTrue(lastPage.size() <= pageSize, "page of " + lastPage.size());
         assertTrue(++pages < MAX_PAGES);
       } while (after != null);
     } catch (ForbiddenException refused) {
@@ -461,7 +471,7 @@ public class RowFilterDifferentialIT {
               caller.client(),
               collection
                   + "?limit="
-                  + PAGE_SIZE
+                  + pageSize
                   + "&before="
                   + URLEncoder.encode(before, StandardCharsets.UTF_8));
       viaBefore.addAll(names(page));
@@ -548,6 +558,7 @@ public class RowFilterDifferentialIT {
       rootTypes();
       databaseChain();
       siblingServices();
+      registryAssets();
       users();
       awaitTeamPolicy();
       return this;
@@ -665,6 +676,52 @@ public class RowFilterDifferentialIT {
               "/v1/services/apiServices");
       children(API_ENDPOINT, children(API_COLLECTION, apiServices));
       collectionOfALeaver(apiServices.get(0));
+    }
+
+    private void registryAssets() {
+      for (String type : List.of(Entity.AI_APPLICATION, Entity.AI_SKILL, Entity.PROMPT_TEMPLATE)) {
+        for (int i = 0; i < profiles.size(); i++) {
+          final String name = ns.prefix(type + i);
+          final ObjectNode request =
+              MAPPER.valueToTree(AIRegistryAssetTestFactory.createRequest(type, name, ns));
+          request.setAll(named(name, profiles.get(i)));
+          record(type, root(type, COLLECTIONS.get(type), request));
+        }
+      }
+      final Child model =
+          new Child(
+              Entity.LLM_MODEL,
+              COLLECTIONS.get(Entity.LLM_MODEL),
+              "service",
+              false,
+              body -> body.put("baseModel", "example-model").put("modelType", "BaseModel"));
+      children(
+          model,
+          services(
+              Entity.LLM_SERVICE,
+              k ->
+                  created(ns.trackRoot(Entity.LLM_SERVICE, LLMServiceTestFactory.createOpenAI(ns))),
+              COLLECTIONS.get(Entity.LLM_SERVICE)));
+      final Child server =
+          new Child(
+              Entity.MCP_SERVER,
+              COLLECTIONS.get(Entity.MCP_SERVER),
+              "service",
+              false,
+              body -> body.put("serverType", "DataAccess"));
+      children(
+          server,
+          services(
+              Entity.MCP_SERVICE,
+              k -> {
+                final Row service =
+                    root(
+                        Entity.MCP_SERVICE,
+                        COLLECTIONS.get(Entity.MCP_SERVICE),
+                        named(ns.prefix("mcp" + k), null).put("serviceType", "Mcp"));
+                return new Created(service.id(), service.fqn(), service.name());
+              },
+              COLLECTIONS.get(Entity.MCP_SERVICE)));
     }
 
     private void users() {

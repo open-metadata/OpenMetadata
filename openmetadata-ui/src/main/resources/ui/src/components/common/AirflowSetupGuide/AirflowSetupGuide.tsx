@@ -12,11 +12,11 @@
  */
 
 import { Box, Card, Typography } from '@openmetadata/ui-core-components';
+import { CollateSupport as IconCollateSupport } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as IconCollateSupport } from '../../../assets/svg/ic-collate-support.svg';
 import { AIRFLOW_DOCS } from '../../../constants/docs.constants';
 import { PIPELINE_SERVICE_PLATFORM } from '../../../constants/Services.constant';
 import { useAirflowStatus } from '../../../context/AirflowStatusProvider/AirflowStatusProvider';
@@ -63,7 +63,7 @@ const AirflowSetupGuide = ({ cardClassName }: AirflowSetupGuideProps) => {
               direction="col"
               gap={4}
               justify="center">
-              <IconCollateSupport height={100} width={100} />
+              <IconCollateSupport size={100} />
               <Typography as="article">
                 {t('message.pipeline-scheduler-message')}
               </Typography>

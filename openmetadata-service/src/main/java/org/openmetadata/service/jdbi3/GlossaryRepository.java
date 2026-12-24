@@ -33,17 +33,23 @@ import static org.openmetadata.service.search.SearchClient.GLOBAL_SEARCH_ALIAS;
 import static org.openmetadata.service.search.SearchConstants.TAGS_FQN;
 import static org.openmetadata.service.util.EntityUtil.compareTagLabel;
 
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.common.annotations.VisibleForTesting;
+import jakarta.json.JsonPatch;
 import java.io.IOException;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.csv.CSVPrinter;
@@ -56,6 +62,7 @@ import org.openmetadata.csv.CsvImportProgressCallback;
 import org.openmetadata.csv.CsvUtil;
 import org.openmetadata.csv.EntityCsv;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.api.data.GlossaryTermPropertyImpact;
 import org.openmetadata.schema.api.data.TermReference;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
@@ -63,7 +70,9 @@ import org.openmetadata.schema.entity.data.RelationshipType;
 import org.openmetadata.schema.entity.type.Style;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
+import org.openmetadata.schema.type.GlossaryTermProperty;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.ProviderType;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.TagLabel;
@@ -76,13 +85,30 @@ import org.openmetadata.schema.type.csv.CsvHeader;
 import org.openmetadata.schema.type.csv.CsvImportResult;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.ResourceRegistry;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.glossary.GlossaryPropertyContainers;
+import org.openmetadata.service.glossary.GlossaryPropertyGuard;
+import org.openmetadata.service.glossary.GlossaryPropertyPatchOperations;
+import org.openmetadata.service.glossary.GlossaryPropertyScopeLock;
+import org.openmetadata.service.glossary.GlossaryTermPropertyChange;
+import org.openmetadata.service.glossary.GlossaryTermPropertyCsv;
+import org.openmetadata.service.glossary.GlossaryTermPropertyImpacts;
+import org.openmetadata.service.glossary.GlossaryTermPropertyPass;
+import org.openmetadata.service.glossary.GlossaryTermPropertyPermissions;
+import org.openmetadata.service.glossary.GlossaryTermPropertyRemoval.Writer;
+import org.openmetadata.service.governance.approval.ApprovalGate.Edit;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
 import org.openmetadata.service.ontology.RelationshipTypeResolver;
 import org.openmetadata.service.resources.glossary.GlossaryResource;
+import org.openmetadata.service.security.ChangeActor;
+import org.openmetadata.service.security.ImpersonationContext;
+import org.openmetadata.service.security.policyevaluator.CreateResourceContext;
+import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.PolicyConditionUpdater;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
+import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.EntityFieldUtils;
 import org.openmetadata.service.util.EntityUtil;
@@ -93,8 +119,11 @@ import org.openmetadata.service.util.IntakeFormValidator;
 
 @Slf4j
 public class GlossaryRepository extends EntityRepository<Glossary> {
-  private static final String UPDATE_FIELDS = "";
-  private static final String PATCH_FIELDS = "";
+  private static final String PROPERTY_FIELDS = "propertyDefinitions";
+  private static final String UPDATE_FIELDS = PROPERTY_FIELDS;
+  private static final String PATCH_FIELDS = PROPERTY_FIELDS;
+  private final GlossaryPropertyGuard propertyGuard;
+  private final GlossaryTermPropertyImpacts propertyImpacts;
 
   public GlossaryRepository() {
     super(
@@ -104,9 +133,72 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
         Entity.getCollectionDAO().glossaryDAO(),
         PATCH_FIELDS,
         UPDATE_FIELDS);
+    propertyGuard = new GlossaryPropertyGuard(Entity.getCollectionDAO());
+    propertyImpacts = new GlossaryTermPropertyImpacts(Entity.getCollectionDAO());
+    ResourceRegistry.authorizeFieldByChange(
+        Entity.GLOSSARY, GlossaryPropertyPatchOperations.DEFINITIONS_FIELD);
     quoteFqn = true;
     supportsSearch = true;
     renameAllowed = true;
+  }
+
+  @Override
+  protected JsonPatch patchAsShownTo(
+      final Glossary original, final JsonPatch patch, final ChangeActor actor) {
+    return GlossaryPropertyContainers.forGlossary(original, patch);
+  }
+
+  /**
+   * The property operations of the change the patch makes, on top of the operations the request
+   * was authorized for by the locations it names
+   * (ADR:2026-11-12-glossary-terms-declare-their-own-properties-and-values).
+   */
+  @Override
+  protected void authorizePatch(
+      final Glossary original, final JsonPatch patch, final ChangeActor actor) {
+    if (answersForWrite(actor)) {
+      authorizePropertyChange(
+          actor,
+          Entity.GLOSSARY,
+          original.getId(),
+          GlossaryPropertyPatchOperations.of(original, patch));
+    }
+  }
+
+  @Override
+  protected void authorizeWrite(
+      final Glossary original, final Glossary updated, final ChangeActor actor, final Edit edit) {
+    if (original == null) {
+      authorizeNewDefinitions(actor, Entity.GLOSSARY, updated, updated.getPropertyDefinitions());
+    }
+  }
+
+  /** Authorizes the property operations a write of a glossary or of one of its terms needs. */
+  static void authorizePropertyChange(
+      final ChangeActor actor,
+      final String entityType,
+      final UUID id,
+      final Set<MetadataOperation> operations) {
+    if (!operations.isEmpty()) {
+      authorizeAuthor(
+          actor,
+          new OperationContext(entityType, operations.toArray(MetadataOperation[]::new)),
+          new ResourceContext<>(entityType, id, null, ResourceContextInterface.Operation.PATCH));
+    }
+  }
+
+  /** A new glossary or term that declares properties needs CreateProperty, as Create is checked. */
+  static <T extends EntityInterface<?>> void authorizeNewDefinitions(
+      final ChangeActor actor,
+      final String entityType,
+      final T created,
+      final List<GlossaryTermProperty> definitions) {
+    if (!nullOrEmpty(definitions)) {
+      authorizeAuthor(
+          actor,
+          new OperationContext(entityType, MetadataOperation.CREATE_PROPERTY),
+          new CreateResourceContext<>(entityType, created));
+    }
   }
 
   @Override
@@ -121,6 +213,8 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
   public void clearFields(Glossary glossary, Fields fields) {
     glossary.setTermCount(fields.contains("termCount") ? glossary.getTermCount() : null);
     glossary.withUsageCount(fields.contains("usageCount") ? glossary.getUsageCount() : null);
+    glossary.setPropertyDefinitions(
+        fields.contains("propertyDefinitions") ? glossary.getPropertyDefinitions() : null);
   }
 
   @Override
@@ -168,7 +262,35 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
   }
 
   @Override
-  public void prepare(Glossary glossary, boolean update) {}
+  public void prepare(Glossary glossary, boolean update) {
+    propertyGuard.checkOnPrepare(glossary);
+  }
+
+  public GlossaryTermPropertyImpact getPropertyImpact(UUID glossaryId, String propertyName) {
+    Glossary glossary = Entity.getEntity(GLOSSARY, glossaryId, PROPERTY_FIELDS, Include.ALL);
+    return propertyImpacts.impact(
+        glossary.getFullyQualifiedName(), propertyName, glossary.getPropertyDefinitions());
+  }
+
+  /** The stored row carries no empty property container. */
+  @Override
+  protected ObjectNode storageJsonNode(Glossary entity) {
+    ObjectNode node = super.storageJsonNode(entity);
+    if (node.has(PROPERTY_FIELDS) && node.get(PROPERTY_FIELDS).isEmpty()) {
+      node.remove(PROPERTY_FIELDS);
+    }
+    return node;
+  }
+
+  @Override
+  protected Glossary prepareForVersionHistory(Glossary entity) {
+    if (entity.getPropertyDefinitions() == null || !entity.getPropertyDefinitions().isEmpty()) {
+      return entity;
+    }
+    Glossary copy = JsonUtils.deepCopy(entity, Glossary.class);
+    copy.setPropertyDefinitions(null);
+    return copy;
+  }
 
   @Override
   protected List<String> getFieldsStrippedFromStorageJson() {
@@ -180,6 +302,7 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
   public Set<String> getFieldsKeptByPut() {
     Set<String> kept = new HashSet<>(super.getFieldsKeptByPut());
     kept.add("mutuallyExclusive");
+    kept.add(PROPERTY_FIELDS);
     return Set.copyOf(kept);
   }
 
@@ -278,11 +401,13 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
     List<GlossaryTerm> terms =
         repository.listAllForCSV(
             repository.getFields(
-                "owners,reviewers,tags,relatedTerms,synonyms,extension,parent,domains"),
+                "owners,reviewers,tags,relatedTerms,synonyms,extension,parent,domains,propertyValues"),
             glossary.getFullyQualifiedName(),
             user);
     terms.sort(Comparator.comparing(EntityInterface<?>::getFullyQualifiedName));
-    return new GlossaryCsv(glossary, user).exportCsv(terms, callback);
+    return new GlossaryCsv(glossary, user)
+        .withPropertyCells(repository.propertyCellsForExport(terms, user))
+        .exportCsv(terms, callback);
   }
 
   /** Load CSV provided for bulk upload */
@@ -304,13 +429,34 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
     public static final CsvDocumentation DOCUMENTATION =
         getCsvDocumentation(Entity.GLOSSARY, false);
     public static final List<CsvHeader> HEADERS = DOCUMENTATION.getHeaders();
+    private static final String PROPERTIES_HEADER = "properties";
+    private static final int PROPERTIES_COLUMN =
+        HEADERS.stream().map(CsvHeader::getName).toList().indexOf(PROPERTIES_HEADER);
     private final Glossary glossary;
     private final Set<String> validRelationTypeNames;
+    private Map<UUID, String> propertyCells = Map.of();
+    // True while no row of this import can have anything to keep or check; computed on the first
+    // row and dropped as soon as a row names a property.
+    private Boolean withoutProperties;
+    // Record numbers of the rows that reuse a term name, filled from the whole file on the first
+    // row.
+    private Set<Long> duplicateNameRows;
 
     GlossaryCsv(Glossary glossary, String user) {
       super(GLOSSARY_TERM, HEADERS, user);
       this.glossary = glossary;
       this.validRelationTypeNames = loadValidRelationTypeNames();
+    }
+
+    /** The {@code properties} cell of each term the export writes, by term id. */
+    GlossaryCsv withPropertyCells(Map<UUID, String> cells) {
+      this.propertyCells = cells;
+      return this;
+    }
+
+    @Override
+    protected int optionalTrailingColumns() {
+      return 1;
     }
 
     @Override
@@ -319,11 +465,24 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
           (GlossaryTermRepository) Entity.getEntityRepository(GLOSSARY_TERM);
       CSVRecord csvRecord = getNextRecord(printer, csvRecords);
       if (csvRecord == null) return;
+      if (duplicateNameRows == null) {
+        duplicateNameRows =
+            rowsReusingNames(
+                csvRecords,
+                HEADERS.size(),
+                glossary.getFullyQualifiedName(),
+                fqn -> repository.findByNameOrNull(fqn, Include.ALL) != null);
+      }
+      if (duplicateNameRows.contains(csvRecord.getRecordNumber())) {
+        importFailure(
+            printer,
+            CatalogExceptionMessage.duplicateGlossaryTerm(
+                csvRecord.get(1), glossary.getFullyQualifiedName()),
+            csvRecord);
+        return;
+      }
       GlossaryTerm glossaryTerm = new GlossaryTerm().withGlossary(glossary.getEntityReference());
-      String glossaryTermFqn =
-          nullOrEmpty(csvRecord.get(0))
-              ? FullyQualifiedName.build(glossary.getFullyQualifiedName(), csvRecord.get(1))
-              : FullyQualifiedName.add(csvRecord.get(0), csvRecord.get(1));
+      String glossaryTermFqn = termFqn(glossary.getFullyQualifiedName(), csvRecord);
 
       // TODO add header
       // Handle parent GlossaryTerm with dependency resolution
@@ -332,7 +491,7 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
       if (!nullOrEmpty(parentFqn)) {
         try {
           GlossaryTerm parentTerm =
-              getEntityWithDependencyResolution(GLOSSARY_TERM, parentFqn, "*", Include.NON_DELETED);
+              getEntityWithDependencyResolution(GLOSSARY_TERM, parentFqn, "", Include.NON_DELETED);
           parentRef = parentTerm.getEntityReference();
         } catch (EntityNotFoundException ex) {
           // Fall back to regular lookup
@@ -371,8 +530,116 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
       }
 
       if (processRecord) {
+        try {
+          Map<String, List<String>> cell =
+              GlossaryTermPropertyCsv.parse(csvRecord.get(PROPERTIES_COLUMN));
+          if (!nullOrEmpty(cell)) {
+            withoutProperties = false;
+          }
+          if (!isWithoutProperties(repository)) {
+            repository.applyPropertiesForImport(
+                glossaryTerm,
+                cell,
+                this::findPropertyReference,
+                ChangeActor.recorded(importedBy, ImpersonationContext.getImpersonatedBy()));
+          }
+        } catch (RuntimeException ex) {
+          importFailure(printer, ex.getMessage(), csvRecord);
+          processRecord = false;
+          return;
+        }
+      }
+
+      if (processRecord) {
         createEntity(printer, csvRecord, glossaryTerm, GLOSSARY_TERM);
       }
+    }
+
+    /**
+     * The record numbers of the rows that would give a term a name, ignoring case, that the file
+     * also gives a different term. Where one of those terms is stored, the rows of the others fail;
+     * otherwise the rows of all but the first fail. Read from the whole file before any row is
+     * imported, so a dry run and a real import reject the same rows whatever their order.
+     */
+    @VisibleForTesting
+    public static Set<Long> rowsReusingNames(
+        final List<CSVRecord> csvRecords,
+        final int columnCount,
+        final String glossaryFqn,
+        final Predicate<String> isStored) {
+      final Map<String, Map<String, List<Long>>> rowsByFqnByName = new HashMap<>();
+      // The first record is the header; a row with the wrong column count is left to getNextRecord
+      for (final CSVRecord csvRecord : csvRecords.subList(1, csvRecords.size())) {
+        if (csvRecord.size() == columnCount && !nullOrEmpty(csvRecord.get(1))) {
+          rowsByFqnByName
+              .computeIfAbsent(
+                  csvRecord.get(1).toLowerCase(Locale.ROOT), n -> new LinkedHashMap<>())
+              .computeIfAbsent(termFqn(glossaryFqn, csvRecord), fqn -> new ArrayList<>())
+              .add(csvRecord.getRecordNumber());
+        }
+      }
+      return rowsByFqnByName.values().stream()
+          .filter(rowsByFqn -> rowsByFqn.size() > 1)
+          .flatMap(rowsByFqn -> rowsOfOtherTerms(rowsByFqn, isStored).stream())
+          .collect(Collectors.toSet());
+    }
+
+    /** The rows of the terms sharing one name other than the stored ones, or else the first. */
+    private static List<Long> rowsOfOtherTerms(
+        final Map<String, List<Long>> rowsByFqn, final Predicate<String> isStored) {
+      final Set<String> stored =
+          rowsByFqn.keySet().stream().filter(isStored).collect(Collectors.toSet());
+      final Set<String> kept =
+          stored.isEmpty() ? Set.of(rowsByFqn.keySet().iterator().next()) : stored;
+      return rowsByFqn.entrySet().stream()
+          .filter(entry -> !kept.contains(entry.getKey()))
+          .flatMap(entry -> entry.getValue().stream())
+          .toList();
+    }
+
+    private static String termFqn(final String glossaryFqn, final CSVRecord csvRecord) {
+      return nullOrEmpty(csvRecord.get(0))
+          ? FullyQualifiedName.build(glossaryFqn, csvRecord.get(1))
+          : FullyQualifiedName.add(csvRecord.get(0), csvRecord.get(1));
+    }
+
+    private boolean isWithoutProperties(GlossaryTermRepository repository) {
+      if (withoutProperties == null) {
+        withoutProperties = repository.glossaryHoldsNoProperties(glossary.getEntityReference());
+      }
+      return withoutProperties;
+    }
+
+    // A term this import creates earlier is looked up by name before it is stored. In a real run it
+    // may still sit in the pending batch, and the write check of the reference needs it stored.
+    private EntityReference findPropertyReference(String type, String fqn) {
+      EntityInterface<?> created =
+          GLOSSARY_TERM.equals(type) ? dryRunCreatedEntities.get(fqn) : null;
+      if (created != null && pendingEntityFQNs.contains(fqn)) {
+        flushPendingEntityOperations();
+      }
+      return created != null
+          ? created.getEntityReference()
+          : Entity.getEntityReferenceByName(type, fqn, Include.ALL);
+    }
+
+    /**
+     * A row that changes the values of a term that exists needs EditPropertyValues on it, on top
+     * of what every row needs, so a deny of that operation holds in an import as it does in a patch.
+     */
+    @Override
+    protected void authorizeRow(GlossaryTerm original, GlossaryTerm entity) {
+      if (checksRowWrites() && original != null && changesValues(original, entity)) {
+        authorize(
+            new OperationContext(GLOSSARY_TERM, MetadataOperation.EDIT_PROPERTY_VALUES),
+            new ResourceContext<>(GLOSSARY_TERM, original.getId(), null, Include.ALL));
+      }
+    }
+
+    private static boolean changesValues(GlossaryTerm original, GlossaryTerm entity) {
+      return !Objects.equals(
+          nullOrEmpty(original.getPropertyValues()) ? null : original.getPropertyValues(),
+          nullOrEmpty(entity.getPropertyValues()) ? null : entity.getPropertyValues());
     }
 
     private List<TermReference> getTermReferences(CSVPrinter printer, CSVRecord csvRecord)
@@ -554,6 +821,7 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
       addField(recordList, entity.getStyle() != null ? entity.getStyle().getIconURL() : null);
       addDomains(recordList, getDirectDomains(entity.getDomains()));
       addExtension(recordList, entity.getExtension());
+      addField(recordList, propertyCells.get(entity.getId()));
       addRecord(csvFile, recordList);
     }
 
@@ -627,6 +895,7 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
         null,
         newFqn,
         GLOSSARY);
+    searchRepository.refreshChunkAccessAfterRename(GLOSSARY, updated.getId(), oldFqn, newFqn);
   }
 
   private void updateEntityLinksOnGlossaryRename(String oldFqn, String newFqn, Glossary updated) {
@@ -660,6 +929,7 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
   /** Handles entity updated from PUT and POST operation. */
   public class GlossaryUpdater extends EntityUpdater {
     private boolean renameProcessed = false;
+    private boolean storedEditChecked = false;
 
     public GlossaryUpdater(Glossary original, Glossary updated, Operation operation) {
       super(original, updated, operation);
@@ -669,14 +939,88 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
     @Override
     protected void resetForRetryAttempt() {
       renameProcessed = false;
+      storedEditChecked = false;
+    }
+
+    @Override
+    protected Runnable locksBeforeFlush() {
+      final List<GlossaryTermProperty> definitionsWritten =
+          operation.isPut()
+              ? GlossaryTermPropertyPermissions.afterPut(
+                  original.getPropertyDefinitions(),
+                  updated.getPropertyDefinitions(),
+                  updatedByBot())
+              : updated.getPropertyDefinitions();
+      final GlossaryPropertyScopeLock lock =
+          GlossaryPropertyScopeLock.ofGlossaryWrite(original, definitionsWritten);
+      return () -> lock.take(daoCollection.glossaryDAO());
     }
 
     @Transaction
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
+      // The checks and the purge look the terms up under the glossary's stored name, so they run
+      // before a rename moves them.
+      updatePropertyDefinitions(
+          GlossaryTermPropertyPass.of(consolidatingChanges, storedEditChecked));
       compareAndUpdate("name", () -> updateName(updated));
       // Mutually exclusive cannot be updated
       updated.setMutuallyExclusive(original.getMutuallyExclusive());
+    }
+
+    private void updatePropertyDefinitions(GlossaryTermPropertyPass pass) {
+      if (pass.checks()) {
+        checkAndNormalizeDefinitions();
+      }
+      if (pass.records()) {
+        recordListChange(
+            PROPERTY_FIELDS,
+            listOrEmpty(original.getPropertyDefinitions()),
+            listOrEmpty(updated.getPropertyDefinitions()),
+            new ArrayList<>(),
+            new ArrayList<>(),
+            Objects::equals);
+      }
+      if (pass.purges()) {
+        ((GlossaryTermRepository) Entity.getEntityRepository(GLOSSARY_TERM))
+            .removePropertyEntriesBelow(
+                original.getFullyQualifiedName(),
+                GlossaryPropertyGuard.namesLosingEntries(original, updated),
+                new Writer(updated.getUpdatedBy(), updated.getUpdatedAt()));
+        storedEditChecked = true;
+      }
+    }
+
+    private void checkAndNormalizeDefinitions() {
+      applyPutProtocolToDefinitions();
+      if (!isDeleteOrRestoreOfStoredDefinitions()) {
+        propertyGuard.checkEdit(original, updated);
+      }
+      if (nullOrEmpty(updated.getPropertyDefinitions())) {
+        updated.setPropertyDefinitions(null);
+      }
+    }
+
+    // A PUT that restores a glossary can also change its definitions, and that write is checked.
+    private boolean isDeleteOrRestoreOfStoredDefinitions() {
+      return (Boolean.TRUE.equals(original.getDeleted())
+              || Boolean.TRUE.equals(updated.getDeleted()))
+          && GlossaryTermPropertyChange.between(
+                  original.getPropertyDefinitions(), updated.getPropertyDefinitions())
+              .isEmpty();
+    }
+
+    // The protocol of extension and style: a PUT that omits the list keeps the stored one, a PUT
+    // that sends one replaces it, and a bot PUT only adds to what is stored.
+    private void applyPutProtocolToDefinitions() {
+      if (operation.isPut()) {
+        updated.setPropertyDefinitions(
+            new ArrayList<>(
+                GlossaryTermPropertyPermissions.afterPut(
+                    original.getPropertyDefinitions(),
+                    updated.getPropertyDefinitions(),
+                    updatedByBot())));
+      }
     }
 
     public void updateName(Glossary updated) {

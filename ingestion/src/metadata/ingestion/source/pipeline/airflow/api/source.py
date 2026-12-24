@@ -52,6 +52,8 @@ from metadata.ingestion.models.pipeline_status import OMetaPipelineStatus
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.progress.modes import TotalsDeclarer
 from metadata.ingestion.source.pipeline.airflow.api.models import AirflowApiDagDetails
+from metadata.ingestion.source.pipeline.airflow.tier import DagTierMixin
+from metadata.ingestion.source.pipeline.airflow.utils import run_start_time, run_time
 from metadata.ingestion.source.pipeline.pipeline_service import PipelineServiceSource
 from metadata.utils import fqn
 from metadata.utils.helpers import clean_uri, datetime_to_ts
@@ -71,7 +73,7 @@ STATUS_MAP = {
 }
 
 
-class AirflowApiSource(PipelineServiceSource):
+class AirflowApiSource(DagTierMixin, PipelineServiceSource):
     """
     Implements the necessary methods to extract
     Pipeline metadata from Airflow's REST API
@@ -271,6 +273,8 @@ class AirflowApiSource(PipelineServiceSource):
                     taskStatus=task_statuses,
                     executionStatus=STATUS_MAP.get(dag_run.state, StatusType.Pending.value),
                     timestamp=Timestamp(timestamp),
+                    startTime=run_start_time(dag_run.start_date, dag_run.queued_at),
+                    endTime=run_time(dag_run.end_date),
                 )
                 pipeline_fqn = fqn.build(
                     metadata=self.metadata,
@@ -298,8 +302,13 @@ class AirflowApiSource(PipelineServiceSource):
     ) -> Iterable[Either[AddLineageRequest]]:
         return []
 
+    def dag_tags(self, pipeline_details: AirflowApiDagDetails) -> list[str]:
+        return pipeline_details.tags or []
+
     def yield_tag(self, pipeline_details: AirflowApiDagDetails) -> Iterable[Either[OMetaTagAndClassification]]:
-        for tag_name in pipeline_details.tags or []:
+        for tag_name in self.dag_tags(pipeline_details):
+            if self.tier_label(tag_name):
+                continue
             yield from self.register_tag(
                 entity_fqn=self.get_pipeline_fqn(pipeline_details),
                 definition=TagDefinition(

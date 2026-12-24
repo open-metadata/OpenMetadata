@@ -58,6 +58,11 @@ interface LineageState {
   nodeFilterState: Map<string, boolean>;
   isRepositioning: boolean;
   isCanvasReady: boolean;
+  // "Group by layer": lay the canvas out with one column per architecture
+  // layer. A canvas choice for this session, not a setting.
+  isGroupedByArchitectureLayer: boolean;
+  // Each node's column in the last grouped layout, empty when not grouped.
+  architectureLayerPartitions: Map<string, number>;
   // Set while a PNG export captures the canvas: virtualized canvases then
   // mount their off-screen nodes so the image is complete.
   renderAllNodes: boolean;
@@ -114,6 +119,8 @@ interface LineageState {
   setIsRepositioning: (isRepositioning: boolean) => void;
   setIsCanvasReady: (isCanvasReady: boolean) => void;
   setRenderAllNodes: (renderAllNodes: boolean) => void;
+  setGroupedByArchitectureLayer: (isGrouped: boolean) => void;
+  setArchitectureLayerPartitions: (partitions: Map<string, number>) => void;
   bumpLineageMutationTick: () => void;
   setSceneBand: (sceneBand?: LineageBand) => void;
   reset: () => void;
@@ -178,6 +185,8 @@ export const useLineageStore = create<LineageState>((set, get) => ({
   nodeFilterState: new Map(),
   isRepositioning: false,
   isCanvasReady: false,
+  isGroupedByArchitectureLayer: false,
+  architectureLayerPartitions: new Map(),
   renderAllNodes: false,
   lineageMutationTick: 0,
   nodes: [],
@@ -247,7 +256,8 @@ export const useLineageStore = create<LineageState>((set, get) => ({
 
     if (
       activeLayer.includes(LineageLayer.ColumnLevelLineage) ||
-      activeLayer.includes(LineageLayer.DataObservability)
+      activeLayer.includes(LineageLayer.DataObservability) ||
+      activeLayer.includes(LineageLayer.ArchitectureLayer)
     ) {
       set({ platformView: LineagePlatformView.None });
     }
@@ -319,6 +329,11 @@ export const useLineageStore = create<LineageState>((set, get) => ({
 
   setIsCanvasReady: (isCanvasReady: boolean) => set({ isCanvasReady }),
   setRenderAllNodes: (renderAllNodes: boolean) => set({ renderAllNodes }),
+  setGroupedByArchitectureLayer: (isGroupedByArchitectureLayer: boolean) =>
+    set({ isGroupedByArchitectureLayer }),
+  setArchitectureLayerPartitions: (
+    architectureLayerPartitions: Map<string, number>
+  ) => set({ architectureLayerPartitions }),
 
   bumpLineageMutationTick: () =>
     set((state) => ({
@@ -335,6 +350,8 @@ export const useLineageStore = create<LineageState>((set, get) => ({
       tracedNodes: new Set(),
       zoomValue: ZOOM_VALUE,
       activeLayer: [],
+      isGroupedByArchitectureLayer: false,
+      architectureLayerPartitions: new Map(),
       platformView: LineagePlatformView.None,
       isPlatformLineage: false,
       columnsHavingLineage: new Map(),

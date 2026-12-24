@@ -44,6 +44,7 @@ const Ingestion: React.FC<IngestionProps> = ({
   agents,
   serviceDetails,
   ingestionPipelineList,
+  ingestionPagingInfo,
   airflowInformation,
   isLoading,
   isCollateAgentLoading,
@@ -191,7 +192,7 @@ const Ingestion: React.FC<IngestionProps> = ({
         )}
       />
 
-      {/* `agents` is one page of the list; the Metadata badge count is the service's real total.
+      {/* `agents` is the service's whole list, read across every page, plus stream-discovered agents.
           Held back until that list is real — its counts read as "0 agents" otherwise. */}
       {!isAgentsLoading && (
         <DeploymentSummaryCard
@@ -227,6 +228,7 @@ const Ingestion: React.FC<IngestionProps> = ({
           ingestionPipelineList={ingestionPipelineList}
           isLoading={isAgentsLoading}
           isRefreshing={isLoading}
+          pagingInfo={ingestionPagingInfo}
           serviceCategory={serviceCategory}
           serviceDetails={serviceDetails}
           serviceName={decodedServiceFQN}

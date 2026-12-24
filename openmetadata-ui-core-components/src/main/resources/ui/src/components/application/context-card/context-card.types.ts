@@ -96,6 +96,8 @@ export interface ContextCardPill {
   isLoading?: boolean;
   /** The fact failed to load: shows "--" with this reason on hover. */
   unavailableReason?: string;
+  /** The page of what the value names, such as the tier's tag. */
+  href?: string;
 }
 
 export interface ContextCardPillsProps {
@@ -118,6 +120,8 @@ export type ContextCardRow =
       people: OwnerDetails[];
       /** The owner row of a data asset stays and shows "--" when empty. */
       showWhenEmpty?: boolean;
+      /** The people do not link to their profiles, as on a deleted entity's card. */
+      isStatic?: boolean;
     }
   | {
       kind: 'chips';
@@ -154,6 +158,10 @@ export interface ContextCardVisualProps {
 /** A one-line preview of code, such as a query's SQL; the rest ellipsizes. */
 export interface ContextCardCodeProps {
   children?: string;
+}
+
+export interface ContextCardToneProps {
+  tone: ContextCardTone;
 }
 
 export interface ContextCardStripProps {

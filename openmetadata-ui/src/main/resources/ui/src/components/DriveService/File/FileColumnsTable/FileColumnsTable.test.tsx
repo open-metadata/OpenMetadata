@@ -10,8 +10,9 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { render, screen } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { TABLE_COLUMNS_KEYS } from '../../../../constants/TableKeys.constants';
 import { OperationPermission } from '../../../../context/PermissionProvider/PermissionProvider.interface';
 import { File } from '../../../../generated/entity/data/file';
 import {
@@ -22,9 +23,13 @@ import {
 } from '../../../../generated/entity/data/table';
 import { LabelType, State } from '../../../../generated/type/tagLabel';
 import { ENTITY_PERMISSIONS } from '../../../../mocks/Permissions.mock';
+import Table from '../../../common/Table/TableV2';
 import FileColumnsTable from './FileColumnsTable';
 
 jest.mock('../../../../utils/EntityNameUtils', () => ({
+  hasDistinctDisplayName: jest.requireActual(
+    '../../../../utils/EntityNameUtils'
+  ).hasDistinctDisplayName,
   getEntityName: jest.fn((entity) => entity?.displayName || entity?.name),
 }));
 jest.mock('../../../../utils/TableTags/TableTags.utils', () => ({
@@ -399,4 +404,94 @@ describe('FileColumnsTable', () => {
       false
     );
   });
+});
+
+describe('FileColumnsTable column search', () => {
+  const lastTableProps = () => (Table as jest.Mock).mock.calls.at(-1)[0];
+  const rowNames = () =>
+    lastTableProps().dataSource.map((column: Column) => column.name);
+
+  beforeEach(() => {
+    mockUseGenericContextResult.data = mockFileDetails;
+    mockUseGenericContextResult.permissions = ENTITY_PERMISSIONS;
+  });
+
+  it('filters the columns by description and display name', () => {
+    renderFileColumnsTable();
+
+    expect(rowNames()).toEqual(['id', 'name']);
+    expect(lastTableProps().searchProps.searchValue).toBe('');
+
+    act(() => lastTableProps().searchProps.onSearch('personal'));
+
+    expect(rowNames()).toEqual(['name']);
+    expect(lastTableProps().searchProps.searchValue).toBe('personal');
+
+    act(() => lastTableProps().searchProps.onSearch('id column'));
+
+    expect(rowNames()).toEqual(['id']);
+  });
+
+  it('shows the no-results placeholder when nothing matches', () => {
+    renderFileColumnsTable();
+
+    act(() => lastTableProps().searchProps.onSearch('no-such-column'));
+
+    expect(rowNames()).toEqual([]);
+
+    render(lastTableProps().locale.emptyText);
+
+    expect(screen.getByTestId('search-error-placeholder')).toBeInTheDocument();
+  });
+});
+
+describe('FileColumnsTable name column', () => {
+  beforeEach(() => {
+    mockUseGenericContextResult.data = mockFileDetails;
+    mockUseGenericContextResult.permissions = ENTITY_PERMISSIONS;
+  });
+
+  const renderNameCell = (column: Column) => {
+    renderFileColumnsTable();
+    const { columns } = (Table as jest.Mock).mock.calls.at(-1)[0];
+    const nameColumn = columns.find(
+      (c: { key: string }) => c.key === TABLE_COLUMNS_KEYS.NAME
+    );
+
+    const { container } = render(
+      <MemoryRouter>{nameColumn.render(column.name, column, 0)}</MemoryRouter>
+    );
+
+    return within(container);
+  };
+
+  it('shows the column name under a display name that differs from it', () => {
+    const cell = renderNameCell({
+      name: 'order_id',
+      displayName: 'Order ID',
+      dataType: DataType.Int,
+    });
+
+    expect(cell.getByTestId('column-display-name')).toHaveTextContent(
+      'Order ID'
+    );
+    expect(cell.getByTestId('column-name')).toHaveTextContent('order_id');
+  });
+
+  it.each([
+    ['equal to the name', 'order_id'],
+    ['blank', '   '],
+  ])(
+    'shows the column name once when the display name is %s',
+    (_, displayName) => {
+      const cell = renderNameCell({
+        name: 'order_id',
+        displayName,
+        dataType: DataType.Int,
+      });
+
+      expect(cell.getByTestId('column-name')).toHaveTextContent('order_id');
+      expect(cell.queryByTestId('column-display-name')).not.toBeInTheDocument();
+    }
+  );
 });

@@ -33,6 +33,15 @@ import {
   DataQualityPageTabs,
 } from './DataQualityPage.interface';
 
+// A malformed/hand-edited owner query param must not block the summary fetch.
+const getOwnerName = (owner?: string): string | undefined => {
+  try {
+    return owner ? JSON.parse(owner)?.name : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 export const DataQualityContext = createContext<DataQualityContextInterface>(
   {} as DataQualityContextInterface
 );
@@ -119,7 +128,7 @@ const DataQualityProvider = ({
       dataProductFqns: params?.dataProductFqn
         ? [params.dataProductFqn]
         : undefined,
-      ownerFqn: params?.owner ? JSON.parse(params.owner)?.name : undefined,
+      ownerFqn: getOwnerName(params?.owner),
       tier: params?.tier ? [params.tier] : undefined,
       entityFQN: params?.tableFqn,
       startTs: params?.lastRunRange?.startTs,
@@ -140,9 +149,9 @@ const DataQualityProvider = ({
         fetchTotalEntityCount(filters),
       ]);
 
-      const unhealthy = parseInt(unhealthyData[0].originEntityFQN);
-      const total = parseInt(totalDQCoverage[0].originEntityFQN);
-      let totalEntityCount = parseInt(entityCount[0].fullyQualifiedName);
+      const unhealthy = Number.parseInt(unhealthyData[0].originEntityFQN);
+      const total = Number.parseInt(totalDQCoverage[0].originEntityFQN);
+      let totalEntityCount = Number.parseInt(entityCount[0].fullyQualifiedName);
 
       if (total > totalEntityCount) {
         totalEntityCount = total;

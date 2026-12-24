@@ -40,6 +40,7 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
+import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.DenyPolicyPrincipals;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
@@ -423,6 +424,43 @@ class ConversationResourceIT {
   }
 
   @Test
+  void testDotNotationColumnLinkIsRejectedWithTheColumnLinkToUse(TestNamespace ns)
+      throws Exception {
+    Table table = createTestTable(ns, "dot-column-link");
+    String tableFqn = table.getFullyQualifiedName();
+    String dotLink = "<#E::table::%s.id>".formatted(tableFqn);
+    String expectedLink = "<#E::table::%s::columns::id>".formatted(tableFqn);
+
+    InvalidRequestException createError =
+        assertThrows(
+            InvalidRequestException.class, () -> createConversation(dotLink, "Dot column link"));
+    assertTrue(createError.getMessage().contains(expectedLink), createError.getMessage());
+
+    InvalidRequestException listError =
+        assertThrows(InvalidRequestException.class, () -> listConversationsWithFields(dotLink));
+    assertTrue(listError.getMessage().contains(expectedLink), listError.getMessage());
+
+    // A name that is not a column gets the same answer, so the reply does not reveal which
+    // columns a table has.
+    String notAColumnLink = "<#E::table::%s.no_such_column>".formatted(tableFqn);
+    InvalidRequestException notAColumnError =
+        assertThrows(
+            InvalidRequestException.class,
+            () -> createConversation(notAColumnLink, "Not a column"));
+    assertTrue(
+        notAColumnError.getMessage().contains("::columns::no_such_column>"),
+        notAColumnError.getMessage());
+
+    String missingTableLink =
+        "<#E::table::%s.missing_table.id>"
+            .formatted(table.getDatabaseSchema().getFullyQualifiedName());
+    ApiException notFound =
+        assertThrows(
+            ApiException.class, () -> createConversation(missingTableLink, "Missing table"));
+    assertEquals(404, notFound.getStatusCode(), notFound.getMessage());
+  }
+
+  @Test
   void testOwnerFollowsAndMentionsFilters(TestNamespace ns) throws Exception {
     Table table = createTestTable(ns, "user-filters");
     User admin = SdkClients.adminClient().users().getByName("admin");
@@ -478,6 +516,37 @@ class ConversationResourceIT {
     assertContainsConversation(mentioned, mentionConversation.getId());
     assertContainsConversation(ownedOrFollowed, ownerConversation.getId());
     assertThrows(InvalidRequestException.class, () -> listWithInvalidFilter(testUser.getId()));
+  }
+
+  @Test
+  void testReplyMentionListsTheConversationForTheMentionedUser(TestNamespace ns) throws Exception {
+    Table table = createTestTable(ns, "reply-mention");
+    User mentioned = UserTestFactory.createUser(ns, "reply_mentioned");
+    Conversation conversation =
+        createConversation(entityLink(table), "A conversation nobody is mentioned in");
+    Conversation other = createConversation(entityLink(table), "Another conversation");
+
+    // The form the UI's mention picker sends: the entity link, piped to its markdown link.
+    String name = mentioned.getName();
+    addReply(
+        conversation.getId(),
+        "Hey <#E::user::" + name + "|[@" + name + "](/users/" + name + ")>, take a look");
+
+    ConversationList mentions =
+        listConversations(
+            SdkClients.adminClient(),
+            null,
+            mentioned.getId(),
+            ConversationFilterType.MENTIONS,
+            100,
+            null,
+            null,
+            null);
+
+    assertEquals(
+        List.of(conversation.getId()),
+        mentions.getData().stream().map(Conversation::getId).toList());
+    assertFalse(containsConversation(mentions, other.getId()));
   }
 
   @Test
