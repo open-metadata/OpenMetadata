@@ -1756,6 +1756,200 @@
       }
     },
     {
+      "name": "analyze_lineage_impact",
+      "title": "Analyze Lineage Impact",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "description": "Say what a change to an asset or to some of its columns affects, however deep the lineage goes. Use this for impact questions: 'what breaks if I drop this column', 'how many dashboards depend on this table', 'who is affected'. The counts ('total', 'results', 'assetsByDepth', 'groups') cover the whole lineage in one call, whatever the page of 'assets' holds, so do not page through assets to count them. With 'columns', a column is followed through renames and each asset gets one of three results: 'affected' (recorded mappings lead to it), 'possiblyAffected' (it lies behind an edge that records no columns, so nobody can tell; say so, do not call it safe) and 'noRecordedUse' (the edge records columns and none comes from this one; a column used only in a filter or join may not be recorded). Set direction to Upstream to see what the asset depends on. A schema, database, service or domain as the asset stands for everything inside it. 'truncatedBy' and 'hiddenAssets' above 0 mean the answer is incomplete. Use get_entity_lineage for the edges themselves, their pipelines and SQL.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "entityType": {
+            "type": "string",
+            "description": "Type of the asset that changes, e.g. table."
+          },
+          "fqn": {
+            "type": "string",
+            "description": "Fully qualified name of the asset that changes."
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Fully qualified names of the columns that change. Leave out when the whole asset changes."
+          },
+          "change": {
+            "type": "string",
+            "enum": [
+              "deleteAsset",
+              "dropColumn",
+              "changeColumnType",
+              "changeCalculation",
+              "badLoad",
+              "unspecified"
+            ],
+            "description": "What happens to it. Each affected asset then says what that does to it in 'consequence', e.g. 'breaks' or 'needsChecking'.",
+            "default": "unspecified"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "Downstream",
+              "Upstream"
+            ],
+            "description": "Downstream finds what depends on the asset, Upstream what it depends on.",
+            "default": "Downstream"
+          },
+          "maxDepth": {
+            "type": "integer",
+            "description": "The farthest hop to follow. Leave out to go to the end."
+          },
+          "entityTypes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Answer only with these types, e.g. [\"dashboard\"]. Everything is still followed, so a dashboard ten hops away is found."
+          },
+          "endpointsOnly": {
+            "type": "boolean",
+            "description": "Answer only with assets that nothing else depends on, such as final reports.",
+            "default": false
+          },
+          "groupBy": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "entityType",
+                "owner",
+                "domain",
+                "dataProduct",
+                "service",
+                "serviceType",
+                "database",
+                "databaseSchema",
+                "tier",
+                "tag",
+                "certification",
+                "glossaryTerm",
+                "depth",
+                "result"
+              ]
+            },
+            "description": "Count the affected assets by each of these. Default entityType, service and tier."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "How many assets to list. 0 answers with counts only. Default 25, max 200.",
+            "default": 25
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Pass 'nextOffset' of the last response for the next page.",
+            "default": 0
+          }
+        },
+        "required": [
+          "entityType",
+          "fqn"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Affected assets, on every page together."
+          },
+          "results": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Affected assets by result."
+          },
+          "totalColumns": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Affected columns, when columns were followed."
+          },
+          "assetsByDepth": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Affected assets by how many hops away they are."
+          },
+          "groups": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Affected assets by each value of each requested property."
+          },
+          "assets": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "One page of the affected assets, nearest first."
+          },
+          "unmappedEdges": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Followed edges that record no columns."
+          },
+          "hiddenAssets": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Assets met that the caller may not view."
+          },
+          "truncatedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The limit that was reached, if the lineage is larger than one request may follow."
+          },
+          "hasMore": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether there are more assets than listed."
+          },
+          "nextOffset": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The offset of the next page."
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What to keep in mind when reading the answer."
+          }
+        }
+      }
+    },
+    {
       "name": "create_lineage",
       "title": "Create Lineage",
       "annotations": {

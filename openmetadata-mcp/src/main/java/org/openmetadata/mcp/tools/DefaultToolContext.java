@@ -126,6 +126,9 @@ public class DefaultToolContext {
           tool = new GetLineageTool();
           result = tool.execute(authorizer, securityContext, params);
           break;
+        case "analyze_lineage_impact":
+          result = new AnalyzeImpactTool().execute(authorizer, securityContext, params);
+          break;
         case "create_lineage":
           result = new LineageTool().execute(authorizer, securityContext, params);
           break;
