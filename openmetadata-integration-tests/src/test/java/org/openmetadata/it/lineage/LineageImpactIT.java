@@ -152,17 +152,23 @@ class LineageImpactIT {
     link(middle, target);
     link(root, target);
 
-    final LineagePaths paths =
-        post(
-            SdkClients.adminClient(),
-            "/paths",
-            new LineagePathsRequest()
-                .withQuery(new LineageQuery().withRoots(List.of(root(root))))
-                .withTo(root(target)),
-            LineagePaths.class);
-
     assertEquals(
-        List.of(1, 2), paths.getPaths().stream().map(path -> path.getEdges().size()).toList());
+        List.of(1, 2), pathLengths(new LineageQuery().withRoots(List.of(root(root))), target));
+  }
+
+  @Test
+  void anEdgeThatMapsOtherColumns_isNoWayAColumnTravels(final TestNamespace ns) {
+    final String schema = schema(ns);
+    final Table source = table(ns, schema, "source");
+    final Table between = table(ns, schema, "between");
+    final Table target = table(ns, schema, "target");
+    link(source, between, mapping(source, "id", between, "id"));
+    link(between, target, mapping(between, "id", target, "id"));
+    link(source, target, mapping(source, "name", target, "name"));
+    final LineageQuery query = new LineageQuery().withRoots(List.of(column(source, "id")));
+
+    assertEquals(List.of(2), pathLengths(query, target));
+    assertEquals(2, ask(query.withIncludeEdges(true)).getEdges().size());
   }
 
   @Test
@@ -331,6 +337,18 @@ class LineageImpactIT {
       final Object body,
       final Class<T> answer) {
     return caller.getHttpClient().execute(HttpMethod.POST, IMPACT + path, body, answer);
+  }
+
+  private static List<Integer> pathLengths(final LineageQuery query, final Table to) {
+    return post(
+            SdkClients.adminClient(),
+            "/paths",
+            new LineagePathsRequest().withQuery(query).withTo(root(to)),
+            LineagePaths.class)
+        .getPaths()
+        .stream()
+        .map(path -> path.getEdges().size())
+        .toList();
   }
 
   private static List<Integer> countsOf(final Table table, final OpenMetadataClient caller) {

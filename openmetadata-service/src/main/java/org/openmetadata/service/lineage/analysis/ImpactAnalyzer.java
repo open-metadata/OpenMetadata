@@ -2,13 +2,11 @@ package org.openmetadata.service.lineage.analysis;
 
 import static java.util.stream.Collectors.toSet;
 
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import org.openmetadata.schema.api.lineage.ImpactResult;
 import org.openmetadata.schema.api.lineage.UnmappedEdges;
 import org.openmetadata.service.lineage.model.LineageColumn;
@@ -16,7 +14,6 @@ import org.openmetadata.service.lineage.model.LineageEdge;
 import org.openmetadata.service.lineage.model.LineageNode;
 import org.openmetadata.service.lineage.read.EdgeDetailsReader;
 import org.openmetadata.service.lineage.read.LineageReads;
-import org.openmetadata.service.lineage.read.MergedEdge;
 import org.openmetadata.service.lineage.read.Walk;
 import org.openmetadata.service.lineage.read.WalkVisibility;
 import org.openmetadata.service.lineage.sql.SqlColumnStore;
@@ -87,11 +84,16 @@ public final class ImpactAnalyzer {
                 .visibility(keys -> assetsOf(keys, question.visibility()))
                 .build());
     final Impact certain = affected(question, columns);
-    final Beyond beyond = beyond(question, certain);
-    final Impact found = certain.and(beyond.noRecordedUse());
-    return question.unmapped() == UnmappedEdges.HIDE
-        ? found
-        : found.and(possible(question, beyond));
+    final Map<Integer, Integer> from = goingOnFrom(question, certain);
+    final List<LineageEdge> leaving = leaving(question, from);
+    final WalkVisibility.Seen seen = seen(question, leaving);
+    final EdgesBeyond beyond = beyond(question, certain, from, visible(leaving, seen, question));
+    final Impact recorded = certain.and(recorded(beyond, seen));
+    final Impact found =
+        question.unmapped() == UnmappedEdges.HIDE
+            ? recorded
+            : recorded.and(possible(question, beyond));
+    return found.and(Impact.along(toUnused(beyond, found)));
   }
 
   // A column is as visible as its asset, and is taken for it wherever a walk asks for an asset.
@@ -132,12 +134,10 @@ public final class ImpactAnalyzer {
         reached, nodes, List.of(), columns.edges(), 0, columns.hidden(), columns.truncation());
   }
 
-  /** What lies one hop behind the assets a column gets to, on edges the column was not followed on. */
-  private record Beyond(Impact noRecordedUse, Map<Integer, Integer> unmappedDepths, int unmapped) {}
-
-  private Beyond beyond(final ImpactQuestion question, final Impact certain) {
+  /** The assets whose own edges are looked at, by depth: not those the question ends at. */
+  private static Map<Integer, Integer> goingOnFrom(
+      final ImpactQuestion question, final Impact certain) {
     final Map<Integer, Integer> from = new HashMap<>();
-    question.columns().keySet().forEach(root -> from.put(root.nodeKey(), 0));
     certain
         .reached()
         .forEach(
@@ -146,68 +146,88 @@ public final class ImpactAnalyzer {
                   asset.depth() < question.maxDepth()
                       && !question.boundary().test(certain.nodes().get(node));
               if (goesOn) {
-                from.putIfAbsent(node, asset.depth());
+                from.put(node, asset.depth());
               }
             });
-    final List<LineageEdge> leaving =
-        reads
-            .edges()
-            .expand(from.keySet(), question.direction(), question.budget().maxEdges())
-            .stream()
-            .filter(question.edges()::follows)
-            .toList();
-    final WalkVisibility.Seen seen =
-        question
-            .visibility()
-            .among(leaving.stream().map(edge -> edge.far(question.direction())).collect(toSet()));
-    return beyond(question, certain, from, leaving, seen);
+    question.columns().keySet().forEach(root -> from.put(root.nodeKey(), 0));
+    return from;
   }
 
-  private Beyond beyond(
+  private List<LineageEdge> leaving(
+      final ImpactQuestion question, final Map<Integer, Integer> from) {
+    return reads
+        .edges()
+        .expand(from.keySet(), question.direction(), question.budget().maxEdges())
+        .stream()
+        .filter(question.edges()::follows)
+        .toList();
+  }
+
+  private static WalkVisibility.Seen seen(
+      final ImpactQuestion question, final List<LineageEdge> leaving) {
+    return question
+        .visibility()
+        .among(leaving.stream().map(edge -> edge.far(question.direction())).collect(toSet()));
+  }
+
+  private static List<LineageEdge> visible(
+      final List<LineageEdge> leaving,
+      final WalkVisibility.Seen seen,
+      final ImpactQuestion question) {
+    return leaving.stream()
+        .filter(edge -> seen.visible().containsKey(edge.far(question.direction())))
+        .toList();
+  }
+
+  private EdgesBeyond beyond(
       final ImpactQuestion question,
       final Impact certain,
       final Map<Integer, Integer> from,
-      final List<LineageEdge> leaving,
-      final WalkVisibility.Seen seen) {
-    final Set<Long> mapped =
-        columnStore.mapped(leaving.stream().map(LineageEdge::edgeKey).toList());
-    final Set<Long> followed =
-        certain.columnEdges().stream().map(LineageEdge::edgeKey).collect(toSet());
+      final List<LineageEdge> leaving) {
+    return EdgesBeyond.of(
+        question.direction(),
+        from,
+        EdgeDetailsReader.merge(leaving),
+        columnStore.mapped(leaving.stream().map(LineageEdge::edgeKey).toList()),
+        certain.columnEdges().stream().map(LineageEdge::edgeKey).collect(toSet()));
+  }
+
+  /** What the edges that record columns say beyond the columns that were followed. */
+  private static Impact recorded(final EdgesBeyond beyond, final WalkVisibility.Seen seen) {
     final Map<Integer, ReachedAsset> unused = new HashMap<>();
-    final Map<Integer, Integer> unmapped = new HashMap<>();
-    final List<LineageEdge> travelled = new ArrayList<>();
-    int unmappedEdges = 0;
-    for (final MergedEdge edge : EdgeDetailsReader.merge(leaving)) {
-      final LineageEdge fact = edge.primary();
-      final int far = fact.far(question.direction());
-      final int depth = from.get(fact.near(question.direction())) + 1;
-      final boolean records = edge.facts().stream().anyMatch(any -> mapped.contains(any.edgeKey()));
-      if (seen.visible().containsKey(far)) {
-        travelled.addAll(edge.facts());
-        if (!records) {
-          unmapped.merge(far, depth, Math::min);
-          unmappedEdges++;
-        } else if (edge.facts().stream().noneMatch(any -> followed.contains(any.edgeKey()))) {
-          unused.merge(
-              far, ReachedAsset.of(depth, ImpactResult.NO_RECORDED_USE), ReachedAsset::and);
-        }
-      }
-    }
-    return new Beyond(
-        new Impact(
-            unused, seen.visible(), travelled, List.of(), 0, seen.hidden(), Optional.empty()),
-        unmapped,
-        unmappedEdges);
+    beyond
+        .behind(ImpactResult.NO_RECORDED_USE)
+        .forEach(
+            (asset, depth) ->
+                unused.put(asset, ReachedAsset.of(depth, ImpactResult.NO_RECORDED_USE)));
+    return new Impact(
+        unused,
+        seen.visible(),
+        beyond.facts(ImpactResult.AFFECTED),
+        List.of(),
+        0,
+        seen.hidden(),
+        Optional.empty());
   }
 
   // Behind an edge that records no columns everything is possible, whatever the edges after it say.
-  private Impact possible(final ImpactQuestion question, final Beyond beyond) {
+  private Impact possible(final ImpactQuestion question, final EdgesBeyond beyond) {
+    final ImpactResult unmapped = ImpactResult.POSSIBLY_AFFECTED;
     final ImpactResult result =
-        question.unmapped() == UnmappedEdges.AFFECTED
-            ? ImpactResult.AFFECTED
-            : ImpactResult.POSSIBLY_AFFECTED;
+        question.unmapped() == UnmappedEdges.AFFECTED ? ImpactResult.AFFECTED : unmapped;
     final Walk walk =
-        reads.walk(question.walkFrom(List.of()).starts(beyond.unmappedDepths()).build());
-    return impact(walk, result, List.of(), beyond.unmapped());
+        reads.walk(question.walkFrom(List.of()).starts(beyond.behind(unmapped)).build());
+    return impact(walk, result, List.of(), beyond.count(unmapped))
+        .and(Impact.along(beyond.facts(unmapped)));
+  }
+
+  // To an asset the change gets to another way, such an edge would look like one more way.
+  private static List<LineageEdge> toUnused(final EdgesBeyond beyond, final Impact found) {
+    return beyond.facts(ImpactResult.NO_RECORDED_USE).stream()
+        .filter(
+            edge ->
+                found.reached().get(edge.far(beyond.direction())).result()
+                    == ImpactResult.NO_RECORDED_USE)
+        .toList();
   }
 }

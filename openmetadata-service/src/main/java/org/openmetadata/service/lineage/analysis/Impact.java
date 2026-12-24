@@ -29,6 +29,10 @@ public record Impact(
   static final Impact NONE =
       new Impact(Map.of(), Map.of(), List.of(), List.of(), 0, 0, Optional.empty());
 
+  static Impact along(final List<LineageEdge> edges) {
+    return new Impact(Map.of(), Map.of(), edges, List.of(), 0, 0, Optional.empty());
+  }
+
   Impact and(final Impact other) {
     final Map<Integer, ReachedAsset> all = new HashMap<>(reached);
     other.reached.forEach((node, asset) -> all.merge(node, asset, ReachedAsset::and));
