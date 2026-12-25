@@ -206,6 +206,30 @@ public class PodManager {
   }
 
   /**
+   * Whether Kubernetes confirms that the main pod does not exist. Unlike an empty {@link
+   * #findMainPod}, a request that failed is not a confirmation.
+   */
+  public boolean isMainPodGone(OMJobResource omJob) {
+    final String recordedPodName = omJob.getStatus().getMainPodName();
+    final String podName =
+        nullOrEmpty(recordedPodName) ? generateMainPodName(omJob) : recordedPodName;
+    boolean isGone;
+    try {
+      isGone =
+          client.pods().inNamespace(omJob.getMetadata().getNamespace()).withName(podName).get()
+              == null;
+    } catch (KubernetesClientException e) {
+      LOG.warn(
+          "Could not check whether main pod {} of OMJob {} still exists",
+          podName,
+          omJob.getMetadata().getName(),
+          e);
+      isGone = false;
+    }
+    return isGone;
+  }
+
+  /**
    * Find exit handler pod for an OMJob
    */
   public Optional<Pod> findExitHandlerPod(OMJobResource omJob) {

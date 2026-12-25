@@ -53,6 +53,9 @@ public class OMJobReconciler implements Reconciler<OMJobResource> {
 
   static final String REASON_RESOURCES_CLEANED_UP = "ResourcesCleanedUp";
   static final String MESSAGE_RESOURCES_CLEANED_UP = "Deleted %d pods after TTL expiration";
+  static final String REASON_MAIN_POD_NOT_FOUND = "MainPodNotFound";
+  static final String MESSAGE_MAIN_POD_NOT_FOUND =
+      "Main pod no longer exists, running the exit handler to report the run as failed";
 
   private PodManager podManager;
   private EventPublisher eventPublisher;
@@ -212,11 +215,7 @@ public class OMJobReconciler implements Reconciler<OMJobResource> {
         }
       }
 
-      LOG.error(
-          "Main pod not found for OMJob: {} after timeout, transitioning to FAILED",
-          omJob.getMetadata().getName());
-      omJob.getStatus().transitionTo(OMJobPhase.FAILED, "Main pod not found after timeout");
-      return UpdateControl.patchStatus(omJob);
+      return handleMissingMainPod(omJob);
     }
 
     Pod pod = mainPod.get();
@@ -248,6 +247,26 @@ public class OMJobReconciler implements Reconciler<OMJobResource> {
     eventPublisher.publishNormalEvent(omJob, "MainPodCompleted", message);
 
     return UpdateControl.patchStatus(omJob).rescheduleAfter(Duration.ofSeconds(1));
+  }
+
+  /**
+   * A main pod that is gone can no longer report how its run ended, so the exit handler has to. The
+   * lookup that got here also reads a failed request as "no pod", and the exit handler would mark a
+   * healthy run as failed, so it only starts once Kubernetes confirms the pod is gone.
+   * ADR:2026-12-23-an-omjob-whose-main-pod-is-gone-runs-its-exit-handler
+   */
+  private UpdateControl<OMJobResource> handleMissingMainPod(OMJobResource omJob) {
+    final UpdateControl<OMJobResource> result;
+    if (podManager.isMainPodGone(omJob)) {
+      LOG.error("Main pod of OMJob {} no longer exists", omJob.getMetadata().getName());
+      omJob.getStatus().transitionTo(OMJobPhase.EXIT_HANDLER_RUNNING, MESSAGE_MAIN_POD_NOT_FOUND);
+      eventPublisher.publishWarningEvent(
+          omJob, REASON_MAIN_POD_NOT_FOUND, MESSAGE_MAIN_POD_NOT_FOUND);
+      result = UpdateControl.patchStatus(omJob).rescheduleAfter(Duration.ofSeconds(1));
+    } else {
+      result = UpdateControl.<OMJobResource>noUpdate().rescheduleAfter(pollingInterval);
+    }
+    return result;
   }
 
   private UpdateControl<OMJobResource> handleExitHandlerRunningPhase(OMJobResource omJob) {
