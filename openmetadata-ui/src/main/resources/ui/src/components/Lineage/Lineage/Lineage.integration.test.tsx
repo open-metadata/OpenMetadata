@@ -34,6 +34,7 @@ import { LineageNodeType } from '../../../interface/lineage.interface';
 import {
   getDataQualityLineage,
   getLineageDataByFQN,
+  getLineageEdgeDetails,
 } from '../../../rest/lineageAPI';
 import { addLineage } from '../../../rest/miscAPI';
 import { positionNodesUsingElk } from '../../../utils/Lineage/Layout/ElkLayoutUtils';
@@ -60,6 +61,7 @@ jest.mock('react-i18next', () => ({
 jest.mock('../../../rest/lineageAPI', () => ({
   getDataQualityLineage: jest.fn(),
   getLineageDataByFQN: jest.fn(),
+  getLineageEdgeDetails: jest.fn(),
   getPlatformLineage: jest.fn(),
   updateLineageEdge: jest.fn(),
   exportLineageAsync: jest.fn(),
@@ -822,6 +824,119 @@ describe('Lineage integration', () => {
             tempLineageTables:
               TEMP_LINEAGE_RESPONSE.downstreamEdges.ab.tempLineageTables,
           }),
+        }),
+      })
+    );
+  });
+
+  it('changes only the columns of an edge given a new column mapping', async () => {
+    const { nodes, downstreamEdges } = TEMP_LINEAGE_RESPONSE;
+    (getLineageDataByFQN as jest.Mock).mockResolvedValue({
+      ...TEMP_LINEAGE_RESPONSE,
+      nodes: {
+        ...nodes,
+        b: {
+          ...nodes.b,
+          entity: { ...nodes.b.entity, lineageSqlQueries: { '1': 'SELECT 1' } },
+        },
+      },
+      downstreamEdges: {
+        ab: {
+          ...downstreamEdges.ab,
+          columns: [],
+          description: 'Loaded nightly',
+          source: 'QueryLineage',
+          sqlQueryKey: '1',
+        },
+      },
+    });
+
+    render(
+      <MemoryRouter>
+        <Lineage
+          entity={entityFixture}
+          entityFqn="svc.db.s.t1"
+          entityType={EntityType.TABLE}
+          isPlatformLineage={false}>
+          <ReactFlowInitConsumer />
+          <ConnectConsumer />
+        </Lineage>
+      </MemoryRouter>
+    );
+
+    await waitFor(() =>
+      expect(useLineageStore.getState().nodes.map((node) => node.id)).toContain(
+        'id-b'
+      )
+    );
+
+    await act(async () => {
+      latestOnConnect({
+        source: 'id-a',
+        target: 'id-b',
+        sourceHandle: 'svc.db.s.t1.c1',
+        targetHandle: 'svc.db.s.tableB.c1',
+      });
+    });
+
+    expect(addLineage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        edge: expect.objectContaining({
+          lineageDetails: expect.objectContaining({
+            columnsLineage: [
+              {
+                fromColumns: ['svc.db.s.t1.c1'],
+                toColumn: 'svc.db.s.tableB.c1',
+              },
+            ],
+            description: 'Loaded nightly',
+            source: 'QueryLineage',
+            sqlQuery: 'SELECT 1',
+          }),
+        }),
+      })
+    );
+  });
+
+  it('keeps the SQL of an edge whose search document was too large to hold it', async () => {
+    (getLineageDataByFQN as jest.Mock).mockResolvedValue(TEMP_LINEAGE_RESPONSE);
+    (getLineageEdgeDetails as jest.Mock).mockResolvedValue({
+      sqlQuery: 'SELECT 1',
+    });
+
+    render(
+      <MemoryRouter>
+        <Lineage
+          entity={entityFixture}
+          entityFqn="svc.db.s.t1"
+          entityType={EntityType.TABLE}
+          isPlatformLineage={false}>
+          <ReactFlowInitConsumer />
+          <ConnectConsumer />
+        </Lineage>
+      </MemoryRouter>
+    );
+
+    await waitFor(() =>
+      expect(useLineageStore.getState().nodes.map((node) => node.id)).toContain(
+        'id-b'
+      )
+    );
+
+    await act(async () => {
+      latestOnConnect({
+        source: 'id-a',
+        target: 'id-b',
+        sourceHandle: 'svc.db.s.t1.c1',
+        targetHandle: 'svc.db.s.tableB.c1',
+      });
+    });
+
+    expect(getLineageEdgeDetails).toHaveBeenCalledWith('id-a', 'id-b');
+    expect(addLineage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        edge: expect.objectContaining({
+          lineageDetails: expect.objectContaining({ sqlQuery: 'SELECT 1' }),
         }),
       })
     );

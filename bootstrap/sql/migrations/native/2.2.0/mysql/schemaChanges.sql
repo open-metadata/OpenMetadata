@@ -195,3 +195,113 @@ SET @rdf_live_write_queue_lane_ddl = (
 PREPARE rdf_live_write_queue_lane_stmt FROM @rdf_live_write_queue_lane_ddl;
 EXECUTE rdf_live_write_queue_lane_stmt;
 DEALLOCATE PREPARE rdf_live_write_queue_lane_stmt;
+
+-- Lineage as a graph: one row for each reason an edge exists, and one for each column mapping.
+-- entity_relationship stays complete, so reads can go back to it; both are written together
+-- (ADR:2026-12-24-lineage-is-stored-as-edge-facts-beside-the-relationship-row). The v220 Java data
+-- migration (migration/utils/v220/lineage/LineageRowCopier) fills them.
+-- fqn, sort_name and deleted repeat what the asset itself says, so that lineage can be walked, sorted
+-- and paged without reading the asset. fqn_hash finds what is inside a schema, database or service.
+CREATE TABLE IF NOT EXISTS lineage_node (
+    node_key INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    entity_id VARCHAR(36) NOT NULL,
+    entity_type VARCHAR(64) NOT NULL,
+    fqn VARCHAR(3072) NOT NULL,
+    fqn_hash VARCHAR(768) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    sort_name VARCHAR(256) NOT NULL,
+    deleted BOOLEAN NOT NULL DEFAULT FALSE,
+    UNIQUE KEY lineage_node_entity (entity_id),
+    INDEX lineage_node_fqn (fqn_hash)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- via_key is the pipeline the edge runs through. It is 0 rather than null when there is none: a
+-- unique key treats two nulls as different and would store the same edge twice.
+CREATE TABLE IF NOT EXISTS lineage_edge (
+    edge_key BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    from_key INT NOT NULL,
+    to_key INT NOT NULL,
+    via_key INT NOT NULL DEFAULT 0,
+    source SMALLINT NOT NULL,
+    created_at BIGINT NOT NULL,
+    last_seen_at BIGINT NOT NULL,
+    UNIQUE KEY lineage_edge_fact (from_key, to_key, via_key, source),
+    INDEX lineage_edge_upstream (to_key, from_key),
+    INDEX lineage_edge_via (via_key, source)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS lineage_edge_detail (
+    edge_key BIGINT PRIMARY KEY,
+    sql_key INT,
+    description_key INT,
+    temp_tables MEDIUMTEXT,
+    created_by VARCHAR(256),
+    updated_by VARCHAR(256)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- name is the column's path inside its asset, so renaming the asset leaves it correct. whole_name
+-- marks a name that is not inside the asset and is stored in full, as a dashboard's charts are.
+CREATE TABLE IF NOT EXISTS lineage_column (
+    column_key INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    node_key INT NOT NULL,
+    name VARCHAR(3072) NOT NULL,
+    whole_name BOOLEAN NOT NULL DEFAULT FALSE,
+    name_hash VARCHAR(64) NOT NULL,
+    sort_name VARCHAR(256) NOT NULL,
+    UNIQUE KEY lineage_column_name (node_key, name_hash),
+    INDEX lineage_column_sorted (node_key, sort_name, column_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- mapping_no keeps the sources of one function together: concat(a, b) -> c is not a -> c and b -> c.
+CREATE TABLE IF NOT EXISTS lineage_column_edge (
+    edge_key BIGINT NOT NULL,
+    to_column_key INT NOT NULL,
+    mapping_no SMALLINT NOT NULL,
+    from_column_key INT NOT NULL,
+    function_key INT,
+    PRIMARY KEY (edge_key, to_column_key, mapping_no, from_column_key),
+    INDEX lineage_column_edge_up (to_column_key, from_column_key),
+    INDEX lineage_column_edge_down (from_column_key, to_column_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS lineage_text (
+    text_key INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    text_hash VARCHAR(64) NOT NULL,
+    body LONGTEXT NOT NULL,
+    UNIQUE KEY lineage_text_hash (text_hash)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- The assets whose neighbours changed, both ends of each edge. An edge that is gone could not say
+-- which assets it joined, so its key would not do.
+CREATE TABLE IF NOT EXISTS lineage_change (
+    change_id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    node_key INT NOT NULL,
+    changed_at BIGINT NOT NULL,
+    INDEX lineage_change_time (changed_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- One row when a reason for an edge appears (added) or is gone, so lineage can be walked as it was.
+-- The names are those of lineage_edge. Rows are kept for lineage.historyDays, a year by default.
+CREATE TABLE IF NOT EXISTS lineage_edge_history (
+    history_id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    from_key INT NOT NULL,
+    to_key INT NOT NULL,
+    via_key INT NOT NULL,
+    source SMALLINT NOT NULL,
+    added BOOLEAN NOT NULL,
+    changed_at BIGINT NOT NULL,
+    INDEX lineage_edge_history_down (from_key, changed_at),
+    INDEX lineage_edge_history_up (to_key, changed_at),
+    INDEX lineage_edge_history_time (changed_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- The impact analyses people saved. query is a LineageQuery. seen_at is when the owner last looked, so
+-- that what changed since can be worked out from lineage_edge_history.
+CREATE TABLE IF NOT EXISTS lineage_saved_analysis (
+    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    owner_id VARCHAR(36) NOT NULL,
+    name VARCHAR(256) NOT NULL,
+    query JSON NOT NULL,
+    saved_at BIGINT NOT NULL,
+    seen_at BIGINT NOT NULL,
+    UNIQUE KEY lineage_saved_analysis_name (owner_id, name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

@@ -193,6 +193,8 @@ import org.openmetadata.service.search.indexes.PipelineExecutionIndex;
 import org.openmetadata.service.search.indexes.QueryCostRecordIndex;
 import org.openmetadata.service.search.indexes.SearchIndex;
 import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
+import org.openmetadata.service.search.lineage.CountedPlatformLineage;
+import org.openmetadata.service.search.lineage.DataQualityLineage;
 import org.openmetadata.service.search.lineage.LineageDomainFilter;
 import org.openmetadata.service.search.lineage.LineageFilterClassifier;
 import org.openmetadata.service.search.lineage.LineageVisibility;
@@ -6939,6 +6941,7 @@ public class SearchRepository {
       String alias, String queryFilter, boolean deleted, SubjectContext subjectContext)
       throws IOException {
     SearchLineageResult result = searchClient.searchPlatformLineage(alias, queryFilter, deleted);
+    CountedPlatformLineage.edgesInto(alias, result).ifPresent(result::setUpstreamEdges);
     return LineageDomainFilter.prune(result, subjectContext, null);
   }
 
@@ -7046,21 +7049,25 @@ public class SearchRepository {
       boolean isConnectedVia,
       SubjectContext subjectContext)
       throws IOException {
-    return searchLineage(
-        new SearchLineageRequest()
-            .withFqn(request.getFqn())
-            .withEntityType(root != null ? root.getType() : request.getType())
-            .withRootId(root != null ? root.getId() : null)
-            .withUpstreamDepth(request.getUpstreamDepth())
-            .withDownstreamDepth(request.getDownstreamDepth())
-            .withIncludeDeleted(request.getIncludeDeleted())
-            .withIsConnectedVia(isConnectedVia)
-            .withLayerFrom(0)
-            .withLayerSize(AbstractLineageGraphBuilder.MAX_SEARCH_HITS)
-            .withIncludeSourceFields(new HashSet<>(AbstractLineageGraphBuilder.GRAPH_WALK_FIELDS))
-            .withStartTime(request.getStartTime())
-            .withEndTime(request.getEndTime()),
-        subjectContext);
+    return searchLineage(lineageToAggregateRequest(request, root, isConnectedVia), subjectContext);
+  }
+
+  /** The whole lineage an aggregation runs over, with the fields its filters are matched on. */
+  public static SearchLineageRequest lineageToAggregateRequest(
+      LineageAggregationRequest request, EntityReference root, boolean isConnectedVia) {
+    return new SearchLineageRequest()
+        .withFqn(request.getFqn())
+        .withEntityType(root != null ? root.getType() : request.getType())
+        .withRootId(root != null ? root.getId() : null)
+        .withUpstreamDepth(request.getUpstreamDepth())
+        .withDownstreamDepth(request.getDownstreamDepth())
+        .withIncludeDeleted(request.getIncludeDeleted())
+        .withIsConnectedVia(isConnectedVia)
+        .withLayerFrom(0)
+        .withLayerSize(AbstractLineageGraphBuilder.MAX_SEARCH_HITS)
+        .withIncludeSourceFields(new HashSet<>(AbstractLineageGraphBuilder.GRAPH_WALK_FIELDS))
+        .withStartTime(request.getStartTime())
+        .withEndTime(request.getEndTime());
   }
 
   /** The aggregation, narrowed to the entities of the lineage. */
@@ -7243,6 +7250,25 @@ public class SearchRepository {
       throws IOException {
     return searchClient.searchDataQualityLineage(
         fqn, rootId, upstreamDepth, queryFilter, deleted, AccessScope.forUser(subjectContext));
+  }
+
+  /**
+   * What is upstream of {@code root} and has a failing data quality test, with the edges from there
+   * down to it, for one caller. {@code hops} counts the asset itself as the first.
+   */
+  public Response dataQualityLineage(
+      EntityReference root,
+      int hops,
+      String queryFilter,
+      boolean deleted,
+      SubjectContext subjectContext)
+      throws IOException {
+    final Optional<Response> answer =
+        DataQualityLineage.of(root, hops, queryFilter, deleted, subjectContext);
+    return answer.isPresent()
+        ? answer.get()
+        : searchDataQualityLineage(
+            root.getFullyQualifiedName(), root.getId(), hops, queryFilter, deleted, subjectContext);
   }
 
   public Response searchSchemaEntityRelationship(

@@ -1,0 +1,28 @@
+{
+  "$id": "https://open-metadata.org/schema/api/lineage/savedLineageAnalysis.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SavedLineageAnalysis",
+  "description": "An analysis somebody saved. Compare its query with asOf set to seenAt to learn what changed since.",
+  "javaType": "org.openmetadata.schema.api.lineage.SavedLineageAnalysis",
+  "type": "object",
+  "properties": {
+    "id": {
+      "$ref": "../../type/basic.json#/definitions/uuid"
+    },
+    "name": {
+      "type": "string"
+    },
+    "query": {
+      "$ref": "lineageQuery.json"
+    },
+    "savedAt": {
+      "$ref": "../../type/basic.json#/definitions/timestamp"
+    },
+    "seenAt": {
+      "description": "When its owner last looked at the answer.",
+      "$ref": "../../type/basic.json#/definitions/timestamp"
+    }
+  },
+  "required": ["id", "name", "query", "savedAt", "seenAt"],
+  "additionalProperties": false
+}

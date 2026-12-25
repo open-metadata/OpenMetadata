@@ -1,0 +1,64 @@
+{
+  "$id": "https://open-metadata.org/schema/api/lineage/lineageCheck.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LineageCheck",
+  "description": "Whether a change keeps to every rule.",
+  "javaType": "org.openmetadata.schema.api.lineage.LineageCheck",
+  "type": "object",
+  "definitions": {
+    "ruleResult": {
+      "javaType": "org.openmetadata.schema.api.lineage.LineageRuleResult",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "assets": {
+          "description": "How many assets the rule is about were reached.",
+          "type": "integer"
+        },
+        "maxAssets": {
+          "type": "integer"
+        },
+        "data": {
+          "description": "The first of them, nearest first.",
+          "$ref": "../../type/entityReferenceList.json"
+        }
+      },
+      "required": ["name", "passed", "assets"],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "passed": {
+      "type": "boolean"
+    },
+    "complete": {
+      "description": "False when the lineage was too large to follow to its end. A check that passes on part of the lineage has not passed, so passed is false too.",
+      "type": "boolean"
+    },
+    "total": {
+      "description": "Assets the change reaches.",
+      "type": "integer"
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/ruleResult"
+      }
+    },
+    "hiddenAssets": {
+      "description": "Assets the caller may not view. No rule covers them.",
+      "type": "integer"
+    },
+    "truncatedBy": {
+      "description": "Set when something is missing: the limit that was reached.",
+      "existingJavaType": "org.openmetadata.schema.api.lineage.LineageTruncation"
+    }
+  },
+  "required": ["passed", "complete", "rules"],
+  "additionalProperties": false
+}

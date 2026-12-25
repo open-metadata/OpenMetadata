@@ -45,6 +45,7 @@ import es.co.elastic.clients.elasticsearch.tasks.GetTasksResponse;
 import es.co.elastic.clients.json.JsonData;
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -60,7 +61,6 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
-import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.tuple.Pair;
 import org.openmetadata.common.utils.CommonUtil;
@@ -976,16 +976,19 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
   }
 
   @Override
-  @SneakyThrows
   public void updateLineage(
-      String indexName, Pair<String, String> fieldAndValue, EsLineageData lineageData) {
+      String indexName,
+      Pair<String, String> fieldAndValue,
+      List<EsLineageData> lineageData,
+      boolean refresh) {
     if (!isClientAvailable) {
       LOG.error("ElasticSearch client is not available. Cannot update lineage.");
       return;
     }
 
     Map<String, JsonData> params =
-        Collections.singletonMap("lineageData", JsonData.of(JsonUtils.getMap(lineageData)));
+        Collections.singletonMap(
+            "lineages", JsonData.of(lineageData.stream().map(JsonUtils::getMap).toList()));
     Query lineageQuery = buildLineageUpdateQuery(fieldAndValue);
 
     UpdateByQueryRequest request =
@@ -999,11 +1002,20 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
                             s.source(ss -> ss.scriptString(ADD_UPDATE_LINEAGE))
                                 .lang(ScriptLanguage.Painless)
                                 .params(params))
-                    .refresh(true));
+                    .refresh(refresh));
 
-    runReconciled("updateLineage", request, true);
+    runLineageUpdate(indexName, request);
 
     LOG.info("Successfully updated lineage in ElasticSearch for index: {}", indexName);
+  }
+
+  private void runLineageUpdate(final String indexName, final UpdateByQueryRequest request) {
+    try {
+      runReconciled("updateLineage", request, true);
+    } catch (IOException e) {
+      throw new UncheckedIOException(
+          String.format("Could not update lineage in index %s: %s", indexName, e.getMessage()), e);
+    }
   }
 
   @Override

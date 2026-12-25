@@ -1,0 +1,20 @@
+{
+  "$id": "https://open-metadata.org/schema/api/lineage/saveLineageAnalysis.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SaveLineageAnalysis",
+  "description": "Keeps an analysis under a name, for the person who saves it. Saving under a name that is taken replaces that analysis.",
+  "javaType": "org.openmetadata.schema.api.lineage.SaveLineageAnalysis",
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "query": {
+      "$ref": "lineageQuery.json"
+    }
+  },
+  "required": ["name", "query"],
+  "additionalProperties": false
+}

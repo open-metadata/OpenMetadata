@@ -1,0 +1,182 @@
+{
+  "$id": "https://open-metadata.org/schema/api/lineage/lineageAnswer.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LineageAnswer",
+  "description": "The answer to a LineageQuery. Its counts cover every matching asset, whichever page of rows is asked for.",
+  "javaType": "org.openmetadata.schema.api.lineage.LineageAnswer",
+  "type": "object",
+  "definitions": {
+    "depthCount": {
+      "description": "How many matching assets are this many hops from the nearest root.",
+      "javaType": "org.openmetadata.schema.api.lineage.ImpactDepthCount",
+      "type": "object",
+      "properties": {
+        "depth": { "type": "integer" },
+        "assets": { "type": "integer" },
+        "byType": {
+          "description": "The same assets by entity type.",
+          "existingJavaType": "java.util.Map<java.lang.String, java.lang.Integer>"
+        }
+      },
+      "additionalProperties": false
+    },
+    "impactedColumn": {
+      "description": "A column the change reaches, with the columns one hop nearer that lead to it.",
+      "javaType": "org.openmetadata.schema.api.lineage.ImpactedColumn",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Fully qualified name of the column.",
+          "type": "string"
+        },
+        "depth": { "type": "integer" },
+        "from": {
+          "description": "Fully qualified names of the columns it is reached from.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "function": {
+          "description": "The function that makes it from them, when one is recorded.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "impactedAsset": {
+      "javaType": "org.openmetadata.schema.api.lineage.ImpactedAsset",
+      "type": "object",
+      "properties": {
+        "asset": {
+          "description": "The asset, with its owners, domains, tier, tags and service.",
+          "existingJavaType": "java.util.Map<java.lang.String, java.lang.Object>"
+        },
+        "depth": {
+          "description": "Hops from the nearest root, by the shortest way.",
+          "type": "integer"
+        },
+        "result": { "$ref": "lineageQuery.json#/definitions/impactResult" },
+        "consequence": {
+          "description": "What the change does to this asset.",
+          "javaType": "org.openmetadata.schema.api.lineage.ImpactConsequence",
+          "type": "string",
+          "enum": ["breaks", "losesSource", "needsChecking", "valuesChange", "stale", "affected"]
+        },
+        "endpoint": {
+          "description": "Nothing further depends on it in the direction of the analysis.",
+          "type": "boolean"
+        },
+        "columns": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/impactedColumn" },
+          "default": []
+        },
+        "furtherAssets": {
+          "description": "How many assets lie behind this one, when the rows are sorted by it.",
+          "type": "integer"
+        }
+      },
+      "required": ["asset", "depth", "result"],
+      "additionalProperties": false
+    },
+    "groupCount": {
+      "javaType": "org.openmetadata.schema.api.lineage.ImpactGroupCount",
+      "type": "object",
+      "properties": {
+        "value": {
+          "description": "The value as a search filter takes it.",
+          "type": "string"
+        },
+        "label": { "type": "string" },
+        "assets": { "type": "integer" }
+      },
+      "additionalProperties": false
+    },
+    "group": {
+      "javaType": "org.openmetadata.schema.api.lineage.ImpactGroupCounts",
+      "type": "object",
+      "properties": {
+        "by": { "$ref": "lineageQuery.json#/definitions/impactGroup" },
+        "field": {
+          "description": "The search field to filter by for one of the values. Not set for a group that is not a search field.",
+          "type": "string"
+        },
+        "values": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/groupCount" }
+        },
+        "without": {
+          "description": "Matching assets that have no value, such as those with no owner.",
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false
+    },
+    "step": {
+      "description": "One step of explain.",
+      "javaType": "org.openmetadata.schema.api.lineage.LineageStep",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "millis": { "type": "number" },
+        "items": { "type": "integer" }
+      },
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "roots": {
+      "$ref": "../../type/entityReferenceList.json"
+    },
+    "total": {
+      "description": "Matching assets, on every page together.",
+      "type": "integer"
+    },
+    "results": {
+      "description": "Matching assets by result.",
+      "existingJavaType": "java.util.Map<java.lang.String, java.lang.Integer>"
+    },
+    "totalColumns": {
+      "description": "Columns the change reaches in the matching assets.",
+      "type": "integer"
+    },
+    "depths": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/depthCount" }
+    },
+    "groups": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/group" },
+      "default": []
+    },
+    "data": {
+      "description": "One page of the matching assets.",
+      "type": "array",
+      "items": { "$ref": "#/definitions/impactedAsset" }
+    },
+    "edges": {
+      "description": "The edges among the assets on the page and the roots, when asked for.",
+      "type": "array",
+      "items": { "$ref": "esLineageData.json" },
+      "default": null
+    },
+    "unmappedEdges": {
+      "description": "Followed edges that record no columns. Only set when columns were followed.",
+      "type": "integer"
+    },
+    "hiddenAssets": {
+      "description": "Assets that were met and that the caller may not view. What lies behind them was not followed.",
+      "type": "integer"
+    },
+    "truncatedBy": {
+      "description": "Set when something is missing: the limit that was reached.",
+      "existingJavaType": "org.openmetadata.schema.api.lineage.LineageTruncation"
+    },
+    "steps": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/step" },
+      "default": null
+    }
+  },
+  "required": ["total", "data"],
+  "additionalProperties": false
+}

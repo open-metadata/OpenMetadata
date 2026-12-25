@@ -14,10 +14,11 @@ import type { FC } from 'react';
 import { useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
 import { EntityType } from '../../../enums/entity.enum';
-import LineageTable from '../../LineageTable/LineageTable';
 import type { SourceType } from '../../SearchedData/SearchedData.interface';
+import ImpactAnalysis from '../ImpactAnalysis/ImpactAnalysis';
 import LineageComponent from '../Lineage.component';
 import { Lineage } from '../Lineage/Lineage';
+import { useLineageFilterLink } from './useLineageFilterLink';
 
 interface EntityLineageTabProps {
   deleted: boolean;
@@ -55,9 +56,10 @@ export const EntityLineageTab: FC<EntityLineageTabProps> = ({
     [deleted, entity, entityType, hasEditAccess, viewMode]
   );
 
-  const lineageTable = useMemo(
-    () => <LineageTable entity={entity} />,
-    [entity]
+  const isLinkRead = useLineageFilterLink();
+  const impactAnalysis = useMemo(
+    () => <ImpactAnalysis entity={entity} entityType={entityType} />,
+    [entity, entityType]
   );
 
   return (
@@ -71,7 +73,7 @@ export const EntityLineageTab: FC<EntityLineageTabProps> = ({
         style={{ display: viewMode === 'lineage' ? undefined : 'none' }}>
         {lineageTab}
       </div>
-      {viewMode === 'impact_analysis' ? lineageTable : null}
+      {viewMode === 'impact_analysis' && isLinkRead ? impactAnalysis : null}
     </Lineage>
   );
 };

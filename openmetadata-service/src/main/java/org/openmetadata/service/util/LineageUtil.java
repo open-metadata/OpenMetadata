@@ -14,6 +14,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -39,6 +40,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.cache.CacheBundle;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.lineage.LineageSceneCache;
+import org.openmetadata.service.lineage.metrics.LineageMetrics;
 import org.openmetadata.service.resources.tags.TagLabelUtil;
 import org.openmetadata.service.search.SearchIndexRetryQueue;
 import org.openmetadata.service.search.SearchRepository;
@@ -84,7 +86,12 @@ public class LineageUtil {
    * (the same entity-keyed recovery the direct entity-index path uses) instead of silently losing
    * the edge — the DB lineage rows were already committed inside the transaction.
    */
-  public record DeferredLineageEsWrite(Runnable esWrite, EntityReference toEntity) {
+  public record DeferredLineageEsWrite(
+      Runnable esWrite, EntityReference toEntity, EsLineageData edge) {
+    public DeferredLineageEsWrite(final Runnable esWrite, final EntityReference toEntity) {
+      this(esWrite, toEntity, null);
+    }
+
     public void run() {
       esWrite.run();
     }
@@ -167,6 +174,64 @@ public class LineageUtil {
   }
 
   /**
+   * As {@link #runAfterCommit}, for an edge that is added to the document of {@code toEntity}. A
+   * batch joins those of one document into one update.
+   */
+  public static void addAfterCommit(
+      final Runnable searchWrite, final EntityReference toEntity, final EsLineageData edge) {
+    final List<DeferredLineageEsWrite> deferred = DEFERRED_LINEAGE_ES.get();
+    if (deferred != null) {
+      deferred.add(new DeferredLineageEsWrite(searchWrite, toEntity, edge));
+    } else {
+      searchWrite.run();
+    }
+  }
+
+  /**
+   * Runs the search writes of a batch, with one update for all the edges into one asset. Only the
+   * last update of each type makes its index searchable, which takes longer than the update itself.
+   */
+  public static void runJoined(final List<DeferredLineageEsWrite> writes) {
+    final Map<UUID, List<DeferredLineageEsWrite>> byAsset = new LinkedHashMap<>();
+    final Map<String, UUID> lastOfType = new HashMap<>();
+    final List<DeferredLineageEsWrite> others = new ArrayList<>();
+    for (final DeferredLineageEsWrite write : writes) {
+      if (write.edge() == null) {
+        others.add(write);
+      } else {
+        final UUID asset = write.toEntity().getId();
+        byAsset.computeIfAbsent(asset, key -> new ArrayList<>()).add(write);
+      }
+    }
+    byAsset.forEach((asset, into) -> lastOfType.put(into.getFirst().toEntity().getType(), asset));
+    final List<DeferredLineageEsWrite> joined = new ArrayList<>();
+    byAsset.forEach((asset, into) -> joined.add(joined(into, lastOfType.containsValue(asset))));
+    runDeferred(joined);
+    // After the edges: these drop what is cached, which must not be read again too early.
+    runDeferred(others);
+  }
+
+  private static DeferredLineageEsWrite joined(
+      final List<DeferredLineageEsWrite> writes, final boolean refresh) {
+    final EntityReference asset = writes.getFirst().toEntity();
+    final List<EsLineageData> edges = writes.stream().map(DeferredLineageEsWrite::edge).toList();
+    return new DeferredLineageEsWrite(() -> writeEdgesInto(asset, edges, refresh), asset);
+  }
+
+  /** Adds these edges to the document of the asset they lead to. */
+  public static void writeEdgesInto(
+      final EntityReference asset, final List<EsLineageData> edges, final boolean refresh) {
+    final SearchRepository search = Entity.getSearchRepository();
+    search
+        .getSearchClient()
+        .updateLineage(
+            search.getIndexMapping(asset.getType()).getIndexName(search.getClusterAlias()),
+            new ImmutablePair<>("_id", asset.getId().toString()),
+            edges,
+            refresh);
+  }
+
+  /**
    * Runs captured lineage search writes, enqueuing the document of any that fails to the search
    * index retry queue: the database rows they mirror are already committed.
    */
@@ -182,6 +247,7 @@ public class LineageUtil {
 
   private static void enqueueRetry(EntityReference toEntity, RuntimeException failure) {
     LOG.warn("Deferred lineage search write failed for {}; enqueuing retry", toEntity, failure);
+    LineageMetrics.countFailedCopy();
     if (toEntity != null) {
       SearchIndexRetryQueue.enqueue(
           toEntity.getId() == null ? null : toEntity.getId().toString(),
@@ -389,6 +455,7 @@ public class LineageUtil {
               new ImmutablePair<>(
                   REMOVE_LINEAGE_SCRIPT, Collections.singletonMap("docUniqueId", uniqueValue)));
     } catch (IOException | RuntimeException e) {
+      LineageMetrics.countFailedCopy();
       SearchIndexRetryQueue.enqueue(
           toEntity.getId() != null ? toEntity.getId().toString() : null,
           toEntity.getFullyQualifiedName(),

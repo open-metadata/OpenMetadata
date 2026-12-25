@@ -23,6 +23,7 @@ import static org.openmetadata.service.search.SearchUtils.getRelationshipRef;
 import static org.openmetadata.service.search.SearchUtils.getUpstreamLineageListIfExist;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Iterator;
@@ -48,6 +49,8 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.lineage.LineageSceneMapper.Ref;
 import org.openmetadata.service.lineage.LineageSceneMapper.SceneAsset;
+import org.openmetadata.service.search.lineage.LineageGraphs;
+import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 @Slf4j
 final class LineageSceneEdges {
@@ -70,6 +73,43 @@ final class LineageSceneEdges {
           "href");
 
   private static final int FIELD_EDGE_LIMIT = 120;
+
+  /**
+   * Adds every edge among the nodes of a scene, and not only those a walk went over. While lineage
+   * is read from search they come from the documents of the nodes, as the scene is resolved.
+   */
+  static void addEdgesAmongNodes(
+      final SearchLineageResult lineage, final SubjectContext caller, final boolean withColumns)
+      throws IOException {
+    final List<EntityReference> shown =
+        nodeEntities(lineage).stream()
+            .filter(LineageSceneEdges::hasRelationshipIdentity)
+            .map(LineageSceneEdges::reference)
+            .filter(node -> node.getId() != null)
+            .toList();
+    LineageGraphs.ask(caller, graphs -> graphs.edgesAmong(shown, withColumns))
+        .ifPresent(
+            edges ->
+                edges.forEach(
+                    edge -> upstreamEdgeMap(lineage).putIfAbsent(lineageEdgeKey(edge), edge)));
+  }
+
+  private static List<Map<String, Object>> nodeEntities(final SearchLineageResult lineage) {
+    return lineage == null || lineage.getNodes() == null
+        ? List.of()
+        : lineage.getNodes().values().stream()
+            .filter(node -> node != null && node.getEntity() != null)
+            .map(NodeInformation::getEntity)
+            .toList();
+  }
+
+  // A count that stands for many assets has an id of its own making.
+  private static EntityReference reference(final Map<String, Object> entity) {
+    return new EntityReference()
+        .withId(LineageHydrator.uuidValue(entity.get("id")))
+        .withType(stringValue(entity, "entityType"))
+        .withFullyQualifiedName(stringValue(entity, "fullyQualifiedName"));
+  }
 
   static void enrichIndexedUpstreamLineage(SearchLineageResult lineage) {
     if (lineage == null || lineage.getNodes() == null) {

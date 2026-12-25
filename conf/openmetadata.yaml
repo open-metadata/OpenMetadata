@@ -935,6 +935,30 @@ asyncOperations:
   maxConcurrentRdfWrites: ${ASYNC_MAX_CONCURRENT_RDF_WRITES:-8}
   dataInsightsMaxConcurrentDbTasks: ${DATA_INSIGHTS_MAX_CONCURRENT_DB_TASKS:-16}
 
+lineage:
+  # Also store lineage in the lineage tables. After turning this back on, run
+  # "openmetadata-ops.sh check-lineage --repair" to add what was written while it was off.
+  writeTables: ${LINEAGE_WRITE_TABLES:-true}
+  # Read lineage from the lineage tables. When false it is read from search, as before 2.2.
+  readTables: ${LINEAGE_READ_TABLES:-true}
+  # What one request may read before it stops. The answer then says which limit was reached.
+  maxWalkNodes: ${LINEAGE_MAX_WALK_NODES:-50000}
+  maxWalkEdges: ${LINEAGE_MAX_WALK_EDGES:-250000}
+  maxWalkMillis: ${LINEAGE_MAX_WALK_MILLIS:-2000}
+  # How many requests may hold thousands of assets at once. The others wait, then get part of it.
+  maxLargeWalks: ${LINEAGE_MAX_LARGE_WALKS:-4}
+  # How much of the heap lineage may be kept in, in percent. 0 turns the cache off.
+  cachePercent: ${LINEAGE_CACHE_PERCENT:-10}
+  # How far back lineage can be compared with what it was.
+  historyDays: ${LINEAGE_HISTORY_DAYS:-365}
+  # When the Health page and lineage_flag_level report a problem: more than failingPercent of requests
+  # failed in 5 minutes, or more than 5% took longer than the limit in 10, and at least
+  # flagAfterRequests were made.
+  failingPercent: ${LINEAGE_FAILING_PERCENT:-1}
+  slowReadMillis: ${LINEAGE_SLOW_READ_MILLIS:-500}
+  slowWriteMillis: ${LINEAGE_SLOW_WRITE_MILLIS:-2000}
+  flagAfterRequests: ${LINEAGE_FLAG_AFTER_REQUESTS:-20}
+
 web:
   uriPath: ${WEB_CONF_URI_PATH:-"/api"}
   hsts:

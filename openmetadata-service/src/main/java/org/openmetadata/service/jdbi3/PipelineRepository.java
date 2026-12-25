@@ -84,6 +84,7 @@ import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.PipelineStatusTimeSeriesDAO.PipelineStatusFilter;
 import org.openmetadata.service.jdbi3.PipelineStatusTimeSeriesDAO.RunCursor;
+import org.openmetadata.service.lineage.LineageStores;
 import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.RdfUpdater;
 import org.openmetadata.service.resources.pipelines.PipelineResource;
@@ -723,7 +724,17 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
   @Override
   protected void entitySpecificCleanup(Pipeline pipeline) {
     runs().deleteAll(pipeline.getId().toString());
-    // When a pipeline is removed , the linege needs to be removed
+    // When a pipeline is removed, the lineage it reported goes with it
+    LineageStores.writeTables(
+        tables ->
+            tables.removeRows(
+                daoCollection
+                    .relationshipDAO()
+                    .findLineageBySourcePipeline(
+                        pipeline.getId(),
+                        entityType,
+                        LineageDetails.Source.PIPELINE_LINEAGE.value(),
+                        Relationship.UPSTREAM.ordinal())));
     daoCollection
         .relationshipDAO()
         .deleteLineageBySourcePipeline(

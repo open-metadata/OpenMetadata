@@ -1290,7 +1290,7 @@ public class SubResourceAuthorizationIT {
    * A filtered export keeps what the root reaches through nodes the caller can view on the whole
    * lineage, not only on the paths the filter keeps: X is kept as the path to the match through a
    * node they cannot view, and the root reaches it another way, through nodes the filter leaves
-   * out.
+   * out. That way is four hops long, and the depth counts the hops the caller can take.
    */
   @Test
   void lineageFilteredExport_keepsWhatTheRootReachesOnTheWholeLineage(TestNamespace ns) {
@@ -1314,7 +1314,7 @@ public class SubResourceAuthorizationIT {
             MetadataOperation.VIEW_BASIC,
             "matchAnyTag('" + PII_SENSITIVE + "')");
     String export =
-        "/v1/lineage/export?type=table&upstreamDepth=0&downstreamDepth=3&fqn="
+        "/v1/lineage/export?type=table&upstreamDepth=0&downstreamDepth=4&fqn="
             + encodeURIComponent(root.getFullyQualifiedName())
             + "&query_filter="
             + encodeURIComponent(fqnFilter(match));

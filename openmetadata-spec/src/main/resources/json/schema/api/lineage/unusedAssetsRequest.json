@@ -1,0 +1,32 @@
+{
+  "$id": "https://open-metadata.org/schema/api/lineage/unusedAssetsRequest.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "UnusedAssetsRequest",
+  "description": "Looks for assets that can probably be removed: nothing is recorded downstream of them, and nobody used them lately.",
+  "javaType": "org.openmetadata.schema.api.lineage.UnusedAssetsRequest",
+  "type": "object",
+  "properties": {
+    "within": {
+      "description": "The schema, database or service to look in.",
+      "$ref": "lineageQuery.json#/definitions/lineageRoot"
+    },
+    "entityType": {
+      "description": "The type of the assets to look for.",
+      "type": "string",
+      "default": "table"
+    },
+    "offset": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 0
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000,
+      "default": 50
+    }
+  },
+  "required": ["within"],
+  "additionalProperties": false
+}

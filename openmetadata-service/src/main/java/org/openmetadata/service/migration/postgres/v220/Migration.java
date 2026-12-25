@@ -25,6 +25,7 @@ import org.openmetadata.service.migration.utils.v220.LLMModelTypeBackfill;
 import org.openmetadata.service.migration.utils.v220.OntologyShapePolicyRules;
 import org.openmetadata.service.migration.utils.v220.PersonalDateRecognizerMigration;
 import org.openmetadata.service.migration.utils.v220.RbacPreferencesMigration;
+import org.openmetadata.service.migration.utils.v220.lineage.LineageRowCopier;
 
 public class Migration extends MigrationProcessImpl {
 
@@ -81,5 +82,10 @@ public class Migration extends MigrationProcessImpl {
         getVersion(),
         PersonalDateRecognizerMigration.EMPTY_ENTITIES_STEP_NAME,
         () -> PersonalDateRecognizerMigration.migrateEmptyEntities(handle, POSTGRES));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        LineageRowCopier.STEP_NAME,
+        () -> LineageRowCopier.run(handle, POSTGRES, LineageRowCopier.Mode.REPAIR));
   }
 }

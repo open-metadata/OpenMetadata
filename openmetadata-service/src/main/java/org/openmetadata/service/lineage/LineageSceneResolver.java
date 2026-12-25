@@ -13,6 +13,7 @@
 
 package org.openmetadata.service.lineage;
 
+import static org.openmetadata.service.lineage.LineageSceneEdges.addEdgesAmongNodes;
 import static org.openmetadata.service.lineage.LineageSceneEdges.enrichIndexedUpstreamLineage;
 import static org.openmetadata.service.lineage.LineageSceneHierarchy.buildBreadcrumb;
 import static org.openmetadata.service.lineage.LineageSceneHierarchy.findFocusAsset;
@@ -102,6 +103,10 @@ public class LineageSceneResolver {
       sampled = true;
     }
     pruneLineage(lineage, request.subjectContext(), request.focusFqn());
+    // The map of everything shows how groups depend on each other, and its assets only by group.
+    if (request.hasFocus()) {
+      addEdgesAmongNodes(lineage, request.subjectContext(), request.band() == LineageBand.FIELD);
+    }
     LineageScene scene =
         resolveScene(
             request.focusFqn(),

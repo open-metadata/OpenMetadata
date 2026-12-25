@@ -17,10 +17,14 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import es.co.elastic.clients.elasticsearch._types.query_dsl.Query;
 import jakarta.ws.rs.core.SecurityContext;
+import java.util.List;
 import java.util.UUID;
 import org.openmetadata.schema.api.lineage.LineageBand;
 import org.openmetadata.schema.api.lineage.LineageLens;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.service.search.lineage.LineageDomainFilter;
+import org.openmetadata.service.security.policyevaluator.RowDecisionGate;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 record LineageSceneRequest(
@@ -46,8 +50,17 @@ record LineageSceneRequest(
     return !nullOrEmpty(focusFqn);
   }
 
+  /**
+   * Whether the caller may be refused some of the assets. Anyone else gets the scene an admin gets,
+   * without a check of each asset in it.
+   */
   boolean requiresEntityAuthorization() {
-    return subjectContext != null && !subjectContext.isAdmin();
+    return LineageDomainFilter.shouldApply(subjectContext)
+        || LineageHydrator.HYDRATABLE_TYPES.stream()
+            .anyMatch(
+                type ->
+                    RowDecisionGate.mayDiffer(
+                        subjectContext, type, List.of(MetadataOperation.VIEW_BASIC)));
   }
 
   boolean canUseSharedRootCache() {

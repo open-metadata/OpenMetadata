@@ -17,6 +17,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -28,6 +29,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
+import org.openmetadata.schema.api.lineage.EsLineageData;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.SearchIndexRetryQueue;
 import org.openmetadata.service.search.SearchRepository;
@@ -63,6 +65,25 @@ class OpenSearchEntityManagerUpdateByQueryRetryTest {
   @AfterEach
   void tearDown() {
     entity.close();
+  }
+
+  // The writes that run after a commit queue a retry for an unchecked failure only, so a checked
+  // one
+  // skipped every write behind it.
+  @Test
+  void aLineageWriteThatCannotReachSearchFailsUnchecked() throws Exception {
+    when(client.updateByQuery(any(UpdateByQueryRequest.class)))
+        .thenThrow(new IOException("connection refused"));
+    final OpenSearchEntityManager entityManager = new OpenSearchEntityManager(client);
+
+    final UncheckedIOException failure =
+        assertThrows(
+            UncheckedIOException.class,
+            () ->
+                entityManager.updateLineage(
+                    "table_search_index", Pair.of("_id", "table-id"), new EsLineageData()));
+
+    assertTrue(failure.getMessage().contains("connection refused"), failure.getMessage());
   }
 
   @Test

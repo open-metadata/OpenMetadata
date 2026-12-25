@@ -192,7 +192,7 @@ class LineageResourceGetLineageEdgeAuthorizationTest {
 
     assertThrows(
         AuthorizationException.class,
-        () -> lineageResource.getLineageEdge(null, securityContext, fromId, toId));
+        () -> lineageResource.getLineageEdge(null, securityContext, fromId, toId, null));
 
     verify(lineageRepository, never()).getLineageEdge(any(EntitiesEdge.class));
   }
@@ -209,7 +209,7 @@ class LineageResourceGetLineageEdgeAuthorizationTest {
 
     assertThrows(
         AuthorizationException.class,
-        () -> lineageResource.getLineageEdge(null, securityContext, fromId, toId));
+        () -> lineageResource.getLineageEdge(null, securityContext, fromId, toId, null));
 
     verify(lineageRepository, never()).getLineageEdge(any(EntitiesEdge.class));
   }
@@ -221,7 +221,7 @@ class LineageResourceGetLineageEdgeAuthorizationTest {
     when(lineageRepository.getLineageEdge(stored)).thenReturn(okEdgeResponse());
     doNothing().when(authorizer).authorize(any(), any(), any());
 
-    Response response = lineageResource.getLineageEdge(null, securityContext, fromId, toId);
+    Response response = lineageResource.getLineageEdge(null, securityContext, fromId, toId, null);
 
     assertEquals(OK.getStatusCode(), response.getStatus());
     assertNotNull(response.getEntity());
@@ -236,7 +236,7 @@ class LineageResourceGetLineageEdgeAuthorizationTest {
 
     assertThrows(
         EntityNotFoundException.class,
-        () -> lineageResource.getLineageEdge(null, securityContext, fromId, toId));
+        () -> lineageResource.getLineageEdge(null, securityContext, fromId, toId, null));
 
     verify(authorizer, never()).authorize(any(), any(), any());
     verify(lineageRepository, never()).getLineageEdge(any(EntitiesEdge.class));
@@ -253,7 +253,7 @@ class LineageResourceGetLineageEdgeAuthorizationTest {
 
     assertThrows(
         EntityNotFoundException.class,
-        () -> lineageResource.getLineageEdge(null, securityContext, fromId, toId));
+        () -> lineageResource.getLineageEdge(null, securityContext, fromId, toId, null));
 
     verify(authorizer, times(2)).authorize(any(), any(), any());
   }
@@ -266,7 +266,7 @@ class LineageResourceGetLineageEdgeAuthorizationTest {
     doNothing().when(authorizer).authorize(any(), any(), any());
 
     ArgumentCaptor<OperationContext> opCaptor = ArgumentCaptor.forClass(OperationContext.class);
-    lineageResource.getLineageEdge(null, securityContext, fromId, toId);
+    lineageResource.getLineageEdge(null, securityContext, fromId, toId, null);
 
     verify(authorizer, times(2)).authorize(any(), opCaptor.capture(), any());
     List<OperationContext> captured = opCaptor.getAllValues();

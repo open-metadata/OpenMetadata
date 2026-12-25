@@ -34,6 +34,7 @@ jest.mock('react-i18next', () => ({
 jest.mock('../../../rest/lineageAPI', () => ({
   getDataQualityLineage: jest.fn(),
   getLineageDataByFQN: jest.fn(),
+  getLineageEdgeDetails: jest.fn(),
   getPlatformLineage: jest.fn(),
   updateLineageEdge: jest.fn(),
   exportLineageAsync: jest.fn(),

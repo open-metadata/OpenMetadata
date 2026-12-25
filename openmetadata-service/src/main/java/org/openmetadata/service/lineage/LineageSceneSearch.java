@@ -19,6 +19,7 @@ import static org.openmetadata.service.lineage.LineageSceneMapper.sourceFieldLis
 import static org.openmetadata.service.lineage.LineageSceneQuery.assetFieldQuery;
 import static org.openmetadata.service.lineage.LineageSceneQuery.assetTermsQuery;
 import static org.openmetadata.service.lineage.LineageSceneQuery.containerQuery;
+import static org.openmetadata.service.lineage.LineageSceneQuery.rootLineageParticipantQuery;
 import static org.openmetadata.service.search.SearchClient.DATA_ASSET_SEARCH_ALIAS;
 
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -29,6 +30,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.lineage.LineageBand;
 import org.openmetadata.schema.api.lineage.LineageLens;
@@ -36,6 +38,8 @@ import org.openmetadata.schema.search.SearchRequest;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.SearchRepository;
+import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.security.listaccess.AccessScope.SystemReason;
 
 @Slf4j
 final class LineageSceneSearch {
@@ -79,6 +83,8 @@ final class LineageSceneSearch {
   static final String ENTITY_FQN_FIELD = "fullyQualifiedName";
 
   static final String UPSTREAM_LINEAGE_DOC_ID_FIELD = "upstreamLineage.docId";
+
+  private static final int MOST_PARTICIPANTS = 10_000;
 
   static final String UPSTREAM_LINEAGE_FROM_FQN_FIELD =
       "upstreamLineage.fromEntity.fullyQualifiedName.keyword";
@@ -140,6 +146,38 @@ final class LineageSceneSearch {
         sourceFieldList(request.band()),
         assetFieldQuery(
             fieldName, fieldValue, requiredExistsField, ROOT_ASSET_ENTITY_TYPES, request));
+  }
+
+  /** The assets that something leads to, of those the caller may see. */
+  SearchRootAssetsResult searchLineageParticipants() throws IOException {
+    return search(
+        DATA_ASSET_SEARCH_ALIAS,
+        MOST_PARTICIPANTS,
+        sourceFieldList(request.band()),
+        rootLineageParticipantQuery(request));
+  }
+
+  /**
+   * The ids of all assets in the caller's domains that something leads to. An asset the caller may
+   * not see tells which visible ones have lineage, so these are searched for the server, and
+   * nothing but their ids is read.
+   */
+  List<UUID> idsOfLineageParticipants() throws IOException {
+    final SearchRequest ids =
+        sceneAssetSearchRequest(
+            repository.getIndexOrAliasName(DATA_ASSET_SEARCH_ALIAS),
+            request.includeDeleted(),
+            MOST_PARTICIPANTS,
+            List.of("id"),
+            rootLineageParticipantQuery(request));
+    try (Response response =
+        repository
+            .getSearchGateway()
+            .search(ids, AccessScope.system(SystemReason.INTERNAL_ENTITY_LOOKUP))) {
+      return parseSearchAssets(response).assets().stream()
+          .map(asset -> LineageHydrator.uuidValue(asset.get("id")))
+          .toList();
+    }
   }
 
   SearchRootAssetsResult searchFeederDocuments(String focusFqn, int size) throws IOException {

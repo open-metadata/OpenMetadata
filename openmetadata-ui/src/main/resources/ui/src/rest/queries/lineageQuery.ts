@@ -12,11 +12,21 @@
  */
 import { queryOptions } from '@tanstack/react-query';
 import { queryClient } from '../../queryClient';
+import type { LineageCompareRequest } from '../../generated/api/lineage/lineageCompareRequest';
+import type { LineagePathsRequest } from '../../generated/api/lineage/lineagePathsRequest';
+import type { LineageQuery } from '../../generated/api/lineage/lineageQuery';
+import type { UnusedAssetsRequest } from '../../generated/api/lineage/unusedAssetsRequest';
 import {
+  compareLineage,
   getDataQualityLineage,
   getLineageByEntityCount,
   getLineageDataByFQN,
+  getLineageImpact,
+  getLineageImpactOwners,
   getLineagePagingData,
+  getLineagePaths,
+  getSavedLineageAnalyses,
+  getUnusedAssets,
 } from '../lineageAPI';
 
 /**
@@ -56,6 +66,62 @@ export const lineagePagingQuery = (params: LineagePagingParams) =>
     queryKey: [...LINEAGE_QUERY_KEY, 'paging', params] as const,
     queryFn: () => getLineagePagingData(params),
     staleTime: LINEAGE_STALE_TIME,
+    retry: false,
+  });
+
+// The impact answers stay fresh for a shorter time than the graph: they name
+// what breaks, and a person reads them right before making the change.
+const IMPACT_STALE_TIME = 30 * 1000;
+
+export const lineageImpactQuery = (query: LineageQuery) =>
+  queryOptions({
+    queryKey: [...LINEAGE_QUERY_KEY, 'impact', query] as const,
+    queryFn: () => getLineageImpact(query),
+    staleTime: IMPACT_STALE_TIME,
+    retry: false,
+  });
+
+export const lineagePathsQuery = (request: LineagePathsRequest) =>
+  queryOptions({
+    queryKey: [...LINEAGE_QUERY_KEY, 'paths', request] as const,
+    queryFn: () => getLineagePaths(request),
+    staleTime: IMPACT_STALE_TIME,
+    retry: false,
+  });
+
+export const lineageComparisonQuery = (request: LineageCompareRequest) =>
+  queryOptions({
+    queryKey: [...LINEAGE_QUERY_KEY, 'comparison', request] as const,
+    queryFn: () => compareLineage(request),
+    staleTime: IMPACT_STALE_TIME,
+    retry: false,
+  });
+
+export const lineageOwnersQuery = (query: LineageQuery) =>
+  queryOptions({
+    queryKey: [...LINEAGE_QUERY_KEY, 'owners', query] as const,
+    queryFn: () => getLineageImpactOwners(query),
+    staleTime: IMPACT_STALE_TIME,
+    retry: false,
+  });
+
+export const unusedAssetsQuery = (request: UnusedAssetsRequest) =>
+  queryOptions({
+    queryKey: [...LINEAGE_QUERY_KEY, 'unused', request] as const,
+    queryFn: () => getUnusedAssets(request),
+    staleTime: IMPACT_STALE_TIME,
+    retry: false,
+  });
+
+export const SAVED_LINEAGE_ANALYSES_QUERY_KEY = [
+  ...LINEAGE_QUERY_KEY,
+  'saved',
+] as const;
+
+export const savedLineageAnalysesQuery = () =>
+  queryOptions({
+    queryKey: SAVED_LINEAGE_ANALYSES_QUERY_KEY,
+    queryFn: getSavedLineageAnalyses,
     retry: false,
   });
 

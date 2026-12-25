@@ -83,6 +83,7 @@ import org.openmetadata.service.search.SearchResultListMapper;
 import org.openmetadata.service.search.SearchSortFilter;
 import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryBuilderFactory;
 import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryDsl;
+import org.openmetadata.service.search.lineage.LineageDocuments;
 import org.openmetadata.service.search.lineage.LineageVisibility;
 import org.openmetadata.service.search.lineage.RedisLineageGraphCache;
 import org.openmetadata.service.search.nlq.NLQService;
@@ -515,6 +516,11 @@ public class ElasticSearchClient implements SearchClient {
     return ensureLineageBuilder().getPlatformLineage(index, queryFilter, deleted);
   }
 
+  @Override
+  public LineageDocuments lineageDocuments() {
+    return ensureLineageBuilder();
+  }
+
   private ESLineageGraphBuilder ensureLineageBuilder() {
     ESLineageGraphBuilder builder = lineageGraphBuilder;
     if (builder == null && newClient != null) {
@@ -770,8 +776,11 @@ public class ElasticSearchClient implements SearchClient {
 
   @Override
   public void updateLineage(
-      String indexName, Pair<String, String> fieldAndValue, EsLineageData lineageData) {
-    entityManager.updateLineage(indexName, fieldAndValue, lineageData);
+      String indexName,
+      Pair<String, String> fieldAndValue,
+      List<EsLineageData> lineageData,
+      boolean refresh) {
+    entityManager.updateLineage(indexName, fieldAndValue, lineageData, refresh);
   }
 
   /**

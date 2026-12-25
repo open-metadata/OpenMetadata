@@ -66,6 +66,7 @@ import static org.openmetadata.service.resources.tags.TagLabelUtil.checkDisabled
 import static org.openmetadata.service.resources.tags.TagLabelUtil.checkMutuallyExclusive;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.checkMutuallyExclusiveForUserAppliedTags;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.populateTagLabel;
+import static org.openmetadata.service.search.SearchClient.GLOBAL_SEARCH_ALIAS;
 import static org.openmetadata.service.search.SearchConstants.TAGS_FQN;
 import static org.openmetadata.service.security.DefaultAuthorizer.getSubjectContext;
 import static org.openmetadata.service.util.EntityUtil.compareTagLabel;
@@ -285,6 +286,7 @@ import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRec
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityVersionPair;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.ExtensionRecord;
 import org.openmetadata.service.jobs.JobDAO;
+import org.openmetadata.service.lineage.LineageStores;
 import org.openmetadata.service.lock.HierarchicalLockManager;
 import org.openmetadata.service.rdf.RdfTagUpdater;
 import org.openmetadata.service.rdf.RdfUpdater;
@@ -6829,6 +6831,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
     // Delete all the relationships to other entities
     daoCollection.relationshipDAO().deleteAll(id, entityType);
+    LineageStores.writeTables(tables -> tables.removeAssets(entityType, List.of(id)));
 
     // Delete all the extensions of entity
     daoCollection.entityExtensionDAO().deleteAll(id);
@@ -9926,6 +9929,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
     try (var ignored = phase("bulkHardDeleteRelationships")) {
       daoCollection.relationshipDAO().batchDeleteRelationships(entityIds, entityType);
+      LineageStores.writeTables(tables -> tables.removeAssets(entityType, entityIds));
     }
     try (var ignored = phase("bulkHardDeleteExtensions")) {
       daoCollection.entityExtensionDAO().deleteAllBatch(entityIdStrings);
@@ -10106,6 +10110,28 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return updaters.stream().filter(u -> u.isVersionChanged() || u.isEntityChanged()).toList();
   }
 
+  /** Lineage repeats what an asset is called and whether it is deleted, so a walk need not read it. */
+  private void renameInLineage(final List<EntityUpdater> changed) {
+    final List<EntityReference> renamed =
+        changed.stream()
+            .filter(
+                updater ->
+                    isRenamed(
+                        updater.getOriginal().getFullyQualifiedName(),
+                        updater.getOriginal().getDeleted(),
+                        updater.getUpdated()))
+            .map(updater -> updater.getUpdated().getEntityReference())
+            .toList();
+    if (!renamed.isEmpty()) {
+      LineageStores.writeTables(tables -> tables.renameAssets(renamed));
+    }
+  }
+
+  private boolean isRenamed(final String fqn, final Boolean deleted, final T updated) {
+    return !Objects.equals(fqn, updated.getFullyQualifiedName())
+        || Boolean.TRUE.equals(deleted) != Boolean.TRUE.equals(updated.getDeleted());
+  }
+
   /**
    * Apply a batch of {@link EntityUpdater}s already in deferred-store state: write version
    * history, persist entity rows, invalidate caches, dispatch the bulk lifecycle event so
@@ -10127,6 +10153,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     List<T> changedEntities = changed.stream().map(EntityUpdater::getUpdated).toList();
     try (var ignored = phase(phasePrefix + "UpdateMany")) {
       updateMany(changedEntities);
+      renameInLineage(changed);
     }
     try (var ignored = phase(phasePrefix + "Invalidate")) {
       invalidateMany(changedEntities);
@@ -12676,6 +12703,9 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
 
     private void flushUpdateBody(boolean useOptimisticStore, boolean importMode) {
+      // Read first: consolidating the changes of a session replaces `original` with an older one.
+      final String storedFqn = original.getFullyQualifiedName();
+      final Boolean storedDeleted = original.getDeleted();
       boolean consolidateChanges;
       try (var ignored = phase("entityUpdateConsolidate")) {
         consolidateChanges = consolidateChanges(original, updated, operation);
@@ -12747,6 +12777,10 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         try (var ignored = phase("entityUpdateStore")) {
           storeUpdate();
         }
+      }
+      if (isRenamed(storedFqn, storedDeleted, updated)) {
+        LineageStores.writeTables(
+            tables -> tables.renameAssets(List.of(updated.getEntityReference())));
       }
     }
 
@@ -14809,12 +14843,51 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       }
 
       majorVersionChange = majorVersionChange || !deletedColumns.isEmpty();
-      lineageChanges.include(deletedColumns, originalUpdatedColumnFqns);
+      // A column whose data type changed is deleted and added back under the same name: it stays,
+      // and so does its lineage.
+      final List<Column> removedColumns =
+          deletedColumns.stream()
+              .filter(deleted -> !addedColumnMap.containsKey(deleted.getName()))
+              .toList();
+      lineageChanges.include(removedColumns, originalUpdatedColumnFqns);
     }
 
+    /**
+     * Reconcile stored and indexed column lineage with a column rename/delete.
+     *
+     * <p>Both stores mirror the persisted asset, so the only diff pass that yields a delta they can
+     * apply is the one baselined on it. Session consolidation replays the diff up to three more
+     * times against reverted baselines: those renames name FQNs neither store holds, and — the
+     * destructive case — the revert pass diffs the persisted asset against the pre-session version,
+     * so a column added by an earlier request in the same session reads as deleted and its lineage
+     * is dropped even though the column still exists.
+     */
     protected void handleColumnLineageUpdates(
         List<String> deletedColumns, HashMap<String, String> originalUpdatedColumnFqnMap) {
-      // NO-OP – to be overridden by entity-specific updaters when needed.
+      final boolean hasChanges =
+          !originalUpdatedColumnFqnMap.isEmpty() || !deletedColumns.isEmpty();
+      if (isIndexBaselinePass() && hasChanges) {
+        reconcileColumnLineage(
+            List.copyOf(deletedColumns), new HashMap<>(originalUpdatedColumnFqnMap));
+      }
+    }
+
+    private void reconcileColumnLineage(
+        final List<String> deletedColumnFqns, final HashMap<String, String> renamedColumnFqns) {
+      final LineageRepository lineageRepository = Entity.getLineageRepository();
+      if (lineageRepository != null) {
+        lineageRepository.updateColumnLineage(
+            updated.getEntityReference(),
+            renamedColumnFqns,
+            deletedColumnFqns,
+            updated.getUpdatedBy());
+      }
+      deferReactOperation(
+          () ->
+              searchRepository
+                  .getSearchClient()
+                  .reconcileColumnsInUpstreamLineage(
+                      GLOBAL_SEARCH_ALIAS, renamedColumnFqns, deletedColumnFqns));
     }
 
     /**
@@ -16975,6 +17048,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         if (!entitiesToStore.isEmpty()) {
           updateMany(entitiesToStore);
         }
+        renameInLineage(changedUpdaters);
         updaters.forEach(EntityUpdater::storeHeldGlossaryTerms);
       }
 

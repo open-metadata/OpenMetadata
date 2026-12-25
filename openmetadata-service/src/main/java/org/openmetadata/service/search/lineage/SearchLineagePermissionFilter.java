@@ -988,7 +988,7 @@ public class SearchLineagePermissionFilter {
     return edges == null ? List.of() : edges.values();
   }
 
-  private static SecurityContext securityContextOf(SubjectContext subjectContext) {
+  static SecurityContext securityContextOf(SubjectContext subjectContext) {
     return new CatalogSecurityContext(
         new CatalogPrincipal(subjectContext.user().getName(), subjectContext.user().getEmail()),
         "https",

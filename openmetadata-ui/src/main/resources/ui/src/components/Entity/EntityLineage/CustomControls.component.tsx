@@ -88,6 +88,10 @@ const CustomControls: FC<{
   // via a quick-filter value change or "Clear all". Hosts that have no
   // pagination (e.g. the lineage graph view) simply omit the prop.
   onPageReset?: () => void;
+  // The host's own export, for a view whose answer the two async exports do not know.
+  onExport?: () => void;
+  // How far the values of the filters are counted, for a host with a depth of its own.
+  aggregationDepths?: Pick<LineageConfig, 'upstreamDepth' | 'downstreamDepth'>;
 }> = ({
   nodeDepthOptions,
   onSearchValueChange,
@@ -98,6 +102,8 @@ const CustomControls: FC<{
   columnFilterValue,
   columnDepth,
   onPageReset,
+  onExport,
+  aggregationDepths,
 }) => {
   const { t } = useTranslation();
   const { onExportClick } = useLineageHandlers();
@@ -149,6 +155,8 @@ const CustomControls: FC<{
     };
   }, [queryFilterNodeIds, isDomainRestricted, activeDomain]);
 
+  const { upstreamDepth, downstreamDepth } = aggregationDepths ?? lineageConfig;
+
   // The graph holds only the nodes loaded so far, so it asks the server for
   // filter options over its whole lineage instead.
   const postLineageAggregation = useMemo<PostAggregation | undefined>(() => {
@@ -161,8 +169,8 @@ const CustomControls: FC<{
         {
           fqn: fqn ?? '',
           type: entityType,
-          upstreamDepth: lineageConfig.upstreamDepth,
-          downstreamDepth: lineageConfig.downstreamDepth,
+          upstreamDepth,
+          downstreamDepth,
           startTime: timeFilter?.startTime,
           endTime: timeFilter?.endTime,
         },
@@ -172,8 +180,8 @@ const CustomControls: FC<{
     queryFilterNodeIds,
     fqn,
     entityType,
-    lineageConfig.upstreamDepth,
-    lineageConfig.downstreamDepth,
+    upstreamDepth,
+    downstreamDepth,
     timeFilter?.startTime,
     timeFilter?.endTime,
   ]);
@@ -280,10 +288,9 @@ const CustomControls: FC<{
         ignoreQueryPrefix: true,
       });
       params['mode'] = key;
-      handleClearAllFilters();
       void navigate({ search: QueryString.stringify(params) });
     },
-    [navigate, location.search, handleClearAllFilters]
+    [navigate, location.search]
   );
 
   const updateURLParams = useCallback(
@@ -352,6 +359,12 @@ const CustomControls: FC<{
   );
 
   const handleExportClick = useCallback(() => {
+    if (onExport) {
+      onExport();
+
+      return;
+    }
+
     if (activeTab !== 'impact_analysis') {
       onExportClick([ExportTypes.CSV, ExportTypes.PNG]);
 
@@ -388,6 +401,7 @@ const CustomControls: FC<{
     impactLevel,
     impactQueryFilter,
     lineageDirection,
+    onExport,
     onExportClick,
     timeFilter?.endTime,
     timeFilter?.startTime,
@@ -514,7 +528,7 @@ const CustomControls: FC<{
       filterSelectionActive ? (
         <div className="tw:mt-2 tw:flex tw:items-center tw:justify-between">
           <div className="tw:flex tw:items-baseline">
-            {activeTab === 'impact_analysis' && (
+            {activeTab === 'impact_analysis' && nodeDepthOptions && (
               <Dropdown.Root>
                 <Button
                   className="tw:px-3.5 tw:py-2.5"
@@ -535,7 +549,7 @@ const CustomControls: FC<{
                   <Dropdown.Menu
                     aria-label={t('label.node-depth')}
                     onAction={(key) => handleNodeDepthUpdate(Number(key))}>
-                    {(nodeDepthOptions ?? []).map((depth) => (
+                    {nodeDepthOptions.map((depth) => (
                       <Dropdown.Item
                         className={depth === nodeDepth ? 'tw:text-primary' : ''}
                         id={String(depth)}

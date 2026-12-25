@@ -24,9 +24,10 @@ import type {
   AddLineage,
   EntitiesEdge,
 } from '../generated/api/lineage/addLineage';
-import type {
-  ColumnLineage,
-  LineageDetails,
+import {
+  Source,
+  type ColumnLineage,
+  type LineageDetails,
 } from '../generated/type/entityLineage';
 import type { EntityReference } from '../generated/type/entityReference';
 import type { EdgeDetails } from '../interface/lineage.interface';
@@ -82,17 +83,44 @@ export const getModalBodyText = (selectedEdge: Edge) => {
   });
 };
 
+export const getLineageDetailsObject = (edge: Edge): LineageDetails => {
+  const {
+    sqlQuery = '',
+    columns = [],
+    description = '',
+    pipeline,
+    source,
+    pipelineEntityType,
+    tempLineageTables,
+  } = edge.data?.edge || {};
+
+  // Saving replaces the edge's details, so anything left out is deleted.
+  return {
+    sqlQuery,
+    columnsLineage: columns,
+    description,
+    pipeline: pipeline
+      ? getEntityReferenceFromEntity(
+          pipeline,
+          pipelineEntityType ?? EntityType.PIPELINE
+        )
+      : undefined,
+    source,
+    tempLineageTables,
+  };
+};
+
 export const getNewLineageConnectionDetails = (
   selectedEdgeValue: Edge | undefined,
   selectedPipeline: EntityReference | undefined
 ) => {
-  const { fromEntity, toEntity, sqlQuery, columns, tempLineageTables } =
-    selectedEdgeValue?.data.edge ?? {};
+  const { fromEntity, toEntity, source } = selectedEdgeValue?.data.edge ?? {};
   const updatedLineageDetails: LineageDetails = {
-    sqlQuery: sqlQuery ?? '',
-    columnsLineage: columns ?? [],
+    ...(selectedEdgeValue && getLineageDetailsObject(selectedEdgeValue)),
     pipeline: selectedPipeline,
-    tempLineageTables,
+    // The server deletes a ChildAssets edge with the last edge it counts; one
+    // that someone gave a pipeline has to stay.
+    source: source === Source.ChildAssets ? undefined : source,
   };
 
   const newEdge: AddLineage = {
@@ -262,33 +290,6 @@ export const getLineageEdgeForAPI = (
         columnsLineage: [],
       },
     },
-  };
-};
-
-export const getLineageDetailsObject = (edge: Edge): LineageDetails => {
-  const {
-    sqlQuery = '',
-    columns = [],
-    description = '',
-    pipeline,
-    source,
-    pipelineEntityType,
-    tempLineageTables,
-  } = edge.data?.edge || {};
-
-  // Saving replaces the edge's details, so anything left out is deleted.
-  return {
-    sqlQuery,
-    columnsLineage: columns,
-    description,
-    pipeline: pipeline
-      ? getEntityReferenceFromEntity(
-          pipeline,
-          pipelineEntityType ?? EntityType.PIPELINE
-        )
-      : undefined,
-    source,
-    tempLineageTables,
   };
 };
 

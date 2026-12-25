@@ -1,0 +1,29 @@
+{
+  "$id": "https://open-metadata.org/schema/api/lineage/lineageDirectCounts.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LineageDirectCounts",
+  "description": "How many assets each of some assets is joined to directly. Deleted assets, and those the caller may not view, are not counted.",
+  "javaType": "org.openmetadata.schema.api.lineage.LineageDirectCounts",
+  "type": "object",
+  "definitions": {
+    "assetCounts": {
+      "javaType": "org.openmetadata.schema.api.lineage.LineageAssetCounts",
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "../../type/basic.json#/definitions/uuid" },
+        "upstream": { "type": "integer" },
+        "downstream": { "type": "integer" }
+      },
+      "required": ["id", "upstream", "downstream"],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "data": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/assetCounts" }
+    }
+  },
+  "required": ["data"],
+  "additionalProperties": false
+}

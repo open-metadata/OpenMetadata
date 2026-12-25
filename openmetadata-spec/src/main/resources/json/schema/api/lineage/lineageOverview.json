@@ -1,0 +1,68 @@
+{
+  "$id": "https://open-metadata.org/schema/api/lineage/lineageOverview.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LineageOverview",
+  "description": "How the services, domains, data products or architecture layers of the catalog depend on each other. It is counted from the edges between assets when it is asked for.",
+  "javaType": "org.openmetadata.schema.api.lineage.LineageOverview",
+  "type": "object",
+  "definitions": {
+    "overviewBy": {
+      "description": "What the assets are grouped by.",
+      "javaType": "org.openmetadata.schema.api.lineage.OverviewBy",
+      "type": "string",
+      "enum": ["service", "domain", "dataProduct", "architectureLayer"]
+    },
+    "overviewGroup": {
+      "javaType": "org.openmetadata.schema.api.lineage.OverviewGroup",
+      "type": "object",
+      "properties": {
+        "key": {
+          "description": "Names the group within this answer: the id of the entity, or the name of the layer.",
+          "type": "string"
+        },
+        "entity": {
+          "description": "The service, domain or data product. Not set for an architecture layer.",
+          "$ref": "../../type/entityReference.json"
+        },
+        "name": { "type": "string" },
+        "assets": {
+          "description": "Assets in the group that have lineage.",
+          "type": "integer"
+        }
+      },
+      "required": ["key", "name", "assets"],
+      "additionalProperties": false
+    },
+    "overviewEdge": {
+      "javaType": "org.openmetadata.schema.api.lineage.OverviewEdge",
+      "type": "object",
+      "properties": {
+        "from": { "type": "string" },
+        "to": { "type": "string" },
+        "assetEdges": {
+          "description": "Pairs of assets, one in each group, that an edge joins.",
+          "type": "integer"
+        }
+      },
+      "required": ["from", "to", "assetEdges"],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "by": { "$ref": "#/definitions/overviewBy" },
+    "groups": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/overviewGroup" }
+    },
+    "edges": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/overviewEdge" }
+    },
+    "countedAt": {
+      "description": "When it was counted. An overview that takes long to count is used again for a few minutes.",
+      "$ref": "../../type/basic.json#/definitions/timestamp"
+    }
+  },
+  "required": ["by", "groups", "edges"],
+  "additionalProperties": false
+}

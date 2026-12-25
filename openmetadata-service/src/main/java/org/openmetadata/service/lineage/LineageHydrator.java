@@ -81,7 +81,7 @@ public class LineageHydrator {
    * MCP server's environment are redacted only by their own GET
    * (ADR:2026-11-03-every-read-path-checks-the-fields-it-returns).
    */
-  private static final Set<String> HYDRATABLE_TYPES =
+  static final Set<String> HYDRATABLE_TYPES =
       Set.of(
           Entity.TABLE,
           Entity.TOPIC,

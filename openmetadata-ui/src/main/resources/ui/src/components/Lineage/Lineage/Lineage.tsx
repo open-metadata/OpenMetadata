@@ -100,6 +100,7 @@ import {
   getAllTracedColumnEdge,
   getClassifiedEdge,
   getEdgeDataFromEdge,
+  getLineageDetailsObject,
   getLineageEdge,
   getLineageEdgeForAPI,
   getNewLineageConnectionDetails,
@@ -121,7 +122,6 @@ import {
   withoutLineageEdges,
 } from '../../../utils/EntityLineagePureUtils';
 import { updateNodeType } from '../../../utils/EntityPureUtils';
-import { getEntityReferenceFromEntity } from '../../../utils/EntityReferenceUtils';
 import {
   getLayerIndexById,
   hasAssetChangedLayer,
@@ -143,6 +143,7 @@ import {
   getLineageDomainScope,
 } from '../../../utils/Lineage/LineageUtils';
 import { applyEntityUpdateToLineage } from '../../../utils/Lineage/nodeDetailsUpdate.utils';
+import { withUnseenSql } from '../../../utils/Lineage/storedEdge.utils';
 import tableClassBase from '../../../utils/TableClassBase';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import { useEntityExportModalProvider } from '../../Entity/EntityExportModalProvider/EntityExportModalProvider.component';
@@ -391,16 +392,8 @@ const buildColumnLineageDetails = (
   const updatedColumns = getUpdatedColumnsFromEdge(params, currentEdge);
 
   const lineageDetails: LineageDetails = {
-    pipeline: currentEdge.pipeline
-      ? getEntityReferenceFromEntity(
-          currentEdge.pipeline,
-          currentEdge.pipelineEntityType ?? EntityType.PIPELINE
-        )
-      : undefined,
+    ...getLineageDetailsObject({ data: { edge: currentEdge } } as Edge),
     columnsLineage: updatedColumns,
-    description: currentEdge?.description ?? '',
-    sqlQuery: currentEdge?.sqlQuery,
-    tempLineageTables: currentEdge.tempLineageTables,
   };
 
   return { updatedColumns, lineageDetails };
@@ -2033,11 +2026,17 @@ export const Lineage = ({
   );
 
   const onEdgeDetailsUpdate = useCallback(
-    async (updatedEdgeDetails: AddLineage) => {
-      const { description, sqlQuery } =
-        updatedEdgeDetails.edge.lineageDetails ?? {};
+    async (editedEdgeDetails: AddLineage) => {
+      const shownSql =
+        useLineageStore.getState().selectedEdge?.data?.edge?.sqlQuery;
 
       try {
+        // No SQL here means it was cleared, unless there was none to see.
+        const updatedEdgeDetails = shownSql
+          ? editedEdgeDetails
+          : await withUnseenSql(editedEdgeDetails);
+        const { description, sqlQuery } =
+          updatedEdgeDetails.edge.lineageDetails ?? {};
         await updateLineageEdge(updatedEdgeDetails);
         void invalidateLineageQueries();
         bumpLineageMutationTick();

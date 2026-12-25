@@ -9,23 +9,24 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 """
-write_lineage status-identifier tests.
+How the sink writes lineage: edges are buffered and sent in batches, and every edge is counted and
+every refused one reported.
 
-The sink writes lineage with return_lineage=False, so add_lineage answers with the
-minimal ``{"entity": ...}`` payload rebuilt from the request instead of the server
-graph. Either.right must stay non-None even for producers that build id-only edge
-references (dbt, pipeline sources, external tables): ReturnStep.run only counts a
-record in scanned status when right is not None, and write_override_lineage only
-patches the lineage-processed flag under the same condition.
+Either.right must stay non-None even for producers that build id-only edge references (dbt, pipeline
+sources, external tables): ReturnStep.run only counts a record in scanned status when it is set.
 """
 
 from unittest.mock import MagicMock
 
+from requests.exceptions import HTTPError
+
 from metadata.generated.schema.api.lineage.addLineage import AddLineageRequest
-from metadata.generated.schema.type.entityLineage import EntitiesEdge, LineageDetails
+from metadata.generated.schema.type.bulkOperationResult import BulkOperationResult
+from metadata.generated.schema.type.bulkOperationResult import Response as BulkResponse
+from metadata.generated.schema.type.entityLineage import ColumnLineage, EntitiesEdge, LineageDetails
 from metadata.generated.schema.type.entityLineage import Source as LineageSource
 from metadata.generated.schema.type.entityReference import EntityReference
-from metadata.ingestion.models.ometa_lineage import OMetaDeleteLineageBySource
+from metadata.ingestion.models.ometa_lineage import OMetaDeleteLineageBySource, OMetaLineageRequest
 from metadata.ingestion.sink.metadata_rest import MetadataRestSink, MetadataRestSinkConfig
 
 FROM_ID = "d311bdf2-c4a9-4be3-9937-3b26309759af"
@@ -33,10 +34,13 @@ TO_ID = "abea43f7-ccc2-4daf-9dfb-115549461244"
 FROM_FQN = "svc.db.sch.source"
 
 
-def make_sink(add_lineage_response):
+def make_sink(refused=()):
     metadata = MagicMock()
-    metadata.add_lineage.return_value = add_lineage_response
-    return MetadataRestSink(config=MetadataRestSinkConfig(), metadata=metadata)
+    metadata.add_lineage_in_bulk.return_value = BulkOperationResult(
+        status="success",
+        failedRequest=[BulkResponse(request=edge, message=message, status=400) for edge, message in refused],
+    )
+    return MetadataRestSink(config=MetadataRestSinkConfig(bulk_sink_batch_size=3), metadata=metadata)
 
 
 def lineage_request(with_fqn):
@@ -54,43 +58,82 @@ def lineage_request(with_fqn):
     )
 
 
-def entity_summary(fqn):
-    """Mirror of the {"entity": ...} payload add_lineage builds via _entity_ref_summary
-    when return_lineage=False."""
-    return {"entity": {"fullyQualifiedName": fqn, "id": FROM_ID, "type": "table"}}
+def sent(sink):
+    return [len(call.args[0]) for call in sink.metadata.add_lineage_in_bulk.call_args_list]
 
 
-class TestWriteLineageStatusIdentifier:
-    def test_returns_fqn_when_reference_carries_one(self):
-        sink = make_sink(entity_summary(FROM_FQN))
+class TestWriteLineage:
+    def test_an_edge_is_counted_by_its_source(self):
+        assert make_sink().write_lineage(lineage_request(with_fqn=True)).right == FROM_FQN
 
-        result = sink.write_lineage(lineage_request(with_fqn=True))
+    def test_an_id_only_reference_is_counted_by_type_and_id(self):
+        assert make_sink().write_lineage(lineage_request(with_fqn=False)).right == f"table:{FROM_ID}"
 
-        assert result.right == FROM_FQN
+    def test_edges_are_sent_in_batches_and_the_rest_on_close(self):
+        sink = make_sink()
+        for _ in range(4):
+            sink.run(lineage_request(with_fqn=True))
+        assert sent(sink) == [3]
 
-    def test_falls_back_to_type_id_label_for_id_only_references(self):
-        sink = make_sink(entity_summary(None))
+        sink.close()
 
-        result = sink.write_lineage(lineage_request(with_fqn=False))
+        assert sent(sink) == [3, 1]
 
-        assert result.right == f"table:{FROM_ID}"
+    def test_wide_edges_are_sent_before_the_batch_is_full(self, monkeypatch):
+        monkeypatch.setattr("metadata.ingestion.sink.metadata_rest.MAX_COLUMN_MAPPINGS_IN_A_BATCH", 2)
+        sink = make_sink()
+        wide = lineage_request(with_fqn=True)
+        wide.edge.lineageDetails.columnsLineage = [
+            ColumnLineage(fromColumns=["a.b.c.d.x"], toColumn="a.b.c.e.x"),
+            ColumnLineage(fromColumns=["a.b.c.d.y"], toColumn="a.b.c.e.y"),
+        ]
 
-    def test_skips_graph_fetch_via_return_lineage_flag(self):
-        sink = make_sink(entity_summary(FROM_FQN))
+        sink.run(wide)
+
+        assert sent(sink) == [1]
+
+    def test_every_refused_edge_is_reported(self):
+        refused = lineage_request(with_fqn=True).edge.model_dump(mode="json", exclude_none=True)
+        sink = make_sink(refused=[(refused, "no such table"), ("two", "not allowed")])
+        for _ in range(3):
+            sink.run(lineage_request(with_fqn=True))
+
+        assert [failure.error for failure in sink.status.failures] == [
+            f"{FROM_FQN} -> table:{TO_ID}: no such table",
+            "two: not allowed",
+        ]
+
+    def test_a_batch_that_cannot_be_sent_is_reported(self):
+        sink = make_sink()
+        sink.metadata.add_lineage_in_bulk.side_effect = HTTPError("server is down")
+        for _ in range(3):
+            sink.run(lineage_request(with_fqn=True))
+
+        assert [failure.error for failure in sink.status.failures] == [
+            "Failed to send a batch of 3 lineage edges: server is down"
+        ]
+
+
+class TestOverrideLineage:
+    @staticmethod
+    def _override(to_id):
         request = lineage_request(with_fqn=True)
+        request.edge.toEntity = EntityReference(id=to_id, type="table")
+        return OMetaLineageRequest(override_lineage=True, lineage_request=request)
 
-        sink.write_lineage(request)
+    def test_a_delete_waits_for_buffered_edges_of_the_same_entity(self):
+        sink = make_sink()
+        sink.run(self._override(TO_ID))
+        sink.run(self._override(TO_ID))
 
-        sink.metadata.add_lineage.assert_called_once_with(request, check_patch=True, return_lineage=False)
+        assert sent(sink) == [1]
 
-    def test_propagates_error_as_left(self):
-        sink = make_sink({"error": "boom"})
+    def test_a_delete_of_another_entity_does_not_cut_the_batch(self):
+        sink = make_sink()
+        sink.run(self._override(TO_ID))
+        sink.run(self._override(FROM_ID))
 
-        result = sink.write_lineage(lineage_request(with_fqn=True))
-
-        assert result.left is not None
-        assert result.left.error == "boom"
-        assert result.right is None
+        assert sent(sink) == []
 
 
 class TestDeleteLineageBySource:
@@ -98,7 +141,7 @@ class TestDeleteLineageBySource:
 
     @staticmethod
     def _run(entity):
-        sink = make_sink(None)
+        sink = make_sink()
         sink.run(OMetaDeleteLineageBySource(entity=entity, source=LineageSource.DbtLineage))
         return sink
 
@@ -133,7 +176,7 @@ class TestDeleteLineageBySource:
 
 def test_delete_lineage_by_source_clears_the_view_lineage_of_the_entity():
     """A view that reads no table any more has no edge to carry the override delete (#37091)."""
-    sink = make_sink(None)
+    sink = make_sink()
 
     sink.run(
         OMetaDeleteLineageBySource(entity=EntityReference(id=TO_ID, type="table"), source=LineageSource.ViewLineage)

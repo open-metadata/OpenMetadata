@@ -1,0 +1,24 @@
+{
+  "$id": "https://open-metadata.org/schema/api/lineage/lineageCompareRequest.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LineageCompareRequest",
+  "description": "Compares the answer to a query with what it was at an earlier time, or with the answer to another query. Give one of asOf and before.",
+  "javaType": "org.openmetadata.schema.api.lineage.LineageCompareRequest",
+  "type": "object",
+  "properties": {
+    "query": {
+      "description": "The query whose answer counts as after. Its paging applies to the differences.",
+      "$ref": "lineageQuery.json"
+    },
+    "asOf": {
+      "description": "Compare with the lineage as it was at this time. Works for assets, not for columns.",
+      "$ref": "../../type/basic.json#/definitions/timestamp"
+    },
+    "before": {
+      "description": "Compare with the answer to this query, such as the same roots under another name or with another filter.",
+      "$ref": "lineageQuery.json"
+    }
+  },
+  "required": ["query"],
+  "additionalProperties": false
+}

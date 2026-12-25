@@ -19,7 +19,7 @@ import traceback
 from functools import singledispatchmethod
 from typing import Any, TypeVar
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from requests.exceptions import HTTPError
 
 from metadata.config.common import ConfigModel
@@ -89,6 +89,7 @@ from metadata.generated.schema.tests.testCaseResolutionStatus import (
 from metadata.generated.schema.tests.testSuite import TestSuite
 from metadata.generated.schema.type import basic
 from metadata.generated.schema.type.bulkOperationResult import BulkOperationResult
+from metadata.generated.schema.type.entityLineage import EntitiesEdge
 from metadata.generated.schema.type.entityLineage import Source as LineageSource
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.ingestion.api.models import Either, Entity, StackTraceError
@@ -144,6 +145,9 @@ from metadata.utils.fqn import get_query_checksum
 from metadata.utils.logger import get_log_name, ingestion_logger
 
 logger = ingestion_logger()
+
+# An edge between two tables of 5,000 columns takes a megabyte, so a batch is also cut by its mappings.
+MAX_COLUMN_MAPPINGS_IN_A_BATCH = 20_000
 
 # Allow types from the generated pydantic models
 T = TypeVar("T", bound=BaseModel)
@@ -207,6 +211,8 @@ class MetadataRestSink(Sink):  # pylint: disable=too-many-public-methods
         # of the generic entity bulk path.
         self.query_buffer: list[CreateQueryRequest] = []
         self.buffered_query_checksums: set[str] = set()
+        self.lineage_buffer: list[EntitiesEdge] = []
+        self.buffered_column_mappings = 0
 
     @classmethod
     def create(
@@ -563,21 +569,60 @@ class MetadataRestSink(Sink):  # pylint: disable=too-many-public-methods
 
     @_run_dispatch.register
     def write_lineage(self, add_lineage: AddLineageRequest) -> Either[str]:
-        # return_lineage=False: we only need a status identifier below, so skip the expensive
-        # per-edge full-graph GET that otherwise dominates lineage-heavy ingestions.
-        created_lineage = self.metadata.add_lineage(add_lineage, check_patch=True, return_lineage=False)
-        if created_lineage.get("error"):
-            return Either(left=StackTraceError(name="AddLineageRequestError", error=created_lineage["error"]))
+        """Buffer the edge. A batch takes the server a fraction of the time of one request per edge."""
+        edge = add_lineage.edge
+        self.lineage_buffer.append(edge)
+        self.buffered_column_mappings += len((edge.lineageDetails and edge.lineageDetails.columnsLineage) or [])
+        if (
+            len(self.lineage_buffer) >= self.config.bulk_sink_batch_size
+            or self.buffered_column_mappings >= MAX_COLUMN_MAPPINGS_IN_A_BATCH
+        ):
+            self._flush_lineage_buffer()
 
         # Producers that build id-only references carry no FQN. Fall back to a "{type}:{uuid}"
-        # label (e.g. "table:d311bdf2-..."):
-        # a None right would silently drop the edge from scanned status (ReturnStep.run) and
-        # stop write_override_lineage from patching the lineage-processed flag.
-        from_reference = add_lineage.edge.fromEntity
-        source_label = (
-            created_lineage["entity"]["fullyQualifiedName"] or f"{from_reference.type}:{model_str(from_reference.id)}"
+        # label (e.g. "table:d311bdf2-..."): a None right would silently drop the edge from the
+        # scanned status (ReturnStep.run).
+        label = edge.fromEntity.fullyQualifiedName or f"{edge.fromEntity.type}:{model_str(edge.fromEntity.id)}"
+        return Either(right=label)  # pyright: ignore[reportCallIssue]
+
+    @staticmethod
+    def _edge_label(refused: Any) -> str:
+        """The two ends of an edge the server refused. The whole edge can hold a page of SQL."""
+        try:
+            edge = EntitiesEdge.model_validate(refused)
+        except ValidationError:
+            return str(refused)
+        ends = [end.fullyQualifiedName or f"{end.type}:{model_str(end.id)}" for end in (edge.fromEntity, edge.toEntity)]
+        return " -> ".join(ends)
+
+    def _has_buffered_lineage_of(self, entity: EntityReference) -> bool:
+        """Whether an edge into this entity, or run by it, still has to be sent."""
+        return any(
+            entity.id is None
+            or edge.toEntity.id == entity.id
+            or bool(
+                edge.lineageDetails and edge.lineageDetails.pipeline and edge.lineageDetails.pipeline.id == entity.id
+            )
+            for edge in self.lineage_buffer
         )
-        return Either(right=source_label)  # pyright: ignore[reportCallIssue]
+
+    def _flush_lineage_buffer(self) -> bool:
+        """Send the buffered edges. An edge that is refused fails alone; False if any was."""
+        edges, self.lineage_buffer = self.lineage_buffer, []
+        self.buffered_column_mappings = 0
+        failures = []
+        if edges:
+            try:
+                result = self.metadata.add_lineage_in_bulk(edges)
+                failures = [
+                    f"{self._edge_label(refused.request)}: {refused.message}" for refused in result.failedRequest or []
+                ]
+            except (APIError, HTTPError) as err:
+                logger.debug(traceback.format_exc())
+                failures = [f"Failed to send a batch of {len(edges)} lineage edges: {err}"]
+        for failure in failures:
+            self.status.failed(StackTraceError(name="AddLineageRequestError", error=failure))
+        return not failures
 
     @_run_dispatch.register
     def write_fqn_lineage(self, add_lineage: OMetaFQNLineageRequest) -> Either[str]:
@@ -605,10 +650,14 @@ class MetadataRestSink(Sink):  # pylint: disable=too-many-public-methods
         from_name = model_str(from_entity.fullyQualifiedName) or f"{from_entity.type}:{model_str(from_entity.id)}"
         to_name = model_str(to_entity.fullyQualifiedName) or f"{to_entity.type}:{model_str(to_entity.id)}"
         logger.info("Removing lineage edge [%s] -> [%s]", from_name, to_name)
+        self._flush_lineage_buffer()
         self.metadata.delete_lineage_edge(record.edge)
         return Either(left=None, right=f"{from_name} -> {to_name}")
 
     def _delete_lineage_by_source_reference(self, entity_reference: EntityReference, source: str) -> None:
+        if self._has_buffered_lineage_of(entity_reference):
+            # What was reported before the delete must not be stored after it.
+            self._flush_lineage_buffer()
         if entity_reference.id:
             self.metadata.delete_lineage_by_source(
                 entity_type=entity_reference.type,
@@ -668,6 +717,7 @@ class MetadataRestSink(Sink):  # pylint: disable=too-many-public-methods
                     lineage_details.source.value,
                 )
             elif isinstance(lineage_request, OMetaFQNLineageRequest):
+                self._flush_lineage_buffer()
                 self.metadata.delete_lineage_by_source_by_name(
                     entity_type=lineage_request.to_entity_type,
                     entity_fqn=lineage_request.to_entity_fqn,
@@ -679,7 +729,8 @@ class MetadataRestSink(Sink):  # pylint: disable=too-many-public-methods
                     lineage_details.source.value,
                 )
         lineage_response = self._run_dispatch(add_lineage.lineage_request)
-        if lineage_response and lineage_response.right is not None and add_lineage.entity_fqn and add_lineage.entity:
+        marks_processed = add_lineage.entity_fqn and add_lineage.entity
+        if marks_processed and lineage_response and lineage_response.right is not None and self._flush_lineage_buffer():
             self.metadata.patch_lineage_processed_flag(entity=add_lineage.entity, fqn=add_lineage.entity_fqn)
         return lineage_response
 
@@ -695,6 +746,9 @@ class MetadataRestSink(Sink):  # pylint: disable=too-many-public-methods
                 record.reason,
             )
             result = self._flush_buffer()
+        if self.lineage_buffer:
+            logger.debug("Barrier flush: %d lineage edges, reason=%s", len(self.lineage_buffer), record.reason)
+            self._flush_lineage_buffer()
         if self.query_buffer:
             logger.debug(
                 "Barrier flush: %d queries, reason=%s",
@@ -1319,6 +1373,10 @@ class MetadataRestSink(Sink):  # pylint: disable=too-many-public-methods
         if self.query_buffer:
             logger.info(f"Flushing {len(self.query_buffer)} remaining queries on close")
             self._flush_query_buffer()
+
+        if self.lineage_buffer:
+            logger.info(f"Flushing {len(self.lineage_buffer)} remaining lineage edges on close")
+            self._flush_lineage_buffer()
 
         # Process deferred lifecycle data now that all tables exist
         self._process_deferred_lifecycle_data()

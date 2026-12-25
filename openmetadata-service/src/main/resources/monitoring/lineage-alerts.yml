@@ -1,0 +1,21 @@
+# Prometheus alert rules for lineage. Two rules cover every flag, also one that is added later.
+# The Lineage check of GET /api/v1/system/status says what to do about each.
+groups:
+  - name: openmetadata-lineage
+    rules:
+      - alert: LineageCritical
+        expr: max by (cluster, flag) (lineage_flag_level) == 2
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Lineage problem: {{ $labels.flag }}"
+          description: "Open the status page of OpenMetadata. Its Lineage check says what to do."
+      - alert: LineageWarning
+        expr: max by (cluster, flag) (lineage_flag_level) == 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Lineage needs attention: {{ $labels.flag }}"
+          description: "Open the status page of OpenMetadata. Its Lineage check says what to do."

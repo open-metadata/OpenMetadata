@@ -1,0 +1,75 @@
+{
+  "$id": "https://open-metadata.org/schema/api/lineage/lineageComparison.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LineageComparison",
+  "description": "What differs between two answers.",
+  "javaType": "org.openmetadata.schema.api.lineage.LineageComparison",
+  "type": "object",
+  "definitions": {
+    "differenceKind": {
+      "javaType": "org.openmetadata.schema.api.lineage.ImpactDifferenceKind",
+      "type": "string",
+      "enum": ["removed", "added", "changed"]
+    },
+    "difference": {
+      "javaType": "org.openmetadata.schema.api.lineage.ImpactDifference",
+      "type": "object",
+      "properties": {
+        "asset": {
+          "$ref": "../../type/entityReference.json"
+        },
+        "kind": {
+          "$ref": "#/definitions/differenceKind"
+        },
+        "depthBefore": {
+          "type": "integer"
+        },
+        "depthAfter": {
+          "type": "integer"
+        },
+        "resultBefore": {
+          "$ref": "lineageQuery.json#/definitions/impactResult"
+        },
+        "resultAfter": {
+          "$ref": "lineageQuery.json#/definitions/impactResult"
+        }
+      },
+      "required": ["asset", "kind"],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "added": {
+      "description": "Assets that are only in the answer after.",
+      "type": "integer"
+    },
+    "removed": {
+      "description": "Assets that are only in the answer before.",
+      "type": "integer"
+    },
+    "changed": {
+      "description": "Assets in both, at another depth or with another result.",
+      "type": "integer"
+    },
+    "unchanged": {
+      "type": "integer"
+    },
+    "data": {
+      "description": "One page of the differences: removed first, then added, then changed.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/difference"
+      }
+    },
+    "hiddenAssets": {
+      "description": "Assets met on either side that the caller may not view.",
+      "type": "integer"
+    },
+    "truncatedBy": {
+      "description": "Set when something is missing: the limit that was reached.",
+      "existingJavaType": "org.openmetadata.schema.api.lineage.LineageTruncation"
+    }
+  },
+  "required": ["added", "removed", "changed", "unchanged", "data"],
+  "additionalProperties": false
+}

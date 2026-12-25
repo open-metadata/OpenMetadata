@@ -39,6 +39,7 @@ import static org.openmetadata.service.search.SearchUtils.isConnectedVia;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.opencsv.CSVWriter;
 import jakarta.json.JsonPatch;
+import jakarta.ws.rs.ServiceUnavailableException;
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.io.StringWriter;
@@ -57,6 +58,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.tuple.ImmutablePair;
@@ -89,20 +91,31 @@ import org.openmetadata.schema.type.csv.CsvFile;
 import org.openmetadata.schema.type.csv.CsvHeader;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.exception.CSVExportException;
-import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.cache.EntityCacheBypass;
 import org.openmetadata.service.csv.CsvAsyncJobArgs.ColumnImpactExportArgs;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
+import org.openmetadata.service.lineage.DirectLineage;
 import org.openmetadata.service.lineage.LineageEdgePipeline;
 import org.openmetadata.service.lineage.LineageGraphPruner;
+import org.openmetadata.service.lineage.LineageStores;
+import org.openmetadata.service.lineage.analysis.LineageOverviews;
+import org.openmetadata.service.lineage.metrics.LineageMetrics;
+import org.openmetadata.service.lineage.metrics.LineageMetrics.EdgeResult;
+import org.openmetadata.service.lineage.model.EdgeEnds;
+import org.openmetadata.service.lineage.model.EdgeFilter;
+import org.openmetadata.service.lineage.read.EntityLineageReader;
+import org.openmetadata.service.lineage.write.LineageAdditions;
+import org.openmetadata.service.lineage.write.LineageWriter;
+import org.openmetadata.service.lineage.write.ReportedBatch;
 import org.openmetadata.service.rdf.RdfUpdater;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchIndexRetryQueue;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.lineage.LineageDomainFilter;
+import org.openmetadata.service.search.lineage.LineageGraphs;
 import org.openmetadata.service.search.lineage.LineageVisibility;
 import org.openmetadata.service.search.lineage.SearchLineagePermissionFilter;
 import org.openmetadata.service.security.ImpersonationContext;
@@ -113,6 +126,7 @@ import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.LineageDomainCoordinator;
 import org.openmetadata.service.util.LineageDomainRollups.DomainPair;
 import org.openmetadata.service.util.LineageUtil;
+import org.openmetadata.service.util.PostCommitActionQueue;
 import org.openmetadata.service.util.RestUtil;
 
 @Slf4j
@@ -121,6 +135,7 @@ public class LineageRepository {
   private final CollectionDAO dao;
 
   private static final String EDGE_RESPONSE_KEY = "edge";
+  private static final String FACTS_RESPONSE_KEY = "facts";
 
   /**
    * The pipeline check for a write that leaves it to its caller: the MCP lineage tool links no
@@ -263,12 +278,125 @@ public class LineageRepository {
       AddLineage addLineage,
       String updatedBy,
       Consumer<EntityReference> authorizeNewlyLinkedPipeline) {
-    EntitiesEdge requested = addLineage.getEdge();
+    addLineage(
+        addLineage,
+        updatedBy,
+        authorizeNewlyLinkedPipeline,
+        EdgeWrite.ofOne((tables, edge) -> tables.report(edge.ends(), edge.after(), edge.author())));
+  }
+
+  /**
+   * Writes an edge sent whole to the REST API. A connector reports edges that way, and the UI saves
+   * an edit that way; {@link LineageWriter#put} tells them apart.
+   */
+  public void putLineage(
+      final AddLineage addLineage,
+      final String updatedBy,
+      final Consumer<EntityReference> authorizeNewlyLinkedPipeline) {
+    addLineage(
+        addLineage,
+        updatedBy,
+        authorizeNewlyLinkedPipeline,
+        EdgeWrite.ofOne(
+            (tables, edge) -> tables.put(edge.ends(), edge.before(), edge.after(), edge.author())));
+  }
+
+  /**
+   * Writes one edge of a batch. In the lineage tables it replaces only the fact it names; the batch
+   * says what else its source no longer reports ({@link #replaceLineageBySource}).
+   */
+  public void addLineageInBatch(
+      final AddLineage addLineage,
+      final String updatedBy,
+      final Consumer<EntityReference> authorizeNewlyLinkedPipeline) {
+    addLineage(
+        addLineage,
+        updatedBy,
+        authorizeNewlyLinkedPipeline,
+        EdgeWrite.ofBatch(
+            (tables, edge) -> tables.reportInBatch(edge.ends(), edge.after(), edge.author())));
+  }
+
+  /**
+   * As {@link #addLineageInBatch}, but what is stored for the edge stays: its columns, and its SQL
+   * and pipeline unless the new ones are given.
+   */
+  public void extendLineageInBatch(
+      final AddLineage addLineage,
+      final String updatedBy,
+      final Consumer<EntityReference> authorizeNewlyLinkedPipeline) {
+    final EntitiesEdge edge = addLineage.getEdge();
     LineageWriteTransaction.run(
         () -> {
-          addLineageLocked(requested, updatedBy, authorizeNewlyLinkedPipeline);
+          lockEdgeWrite(edge.getFromEntity(), edge.getToEntity());
+          final LineageDetails prior = getReplacedDetails(edge);
+          final LineageDetails reported = requestedDetails(edge.getLineageDetails());
+          final EntitiesEdge extended =
+              prior == null
+                  ? edge
+                  : JsonUtils.deepCopy(edge, EntitiesEdge.class)
+                      .withLineageDetails(LineageAdditions.to(prior, reported));
+          addLineageLocked(
+              extended,
+              updatedBy,
+              authorizeNewlyLinkedPipeline,
+              EdgeWrite.ofBatch(
+                  (tables, written) ->
+                      tables.addInBatch(
+                          written.ends(),
+                          withTimesOf(written.after(), reported),
+                          written.author())));
           return null;
         });
+  }
+
+  // The edge was checked and dated as it is stored; what the source itself said is stated beside
+  // it.
+  private static LineageDetails withTimesOf(
+      final LineageDetails stored, final LineageDetails reported) {
+    return JsonUtils.deepCopy(reported, LineageDetails.class)
+        .withPipeline(reported.getPipeline() == null ? null : stored.getPipeline())
+        .withCreatedAt(stored.getCreatedAt())
+        .withCreatedBy(stored.getCreatedBy())
+        .withUpdatedAt(stored.getUpdatedAt())
+        .withUpdatedBy(stored.getUpdatedBy());
+  }
+
+  private void addLineage(
+      final AddLineage addLineage,
+      final String updatedBy,
+      final Consumer<EntityReference> authorizeNewlyLinkedPipeline,
+      final EdgeWrite write) {
+    LineageWriteTransaction.run(
+        () -> {
+          addLineageLocked(addLineage.getEdge(), updatedBy, authorizeNewlyLinkedPipeline, write);
+          return null;
+        });
+  }
+
+  /** {@code before} is null when the edge is new. */
+  private record WrittenEdge(
+      EdgeEnds ends, LineageDetails before, LineageDetails after, String author) {}
+
+  /** How a written edge is stated in the lineage tables. */
+  @FunctionalInterface
+  private interface TableReport {
+    void to(LineageWriter tables, WrittenEdge edge);
+  }
+
+  /**
+   * How an edge is written. In a batch, one that says what it said before is already counted in the
+   * lineage of its services, domains and data products, so those are not read again: connectors send
+   * the same lineage on every run.
+   */
+  private record EdgeWrite(TableReport report, boolean inBatch) {
+    static EdgeWrite ofOne(final TableReport report) {
+      return new EdgeWrite(report, false);
+    }
+
+    static EdgeWrite ofBatch(final TableReport report) {
+      return new EdgeWrite(report, true);
+    }
   }
 
   /**
@@ -278,7 +406,8 @@ public class LineageRepository {
   private void addLineageLocked(
       EntitiesEdge requested,
       String updatedBy,
-      Consumer<EntityReference> authorizeNewlyLinkedPipeline) {
+      Consumer<EntityReference> authorizeNewlyLinkedPipeline,
+      EdgeWrite write) {
     lockEdgeWrite(requested.getFromEntity(), requested.getToEntity());
     LineageDetails lineageDetails = requestedDetails(requested.getLineageDetails());
     LineageDetails priorDetails = getReplacedDetails(requested);
@@ -317,6 +446,9 @@ public class LineageRepository {
             to.getType(),
             Relationship.UPSTREAM.ordinal(),
             detailsJson);
+    final WrittenEdge written =
+        new WrittenEdge(new EdgeEnds(from, to), priorDetails, lineageDetails, updatedBy);
+    LineageStores.writeTables(tables -> write.report().to(tables, written));
     addLineageToSearch(from, to, lineageDetails);
 
     // Direct invalidation of cached lineage rooted at either endpoint of the new edge.
@@ -328,6 +460,7 @@ public class LineageRepository {
     if (eventType.isPresent()) {
       emitLineageChangeEvent(eventType.get(), from, to, lineageDetails, updatedBy);
     }
+    countEdge(lineageDetails, resultOf(eventType));
 
     // Add lineage to RDF
     if (RdfUpdater.isEnabled()) {
@@ -342,7 +475,9 @@ public class LineageRepository {
     }
 
     // build Extended Lineage
-    buildExtendedLineage(from, to, lineageDetails, priorDetails, relationAlreadyExists);
+    if (!write.inBatch() || eventType.isPresent()) {
+      buildExtendedLineage(from, to, lineageDetails, priorDetails, relationAlreadyExists);
+    }
   }
 
   /** The stored details of the edge a write replaces, or null when it writes a new edge. */
@@ -678,6 +813,9 @@ public class LineageRepository {
             to.getType(),
             Relationship.UPSTREAM.ordinal(),
             JsonUtils.pojoToJson(lineageDetails));
+    LineageStores.writeTables(
+        tables ->
+            tables.report(new EdgeEnds(from, to), lineageDetails, lineageDetails.getUpdatedBy()));
     addLineageToSearch(from, to, lineageDetails);
 
     // Add lineage to RDF
@@ -715,23 +853,14 @@ public class LineageRepository {
     if (isDomainPair(fromEntity, toEntity)) {
       LineageUtil.syncLineageEdgeToSearch(fromEntity, toEntity);
     } else {
+      // For lineage from -> to (not stored) since the doc itself is the toEntity
+      final EsLineageData edge =
+          buildEntityLineageData(fromEntity, toEntity, lineageDetails).withToEntity(null);
+      LineageUtil.addAfterCommit(
+          () -> LineageUtil.writeEdgesInto(toEntity, List.of(edge), true), toEntity, edge);
       LineageUtil.runAfterCommit(
-          () -> writeLineageToSearch(fromEntity, toEntity, lineageDetails), toEntity);
+          () -> invalidateLineageCacheForEdge(fromEntity, toEntity), toEntity);
     }
-  }
-
-  private void writeLineageToSearch(
-      EntityReference fromEntity, EntityReference toEntity, LineageDetails lineageDetails) {
-    IndexMapping destinationIndexMapping =
-        Entity.getSearchRepository().getIndexMapping(toEntity.getType());
-    String destinationIndexName =
-        destinationIndexMapping.getIndexName(Entity.getSearchRepository().getClusterAlias());
-    // For lineage from -> to (not stored) since the doc itself is the toEntity
-    EsLineageData lineageData =
-        buildEntityLineageData(fromEntity, toEntity, lineageDetails).withToEntity(null);
-    Pair<String, String> to = new ImmutablePair<>("_id", toEntity.getId().toString());
-    searchClient().updateLineage(destinationIndexName, to, lineageData);
-    invalidateLineageCacheForEdge(fromEntity, toEntity);
   }
 
   private void invalidateLineageCacheForEdge(EntityReference from, EntityReference to) {
@@ -1064,11 +1193,7 @@ public class LineageRepository {
     SearchLineageRequest request =
         SearchRepository.exportRequest(
             fqn, upstreamDepth, downstreamDepth, queryFilter, deleted, entityType, rootId);
-    SearchLineageResult result =
-        SearchLineagePermissionFilter.filterLineageFor(
-            subjectContext,
-            Entity.getSearchRepository().searchLineage(request, subjectContext),
-            request);
+    SearchLineageResult result = lineageToExport(request, subjectContext);
     CsvFile csvFile = new CsvFile().withHeaders(headers);
 
     addRecords(csvFile, result.getUpstreamEdges().values().stream().toList());
@@ -1160,9 +1285,7 @@ public class LineageRepository {
               .withStartTime(startTime)
               .withEndTime(endTime)
               .withDirection(null);
-      SearchLineageResult response =
-          Entity.getSearchRepository().searchLineage(request, subjectContext);
-      return renderLineageCsv(request, response, subjectContext, false);
+      return renderLineageCsv(lineageToExport(request, subjectContext), false);
     } catch (IOException e) {
       throw CSVExportException.byMessage("Failed to export lineage data to CSV", e.getMessage());
     }
@@ -1186,40 +1309,43 @@ public class LineageRepository {
             .withColumnFilter(args.getColumnFilter())
             .withPreservePaths(true);
     try {
-      SearchLineageResult response =
-          Entity.getSearchRepository().searchLineageWithDirection(request, subjectContext);
-      return renderLineageCsv(request, response, subjectContext, true);
+      return renderLineageCsv(lineageToExport(request, subjectContext), true);
     } catch (IOException e) {
       throw CSVExportException.byMessage("Failed to export lineage data to CSV", e.getMessage());
     }
   }
 
-  private String renderLineageCsv(
-      SearchLineageRequest request,
-      SearchLineageResult response,
-      SubjectContext subjectContext,
-      boolean columnsOnly)
+  /** All of the lineage the caller may see, with what a CSV row shows of each asset. */
+  private static SearchLineageResult lineageToExport(
+      final SearchLineageRequest request, final SubjectContext subjectContext) throws IOException {
+    final Optional<SearchLineageResult> answer =
+        LineageGraphs.ask(subjectContext, graphs -> graphs.whole(request, CSV_FIELDS));
+    return answer.isPresent()
+        ? answer.get()
+        : SearchLineagePermissionFilter.filterLineageFor(
+            subjectContext, exportFromSearch(request, subjectContext), request);
+  }
+
+  private static SearchLineageResult exportFromSearch(
+      final SearchLineageRequest request, final SubjectContext subjectContext) throws IOException {
+    return request.getDirection() == null
+        ? Entity.getSearchRepository().searchLineage(request, subjectContext)
+        : Entity.getSearchRepository().searchLineageWithDirection(request, subjectContext);
+  }
+
+  private String renderLineageCsv(final SearchLineageResult lineage, final boolean columnsOnly)
       throws IOException {
-    response = SearchLineagePermissionFilter.filterLineageFor(subjectContext, response, request);
-    String jsonResponse = JsonUtils.pojoToJson(response);
-    JsonNode rootNode = JsonUtils.readTree(jsonResponse);
-
-    Map<String, JsonNode> entityMap = new HashMap<>();
-    JsonNode nodes = rootNode.path("nodes");
-    for (JsonNode node : nodes) {
-      JsonNode entityNode = node.path("entity");
-      String id = entityNode.path("id").asText();
-      entityMap.put(id, entityNode);
+    final JsonNode rootNode = JsonUtils.valueToTree(lineage);
+    final Map<String, JsonNode> entityMap = new HashMap<>();
+    for (final JsonNode node : rootNode.path("nodes")) {
+      final JsonNode entityNode = node.path("entity");
+      entityMap.put(entityNode.path("id").asText(), entityNode);
     }
-
-    StringWriter csvContent = new StringWriter();
-    CSVWriter csvWriter = new CSVWriter(csvContent);
+    final StringWriter csvContent = new StringWriter();
+    final CSVWriter csvWriter = new CSVWriter(csvContent);
     csvWriter.writeNext(LINEAGE_CSV_HEADERS);
-
-    JsonNode upstreamEdges = rootNode.path("upstreamEdges");
-    writeEdge(csvWriter, entityMap, upstreamEdges, columnsOnly);
-    JsonNode downstreamEdges = rootNode.path("downstreamEdges");
-    writeEdge(csvWriter, entityMap, downstreamEdges, columnsOnly);
+    writeEdge(csvWriter, entityMap, rootNode.path("upstreamEdges"), columnsOnly);
+    writeEdge(csvWriter, entityMap, rootNode.path("downstreamEdges"), columnsOnly);
     csvWriter.close();
     return csvContent.toString();
   }
@@ -1528,32 +1654,68 @@ public class LineageRepository {
 
   @Transaction
   public void deleteLineageBySource(UUID toId, String toEntity, String source, String deletedBy) {
+    replaceLineageBySource(
+        new EntityReference().withId(toId).withType(toEntity),
+        source,
+        ReportedBatch.empty(),
+        deletedBy);
+  }
+
+  /** Deletes what {@code source} reported into the target, or as run by it, but not {@code batch}. */
+  public void replaceLineageBySource(
+      final EntityReference target,
+      final String source,
+      final ReportedBatch batch,
+      final String deletedBy) {
     LineageWriteTransaction.run(
         () -> {
-          deleteLineageBySourceLocked(toId, toEntity, source, deletedBy);
+          deleteLineageBySourceLocked(target, source, batch, deletedBy);
           return null;
         });
   }
 
+  /**
+   * Deletes exactly the edges it says it deleted. They are read again once their locks are held,
+   * because another source can take an edge over in between; an edge first reported in between was
+   * reported after this delete, and stays.
+   */
   private void deleteLineageBySourceLocked(
-      UUID toId, String toEntity, String source, String deletedBy) {
-    LineageDomainCoordinator.lockLineageWrites();
-    List<CollectionDAO.EntityRelationshipObject> relations;
-    if (source.equals(LineageDetails.Source.PIPELINE_LINEAGE.value())
-        || source.equals(LineageDetails.Source.OPEN_LINEAGE.value())) {
-      relations =
-          dao.relationshipDAO()
-              .findLineageBySourcePipeline(toId, toEntity, source, Relationship.UPSTREAM.ordinal());
-      dao.relationshipDAO()
-          .deleteLineageBySourcePipeline(toId, source, Relationship.UPSTREAM.ordinal());
-    } else {
-      relations =
-          dao.relationshipDAO()
-              .findLineageBySource(toId, toEntity, source, Relationship.UPSTREAM.ordinal());
-      dao.relationshipDAO()
-          .deleteLineageBySource(toId, toEntity, source, Relationship.UPSTREAM.ordinal());
+      final EntityReference target,
+      final String source,
+      final ReportedBatch batch,
+      final String deletedBy) {
+    final Set<DomainPair> locked =
+        edgesReportedBy(target.getId(), target.getType(), source).stream()
+            .map(LineageRepository::pairOf)
+            .filter(pair -> !batch.keepsEdge(pair.fromId(), pair.toId()))
+            .collect(Collectors.toSet());
+    LineageDomainCoordinator.lockEdgeWrites(locked);
+    final List<CollectionDAO.EntityRelationshipObject> relations =
+        edgesReportedBy(target.getId(), target.getType(), source).stream()
+            .filter(edge -> locked.contains(pairOf(edge)))
+            .toList();
+    for (final CollectionDAO.EntityRelationshipObject edge : relations) {
+      final DomainPair pair = pairOf(edge);
+      deleteLineageRelationship(
+          pair.fromId(), edge.getFromEntity(), pair.toId(), edge.getToEntity());
     }
+    LineageStores.writeTables(tables -> tables.removeReported(target.getId(), source, batch));
     processDeletedRelations(relations, deletedBy);
+  }
+
+  private List<CollectionDAO.EntityRelationshipObject> edgesReportedBy(
+      final UUID toId, final String toEntity, final String source) {
+    final boolean runByPipeline =
+        source.equals(LineageDetails.Source.PIPELINE_LINEAGE.value())
+            || source.equals(LineageDetails.Source.OPEN_LINEAGE.value());
+    final int upstream = Relationship.UPSTREAM.ordinal();
+    return runByPipeline
+        ? dao.relationshipDAO().findLineageBySourcePipeline(toId, toEntity, source, upstream)
+        : dao.relationshipDAO().findLineageBySource(toId, toEntity, source, upstream);
+  }
+
+  private static DomainPair pairOf(final CollectionDAO.EntityRelationshipObject edge) {
+    return new DomainPair(UUID.fromString(edge.getFromId()), UUID.fromString(edge.getToId()));
   }
 
   @Transaction
@@ -1611,6 +1773,7 @@ public class LineageRepository {
         invalidateCachedEdgeAfterCommit(from, to);
         emitLineageChangeEvent(
             EventType.ENTITY_LINEAGE_DELETED, from, to, lineageDetails, deletedBy);
+        countEdge(lineageDetails, EdgeResult.REMOVED);
       }
       return result;
     }
@@ -1770,8 +1933,11 @@ public class LineageRepository {
   // transaction the database already rolled back would commit a fragment of it.
   private int deleteLineageRelationship(
       UUID fromId, String fromEntity, UUID toId, String toEntity) {
-    return dao.relationshipDAO()
-        .delete(fromId, fromEntity, toId, toEntity, Relationship.UPSTREAM.ordinal());
+    final int deleted =
+        dao.relationshipDAO()
+            .delete(fromId, fromEntity, toId, toEntity, Relationship.UPSTREAM.ordinal());
+    LineageStores.writeTables(tables -> tables.remove(fromId, toId));
+    return deleted;
   }
 
   private void processDeletedRelations(
@@ -1783,6 +1949,7 @@ public class LineageRepository {
       deleteLineageFromSearch(from, to, lineageDetails);
       releaseDataProductLineage(from, to);
       emitLineageChangeEvent(EventType.ENTITY_LINEAGE_DELETED, from, to, lineageDetails, deletedBy);
+      countEdge(lineageDetails, EdgeResult.REMOVED);
     }
   }
 
@@ -1844,6 +2011,7 @@ public class LineageRepository {
                   REMOVE_LINEAGE_SCRIPT, Collections.singletonMap("docUniqueId", uniqueValue)));
       invalidateLineageCacheForEdge(fromEntity, toEntity);
     } catch (Exception e) {
+      LineageMetrics.countFailedCopy();
       SearchIndexRetryQueue.enqueue(
           toEntity.getId() != null ? toEntity.getId().toString() : null,
           toEntity.getFullyQualifiedName(),
@@ -1890,6 +2058,17 @@ public class LineageRepository {
   }
 
   private EntityLineage computeLineage(
+      EntityReference primary, int upstreamDepth, int downstreamDepth) {
+    return LineageStores.ask(
+            false,
+            reads ->
+                new EntityLineageReader(
+                        LineageOverviews.lineageAround(primary.getType(), EdgeFilter.ALL, reads))
+                    .read(primary, upstreamDepth, downstreamDepth))
+        .orElseGet(() -> lineageFromRows(primary, upstreamDepth, downstreamDepth));
+  }
+
+  private EntityLineage lineageFromRows(
       EntityReference primary, int upstreamDepth, int downstreamDepth) {
     List<EntityReference> entities = new ArrayList<>();
     EntityLineage lineage =
@@ -1998,11 +2177,36 @@ public class LineageRepository {
         stored.getFromEntity().getId(), stored.getToEntity().getId(), stored.getLineageDetails());
   }
 
+  /** As {@link #getLineageEdge(EntitiesEdge)}, with what each source says about the edge. */
+  public Response getLineageEdgeWithFacts(final EntitiesEdge stored, final SubjectContext caller) {
+    final List<LineageDetails> facts =
+        DirectLineage.reasons(caller, stored.getFromEntity(), stored.getToEntity())
+            .orElseThrow(
+                () ->
+                    new ServiceUnavailableException(
+                        "What each source says is read from the lineage tables, which this server"
+                            + " does not use. Set lineage.writeTables and lineage.readTables to"
+                            + " true."));
+    final LineageDetails edge =
+        requireDetails(
+            stored.getFromEntity().getId(),
+            stored.getToEntity().getId(),
+            stored.getLineageDetails());
+    return Response.ok(Map.of(EDGE_RESPONSE_KEY, edge, FACTS_RESPONSE_KEY, facts)).build();
+  }
+
   private static Response edgeResponse(UUID fromId, UUID toId, LineageDetails details) {
+    return Response.status(OK)
+        .entity(Map.of(EDGE_RESPONSE_KEY, requireDetails(fromId, toId, details)))
+        .build();
+  }
+
+  private static LineageDetails requireDetails(
+      final UUID fromId, final UUID toId, final LineageDetails details) {
     if (details == null) {
       throw new EntityNotFoundException(edgeNotFound(fromId, toId));
     }
-    return Response.status(OK).entity(Map.of(EDGE_RESPONSE_KEY, details)).build();
+    return details;
   }
 
   /**
@@ -2083,6 +2287,8 @@ public class LineageRepository {
       String detailsJson = validateLineageDetails(from, to, updated);
       dao.relationshipDAO()
           .insert(fromId, toId, fromEntity, toEntity, Relationship.UPSTREAM.ordinal(), detailsJson);
+      LineageStores.writeTables(
+          tables -> tables.edit(new EdgeEnds(from, to), original, updated, updatedBy));
       addLineageToSearch(from, to, updated);
       return new RestUtil.PatchResponse<>(Response.Status.OK, updated, EventType.ENTITY_UPDATED)
           .toResponse();
@@ -2122,7 +2328,7 @@ public class LineageRepository {
 
   @Transaction
   public void updateColumnLineage(
-      UUID tableId, Map<String, String> renamed, List<String> deleted, String updatedBy) {
+      EntityReference asset, Map<String, String> renamed, List<String> deleted, String updatedBy) {
     if ((renamed == null || renamed.isEmpty()) && (deleted == null || deleted.isEmpty())) {
       return;
     }
@@ -2131,7 +2337,7 @@ public class LineageRepository {
     final Set<String> deletedFqns = new HashSet<>(Optional.ofNullable(deleted).orElse(List.of()));
 
     List<CollectionDAO.EntityRelationshipObject> lineageRows = new ArrayList<>();
-    List<String> tableIdList = List.of(tableId.toString());
+    List<String> tableIdList = List.of(asset.getId().toString());
 
     // Table is downstream
     lineageRows.addAll(
@@ -2168,6 +2374,8 @@ public class LineageRepository {
             ex);
       }
     }
+    LineageStores.writeTables(
+        tables -> tables.renameColumns(asset, fqnRenameMap, List.copyOf(deletedFqns)));
   }
 
   private boolean rewriteColumnMappings(
@@ -2338,42 +2546,28 @@ public class LineageRepository {
               .withStartTime(startTime)
               .withEndTime(endTime)
               .withIncludeSourceFields(SearchUtils.getRequiredLineageFields(includeSourceFields));
-      LineageVisibility visibility =
-          SearchLineagePermissionFilter.visibilityFor(subjectContext, request);
-      // The page is cut from only what the caller may see, as getLineageByEntityCount does.
-      SearchLineageResult page =
-          visibility.isEverything()
-              ? Entity.getSearchRepository().searchLineageByEntityCount(request, subjectContext)
-              : Entity.getSearchRepository()
-                  .searchLineageByEntityCount(request, subjectContext, visibility);
-      SearchLineageResult response =
-          SearchLineagePermissionFilter.filterPageFor(subjectContext, page, request, visibility);
-      String jsonResponse = JsonUtils.pojoToJson(response);
-      JsonNode rootNode = JsonUtils.readTree(jsonResponse);
-
-      Map<String, JsonNode> entityMap = new HashMap<>();
-      JsonNode nodes = rootNode.path("nodes");
-      for (JsonNode node : nodes) {
-        JsonNode entityNode = node.path("entity");
-        String id = entityNode.path("id").asText();
-        entityMap.put(id, entityNode);
-      }
-
-      StringWriter csvContent = new StringWriter();
-      CSVWriter csvWriter = new CSVWriter(csvContent);
-      csvWriter.writeNext(LINEAGE_CSV_HEADERS);
-
-      JsonNode upstreamEdges = rootNode.path("upstreamEdges");
-      writeEdge(csvWriter, entityMap, upstreamEdges, false);
-
-      JsonNode downstreamEdges = rootNode.path("downstreamEdges");
-      writeEdge(csvWriter, entityMap, downstreamEdges, false);
-      csvWriter.close();
-      return csvContent.toString();
+      final Optional<SearchLineageResult> answer =
+          LineageGraphs.ask(subjectContext, graphs -> graphs.page(request));
+      return renderLineageCsv(
+          answer.isPresent() ? answer.get() : pageFromSearch(request, subjectContext), false);
     } catch (IOException e) {
       throw CSVExportException.byMessage(
           "Failed to export entity count lineage data to CSV", e.getMessage());
     }
+  }
+
+  // The page is cut from only what the caller may see, as getLineageByEntityCount does.
+  private static SearchLineageResult pageFromSearch(
+      final EntityCountLineageRequest request, final SubjectContext subjectContext)
+      throws IOException {
+    final LineageVisibility visibility =
+        SearchLineagePermissionFilter.visibilityFor(subjectContext, request);
+    final SearchLineageResult page =
+        visibility.isEverything()
+            ? Entity.getSearchRepository().searchLineageByEntityCount(request, subjectContext)
+            : Entity.getSearchRepository()
+                .searchLineageByEntityCount(request, subjectContext, visibility);
+    return SearchLineagePermissionFilter.filterPageFor(subjectContext, page, request, visibility);
   }
 
   private static void applyTemporalFields(
@@ -2471,6 +2665,17 @@ public class LineageRepository {
     return resolved;
   }
 
+  /** What a CSV row shows of an asset. Whole documents of thousands of assets fill the memory. */
+  private static final Set<String> CSV_FIELDS =
+      Set.of(
+          "id",
+          FIELD_FULLY_QUALIFIED_NAME,
+          FIELD_DISPLAY_NAME,
+          FIELD_SERVICE,
+          "serviceType",
+          FIELD_OWNERS,
+          FIELD_DOMAINS);
+
   // Columns are append-only (ADR:2026-12-09-lineage-csv-export-columns-are-append-only).
   private static final String[] LINEAGE_CSV_HEADERS = {
     "fromEntityFQN",
@@ -2498,6 +2703,18 @@ public class LineageRepository {
   };
   private static final String LINEAGE_ENTITY_TYPE = "lineage";
   private static final String LINEAGE_FQN_DELIMITER = "--upstream-->";
+
+  private static EdgeResult resultOf(final Optional<EventType> eventType) {
+    return eventType
+        .map(type -> type == EventType.ENTITY_LINEAGE_ADDED ? EdgeResult.ADDED : EdgeResult.UPDATED)
+        .orElse(EdgeResult.UNCHANGED);
+  }
+
+  // After the commit: a write that is rolled back or run again stores the edge once at most.
+  private static void countEdge(final LineageDetails details, final EdgeResult result) {
+    final LineageDetails.Source source = details == null ? null : details.getSource();
+    PostCommitActionQueue.runOrDefer(() -> LineageMetrics.countEdge(source, result));
+  }
 
   private static Optional<EventType> decideEventType(
       LineageDetails prior, LineageDetails incoming) {

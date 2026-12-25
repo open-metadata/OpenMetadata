@@ -53,9 +53,11 @@ import jakarta.ws.rs.core.Response.Status;
 import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
 import java.io.IOException;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
 import org.openmetadata.schema.api.lineage.AddLineage;
+import org.openmetadata.schema.api.lineage.BulkLineageRequest;
 import org.openmetadata.schema.api.lineage.EntityCountLineageRequest;
 import org.openmetadata.schema.api.lineage.HydrateLineageRequest;
 import org.openmetadata.schema.api.lineage.HydrateLineageResponse;
@@ -74,6 +76,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.api.BulkOperationResult;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.csv.CsvAsyncJob;
 import org.openmetadata.service.csv.CsvAsyncJobArgs;
@@ -83,12 +86,14 @@ import org.openmetadata.service.jdbi3.LineageRepository;
 import org.openmetadata.service.lineage.LineageHydrator;
 import org.openmetadata.service.lineage.LineagePermissionFilter;
 import org.openmetadata.service.lineage.LineageSceneResolver;
+import org.openmetadata.service.lineage.write.BulkLineageWriter;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.resources.lineage.LineageEdgeAccess.LineageEnd;
 import org.openmetadata.service.resources.lineage.LineageEdgeAccess.ResolvedEdge;
 import org.openmetadata.service.search.SearchAccessDecision;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
+import org.openmetadata.service.search.lineage.LineageGraphs;
 import org.openmetadata.service.search.lineage.LineageVisibility;
 import org.openmetadata.service.search.lineage.SearchHitLineageFilter;
 import org.openmetadata.service.search.lineage.SearchLineagePermissionFilter;
@@ -110,6 +115,7 @@ import org.openmetadata.service.util.CSVExportResponse;
 @Consumes(MediaType.APPLICATION_JSON)
 @Collection(name = "lineage")
 public class LineageResource {
+  private static final String FIELD_FACTS = "facts";
   private final LineageRepository dao;
   private final Authorizer authorizer;
   private final LineageHydrator hydrator;
@@ -535,6 +541,16 @@ public class LineageResource {
   private SearchLineageResult searchLineageGraph(
       SecurityContext securityContext, SubjectContext subjectContext, SearchLineageRequest request)
       throws IOException {
+    final Optional<SearchLineageResult> answer =
+        LineageGraphs.ask(subjectContext, graphs -> graphs.graph(request));
+    return answer.isPresent()
+        ? answer.get()
+        : searchLineageGraphInSearch(securityContext, subjectContext, request);
+  }
+
+  private SearchLineageResult searchLineageGraphInSearch(
+      SecurityContext securityContext, SubjectContext subjectContext, SearchLineageRequest request)
+      throws IOException {
     SearchLineagePermissionFilter permissionFilter =
         AbstractLineageGraphBuilder.isFilteredPage(request)
             ? wholeLineagePermissionFilter
@@ -722,13 +738,8 @@ public class LineageResource {
     EntityReference root = authorizeLineageRoot(securityContext, entityType, fqn);
 
     return Entity.getSearchRepository()
-        .searchDataQualityLineage(
-            fqn,
-            root.getId(),
-            upstreamDepth + 1,
-            queryFilter,
-            deleted,
-            getSubjectContext(securityContext));
+        .dataQualityLineage(
+            root, upstreamDepth + 1, queryFilter, deleted, getSubjectContext(securityContext));
   }
 
   @GET
@@ -972,10 +983,20 @@ public class LineageResource {
             .withIsConnectedVia(isConnectedVia(root.getType()))
             .withStartTime(startTime)
             .withEndTime(endTime);
+    final SubjectContext subjectContext = getSubjectContext(securityContext);
+    final Optional<LineagePaginationInfo> answer =
+        LineageGraphs.ask(subjectContext, graphs -> graphs.counts(counted));
+    return answer.isPresent()
+        ? answer.get()
+        : countInSearch(securityContext, subjectContext, counted);
+  }
+
+  private LineagePaginationInfo countInSearch(
+      SecurityContext securityContext, SubjectContext subjectContext, SearchLineageRequest counted)
+      throws IOException {
     // The counts cover only what the caller may see, decided on the whole lineage they count.
     LineageVisibility visibility =
-        wholeLineagePermissionFilter.visibilityOf(
-            securityContext, getSubjectContext(securityContext), counted);
+        wholeLineagePermissionFilter.visibilityOf(securityContext, subjectContext, counted);
     return Entity.getSearchRepository().getLineagePaginationInfo(counted, visibility);
   }
 
@@ -1190,6 +1211,18 @@ public class LineageResource {
             .withIncludePaginationInfo(includePaginationInfo)
             .withStartTime(startTime)
             .withEndTime(endTime);
+    final Optional<SearchLineageResult> answer =
+        LineageGraphs.ask(subjectContext, graphs -> graphs.page(request));
+    return answer.isPresent()
+        ? answer.get()
+        : pageInSearch(securityContext, subjectContext, request);
+  }
+
+  private SearchLineageResult pageInSearch(
+      SecurityContext securityContext,
+      SubjectContext subjectContext,
+      EntityCountLineageRequest request)
+      throws IOException {
     // The page is cut from, and its counts taken over, only what the caller may see of the whole
     // lineage the counts cover.
     LineageVisibility visibility =
@@ -1218,9 +1251,45 @@ public class LineageResource {
     EntitiesEdge edge = addLineage.getEdge();
     LineageEdgeAccess.authorizeEdge(
         authorizer, securityContext, edge, MetadataOperation.EDIT_LINEAGE);
-    dao.addLineage(
+    dao.putLineage(
         addLineage, securityContext.getUserPrincipal().getName(), pipelineCheck(securityContext));
     return Response.status(Status.OK).build();
+  }
+
+  @PUT
+  @Path("/bulk")
+  @Operation(
+      operationId = "addLineageEdges",
+      summary = "Add several lineage edges",
+      description =
+          "Add several lineage edges, each accepted or rejected on its own. With a replace scope, "
+              + "edges the source reported into the target before and leaves out here are removed; "
+              + "an edge that is rejected keeps what is stored for it.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "What was stored, and the rejected edges with the reason for each",
+            content =
+                @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = BulkOperationResult.class))),
+        @ApiResponse(responseCode = "403", description = "The scope's target may not be edited"),
+        @ApiResponse(responseCode = "404", description = "The scope's target is not found")
+      })
+  public BulkOperationResult addLineageInBulk(
+      @Context final SecurityContext securityContext, @Valid final BulkLineageRequest batch) {
+    return new BulkLineageWriter(dao)
+        .write(
+            batch,
+            new BulkLineageWriter.Caller(
+                securityContext.getUserPrincipal().getName(),
+                edge ->
+                    LineageEdgeAccess.authorizeEdge(
+                        authorizer, securityContext, edge, MetadataOperation.EDIT_LINEAGE),
+                pipelineCheck(securityContext),
+                target ->
+                    authorizeLineageReference(
+                        securityContext, target.getType(), target.getId(), Include.ALL)));
   }
 
   @PUT
@@ -1262,7 +1331,7 @@ public class LineageResource {
             new LineageEnd(fromEntity, fromFQN, Include.NON_DELETED),
             new LineageEnd(toEntity, toFQN, Include.NON_DELETED),
             MetadataOperation.EDIT_LINEAGE);
-    dao.addLineage(
+    dao.putLineage(
         new AddLineage()
             .withEdge(
                 new EntitiesEdge()
@@ -1328,15 +1397,10 @@ public class LineageResource {
     validateTemporalBounds(request.getStartTime(), request.getEndTime());
     SubjectContext subjectContext = getSubjectContext(securityContext);
     SearchAccessDecision decision = SearchAccessDecision.capture();
-    SearchLineageResult lineage =
-        wholeLineagePermissionFilter.filter(
-            securityContext,
-            subjectContext,
-            Entity.getSearchRepository()
-                .lineageToAggregate(request, root, isConnectedVia(root.getType()), subjectContext),
-            request.getFqn());
     AggregationRequest aggregation =
-        SearchRepository.scopeAggregationToLineage(request.getAggregation(), lineage);
+        SearchRepository.scopeAggregationToLineage(
+            request.getAggregation(),
+            lineageToAggregate(securityContext, subjectContext, request, root));
     // Bucket top hits return node documents, whose upstream lineage follows the caller's access.
     return SearchHitLineageFilter.filter(
         TestCaseSearchMasker.maskAggregation(
@@ -1349,6 +1413,28 @@ public class LineageResource {
         securityContext,
         subjectContext,
         decision);
+  }
+
+  private SearchLineageResult lineageToAggregate(
+      final SecurityContext securityContext,
+      final SubjectContext subjectContext,
+      final LineageAggregationRequest request,
+      final EntityReference root)
+      throws IOException {
+    final boolean connectedVia = isConnectedVia(root.getType());
+    final SearchLineageRequest whole =
+        SearchRepository.lineageToAggregateRequest(request, root, connectedVia);
+    final Optional<SearchLineageResult> answer =
+        LineageGraphs.ask(
+            subjectContext, graphs -> graphs.whole(whole, whole.getIncludeSourceFields()));
+    return answer.isPresent()
+        ? answer.get()
+        : wholeLineagePermissionFilter.filter(
+            securityContext,
+            subjectContext,
+            Entity.getSearchRepository()
+                .lineageToAggregate(request, root, connectedVia, subjectContext),
+            request.getFqn());
   }
 
   @GET
@@ -1372,11 +1458,19 @@ public class LineageResource {
           UUID fromId,
       @Parameter(description = "Entity FQN", required = true, schema = @Schema(type = "string"))
           @PathParam("toId")
-          UUID toId) {
+          UUID toId,
+      @Parameter(
+              description =
+                  "`facts` adds what each source says about the edge, the one it is shown with first",
+              schema = @Schema(type = "string", example = "facts"))
+          @QueryParam("fields")
+          String fields) {
     EntitiesEdge stored = dao.getStoredEdge(fromId, toId);
     LineageEdgeAccess.authorizeEdge(
         authorizer, securityContext, stored, MetadataOperation.VIEW_BASIC);
-    return dao.getLineageEdge(stored);
+    return FIELD_FACTS.equals(fields)
+        ? dao.getLineageEdgeWithFacts(stored, getSubjectContext(securityContext))
+        : dao.getLineageEdge(stored);
   }
 
   @GET
