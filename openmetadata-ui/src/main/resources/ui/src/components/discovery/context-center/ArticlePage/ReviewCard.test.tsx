@@ -35,6 +35,7 @@ const renderCard = (
   review: Partial<InlineReview> = {},
   onReply: ReviewActions['onReply'] = jest.fn().mockResolvedValue(true)
 ) => {
+  const onHideDecided = jest.fn();
   render(
     <ReviewCard
       canDecide
@@ -42,6 +43,7 @@ const renderCard = (
       isSelected
       review={{ ...COMMENT, ...review }}
       onAccept={jest.fn()}
+      onHideDecided={onHideDecided}
       onReject={jest.fn()}
       onReply={onReply}
       onResolve={jest.fn()}
@@ -50,7 +52,7 @@ const renderCard = (
     />
   );
 
-  return { onReply };
+  return { onHideDecided, onReply };
 };
 const box = () => screen.getByRole('textbox', { name: 'label.reply' });
 const replyButton = () => screen.getByRole('button', { name: 'label.reply' });
@@ -100,6 +102,56 @@ describe('ReviewCard', () => {
 
     expect(screen.getByText('Names the place')).toBeInTheDocument();
     expect(screen.getByText('FCRA §604')).toBeInTheDocument();
+  });
+
+  it('decides on the suggestion itself, above the discussion about it', () => {
+    renderCard({
+      kind: Kind.Suggestion,
+      replacement: 'in the register',
+      message: 'Names the place',
+      replies: [
+        {
+          id: 'reply-1',
+          author: { id: 'user-2', type: 'user', name: 'dana' },
+          createdAt: 1_700_000_100_000,
+          message: 'Which register?',
+        },
+      ],
+    });
+    const inOrder = [
+      screen.getByText('Names the place'),
+      screen.getByRole('button', { name: 'label.accept' }),
+      screen.getByRole('button', { name: 'label.reject' }),
+      screen.getByText('Which register?'),
+      box(),
+    ];
+
+    expect(
+      [...inOrder].sort((first, second) =>
+        first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING
+          ? -1
+          : 1
+      )
+    ).toEqual(inOrder);
+  });
+
+  it('offers to undo a decision for ten seconds, and longer while it is reached for', () => {
+    jest.useFakeTimers();
+    const { onHideDecided } = renderCard({ status: Status.Accepted });
+    const undo = screen.getByRole('button', { name: 'label.undo' });
+
+    jest.advanceTimersByTime(9_000);
+    fireEvent.mouseEnter(undo);
+    jest.advanceTimersByTime(60_000);
+
+    expect(onHideDecided).not.toHaveBeenCalled();
+
+    fireEvent.mouseLeave(undo);
+    jest.advanceTimersByTime(10_000);
+
+    expect(onHideDecided).toHaveBeenCalledWith('review-1');
+
+    jest.useRealTimers();
   });
 
   it('takes no replies on a suggestion that is still being typed', () => {

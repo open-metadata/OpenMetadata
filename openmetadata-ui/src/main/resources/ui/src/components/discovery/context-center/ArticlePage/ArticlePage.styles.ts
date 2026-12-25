@@ -328,7 +328,6 @@ export const REVIEW_STYLES = {
   cardSelected: 'tw:border-article-selected! tw:shadow-article',
   avatar:
     'tw:inline-flex tw:size-[26px] tw:flex-none tw:items-center tw:justify-center tw:text-[11px] tw:font-semibold tw:text-white',
-  ownAvatar: 'tw:bg-brand-700', // style-guard-allow: the design's own colour, the same in both themes
   agentAvatar:
     'tw:rounded-[7px] tw:bg-linear-to-b tw:from-[#0b74d1] tw:to-[#0a54c4]', // style-guard-allow: the design's own colour, the same in both themes
   name: 'tw:min-w-0 tw:truncate tw:text-[13px]/[19.5px] tw:font-semibold tw:text-article-text',

@@ -11,7 +11,6 @@
  *  limitations under the License.
  */
 import { useTranslation } from 'react-i18next';
-import { useApplicationStore } from '../../../../hooks/useApplicationStore';
 import { useUserProfile } from '../../../../hooks/user-profile/useUserProfile';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { ArticleVersion, formatVersionTime } from './versions.utils';
@@ -22,11 +21,8 @@ export const useVersionAuthor = ({
   updatedAt,
 }: Pick<ArticleVersion, 'updatedAt' | 'updatedBy'>): string => {
   const { t } = useTranslation();
-  const isOwn = useApplicationStore(
-    ({ currentUser }) => currentUser?.name === updatedBy
-  );
   const [, , user] = useUserProfile({ permission: true, name: updatedBy });
-  const name = isOwn ? t('label.you') : getEntityName(user) || updatedBy;
+  const name = getEntityName(user) || updatedBy;
 
   return `${name}, ${formatVersionTime(t, updatedAt)}`;
 };

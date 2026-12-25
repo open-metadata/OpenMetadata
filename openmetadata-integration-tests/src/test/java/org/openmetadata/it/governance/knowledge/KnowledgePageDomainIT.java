@@ -252,6 +252,32 @@ class KnowledgePageDomainIT {
   }
 
   @Test
+  void searchAndTheSortedListDoNotNameTheFolderItsReaderMayNotOpen(TestNamespace ns)
+      throws Exception {
+    RestClient admin = RestClient.admin();
+    Domain finance = createDomain(ns, "finance");
+    Domain retail = createDomain(ns, "retail");
+    Page folder = admin.create(PAGES, folder(ns.prefix("policies"), retail), Page.class);
+    Page open = admin.create(PAGES, article(ns.prefix("refunds"), folder), Page.class);
+    setDomains(admin, open, List.of());
+    Set<UUID> opened = Set.of(open.getId());
+    await("page " + open.getId() + " is indexed with no domain in folder " + folder.getId())
+        .atMost(INDEXED_WITHIN)
+        .pollInterval(INDEX_POLL)
+        .untilAsserted(
+            () -> {
+              assertEquals(Set.of(folder.getId()), indexedParentIds(admin, open));
+              assertEquals(Set.of(), indexedDomainIds(admin, open));
+            });
+    RestClient member = domainOnlyUser(ns, "member", List.of(finance));
+
+    assertEquals(opened, searchedIds(member, opened));
+    assertEquals(Set.of(), indexedParentIds(member, open));
+    assertEquals(folder.getId(), latestListed(admin, open).getParent().getId());
+    assertNull(latestListed(member, open).getParent());
+  }
+
+  @Test
   void aMovedArticleDropsADataProductOfTheDomainItLeft(TestNamespace ns) throws Exception {
     RestClient admin = RestClient.admin();
     Domain finance = createDomain(ns, "finance");
@@ -366,6 +392,27 @@ class KnowledgePageDomainIT {
     return searchedPages(rest, Set.of(page.getId()))
         .flatMap(hit -> StreamSupport.stream(hit.at("/_source/domains").spliterator(), false))
         .map(domain -> UUID.fromString(domain.path("id").asText()))
+        .collect(Collectors.toSet());
+  }
+
+  /** The page as the list sorted by last update shows it, which is read from the search index. */
+  private static Page latestListed(RestClient rest, Page page) {
+    try (Response response =
+        rest.rawGet(PAGES + "?fields=parent&sortBy=updatedAt&sortOrder=desc&limit=1000")) {
+      String body = response.readEntity(String.class);
+      assertEquals(200, response.getStatus(), body);
+      return JsonUtils.readValue(body, new TypeReference<ResultList<Page>>() {}).getData().stream()
+          .filter(listed -> listed.getId().equals(page.getId()))
+          .findFirst()
+          .orElseThrow();
+    }
+  }
+
+  private static Set<UUID> indexedParentIds(RestClient rest, Page page) {
+    return searchedPages(rest, Set.of(page.getId()))
+        .map(hit -> hit.at("/_source/parent/id"))
+        .filter(JsonNode::isTextual)
+        .map(id -> UUID.fromString(id.asText()))
         .collect(Collectors.toSet());
   }
 

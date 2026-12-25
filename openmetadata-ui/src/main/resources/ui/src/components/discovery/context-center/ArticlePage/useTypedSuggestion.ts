@@ -179,11 +179,16 @@ export const useTypedSuggestion = (
             id: TYPING_ID,
             entityId: articleId,
             status: Status.Open,
-            author: { id: userId, type: 'user', name: currentUser?.name },
+            author: {
+              id: userId,
+              type: 'user',
+              name: currentUser?.name,
+              displayName: currentUser?.displayName,
+            },
             createdAt: startedAt,
           }
         : undefined,
-    [articleId, change, currentUser?.name, editor, startedAt, userId]
+    [articleId, change, currentUser, editor, startedAt, userId]
   );
 
   return { change, review, finish, discard };

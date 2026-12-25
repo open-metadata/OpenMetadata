@@ -18,6 +18,8 @@ archive instead, where it can be restored or deleted for good, as documents alre
   nothing still deletes for good; the AI-mode article page sends `hardDelete=false`.
 - **Folders and quick links are still deleted for good**: a folder can only be deleted while it is empty, and
   a quick link holds nothing to bring back.
+- **An archived article holds nothing new**: creating an article in it, moving one into it, and restoring
+  a single sub-article while it stays archived are refused, because no list or menu would show the result.
 - **An archived article is left out of lists, search, counts and what agents read** unless the caller asks
   for deleted pages.
 

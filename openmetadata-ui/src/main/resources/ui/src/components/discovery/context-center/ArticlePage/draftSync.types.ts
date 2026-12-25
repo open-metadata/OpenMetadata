@@ -14,7 +14,13 @@
 import { SaveContentDraft } from '../../../../generated/api/data/saveContentDraft';
 import { ContentDraft } from '../../../../generated/type/contentDraft';
 
-export type DraftSaveState = 'saved' | 'saving' | 'offline' | 'conflict';
+export type DraftSaveState =
+  | 'saved'
+  | 'saving'
+  | 'offline'
+  /** The server answered that it does not take the text: the article is gone, or closed to them. */
+  | 'refused'
+  | 'conflict';
 
 /** Text kept on this device until the server has it, with the state it was typed on. */
 export interface LocalText {

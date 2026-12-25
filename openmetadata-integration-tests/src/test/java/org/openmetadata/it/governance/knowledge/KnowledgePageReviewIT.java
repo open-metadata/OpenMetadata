@@ -71,6 +71,7 @@ class KnowledgePageReviewIT {
   private static final String ACCEPTED = "Refunds take three days.";
   private static final int BAD_REQUEST = 400;
   private static final int FORBIDDEN = 403;
+  private static final int NOT_FOUND = 404;
   private static final int PRECONDITION_FAILED = 412;
 
   @Test

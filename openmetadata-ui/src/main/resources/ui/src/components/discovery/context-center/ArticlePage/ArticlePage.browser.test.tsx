@@ -59,6 +59,9 @@ const serveAgent = () =>
     )
   );
 
+const WRITER_PICTURE =
+  'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
+
 const ARTICLE = makeArticle(1, {
   displayName: 'Credit Risk Reporting Rules',
   description: '<p>The share of open tradelines past due.</p>',
@@ -336,7 +339,7 @@ describe(
       );
 
       await userEvent.click(
-        card('Accepted by you').getByRole('button', { name: 'Undo' })
+        card('Accepted').getByRole('button', { name: 'Undo' })
       );
 
       await expect.poll(() => reviewed.decisions.length).toBe(2);
@@ -391,7 +394,11 @@ describe(
       await userEvent.click(body().getByText('Mask dob.'));
       await userEvent.click(body().getByRole('button', { name: 'Accept' }));
 
-      await expect.element(card('Accepted by you')).toBeVisible();
+      await expect.element(card('Accepted')).toBeVisible();
+      // Its card goes away by itself; the shortcut still knows the decision.
+      await expect
+        .element(card('Accepted'), { timeout: 15_000 })
+        .not.toBeInTheDocument();
 
       await userEvent.keyboard('{ControlOrMeta>}z{/ControlOrMeta}');
 
@@ -451,7 +458,7 @@ describe(
       ]);
       await userEvent.click(body().getByRole('button', { name: 'Reject' }));
 
-      await expect.element(card('Rejected by you')).toBeVisible();
+      await expect.element(card('Rejected')).toBeVisible();
       expect(reviewed.decisions[0].status).toBe('Rejected');
       expect(drafts.saves).toHaveLength(0);
       await expect.element(body()).toHaveTextContent('Withhold address.');
@@ -521,6 +528,28 @@ describe(
         kind: 'Comment',
         message: 'Phone too?',
       });
+
+      await networkIdle();
+    });
+
+    test('a comment carries the name and picture of the person who wrote it', async () => {
+      const writer = {
+        ...ADMIN.user,
+        displayName: 'Marcus Hale',
+        profile: { images: { image512: WRITER_PICTURE } },
+      };
+      const mine = makeComment(4, 'Mask dob', {
+        author: { ...writer, type: 'user' },
+        message: 'Is this still true?',
+      });
+      await openArticle({ ...ADMIN, user: writer }, REVIEWED, [mine]);
+
+      const written = card('Is this still true?');
+
+      await expect.element(written.getByText('Marcus Hale')).toBeVisible();
+      await expect
+        .poll(() => written.element().querySelector('img')?.src)
+        .toBe(WRITER_PICTURE);
 
       await networkIdle();
     });

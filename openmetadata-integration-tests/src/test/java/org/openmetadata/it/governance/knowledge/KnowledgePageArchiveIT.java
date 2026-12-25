@@ -15,6 +15,7 @@ package org.openmetadata.it.governance.knowledge;
 
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import jakarta.ws.rs.core.Response;
@@ -26,9 +27,11 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import org.apache.http.client.HttpResponseException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.schema.api.data.CreatePage;
@@ -36,6 +39,7 @@ import org.openmetadata.schema.entity.data.Article;
 import org.openmetadata.schema.entity.data.Page;
 import org.openmetadata.schema.entity.data.PageHierarchy;
 import org.openmetadata.schema.entity.data.PageType;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.test.util.RestClient;
@@ -51,6 +55,7 @@ class KnowledgePageArchiveIT {
   private static final Duration INDEXED_WITHIN = Duration.ofSeconds(60);
   private static final Duration INDEX_POLL = Duration.ofSeconds(1);
   private static final int OK = 200;
+  private static final int BAD_REQUEST = 400;
   private static final int NOT_FOUND = 404;
 
   private final RestClient admin = RestClient.admin();
@@ -125,6 +130,28 @@ class KnowledgePageArchiveIT {
   }
 
   @Test
+  void anArticleCannotBeCreatedInOrMovedIntoAnArchivedOne(TestNamespace ns) throws Exception {
+    Page loose = admin.create(PAGES, article(ns.prefix("loose")), Page.class);
+    archive(guide);
+    CreatePage inside =
+        article(ns.prefix("inside"))
+            .withParent(new EntityReference().withId(guide.getId()).withType("page"));
+
+    assertRefused(() -> admin.create(PAGES, inside, Page.class));
+    assertRefused(() -> move(loose, guide));
+  }
+
+  @Test
+  void aSubArticleIsRestoredOnlyWithTheArticleItIsIn() {
+    archive(guide);
+
+    assertRefused(() -> admin.restore(PAGES, section.getId(), Page.class));
+
+    assertEquals(
+        Set.of(guide.getId(), chapter.getId(), section.getId()), listed("&include=deleted"));
+  }
+
+  @Test
   void aDeleteThatDoesNotSayStaysPermanent() {
     delete(section, "");
 
@@ -137,6 +164,18 @@ class KnowledgePageArchiveIT {
         .withDescription("<p>Words agents read</p>")
         .withPageType(PageType.ARTICLE)
         .withPage(new Article());
+  }
+
+  private void move(Page page, Page into) throws Exception {
+    String original =
+        JsonUtils.pojoToJson(admin.getById(PAGES, page.getId(), "parent", Page.class));
+    Page moved = JsonUtils.readValue(original, Page.class).withParent(into.getEntityReference());
+    admin.patch(PAGES, page.getId(), original, moved, Page.class);
+  }
+
+  private static void assertRefused(Executable request) {
+    HttpResponseException refused = assertThrows(HttpResponseException.class, request);
+    assertEquals(BAD_REQUEST, refused.getStatusCode(), refused.getMessage());
   }
 
   private void archive(Page page) {

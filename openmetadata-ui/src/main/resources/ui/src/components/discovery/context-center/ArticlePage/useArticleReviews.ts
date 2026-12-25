@@ -13,7 +13,7 @@
 
 import type { Editor } from '@tiptap/core';
 import { AxiosError } from 'axios';
-import { difference, partition } from 'lodash';
+import { difference, partition, without } from 'lodash';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EntityType } from '../../../../enums/entity.enum';
@@ -103,7 +103,7 @@ export const useArticleReviews = (
 ) => {
   const { t } = useTranslation();
   const [reviews, setReviews] = useState<InlineReview[]>([]);
-  /** Decided since the page was opened; their cards stay so that the decision can be undone. */
+  /** Decided a moment ago; their cards stay for a while so that the decision can be undone. */
   const [decidedIds, setDecidedIds] = useState<string[]>([]);
   const [selectedId, setSelectedId] = useState<string>();
 
@@ -242,6 +242,11 @@ export const useArticleReviews = (
     [decisions]
   );
 
+  const hideDecided = useCallback(
+    (id: string) => setDecidedIds((previous) => without(previous, id)),
+    []
+  );
+
   /** Accepts suggestions whose words are known to be at these places. */
   const acceptAt = useCallback(
     async (placed: ReviewChange[]) => {
@@ -353,5 +358,6 @@ export const useArticleReviews = (
     close,
     undo,
     undoLastDecision,
+    hideDecided,
   };
 };

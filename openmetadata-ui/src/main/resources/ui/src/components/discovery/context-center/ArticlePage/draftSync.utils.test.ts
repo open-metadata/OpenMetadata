@@ -20,12 +20,14 @@ const PUBLISHED = 'Refunds take five days.';
 
 const outdated = { response: { status: 412 } };
 const unreachable = { message: 'Network Error' };
+const gone = { response: { status: 404 } };
 
 /** Behaves like the drafts API: it refuses a save that was not made from its latest state. */
 class FakeServer implements DraftServer {
   public published = PUBLISHED;
   public draft?: { content: string; revision: string; base: string };
   public isReachable = true;
+  public isGone = false;
   public savedTexts: string[] = [];
   private count = 0;
 
@@ -44,6 +46,9 @@ class FakeServer implements DraftServer {
   public save: DraftServer['save'] = async ({ content, revision, base }) => {
     if (!this.isReachable) {
       throw unreachable;
+    }
+    if (this.isGone) {
+      throw gone;
     }
     if (revision !== this.draft?.revision) {
       throw outdated;
@@ -149,6 +154,19 @@ describe('DraftSync', () => {
     await sync.flush();
 
     expect(server.savedTexts).toEqual(['Refunds']);
+  });
+
+  it('says that text for an article that is gone is not saved, rather than offline', async () => {
+    const server = new FakeServer();
+    const local = createLocal();
+    const sync = await open(server, local);
+    server.isGone = true;
+
+    sync.change('Refunds');
+    await jest.advanceTimersByTimeAsync(800);
+
+    expect(sync.getSnapshot().saveState).toBe('refused');
+    expect(local.read()?.content).toBe('Refunds');
   });
 
   it('saves at least every 3 seconds while typing goes on', async () => {

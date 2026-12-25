@@ -47,6 +47,11 @@ record AuthoredEntity<T extends EntityInterface<?>>(
     return repository.getEntityType();
   }
 
+  /** An archived entity keeps its comments, so it counts as there. */
+  void requireStored(UUID id) {
+    repository.find(id, Include.ALL, false);
+  }
+
   T find(UUID id) {
     return repository.find(id, Include.NON_DELETED, false);
   }

@@ -32,6 +32,7 @@ const LABEL_KEYS = {
   saved: 'label.saved',
   saving: 'label.saving-ellipsis',
   offline: 'label.offline-kept-on-this-device',
+  refused: 'label.not-saved',
   conflict: 'label.two-edits-to-the-same-text',
 } as const;
 
@@ -39,6 +40,7 @@ const EXPLANATION_KEYS = {
   saved: 'message.article-saved-at',
   saving: 'message.article-saving',
   offline: 'message.article-offline',
+  refused: 'message.article-not-saved',
   conflict: 'message.article-two-edits',
 } as const;
 
@@ -68,9 +70,9 @@ const SaveStatus: FC<SaveStatusProps> = ({
   const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
   const keys = getKeys(status);
-  const isOffline = status.state === 'offline';
-  const needsAttention = isOffline || status.state === 'conflict';
-  const Icon = isOffline ? ArticleOffline : ArticleSaved;
+  const isUnsent = status.state === 'offline' || status.state === 'refused';
+  const needsAttention = isUnsent || status.state === 'conflict';
+  const Icon = isUnsent ? ArticleOffline : ArticleSaved;
 
   return (
     <div className="tw:relative">
@@ -99,7 +101,7 @@ const SaveStatus: FC<SaveStatusProps> = ({
             })}
           </p>
           <div className="tw:mt-[11px] tw:flex tw:items-center tw:gap-2">
-            {isOffline && (
+            {isUnsent && (
               <button
                 className={ARTICLE_BUTTON.mainSmall}
                 type="button"

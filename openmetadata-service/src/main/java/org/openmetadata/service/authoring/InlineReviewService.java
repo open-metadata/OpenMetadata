@@ -54,7 +54,9 @@ public final class InlineReviewService {
   }
 
   public List<InlineReview> list(String entityType, UUID entityId, int limit) {
-    return rows(daoCollection, AuthoredEntity.of(entityType)).list(entityId, limit);
+    AuthoredEntity<?> authored = AuthoredEntity.of(entityType);
+    authored.requireStored(entityId);
+    return rows(daoCollection, authored).list(entityId, limit);
   }
 
   /** Entities with nothing open are left out. */

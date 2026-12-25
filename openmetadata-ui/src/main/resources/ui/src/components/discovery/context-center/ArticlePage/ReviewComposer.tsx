@@ -15,6 +15,7 @@ import { FC, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Anchor, Kind } from '../../../../generated/entity/feed/inlineReview';
 import { CreateInlineReview } from '../../../../generated/api/feed/createInlineReview';
+import { useApplicationStore } from '../../../../hooks/useApplicationStore';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import {
   ARTICLE_BUTTON,
@@ -61,6 +62,7 @@ const ReviewComposer: FC<ReviewComposerProps> = ({
   onSubmit,
 }) => {
   const { t } = useTranslation();
+  const currentUser = useApplicationStore((state) => state.currentUser);
   const agent = useReviewAgent();
   const isSuggestion = kind === 'suggestion';
   const { titleKey, hintKey, actionKey } = WORDS[kind];
@@ -98,7 +100,7 @@ const ReviewComposer: FC<ReviewComposerProps> = ({
   return (
     <>
       <div className="tw:mb-[9px] tw:flex tw:items-center tw:gap-2">
-        <ReviewAvatar isOwn name={t('label.you')} />
+        <ReviewAvatar person={currentUser} />
         <span className={REVIEW_STYLES.name}>{title}</span>
       </div>
       {isSuggestion && (
