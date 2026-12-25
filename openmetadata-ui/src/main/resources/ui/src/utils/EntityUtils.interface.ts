@@ -98,6 +98,7 @@ export enum FormattedDatabaseServiceType {
   Hive = 'Hive',
   Iceberg = 'Iceberg',
   Impala = 'Impala',
+  Iris = 'InterSystems IRIS',
   MariaDB = 'Maria DB',
   MicrosoftAccess = 'Microsoft Access',
   MicrosoftFabric = 'Microsoft Fabric',

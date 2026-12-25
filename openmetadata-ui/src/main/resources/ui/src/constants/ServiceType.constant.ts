@@ -363,6 +363,7 @@ export const SERVICE_TYPE_WITH_DISPLAY_NAME = new Map<string, string>([
   [DatabaseServiceType.SapHana, 'SAP HANA'],
   [DatabaseServiceType.SapS4HanaApplication, 'SAP S/4HANA Application'],
   [DatabaseServiceType.UnityCatalog, 'Unity Catalog'],
+  [DatabaseServiceType.Iris, 'InterSystems Iris'],
   [PipelineServiceType.DataFactory, 'Data Factory'],
   [PipelineServiceType.DBTCloud, 'DBT Cloud'],
   [PipelineServiceType.OpenLineage, 'Open Lineage'],

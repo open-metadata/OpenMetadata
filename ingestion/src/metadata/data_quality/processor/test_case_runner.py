@@ -90,7 +90,15 @@ class TestCaseRunner(Processor):
         openmetadata_test_cases = self.filter_incompatible_test_cases(record.table, openmetadata_test_cases)
 
         self.config.source.serviceConnection = RootModel(record.service_connection)
-        test_suite_runner = self.get_test_suite_runner(record.table)
+        try:
+            test_suite_runner = self.get_test_suite_runner(record.table)
+        except Exception as exc:
+            # A table the sampler skips on purpose (a warning of its own) is not a failure, as in the profiler step.
+            if self.is_skippable_sampling_error(record.table, exc):
+                name = model_str(record.table.fullyQualifiedName)
+                self.status.warning(name, f"Skipping data quality for [{name}]: {exc}")
+                return Either(left=None, right=TestCaseResults(test_results=[]))
+            raise
 
         logger.debug(
             f"Found {len(openmetadata_test_cases)} test cases for table {record.table.fullyQualifiedName.root}"
@@ -397,3 +405,7 @@ class TestCaseRunner(Processor):
 
     def get_test_suite_runner(self, table: Table):
         return BaseTestSuiteRunner(self.config, self.metadata, table).get_data_quality_runner()
+
+    def is_skippable_sampling_error(self, table: Table, exc: Exception) -> bool:
+        """Whether `exc`, raised while creating the runner, only means this table is skipped (no failure)."""
+        return BaseTestSuiteRunner(self.config, self.metadata, table).is_skippable_sampling_error(exc)
