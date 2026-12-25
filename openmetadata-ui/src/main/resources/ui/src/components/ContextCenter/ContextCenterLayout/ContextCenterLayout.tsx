@@ -21,10 +21,8 @@ import { OperationPermission } from '../../../context/PermissionProvider/Permiss
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useIsAiMode } from '../../../hooks/useAppMode';
 import { useContextCenterMenuStore } from '../../../hooks/useContextCenterMenuStore';
-import {
-  createArticleKnowledgePage,
-  createQuickLinkKnowledgePage,
-} from '../../../utils/ContextCenterPureUtils';
+import contextCenterClassBase from '../../../utils/ContextCenterClassBase';
+import { createQuickLinkKnowledgePage } from '../../../utils/ContextCenterPureUtils';
 import {
   CONTEXT_CENTER_DOCUMENTS_COUNT_QUERY_KEY,
   CONTEXT_CENTER_MENU_DOCUMENTS_QUERY_KEY,
@@ -87,9 +85,10 @@ const ContextCenterLayout: React.FC<PropsWithChildren> = ({ children }) => {
 
   useIntent(
     Intent.CreateArticle,
-    useCallback(() => {
-      createArticleKnowledgePage(currentUser?.id ?? '', navigate);
-    }, [currentUser?.id, navigate]),
+    useCallback(
+      () => navigate(contextCenterClassBase.getNewArticlePath()),
+      [navigate]
+    ),
     activationEpoch
   );
 

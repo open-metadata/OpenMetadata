@@ -29,7 +29,7 @@ interface ArticlesListHeaderProps {
   canDelete: boolean;
   /** Set while the list is filtered to a folder; it can be deleted from here. */
   folder?: KnowledgePage;
-  /** The folder or domain the list is filtered to; the breadcrumb leads back out of it. */
+  /** The folder the list is filtered to; the breadcrumb leads back out of it. */
   scopeLabel?: string;
   searchText: string;
   onCreateArticle: () => void;

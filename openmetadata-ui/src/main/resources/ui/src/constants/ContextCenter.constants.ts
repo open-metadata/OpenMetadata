@@ -120,10 +120,17 @@ export const DOCUMENT_QUICK_FILTER_FIELDS: ExploreQuickFilterField[] = [
   { label: 'label.data-product-plural', key: EntityFields.DATA_PRODUCT },
 ];
 
+// The AI mode Documents list; options come from the `contextFile` search-index aggregations.
+export const DOCUMENTS_LIST_QUICK_FILTER_FIELDS: ExploreQuickFilterField[] = [
+  { label: 'label.owner-plural', key: EntityFields.OWNERS },
+  { label: 'label.tag', key: EntityFields.TAG },
+  { label: 'label.tier', key: EntityFields.TIER },
+  { label: 'label.data-product-plural', key: EntityFields.DATA_PRODUCT },
+];
+
 // The AI mode Articles list; options come from the `page` search-index aggregations.
 export const ARTICLES_LIST_QUICK_FILTER_FIELDS: ExploreQuickFilterField[] = [
-  ...ARTICLE_QUICK_FILTER_FIELDS,
-  { label: 'label.data-product-plural', key: EntityFields.DATA_PRODUCT },
+  ...DOCUMENTS_LIST_QUICK_FILTER_FIELDS,
   { label: 'label.status', key: EntityFields.ENTITY_STATUS },
 ];
 

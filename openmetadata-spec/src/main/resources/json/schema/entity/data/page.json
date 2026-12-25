@@ -160,6 +160,11 @@
       "description": "Entity extension data with custom attributes added to the entity.",
       "$ref": "../../type/basic.json#/definitions/entityExtension"
     },
+    "deleted": {
+      "description": "When true the page is in the archive: readers, search and agents no longer get it, and it can be restored.",
+      "type": "boolean",
+      "default": false
+    },
     "processingStatus": {
       "description": "Status of the most recent knowledge-pill extraction run on this article's body.",
       "$ref": "#/definitions/pageProcessingStatus"

@@ -28,6 +28,13 @@ import {
   FileType,
 } from '../components/BlockEditor/BlockEditor.interface';
 import AdmonitionNode from '../components/BlockEditor/Extensions/AdmonitionNode';
+import {
+  AgentNote,
+  CatalogItem,
+  RuleBlock,
+  ToggleBlock,
+  VerifiedQuery,
+} from '../components/BlockEditor/Extensions/ArticleBlocks/ArticleBlocks';
 import BlockAndDragDrop from '../components/BlockEditor/Extensions/BlockAndDragDrop/BlockAndDragDrop';
 import { Callout } from '../components/BlockEditor/Extensions/Callout/Callout';
 import CodeBlockWithCopy from '../components/BlockEditor/Extensions/CodeBlock/CodeBlockWithCopy';
@@ -161,6 +168,11 @@ export class BlockEditorExtensionsClassBase {
         mode: 'deepest',
       }),
       Callout,
+      RuleBlock,
+      AgentNote,
+      ToggleBlock,
+      VerifiedQuery,
+      CatalogItem,
     ];
   }
 

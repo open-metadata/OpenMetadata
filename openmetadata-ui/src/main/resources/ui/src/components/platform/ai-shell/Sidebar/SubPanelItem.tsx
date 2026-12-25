@@ -34,15 +34,19 @@ export interface SubPanelItemProps {
 }
 
 type SubPanelItemRowProps = Omit<SubPanelItemProps, 'tree'> & {
-  hasTree: boolean;
+  /** The row's controls take the place of its count while the row is in use. */
+  hasActions?: boolean;
 };
+
+const COUNT_WITH_ACTIONS =
+  'tw:group-hover/menu-row:opacity-0 tw:group-focus-within/menu-row:opacity-0 tw:[@media(hover:none)]:opacity-0';
 
 const SubPanelItemRow: FC<SubPanelItemRowProps> = ({
   item,
   isActive,
   count,
   href,
-  hasTree,
+  hasActions = false,
   onAction,
 }) => {
   const { t } = useTranslation();
@@ -51,7 +55,6 @@ const SubPanelItemRow: FC<SubPanelItemRowProps> = ({
   const className = classNames(
     'ask-sub-panel__item tw:max-md:h-auto! tw:max-md:min-h-8!',
     {
-      'tw:min-w-0 tw:flex-1': hasTree,
       'ask-sub-panel__item--active': isActive,
       'ask-sub-panel__item--emphasized': item.emphasized,
     }
@@ -67,7 +70,10 @@ const SubPanelItemRow: FC<SubPanelItemRowProps> = ({
         {label}
       </span>
       {isNumber(count) ? (
-        <Badge color={item.badgeColor ?? 'gray'} size="sm">
+        <Badge
+          className={classNames({ [COUNT_WITH_ACTIONS]: hasActions })}
+          color={item.badgeColor ?? 'gray'}
+          size="sm">
           {count}
         </Badge>
       ) : null}
@@ -103,11 +109,10 @@ const SubPanelItem: FC<SubPanelItemProps> = ({ tree, ...rowProps }) => {
 
   return tree ? (
     <li>
-      <div className="tw:group/menu-row tw:flex tw:items-center tw:gap-0.5">
-        <SubPanelItemRow hasTree {...rowProps} />
-        {tree.actions}
+      <div className="tw:group/menu-row tw:relative">
         <ButtonUtility
           aria-expanded={tree.isOpen}
+          className="tw:absolute tw:top-1/2 tw:-left-3.5 tw:-translate-y-1/2"
           data-testid={`ask-sub-panel-item-${item.key}-toggle`}
           icon={tree.isOpen ? ChevronDown : ChevronRight}
           size="xs"
@@ -117,12 +122,22 @@ const SubPanelItem: FC<SubPanelItemProps> = ({ tree, ...rowProps }) => {
           type="button"
           onClick={tree.onToggle}
         />
+        <SubPanelItemRow
+          {...rowProps}
+          hasActions={Boolean(tree.actions)}
+          isActive={rowProps.isActive && !tree.hasActiveRow}
+        />
+        {tree.actions ? (
+          <span className="tw:absolute tw:inset-y-0 tw:right-2 tw:flex tw:items-center">
+            {tree.actions}
+          </span>
+        ) : null}
       </div>
       {tree.isOpen ? <div className="tw:pt-1.5">{tree.content}</div> : null}
     </li>
   ) : (
     <li>
-      <SubPanelItemRow {...rowProps} hasTree={false} />
+      <SubPanelItemRow {...rowProps} />
     </li>
   );
 };

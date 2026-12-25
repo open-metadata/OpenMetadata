@@ -12,7 +12,6 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useMemo, useState } from 'react';
-import { FOLDER_PAGE_SIZE } from '../../../../constants/ContextCenter.constants';
 import {
   KnowledgePage,
   PageHierarchy,
@@ -26,7 +25,9 @@ import {
 import {
   getPinnedPageFqn,
   isFolderPage,
-  MENU_TREE_LEVEL_SIZE,
+  MENU_ARTICLES_SIZE,
+  MENU_FOLDERS_SIZE,
+  MENU_MORE_FOLDERS_SIZE,
   PageLevelScope,
 } from '../../../../utils/ContextCenterMenuUtils';
 import { CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY } from '../../../../utils/ContextCenterQueryKeys';
@@ -43,6 +44,12 @@ const toTreePage = (page: KnowledgePage): PageHierarchy => ({
 
 const NO_PAGES: PageHierarchy[] = [];
 
+/** How many articles and quick links are somewhere under a page. */
+export const getArticleCountQuery = (scope: PageLevelScope) => ({
+  queryKey: [...CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY, 'count', scope],
+  queryFn: () => getArticleCount(scope),
+});
+
 interface PageLevel {
   folders: PageHierarchy[];
   /** The first few articles and quick links. */
@@ -50,14 +57,18 @@ interface PageLevel {
   /** How many articles the level's link leads to: nested ones too, folders not. */
   articleCount: number;
   hasMoreArticles: boolean;
-  hasMoreFolders: boolean;
+  /** How many folders are not shown yet. */
+  hiddenFolderCount: number;
+  /** Whether folders past the first few are shown, so they can be put away again. */
+  showsMoreFolders: boolean;
   isLoading: boolean;
-  showMoreFolders: () => void;
+  onShowMoreFolders: () => void;
+  onShowFewerFolders: () => void;
 }
 
-/** Folders of a level, a page at a time; the Articles list leaves them out, so all must be reachable. */
+/** Folders of a level; the Articles list leaves them out, so all must be reachable from here. */
 const useLevelFolders = (scope: PageLevelScope, holdsFolders: boolean) => {
-  const [limit, setLimit] = useState(FOLDER_PAGE_SIZE);
+  const [limit, setLimit] = useState(MENU_FOLDERS_SIZE);
   const { data, isLoading } = useQuery({
     queryKey: [
       ...CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY,
@@ -76,10 +87,12 @@ const useLevelFolders = (scope: PageLevelScope, holdsFolders: boolean) => {
     folders,
     folderTotal: data?.paging.total ?? 0,
     isLoading,
-    showMoreFolders: useCallback(
-      () => setLimit((current) => current + FOLDER_PAGE_SIZE),
+    showsMoreFolders: limit > MENU_FOLDERS_SIZE,
+    onShowMoreFolders: useCallback(
+      () => setLimit((current) => current + MENU_MORE_FOLDERS_SIZE),
       []
     ),
+    onShowFewerFolders: useCallback(() => setLimit(MENU_FOLDERS_SIZE), []),
   };
 };
 
@@ -92,31 +105,34 @@ export const usePageLevel = (
   activeChain: string[],
   holdsFolders: boolean
 ): PageLevel => {
-  const { folders, folderTotal, showMoreFolders, ...folderQuery } =
-    useLevelFolders(scope, holdsFolders);
+  const {
+    folders,
+    folderTotal,
+    isLoading: isLoadingFolders,
+    ...moreFolders
+  } = useLevelFolders(scope, holdsFolders);
   const { data: level, isLoading: isLoadingPages } = useQuery({
     queryKey: [...CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY, 'level', scope],
-    // Folders are mixed in with the articles here, so room is left for a page of them.
+    // Folders are mixed in with the articles here, so room is left for many of them.
     queryFn: () =>
       getPageTreeLevel({
         ...scope,
-        limit: MENU_TREE_LEVEL_SIZE + (holdsFolders ? FOLDER_PAGE_SIZE : 0),
+        limit: MENU_ARTICLES_SIZE + (holdsFolders ? MENU_MORE_FOLDERS_SIZE : 0),
       }),
   });
-  const isLoading = isLoadingPages || folderQuery.isLoading;
+  const isLoading = isLoadingPages || isLoadingFolders;
   const articles = useMemo(
     () =>
       (level?.data ?? NO_PAGES)
         .filter((page) => !isFolderPage(page))
-        .slice(0, MENU_TREE_LEVEL_SIZE),
+        .slice(0, MENU_ARTICLES_SIZE),
     [level]
   );
   const levelArticleTotal = (level?.paging.total ?? 0) - folderTotal;
   const hasMoreArticles = levelArticleTotal > articles.length;
 
   const { data: articleCount = levelArticleTotal } = useQuery({
-    queryKey: [...CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY, 'count', scope],
-    queryFn: () => getArticleCount(scope),
+    ...getArticleCountQuery(scope),
     enabled: !isLoading && hasMoreArticles,
   });
 
@@ -144,8 +160,8 @@ export const usePageLevel = (
     articles: [...articles, ...pinned.filter((page) => !isFolderPage(page))],
     articleCount,
     hasMoreArticles,
-    hasMoreFolders: folderTotal > folders.length,
+    hiddenFolderCount: Math.max(0, folderTotal - folders.length),
     isLoading,
-    showMoreFolders,
+    ...moreFolders,
   };
 };

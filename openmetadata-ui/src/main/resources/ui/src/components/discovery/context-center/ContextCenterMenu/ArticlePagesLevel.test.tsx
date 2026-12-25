@@ -61,6 +61,7 @@ describe('ArticlePagesLevel', () => {
               levelKey="articles"
               scope={{}}
               onCreateArticle={jest.fn()}
+              onCreateFolder={jest.fn()}
             />
           </Tree>
         </MemoryRouter>

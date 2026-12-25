@@ -1867,6 +1867,13 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
     detachConflictingDataProductsAfterDomainChange(assets, actor);
   }
 
+  /** Detaches, while the domain rule is on, the data products the moved items no longer match. */
+  void detachDataProductsOutsideDomains(List<EntityReference> moved, ChangeActor actor) {
+    if (RuleEngine.getInstance().isOperationEnabled(DATA_PRODUCT_DOMAIN_MATCH_OPERATION)) {
+      detachConflictingDataProductsAfterDomainChange(moved, actor);
+    }
+  }
+
   /** The data products an asset must drop to end up in {@code domainIds}, by {@link #conflicts}. */
   List<EntityReference> conflictingDataProducts(
       List<EntityReference> dataProducts, Set<UUID> domainIds) {

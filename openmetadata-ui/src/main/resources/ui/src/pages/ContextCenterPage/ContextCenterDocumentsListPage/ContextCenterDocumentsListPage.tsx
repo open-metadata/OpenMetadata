@@ -23,7 +23,6 @@ import DocumentTitle from '../../../components/common/DocumentTitle/DocumentTitl
 import ArticlesListToolbar from '../../../components/ContextCenter/ArticlesListToolbar/ArticlesListToolbar';
 import { useContextCenterPageLayout } from '../../../components/ContextCenter/ContextCenterLayout/useContextCenterPageLayout';
 import DocumentsEmptyState from '../../../components/ContextCenter/DocumentsView/DocumentsEmptyState';
-import { getDefaultQuickFilters } from '../../../components/ContextCenter/DocumentsView/documentsList.utils';
 import DocumentsView from '../../../components/ContextCenter/DocumentsView/DocumentsView.component';
 import UploadDocumentModal from '../../../components/ContextCenter/UploadDocumentModal/UploadDocumentModal.component';
 import DocumentDeleteModals from '../../../components/discovery/context-center/DocumentsList/DocumentDeleteModals';
@@ -40,6 +39,7 @@ import {
 } from '../../../components/discovery/context-center/DocumentsList/useDocumentsList';
 import ExploreQuickFilters from '../../../components/Explore/ExploreQuickFilters';
 import { LIST_PAGE_SIZE_OPTIONS } from '../../../constants/constants';
+import { DOCUMENTS_LIST_QUICK_FILTER_FIELDS } from '../../../constants/ContextCenter.constants';
 import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
 import { ResourceEntity } from '../../../enums/permissions.enum';
 import { SearchIndex } from '../../../enums/search.enum';
@@ -54,6 +54,12 @@ import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
 
 const SEARCH_DEBOUNCE_MS = 300;
+
+const getDefaultQuickFilters = (): ExploreQuickFilterField[] =>
+  DOCUMENTS_LIST_QUICK_FILTER_FIELDS.map((field) => ({
+    ...field,
+    singleSelect: false,
+  }));
 
 const useDocumentPermissions = () => {
   const { permissions } = usePermissionProvider();

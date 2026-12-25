@@ -19,9 +19,13 @@ import { useTranslation } from 'react-i18next';
 import DeleteModal from '../../../components/common/DeleteModal/DeleteModal';
 import DocumentTitle from '../../../components/common/DocumentTitle/DocumentTitle';
 import ArchiveView from '../../../components/ContextCenter/ArchiveView/ArchiveView.component';
-import { ArchiveItem } from '../../../components/ContextCenter/ArchiveView/ArchiveView.interface';
+import {
+  ArchiveItem,
+  ArchiveItemType,
+} from '../../../components/ContextCenter/ArchiveView/ArchiveView.interface';
 import ContextCenterHeader from '../../../components/ContextCenter/ContextCenterHeader/ContextCenterHeader.component';
 import { useContextCenterPageLayout } from '../../../components/ContextCenter/ContextCenterLayout/useContextCenterPageLayout';
+import ArchivedArticles from '../../../components/discovery/context-center/ArticlesList/ArchivedArticles';
 import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
 import { ResourceEntity } from '../../../enums/permissions.enum';
@@ -66,6 +70,7 @@ const ContextCenterArchivePage: FC = () => {
   const [permissions, setPermissions] = useState<OperationPermission>(
     DEFAULT_ENTITY_PERMISSION
   );
+  const [kind, setKind] = useState<ArchiveItemType>('article');
   const [hasEverHadItems, setHasEverHadItems] = useState(false);
   const fetchGenerationRef = useRef(0);
   const isLoadingMoreRef = useRef(false);
@@ -250,6 +255,40 @@ const ContextCenterArchivePage: FC = () => {
     }
   }, [itemToDelete, t, handlePagingChange]);
 
+  const renderDocuments = () => (
+    <>
+      {(hasEverHadItems || items.length > 0) && (
+        <div className="tw:pb-5">
+          <Tabs
+            className="tw:w-max"
+            selectedKey={activeFilter}
+            onSelectionChange={(key) => handleFilterChange(key as FilterKey)}>
+            <Tabs.List
+              className="tw:gap-2"
+              items={filterTabItems}
+              type="button-brand">
+              {(tab) => (
+                <Tabs.Item {...tab} className={getFilterTabClassName} />
+              )}
+            </Tabs.List>
+          </Tabs>
+        </div>
+      )}
+      <Card className="tw:flex tw:flex-col tw:flex-1 tw:min-h-0 tw:overflow-hidden">
+        <ArchiveView
+          canDelete={permissions?.Delete}
+          canRestore={canEditAll}
+          data={items}
+          isLoading={isLoading}
+          isLoadingMore={isLoadingMore}
+          onDelete={handleDeleteClick}
+          onRestore={handleRestore}
+          onScrollEnd={handleScrollEnd}
+        />
+      </Card>
+    </>
+  );
+
   return (
     <div
       className={`tw:flex tw:flex-col tw:w-full tw:h-full tw:overflow-hidden ${contextCenterClassBase.getPageContainerClassName(
@@ -268,8 +307,12 @@ const ContextCenterArchivePage: FC = () => {
               },
             ]}
             hasPermission={permissions?.Create}
-            subtitle={t('label.view-archived-document-plural')}
-            title={t('label.archive-plural')}
+            subtitle={t(
+              isAiMode
+                ? 'message.archive-description'
+                : 'label.view-archived-document-plural'
+            )}
+            title={t(isAiMode ? 'label.archive' : 'label.archive-plural')}
           />
         </PageLayout.Header>
         <PageLayout.Content
@@ -277,37 +320,33 @@ const ContextCenterArchivePage: FC = () => {
             'tw:flex tw:flex-col tw:min-h-0',
             pageLayoutClassNames.content
           )}>
-          {(hasEverHadItems || items.length > 0) && (
-            <div className="tw:pb-5">
-              <Tabs
-                className="tw:w-max"
-                selectedKey={activeFilter}
-                onSelectionChange={(key) =>
-                  handleFilterChange(key as FilterKey)
-                }>
-                <Tabs.List
-                  className="tw:gap-2"
-                  items={filterTabItems}
-                  type="button-brand">
-                  {(tab) => (
-                    <Tabs.Item {...tab} className={getFilterTabClassName} />
-                  )}
-                </Tabs.List>
-              </Tabs>
-            </div>
-          )}
-          <Card className="tw:flex tw:flex-col tw:flex-1 tw:min-h-0 tw:overflow-hidden">
-            <ArchiveView
-              canDelete={permissions?.Delete}
+          {isAiMode ? (
+            <Tabs
+              className="tw:mb-3 tw:w-max"
+              data-testid="archive-kinds"
+              selectedKey={kind}
+              onSelectionChange={(key) => setKind(key as ArchiveItemType)}>
+              <Tabs.List
+                className="tw:gap-2"
+                items={[
+                  { id: 'article', label: t('label.article-plural') },
+                  { id: 'document', label: t('label.document-plural') },
+                ]}
+                type="button-brand">
+                {(tab) => (
+                  <Tabs.Item {...tab} className={getFilterTabClassName} />
+                )}
+              </Tabs.List>
+            </Tabs>
+          ) : null}
+          {isAiMode && kind === 'article' ? (
+            <ArchivedArticles
+              canDelete={Boolean(permissions?.Delete)}
               canRestore={canEditAll}
-              data={items}
-              isLoading={isLoading}
-              isLoadingMore={isLoadingMore}
-              onDelete={handleDeleteClick}
-              onRestore={handleRestore}
-              onScrollEnd={handleScrollEnd}
             />
-          </Card>
+          ) : (
+            renderDocuments()
+          )}
         </PageLayout.Content>
       </PageLayout>
 

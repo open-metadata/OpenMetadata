@@ -1,0 +1,24 @@
+{
+  "$id": "https://open-metadata.org/schema/api/data/articleDraft.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ArticleDraft",
+  "description": "The first draft of an article, which an agent wrote and nobody has saved yet.",
+  "javaType": "org.openmetadata.schema.api.data.ArticleDraft",
+  "type": "object",
+  "properties": {
+    "title": {
+      "description": "Title of the article.",
+      "type": "string"
+    },
+    "markdown": {
+      "description": "Text of the article. It names the catalog items it shows by fully qualified name.",
+      "type": "string"
+    },
+    "sources": {
+      "description": "The tables, metrics and glossary terms the agent could draw on.",
+      "$ref": "../../type/entityReferenceList.json"
+    }
+  },
+  "required": ["title", "markdown", "sources"],
+  "additionalProperties": false
+}

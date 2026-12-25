@@ -1,0 +1,26 @@
+# Articles are archived before they are deleted for good
+
+- **Status:** Accepted
+- **Revisions:** v1 2026-12-25 (initial)
+- **Deciders:** Sriharsha Chintalapani
+- **Guard:** `KnowledgePageArchiveIT`
+- **Related:** ADR:2026-12-24-article-text-is-drafted-and-reviewed-beside-the-article
+
+## Context
+Deleting an article removed it and everything under it at once. The Context Center design moves it to the
+archive instead, where it can be restored or deleted for good, as documents already can. Pages had no
+`deleted` property, and callers of the API and SDK rely on a delete being permanent.
+
+## Decision
+- **Pages can be soft-deleted**: `page.json` has `deleted`, and archiving or restoring an article does the
+  same to the pages under it.
+- **The page endpoints keep `hardDelete=true` as their default**, unlike other entities. A caller that says
+  nothing still deletes for good; the AI-mode article page sends `hardDelete=false`.
+- **Folders and quick links are still deleted for good**: a folder can only be deleted while it is empty, and
+  a quick link holds nothing to bring back.
+- **An archived article is left out of lists, search, counts and what agents read** unless the caller asks
+  for deleted pages.
+
+## Consequences
+A caller that already sent `hardDelete=false` now archives. The 2.2.0 migration gives stored pages
+`deleted: false`, because MySQL's generated column is null without it and lists filter on that column.

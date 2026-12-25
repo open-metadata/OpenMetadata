@@ -1,0 +1,174 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+import type { Mark, Node as DocumentNode } from '@tiptap/pm/model';
+import { Anchor } from '../../../../generated/entity/feed/inlineReview';
+
+/** How much text around the words is kept to tell two equal quotes apart. */
+const CONTEXT_LENGTH = 40;
+/** Stands for the edge between two blocks, so a quote never matches across one by accident. */
+const BLOCK_BREAK = '\n';
+/** Stands for something in the text that is not text, such as an image. */
+const NOT_TEXT = '\uFFFC';
+
+export interface TextRange {
+  from: number;
+  to: number;
+}
+
+interface DocumentText {
+  text: string;
+  /** The document position of each character of `text`. */
+  positions: number[];
+}
+
+const readText = (doc: DocumentNode): DocumentText => {
+  let text = '';
+  const positions: number[] = [];
+  const add = (value: string, position: number) => {
+    for (let index = 0; index < value.length; index++) {
+      positions.push(position + index);
+    }
+    text += value;
+  };
+  doc.descendants((node, position) => {
+    if (node.isText) {
+      add(node.text ?? '', position);
+    } else if (node.isTextblock) {
+      add(BLOCK_BREAK, position);
+    } else if (node.isInline && node.isLeaf) {
+      add(NOT_TEXT, position);
+    }
+  });
+
+  return { text, positions };
+};
+
+const countSharedEnd = (left: string, right: string): number => {
+  const limit = Math.min(left.length, right.length);
+  let count = 0;
+  while (count < limit && left.at(-1 - count) === right.at(-1 - count)) {
+    count++;
+  }
+
+  return count;
+};
+
+const countSharedStart = (left: string, right: string): number => {
+  const limit = Math.min(left.length, right.length);
+  let count = 0;
+  while (count < limit && left[count] === right[count]) {
+    count++;
+  }
+
+  return count;
+};
+
+const findAll = (text: string, quote: string): number[] => {
+  const starts: number[] = [];
+  let start = text.indexOf(quote);
+  while (start >= 0) {
+    starts.push(start);
+    start = text.indexOf(quote, start + 1);
+  }
+
+  return starts;
+};
+
+/** The place between two texts, for a suggestion that only adds words. */
+const findGaps = (text: string, prefix: string, suffix: string): number[] =>
+  prefix || suffix
+    ? findAll(text, prefix + suffix).map((start) => start + prefix.length)
+    : [];
+
+const toRange = (
+  { positions }: DocumentText,
+  start: number,
+  length: number
+): TextRange | undefined => {
+  if (length > 0) {
+    return {
+      from: positions[start],
+      to: positions[start + length - 1] + 1,
+    };
+  }
+  const before = positions[start - 1];
+
+  return before === undefined
+    ? undefined
+    : { from: before + 1, to: before + 1 };
+};
+
+/**
+ * Finds the words of a comment or suggestion. Where they appear more than once, the text around
+ * them decides; if that does not tell two places apart, none is returned, because a change
+ * accepted in the wrong place is worse than one shown without its place.
+ */
+export const locateAnchor = (
+  doc: DocumentNode,
+  { quote, prefix = '', suffix = '' }: Anchor
+): TextRange | undefined => {
+  const content = readText(doc);
+  const starts = quote
+    ? findAll(content.text, quote)
+    : findGaps(content.text, prefix, suffix);
+  const scored = starts
+    .map((start) => ({
+      start,
+      score:
+        countSharedEnd(content.text.slice(0, start), prefix) +
+        countSharedStart(content.text.slice(start + quote.length), suffix),
+    }))
+    .sort((left, right) => right.score - left.score);
+  const [best, next] = scored;
+  const isCertain = Boolean(best) && best.score !== next?.score;
+
+  return isCertain ? toRange(content, best.start, quote.length) : undefined;
+};
+
+/** Describes a place in the text so that it can be found again after an edit. */
+export const createAnchor = (
+  doc: DocumentNode,
+  { from, to }: TextRange
+): Anchor => {
+  const { text, positions } = readText(doc);
+  const firstAtOrAfter = (position: number) => {
+    const index = positions.findIndex((value) => value >= position);
+
+    return index < 0 ? text.length : index;
+  };
+  const start = firstAtOrAfter(from);
+  const end = Math.max(start, firstAtOrAfter(to));
+
+  return {
+    quote: text.slice(start, end),
+    prefix: text.slice(Math.max(0, start - CONTEXT_LENGTH), start),
+    suffix: text.slice(end, end + CONTEXT_LENGTH),
+  };
+};
+
+/**
+ * The formatting new words get in place of a range: that of the words they replace. Words that are
+ * only added take a format when both of their neighbours have it.
+ */
+export const getReplacementMarks = (
+  doc: DocumentNode,
+  { from, to }: TextRange
+): readonly Mark[] => {
+  const start = doc.resolve(from);
+  const after = start.nodeAfter?.marks ?? [];
+
+  return from === to
+    ? (start.nodeBefore?.marks ?? []).filter((mark) => mark.isInSet(after))
+    : after;
+};

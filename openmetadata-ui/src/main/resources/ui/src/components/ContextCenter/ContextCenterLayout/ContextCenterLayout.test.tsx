@@ -13,7 +13,7 @@
 
 import { render, screen } from '@testing-library/react';
 import { act, PropsWithChildren } from 'react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 
 // The modals pull their own permissions, drives, and form stacks; stub them so
 // the layout's intent wiring stays the only thing under test.
@@ -51,7 +51,7 @@ jest.mock('../../../hooks/useApplicationStore', () => ({
 }));
 
 jest.mock('../../../utils/ContextCenterPureUtils', () => ({
-  createArticleKnowledgePage: jest.fn(),
+  createQuickLinkKnowledgePage: jest.fn(),
 }));
 
 // The layout re-claims its intent listeners when its kept-alive route becomes
@@ -64,7 +64,6 @@ jest.mock('../../platform/ai-shell/context/useRouteActivation', () => ({
   },
 }));
 
-import { createArticleKnowledgePage } from '../../../utils/ContextCenterPureUtils';
 import { Intent } from '../../platform/ai-shell/AppModule.types';
 import { emitIntent, useIntent } from '../../platform/ai-shell/useIntent';
 import ContextCenterLayout from './ContextCenterLayout';
@@ -79,18 +78,21 @@ const IntentProbe = ({ handler }: { handler: () => void }) => {
   return null;
 };
 
+const Pathname = () => (
+  <div data-testid="pathname">{useLocation().pathname}</div>
+);
+
 const renderLayout = () =>
   render(
     <MemoryRouter>
       <ContextCenterLayout>
         <div data-testid="child-content">Test Content</div>
       </ContextCenterLayout>
+      <Pathname />
     </MemoryRouter>
   );
 
-const articleSpy = createArticleKnowledgePage as jest.MockedFunction<
-  typeof createArticleKnowledgePage
->;
+const NEW_ARTICLE_PATH = '/context-center/new-article';
 
 describe('ContextCenterLayout', () => {
   it('renders children', () => {
@@ -123,15 +125,14 @@ describe('ContextCenterLayout', () => {
     );
   });
 
-  it('creates an article on the CreateArticle intent', () => {
+  it('opens the New article page on the CreateArticle intent', () => {
     renderLayout();
 
     act(() => {
       emitIntent(Intent.CreateArticle);
     });
 
-    expect(articleSpy).toHaveBeenCalledTimes(1);
-    expect(articleSpy).toHaveBeenCalledWith('user-1', expect.any(Function));
+    expect(screen.getByTestId('pathname')).toHaveTextContent(NEW_ARTICLE_PATH);
   });
 
   it('opens the quick-link modal on the AddQuickLink intent', () => {
@@ -173,7 +174,9 @@ describe('ContextCenterLayout', () => {
       'data-open',
       'false'
     );
-    expect(articleSpy).not.toHaveBeenCalled();
+    expect(screen.getByTestId('pathname')).not.toHaveTextContent(
+      NEW_ARTICLE_PATH
+    );
 
     // The route becomes visible again: the layout re-claims all three slots.
     act(() => {
@@ -196,7 +199,6 @@ describe('ContextCenterLayout', () => {
       'data-open',
       'true'
     );
-    expect(articleSpy).toHaveBeenCalledTimes(1);
-    expect(articleSpy).toHaveBeenCalledWith('user-1', expect.any(Function));
+    expect(screen.getByTestId('pathname')).toHaveTextContent(NEW_ARTICLE_PATH);
   });
 });

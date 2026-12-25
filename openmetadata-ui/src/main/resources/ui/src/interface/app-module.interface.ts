@@ -94,7 +94,9 @@ export interface SubNavItem {
 export interface SubNavItemTree {
   isOpen: boolean;
   onToggle: () => void;
-  /** Controls at the end of the item's row, such as its + button. */
+  /** The page being shown is a row of this tree, which is marked instead of the item. */
+  hasActiveRow?: boolean;
+  /** Controls that take the place of the item's count while its row is in use, such as its + button. */
   actions?: ReactNode;
   /** The tree, rendered under the item while it is open. */
   content: ReactNode;

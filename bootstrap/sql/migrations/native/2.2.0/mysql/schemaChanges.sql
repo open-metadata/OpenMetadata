@@ -195,3 +195,28 @@ SET @rdf_live_write_queue_lane_ddl = (
 PREPARE rdf_live_write_queue_lane_stmt FROM @rdf_live_write_queue_lane_ddl;
 EXECUTE rdf_live_write_queue_lane_stmt;
 DEALLOCATE PREPARE rdf_live_write_queue_lane_stmt;
+
+-- Unpublished text of an entity, one row each. The entity keeps its published text until the draft
+-- is published, so readers, search and agents never see a draft. `revision` changes with every save.
+-- ADR:2026-12-24-article-text-is-drafted-and-reviewed-beside-the-article
+CREATE TABLE IF NOT EXISTS content_draft (
+  entityId VARCHAR(36) NOT NULL,
+  entityType VARCHAR(256) NOT NULL,
+  revision VARCHAR(36) NOT NULL,
+  json JSON NOT NULL,
+  PRIMARY KEY (entityId)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- Comments on, and suggested changes to, the text of an entity. They are kept beside the text and
+-- not inside it, so an open suggestion never changes what is published.
+-- ADR:2026-12-24-article-text-is-drafted-and-reviewed-beside-the-article
+CREATE TABLE IF NOT EXISTS inline_review (
+  id VARCHAR(36) NOT NULL,
+  entityId VARCHAR(36) NOT NULL,
+  entityType VARCHAR(256) NOT NULL,
+  status VARCHAR(16) NOT NULL,
+  createdAt BIGINT NOT NULL,
+  json JSON NOT NULL,
+  PRIMARY KEY (id),
+  KEY inline_review_entity_index (entityId, status, createdAt)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

@@ -10,10 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import {
-  File06 as Articles,
-  Lock01 as Lock,
-} from '@openmetadata/ui-core-components/icons';
+import { File06 as Articles } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import { compare } from 'fast-json-patch';
 import { cloneDeep, debounce, isEqual, isNil, isUndefined } from 'lodash';
@@ -101,9 +98,9 @@ import { useRequiredParams } from '../../../utils/useRequiredParams';
 import { withSuspenseFallback } from '../../AppRouter/withSuspenseFallback';
 import { DomainMismatchAlert } from '../../common/DomainMismatchAlert/DomainMismatchAlert.component';
 import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
-import PermissionPlaceholder from '../../common/EmptyPlaceholder/PermissionPlaceholder';
 import KnowledgePageDetailRightPanel from '../KnowledgePageDetailRightPanel/KnowledgePageDetailRightPanel';
 import { TitleComponent } from '../TitleComponent/TitleComponent';
+import BlockedArticle from './BlockedArticle';
 import KnowledgePageDetailSkeleton from './KnowledgePageDetailSkeleton';
 
 const ThreadLinkDrawer = withSuspenseFallback(
@@ -1121,17 +1118,7 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
   }
 
   if (!hasViewPermission) {
-    return (
-      <div className="tw:relative tw:flex-1 tw:h-full">
-        <PermissionPlaceholder
-          description={t('message.no-access-placeholder', {
-            entity: t('label.view-entity', { entity: t('label.article') }),
-          })}
-          icon={<Lock />}
-          title={t('label.access-denied')}
-        />
-      </div>
-    );
+    return <BlockedArticle fqn={fqn} isRefused={!permissionsError} />;
   }
 
   if (!knowledgePage) {

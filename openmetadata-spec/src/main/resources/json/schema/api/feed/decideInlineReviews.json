@@ -1,0 +1,31 @@
+{
+  "$id": "https://open-metadata.org/schema/api/feed/decideInlineReviews.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DecideInlineReviews",
+  "description": "Resolve, accept, reject or reopen comments and suggestions.",
+  "javaType": "org.openmetadata.schema.api.feed.DecideInlineReviews",
+  "type": "object",
+  "properties": {
+    "ids": {
+      "description": "The comments and suggestions to decide.",
+      "type": "array",
+      "items": {
+        "$ref": "../../type/basic.json#/definitions/uuid"
+      },
+      "minItems": 1,
+      "maxItems": 1000
+    },
+    "status": {
+      "$ref": "../../entity/feed/inlineReview.json#/definitions/status"
+    },
+    "draft": {
+      "description": "The text after the decision. Needed when accepting a suggestion, or undoing that, because both change the text.",
+      "$ref": "../data/saveContentDraft.json"
+    }
+  },
+  "required": [
+    "ids",
+    "status"
+  ],
+  "additionalProperties": false
+}

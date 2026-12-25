@@ -115,17 +115,22 @@ const matchesText = (
       .some((held) => (isPrefix ? held.startsWith(wanted) : held === wanted));
   });
 
+/** The clause inside a `nested` one; the documents here hold their objects as they are. */
+const unnested = (clause: unknown): unknown =>
+  (Object(clause) as { nested?: { query: unknown } }).nested?.query ?? clause;
+
 /**
  * Whether `doc` matches a query clause of the shapes Explore sends: `bool`
  * (must / should / must_not), `term`, `match` (on keyword and boolean fields,
- * where it is a `term`), `prefix`, `wildcard`, `exists` and `ids`. Terms,
+ * where it is a `term`), `prefix`, `wildcard`, `exists`, `ids` and `nested`
+ * (around one of them). Terms,
  * prefixes and wildcards compare case-insensitively, as the index's lowercase
  * keyword normalizer does. No clause matches everything; any other shape
  * throws, so a test never passes on a filter this matcher cannot read.
  */
 export const matchesClause = (doc: unknown, clause: unknown): boolean => {
   const { term, match, prefix, wildcard, exists, ids, bool } = Object(
-    clause
+    unnested(clause)
   ) as {
     term?: Record<string, unknown>;
     match?: Record<string, unknown>;

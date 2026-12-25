@@ -1370,6 +1370,7 @@
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/Worksheet*",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/Folder*",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/ContextFile*",
+        "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/ContainerDomains*",
         "openmetadata-service/src/main/resources/json/data/directory/**",
         "openmetadata-service/src/main/resources/json/data/file/**",
         "openmetadata-service/src/main/resources/json/data/spreadsheet/**",
@@ -1386,6 +1387,7 @@
         "Spreadsheet*IT",
         "Worksheet*IT",
         "DriveService*IT",
+        "org/openmetadata/it/catalog/drives/**",
         "org/openmetadata/it/drive/**",
         "org/openmetadata/it/attachments/**"
       ]
@@ -1399,9 +1401,14 @@
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/docstore/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/knowledge/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/learning/**",
+        "openmetadata-service/src/main/java/org/openmetadata/service/resources/authoring/**",
+        "openmetadata-service/src/main/java/org/openmetadata/service/authoring/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/docstore/**",
+        "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/ContentDraft*",
+        "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/InlineReview*",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/Document*",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/Knowledge*",
+        "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/ContainerDomains*",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/LearningResource*",
         "openmetadata-service/src/main/resources/json/data/document/**",
         "openmetadata-service/src/main/resources/json/data/learningResource/**",
@@ -1412,7 +1419,12 @@
         "openmetadata-spec/src/main/resources/json/schema/entity/data/article.json",
         "openmetadata-spec/src/main/resources/json/schema/entity/data/page*.json",
         "openmetadata-spec/src/main/resources/json/schema/entity/data/quickLink.json",
-        "openmetadata-spec/src/main/resources/json/schema/api/data/createPage.json"
+        "openmetadata-spec/src/main/resources/json/schema/api/data/createPage.json",
+        "openmetadata-spec/src/main/resources/json/schema/api/data/*ContentDraft.json",
+        "openmetadata-spec/src/main/resources/json/schema/type/contentDraft.json",
+        "openmetadata-spec/src/main/resources/json/schema/entity/feed/inlineReview.json",
+        "openmetadata-spec/src/main/resources/json/schema/api/feed/*InlineReview*.json",
+        "openmetadata-spec/src/main/resources/json/schema/api/feed/inlineReviewDecision.json"
       ],
       "tests": [
         "*DocStore*IT",

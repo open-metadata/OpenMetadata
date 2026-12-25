@@ -1,0 +1,40 @@
+# Context Center content is written into its container's domain
+
+- **Status:** Accepted
+- **Revisions:** v1 2026-12-24 (initial)
+- **Deciders:** Sriharsha Chintalapani
+- **Guard:** `KnowledgePageDomainIT`, `ContextFileDomainIT`
+- **Related:** ADR:2026-10-21-domain-moves-are-authorized-in-the-write-pipeline,
+  ADR:2026-11-03-a-create-is-authorized-against-its-stored-container,
+  ADR:2026-11-03-a-reference-list-names-only-entities-the-caller-may-view,
+  ADR:2026-12-04-rbac-preferences-hold-one-enforcement-toggle-per-surface
+
+## Context
+Articles, document folders, files and memories sit in containers, but none of them took the
+container's domain. A file uploaded to a Finance folder had no domain, and content without a domain
+is open to everyone. The Context Center menu and the Articles list are read from the search index,
+which applies policies only while an admin has switched enforcement on for search, so by default they
+name articles of domains the reader is not in.
+
+## Decision
+- **Written, not inherited.** An article, sub-article, folder or file is given its container's
+  domains when it is created or moved, over any the request names. A container without a domain
+  changes nothing. Reads do not inherit: content without a domain stays visible to everyone, also
+  inside a container that has one, and an upgrade changes no existing content.
+- **Contents follow.** When a container's domain changes, everything below it that held exactly the
+  old domain moves too, with the memories of those articles and files, archived content included. An
+  item with no domain or another one stays, and so does what is below it. Clearing a container's
+  domain moves nothing, because it would open the whole subtree.
+- **Moves are authorized.** Creating in, or moving to, a container needs access to its domain.
+- **Enforcement follows the platform's toggles.** The menu and the filtered lists are search reads,
+  so they apply policies while the search toggle is on, as every other search read does. There is no
+  exception for Context Center; the settings page warns while the toggle is off.
+- **The menu and lists do not show domains.** They list what the reader may open; an item's domain is
+  in its details.
+- **A container the reader may not view is not named** as the `parent` or `folder` of an item they may.
+
+## Consequences
+Giving a domain to a folder that had none does not restrict what is already inside it. A fully
+qualified name still contains the names of its containers, as it does for tables. A new kind of
+Context Center content must be added to `ContainerDomains`. Revisit if content without a domain
+should ever be hidden by default.

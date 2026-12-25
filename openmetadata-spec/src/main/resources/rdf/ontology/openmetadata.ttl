@@ -4752,7 +4752,7 @@ om:isDeleted a rdf:Property ;
         om:MLModelService, om:McpServer, om:McpService, om:MessagingService, om:MetadataService,
         om:Metric, om:MetricGroup, om:NotificationTemplate, om:Ontology, om:OntologyAxiom,
         om:OntologyChangeSet, om:OntologyConcept, om:OntologyProperty, om:OntologyRelease,
-        om:OntologyShape, om:Pipeline, om:PipelineService, om:Policy, om:PromptTemplate,
+        om:OntologyShape, om:Page, om:Pipeline, om:PipelineService, om:Policy, om:PromptTemplate,
         om:RelationshipType, om:Report, om:Role, om:SearchIndex, om:SearchService,
         om:SecurityService, om:Spreadsheet, om:StorageService, om:StoredProcedure, om:Table, om:Tag,
         om:Team, om:TestConnectionDefinition, om:Topic, om:User, om:Workflow, om:Worksheet ;

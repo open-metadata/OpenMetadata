@@ -11302,7 +11302,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * EditDomains, evaluated on the entity as the write leaves it. Every way of writing an entity
    * calls this before the write is stored or held for approval. A system write is not checked.
    */
-  private void authorizeDomainWrite(
+  protected final void authorizeDomainWrite(
       final T original, final T updated, final ChangeActor actor, final Edit.Kind kind) {
     final List<EntityReference> written =
         checksDomainsWrittenBy(actor) ? domainsWrittenBy(original, updated, actor, kind) : null;

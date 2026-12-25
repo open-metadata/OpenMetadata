@@ -107,3 +107,9 @@ WHERE configType = 'mcpConfiguration'
        OR JSON_CONTAINS_PATH(deployment_snapshot, 'one',
             '$.values.connectTimeout', '$.values.readTimeout',
             '$.meta.previousStored.connectTimeout', '$.meta.previousStored.readTimeout'));
+
+-- A page can be archived since 2.2.0. Pages stored before say nothing about it, which MySQL reads as
+-- neither archived nor live, and lists would leave them out.
+UPDATE knowledge_center
+SET json = JSON_SET(json, '$.deleted', FALSE)
+WHERE JSON_EXTRACT(json, '$.deleted') IS NULL;

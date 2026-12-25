@@ -19,14 +19,13 @@ import { PagePlacement } from '../../../../interface/knowledge-center.interface'
 import { getKnowledgePageByFqn } from '../../../../rest/knowledgeCenterAPI';
 import {
   getArticlesListScope,
-  getDomainNameFromFqn,
   isFolderPage,
 } from '../../../../utils/ContextCenterMenuUtils';
 import { CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY } from '../../../../utils/ContextCenterQueryKeys';
 import { getKnowledgePageName } from '../../../../utils/KnowledgePagePureUtils';
 import { getEncodedFqn } from '../../../../utils/StringUtils';
 
-/** What the Articles list is filtered to from the menu: a folder, a domain, or "no domain". */
+/** What the Articles list is filtered to from the menu: a folder, or an article with others under it. */
 export const useArticlesScope = () => {
   const { t } = useTranslation();
   const [searchParams] = useSearchParams();
@@ -49,31 +48,20 @@ export const useArticlesScope = () => {
   });
   const parentPage = scope.parent ? data : undefined;
 
-  let label: string | undefined;
-  if (parentPage) {
-    label = getKnowledgePageName(parentPage, t);
-  } else if (scope.domain) {
-    label = getDomainNameFromFqn(scope.domain);
-  } else if (scope.withoutDomain) {
-    label = t('label.no-domain');
-  }
-
   /** Where an article created from the filtered list goes. */
   const placement = useMemo<PagePlacement>(
     () =>
       parentPage
-        ? {
-            parent: { id: parentPage.id, type: EntityType.KNOWLEDGE_PAGE },
-            domainFqn: parentPage.domains?.[0]?.fullyQualifiedName,
-          }
-        : { domainFqn: scope.domain },
-    [parentPage, scope.domain]
+        ? { parent: { id: parentPage.id, type: EntityType.KNOWLEDGE_PAGE } }
+        : {},
+    [parentPage]
   );
 
   return {
     folder: parentPage && isFolderPage(parentPage) ? parentPage : undefined,
-    isScoped: Object.keys(scope).length > 0,
-    label,
+    label: parentPage ? getKnowledgePageName(parentPage, t) : undefined,
+    /** The page itself, whichever type it is. */
+    page: parentPage,
     placement,
     scope,
   };

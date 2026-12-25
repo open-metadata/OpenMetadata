@@ -1,0 +1,81 @@
+package org.openmetadata.service.authoring;
+
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+
+import java.util.List;
+import java.util.stream.Collectors;
+import lombok.extern.slf4j.Slf4j;
+import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.api.feed.CreateConversation;
+import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.Include;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.resources.feeds.MessageParser.EntityLink;
+import org.openmetadata.service.util.EntityUtil;
+import org.openmetadata.service.util.WebsocketNotificationHandler;
+
+/**
+ * Passes on a request for access from someone who can't open an entity to the people who can grant
+ * it, as a conversation that mentions them.
+ */
+@Slf4j
+public class AccessRequests {
+  private static final String REQUEST_FIELDS =
+      EntityUtil.addField(Entity.FIELD_OWNERS, Entity.FIELD_DOMAINS);
+
+  /**
+   * Sends the request. The caller is never told that the entity does not exist or has nobody to ask,
+   * because that would confirm what they are not allowed to see.
+   */
+  public void send(String entityType, String fqn, EntityReference asker, String reason) {
+    try {
+      EntityInterface entity =
+          Entity.getEntityByName(entityType, fqn, REQUEST_FIELDS, Include.NON_DELETED);
+      List<EntityReference> deciders = findDeciders(entity);
+      if (deciders.isEmpty()) {
+        LOG.warn("Nobody owns {} {} or its domain, so no one gets a request", entityType, fqn);
+      } else {
+        ask(entityType, entity, deciders, asker, reason);
+      }
+    } catch (EntityNotFoundException e) {
+      LOG.debug("Access requested to a {} that does not exist", entityType);
+    }
+  }
+
+  private static List<EntityReference> findDeciders(EntityInterface entity) {
+    return nullOrEmpty(entity.getOwners()) ? domainOwners(entity) : entity.getOwners();
+  }
+
+  private static List<EntityReference> domainOwners(EntityInterface entity) {
+    List<EntityReference> domains = listOrEmpty(entity.getDomains());
+    return domains.stream().map(AccessRequests::ownersOf).flatMap(List::stream).distinct().toList();
+  }
+
+  private static List<EntityReference> ownersOf(EntityReference domain) {
+    EntityInterface found = Entity.getEntity(domain, Entity.FIELD_OWNERS, Include.NON_DELETED);
+    return listOrEmpty(found.getOwners());
+  }
+
+  private static void ask(
+      String entityType,
+      EntityInterface entity,
+      List<EntityReference> deciders,
+      EntityReference asker,
+      String reason) {
+    CreateConversation request =
+        new CreateConversation()
+            .withAbout(new EntityLink(entityType, entity.getFullyQualifiedName()).getLinkString())
+            .withMessage(mention(deciders) + " " + reason);
+    WebsocketNotificationHandler.notifyMentioned(
+        Entity.getConversationRepository().createUnchecked(asker, request));
+  }
+
+  private static String mention(List<EntityReference> deciders) {
+    return deciders.stream()
+        .map(decider -> new EntityLink(decider.getType(), decider.getFullyQualifiedName()))
+        .map(EntityLink::getLinkString)
+        .collect(Collectors.joining(" "));
+  }
+}

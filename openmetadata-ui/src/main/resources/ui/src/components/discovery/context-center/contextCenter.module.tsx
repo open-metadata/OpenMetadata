@@ -66,6 +66,15 @@ const ContextCenterArticlesListPage = withSuspenseFallback(
   )
 );
 
+const ContextCenterNewArticlePage = withSuspenseFallback(
+  React.lazy(
+    () =>
+      import(
+        '../../../pages/ContextCenterPage/ContextCenterNewArticlePage/ContextCenterNewArticlePage'
+      )
+  )
+);
+
 const ContextCenterArticlesPage = withSuspenseFallback(
   React.lazy(
     () =>
@@ -185,6 +194,15 @@ export const contextCenterModule: AppModule = {
       element: (
         <ContextCenterLayout>
           <ContextCenterArticlesListPage />
+        </ContextCenterLayout>
+      ),
+      position: RoutePosition.APP,
+    },
+    {
+      path: ROUTES.CONTEXT_CENTER_NEW_ARTICLE,
+      element: (
+        <ContextCenterLayout>
+          <ContextCenterNewArticlePage />
         </ContextCenterLayout>
       ),
       position: RoutePosition.APP,

@@ -80,14 +80,14 @@ export type CreateKnowledgePage = Pick<
   | 'relatedEntities'
   | 'parent'
 > & {
-  /** Fully qualified names of the domains the page is created in. */
+  /** Fully qualified names; a page under another one takes its domain instead. */
   domains?: string[];
 };
 
-/** Where a new page goes: under a parent page, in a domain, or neither. */
+/** Where a new page goes: under a parent page, whose domain it then takes, or at the top in its own. */
 export interface PagePlacement {
   parent?: EntityReference;
-  domainFqn?: string;
+  domains?: string[];
 }
 
 export type KnowledgePagePutResponse = {

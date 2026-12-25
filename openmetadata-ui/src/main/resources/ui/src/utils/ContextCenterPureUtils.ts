@@ -14,7 +14,7 @@
 import { AxiosError } from 'axios';
 import cryptoRandomString from 'crypto-random-string-with-promisify-polyfill';
 import { Operation } from 'fast-json-patch';
-import { isNull, isUndefined } from 'lodash';
+import { isNull, isUndefined, noop } from 'lodash';
 import { MemorySortBy } from '../components/ContextCenter/MemoriesView/MemoriesView.interface';
 import type { QuickLinkFormModalFormData } from '../components/KnowledgeCenter/QuickLinkFormModal/QuickLinkFormModal';
 import { CREATE_PAGE_HASH } from '../constants/constants';
@@ -37,9 +37,14 @@ import type {
 import { PageType } from '../interface/knowledge-center.interface';
 import { queryClient } from '../queryClient';
 import { downloadDriveFile, listAssetsByFqn } from '../rest/assetAPI';
-import { postKnowledgePage } from '../rest/knowledgeCenterAPI';
+import { getContentDraft, saveContentDraft } from '../rest/contentDraftAPI';
+import {
+  deleteKnowledgePage,
+  postKnowledgePage,
+} from '../rest/knowledgeCenterAPI';
 import contextCenterClassBase from './ContextCenterClassBase';
 import {
+  CONTEXT_CENTER_ARCHIVE_COUNT_QUERY_KEY,
   CONTEXT_CENTER_ARTICLES_COUNT_QUERY_KEY,
   CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY,
 } from './ContextCenterQueryKeys';
@@ -127,19 +132,64 @@ export const fetchContextCenterDocuments = async (
   );
 };
 
-const getPlacementFields = (
-  placement: PagePlacement
-): Pick<CreateKnowledgePage, 'parent' | 'domains'> => ({
-  ...(placement.parent ? { parent: placement.parent } : {}),
-  ...(placement.domainFqn ? { domains: [placement.domainFqn] } : {}),
-});
-
 export const refreshArticleCountAndMenu = () => {
   queryClient.invalidateQueries({
     queryKey: CONTEXT_CENTER_ARTICLES_COUNT_QUERY_KEY,
   });
   queryClient.invalidateQueries({
     queryKey: CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY,
+  });
+  queryClient.invalidateQueries({
+    queryKey: CONTEXT_CENTER_ARCHIVE_COUNT_QUERY_KEY,
+  });
+};
+
+interface ArticleStart {
+  title?: string;
+  /** Saved as a draft: nobody has published it yet. */
+  content?: string;
+  placement?: PagePlacement;
+}
+
+const saveFirstDraft = async (id: string, content: string) => {
+  const { base } = await getContentDraft(EntityType.KNOWLEDGE_PAGE, id);
+  await saveContentDraft(EntityType.KNOWLEDGE_PAGE, id, { base, content });
+};
+
+/** Creates an article that belongs to the person, with the text it starts with, and opens it. */
+export const startArticle = async (
+  userId: string,
+  navigate: (to: { hash: string; pathname: string }) => void,
+  { title = '', content, placement }: ArticleStart
+): Promise<void> => {
+  const data: CreateKnowledgePage = {
+    description: '',
+    displayName: title,
+    name: `${PageType.ARTICLE}_${cryptoRandomString({
+      length: 8,
+      type: 'alphanumeric',
+    })}`,
+    owners: [{ id: userId, type: 'user' }],
+    page: { publicationDate: new Date(), relatedArticles: [] },
+    pageType: PageType.ARTICLE,
+    ...placement,
+  };
+  const { id, fullyQualifiedName: fqn } = await postKnowledgePage(data);
+  if (content) {
+    try {
+      await saveFirstDraft(id, content);
+    } catch (error) {
+      // Without its text the article is not what was asked for, and trying again makes a new one.
+      await deleteKnowledgePage(id, false, true).catch(noop);
+
+      throw error;
+    }
+  }
+  useContextCenterMenuStore.getState().setNewArticle({ id, fqn });
+  refreshArticleCountAndMenu();
+  navigate({
+    hash: CREATE_PAGE_HASH,
+    pathname: contextCenterClassBase.getArticlePath(fqn),
   });
 };
 
@@ -150,31 +200,8 @@ export const createArticleKnowledgePage = async (
   placement: PagePlacement = {}
 ): Promise<void> => {
   try {
-    const data: CreateKnowledgePage = {
-      description: '',
-      displayName: '',
-      name: `${PageType.ARTICLE}_${cryptoRandomString({
-        length: 8,
-        type: 'alphanumeric',
-      })}`,
-      owners: [{ id: userId, type: 'user' }],
-      page: { publicationDate: new Date(), relatedArticles: [] },
-      pageType: PageType.ARTICLE,
-      ...getPlacementFields(placement),
-    };
-    const response = await postKnowledgePage(data);
-    useContextCenterMenuStore.getState().setNewArticle({
-      id: response.id,
-      fqn: response.fullyQualifiedName,
-    });
-    refreshArticleCountAndMenu();
+    await startArticle(userId, navigate, { placement });
     onResourceLimit?.();
-    navigate({
-      hash: CREATE_PAGE_HASH,
-      pathname: contextCenterClassBase.getArticlePath(
-        response.fullyQualifiedName
-      ),
-    });
   } catch (error) {
     showErrorToast(error as AxiosError);
   }
@@ -192,7 +219,7 @@ export const createFolderKnowledgePage = async (
     owners: [{ id: userId, type: 'user' }],
     page: {},
     pageType: PageType.FOLDER,
-    ...getPlacementFields(placement),
+    ...placement,
   });
   refreshArticleCountAndMenu();
 
@@ -217,7 +244,7 @@ export const createQuickLinkKnowledgePage = async (
     pageType: PageType.QUICK_LINK,
     relatedEntities: formData.relatedEntities,
     tags: [...(formData.tags ?? []), ...(formData.glossaryTerms ?? [])],
-    ...getPlacementFields(placement),
+    ...placement,
   });
   refreshArticleCountAndMenu();
 

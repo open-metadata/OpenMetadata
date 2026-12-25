@@ -75,7 +75,6 @@ import org.openmetadata.service.apps.bundles.searchIndex.BulkConnectionBudget;
 import org.openmetadata.service.jdbi3.KnowledgePageRepository;
 import org.openmetadata.service.search.EntityManagementClient.ChildUpdateStatus;
 import org.openmetadata.service.search.IoThreadWatcher;
-import org.openmetadata.service.search.PageHierarchyLevel;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchEngine;
 import org.openmetadata.service.search.SearchHealthStatus;
@@ -1227,9 +1226,6 @@ public class ElasticSearchClient implements SearchClient {
 
   // ===================== Knowledge Center page hierarchy =====================
 
-  private static final String PAGE_DOMAIN_FQN_FIELD = "domains.fullyQualifiedName";
-  private static final String PAGE_DOMAIN_ID_FIELD = "domains.id";
-
   @Override
   @lombok.SneakyThrows
   public ResultList<PageHierarchy> listPageHierarchy(
@@ -1239,22 +1235,10 @@ public class ElasticSearchClient implements SearchClient {
       int offset,
       int limit,
       AccessScope scope) {
-    return listPageHierarchy(
-        PageHierarchyLevel.under(parentFqn, pageType), sortFilter, offset, limit, scope);
-  }
-
-  @Override
-  @lombok.SneakyThrows
-  public ResultList<PageHierarchy> listPageHierarchy(
-      PageHierarchyLevel level,
-      SearchSortFilter sortFilter,
-      int offset,
-      int limit,
-      AccessScope scope) {
     SubjectContext caller = scope.subjectOrNull();
     Query pages =
         ElasticRbacQueries.withAccessPolicies(
-            buildPageHierarchyBoolQuery(level), caller, rbacConditionEvaluator);
+            buildPageHierarchyBoolQuery(parentFqn, pageType), caller, rbacConditionEvaluator);
     return getPageHierarchyFromSearch(pages, caller, sortFilter, offset, limit);
   }
 
@@ -1355,11 +1339,13 @@ public class ElasticSearchClient implements SearchClient {
     return new ResultList<>(pageHierarchies, offset, pageHierarchies.size(), total);
   }
 
-  private Query buildPageHierarchyBoolQuery(PageHierarchyLevel level) {
+  private static Query archivedPages() {
+    return Query.of(q -> q.term(t -> t.field(Entity.FIELD_DELETED).value(FieldValue.of(true))));
+  }
+
+  private Query buildPageHierarchyBoolQuery(String parentFqn, String pageType) {
     BoolQuery.Builder boolQueryBuilder = new BoolQuery.Builder();
-    String parentFqn = level.parentFqn();
-    String pageType = level.pageType();
-    addPageDomainClause(boolQueryBuilder, level);
+    boolQueryBuilder.mustNot(archivedPages());
 
     if (CommonUtil.nullOrEmpty(parentFqn)) {
       boolQueryBuilder.must(
@@ -1380,21 +1366,9 @@ public class ElasticSearchClient implements SearchClient {
     return Query.of(q -> q.bool(boolQueryBuilder.build()));
   }
 
-  private void addPageDomainClause(BoolQuery.Builder boolQueryBuilder, PageHierarchyLevel level) {
-    if (!CommonUtil.nullOrEmpty(level.domainFqn())) {
-      boolQueryBuilder.must(
-          Query.of(
-              q ->
-                  q.term(
-                      t ->
-                          t.field(PAGE_DOMAIN_FQN_FIELD).value(FieldValue.of(level.domainFqn())))));
-    } else if (level.withoutDomain()) {
-      boolQueryBuilder.mustNot(Query.of(q -> q.exists(e -> e.field(PAGE_DOMAIN_ID_FIELD))));
-    }
-  }
-
   private Query buildPageHierarchyBoolQueryForActivePage(String activeFqn, String pageType) {
     BoolQuery.Builder boolQueryBuilder = new BoolQuery.Builder();
+    boolQueryBuilder.mustNot(archivedPages());
 
     String rootParentFqn = FullyQualifiedName.split(activeFqn)[0];
     boolQueryBuilder.should(
@@ -1479,7 +1453,8 @@ public class ElasticSearchClient implements SearchClient {
     }
 
     Query readableChildren =
-        ElasticRbacQueries.withAccessPolicies(null, caller, rbacConditionEvaluator);
+        ElasticRbacQueries.withAccessPolicies(
+            Query.of(q -> q.bool(b -> b.mustNot(archivedPages()))), caller, rbacConditionEvaluator);
     es.co.elastic.clients.elasticsearch.core.SearchRequest aggregationRequest =
         es.co.elastic.clients.elasticsearch.core.SearchRequest.of(
             s -> {
@@ -1491,9 +1466,7 @@ public class ElasticSearchClient implements SearchClient {
                   .aggregations(
                       "children_by_parent",
                       a -> a.filters(f -> f.filters(fs -> fs.keyed(filters))));
-              if (readableChildren != null) {
-                s.query(readableChildren);
-              }
+              s.query(readableChildren);
               return s;
             });
 

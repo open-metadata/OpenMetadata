@@ -1,0 +1,18 @@
+{
+  "$id": "https://open-metadata.org/schema/api/data/publishContentDraft.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PublishContentDraft",
+  "description": "Publish the draft of an entity as its next version.",
+  "javaType": "org.openmetadata.schema.api.data.PublishContentDraft",
+  "type": "object",
+  "properties": {
+    "revision": {
+      "description": "The state of the draft to publish.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "revision"
+  ],
+  "additionalProperties": false
+}

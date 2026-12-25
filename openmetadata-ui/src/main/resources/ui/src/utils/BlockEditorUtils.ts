@@ -148,7 +148,8 @@ export const transformImgTagsToFileAttachment = (
   return tempDiv.innerHTML;
 };
 
-export const setEditorContent = (editor: Editor, newContent: string) => {
+/** Stored text as the HTML the editor reads. */
+export const toEditorHtml = (newContent: string): string => {
   // Convert the markdown string to an HTML string
   let htmlString = getSanitizeContent(
     getHtmlStringFromMarkdownString(newContent)
@@ -160,6 +161,12 @@ export const setEditorContent = (editor: Editor, newContent: string) => {
   // Apply additional transformations from backend format
   htmlString =
     blockEditorExtensionsClassBase.parseContentFromBackend(htmlString);
+
+  return htmlString;
+};
+
+export const setEditorContent = (editor: Editor, newContent: string) => {
+  const htmlString = toEditorHtml(newContent);
 
   // v3 emits an update on setContent by default; loading content is not an edit.
   editor.commands.setContent(htmlString, { emitUpdate: false });

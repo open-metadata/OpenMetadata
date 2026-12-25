@@ -16,6 +16,7 @@ import {
   getRbacPreferences,
   setPolicyEnforcement,
 } from '../../../../../../rest/rbacPreferencesAPI';
+import { useIsAiMode } from '../../../../../../hooks/useAppMode';
 import { showErrorToast } from '../../../../../../utils/ToastUtils';
 import PolicyEnforcementSection from './PolicyEnforcementSection';
 
@@ -31,6 +32,10 @@ jest.mock('../../../../../../rest/rbacPreferencesAPI', () => ({
   setPolicyEnforcement: jest.fn(),
 }));
 
+jest.mock('../../../../../../hooks/useAppMode', () => ({
+  useIsAiMode: jest.fn(),
+}));
+
 jest.mock('../../../../../../utils/ToastUtils', () => ({
   showErrorToast: jest.fn(),
 }));
@@ -43,6 +48,7 @@ const input = (surface: string) =>
 describe('PolicyEnforcementSection', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    (useIsAiMode as jest.Mock).mockReturnValue(true);
     (getRbacPreferences as jest.Mock).mockResolvedValue({
       policyEnforcement: {
         search: { enabled: true },
@@ -66,6 +72,26 @@ describe('PolicyEnforcementSection', () => {
       'message.n-of-m-enforced {"count":1,"total":3}'
     );
   });
+
+  it.each([
+    { isAiMode: true, searchEnforced: false, warnings: 1 },
+    { isAiMode: true, searchEnforced: true, warnings: 0 },
+    { isAiMode: false, searchEnforced: false, warnings: 0 },
+  ])(
+    'warns in AI mode while search is not enforced: %o',
+    async ({ isAiMode, searchEnforced, warnings }) => {
+      (useIsAiMode as jest.Mock).mockReturnValue(isAiMode);
+      (getRbacPreferences as jest.Mock).mockResolvedValue({
+        policyEnforcement: { search: { enabled: searchEnforced } },
+      });
+      render(<PolicyEnforcementSection />);
+      await waitFor(() => expect(input('search')).toBeEnabled());
+
+      expect(
+        screen.queryAllByText('message.search-enforcement-off')
+      ).toHaveLength(warnings);
+    }
+  );
 
   it('keeps every toggle disabled until the preferences load', () => {
     (getRbacPreferences as jest.Mock).mockReturnValue(new Promise(() => {}));
