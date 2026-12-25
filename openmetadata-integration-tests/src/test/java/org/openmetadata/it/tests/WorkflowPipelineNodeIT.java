@@ -44,6 +44,7 @@ import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.util.JdbiSqlLoggerRegistry;
 import org.openmetadata.it.util.JdbiSqlLoggerRegistry.Registration;
+import org.openmetadata.it.util.NoOutsideCallsUnderLock;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SqlFailureProbe;
 import org.openmetadata.it.util.TestLane;
@@ -65,6 +66,7 @@ import org.openmetadata.sdk.PipelineServiceClientInterface;
 import org.openmetadata.sdk.RunOptions;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.clients.pipeline.MeteredPipelineServiceClient;
 import org.openmetadata.service.clients.pipeline.PipelineServiceClientFactory;
 import org.openmetadata.service.clients.pipeline.noop.NoopClient;
 import org.openmetadata.service.exception.IngestionPipelineDeploymentException;
@@ -80,7 +82,7 @@ import org.openmetadata.service.jdbi3.IngestionPipelineRepository;
  * <p>Runs alone because it replaces the pipeline service client of the whole server.
  */
 @Tag(TestLane.SERIAL)
-@ExtendWith(TestNamespaceExtension.class)
+@ExtendWith({TestNamespaceExtension.class, NoOutsideCallsUnderLock.class})
 class WorkflowPipelineNodeIT {
   private static final Duration TIMEOUT = Duration.ofMinutes(2);
 
@@ -127,7 +129,8 @@ class WorkflowPipelineNodeIT {
   private static WorkflowRun start(TestNamespace ns, Runnable afterFirstStart) {
     DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
     OncePerRunId runner = new OncePerRunId(service.getName(), afterFirstStart);
-    useClient(runner);
+    // Wrapped as the server wraps its own client, which notes a call made while locks are held.
+    useClient(new MeteredPipelineServiceClient(runner));
     WorkflowDefinition workflow = deploy(ns);
     WorkflowHandler.getInstance()
         .triggerByKey(

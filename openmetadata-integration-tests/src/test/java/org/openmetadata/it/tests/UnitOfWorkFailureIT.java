@@ -17,7 +17,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.micrometer.core.instrument.Metrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.sql.SQLException;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -43,14 +46,17 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.it.util.TestLane;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
+import org.openmetadata.service.governance.workflows.WorkflowUnit;
 import org.openmetadata.service.jdbi3.UnitOfWork;
 
 /**
  * What a unit of work does with each kind of failure, on the real database and engine: it replays
  * when the database refused it, even if the code in between hid the error, loses only the part that
- * {@link UnitOfWork#contained} wraps, replays for the part {@link UnitOfWork#isolated} wraps, and never repeats a commit that may have applied.
+ * {@link UnitOfWork#contained} wraps, replays for the part {@link UnitOfWork#isolated} wraps, and
+ * never repeats a commit that may have applied.
  *
  * <p>Serial: one test replaces the transaction handler every connection of the server uses.
  */
@@ -79,6 +85,30 @@ class UnitOfWorkFailureIT {
   @AfterAll
   static void dropTable() {
     jdbi().useHandle(handle -> handle.execute("DROP TABLE " + TABLE));
+  }
+
+  @Test
+  void aCallToAnotherSystemIsCountedOnlyWhileTheUnitHoldsALock() {
+    SimpleMeterRegistry meters = new SimpleMeterRegistry();
+    Metrics.addRegistry(meters);
+    try {
+      UnitOfWork.noteOutsideCall("outside");
+      UnitOfWork.run(
+          () -> {
+            UnitOfWork.noteOutsideCall("unlocked");
+            WorkflowUnit.lockSubject(
+                new EntityReference().withType(Entity.GLOSSARY_TERM).withId(UUID.randomUUID()));
+            UnitOfWork.noteOutsideCall("locked");
+          });
+
+      List<String> counted =
+          meters.find(UnitOfWork.OUTSIDE_CALLS_UNDER_LOCK).counters().stream()
+              .map(counter -> counter.getId().getTag("call"))
+              .toList();
+      assertEquals(List.of("locked"), counted);
+    } finally {
+      Metrics.removeRegistry(meters);
+    }
   }
 
   @Test

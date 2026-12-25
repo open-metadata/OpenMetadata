@@ -72,6 +72,10 @@ import org.openmetadata.service.util.PostCommitActionQueue;
 @Slf4j
 public final class UnitOfWork {
   private static final ThreadLocal<UnitOfWork> CURRENT = new ThreadLocal<>();
+
+  /** Calls to another system made by a unit that holds workflow locks; none are expected. */
+  public static final String OUTSIDE_CALLS_UNDER_LOCK = "om.unit.outside.calls.under.lock";
+
   private static final Duration SLOW_UNIT = Duration.ofSeconds(5);
   private static final AtomicLong SAVEPOINT_IDS = new AtomicLong();
 
@@ -148,6 +152,25 @@ public final class UnitOfWork {
    */
   public void onUndo(final Runnable undo) {
     undos.add(undo);
+  }
+
+  /**
+   * Told of each call to another system just before it is made. While a unit holds a workflow lock,
+   * every step, edit approval and delete on that entity waits for the call too, so it is counted and
+   * logged with its caller; the call itself goes on.
+   */
+  public static void noteOutsideCall(final String call) {
+    current()
+        .filter(unit -> !unit.heldRows.isEmpty())
+        .ifPresent(
+            unit -> {
+              Metrics.counter(OUTSIDE_CALLS_UNDER_LOCK, "call", call).increment();
+              LOG.warn(
+                  "'{}' calls another system while its unit of work holds the locks of {}",
+                  call,
+                  unit.heldRows,
+                  new IllegalStateException("The caller"));
+            });
   }
 
   /** Records {@code row} as locked by this unit's transaction; false when it already was. */

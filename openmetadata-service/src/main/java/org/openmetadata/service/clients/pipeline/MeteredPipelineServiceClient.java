@@ -16,6 +16,7 @@ import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatus
 import org.openmetadata.sdk.PipelineServiceClientInterface;
 import org.openmetadata.sdk.RunOptions;
 import org.openmetadata.sdk.exception.PipelineServiceClientException;
+import org.openmetadata.service.jdbi3.UnitOfWork;
 
 public class MeteredPipelineServiceClient implements PipelineServiceClientInterface {
   private final String DEPLOY = "deploy";
@@ -42,6 +43,7 @@ public class MeteredPipelineServiceClient implements PipelineServiceClientInterf
   }
 
   private <T> T executeWithMetering(String name, Supplier<T> operation) {
+    UnitOfWork.noteOutsideCall(name);
     try {
       T result = operation.get();
       Metrics.counter("pipeline_client_request_status", "operation", name, "status", "200")
@@ -65,6 +67,7 @@ public class MeteredPipelineServiceClient implements PipelineServiceClientInterf
 
   private PipelineServiceClientResponse respondWithMetering(
       String name, Supplier<PipelineServiceClientResponse> operation) {
+    UnitOfWork.noteOutsideCall(name);
     try {
       PipelineServiceClientResponse result = operation.get();
       Metrics.counter(

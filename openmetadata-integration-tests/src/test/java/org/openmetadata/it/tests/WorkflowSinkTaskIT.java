@@ -40,6 +40,7 @@ import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.GlossaryTermTestFactory;
 import org.openmetadata.it.factories.GlossaryTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
+import org.openmetadata.it.util.NoOutsideCallsUnderLock;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
@@ -84,7 +85,7 @@ import org.openmetadata.service.util.jdbi.JdbiUtils;
  * type would replace it. The registry has no per-test scope.
  */
 @Tag(TestLane.SERIAL)
-@ExtendWith(TestNamespaceExtension.class)
+@ExtendWith({TestNamespaceExtension.class, NoOutsideCallsUnderLock.class})
 public class WorkflowSinkTaskIT extends BaseWorkflowDefinitionIT {
 
   /** OSS has no Git provider; advertise its capability without constructing a destination client. */

@@ -29,11 +29,17 @@ import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
 import com.tngtech.archunit.lang.ArchRule;
 import org.jdbi.v3.core.Handle;
+import org.openmetadata.sdk.PipelineServiceClientInterface;
 import org.openmetadata.service.governance.approval.ChangeRequestService;
+import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.createAndRunIngestionPipeline.RunIngestionPipelineDelegate;
+import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.createAndRunIngestionPipeline.RunIngestionPipelineImpl;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.impl.ApplyRecognizerFeedbackImpl;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.impl.CheckEntityAttributesImpl;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.impl.RejectRecognizerFeedbackImpl;
+import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.runApp.RunAppDelegate;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.runApp.RunAppImpl;
+import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.sink.SinkProvider;
+import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.sink.SinkTaskDelegate;
 import org.openmetadata.service.governance.workflows.elements.nodes.userTask.CreateTask;
 import org.openmetadata.service.governance.workflows.elements.triggers.impl.FilterEntityImpl;
 import org.openmetadata.service.jdbi3.AISkillRepository;
@@ -164,4 +170,33 @@ class WorkflowLayersArchTest {
                           nameMatching(
                               "findJsonByIdForUpdate|lockIdsForUpdate|lockJsonForUpdate"))))
           .because("a task or subject row is locked through WorkflowUnit");
+
+  @ArchTest
+  static final ArchRule onlyRunStepsHoldThePipelineServiceClient =
+      noClasses()
+          .that()
+          .resideInAPackage(WORKFLOWS)
+          .and(
+              not(
+                  belongToAnyOf(
+                      WorkflowHandler.class,
+                      RunIngestionPipelineDelegate.class,
+                      RunIngestionPipelineImpl.class,
+                      RunAppDelegate.class,
+                      RunAppImpl.class)))
+          .should()
+          .dependOnClassesThat()
+          .areAssignableTo(PipelineServiceClientInterface.class)
+          .because("a call to another system belongs in an OutsideStep, which holds no locks");
+
+  @ArchTest
+  static final ArchRule onlyTheSinkStepWritesToASink =
+      noClasses()
+          .that(not(belongToAnyOf(SinkTaskDelegate.class)))
+          .and(not(assignableTo(SinkProvider.class)))
+          .should()
+          .callMethodWhere(
+              target(owner(assignableTo(SinkProvider.class)))
+                  .and(target(nameMatching("write|writeBatch|finishBatch"))))
+          .because("a call to another system belongs in an OutsideStep, which holds no locks");
 }

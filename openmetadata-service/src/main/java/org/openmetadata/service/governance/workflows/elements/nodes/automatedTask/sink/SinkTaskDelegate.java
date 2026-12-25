@@ -41,6 +41,7 @@ import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.Inp
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.sink.SubBatchPrefetcher.FetchedSubBatch;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.wait.NodeRun;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.wait.WaitingStep;
+import org.openmetadata.service.jdbi3.UnitOfWork;
 import org.openmetadata.service.resources.feeds.MessageParser;
 import org.openmetadata.service.secrets.WorkflowSinkSecrets;
 import org.openmetadata.service.workflows.searchIndex.ReindexingUtil;
@@ -156,6 +157,7 @@ public class SinkTaskDelegate extends WaitingStep {
               .idempotencyKey(nodeRun.idempotencyKey())
               .build();
 
+      UnitOfWork.noteOutsideCall("sink");
       SinkRun run;
       boolean batch = batchMode && entityList != null;
       if (batch) {
