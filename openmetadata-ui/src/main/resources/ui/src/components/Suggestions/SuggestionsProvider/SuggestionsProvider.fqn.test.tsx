@@ -26,7 +26,9 @@ jest.mock('../../../hooks/usePubSub', () => ({
 jest.mock('../../../rest/suggestionsAPI', () => ({
   getSuggestionsList: jest.fn(),
   getSuggestionsByUserId: jest.fn(),
-  approveRejectAllSuggestions: jest.fn().mockResolvedValue({}),
+  approveRejectAllSuggestions: jest
+    .fn()
+    .mockResolvedValue({ resolvedTaskIds: [], failedTaskIds: [] }),
   updateSuggestionStatus: jest.fn().mockResolvedValue({}),
 }));
 
