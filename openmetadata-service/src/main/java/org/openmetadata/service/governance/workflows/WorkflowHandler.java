@@ -1315,8 +1315,10 @@ public class WorkflowHandler {
     if (Entity.hasEntityRepository(Entity.TASK)) {
       try {
         workflowInstanceId =
-            ((TaskRepository) Entity.getEntityRepository(Entity.TASK))
-                .findWorkflowInstanceId(customTaskId);
+            UnitOfWork.contained(
+                () ->
+                    ((TaskRepository) Entity.getEntityRepository(Entity.TASK))
+                        .findWorkflowInstanceId(customTaskId));
       } catch (JdbiException e) {
         LOG.debug(
             "Run of task {} unreadable; lookup not narrowed: {}", customTaskId, e.getMessage());
@@ -2002,7 +2004,7 @@ public class WorkflowHandler {
 
   public boolean isTaskStillOpen(UUID customTaskId) {
     try {
-      Task task = getTaskFromCustomTaskId(customTaskId);
+      Task task = UnitOfWork.contained(() -> getTaskFromCustomTaskId(customTaskId));
       return task != null && !task.isSuspended();
     } catch (Exception e) {
       LOG.debug("Task {} not found or already completed", customTaskId);
@@ -2021,38 +2023,41 @@ public class WorkflowHandler {
 
   public boolean isAwaitingAdditionalVotes(UUID customTaskId) {
     try {
-      Task task = getTaskFromCustomTaskId(customTaskId);
-      if (task == null || task.isSuspended()) {
-        return false;
-      }
-
-      TaskService taskService = processEngine.getTaskService();
-      Integer approvalThreshold =
-          parseThresholdValue(taskService.getVariable(task.getId(), "approvalThreshold"));
-      Integer rejectionThreshold =
-          parseThresholdValue(taskService.getVariable(task.getId(), "rejectionThreshold"));
-
-      int effectiveApprovalThreshold = approvalThreshold != null ? approvalThreshold : 1;
-      int effectiveRejectionThreshold = rejectionThreshold != null ? rejectionThreshold : 1;
-      if (effectiveApprovalThreshold <= 1 && effectiveRejectionThreshold <= 1) {
-        return false;
-      }
-
-      @SuppressWarnings("unchecked")
-      List<String> approversList =
-          (List<String>) taskService.getVariable(task.getId(), "approversList");
-      @SuppressWarnings("unchecked")
-      List<String> rejectersList =
-          (List<String>) taskService.getVariable(task.getId(), "rejectersList");
-
-      int approvalCount = approversList != null ? approversList.size() : 0;
-      int rejectionCount = rejectersList != null ? rejectersList.size() : 0;
-      return approvalCount < effectiveApprovalThreshold
-          && rejectionCount < effectiveRejectionThreshold;
+      return UnitOfWork.contained(() -> lacksVotes(getTaskFromCustomTaskId(customTaskId)));
     } catch (Exception e) {
       LOG.warn("Could not determine multi-approval vote state for task {}", customTaskId, e);
       return false;
     }
+  }
+
+  private boolean lacksVotes(Task task) {
+    if (task == null || task.isSuspended()) {
+      return false;
+    }
+
+    TaskService taskService = processEngine.getTaskService();
+    Integer approvalThreshold =
+        parseThresholdValue(taskService.getVariable(task.getId(), "approvalThreshold"));
+    Integer rejectionThreshold =
+        parseThresholdValue(taskService.getVariable(task.getId(), "rejectionThreshold"));
+
+    int effectiveApprovalThreshold = approvalThreshold != null ? approvalThreshold : 1;
+    int effectiveRejectionThreshold = rejectionThreshold != null ? rejectionThreshold : 1;
+    if (effectiveApprovalThreshold <= 1 && effectiveRejectionThreshold <= 1) {
+      return false;
+    }
+
+    @SuppressWarnings("unchecked")
+    List<String> approversList =
+        (List<String>) taskService.getVariable(task.getId(), "approversList");
+    @SuppressWarnings("unchecked")
+    List<String> rejectersList =
+        (List<String>) taskService.getVariable(task.getId(), "rejectersList");
+
+    int approvalCount = approversList != null ? approversList.size() : 0;
+    int rejectionCount = rejectersList != null ? rejectersList.size() : 0;
+    return approvalCount < effectiveApprovalThreshold
+        && rejectionCount < effectiveRejectionThreshold;
   }
 
   /**
@@ -2065,21 +2070,25 @@ public class WorkflowHandler {
   public UUID getRuntimeWorkflowInstanceId(UUID customTaskId) {
     UUID resolvedId = null;
     try {
-      Task task = getTaskFromCustomTaskId(customTaskId);
-      if (task != null) {
-        Object workflowInstanceId =
-            processEngine.getTaskService().getVariable(task.getId(), "workflowInstanceId");
-        if (workflowInstanceId != null) {
-          resolvedId = UUID.fromString(workflowInstanceId.toString());
-        } else {
-          resolvedId = resolveInstanceIdViaExecutionVariable(task);
-        }
-      }
+      resolvedId = UnitOfWork.contained(() -> instanceIdOf(getTaskFromCustomTaskId(customTaskId)));
     } catch (Exception e) {
       LOG.debug(
           "Could not fetch runtime workflowInstanceId for customTaskId '{}': {}",
           customTaskId,
           e.getMessage());
+    }
+    return resolvedId;
+  }
+
+  private UUID instanceIdOf(Task task) {
+    UUID resolvedId = null;
+    if (task != null) {
+      Object workflowInstanceId =
+          processEngine.getTaskService().getVariable(task.getId(), "workflowInstanceId");
+      resolvedId =
+          workflowInstanceId != null
+              ? UUID.fromString(workflowInstanceId.toString())
+              : resolveInstanceIdViaExecutionVariable(task);
     }
     return resolvedId;
   }
@@ -2108,16 +2117,14 @@ public class WorkflowHandler {
    */
   public boolean hasMultiApprovalSupport(UUID customTaskId) {
     try {
-      Task task = getTaskFromCustomTaskId(customTaskId);
-      if (task == null) {
-        return false;
-      }
-
-      TaskService taskService = processEngine.getTaskService();
-      // Check if the task has approval threshold variable
       // This variable is only present in workflows deployed with multi-approval support
-      Object approvalThreshold = taskService.getVariable(task.getId(), "approvalThreshold");
-      return approvalThreshold != null;
+      return UnitOfWork.contained(
+          () -> {
+            Task task = getTaskFromCustomTaskId(customTaskId);
+            return task != null
+                && processEngine.getTaskService().getVariable(task.getId(), "approvalThreshold")
+                    != null;
+          });
     } catch (Exception e) {
       LOG.debug(
           "Error checking multi-approval support for task {}: {}", customTaskId, e.getMessage());
@@ -2128,10 +2135,10 @@ public class WorkflowHandler {
   public void terminateTaskProcessInstance(UUID customTaskId, String reason) {
     RuntimeService runtimeService = processEngine.getRuntimeService();
     try {
-      List<Task> tasks = findFlowableTasks(customTaskId);
-      for (Task task : tasks) {
-        terminateTask(runtimeService, task, customTaskId);
-      }
+      UnitOfWork.isolated(
+          () ->
+              findFlowableTasks(customTaskId)
+                  .forEach(task -> terminateTask(runtimeService, task, customTaskId)));
     } catch (FlowableObjectNotFoundException ex) {
       LOG.debug("Flowable Task for Task ID {} not found.", customTaskId);
     }
@@ -2244,7 +2251,10 @@ public class WorkflowHandler {
             .list();
     for (Execution execution : executions) {
       try {
-        runtimeService.messageEventReceived(POLICY_AGENT_RESULT_MESSAGE, execution.getId());
+        UnitOfWork.contained(
+            () ->
+                runtimeService.messageEventReceived(
+                    POLICY_AGENT_RESULT_MESSAGE, execution.getId()));
       } catch (FlowableException ex) {
         // Subscription consumed/removed between query and delivery (timer won the race, or a
         // concurrent signal): safe to ignore — the node resolves from the DB rows regardless.
@@ -2365,7 +2375,7 @@ public class WorkflowHandler {
   private Task findFlowableTask(UUID customTaskId) {
     Task flowableTask = null;
     try {
-      flowableTask = getTaskFromCustomTaskId(customTaskId);
+      flowableTask = UnitOfWork.contained(() -> getTaskFromCustomTaskId(customTaskId));
     } catch (FlowableObjectNotFoundException e) {
       LOG.debug("[WorkflowTask] Flowable task not found for {}: {}", customTaskId, e.getMessage());
     }
@@ -2376,7 +2386,9 @@ public class WorkflowHandler {
     Set<String> conditionValues = new HashSet<>();
     if (processDefinitionId != null && sourceElementId != null) {
       try {
-        BpmnModel model = processEngine.getRepositoryService().getBpmnModel(processDefinitionId);
+        BpmnModel model =
+            UnitOfWork.contained(
+                () -> processEngine.getRepositoryService().getBpmnModel(processDefinitionId));
         if (model != null) {
           collectOutboundConditionValues(model.getMainProcess(), sourceElementId, conditionValues);
         }
@@ -2533,7 +2545,10 @@ public class WorkflowHandler {
     try {
       // Trigger BPMN's CallActivity has inheritBusinessKey=true; passing a businessKey
       // here ensures the spawned MainWorkflow inherits a non-null WorkflowInstance UUID.
-      runtimeService.startProcessInstanceByKey(baseProcessKey, UUID.randomUUID().toString());
+      UnitOfWork.isolated(
+          () ->
+              runtimeService.startProcessInstanceByKey(
+                  baseProcessKey, UUID.randomUUID().toString()));
     } catch (FlowableObjectNotFoundException ex) {
       LOG.error("No process definition found for key: {}", baseProcessKey);
       isStarted = false;
@@ -2547,7 +2562,9 @@ public class WorkflowHandler {
     for (String processKey : processKeys) {
       try {
         LOG.info("Triggering process with key: {}", processKey);
-        runtimeService.startProcessInstanceByKey(processKey, UUID.randomUUID().toString());
+        UnitOfWork.isolated(
+            () ->
+                runtimeService.startProcessInstanceByKey(processKey, UUID.randomUUID().toString()));
         anyStarted = true;
       } catch (Exception e) {
         LOG.error("Failed to start process: {}", processKey, e);

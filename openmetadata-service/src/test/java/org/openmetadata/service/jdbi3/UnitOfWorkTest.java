@@ -525,6 +525,43 @@ class UnitOfWorkTest {
   }
 
   @Test
+  void isolatedWorkThatWaitedForALockReplaysTheUnit() {
+    AtomicInteger attempts = new AtomicInteger();
+
+    UnitOfWork.run(
+        () -> {
+          if (attempts.incrementAndGet() == 1) {
+            assertThrows(
+                IllegalStateException.class,
+                () ->
+                    UnitOfWork.isolated(
+                        () -> failAfter(() -> UnitOfWork.recordLockWait(lockWait()))));
+          }
+        });
+
+    assertEquals(2, attempts.get());
+  }
+
+  @Test
+  void isolatedWorkThatFailedForItsOwnReasonDoesNotFailTheUnit() throws SQLException {
+    UnitOfWork.run(
+        () ->
+            assertThrows(
+                IllegalStateException.class, () -> UnitOfWork.isolated(() -> failAfter(() -> {}))));
+
+    verify(connection).commit();
+  }
+
+  @Test
+  void isolatedWorkOutsideAUnitJustRuns() {
+    AtomicInteger runs = new AtomicInteger();
+
+    UnitOfWork.isolated(runs::incrementAndGet);
+
+    assertEquals(1, runs.get());
+  }
+
+  @Test
   void containedWorkOutsideAUnitJustRuns() {
     assertEquals("done", UnitOfWork.contained(() -> "done"));
   }

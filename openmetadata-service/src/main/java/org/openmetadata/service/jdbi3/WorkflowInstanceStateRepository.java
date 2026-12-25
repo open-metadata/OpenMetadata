@@ -186,15 +186,16 @@ public class WorkflowInstanceStateRepository
    */
   public void markInstanceStatesAsFailed(UUID workflowInstanceId, String reason) {
     try {
-      List<WorkflowInstanceState> instanceStates = listAllStatesForInstance(workflowInstanceId);
-
-      for (WorkflowInstanceState state : instanceStates) {
-        WorkflowInstanceState updatedState =
-            state.withStatus(WorkflowInstance.WorkflowStatus.FAILURE).withException(reason);
-
-        getTimeSeriesDao().update(JsonUtils.pojoToJson(updatedState), state.getId());
-      }
-
+      UnitOfWork.contained(
+          () -> {
+            List<WorkflowInstanceState> instanceStates =
+                listAllStatesForInstance(workflowInstanceId);
+            for (WorkflowInstanceState state : instanceStates) {
+              WorkflowInstanceState updatedState =
+                  state.withStatus(WorkflowInstance.WorkflowStatus.FAILURE).withException(reason);
+              getTimeSeriesDao().update(JsonUtils.pojoToJson(updatedState), state.getId());
+            }
+          });
     } catch (Exception e) {
       LOG.warn(
           "Failed to mark states as failed for instance {}: {}",
@@ -225,14 +226,15 @@ public class WorkflowInstanceStateRepository
   public void markInstanceStatesAs(
       UUID workflowInstanceId, WorkflowInstance.WorkflowStatus status, String reason) {
     try {
-      List<WorkflowInstanceState> instanceStates = listAllStatesForInstance(workflowInstanceId);
-
-      for (WorkflowInstanceState state : instanceStates) {
-        WorkflowInstanceState updatedState = state.withStatus(status);
-
-        getTimeSeriesDao().update(JsonUtils.pojoToJson(updatedState), state.getId());
-      }
-
+      UnitOfWork.contained(
+          () -> {
+            List<WorkflowInstanceState> instanceStates =
+                listAllStatesForInstance(workflowInstanceId);
+            for (WorkflowInstanceState state : instanceStates) {
+              WorkflowInstanceState updatedState = state.withStatus(status);
+              getTimeSeriesDao().update(JsonUtils.pojoToJson(updatedState), state.getId());
+            }
+          });
     } catch (Exception e) {
       LOG.warn(
           "Failed to mark states as {} for instance {} (reason={}): {}",

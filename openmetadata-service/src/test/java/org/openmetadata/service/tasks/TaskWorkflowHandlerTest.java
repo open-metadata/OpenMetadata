@@ -25,6 +25,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -778,6 +779,28 @@ class TaskWorkflowHandlerTest {
     assertEquals("event insert failed", thrown.getCause().getMessage());
   }
 
+  // Any other approved change the entity refuses is reported in the log and the task still
+  // resolves.
+  @Test
+  void anApprovedChangeTheEntityRefusesStillResolvesTheTask() throws Exception {
+    Table table = orders(EntityStatus.APPROVED);
+    EntityRepository<?> tableRepository = tableRepositoryStoring(table);
+    Mockito.doThrow(new IllegalStateException("write failed"))
+        .when(tableRepository)
+        .patch(any(), any(UUID.class), anyString(), any(), nullable(ChangeSource.class));
+    EntityReference owner = new EntityReference().withId(UUID.randomUUID()).withType(Entity.USER);
+
+    approve(
+        TaskEntityType.OwnershipUpdate,
+        Map.of("newOwners", List.of(owner)),
+        table,
+        tableRepository,
+        mock(CollectionDAO.class));
+
+    verify(tableRepository)
+        .patch(any(), any(UUID.class), anyString(), any(), nullable(ChangeSource.class));
+  }
+
   private static Table orders(EntityStatus stage) {
     return new Table()
         .withId(UUID.randomUUID())
@@ -795,13 +818,28 @@ class TaskWorkflowHandlerTest {
   private static void approveStatusMove(
       Table table, EntityRepository<?> tableRepository, CollectionDAO collectionDAO)
       throws Exception {
+    approve(
+        TaskEntityType.StatusUpdate,
+        Map.of("newStatus", "Deprecated", "reason", "Retired"),
+        table,
+        tableRepository,
+        collectionDAO);
+  }
+
+  private static void approve(
+      TaskEntityType type,
+      Map<String, Object> payload,
+      Table table,
+      EntityRepository<?> tableRepository,
+      CollectionDAO collectionDAO)
+      throws Exception {
     EntityInterface.CANONICAL_ENTITY_NAME_MAP.put(Entity.TABLE, Entity.TABLE);
     Task task =
         new Task()
             .withId(UUID.randomUUID())
-            .withType(TaskEntityType.StatusUpdate)
+            .withType(type)
             .withAbout(table.getEntityReference())
-            .withPayload(Map.of("newStatus", "Deprecated", "reason", "Retired"));
+            .withPayload(payload);
     Method applyEntityChanges =
         TaskWorkflowHandler.class.getDeclaredMethod(
             "applyEntityChanges",

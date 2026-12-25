@@ -2178,7 +2178,8 @@ public class TaskRepository extends EntityRepository<Task> {
           WorkflowStartVariables.AUTO_ASSIGN_OWNERS,
           TaskWorkflowLifecycleResolver.isOwnerAutoAssignmentEnabled(workflowDefinition));
 
-      writeHooks().startRun(task, workflowDefinition.getFullyQualifiedName(), variables);
+      UnitOfWork.isolated(
+          () -> writeHooks().startRun(task, workflowDefinition.getFullyQualifiedName(), variables));
       return true;
     } catch (Exception e) {
       LOG.error(
@@ -2196,7 +2197,7 @@ public class TaskRepository extends EntityRepository<Task> {
       task.setWorkflowStageId(WORKFLOW_START_FAILED_STAGE_ID);
       task.setWorkflowStageDisplayName("Workflow start failed");
       task.setUpdatedAt(System.currentTimeMillis());
-      storeEntity(task, true);
+      UnitOfWork.isolated(() -> storeEntity(task, true));
     } catch (Exception persistenceException) {
       LOG.error(
           "Failed to persist workflow trigger failure state for task {}",

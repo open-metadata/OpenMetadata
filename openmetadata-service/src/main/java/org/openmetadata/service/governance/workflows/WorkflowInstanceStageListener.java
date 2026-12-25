@@ -8,12 +8,15 @@ import static org.openmetadata.service.governance.workflows.Workflow.WORKFLOW_IN
 import static org.openmetadata.service.governance.workflows.WorkflowHandler.getProcessDefinitionKeyFromId;
 import static org.openmetadata.service.governance.workflows.WorkflowVariableHandler.getNamespacedVariableName;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.engine.delegate.JavaDelegate;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.UnitOfWork;
 import org.openmetadata.service.jdbi3.WorkflowInstanceStateRepository;
 
 @Slf4j
@@ -38,7 +41,8 @@ public class WorkflowInstanceStageListener implements JavaDelegate {
               workflowName,
               processInstanceId,
               currentActivity);
-          addNewStage(varHandler, execution, workflowInstanceStateRepository);
+          UnitOfWork.contained(
+              () -> addNewStage(varHandler, execution, workflowInstanceStateRepository));
         }
         case "end" -> {
           LOG.debug(
@@ -46,7 +50,8 @@ public class WorkflowInstanceStageListener implements JavaDelegate {
               workflowName,
               processInstanceId,
               currentActivity);
-          updateStage(varHandler, execution, workflowInstanceStateRepository);
+          UnitOfWork.contained(
+              () -> updateStage(varHandler, execution, workflowInstanceStateRepository));
         }
         default -> LOG.debug(
             "[STAGE_EVENT] Workflow: {}, ProcessInstance: {}, Activity: {} - Unsupported event: {}",
@@ -68,61 +73,10 @@ public class WorkflowInstanceStageListener implements JavaDelegate {
       // CRITICAL: Record the stage failure in the database even if processing failed
       if ("end".equals(eventName)) {
         try {
-          WorkflowInstanceStateRepository workflowInstanceStateRepository =
-              (WorkflowInstanceStateRepository)
-                  Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE_STATE);
-
-          String businessKey = execution.getProcessInstanceBusinessKey();
-          if (businessKey != null && !businessKey.isEmpty()) {
-            UUID workflowInstanceId = UUID.fromString(businessKey);
-            UUID executionId =
-                (UUID) execution.getVariable(WORKFLOW_INSTANCE_EXECUTION_ID_VARIABLE);
-            if (executionId == null) {
-              // Use Flowable's execution ID as fallback
-              executionId = UUID.nameUUIDFromBytes(execution.getId().getBytes());
-              LOG.warn(
-                  "[STAGE_FALLBACK_ID] Workflow: {}, ProcessInstance: {} - Using fallback execution ID: {}",
-                  workflowName,
-                  processInstanceId,
-                  executionId);
-            }
-
-            String stage = Optional.ofNullable(currentActivity).orElse(workflowName);
-
-            // Create a failed stage record
-            UUID stageId =
-                workflowInstanceStateRepository.addNewStageToInstance(
-                    stage + "_failed",
-                    executionId,
-                    workflowInstanceId,
-                    workflowName,
-                    System.currentTimeMillis());
-
-            // EXCEPTION, not FAILURE: this catch only guards the stage-history write, so the
-            // node itself ran. WorkflowInstanceRepository.finalEndState fails the run on any
-            // FAILURE stage, which would report a run whose work succeeded as failed.
-            java.util.Map<String, Object> failureData = new java.util.HashMap<>();
-            failureData.put(
-                getNamespacedVariableName(GLOBAL_NAMESPACE, EXCEPTION_VARIABLE),
-                Optional.ofNullable(exc.getMessage()).orElse(exc.getClass().getSimpleName()));
-            failureData.put("error", exc.getMessage());
-            failureData.put("errorClass", exc.getClass().getSimpleName());
-
-            workflowInstanceStateRepository.updateStage(
-                stageId, System.currentTimeMillis(), failureData);
-
-            LOG.warn(
-                "[STAGE_FAILED_RECORDED] Workflow: {}, ProcessInstance: {}, Stage: {}, StageId: {} - Failed stage recorded in database",
-                workflowName,
-                processInstanceId,
-                stage,
-                stageId);
-          } else {
-            LOG.error(
-                "[STAGE_NO_BUSINESS_KEY] Workflow: {}, ProcessInstance: {} - Cannot record stage failure, business key is missing",
-                workflowName,
-                processInstanceId);
-          }
+          UnitOfWork.contained(
+              () ->
+                  recordFailedStage(
+                      execution, workflowName, processInstanceId, currentActivity, exc));
         } catch (Exception recordExc) {
           LOG.error(
               "[STAGE_DB_ERROR] Workflow: {}, ProcessInstance: {} - Failed to record stage failure in database. Error: {}",
@@ -132,6 +86,67 @@ public class WorkflowInstanceStageListener implements JavaDelegate {
               recordExc);
         }
       }
+    }
+  }
+
+  private static void recordFailedStage(
+      DelegateExecution execution,
+      String workflowName,
+      String processInstanceId,
+      String currentActivity,
+      Exception exc) {
+    WorkflowInstanceStateRepository workflowInstanceStateRepository =
+        (WorkflowInstanceStateRepository)
+            Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE_STATE);
+
+    String businessKey = execution.getProcessInstanceBusinessKey();
+    if (businessKey != null && !businessKey.isEmpty()) {
+      UUID workflowInstanceId = UUID.fromString(businessKey);
+      UUID executionId = (UUID) execution.getVariable(WORKFLOW_INSTANCE_EXECUTION_ID_VARIABLE);
+      if (executionId == null) {
+        // Use Flowable's execution ID as fallback
+        executionId = UUID.nameUUIDFromBytes(execution.getId().getBytes());
+        LOG.warn(
+            "[STAGE_FALLBACK_ID] Workflow: {}, ProcessInstance: {} - Using fallback execution ID: {}",
+            workflowName,
+            processInstanceId,
+            executionId);
+      }
+
+      String stage = Optional.ofNullable(currentActivity).orElse(workflowName);
+
+      // Create a failed stage record
+      UUID stageId =
+          workflowInstanceStateRepository.addNewStageToInstance(
+              stage + "_failed",
+              executionId,
+              workflowInstanceId,
+              workflowName,
+              System.currentTimeMillis());
+
+      // EXCEPTION, not FAILURE: this catch only guards the stage-history write, so the
+      // node itself ran. WorkflowInstanceRepository.finalEndState fails the run on any
+      // FAILURE stage, which would report a run whose work succeeded as failed.
+      Map<String, Object> failureData = new HashMap<>();
+      failureData.put(
+          getNamespacedVariableName(GLOBAL_NAMESPACE, EXCEPTION_VARIABLE),
+          Optional.ofNullable(exc.getMessage()).orElse(exc.getClass().getSimpleName()));
+      failureData.put("error", exc.getMessage());
+      failureData.put("errorClass", exc.getClass().getSimpleName());
+
+      workflowInstanceStateRepository.updateStage(stageId, System.currentTimeMillis(), failureData);
+
+      LOG.warn(
+          "[STAGE_FAILED_RECORDED] Workflow: {}, ProcessInstance: {}, Stage: {}, StageId: {} - Failed stage recorded in database",
+          workflowName,
+          processInstanceId,
+          stage,
+          stageId);
+    } else {
+      LOG.error(
+          "[STAGE_NO_BUSINESS_KEY] Workflow: {}, ProcessInstance: {} - Cannot record stage failure, business key is missing",
+          workflowName,
+          processInstanceId);
     }
   }
 

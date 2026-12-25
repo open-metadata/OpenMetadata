@@ -11,6 +11,7 @@ import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.type.TaskCategory;
 import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.service.jdbi3.TaskRepository;
+import org.openmetadata.service.jdbi3.UnitOfWork;
 import org.openmetadata.service.util.EntityUtil;
 
 /**
@@ -87,19 +88,19 @@ public class WorkflowTaskCloser {
   private Stream<UUID> otherOpenTaskIds(UUID taskId) {
     Stream<UUID> others = Stream.empty();
     try {
-      Task task = taskRepository.findCommittedTask(taskId);
-      others =
-          task == null
-              ? Stream.empty()
-              : taskRepository
-                  .listOtherOpenTasksOfRun(taskRepository.hydrateStoredTask(task))
-                  .stream()
-                  .map(Task::getId);
+      others = UnitOfWork.contained(() -> openTasksOfRun(taskId)).stream().map(Task::getId);
     } catch (RuntimeException e) {
       // Best effort by contract: the branch tasks Flowable reports are still held and closed.
       LOG.warn("[WorkflowTerminate] Could not look up the other open tasks of task {}", taskId, e);
     }
     return others;
+  }
+
+  private List<Task> openTasksOfRun(UUID taskId) {
+    Task task = taskRepository.findCommittedTask(taskId);
+    return task == null
+        ? List.of()
+        : taskRepository.listOtherOpenTasksOfRun(taskRepository.hydrateStoredTask(task));
   }
 
   /** Cancels each of {@code taskIds} that is not already resolved. */
@@ -124,13 +125,7 @@ public class WorkflowTaskCloser {
   private List<UUID> findTaskIds(String processInstanceId) {
     List<UUID> taskIds = List.of();
     try {
-      taskIds =
-          taskService.createTaskQuery().processInstanceId(processInstanceId).list().stream()
-              .map(userTask -> taskService.getVariable(userTask.getId(), CUSTOM_TASK_ID_VARIABLE))
-              .filter(Objects::nonNull)
-              .map(Object::toString)
-              .map(UUID::fromString)
-              .toList();
+      taskIds = UnitOfWork.contained(() -> customTaskIds(processInstanceId));
     } catch (RuntimeException e) {
       // Best effort by contract: any failure to look the tasks up must not block the caller.
       LOG.warn(
@@ -139,6 +134,15 @@ public class WorkflowTaskCloser {
           e);
     }
     return taskIds;
+  }
+
+  private List<UUID> customTaskIds(String processInstanceId) {
+    return taskService.createTaskQuery().processInstanceId(processInstanceId).list().stream()
+        .map(userTask -> taskService.getVariable(userTask.getId(), CUSTOM_TASK_ID_VARIABLE))
+        .filter(Objects::nonNull)
+        .map(Object::toString)
+        .map(UUID::fromString)
+        .toList();
   }
 
   /**
@@ -150,9 +154,11 @@ public class WorkflowTaskCloser {
   private void closeOpenTask(
       UUID taskId, String closedBy, String comment, Predicate<TaskEntityStatus> isClosable) {
     try {
-      workflowUnit
-          .task(taskId, null)
-          .locked(task -> closeUnlessDecided(task, closedBy, comment, isClosable));
+      UnitOfWork.isolated(
+          () ->
+              workflowUnit
+                  .task(taskId, null)
+                  .locked(task -> closeUnlessDecided(task, closedBy, comment, isClosable)));
     } catch (RuntimeException e) {
       // Best effort by contract: one task that cannot be closed must not block the others.
       LOG.warn("[WorkflowTerminate] Could not close task {}", taskId, e);

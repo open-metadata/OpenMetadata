@@ -97,6 +97,7 @@ import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.GeneratedTestScope;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.TestCaseRepository;
+import org.openmetadata.service.jdbi3.UnitOfWork;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 import org.openmetadata.service.resources.tags.TagLabelUtil;
 import org.openmetadata.service.tasks.TaskFormExecutionResolver.TaskExecutionAction;
@@ -902,7 +903,8 @@ public class TaskWorkflowHandler {
   private Optional<String> resolutionCommentOrEmpty(
       Task task, boolean approved, Object resolvedPayload, String newValue) {
     try {
-      return resolutionComment(task, approved, resolvedPayload, newValue);
+      return UnitOfWork.contained(
+          () -> resolutionComment(task, approved, resolvedPayload, newValue));
     } catch (Exception e) {
       LOG.warn(
           "[TaskWorkflowHandler] Failed to build resolution comment for task '{}': {}",
@@ -1041,7 +1043,8 @@ public class TaskWorkflowHandler {
     // nothing else, and rejecting it writes nothing, whatever handler and actions the form names.
     if (TableConstraintSuggestion.isKeyRestricted(task)) {
       if (approved) {
-        applySuggestion(task, effectivePayload, entity, repository, user);
+        applyChange(
+            task, true, () -> applySuggestion(task, effectivePayload, entity, repository, user));
       }
       return;
     }
@@ -1050,7 +1053,8 @@ public class TaskWorkflowHandler {
         approved ? executionPlan.approveActions() : executionPlan.rejectActions();
     if (actions == null || actions.isEmpty()) {
       if (approved && binding.handlerType() == TaskFormExecutionResolver.HandlerType.SUGGESTION) {
-        applySuggestion(task, effectivePayload, entity, repository, user);
+        applyChange(
+            task, false, () -> applySuggestion(task, effectivePayload, entity, repository, user));
       } else {
         LOG.debug("No entity changes configured for task type: {}", taskType);
       }
@@ -1073,20 +1077,55 @@ public class TaskWorkflowHandler {
       Object payload,
       String newValue) {
     for (TaskExecutionAction action : actions) {
-      switch (action.actionType()) {
-        case SET_DESCRIPTION -> applyDescriptionAction(
-            task, entity, repository, user, newValue, payload, action);
-        case MERGE_TAGS -> applyMergeTagsAction(
-            task, entity, repository, user, newValue, payload, action);
-        case REPLACE_OWNERS -> applyReplaceOwnersAction(
-            task, entity, repository, user, payload, action);
-        case APPLY_TIER -> applyApplyTierAction(task, entity, repository, user, payload, action);
-        case REPLACE_DOMAINS -> applyReplaceDomainsAction(
-            task, entity, repository, user, payload, action);
-        case PATCH_ENTITY_FIELD -> applyPatchEntityFieldAction(task, entity, user, payload, action);
-        case APPLY_SUGGESTION -> applySuggestion(task, payload, entity, repository, user);
-        default -> LOG.debug("Unsupported task execution action '{}'", action.actionType());
+      // A status update's stage move is the entire resolution, so failing it keeps the task open.
+      boolean decidesResolution =
+          task.getType() == TaskEntityType.StatusUpdate
+              && action.actionType() == TaskFormExecutionResolver.ActionType.PATCH_ENTITY_FIELD;
+      applyChange(
+          task,
+          decidesResolution,
+          () -> executeAction(action, task, entity, repository, user, payload, newValue));
+    }
+  }
+
+  /**
+   * Applies one change of an approved task. One the entity refuses leaves none of its writes and is
+   * only logged, unless it {@code decidesResolution}: then the resolution fails with it and the task
+   * stays open. One the database refused, such as for a lock another transaction holds, runs the
+   * resolution again.
+   */
+  private static void applyChange(Task task, boolean decidesResolution, Runnable change) {
+    try {
+      UnitOfWork.isolated(change);
+    } catch (RuntimeException e) {
+      LOG.error("[TaskWorkflowHandler] Failed to apply the change of task '{}'", task.getId(), e);
+      if (decidesResolution) {
+        throw e;
       }
+    }
+  }
+
+  private void executeAction(
+      TaskExecutionAction action,
+      Task task,
+      EntityInterface<?> entity,
+      EntityRepository<?> repository,
+      String user,
+      Object payload,
+      String newValue) {
+    switch (action.actionType()) {
+      case SET_DESCRIPTION -> applyDescriptionAction(
+          task, entity, repository, user, newValue, payload, action);
+      case MERGE_TAGS -> applyMergeTagsAction(
+          task, entity, repository, user, newValue, payload, action);
+      case REPLACE_OWNERS -> applyReplaceOwnersAction(
+          task, entity, repository, user, payload, action);
+      case APPLY_TIER -> applyApplyTierAction(task, entity, repository, user, payload, action);
+      case REPLACE_DOMAINS -> applyReplaceDomainsAction(
+          task, entity, repository, user, payload, action);
+      case PATCH_ENTITY_FIELD -> applyPatchEntityFieldAction(task, entity, user, payload, action);
+      case APPLY_SUGGESTION -> applySuggestion(task, payload, entity, repository, user);
+      default -> LOG.debug("Unsupported task execution action '{}'", action.actionType());
     }
   }
 
@@ -1104,42 +1143,38 @@ public class TaskWorkflowHandler {
         task.getId(),
         entity.getName());
 
-    try {
-      // Extract description and field path from payload/newValue
-      String newDescription = newValue;
-      String fieldPath = null;
+    // Extract description and field path from payload/newValue
+    String newDescription = newValue;
+    String fieldPath = null;
 
-      if (payload != null) {
-        JsonNode payloadNode = JsonUtils.valueToTree(payload);
-        fieldPath = readPayloadString(payloadNode, action.fieldPathField(), FIELD_PATH);
-        if (newDescription == null || newDescription.isEmpty()) {
-          newDescription = readPayloadString(payloadNode, action.valueField(), "suggestedValue");
-        }
-      }
-
+    if (payload != null) {
+      JsonNode payloadNode = JsonUtils.valueToTree(payload);
+      fieldPath = readPayloadString(payloadNode, action.fieldPathField(), FIELD_PATH);
       if (newDescription == null || newDescription.isEmpty()) {
-        LOG.warn("[TaskWorkflowHandler] No description value to apply for task '{}'", task.getId());
-        return;
+        newDescription = readPayloadString(payloadNode, action.valueField(), "suggestedValue");
       }
+    }
 
+    if (newDescription == null || newDescription.isEmpty()) {
+      LOG.warn("[TaskWorkflowHandler] No description value to apply for task '{}'", task.getId());
+      return;
+    }
+
+    LOG.info(
+        "[TaskWorkflowHandler] Applying description update: fieldPath='{}', description='{}'",
+        fieldPath,
+        newDescription.length() > 50 ? newDescription.substring(0, 50) + "..." : newDescription);
+
+    EntityFieldPath path = fieldPathOf(task, fieldPath, FieldProperty.DESCRIPTION);
+    String before = JsonUtils.pojoToJson(entity);
+    if (FieldPathUtils.setDescription(entity, path, newDescription)) {
+      saveChange(entity, repository, user, before, null);
       LOG.info(
-          "[TaskWorkflowHandler] Applying description update: fieldPath='{}', description='{}'",
-          fieldPath,
-          newDescription.length() > 50 ? newDescription.substring(0, 50) + "..." : newDescription);
-
-      EntityFieldPath path = fieldPathOf(task, fieldPath, FieldProperty.DESCRIPTION);
-      String before = JsonUtils.pojoToJson(entity);
-      if (FieldPathUtils.setDescription(entity, path, newDescription)) {
-        saveChange(entity, repository, user, before, null);
-        LOG.info(
-            "[TaskWorkflowHandler] Successfully applied description update for task '{}'",
-            task.getId());
-      } else {
-        LOG.warn(
-            "[TaskWorkflowHandler] Failed to apply description update for task '{}'", task.getId());
-      }
-    } catch (Exception e) {
-      LOG.error("[TaskWorkflowHandler] Failed to apply DescriptionUpdate: {}", e.getMessage(), e);
+          "[TaskWorkflowHandler] Successfully applied description update for task '{}'",
+          task.getId());
+    } else {
+      LOG.warn(
+          "[TaskWorkflowHandler] Failed to apply description update for task '{}'", task.getId());
     }
   }
 
@@ -1151,38 +1186,32 @@ public class TaskWorkflowHandler {
       String newValue,
       Object payload,
       TaskExecutionAction action) {
-    try {
-      String fieldPath = null;
-      List<TagLabel> tagsToAdd = null;
-      List<TagLabel> tagsToRemove = null;
-      List<TagLabel> snapshot = null;
+    String fieldPath = null;
+    List<TagLabel> tagsToAdd = null;
+    List<TagLabel> tagsToRemove = null;
+    List<TagLabel> snapshot = null;
 
-      if (payload != null) {
-        JsonNode payloadNode = JsonUtils.valueToTree(payload);
-        fieldPath = readPayloadString(payloadNode, action.fieldPathField(), FIELD_PATH);
-        tagsToAdd =
-            readTagLabels(payloadNode, action.addTagsField(), "tagsToAdd", "suggestedValue");
-        tagsToRemove = readTagLabels(payloadNode, action.removeTagsField(), "tagsToRemove", null);
-        snapshot = readTagLabels(payloadNode, action.currentTagsField(), "currentTags", null);
-      }
+    if (payload != null) {
+      JsonNode payloadNode = JsonUtils.valueToTree(payload);
+      fieldPath = readPayloadString(payloadNode, action.fieldPathField(), FIELD_PATH);
+      tagsToAdd = readTagLabels(payloadNode, action.addTagsField(), "tagsToAdd", "suggestedValue");
+      tagsToRemove = readTagLabels(payloadNode, action.removeTagsField(), "tagsToRemove", null);
+      snapshot = readTagLabels(payloadNode, action.currentTagsField(), "currentTags", null);
+    }
 
-      EntityFieldPath path = fieldPathOf(task, fieldPath, FieldProperty.TAGS);
-      List<TagLabel> resolvedTags = readResolvedTags(newValue);
-      if (!resolvedTags.isEmpty()) {
-        tagsToRemove =
-            tagsReplacedBy(resolvedTags, snapshot, tagsToRemove, targetTags(entity, path));
-        tagsToAdd = resolvedTags;
-      }
+    EntityFieldPath path = fieldPathOf(task, fieldPath, FieldProperty.TAGS);
+    List<TagLabel> resolvedTags = readResolvedTags(newValue);
+    if (!resolvedTags.isEmpty()) {
+      tagsToRemove = tagsReplacedBy(resolvedTags, snapshot, tagsToRemove, targetTags(entity, path));
+      tagsToAdd = resolvedTags;
+    }
 
-      if (path.isEntityLevel()) {
-        // Entity-level: patch the entity so the versioned path runs: tag_usage is synced,
-        // version is bumped, change event fires. Same code path as PATCH /v1/tables/{id} tags.
-        patchEntityTags(entity, repository, user, tagsToAdd, tagsToRemove);
-      } else {
-        patchFieldTags(entity, repository, user, path, tagsToAdd, tagsToRemove);
-      }
-    } catch (Exception e) {
-      LOG.error("[TaskWorkflowHandler] Failed to apply TagUpdate", e);
+    if (path.isEntityLevel()) {
+      // Entity-level: patch the entity so the versioned path runs: tag_usage is synced,
+      // version is bumped, change event fires. Same code path as PATCH /v1/tables/{id} tags.
+      patchEntityTags(entity, repository, user, tagsToAdd, tagsToRemove);
+    } else {
+      patchFieldTags(entity, repository, user, path, tagsToAdd, tagsToRemove);
     }
   }
 
@@ -1401,24 +1430,20 @@ public class TaskWorkflowHandler {
       return;
     }
 
-    try {
-      List<EntityReference> newOwners =
-          readEntityReferences(payload, action.payloadField(), "newOwners");
-      if (newOwners == null || newOwners.isEmpty()) {
-        LOG.warn("[TaskWorkflowHandler] No new owners specified in OwnershipUpdate payload");
-        return;
-      }
-
-      String before = JsonUtils.pojoToJson(entity);
-      entity.setOwners(newOwners);
-      saveChange(entity, repository, user, before, null);
-      LOG.info(
-          "[TaskWorkflowHandler] Applied OwnershipUpdate for entity '{}': {} owners",
-          entity.getName(),
-          newOwners.size());
-    } catch (Exception e) {
-      LOG.error("[TaskWorkflowHandler] Failed to apply OwnershipUpdate: {}", e.getMessage(), e);
+    List<EntityReference> newOwners =
+        readEntityReferences(payload, action.payloadField(), "newOwners");
+    if (newOwners == null || newOwners.isEmpty()) {
+      LOG.warn("[TaskWorkflowHandler] No new owners specified in OwnershipUpdate payload");
+      return;
     }
+
+    String before = JsonUtils.pojoToJson(entity);
+    entity.setOwners(newOwners);
+    saveChange(entity, repository, user, before, null);
+    LOG.info(
+        "[TaskWorkflowHandler] Applied OwnershipUpdate for entity '{}': {} owners",
+        entity.getName(),
+        newOwners.size());
   }
 
   private void applyApplyTierAction(
@@ -1433,23 +1458,19 @@ public class TaskWorkflowHandler {
       return;
     }
 
-    try {
-      TagLabel newTier = readTagLabel(payload, action.payloadField(), "newTier");
-      if (newTier == null) {
-        LOG.warn("[TaskWorkflowHandler] No new tier specified in TierUpdate payload");
-        return;
-      }
-
-      List<TagLabel> updatedTags =
-          TagLabelUtil.mergeTagsWithIncomingPrecedence(entity.getTags(), List.of(newTier));
-      patchEntityTags(entity, repository, user, updatedTags);
-      LOG.info(
-          "[TaskWorkflowHandler] Applied TierUpdate for entity '{}': tier={}",
-          entity.getName(),
-          newTier.getTagFQN());
-    } catch (Exception e) {
-      LOG.error("[TaskWorkflowHandler] Failed to apply TierUpdate: {}", e.getMessage(), e);
+    TagLabel newTier = readTagLabel(payload, action.payloadField(), "newTier");
+    if (newTier == null) {
+      LOG.warn("[TaskWorkflowHandler] No new tier specified in TierUpdate payload");
+      return;
     }
+
+    List<TagLabel> updatedTags =
+        TagLabelUtil.mergeTagsWithIncomingPrecedence(entity.getTags(), List.of(newTier));
+    patchEntityTags(entity, repository, user, updatedTags);
+    LOG.info(
+        "[TaskWorkflowHandler] Applied TierUpdate for entity '{}': tier={}",
+        entity.getName(),
+        newTier.getTagFQN());
   }
 
   private void applyReplaceDomainsAction(
@@ -1464,24 +1485,20 @@ public class TaskWorkflowHandler {
       return;
     }
 
-    try {
-      List<EntityReference> newDomains =
-          readEntityReferences(payload, action.payloadField(), "newDomain");
-      if (newDomains == null || newDomains.isEmpty()) {
-        LOG.warn("[TaskWorkflowHandler] No new domain specified in DomainUpdate payload");
-        return;
-      }
-
-      String before = JsonUtils.pojoToJson(entity);
-      entity.setDomains(newDomains);
-      saveChange(entity, repository, user, before, null);
-      LOG.info(
-          "[TaskWorkflowHandler] Applied DomainUpdate for entity '{}': domain={}",
-          entity.getName(),
-          newDomains.get(0).getFullyQualifiedName());
-    } catch (Exception e) {
-      LOG.error("[TaskWorkflowHandler] Failed to apply DomainUpdate: {}", e.getMessage(), e);
+    List<EntityReference> newDomains =
+        readEntityReferences(payload, action.payloadField(), "newDomain");
+    if (newDomains == null || newDomains.isEmpty()) {
+      LOG.warn("[TaskWorkflowHandler] No new domain specified in DomainUpdate payload");
+      return;
     }
+
+    String before = JsonUtils.pojoToJson(entity);
+    entity.setDomains(newDomains);
+    saveChange(entity, repository, user, before, null);
+    LOG.info(
+        "[TaskWorkflowHandler] Applied DomainUpdate for entity '{}': domain={}",
+        entity.getName(),
+        newDomains.get(0).getFullyQualifiedName());
   }
 
   private void applyPatchEntityFieldAction(
@@ -1497,31 +1514,18 @@ public class TaskWorkflowHandler {
       return;
     }
 
-    try {
-      Object value =
-          action.payloadField() != null
-              ? readPayloadObject(payload, action.payloadField(), null)
-              : action.staticValue();
-      EntityFieldUtils.setEntityField(
-          entity,
-          entity.getEntityReference().getType(),
-          user,
-          action.entityField(),
-          value == null || value instanceof String ? (String) value : JsonUtils.pojoToJson(value),
-          true,
-          WorkflowEventConsumer.GOVERNANCE_BOT);
-    } catch (Exception e) {
-      LOG.error(
-          "[TaskWorkflowHandler] Failed to apply patchEntityField action for task '{}': {}",
-          task.getId(),
-          e.getMessage(),
-          e);
-      if (task.getType() == TaskEntityType.StatusUpdate) {
-        // The stage move is the entire resolution. Failing rolls the resolution back with the
-        // move, so the task stays open and can be approved again.
-        throw e;
-      }
-    }
+    Object value =
+        action.payloadField() != null
+            ? readPayloadObject(payload, action.payloadField(), null)
+            : action.staticValue();
+    EntityFieldUtils.setEntityField(
+        entity,
+        entity.getEntityReference().getType(),
+        user,
+        action.entityField(),
+        value == null || value instanceof String ? (String) value : JsonUtils.pojoToJson(value),
+        true,
+        WorkflowEventConsumer.GOVERNANCE_BOT);
   }
 
   /**
@@ -1550,73 +1554,66 @@ public class TaskWorkflowHandler {
       String user) {
     if (payload == null) return;
 
-    try {
-      JsonNode payloadNode = JsonUtils.valueToTree(payload);
-      String suggestionType = payloadNode.path("suggestionType").asText(null);
-      String fieldPath = payloadNode.path(FIELD_PATH).asText(null);
-      String suggestedValue = payloadNode.path("suggestedValue").asText(null);
+    JsonNode payloadNode = JsonUtils.valueToTree(payload);
+    String suggestionType = payloadNode.path("suggestionType").asText(null);
+    String fieldPath = payloadNode.path(FIELD_PATH).asText(null);
+    String suggestedValue = payloadNode.path("suggestedValue").asText(null);
 
-      if (suggestedValue == null) {
-        LOG.warn("[TaskWorkflowHandler] No suggested value for Suggestion task '{}'", task.getId());
+    if (suggestedValue == null) {
+      LOG.warn("[TaskWorkflowHandler] No suggested value for Suggestion task '{}'", task.getId());
+      return;
+    }
+
+    if ("Description".equals(suggestionType)) {
+      EntityFieldPath path = fieldPathOf(task, fieldPath, FieldProperty.DESCRIPTION);
+      Optional<String> currentDescription = FieldPathUtils.getDescription(entity, path);
+      if (currentDescription.isPresent() && suggestedValue.equals(currentDescription.get())) {
+        if (isAgentAuthored(task, payloadNode, suggestedValue)) {
+          repository.patchChangeSummary(
+              entity.getId(), path.toString(), ChangeSource.SUGGESTED, user);
+        }
+        LOG.info(
+            "[TaskWorkflowHandler] Recorded no-op description suggestion change summary: fieldPath={}",
+            fieldPath);
         return;
       }
-
-      if ("Description".equals(suggestionType)) {
-        EntityFieldPath path = fieldPathOf(task, fieldPath, FieldProperty.DESCRIPTION);
-        Optional<String> currentDescription = FieldPathUtils.getDescription(entity, path);
-        if (currentDescription.isPresent() && suggestedValue.equals(currentDescription.get())) {
-          if (isAgentAuthored(task, payloadNode, suggestedValue)) {
-            repository.patchChangeSummary(
-                entity.getId(), path.toString(), ChangeSource.SUGGESTED, user);
-          }
-          LOG.info(
-              "[TaskWorkflowHandler] Recorded no-op description suggestion change summary: fieldPath={}",
-              fieldPath);
-          return;
-        }
-        String before = JsonUtils.pojoToJson(entity);
-        if (FieldPathUtils.setDescription(entity, path, suggestedValue)) {
-          saveChange(
-              entity,
-              repository,
-              user,
-              before,
-              isAgentAuthored(task, payloadNode, suggestedValue) ? ChangeSource.SUGGESTED : null);
-          LOG.info("[TaskWorkflowHandler] Applied description suggestion: fieldPath={}", fieldPath);
-        } else {
-          LOG.warn(
-              "[TaskWorkflowHandler] Failed to apply description suggestion: fieldPath={}",
-              fieldPath);
-        }
-      } else if ("Tag".equals(suggestionType)) {
-        List<TagLabel> tags =
-            JsonUtils.readValue(suggestedValue, new TypeReference<List<TagLabel>>() {});
-        if (tags != null && !tags.isEmpty()) {
-          EntityFieldPath path = fieldPathOf(task, fieldPath, FieldProperty.TAGS);
-          if (path.isEntityLevel()) {
-            applyEntityLevelTags(entity, repository, user, tags);
-          } else {
-            patchFieldTags(entity, repository, user, path, tags, null);
-          }
-          LOG.info(
-              "[TaskWorkflowHandler] Applied tag suggestion: {} tags for entity '{}'",
-              tags.size(),
-              entity.getName());
-        }
-      } else if (TableConstraintSuggestion.isTableConstraint(task)
-          && TableConstraintSuggestion.TYPE.equals(suggestionType)) {
-        applyTableConstraint(payloadNode, entity, repository, user);
-      } else if (TestCaseSuggestion.isTestCase(task)
-          && TestCaseSuggestion.TYPE.equals(suggestionType)) {
-        applyTestCase(payloadNode, (Table) entity, user);
+      String before = JsonUtils.pojoToJson(entity);
+      if (FieldPathUtils.setDescription(entity, path, suggestedValue)) {
+        saveChange(
+            entity,
+            repository,
+            user,
+            before,
+            isAgentAuthored(task, payloadNode, suggestedValue) ? ChangeSource.SUGGESTED : null);
+        LOG.info("[TaskWorkflowHandler] Applied description suggestion: fieldPath={}", fieldPath);
       } else {
-        LOG.debug("[TaskWorkflowHandler] Unknown suggestion type: {}", suggestionType);
+        LOG.warn(
+            "[TaskWorkflowHandler] Failed to apply description suggestion: fieldPath={}",
+            fieldPath);
       }
-    } catch (Exception e) {
-      LOG.error("[TaskWorkflowHandler] Failed to apply Suggestion", e);
-      if (TableConstraintSuggestion.isKeyRestricted(task)) {
-        throw e;
+    } else if ("Tag".equals(suggestionType)) {
+      List<TagLabel> tags =
+          JsonUtils.readValue(suggestedValue, new TypeReference<List<TagLabel>>() {});
+      if (tags != null && !tags.isEmpty()) {
+        EntityFieldPath path = fieldPathOf(task, fieldPath, FieldProperty.TAGS);
+        if (path.isEntityLevel()) {
+          applyEntityLevelTags(entity, repository, user, tags);
+        } else {
+          patchFieldTags(entity, repository, user, path, tags, null);
+        }
+        LOG.info(
+            "[TaskWorkflowHandler] Applied tag suggestion: {} tags for entity '{}'",
+            tags.size(),
+            entity.getName());
       }
+    } else if (TableConstraintSuggestion.isTableConstraint(task)
+        && TableConstraintSuggestion.TYPE.equals(suggestionType)) {
+      applyTableConstraint(payloadNode, entity, repository, user);
+    } else if (TestCaseSuggestion.isTestCase(task)
+        && TestCaseSuggestion.TYPE.equals(suggestionType)) {
+      applyTestCase(payloadNode, (Table) entity, user);
+    } else {
+      LOG.debug("[TaskWorkflowHandler] Unknown suggestion type: {}", suggestionType);
     }
   }
 
@@ -1776,18 +1773,8 @@ public class TaskWorkflowHandler {
   }
 
   private boolean isWorkflowManaged(Task task) {
-    if (task.getWorkflowInstanceId() != null) {
-      return true;
-    }
-    try {
-      return WorkflowHandler.getInstance().hasActiveRuntimeTask(task.getId());
-    } catch (Exception e) {
-      LOG.debug(
-          "[TaskWorkflowHandler] Could not determine runtime workflow state for task '{}': {}",
-          task.getId(),
-          e.getMessage());
-      return false;
-    }
+    return task.getWorkflowInstanceId() != null
+        || WorkflowHandler.getInstance().hasActiveRuntimeTask(task.getId());
   }
 
   private Task refreshTask(UUID taskId) {
@@ -1798,11 +1785,13 @@ public class TaskWorkflowHandler {
     try {
       TaskRepository taskRepository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
 
-      return taskRepository.get(
-          null,
-          taskId,
-          taskRepository.getFields(
-              "assignees,reviewers,watchers,about,domains,comments,createdBy,payload,resolution"));
+      return UnitOfWork.contained(
+          () ->
+              taskRepository.get(
+                  null,
+                  taskId,
+                  taskRepository.getFields(
+                      "assignees,reviewers,watchers,about,domains,comments,createdBy,payload,resolution")));
     } catch (Exception e) {
       LOG.warn(
           "[TaskWorkflowHandler] Failed to refresh task '{}' after workflow update: {}",
@@ -1951,11 +1940,13 @@ public class TaskWorkflowHandler {
 
     try {
       WorkflowDefinition workflowDefinition =
-          Entity.getEntity(
-              Entity.WORKFLOW_DEFINITION,
-              task.getWorkflowDefinitionId(),
-              "edges",
-              Include.NON_DELETED);
+          UnitOfWork.contained(
+              () ->
+                  Entity.getEntity(
+                      Entity.WORKFLOW_DEFINITION,
+                      task.getWorkflowDefinitionId(),
+                      "edges",
+                      Include.NON_DELETED));
       if (workflowDefinition == null || workflowDefinition.getEdges() == null) {
         return null;
       }

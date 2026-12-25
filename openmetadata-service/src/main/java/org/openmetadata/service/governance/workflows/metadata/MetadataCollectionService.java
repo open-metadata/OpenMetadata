@@ -43,6 +43,7 @@ import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.impl.CheckEntityAttributesImpl;
 import org.openmetadata.service.jdbi3.TaskRepository;
+import org.openmetadata.service.jdbi3.UnitOfWork;
 import org.openmetadata.service.rules.RuleEngine;
 import org.openmetadata.service.util.RestUtil.PatchResponse;
 import org.openmetadata.service.util.UserUtil;
@@ -371,10 +372,13 @@ public final class MetadataCollectionService {
             .withUpdatedBy(actor.getName())
             .withUpdatedAt(now);
     try {
-      final Task created = repository.createInternal(task);
-      repository.storeChangeEventForAsyncOperation(
-          created, EventType.ENTITY_CREATED, false, GOVERNANCE_BOT);
-      WebsocketNotificationHandler.handleTaskNotification(created);
+      UnitOfWork.isolated(
+          () -> {
+            final Task created = repository.createInternal(task);
+            repository.storeChangeEventForAsyncOperation(
+                created, EventType.ENTITY_CREATED, false, GOVERNANCE_BOT);
+            WebsocketNotificationHandler.handleTaskNotification(created);
+          });
     } catch (RuntimeException failure) {
       // Two events can reach the same stage concurrently; the deterministic id lets one create it.
       if (findTask(id).isEmpty()) {

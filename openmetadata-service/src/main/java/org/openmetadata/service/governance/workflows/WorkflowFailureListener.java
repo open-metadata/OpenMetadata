@@ -25,6 +25,7 @@ import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.governance.workflows.WorkflowInstance;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.elements.TriggerFactory;
+import org.openmetadata.service.jdbi3.UnitOfWork;
 import org.openmetadata.service.jdbi3.WorkflowDefinitionRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceStateRepository;
@@ -121,63 +122,64 @@ public class WorkflowFailureListener implements FlowableEventListener {
 
   private void storeFailureInDatabase(FlowableEvent event, String failureType) {
     try {
-      String processInstanceId = getProcessInstanceId(event);
-      if (processInstanceId == null) {
-        LOG.debug(
-            "[WorkflowFailure] Cannot store failure - missing processInstanceId for failureType: {}",
-            failureType);
-        return;
-      }
-
-      ProcessEngine processEngine = ProcessEngines.getDefaultProcessEngine();
-      RuntimeService runtimeService = processEngine.getRuntimeService();
-
-      ProcessInstance processInstance =
-          runtimeService
-              .createProcessInstanceQuery()
-              .processInstanceId(processInstanceId)
-              .singleResult();
-
-      if (processInstance == null) {
-        LOG.debug(
-            "[WorkflowFailure] ProcessInstance not found: processInstanceId={}", processInstanceId);
-        return;
-      }
-
-      String businessKey = processInstance.getBusinessKey();
-      if (businessKey == null || businessKey.isEmpty()) {
-        LOG.debug(
-            "[WorkflowFailure] Missing businessKey for processInstance: {}", processInstanceId);
-        return;
-      }
-
-      UUID workflowInstanceId = UUID.fromString(businessKey);
-      String workflowTriggerName =
-          WorkflowHandler.getProcessDefinitionKeyFromId(processInstance.getProcessDefinitionId())
-              .split("-")[0];
-      String workflowName =
-          TriggerFactory.getMainWorkflowDefinitionNameFromTrigger(workflowTriggerName);
-      String errorMessage = getErrorMessage(event);
-
-      runtimeService.setVariable(processInstanceId, EXCEPTION_VARIABLE, errorMessage);
-
-      markWorkflowInstanceAsFailed(
-          workflowInstanceId, processInstanceId, failureType, errorMessage);
-
-      if (isStageStatusEnabled(workflowName)) {
-        addFailureStage(
-            workflowInstanceId, processInstanceId, workflowName, failureType, errorMessage);
-      }
-
-      LOG.debug(
-          "[WorkflowFailure] FAILURE_STORED: workflowInstanceId={}, failureType={}",
-          workflowInstanceId,
-          failureType);
-
+      UnitOfWork.isolated(() -> storeFailure(event, failureType));
     } catch (Exception e) {
       LOG.warn(
           "[WorkflowFailure] Failed to store workflow failure in database: {}", e.getMessage());
     }
+  }
+
+  private void storeFailure(FlowableEvent event, String failureType) {
+    String processInstanceId = getProcessInstanceId(event);
+    if (processInstanceId == null) {
+      LOG.debug(
+          "[WorkflowFailure] Cannot store failure - missing processInstanceId for failureType: {}",
+          failureType);
+      return;
+    }
+
+    ProcessEngine processEngine = ProcessEngines.getDefaultProcessEngine();
+    RuntimeService runtimeService = processEngine.getRuntimeService();
+
+    ProcessInstance processInstance =
+        runtimeService
+            .createProcessInstanceQuery()
+            .processInstanceId(processInstanceId)
+            .singleResult();
+
+    if (processInstance == null) {
+      LOG.debug(
+          "[WorkflowFailure] ProcessInstance not found: processInstanceId={}", processInstanceId);
+      return;
+    }
+
+    String businessKey = processInstance.getBusinessKey();
+    if (businessKey == null || businessKey.isEmpty()) {
+      LOG.debug("[WorkflowFailure] Missing businessKey for processInstance: {}", processInstanceId);
+      return;
+    }
+
+    UUID workflowInstanceId = UUID.fromString(businessKey);
+    String workflowTriggerName =
+        WorkflowHandler.getProcessDefinitionKeyFromId(processInstance.getProcessDefinitionId())
+            .split("-")[0];
+    String workflowName =
+        TriggerFactory.getMainWorkflowDefinitionNameFromTrigger(workflowTriggerName);
+    String errorMessage = getErrorMessage(event);
+
+    runtimeService.setVariable(processInstanceId, EXCEPTION_VARIABLE, errorMessage);
+
+    markWorkflowInstanceAsFailed(workflowInstanceId, processInstanceId, failureType, errorMessage);
+
+    if (isStageStatusEnabled(workflowName)) {
+      addFailureStage(
+          workflowInstanceId, processInstanceId, workflowName, failureType, errorMessage);
+    }
+
+    LOG.debug(
+        "[WorkflowFailure] FAILURE_STORED: workflowInstanceId={}, failureType={}",
+        workflowInstanceId,
+        failureType);
   }
 
   private String getProcessInstanceId(FlowableEvent event) {
@@ -215,8 +217,10 @@ public class WorkflowFailureListener implements FlowableEventListener {
       failureVariables.put("processInstanceId", processInstanceId);
       failureVariables.put(GLOBAL_NAMESPACE + "_" + EXCEPTION_VARIABLE, errorMessage);
 
-      workflowInstanceRepository.updateWorkflowInstance(
-          workflowInstanceId, System.currentTimeMillis(), failureVariables);
+      UnitOfWork.isolated(
+          () ->
+              workflowInstanceRepository.updateWorkflowInstance(
+                  workflowInstanceId, System.currentTimeMillis(), failureVariables));
 
       LOG.debug(
           "[WorkflowFailure] INSTANCE_MARKED_FAILED: workflowInstanceId={}", workflowInstanceId);
@@ -236,33 +240,36 @@ public class WorkflowFailureListener implements FlowableEventListener {
       String failureType,
       String errorMessage) {
     try {
-      WorkflowInstanceStateRepository stateRepository =
-          (WorkflowInstanceStateRepository)
-              Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE_STATE);
+      UnitOfWork.contained(
+          () -> {
+            WorkflowInstanceStateRepository stateRepository =
+                (WorkflowInstanceStateRepository)
+                    Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE_STATE);
 
-      UUID executionId = UUID.nameUUIDFromBytes(processInstanceId.getBytes());
+            UUID executionId = UUID.nameUUIDFromBytes(processInstanceId.getBytes());
 
-      UUID stageId =
-          stateRepository.addNewStageToInstance(
-              WORKFLOW_FAILURE_LISTENER_STAGE,
-              executionId,
-              workflowInstanceId,
-              workflowName,
-              System.currentTimeMillis());
+            UUID stageId =
+                stateRepository.addNewStageToInstance(
+                    WORKFLOW_FAILURE_LISTENER_STAGE,
+                    executionId,
+                    workflowInstanceId,
+                    workflowName,
+                    System.currentTimeMillis());
 
-      Map<String, Object> stageData = new HashMap<>();
-      stageData.put(getNamespacedVariableName(GLOBAL_NAMESPACE, EXCEPTION_VARIABLE), errorMessage);
-      stageData.put("failureType", failureType);
-      stageData.put("processInstanceId", processInstanceId);
-      stageData.put("exception", errorMessage);
+            Map<String, Object> stageData = new HashMap<>();
+            stageData.put(
+                getNamespacedVariableName(GLOBAL_NAMESPACE, EXCEPTION_VARIABLE), errorMessage);
+            stageData.put("failureType", failureType);
+            stageData.put("processInstanceId", processInstanceId);
+            stageData.put("exception", errorMessage);
 
-      stateRepository.updateStage(stageId, System.currentTimeMillis(), stageData);
+            stateRepository.updateStage(stageId, System.currentTimeMillis(), stageData);
 
-      LOG.debug(
-          "[WorkflowFailure] FAILURE_STAGE_ADDED: workflowInstanceId={}, stageId={}",
-          workflowInstanceId,
-          stageId);
-
+            LOG.debug(
+                "[WorkflowFailure] FAILURE_STAGE_ADDED: workflowInstanceId={}, stageId={}",
+                workflowInstanceId,
+                stageId);
+          });
     } catch (Exception e) {
       LOG.warn(
           "[WorkflowFailure] Failed to add failure stage (workflowInstanceId={}): {}",
@@ -278,8 +285,10 @@ public class WorkflowFailureListener implements FlowableEventListener {
           (WorkflowDefinitionRepository) Entity.getEntityRepository(Entity.WORKFLOW_DEFINITION);
 
       WorkflowDefinition workflowDef =
-          workflowDefRepository.getByName(
-              null, workflowDefinitionKey, EntityUtil.Fields.EMPTY_FIELDS);
+          UnitOfWork.contained(
+              () ->
+                  workflowDefRepository.getByName(
+                      null, workflowDefinitionKey, EntityUtil.Fields.EMPTY_FIELDS));
 
       if (workflowDef != null && workflowDef.getConfig() != null) {
         enabled = workflowDef.getConfig().getStoreStageStatus();
@@ -300,30 +309,34 @@ public class WorkflowFailureListener implements FlowableEventListener {
 
   private void terminateStuckProcess(String processInstanceId, String errorMessage) {
     try {
-      if (processInstanceId == null) {
-        LOG.debug("[WorkflowFailure] Cannot terminate process - missing processInstanceId");
-        return;
-      }
+      UnitOfWork.isolated(
+          () -> {
+            if (processInstanceId == null) {
+              LOG.debug("[WorkflowFailure] Cannot terminate process - missing processInstanceId");
+              return;
+            }
 
-      ProcessEngine processEngine = ProcessEngines.getDefaultProcessEngine();
-      RuntimeService runtimeService = processEngine.getRuntimeService();
+            ProcessEngine processEngine = ProcessEngines.getDefaultProcessEngine();
+            RuntimeService runtimeService = processEngine.getRuntimeService();
 
-      ProcessInstance processInstance =
-          runtimeService
-              .createProcessInstanceQuery()
-              .processInstanceId(processInstanceId)
-              .singleResult();
+            ProcessInstance processInstance =
+                runtimeService
+                    .createProcessInstanceQuery()
+                    .processInstanceId(processInstanceId)
+                    .singleResult();
 
-      if (processInstance != null && !processInstance.isEnded()) {
-        LOG.warn(
-            "[WorkflowFailure] TERMINATING_STUCK_PROCESS: processInstanceId={}, reason=design_error",
-            processInstanceId);
+            if (processInstance != null && !processInstance.isEnded()) {
+              LOG.warn(
+                  "[WorkflowFailure] TERMINATING_STUCK_PROCESS: processInstanceId={}, reason=design_error",
+                  processInstanceId);
 
-        runtimeService.deleteProcessInstance(
-            processInstanceId, "Terminated due to workflow design error: " + errorMessage);
+              runtimeService.deleteProcessInstance(
+                  processInstanceId, "Terminated due to workflow design error: " + errorMessage);
 
-        LOG.debug("[WorkflowFailure] PROCESS_TERMINATED: processInstanceId={}", processInstanceId);
-      }
+              LOG.debug(
+                  "[WorkflowFailure] PROCESS_TERMINATED: processInstanceId={}", processInstanceId);
+            }
+          });
     } catch (Exception e) {
       LOG.warn(
           "[WorkflowFailure] TERMINATION_FAILED: processInstanceId={}: {}",

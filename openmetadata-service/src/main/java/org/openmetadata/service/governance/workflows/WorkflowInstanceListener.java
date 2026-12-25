@@ -9,6 +9,7 @@ import org.flowable.engine.delegate.JavaDelegate;
 import org.openmetadata.schema.governance.workflows.WorkflowInstance;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.elements.TriggerFactory;
+import org.openmetadata.service.jdbi3.UnitOfWork;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 
 @Slf4j
@@ -27,9 +28,10 @@ public class WorkflowInstanceListener implements JavaDelegate {
 
     WorkflowInstanceRepository workflowInstanceRepository = null;
     try {
-      workflowInstanceRepository =
+      final WorkflowInstanceRepository instances =
           (WorkflowInstanceRepository)
               Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE);
+      workflowInstanceRepository = instances;
 
       switch (eventName) {
         case "start" -> {
@@ -40,7 +42,7 @@ public class WorkflowInstanceListener implements JavaDelegate {
           if (startsNoRun(workflowName)) {
             execution.setVariable(SUSPENDED_START_VARIABLE, true);
           } else {
-            addWorkflowInstance(execution, workflowInstanceRepository);
+            UnitOfWork.isolated(() -> addWorkflowInstance(execution, instances));
           }
         }
         case "end" -> {
@@ -49,7 +51,7 @@ public class WorkflowInstanceListener implements JavaDelegate {
               workflowName,
               processInstanceId);
           if (!Boolean.TRUE.equals(execution.getVariable(SUSPENDED_START_VARIABLE))) {
-            updateWorkflowInstance(execution, workflowInstanceRepository);
+            UnitOfWork.isolated(() -> updateWorkflowInstance(execution, instances));
           }
         }
         default -> LOG.debug(
@@ -66,7 +68,8 @@ public class WorkflowInstanceListener implements JavaDelegate {
           eventName,
           exc.getMessage());
 
-      if ("end".equals(eventName) && workflowInstanceRepository != null) {
+      final WorkflowInstanceRepository instances = workflowInstanceRepository;
+      if ("end".equals(eventName) && instances != null) {
         try {
           String businessKey = execution.getProcessInstanceBusinessKey();
           if (businessKey != null && !businessKey.isEmpty()) {
@@ -76,8 +79,10 @@ public class WorkflowInstanceListener implements JavaDelegate {
                 STATUS_VARIABLE_KEY, WorkflowInstance.WorkflowStatus.FAILURE.value());
             errorVariables.put("error", exc.getMessage());
             errorVariables.put("errorClass", exc.getClass().getSimpleName());
-            workflowInstanceRepository.recordProcessEnd(
-                workflowInstanceId, System.currentTimeMillis(), errorVariables);
+            UnitOfWork.isolated(
+                () ->
+                    instances.recordProcessEnd(
+                        workflowInstanceId, System.currentTimeMillis(), errorVariables));
             LOG.debug(
                 "[WORKFLOW_INSTANCE_FAILED] Workflow: {}, InstanceId: {}",
                 workflowName,

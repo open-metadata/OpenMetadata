@@ -116,6 +116,7 @@ import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils;
 import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils.CyclePreview;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.TaskRepository;
+import org.openmetadata.service.jdbi3.UnitOfWork;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceStateRepository;
 import org.openmetadata.service.resources.feeds.MessageParser;
@@ -310,9 +311,11 @@ public class CreateTask implements TaskListener {
     // the stage record id as a UUID.
     if (stageStateId instanceof UUID stageId) {
       try {
-        ((WorkflowInstanceStateRepository)
-                Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE_STATE))
-            .updateStageWithTask(taskId, stageId);
+        UnitOfWork.contained(
+            () ->
+                ((WorkflowInstanceStateRepository)
+                        Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE_STATE))
+                    .updateStageWithTask(taskId, stageId));
       } catch (RuntimeException e) {
         // Stage history is diagnostic; failing to link it must not fail the approval itself.
         LOG.error(
@@ -928,7 +931,8 @@ public class CreateTask implements TaskListener {
   private static void supersedeQuietly(
       String workflow, TaskRepository taskRepository, Task prior, String updatedBy) {
     try {
-      cancelAndTerminatePriorApproval(workflow, taskRepository, prior, updatedBy);
+      UnitOfWork.isolated(
+          () -> cancelAndTerminatePriorApproval(workflow, taskRepository, prior, updatedBy));
     } catch (RuntimeException e) {
       LOG.warn(
           "[CreateTask] Failed to supersede prior approval task '{}' (workflowInstance '{}'): {}",
@@ -953,14 +957,16 @@ public class CreateTask implements TaskListener {
     if (about != null) {
       try {
         priors =
-            priorOpenApprovals(
-                    taskRepository,
-                    about,
-                    currentWorkflowDefinitionId,
-                    currentWorkflowInstanceId,
-                    requesterToMatch)
-                .sorted(OLDEST_FIRST)
-                .toList();
+            UnitOfWork.contained(
+                () ->
+                    priorOpenApprovals(
+                            taskRepository,
+                            about,
+                            currentWorkflowDefinitionId,
+                            currentWorkflowInstanceId,
+                            requesterToMatch)
+                        .sorted(OLDEST_FIRST)
+                        .toList());
       } catch (Exception e) {
         LOG.warn(
             "[CreateTask] Failed to lookup prior approval tasks for entity '{}': {}",
@@ -981,10 +987,12 @@ public class CreateTask implements TaskListener {
     final String runId = execution.getProcessInstanceBusinessKey();
     if (runId != null && ChangeRequestRun.from(new WorkflowVariableHandler(execution)).isEmpty()) {
       try {
-        supersedePriorEventApprovals(
-            about,
-            UUID.fromString(runId),
-            getProcessDefinitionKeyFromId(execution.getProcessDefinitionId()));
+        UnitOfWork.isolated(
+            () ->
+                supersedePriorEventApprovals(
+                    about,
+                    UUID.fromString(runId),
+                    getProcessDefinitionKeyFromId(execution.getProcessDefinitionId())));
       } catch (RuntimeException e) {
         LOG.warn("Could not supersede earlier reviews of {} in run {}", about.getId(), runId, e);
       }
@@ -1850,21 +1858,25 @@ public class CreateTask implements TaskListener {
     String processInstanceId = delegateTask.getProcessInstanceId();
     RuntimeService runtimeService = WorkflowHandler.getInstance().getRuntimeService();
     try {
-      Execution execution = findTerminationSubscription(delegateTask, runtimeService);
-      if (execution != null) {
-        LOG.info(
-            "[CreateTask] Ending workflow instance '{}' without a task via its termination message: {}",
-            processInstanceId,
-            reason);
-        runtimeService.messageEventReceived(
-            deriveTerminationMessageName(delegateTask.getTaskDefinitionKey()), execution.getId());
-      } else {
-        LOG.info(
-            "[CreateTask] Deleting workflow instance '{}' without a task: {}",
-            processInstanceId,
-            reason);
-        runtimeService.deleteProcessInstance(processInstanceId, reason);
-      }
+      UnitOfWork.isolated(
+          () -> {
+            Execution execution = findTerminationSubscription(delegateTask, runtimeService);
+            if (execution != null) {
+              LOG.info(
+                  "[CreateTask] Ending workflow instance '{}' without a task via its termination message: {}",
+                  processInstanceId,
+                  reason);
+              runtimeService.messageEventReceived(
+                  deriveTerminationMessageName(delegateTask.getTaskDefinitionKey()),
+                  execution.getId());
+            } else {
+              LOG.info(
+                  "[CreateTask] Deleting workflow instance '{}' without a task: {}",
+                  processInstanceId,
+                  reason);
+              runtimeService.deleteProcessInstance(processInstanceId, reason);
+            }
+          });
     } catch (FlowableObjectNotFoundException e) {
       LOG.debug(
           "[CreateTask] Workflow instance '{}' already ended before it could be ended: {}",

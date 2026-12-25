@@ -1998,7 +1998,7 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
             .withTimestamp(now)
             .withTriggeredBy(triggeredBy);
     try {
-      addPipelineStatus(uriInfo, pipelineFQN, queuedStatus);
+      UnitOfWork.contained(() -> addPipelineStatus(uriInfo, pipelineFQN, queuedStatus));
     } catch (RuntimeException e) {
       LOG.warn(
           "Failed to record queued status for pipeline [{}] run [{}]: {}",

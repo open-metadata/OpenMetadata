@@ -67,6 +67,7 @@ import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.GovernanceDAOs.ChangeRequestDAO;
 import org.openmetadata.service.jdbi3.TaskRepository;
+import org.openmetadata.service.jdbi3.UnitOfWork;
 import org.openmetadata.service.util.AsyncService;
 import org.openmetadata.service.util.PostCommitActionQueue;
 
@@ -614,19 +615,23 @@ public final class ChangeRequestService {
   // validation for another reason is flagged on its task.
   private static void recheckSafely(ChangeRequest request) {
     try {
-      ChangeRequest current =
-          ChangeApplyService.moved(request).isEmpty() ? request : recordMoved(request);
-      ChangeApplyService.Applicability applicability =
-          isOpen(current)
-              ? ChangeApplyService.applicability(current)
-              : new ChangeApplyService.Applicability(List.of(), null);
-      if (!applicability.applicable()) {
-        flagConflicts(request.getId(), applicability);
-      } else if (current.getStatusReason() != null && isOpen(current)) {
-        clearConflicts(request.getId());
-      }
+      UnitOfWork.isolated(() -> recheck(request));
     } catch (RuntimeException e) {
       LOG.warn("[ChangeRequest] Could not re-check change request {}", request.getId(), e);
+    }
+  }
+
+  private static void recheck(ChangeRequest request) {
+    ChangeRequest current =
+        ChangeApplyService.moved(request).isEmpty() ? request : recordMoved(request);
+    ChangeApplyService.Applicability applicability =
+        isOpen(current)
+            ? ChangeApplyService.applicability(current)
+            : new ChangeApplyService.Applicability(List.of(), null);
+    if (!applicability.applicable()) {
+      flagConflicts(request.getId(), applicability);
+    } else if (current.getStatusReason() != null && isOpen(current)) {
+      clearConflicts(request.getId());
     }
   }
 

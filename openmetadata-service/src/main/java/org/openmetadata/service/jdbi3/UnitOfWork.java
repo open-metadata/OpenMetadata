@@ -208,6 +208,24 @@ public final class UnitOfWork {
         });
   }
 
+  /**
+   * Runs {@code work} that must not be lost, for a caller that reports its failure and carries on.
+   * {@link #savepoint} for a caller that may have no unit open: a lock wait that timed out replays
+   * the unit, where {@link #contained} would lose the work.
+   */
+  public static void isolated(final Runnable work) {
+    current()
+        .ifPresentOrElse(
+            open ->
+                open.inSavepoint(
+                    () -> {
+                      work.run();
+                      return null;
+                    },
+                    false),
+            work);
+  }
+
   private <T> T inSavepoint(final Supplier<T> step, final boolean dispensable) {
     final String name = "om_step_" + SAVEPOINT_IDS.incrementAndGet();
     final AfterCommitEffects.Mark mark = effects.mark();

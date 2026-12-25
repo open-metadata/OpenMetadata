@@ -50,7 +50,7 @@ import org.openmetadata.service.jdbi3.UnitOfWork;
 /**
  * What a unit of work does with each kind of failure, on the real database and engine: it replays
  * when the database refused it, even if the code in between hid the error, loses only the part that
- * {@link UnitOfWork#contained} wraps, and never repeats a commit that may have applied.
+ * {@link UnitOfWork#contained} wraps, replays for the part {@link UnitOfWork#isolated} wraps, and never repeats a commit that may have applied.
  *
  * <p>Serial: one test replaces the transaction handler every connection of the server uses.
  */
@@ -131,6 +131,32 @@ class UnitOfWorkFailureIT {
     assertEquals(1, attempts.get());
     assertEquals(2, valueOf("kept"), "Postgres would refuse this without the savepoint");
     assertEquals(0, valueOf("contained"));
+  }
+
+  @Test
+  void aLockWaitInIsolatedWorkReplaysTheUnitEvenIfItsFailureIsCaught() throws Exception {
+    insert("isolated");
+    insert("beside");
+    AtomicInteger attempts = new AtomicInteger();
+
+    whileLocked(
+        "isolated",
+        release ->
+            UnitOfWork.run(
+                () -> {
+                  attempts.incrementAndGet();
+                  Handle handle = UnitOfWork.current().orElseThrow().handle();
+                  try {
+                    UnitOfWork.isolated(() -> increment(handle, "isolated"));
+                  } catch (JdbiException lockWait) {
+                    release.run();
+                  }
+                  increment(handle, "beside");
+                }));
+
+    assertEquals(2, attempts.get());
+    assertEquals(1, valueOf("isolated"));
+    assertEquals(1, valueOf("beside"), "the first attempt must leave nothing");
   }
 
   @Test
