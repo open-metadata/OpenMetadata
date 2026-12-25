@@ -53,7 +53,7 @@ Mark each check as PASS or FAIL. **If a blocker or warning was found for an area
 | SSL/TLS config included for HTTPS connectors | | |
 | Test connection JSON steps match test_fn keys | | |
 | Test connection steps are distinct (no duplicate functions) | | |
-| Registered in service schema enum and oneOf | | |
+| Registered in service schema enum, javaEnums (same index) and oneOf | | |
 | UI utils updated with schema import and switch case | | |
 | i18n keys added | | |
 

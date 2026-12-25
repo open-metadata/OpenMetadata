@@ -69,7 +69,7 @@ The framework resolves specs dynamically via: `metadata.ingestion.source.{servic
 
 To register a new connector, modify these files:
 
-1. **Service enum**: `openmetadata-spec/.../entity/services/{serviceType}Service.json` — add type to enum + connection `oneOf`
+1. **Service enum**: `openmetadata-spec/.../entity/services/{serviceType}Service.json` — add type to enum + `javaEnums` at the same index + connection `oneOf`
 2. **Test connection**: `openmetadata-service/.../testConnections/{serviceType}/{name}.json` — create file
 3. **UI utils**: `openmetadata-ui/.../utils/{ServiceType}ServiceUtils.tsx` — import schema + add switch case
 4. **Localization**: `openmetadata-ui/.../locale/languages/` — add i18n display name keys
