@@ -33,6 +33,7 @@ RECORD_DATATYPE_NAME = "RECORD"
 # re-expanding a record type already expanded once in this schema.
 # First expansions are not charged, so large schemas with many distinct
 # record types are unaffected.
+# ADR:2026-12-25-avro-record-reexpansion-caps-at-5000-fields
 MAX_REEXPANDED_FIELDS = 5000
 _SEEN_RECORDS_KEY = ("__seen_records__",)
 _REEXPANDED_FIELDS_KEY = ("__reexpanded_fields__",)
