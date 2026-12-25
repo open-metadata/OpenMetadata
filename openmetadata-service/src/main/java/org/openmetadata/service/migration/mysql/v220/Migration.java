@@ -21,6 +21,7 @@ import org.openmetadata.service.migration.utils.MigrationFile;
 import org.openmetadata.service.migration.utils.v220.AIApplicationUsesBackfill;
 import org.openmetadata.service.migration.utils.v220.DisplayNameSortKeys;
 import org.openmetadata.service.migration.utils.v220.FileColumnSearchSettingsMigration;
+import org.openmetadata.service.migration.utils.v220.KnowledgeBaseLineageBackfill;
 import org.openmetadata.service.migration.utils.v220.LLMModelTypeBackfill;
 import org.openmetadata.service.migration.utils.v220.OntologyShapePolicyRules;
 import org.openmetadata.service.migration.utils.v220.PersonalDateRecognizerMigration;
@@ -71,6 +72,12 @@ public class Migration extends MigrationProcessImpl {
         getVersion(),
         AIApplicationUsesBackfill.DIRECT_CONSUMERS_STEP,
         () -> AIApplicationUsesBackfill.migrateDirectConsumers(handle, MYSQL));
+    // The server now draws lineage from an application's knowledge bases, when it is saved.
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        KnowledgeBaseLineageBackfill.STEP_NAME,
+        () -> KnowledgeBaseLineageBackfill.migrate(handle, MYSQL));
     runOnce(
         migrationDAO,
         getVersion(),

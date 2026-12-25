@@ -41,6 +41,8 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.approval.ApprovalGate.Edit;
+import org.openmetadata.service.lineage.KnowledgeBaseLineageAuthorizer;
+import org.openmetadata.service.lineage.KnowledgeBaseLineageSync;
 import org.openmetadata.service.resources.ai.AIApplicationResource;
 import org.openmetadata.service.resources.ai.RegistryWriteContract;
 import org.openmetadata.service.security.ChangeActor;
@@ -49,6 +51,7 @@ import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.PostCommitActionQueue;
 
 @Slf4j
 @Repository
@@ -156,6 +159,20 @@ public class AIApplicationRepository extends EntityRepository<AIApplication> {
       final AIApplication updated,
       final ChangeActor actor,
       final Edit edit) {
+    authorizeDeclaredUses(original, updated, actor);
+    if (!omitsKnowledgeBases(updated, edit)) {
+      KnowledgeBaseLineageAuthorizer.authorize(
+          original, updated, (operation, resource) -> authorizeAuthor(actor, operation, resource));
+    }
+  }
+
+  // A PUT that omits the list keeps the stored one, while a PATCH that leaves none removed it.
+  private static boolean omitsKnowledgeBases(final AIApplication updated, final Edit edit) {
+    return edit != null && edit.kind() == Edit.Kind.PUT && updated.getKnowledgeBases() == null;
+  }
+
+  private static void authorizeDeclaredUses(
+      final AIApplication original, final AIApplication updated, final ChangeActor actor) {
     final Set<UUID> retained =
         original == null
             ? Set.of()
@@ -264,7 +281,25 @@ public class AIApplicationRepository extends EntityRepository<AIApplication> {
 
   @Override
   public void storeRelationships(AIApplication aiApplication) {
-    // Application uses are indexed in the same transaction as their source row.
+    // Application uses are indexed in the same transaction as their source row; the lineage edges
+    // of the knowledge bases follow it.
+    syncKnowledgeBaseLineageAfterCommit(List.of(aiApplication));
+  }
+
+  /**
+   * Lineage writes take their own locks in their own transaction, so the edges follow the
+   * application's knowledge bases once its row has committed.
+   * ADR:2026-12-09-the-server-draws-lineage-from-an-ai-applications-knowledge-bases
+   */
+  private void syncKnowledgeBaseLineageAfterCommit(List<AIApplication> aiApplications) {
+    List<AIApplication> snapshot = List.copyOf(aiApplications);
+    PostCommitActionQueue.runOrDefer(
+        () ->
+            new KnowledgeBaseLineageSync(
+                    Entity.getLineageRepository(),
+                    daoCollection.relationshipDAO(),
+                    daoCollection.aiApplicationDAO())
+                .sync(snapshot));
   }
 
   @Override
@@ -506,6 +541,9 @@ public class AIApplicationRepository extends EntityRepository<AIApplication> {
           () ->
               recordChange(
                   "documentation", original.getDocumentation(), updated.getDocumentation()));
+      // Every save reconciles, not only one that changes the list: an application saved before the
+      // server drew these edges, or whose edge write failed, gets its edges at its next save.
+      syncKnowledgeBaseLineageAfterCommit(List.of(updated));
     }
 
     private void returnChangedDefinitionToDraft() {
