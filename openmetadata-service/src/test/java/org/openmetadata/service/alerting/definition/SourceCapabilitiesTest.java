@@ -10,6 +10,7 @@ import static org.mockito.Mockito.mockStatic;
 
 import jakarta.ws.rs.BadRequestException;
 import java.util.List;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
@@ -256,10 +257,9 @@ class SourceCapabilitiesTest {
             "filterByDomain",
             "filterByUpdaterIsBot");
 
-    List<String> onTasks =
-        names(of(AlertType.NOTIFICATION, List.of(Entity.TASK), null).getFilters());
-    assertTrue(onTasks.containsAll(scoping), onTasks::toString);
-    assertTrue(onTasks.contains("filterByMentionedName"), onTasks::toString);
+    assertEquals(
+        Stream.concat(scoping.stream(), Stream.of("filterByMentionedName")).toList(),
+        names(of(AlertType.NOTIFICATION, List.of(Entity.TASK), null).getFilters()));
     assertEquals(
         scoping,
         names(of(AlertType.NOTIFICATION, List.of(Entity.ANNOUNCEMENT), null).getFilters()));

@@ -4,9 +4,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
-import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -29,10 +32,20 @@ class AlertsRuleEvaluatorThreadScopeTest {
   private static final String OTHER_TERM_FQN = "glossary.otherTerm";
   private static final UUID TERM_ID = UUID.randomUUID();
 
-  @BeforeAll
-  static void registerEntityClasses() {
+  private Set<String> registeredBefore;
+
+  // The matcher finds an entity's class in a static map that building its repository fills
+  // (#33523).
+  @BeforeEach
+  void registerEntityClasses() {
+    registeredBefore = Set.copyOf(EntityInterface.ENTITY_TYPE_TO_CLASS_MAP.keySet());
     EntityInterface.ENTITY_TYPE_TO_CLASS_MAP.putIfAbsent(Entity.TASK, Task.class);
     EntityInterface.ENTITY_TYPE_TO_CLASS_MAP.putIfAbsent(Entity.ANNOUNCEMENT, Announcement.class);
+  }
+
+  @AfterEach
+  void restoreEntityClasses() {
+    EntityInterface.ENTITY_TYPE_TO_CLASS_MAP.keySet().retainAll(registeredBefore);
   }
 
   @Test
@@ -105,15 +118,30 @@ class AlertsRuleEvaluatorThreadScopeTest {
   void matchAnyEntityFqn_taskOrAnnouncement_readsTheAssetItIsAbout(ChangeEvent event) {
     AlertsRuleEvaluator evaluator = new AlertsRuleEvaluator(event);
 
-    assertTrue(evaluator.matchAnyEntityFqn(List.of(TERM_FQN)));
-    assertTrue(evaluator.matchAnyEntityFqn(List.of("glossary")));
-    assertTrue(evaluator.matchAnyEntityFqn(List.of(OWN_FQN)));
-    assertFalse(evaluator.matchAnyEntityFqn(List.of("glossary.termOther")));
-    assertFalse(evaluator.matchAnySource(List.of("glossaryTerm")));
-    assertTrue(evaluator.matchAnySource(List.of(event.getEntityType())));
+    assertTrue(evaluator.matchAnyEntityFqn(List.of(TERM_FQN)), "the asset's own FQN matches");
+    assertTrue(evaluator.matchAnyEntityFqn(List.of("glossary")), "the asset's parent matches");
+    assertFalse(
+        evaluator.matchAnyEntityFqn(List.of("glossary.termOther")), "a sibling does not match");
   }
 
-  private static Stream<ChangeEvent> eventsAboutATerm() {
+  @ParameterizedTest
+  @MethodSource("eventsAboutATerm")
+  void matchAnyEntityFqn_taskOrAnnouncement_stillMatchesItsOwnFqn(ChangeEvent event) {
+    assertTrue(
+        new AlertsRuleEvaluator(event).matchAnyEntityFqn(List.of(OWN_FQN)),
+        "the FQN of the task or announcement matches");
+  }
+
+  @ParameterizedTest
+  @MethodSource("eventsAboutATerm")
+  void matchAnySource_taskOrAnnouncement_isNotTheAssetItIsAbout(ChangeEvent event) {
+    AlertsRuleEvaluator evaluator = new AlertsRuleEvaluator(event);
+
+    assertTrue(evaluator.matchAnySource(List.of(event.getEntityType())), "its own type matches");
+    assertFalse(evaluator.matchAnySource(List.of("glossaryTerm")), "its asset's type does not");
+  }
+
+  private static Stream<Named<ChangeEvent>> eventsAboutATerm() {
     return Stream.of(
         eventOf(
             Entity.TASK, new Task().withFullyQualifiedName(OWN_FQN).withAbout(termRef(TERM_FQN))),
@@ -127,21 +155,25 @@ class AlertsRuleEvaluatorThreadScopeTest {
   @ParameterizedTest
   @MethodSource("eventsAboutNothing")
   void matchAnyEntityFqn_taskOrAnnouncementAboutNothing_returnsFalse(ChangeEvent event) {
-    assertFalse(new AlertsRuleEvaluator(event).matchAnyEntityFqn(List.of(TERM_FQN)));
+    assertFalse(
+        new AlertsRuleEvaluator(event).matchAnyEntityFqn(List.of(TERM_FQN)),
+        "with no asset, no asset FQN matches");
   }
 
-  private static Stream<ChangeEvent> eventsAboutNothing() {
+  private static Stream<Named<ChangeEvent>> eventsAboutNothing() {
     return Stream.of(
         eventOf(Entity.TASK, new Task().withFullyQualifiedName(OWN_FQN)),
         eventOf(Entity.ANNOUNCEMENT, new Announcement().withFullyQualifiedName(OWN_FQN)));
   }
 
-  private static ChangeEvent eventOf(String entityType, Object entity) {
-    return new ChangeEvent()
-        .withId(UUID.randomUUID())
-        .withEventType(EventType.ENTITY_CREATED)
-        .withEntityType(entityType)
-        .withEntity(JsonUtils.pojoToJson(entity));
+  private static Named<ChangeEvent> eventOf(String entityType, Object entity) {
+    return Named.of(
+        entityType,
+        new ChangeEvent()
+            .withId(UUID.randomUUID())
+            .withEventType(EventType.ENTITY_CREATED)
+            .withEntityType(entityType)
+            .withEntity(JsonUtils.pojoToJson(entity)));
   }
 
   private static AlertsRuleEvaluator evaluatorForThreadAbout(EntityReference parent) {

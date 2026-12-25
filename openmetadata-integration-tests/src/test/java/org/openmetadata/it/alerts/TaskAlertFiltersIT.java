@@ -1,17 +1,24 @@
-package org.openmetadata.it.tests.alerts;
+package org.openmetadata.it.alerts;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.openmetadata.schema.entity.events.SubscriptionDestination.SubscriptionCategory.EXTERNAL;
 import static org.openmetadata.schema.entity.events.SubscriptionDestination.SubscriptionType.WEBHOOK;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.net.URI;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
+import org.openmetadata.it.tests.alerts.RecordingReceiver;
+import org.openmetadata.it.util.ChangeEventLog;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -32,11 +39,13 @@ import org.openmetadata.schema.entity.events.Argument;
 import org.openmetadata.schema.entity.events.ArgumentsInput;
 import org.openmetadata.schema.entity.events.Effect;
 import org.openmetadata.schema.entity.events.EventSubscription;
+import org.openmetadata.schema.entity.events.SubscriptionDestination;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.TaskCategory;
 import org.openmetadata.schema.type.TaskEntityType;
+import org.openmetadata.schema.type.Webhook;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.service.Entity;
@@ -48,7 +57,8 @@ import org.openmetadata.service.Entity;
 @ExtendWith(TestNamespaceExtension.class)
 class TaskAlertFiltersIT {
 
-  private static final int ONE_DAY_SECONDS = 86400;
+  private static final Duration DELIVERY_TIMEOUT = Duration.ofSeconds(90);
+  private static final Duration DELIVERY_POLL = Duration.ofMillis(200);
   private static final long ONE_DAY_MILLIS = 86_400_000L;
 
   @Test
@@ -73,13 +83,18 @@ class TaskAlertFiltersIT {
               filter("filterByUpdaterName", "updateByUserList", "admin"),
               filter("filterByEventType", "eventTypeList", EventType.ENTITY_CREATED.value()));
 
-      admin.tasks().create(taskAbout(ownedBySomeoneElse));
-      admin.tasks().create(taskAbout(outsideTheSchema));
-      admin.tasks().create(taskAbout(outsideTheDomain));
-      clientOf(steward).tasks().create(taskAbout(scoped));
+      long since = System.currentTimeMillis();
+      UUID otherOwner = admin.tasks().create(taskAbout(ownedBySomeoneElse)).getId();
+      UUID otherSchema = admin.tasks().create(taskAbout(outsideTheSchema)).getId();
+      UUID otherDomain = admin.tasks().create(taskAbout(outsideTheDomain)).getId();
+      UUID otherUpdater = clientOf(steward).tasks().create(taskAbout(scoped)).getId();
       UUID first = admin.tasks().create(taskAbout(scoped)).getId();
       admin.tasks().addComment(first.toString(), "An update, which the alert leaves out");
-      // Events are read in order, so the last one arriving proves the others were evaluated.
+      ChangeEventLog.awaitCreated(
+          Entity.TASK, Set.of(otherOwner, otherSchema, otherDomain, otherUpdater, first), since);
+      ChangeEventLog.awaitUpdates(Entity.TASK, first, "comments", since, 1);
+      // The alert reads events in the order they are recorded, so once this one arrives it has
+      // evaluated all of those above.
       UUID last = admin.tasks().create(taskAbout(scoped)).getId();
 
       assertDeliversExactly(alert, receiver, first, last);
@@ -87,7 +102,7 @@ class TaskAlertFiltersIT {
   }
 
   @Test
-  void announcementAlertFiresOnlyForWhatEveryFilterNames(TestNamespace ns) throws Exception {
+  void announcementAlertFiresOnlyForTheOwnerFqnAndDomainItNames(TestNamespace ns) throws Exception {
     User steward = user(ns, "steward");
     DatabaseSchema schema = schema(ns);
     Domain domain = domain(ns);
@@ -107,9 +122,12 @@ class TaskAlertFiltersIT {
               filter("filterByUpdaterName", "updateByUserList", "admin"),
               filter("filterByEventType", "eventTypeList", EventType.ENTITY_CREATED.value()));
 
-      announce(ns, ownedBySomeoneElse);
-      announce(ns, outsideTheSchema);
-      announce(ns, outsideTheDomain);
+      long since = System.currentTimeMillis();
+      UUID otherOwner = announce(ns, ownedBySomeoneElse);
+      UUID otherSchema = announce(ns, outsideTheSchema);
+      UUID otherDomain = announce(ns, outsideTheDomain);
+      ChangeEventLog.awaitCreated(
+          Entity.ANNOUNCEMENT, Set.of(otherOwner, otherSchema, otherDomain), since);
       UUID announced = announce(ns, scoped);
 
       assertDeliversExactly(alert, receiver, announced);
@@ -119,14 +137,12 @@ class TaskAlertFiltersIT {
   @Test
   void approvalEventCarriesWhatIsBeingApproved(TestNamespace ns) throws Exception {
     OpenMetadataClient admin = SdkClients.adminClient();
-    Glossary glossary =
-        admin
-            .glossaries()
-            .create(
-                new CreateGlossary()
-                    .withName(ns.prefix("glossary"))
-                    .withDescription("Terms under review")
-                    .withReviewers(List.of(user(ns, "reviewer").getEntityReference())));
+    CreateGlossary reviewed =
+        new CreateGlossary()
+            .withName(ns.prefix("glossary"))
+            .withDescription("Terms under review")
+            .withReviewers(List.of(user(ns, "reviewer").getEntityReference()));
+    Glossary glossary = ns.trackRoot(Entity.GLOSSARY, admin.glossaries().create(reviewed));
     try (RecordingReceiver receiver = new RecordingReceiver()) {
       EventSubscription alert =
           alert(
@@ -144,27 +160,26 @@ class TaskAlertFiltersIT {
                   .withDisplayName("Churn Rate")
                   .withDescription("Share of customers lost in a period")
                   .withGlossary(glossary.getFullyQualifiedName()));
-      DirectTick.runUntil(
-          alert, "to receive the approval task", () -> !receiver.received().isEmpty());
+      await("alert " + alert.getId() + " delivers the approval task")
+          .atMost(DELIVERY_TIMEOUT)
+          .pollInterval(DELIVERY_POLL)
+          .until(() -> !receiver.received().isEmpty());
 
       JsonNode event = JsonUtils.readTree(receiver.received().getFirst().body());
-      JsonNode task = JsonUtils.readTree(entityJson(event));
+      JsonNode task = event.get("entity");
       assertEquals("Approval", task.at("/category").asText());
       assertEquals("Churn Rate", task.at("/about/displayName").asText());
       assertEquals("Share of customers lost in a period", task.at("/about/description").asText());
     }
   }
 
-  private static String entityJson(JsonNode event) {
-    JsonNode entity = event.get("entity");
-    return entity.isTextual() ? entity.asText() : entity.toString();
-  }
-
   private static void assertDeliversExactly(
       EventSubscription alert, RecordingReceiver receiver, UUID... expected) {
     List<String> ids = List.of(expected).stream().map(UUID::toString).toList();
-    DirectTick.runUntil(
-        alert, "to deliver " + ids.getLast(), () -> deliveredIds(receiver).contains(ids.getLast()));
+    await("alert " + alert.getId() + " delivers " + ids.getLast())
+        .atMost(DELIVERY_TIMEOUT)
+        .pollInterval(DELIVERY_POLL)
+        .until(() -> deliveredIds(receiver).contains(ids.getLast()));
     assertEquals(ids, deliveredIds(receiver));
   }
 
@@ -184,13 +199,17 @@ class TaskAlertFiltersIT {
             .withInput(new AlertFilteringInput().withFilters(new ArrayList<>(List.of(filters))))
             .withEnabled(true)
             .withBatchSize(100)
-            .withPollInterval(ONE_DAY_SECONDS)
-            .withDestinations(List.of(AlertFixtures.external(WEBHOOK, receiver.url("/" + source))));
-    UUID id = SdkClients.adminClient().eventSubscriptions().create(request).getId();
-    ns.trackRoot(Entity.EVENT_SUBSCRIPTION, id);
-    EventSubscription alert = AlertFixtures.stored(id);
-    QuietAlert.awaitScheduledTickIsOver(alert);
-    return alert;
+            .withPollInterval(1)
+            .withDestinations(List.of(webhook(receiver.url("/" + source))));
+    return ns.trackRoot(
+        Entity.EVENT_SUBSCRIPTION, SdkClients.adminClient().eventSubscriptions().create(request));
+  }
+
+  private static SubscriptionDestination webhook(String url) {
+    return new SubscriptionDestination()
+        .withType(WEBHOOK)
+        .withCategory(EXTERNAL)
+        .withConfig(new Webhook().withEndpoint(URI.create(url)));
   }
 
   private static ArgumentsInput filter(String name, String argument, String value) {
@@ -229,9 +248,8 @@ class TaskAlertFiltersIT {
 
   private static User user(TestNamespace ns, String name) {
     String unique = name + ns.uniqueShortId();
-    return SdkClients.adminClient()
-        .users()
-        .create(new CreateUser().withName(unique).withEmail(unique + "@test.om.org"));
+    CreateUser request = new CreateUser().withName(unique).withEmail(unique + "@test.om.org");
+    return ns.trackRoot(Entity.USER, SdkClients.adminClient().users().create(request));
   }
 
   private static DatabaseSchema schema(TestNamespace ns) {
@@ -245,13 +263,12 @@ class TaskAlertFiltersIT {
   }
 
   private static Domain domain(TestNamespace ns) {
-    return SdkClients.adminClient()
-        .domains()
-        .create(
-            new CreateDomain()
-                .withName(ns.prefix("domain" + ns.uniqueShortId()))
-                .withDescription("Scopes an alert")
-                .withDomainType(CreateDomain.DomainType.AGGREGATE));
+    CreateDomain request =
+        new CreateDomain()
+            .withName(ns.prefix("domain" + ns.uniqueShortId()))
+            .withDescription("Scopes an alert")
+            .withDomainType(CreateDomain.DomainType.AGGREGATE);
+    return ns.trackRoot(Entity.DOMAIN, SdkClients.adminClient().domains().create(request));
   }
 
   private static Table table(DatabaseSchema schema, TestNamespace ns, User owner, Domain domain) {

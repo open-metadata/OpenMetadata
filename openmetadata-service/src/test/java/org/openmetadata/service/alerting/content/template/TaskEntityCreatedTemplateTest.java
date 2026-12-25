@@ -31,6 +31,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.entity.data.DataContract;
@@ -169,7 +170,19 @@ class TaskEntityCreatedTemplateTest {
     Map<String, Object> task = new LinkedHashMap<>(approvalTask());
     task.put("assignees", List.of());
 
-    assertFalse(render(templateBody, task).contains("Action needed"));
+    String out = render(templateBody, task);
+
+    assertFalse(out.contains("Action needed"), out);
+  }
+
+  @Test
+  void dataAccessTask_saysItNeedsAnAnswer() throws Exception {
+    Map<String, Object> task = new LinkedHashMap<>(approvalTask());
+    task.put("category", "DataAccess");
+
+    String out = render(templateBody, task);
+
+    assertTrue(out.contains("waiting for an assignee to approve or reject it"), out);
   }
 
   @Test
@@ -177,25 +190,37 @@ class TaskEntityCreatedTemplateTest {
     Map<String, Object> task = new LinkedHashMap<>(approvalTask());
     task.put("category", "Incident");
     task.put("description", "Row count dropped to zero");
+    task.put(
+        "about", Map.of("type", "table", "name", "Claims", "description", "One row per claim"));
 
     String out = render(templateBody, task);
 
     assertTrue(out.contains("<blockquote>Row count dropped to zero</blockquote>"), out);
+    assertFalse(out.contains("One row per claim"), out);
     assertFalse(out.contains("Action needed"), out);
   }
 
+  record People(int assignees, String shown, String hidden) {}
+
+  private static Stream<People> peopleListedOrCounted() {
+    return Stream.of(
+        new People(5, "@reviewer4", "5 people"), new People(6, "6 people", "@reviewer0"));
+  }
+
   @ParameterizedTest
-  @ValueSource(ints = {5, 6})
-  void moreThanFiveAssignees_areCountedNotListed(int assignees) throws Exception {
+  @MethodSource("peopleListedOrCounted")
+  void moreThanFiveAssignees_areCountedNotListed(People people) throws Exception {
     Map<String, Object> task = new LinkedHashMap<>(approvalTask());
     task.put(
         "assignees",
-        IntStream.range(0, assignees).mapToObj(i -> Map.of("name", "reviewer" + i)).toList());
+        IntStream.range(0, people.assignees())
+            .mapToObj(i -> Map.of("name", "reviewer" + i))
+            .toList());
 
     String out = render(templateBody, task);
 
-    assertEquals(assignees > 5, out.contains(assignees + " people"), out);
-    assertEquals(assignees <= 5, out.contains("@reviewer0"), out);
+    assertTrue(out.contains(people.shown()), out);
+    assertFalse(out.contains(people.hidden()), out);
   }
 
   @ParameterizedTest

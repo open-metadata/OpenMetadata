@@ -29,7 +29,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.service.alerting.content.template.handlebars.HandlebarsHelper;
@@ -174,24 +174,31 @@ class TaskEntityUpdatedTemplateTest {
     return unescape(sandbox.render(template, ctx));
   }
 
+  record Outcome(String status, String subject, String sentence) {}
+
+  private static Stream<Outcome> outcomes() {
+    return Stream.of(
+        new Outcome("Approved", "Approved: Glossary Term Churn Rate", "approved the"),
+        new Outcome("Rejected", "Rejected: Glossary Term Churn Rate", "rejected the"),
+        new Outcome("Completed", "Completed: Glossary Term Churn Rate", "completed the"),
+        new Outcome("Cancelled", "Cancelled: Glossary Term Churn Rate", "cancelled the"),
+        new Outcome(
+            "Expired",
+            "Expired: Glossary Term Churn Rate",
+            "changed the status to <strong>Expired</strong> on the"));
+  }
+
   @ParameterizedTest
-  @CsvSource({
-    "Approved, approved the",
-    "Rejected, rejected the",
-    "Completed, completed the",
-    "Cancelled, cancelled the",
-    "Expired, changed the status to <strong>Expired</strong> on the"
-  })
-  void closedTask_namesTheOutcomeInTheSubjectAndTheBody(String status, String sentence)
-      throws Exception {
-    Map<String, Object> task = glossaryApproval(status, 1);
+  @MethodSource("outcomes")
+  void closedTask_namesTheOutcomeInTheSubjectAndTheBody(Outcome outcome) throws Exception {
+    Map<String, Object> task = glossaryApproval(outcome.status(), 1);
     task.put("resolution", Map.of("type", "Approved"));
 
     String subject = render(templateSubject, task, "status", "resolution");
     String body = render(templateBody, task, "status", "resolution");
 
-    assertEquals("[Governance Tasks] - " + status + ": Glossary Term Churn Rate", subject);
-    assertTrue(body.contains("@dana</strong> " + sentence), body);
+    assertEquals("[Governance Tasks] - " + outcome.subject(), subject);
+    assertTrue(body.contains("@dana</strong> " + outcome.sentence()), body);
     assertTrue(body.contains("href=\"" + BASE_URL + "/tasks/TASK-00042\">TASK-00042</a>"), body);
     assertTrue(body.contains("No action needed: this task is closed."), body);
     // The asset's list of open tasks would be empty, so a closed task links its main page.
@@ -224,6 +231,41 @@ class TaskEntityUpdatedTemplateTest {
     assertFalse(body.contains("No action needed"), body);
   }
 
+  record Change(String field, String subject) {}
+
+  private static Stream<Change> changesOfAnOpenTask() {
+    return Stream.of(
+        new Change("comments", "[Governance Tasks] - New comment: Glossary Term Churn Rate"),
+        new Change("assignees", "[Governance Tasks] - Assignees changed: Glossary Term Churn Rate"),
+        new Change("priority", "[Governance Tasks] - Task updated: Glossary Term Churn Rate"));
+  }
+
+  @ParameterizedTest
+  @MethodSource("changesOfAnOpenTask")
+  void openTask_namesTheChangeInTheSubject(Change change) throws Exception {
+    assertEquals(
+        change.subject(), render(templateSubject, glossaryApproval("Open", 1), change.field()));
+  }
+
+  @Test
+  void assetWithoutDisplayName_isNamedInTheSubjectByItsName() throws Exception {
+    Map<String, Object> task = glossaryApproval("Open", 1);
+    task.put("about", Map.of("type", "glossaryTerm", "name", "Churn"));
+
+    assertEquals(
+        "[Governance Tasks] - New comment: Glossary Term Churn",
+        render(templateSubject, task, "comments"));
+  }
+
+  @Test
+  void taskAboutNothing_isNamedInTheSubjectByItsId() throws Exception {
+    Map<String, Object> task = glossaryApproval("Open", 1);
+    task.remove("about");
+
+    assertEquals(
+        "[Governance Tasks] - New comment: TASK-00042", render(templateSubject, task, "comments"));
+  }
+
   @Test
   void vote_saysSo() throws Exception {
     String body = render(templateBody, glossaryApproval("Open", 1), "reviewVotes");
@@ -231,13 +273,20 @@ class TaskEntityUpdatedTemplateTest {
     assertTrue(body.contains("@dana</strong> voted on the"), body);
   }
 
-  @ParameterizedTest
-  @CsvSource({"5, @reviewer4", "6, 6 people"})
-  void manyAssignees_areCountedNotListed(int assignees, String shown) throws Exception {
-    String body = render(templateBody, glossaryApproval("Open", assignees), "assignees");
+  record People(int assignees, String shown, String hidden) {}
 
-    assertTrue(body.contains(shown), body);
-    assertEquals(assignees <= 5, body.contains("@reviewer0"), body);
+  private static Stream<People> peopleListedOrCounted() {
+    return Stream.of(
+        new People(5, "@reviewer4", "5 people"), new People(6, "6 people", "@reviewer0"));
+  }
+
+  @ParameterizedTest
+  @MethodSource("peopleListedOrCounted")
+  void moreThanFiveAssignees_areCountedNotListed(People people) throws Exception {
+    String body = render(templateBody, glossaryApproval("Open", people.assignees()), "assignees");
+
+    assertTrue(body.contains(people.shown()), body);
+    assertFalse(body.contains(people.hidden()), body);
   }
 
   @Test
