@@ -33,6 +33,7 @@ import {
 } from './ArticlePage.styles';
 import ReviewAuthor from './ReviewAuthor';
 import { TYPING_ID } from './reviewMarks';
+import { addsBlocks, getBlocksText } from './suggestedBlocks.utils';
 
 export interface ReviewActions {
   onSelect: (id: string) => void;
@@ -207,6 +208,27 @@ const ReviewThread: FC<
   );
 };
 
+const SuggestedChange: FC<Pick<ReviewCardProps, 'review'>> = ({ review }) => {
+  const { t } = useTranslation();
+  const isBlock = addsBlocks(review);
+  const added = isBlock
+    ? getBlocksText(review.replacement)
+    : review.replacement;
+
+  return (
+    <span
+      className={classNames('tw:text-[14px]/[1.55] tw:wrap-anywhere', {
+        'tw:line-clamp-4': isBlock,
+      })}>
+      {isBlock && t('label.new-block')}
+      {review.anchor.quote && (
+        <del className={ARTICLE_MARK.removed}>{review.anchor.quote}</del>
+      )}{' '}
+      {added && <ins className={ARTICLE_MARK.added}>{added}</ins>}
+    </span>
+  );
+};
+
 const ReviewCard: FC<ReviewCardProps> = ({
   review,
   isSelected,
@@ -234,14 +256,7 @@ const ReviewCard: FC<ReviewCardProps> = ({
         type="button"
         onClick={() => onSelect(review.id)}>
         {review.kind === Kind.Suggestion ? (
-          <span className="tw:text-[14px]/[1.55] tw:wrap-anywhere">
-            {review.anchor.quote && (
-              <del className={ARTICLE_MARK.removed}>{review.anchor.quote}</del>
-            )}{' '}
-            {review.replacement && (
-              <ins className={ARTICLE_MARK.added}>{review.replacement}</ins>
-            )}
-          </span>
+          <SuggestedChange review={review} />
         ) : (
           <span className={ARTICLE_STYLES.paragraph}>{review.message}</span>
         )}

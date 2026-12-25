@@ -14,25 +14,22 @@ import { useCallback } from 'react';
 import { ArticleSortOption } from '../../../../constants/ContextCenter.constants';
 import { getKnowledgePageFields } from '../../../../constants/KnowledgeCenter.constant';
 import { SearchIndex } from '../../../../enums/search.enum';
+import { EntityStatus } from '../../../../generated/entity/data/page';
 import { Include } from '../../../../generated/type/include';
-import { CursorPageParams } from '../../../../hooks/useCursorPagedList';
 import { useApplicationStore } from '../../../../hooks/useApplicationStore';
+import { CursorPageParams } from '../../../../hooks/useCursorPagedList';
 import { useReloadablePagedList } from '../../../../hooks/useReloadablePagedList';
 import { KnowledgePage } from '../../../../interface/knowledge-center.interface';
 import { ExploreQuickFilterField } from '../../../../interface/quickFilter.interface';
 import { getListKnowledgePages } from '../../../../rest/knowledgeCenterAPI';
-import {
-  getArticlesScopeFilter,
-  PageLevelScope,
-} from '../../../../utils/ContextCenterMenuUtils';
-import { getCombinedQueryFilterObject } from '../../../../utils/ExplorePage/ExplorePageUtils';
-import { getQuickFilterQuery } from '../../../../utils/ExplorePureUtils';
+import { PageLevelScope } from '../../../../utils/ContextCenterMenuUtils';
 import {
   fetchSearchPage,
   getCursorOffset,
   getOffsetPaging,
 } from '../../../../utils/SearchPagedList.utils';
-import { ArticlesView, getArticlesViewFilter } from './articlesView.utils';
+import { getArticlesFilter } from './articlesFilter.utils';
+import { ArticlesView } from './articlesView.utils';
 
 export interface ArticlesListFilters {
   /** Lists what is in the archive instead. */
@@ -40,12 +37,15 @@ export interface ArticlesListFilters {
   scope?: PageLevelScope;
   searchText: string;
   quickFilters?: ExploreQuickFilterField[];
+  statuses?: EntityStatus[];
+  pageSizeOptions?: number[];
   sort: ArticleSortOption;
   view?: ArticlesView;
 }
 
 const NO_SCOPE: PageLevelScope = {};
 const NO_QUICK_FILTERS: ExploreQuickFilterField[] = [];
+const NO_STATUSES: EntityStatus[] = [];
 
 const readPageFromDatabase = async (
   params: CursorPageParams,
@@ -74,6 +74,8 @@ export const useArticlesList = ({
   scope = NO_SCOPE,
   searchText,
   quickFilters = NO_QUICK_FILTERS,
+  statuses = NO_STATUSES,
+  pageSizeOptions,
   sort,
   view = 'all',
 }: ArticlesListFilters) => {
@@ -81,6 +83,7 @@ export const useArticlesList = ({
   const hasActiveFilters =
     view !== 'all' ||
     Object.keys(scope).length > 0 ||
+    statuses.length > 0 ||
     quickFilters.some((field) => field.value?.length);
   const isNarrowed = Boolean(searchText) || hasActiveFilters;
   const isSearch = isNarrowed || !sort.restSortBy;
@@ -92,11 +95,13 @@ export const useArticlesList = ({
             {
               includeDeleted: isArchived,
               query: searchText,
-              queryFilter: getCombinedQueryFilterObject(
-                getQuickFilterQuery(quickFilters),
-                getArticlesScopeFilter(scope),
-                getArticlesViewFilter(view, userId)
-              ),
+              queryFilter: getArticlesFilter({
+                quickFilters,
+                scope,
+                statuses,
+                userId,
+                view,
+              }),
               searchIndex: SearchIndex.KNOWLEDGE_PAGE_INDEX,
               sortField: sort.esSortField,
               sortOrder: sort.sortOrder,
@@ -104,15 +109,24 @@ export const useArticlesList = ({
             params
           )
         : readPageFromDatabase(params, sort, isArchived),
-    [isArchived, isSearch, quickFilters, scope, searchText, sort, userId, view]
+    [
+      isArchived,
+      isSearch,
+      quickFilters,
+      scope,
+      searchText,
+      sort,
+      statuses,
+      userId,
+      view,
+    ]
   );
 
-  const { rows, ...list } = useReloadablePagedList(fetchPage);
+  const { rows, ...list } = useReloadablePagedList(fetchPage, pageSizeOptions);
 
   return {
     ...list,
     articles: rows,
-    hasActiveFilters,
     /** There is no article at all, rather than none that match or a load that failed. */
     isEmpty:
       !list.isLoading && !list.hasFailed && !isNarrowed && list.total === 0,

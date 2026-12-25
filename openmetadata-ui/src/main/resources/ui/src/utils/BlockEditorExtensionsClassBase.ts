@@ -15,8 +15,6 @@ import Document from '@tiptap/extension-document';
 import Paragraph from '@tiptap/extension-paragraph';
 import Placeholder from '@tiptap/extension-placeholder';
 import { Table } from '@tiptap/extension-table';
-import TableCell from '@tiptap/extension-table-cell';
-import TableHeader from '@tiptap/extension-table-header';
 import TableRow from '@tiptap/extension-table-row';
 import TaskItem from '@tiptap/extension-task-item';
 import TaskList from '@tiptap/extension-task-list';
@@ -51,6 +49,10 @@ import SectionNode from '../components/BlockEditor/Extensions/SectionNode';
 import { getSuggestionItems } from '../components/BlockEditor/Extensions/slash-command/items';
 import renderItems from '../components/BlockEditor/Extensions/slash-command/renderItems';
 import slashCommand from '../components/BlockEditor/Extensions/slash-command/slashCommand';
+import {
+  SizedTableCell,
+  SizedTableHeader,
+} from '../components/BlockEditor/Extensions/TableCells/TableCells';
 import TextHighlightView from '../components/BlockEditor/Extensions/text-highlight-view';
 import { TrailingNode } from '../components/BlockEditor/Extensions/trailing-node';
 import {
@@ -194,13 +196,13 @@ export class BlockEditorExtensionsClassBase {
           'data-om-table-row': 'om-table-row',
         },
       }),
-      TableHeader.configure({
+      SizedTableHeader.configure({
         HTMLAttributes: {
           class: 'om-table-header',
           'data-om-table-header': 'om-table-header',
         },
       }),
-      TableCell.configure({
+      SizedTableCell.configure({
         HTMLAttributes: {
           class: 'om-table-cell',
           'data-om-table-cell': 'om-table-cell',

@@ -27,6 +27,7 @@ describe('getSuggestionsInOrder', () => {
     jest.spyOn(reviewMarksKey, 'getState').mockReturnValue({
       reviews: [],
       canDecide: true,
+      hosts: new Map(),
       ranges: new Map([
         ['old', { from: 90, to: 95 }],
         ['new', { from: 10, to: 15 }],

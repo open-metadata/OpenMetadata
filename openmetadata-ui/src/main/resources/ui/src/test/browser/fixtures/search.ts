@@ -119,9 +119,26 @@ const matchesText = (
 const unnested = (clause: unknown): unknown =>
   (Object(clause) as { nested?: { query: unknown } }).nested?.query ?? clause;
 
+/** A `terms` clause as the `bool` of `term` clauses it stands for; any other clause as it is. */
+const termsAsTerm = (clause: unknown): unknown => {
+  const { terms } = Object(clause) as { terms?: Record<string, string[]> };
+
+  return terms
+    ? {
+        bool: {
+          must: Object.entries(terms).map(([field, values]) => ({
+            bool: {
+              should: values.map((value) => ({ term: { [field]: value } })),
+            },
+          })),
+        },
+      }
+    : clause;
+};
+
 /**
  * Whether `doc` matches a query clause of the shapes Explore sends: `bool`
- * (must / should / must_not), `term`, `match` (on keyword and boolean fields,
+ * (must / should / must_not), `term`, `terms`, `match` (on keyword and boolean fields,
  * where it is a `term`), `prefix`, `wildcard`, `exists`, `ids` and `nested`
  * (around one of them). Terms,
  * prefixes and wildcards compare case-insensitively, as the index's lowercase
@@ -130,7 +147,7 @@ const unnested = (clause: unknown): unknown =>
  */
 export const matchesClause = (doc: unknown, clause: unknown): boolean => {
   const { term, match, prefix, wildcard, exists, ids, bool } = Object(
-    unnested(clause)
+    termsAsTerm(unnested(clause))
   ) as {
     term?: Record<string, unknown>;
     match?: Record<string, unknown>;

@@ -17,7 +17,7 @@ interface Props extends SVGProps<SVGSVGElement> {
   size?: number;
 }
 
-export const ArticleNotHelpful: FC<Props> = ({
+export const ArticleCrumb: FC<Props> = ({
   size = 20,
   color = 'currentColor',
   ...props
@@ -33,10 +33,10 @@ export const ArticleNotHelpful: FC<Props> = ({
     width={size}
     {...props}>
     <path
-      d="M5.833 10.833v-7.5h-2.5v7.5zm0 0L9.166 17.5c1.417 0 2.083-.833 2.083-2.083V12.5h4.584c.833 0 1.417-.75 1.25-1.583L16 4.834c-.167-.834-.833-1.501-1.667-1.501h-8.5"
+      d="M6.667 4.167 13.334 10l-6.667 5.833"
       stroke="currentColor"
       strokeWidth={1.417}
     />
   </svg>
 );
-ArticleNotHelpful.displayName = 'ArticleNotHelpful';
+ArticleCrumb.displayName = 'ArticleCrumb';

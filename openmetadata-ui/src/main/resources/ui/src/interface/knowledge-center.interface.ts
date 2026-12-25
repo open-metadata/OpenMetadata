@@ -54,6 +54,7 @@ export interface KnowledgePage {
   tags?: TagLabel[];
   domains?: EntityReference[];
   dataProducts?: EntityReference[];
+  certification?: Page['certification'];
   pageType: PageType;
   page: Article | QuickLink | FolderPagePayload;
   relatedEntities?: EntityReference[];

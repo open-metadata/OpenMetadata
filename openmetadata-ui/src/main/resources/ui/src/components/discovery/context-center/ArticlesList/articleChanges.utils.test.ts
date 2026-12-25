@@ -13,6 +13,7 @@
 import { TagLabel } from '../../../../generated/type/tagLabel';
 import { KnowledgePage } from '../../../../interface/knowledge-center.interface';
 import {
+  getDomainPatch,
   getMovePatch,
   getTagPatch,
   getTopmostArticles,
@@ -42,6 +43,21 @@ describe('getMovePatch', () => {
   it('changes nothing for an article that is there already', () => {
     expect(getMovePatch(inside, folder)).toEqual([]);
     expect(getMovePatch(loose)).toEqual([]);
+  });
+});
+
+describe('getDomainPatch', () => {
+  const risk = { id: 'd1', type: 'domain', fullyQualifiedName: 'Risk' };
+  const finance = { ...risk, id: 'd2', fullyQualifiedName: 'Finance' };
+
+  it('replaces the domain an article is in', () => {
+    expect(getDomainPatch({ ...loose, domains: [finance] }, risk)).toEqual([
+      { op: 'add', path: '/domains', value: [risk] },
+    ]);
+  });
+
+  it('changes nothing for an article that is in it already', () => {
+    expect(getDomainPatch({ ...loose, domains: [risk] }, risk)).toEqual([]);
   });
 });
 

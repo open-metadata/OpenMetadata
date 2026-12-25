@@ -36,6 +36,7 @@ const TITLE_SAVE_DELAY_MS = 800;
 // An archived article still opens, to be read once more or restored.
 const READ = {
   fields: getKnowledgePageFields([
+    KNOWLEDGE_PAGE_FIELDS.CERTIFICATION,
     KNOWLEDGE_PAGE_FIELDS.PARENT,
     KNOWLEDGE_PAGE_FIELDS.EXTENSION,
   ]),
@@ -62,8 +63,10 @@ export const useArticle = ({
     isLoading: isPermissionLoading,
     error: permissionError,
     hasViewAccess,
+    canEditAll,
     canEditDescription,
     canEditDisplayName,
+    canCreate,
     canDelete,
   } = useEntityPermissions(ResourceEntity.KNOWLEDGE_PAGE, fqn, {
     deleted: Boolean(article?.deleted),
@@ -163,6 +166,9 @@ export const useArticle = ({
     isBlocked: !isPermissionLoading && !hasViewAccess,
     isRefused: !permissionError,
     canEditText: canEditDescription,
+    // Whoever may create articles publishes; the server checks the same.
+    canPublish: canEditDescription && canCreate,
+    canEditStatus: canEditAll,
     canEditTitle: canEditDisplayName,
     canDelete,
   };

@@ -92,15 +92,28 @@ describe('The version history of an article', suiteTimeout(120_000), () => {
       .toHaveTextContent(/^v0\.1Created the article/);
   });
 
-  test('changes that left the text alone show only among all changes', async () => {
+  test('a change of the details is a line between the versions', async () => {
     await openHistory();
-    const tagAdded = history().getByText(/^Added the tag Keep\. marcus person/);
 
-    await expect.element(tagAdded).not.toBeInTheDocument();
+    await expect
+      .element(history().getByText(/^Added the tag Keep\. marcus person/))
+      .toBeVisible();
+    await expect.element(row(/^v0\.3/)).not.toBeInTheDocument();
+  });
 
-    await userEvent.click(row(/^All changes$/));
+  test('it opens beside the article, which stays in its place in the app', async () => {
+    await openHistory();
 
-    await expect.element(tagAdded).toBeVisible();
+    await expect
+      .element(page.getByRole('button', { name: 'Maximize' }))
+      .toBeVisible();
+    await expect
+      .element(
+        page
+          .getByTestId('article-header')
+          .getByRole('navigation', { name: 'Breadcrumb' })
+      )
+      .toBeVisible();
   });
 
   test('a version opens read only, with what it changed marked in the text', async () => {

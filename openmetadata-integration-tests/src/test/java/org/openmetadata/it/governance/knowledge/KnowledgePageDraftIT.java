@@ -34,8 +34,11 @@ import org.openmetadata.schema.entity.data.Article;
 import org.openmetadata.schema.entity.data.Page;
 import org.openmetadata.schema.entity.data.PageType;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.type.AssetCertification;
 import org.openmetadata.schema.type.ContentDraft;
+import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.test.util.RestClient;
 
@@ -45,6 +48,8 @@ import org.openmetadata.sdk.test.util.RestClient;
 class KnowledgePageDraftIT {
   private static final String PAGES = "v1/contextCenter/pages";
   private static final String PUBLISHED = "Refunds take five days.";
+  private static final String CERTIFICATION = "certification";
+  private static final String GOLD = "Certification.Gold";
   private static final String DRAFTED = "Refunds take three days.";
   private static final int FORBIDDEN = 403;
   private static final int PRECONDITION_FAILED = 412;
@@ -59,6 +64,17 @@ class KnowledgePageDraftIT {
     assertEquals(DRAFTED, read(admin, article).getContent());
     assertEquals(saved.getRevision(), read(admin, article).getRevision());
     assertEquals(PUBLISHED, stored(admin, article).getDescription());
+  }
+
+  @Test
+  void aCertifiedArticleKeepsItsCertificationWhenItIsPublished(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    Page article = createArticle(admin, ns);
+    certify(admin, article, GOLD);
+
+    publish(admin, article, save(admin, article, read(admin, article), DRAFTED));
+
+    assertEquals(GOLD, certificationOf(admin, article));
   }
 
   @Test
@@ -135,6 +151,41 @@ class KnowledgePageDraftIT {
   }
 
   @Test
+  void anEditorWhoMayNotCreateArticlesDraftsButDoesNotPublish(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    Page article = createArticle(admin, ns);
+    User writer =
+        DenyPolicyPrincipals.userDeniedWhen(
+            ns.shortPrefix("writer"), "page", MetadataOperation.CREATE, "true", ns);
+    RestClient writerClient = RestClient.forToken(RestrictedCallers.of(writer).token());
+    ContentDraft draft = save(writerClient, article, read(writerClient, article), DRAFTED);
+
+    HttpResponseException refused =
+        assertThrows(HttpResponseException.class, () -> publish(writerClient, article, draft));
+
+    assertEquals(FORBIDDEN, refused.getStatusCode(), refused.getMessage());
+    assertEquals(PUBLISHED, stored(admin, article).getDescription());
+    assertEquals(DRAFTED, read(admin, article).getContent());
+  }
+
+  @Test
+  void publishingLeavesTheStatusAUserSet(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    Page article = createArticle(admin, ns);
+    String original = JsonUtils.pojoToJson(article);
+    admin.patch(
+        PAGES,
+        article.getId(),
+        original,
+        article.withEntityStatus(EntityStatus.DEPRECATED),
+        Page.class);
+
+    publish(admin, article, save(admin, article, read(admin, article), DRAFTED));
+
+    assertEquals(EntityStatus.DEPRECATED, stored(admin, article).getEntityStatus());
+  }
+
+  @Test
   void anAgentMayNotEditTheDraft(TestNamespace ns) throws Exception {
     RestClient admin = RestClient.admin();
     Page article = createArticle(admin, ns);
@@ -200,6 +251,26 @@ class KnowledgePageDraftIT {
     String original = JsonUtils.pojoToJson(current);
     return rest.patch(
         PAGES, article.getId(), original, current.withDisplayName(displayName), Page.class);
+  }
+
+  private static void certify(RestClient rest, Page article, String certification)
+      throws HttpResponseException {
+    Page current = rest.getById(PAGES, article.getId(), CERTIFICATION, Page.class);
+    String original = JsonUtils.pojoToJson(current);
+    TagLabel label =
+        new TagLabel().withTagFQN(certification).withSource(TagLabel.TagSource.CLASSIFICATION);
+    rest.patch(
+        PAGES,
+        article.getId(),
+        original,
+        current.withCertification(new AssetCertification().withTagLabel(label)),
+        Page.class);
+  }
+
+  private static String certificationOf(RestClient rest, Page article)
+      throws HttpResponseException {
+    Page current = rest.getById(PAGES, article.getId(), CERTIFICATION, Page.class);
+    return current.getCertification().getTagLabel().getTagFQN();
   }
 
   private static Page describe(RestClient rest, Page article, String description)

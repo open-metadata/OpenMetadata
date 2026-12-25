@@ -22,10 +22,15 @@ import ArticleHeading from './ArticleHeading';
 import { ARTICLE_STYLES } from './ArticlePage.styles';
 import { countAccepted } from './ArticlePage.utils';
 import ArticleTools from './ArticleTools';
-import { ArticleMode, ArticleSocialActions } from './ArticlePage.types';
+import {
+  ArticleChange,
+  ArticleMode,
+  ArticleSocialActions,
+} from './ArticlePage.types';
 import { DraftSnapshot } from './draftSync.types';
 import { DraftSync } from './draftSync.utils';
 import { useArticleReviewing } from './useArticleReviewing';
+import SuggestedBlocks from './SuggestedBlocks';
 import { useVersions } from './useVersions';
 
 const TwoEdits = withSuspenseFallback(lazy(() => import('./TwoEdits')));
@@ -39,12 +44,15 @@ interface ArticleContentProps {
   snapshot: DraftSnapshot;
   mode: ArticleMode;
   isMaximized: boolean;
+  canEditStatus: boolean;
   canEditTitle: boolean;
+  canPublish: boolean;
   canRestore: boolean;
   social: ArticleSocialActions;
   editor: Editor | null;
   reviewing: ReturnType<typeof useArticleReviewing>;
   history: ReturnType<typeof useVersions>;
+  onArticleChange: ArticleChange;
   onEditorReady: (editor: Editor | null) => void;
   onRestored: () => void;
   /** For a click on marked words. */
@@ -56,6 +64,10 @@ interface ArticleContentProps {
 const getShownText = (article: KnowledgePage, sync?: DraftSync) =>
   sync?.getText() ?? article.description ?? '';
 
+/** Whoever may not edit the text starts in Viewing, and may still set some properties. */
+const isLocked = (isOlder: boolean, mode: ArticleMode, sync?: DraftSync) =>
+  isOlder || (mode === 'viewing' && Boolean(sync));
+
 /** The title and the text, or an older version of the text to read. */
 const ArticleContent: FC<ArticleContentProps> = ({
   article,
@@ -64,12 +76,15 @@ const ArticleContent: FC<ArticleContentProps> = ({
   snapshot,
   mode,
   isMaximized,
+  canEditStatus,
   canEditTitle,
+  canPublish,
   canRestore,
   social,
   editor,
   reviewing,
   history: { viewed, compare },
+  onArticleChange,
   onEditorReady,
   onRestored,
   onReviewSelect,
@@ -89,13 +104,18 @@ const ArticleContent: FC<ArticleContentProps> = ({
     <div className={ARTICLE_STYLES.document} ref={documentRef}>
       <ArticleHeading
         acceptedCount={countAccepted(reviewing.all, snapshot.startedAt)}
+        arePropertiesLocked={isLocked(Boolean(viewed), mode, sync)}
         article={article}
-        canEditTitle={canEditTitle && mode === 'editing' && !viewed}
+        canEditStatus={canEditStatus}
+        canEditTitle={canEditTitle}
+        canPublish={canPublish}
         canRestore={canRestore}
         hasDraft={snapshot.hasDraft}
+        isEditing={mode === 'editing' && !viewed}
         social={social}
         title={title}
         viewedVersion={viewed?.version}
+        onArticleChange={onArticleChange}
         onRestored={onRestored}
         onTitleChange={onTitleChange}
       />
@@ -108,12 +128,14 @@ const ArticleContent: FC<ArticleContentProps> = ({
       {/* Stays in place behind another text, with what was typed and its undo. */}
       <div hidden={isBehind}>
         <EntityAttachmentProvider
+          canUploadImages={Boolean(sync)}
           entityFqn={article.fullyQualifiedName}
           entityType={EntityType.KNOWLEDGE_PAGE}>
           <ArticleBody
             key={article.id}
             marks={reviewing.marks}
             mode={mode}
+            newBlock={reviewing.newBlock}
             text={text}
             textVersion={snapshot.textVersion}
             onChange={handleTextChange}
@@ -123,6 +145,13 @@ const ArticleContent: FC<ArticleContentProps> = ({
             onReviewSelect={onReviewSelect}
             onUndoDecision={reviewing.undoLast}
           />
+          <SuggestedBlocks
+            marks={reviewing.marks}
+            newBlock={reviewing.newBlock}
+            onAccept={(id) => reviewing.accept([id])}
+            onReject={reviewing.reject}
+            onSelect={onReviewSelect}
+          />
         </EntityAttachmentProvider>
       </div>
       {editor && !isBehind && (
@@ -131,6 +160,7 @@ const ArticleContent: FC<ArticleContentProps> = ({
           documentRef={documentRef}
           editor={editor}
           mode={mode}
+          newBlock={reviewing.newBlock}
         />
       )}
       {!viewed && (

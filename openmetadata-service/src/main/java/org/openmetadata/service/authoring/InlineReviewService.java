@@ -27,6 +27,7 @@ import org.openmetadata.schema.api.feed.InlineReviewDecision;
 import org.openmetadata.schema.api.feed.OpenReviewCount;
 import org.openmetadata.schema.entity.feed.InlineReview;
 import org.openmetadata.schema.entity.feed.InlineReviewKind;
+import org.openmetadata.schema.entity.feed.InlineReviewReplacementType;
 import org.openmetadata.schema.entity.feed.InlineReviewReply;
 import org.openmetadata.schema.entity.feed.InlineReviewStatus;
 import org.openmetadata.schema.type.ContentDraft;
@@ -73,6 +74,7 @@ public final class InlineReviewService {
             .withStatus(InlineReviewStatus.OPEN)
             .withAnchor(request.getAnchor())
             .withReplacement(request.getReplacement())
+            .withReplacementType(request.getReplacementType())
             .withMessage(request.getMessage())
             .withEvidence(request.getEvidence())
             .withAuthor(author.reference())
@@ -224,6 +226,10 @@ public final class InlineReviewService {
     if (nullOrEmpty(request.getAnchor().getQuote())
         && (isComment || request.getReplacement().isEmpty())) {
       throw new IllegalArgumentException("Name the words this is about");
+    }
+    if (request.getReplacementType() == InlineReviewReplacementType.BLOCKS
+        && (isComment || !nullOrEmpty(request.getAnchor().getQuote()))) {
+      throw new IllegalArgumentException("Only a suggestion that takes no words away adds blocks");
     }
   }
 

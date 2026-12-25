@@ -164,7 +164,7 @@ export const useTypedSuggestion = (
           discard();
         }
       });
-    unsent.finishTyping();
+    unsent.finishWriting();
     sendFinished();
     window.addEventListener('online', sendFinished);
 

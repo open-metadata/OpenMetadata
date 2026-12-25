@@ -174,7 +174,7 @@ describe('Blocks of an article', suiteTimeout(120_000), () => {
       .poll(() => drafts.saves.at(-1)?.content, AUTOSAVE_WAIT)
       .toContain('data-level="should"');
 
-    await userEvent.click(page.getByRole('button', { name: 'Row' }));
+    await userEvent.click(page.getByRole('button', { name: 'Add a row' }));
 
     await expect
       .poll(() => articleBody().getByRole('row').elements().length)

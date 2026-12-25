@@ -22,9 +22,13 @@ export const useReloadablePagedList = <T extends { id: string }>(
   fetchPage: (params: CursorPageParams) => Promise<{
     data: T[];
     paging: Paging;
-  }>
+  }>,
+  pageSizeOptions?: number[]
 ) => {
-  const { items, page, onPageChange, ...list } = useCursorPagedList(fetchPage);
+  const { items, page, onPageChange, ...list } = useCursorPagedList(
+    fetchPage,
+    pageSizeOptions
+  );
   const [removedIds, setRemovedIds] = useState<ReadonlySet<string>>(new Set());
 
   useEffect(() => setRemovedIds(new Set()), [fetchPage]);

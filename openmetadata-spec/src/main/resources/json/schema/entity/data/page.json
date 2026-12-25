@@ -148,6 +148,10 @@
       "description": "List of data products this entity is part of.",
       "$ref" : "../../type/entityReferenceList.json"
     },
+    "certification": {
+      "description": "Certification of the Knowledge Page.",
+      "$ref": "../../type/assetCertification.json"
+    },
     "attachments": {
       "description": "Attachments for the Knowledge Page",
       "type": "array",

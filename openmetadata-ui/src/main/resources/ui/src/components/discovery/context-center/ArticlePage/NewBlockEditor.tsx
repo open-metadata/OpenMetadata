@@ -1,0 +1,149 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+import { EditorContent } from '@tiptap/react';
+import { FC, useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { EDITOR_OPTIONS } from '../../../../constants/BlockEditor.constants';
+import { useCustomEditor } from '../../../BlockEditor/hooks/useCustomEditor';
+import { ARTICLE_INPUT_RULES, getArticleExtensions } from './articleExtensions';
+import {
+  ARTICLE_BODY,
+  ARTICLE_BUTTON,
+  SUGGESTED_BLOCK,
+} from './ArticlePage.styles';
+import SlashMenu from './SlashMenu';
+import { storeBlocks } from './suggestedBlocks.utils';
+import { useAddedContent } from './useAddedContent';
+
+interface NewBlockEditorProps {
+  /** Gives what was typed since the block was asked for, which it goes on from. */
+  takeEarly: () => string;
+  onCancel: () => void;
+  onChange: (written: string) => void;
+  onSubmit: () => Promise<boolean>;
+}
+
+/** What a key does to the whole block: Mod-Enter suggests it; Escape, or Backspace in an empty one, closes it. */
+const getKeyAction = (
+  { key, metaKey, ctrlKey }: KeyboardEvent,
+  isBlank: boolean
+): 'submit' | 'cancel' | undefined => {
+  let action: 'submit' | 'cancel' | undefined;
+  if (key === 'Enter' && (metaKey || ctrlKey)) {
+    action = 'submit';
+  } else if (key === 'Escape' || (key === 'Backspace' && isBlank)) {
+    action = 'cancel';
+  }
+
+  return action;
+};
+
+/** Writes new blocks as one suggestion, with everything a block of the article can be. */
+const NewBlockEditor: FC<NewBlockEditorProps> = ({
+  takeEarly,
+  onCancel,
+  onChange,
+  onSubmit,
+}) => {
+  const { t } = useTranslation();
+  const frameRef = useRef<HTMLFieldSetElement>(null);
+  const [isEmpty, setIsEmpty] = useState(true);
+  /** Nothing at all, not even a block that has no words yet. */
+  const [isBlank, setIsBlank] = useState(true);
+  const [isSending, setIsSending] = useState(false);
+  const changeRef = useRef(onChange);
+  changeRef.current = onChange;
+  const added = useAddedContent(() => true);
+
+  const submit = async () => {
+    setIsSending(true);
+    if (!(await onSubmit())) {
+      setIsSending(false);
+    }
+  };
+
+  const canSubmit = !isEmpty && !isSending;
+  const handleKey = (event: KeyboardEvent): boolean => {
+    const action = getKeyAction(event, isBlank);
+    if (action === 'cancel') {
+      onCancel();
+    } else if (action === 'submit' && canSubmit) {
+      void submit();
+    }
+
+    return Boolean(action);
+  };
+  const handleKeyRef = useRef(handleKey);
+  handleKeyRef.current = handleKey;
+
+  const editor = useCustomEditor({
+    ...EDITOR_OPTIONS,
+    content: '',
+    editable: true,
+    enableInputRules: ARTICLE_INPUT_RULES,
+    extensions: getArticleExtensions(t),
+    onFocus: ({ editor: { view } }) => {
+      const early = takeEarly();
+      if (early) {
+        view.dispatch(view.state.tr.insertText(early));
+      }
+    },
+    onUpdate: ({ editor: { state } }) => {
+      const written = storeBlocks(state.doc);
+      setIsEmpty(!written);
+      setIsBlank(!written && state.doc.childCount === 1);
+      changeRef.current(written);
+    },
+    editorProps: {
+      ...added,
+      handleKeyDown: (_view, event) => handleKeyRef.current(event),
+      attributes: {
+        class: ARTICLE_BODY,
+        'aria-label': t('label.new-block'),
+        'data-mode': 'editing',
+      },
+    },
+  });
+
+  useEffect(() => {
+    editor?.commands.focus('end');
+  }, [editor]);
+
+  return (
+    <fieldset
+      aria-label={t('label.new-block')}
+      className={SUGGESTED_BLOCK.new}
+      data-testid="new-block"
+      ref={frameRef}>
+      <EditorContent editor={editor} />
+      {editor && <SlashMenu documentRef={frameRef} editor={editor} />}
+      <div className={SUGGESTED_BLOCK.actions}>
+        <button
+          className={ARTICLE_BUTTON.mainSmall}
+          disabled={!canSubmit}
+          type="button"
+          onClick={submit}>
+          {t('label.suggest')}
+        </button>
+        <button
+          className={ARTICLE_BUTTON.neutralSmall}
+          type="button"
+          onClick={onCancel}>
+          {t('label.cancel')}
+        </button>
+      </div>
+    </fieldset>
+  );
+};
+
+export default NewBlockEditor;

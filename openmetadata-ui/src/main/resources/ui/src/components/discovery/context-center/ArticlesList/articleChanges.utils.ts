@@ -13,6 +13,7 @@
 import { compare, Operation } from 'fast-json-patch';
 import { uniqBy } from 'lodash';
 import { EntityType } from '../../../../enums/entity.enum';
+import { EntityReference } from '../../../../generated/entity/type';
 import { TagLabel } from '../../../../generated/type/tagLabel';
 import { KnowledgePage } from '../../../../interface/knowledge-center.interface';
 
@@ -36,6 +37,17 @@ export const getMovePatch = (
   }
 
   return patch;
+};
+
+/** Puts an article into one domain, in place of any it is in. */
+export const getDomainPatch = (
+  { domains = [] }: KnowledgePage,
+  { fullyQualifiedName, id }: EntityReference
+): Operation[] => {
+  const isThere = domains.length === 1 && domains[0].id === id;
+  const value = [{ fullyQualifiedName, id, type: EntityType.DOMAIN }];
+
+  return isThere ? [] : [{ op: 'add', path: '/domains', value }];
 };
 
 /** Adds tags to the ones an article has. */

@@ -12,12 +12,17 @@
  */
 
 import type { Editor } from '@tiptap/core';
+import type { Node } from '@tiptap/pm/model';
+import type { Transaction } from '@tiptap/pm/state';
 import { Mapping } from '@tiptap/pm/transform';
+import { groupBy } from 'lodash';
 import { getReplacementMarks, TextRange } from './reviewAnchor.utils';
 import { allowTextChange } from './suggestTyping';
 
 export interface TextReplacement extends TextRange {
   text: string;
+  /** Whole blocks to put there instead of words. */
+  blocks?: Node[];
 }
 
 export interface ReplacedText {
@@ -26,6 +31,32 @@ export interface ReplacedText {
   /** Puts the old text back, wherever it is after what was typed in the meantime. */
   revert: () => void;
 }
+
+/** Blocks for the same place go there together, in the order they were given. */
+const joinBlocks = (changes: TextReplacement[]): TextReplacement[] =>
+  Object.values(
+    groupBy(
+      changes.filter(({ blocks }) => blocks),
+      'to'
+    )
+  ).map((group) => ({
+    ...group[0],
+    blocks: group.flatMap(({ blocks = [] }) => blocks),
+  }));
+
+const byPlaceFromLast = (left: TextReplacement, right: TextReplacement) =>
+  right.from - left.from;
+
+const replaceBlocks = (
+  transaction: Transaction,
+  { from, to, blocks = [] }: TextReplacement
+) => {
+  const start = transaction.mapping.map(from, -1);
+  const end = transaction.mapping.map(to);
+  // An empty line that got words in the same step is not replaced any more.
+  const isWritten = end - start !== to - from;
+  transaction.replaceWith(isWritten ? end : start, end, blocks);
+};
 
 /**
  * Puts `text` in place of each range, in the formatting `getReplacementMarks` gives it. It is not
@@ -41,13 +72,16 @@ export const replaceText = (
     false
   );
   // Last first, so that no change moves the place of the next one.
-  [...changes]
-    .sort((left, right) => right.from - left.from)
+  changes
+    .filter(({ blocks }) => !blocks)
+    .sort(byPlaceFromLast)
     .forEach(({ from, to, text }) => {
       const marks = getReplacementMarks(applied.doc, { from, to });
       const words = text ? editor.schema.text(text, marks) : [];
       applied.replaceWith(from, to, words);
     });
+  const blockChanges = joinBlocks(changes).sort(byPlaceFromLast);
+  blockChanges.forEach((change) => replaceBlocks(applied, change));
   editor.view.dispatch(applied);
 
   const later = new Mapping();

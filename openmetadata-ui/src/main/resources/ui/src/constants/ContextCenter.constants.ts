@@ -130,8 +130,8 @@ export const DOCUMENTS_LIST_QUICK_FILTER_FIELDS: ExploreQuickFilterField[] = [
 
 // The AI mode Articles list; options come from the `page` search-index aggregations.
 export const ARTICLES_LIST_QUICK_FILTER_FIELDS: ExploreQuickFilterField[] = [
+  { label: 'label.domain-plural', key: EntityFields.DOMAINS },
   ...DOCUMENTS_LIST_QUICK_FILTER_FIELDS,
-  { label: 'label.status', key: EntityFields.ENTITY_STATUS },
 ];
 
 export interface ArticleSortOption {

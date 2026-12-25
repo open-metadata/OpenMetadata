@@ -98,7 +98,7 @@ describe('An article as Markdown', suiteTimeout(120_000), () => {
     await open('<p>Mask the date.</p>');
 
     expect(sourceText()).toMatch(
-      /^---\ntitle: PII Handling\nstatus: \w+\nversion: 0\.5\nowner: .*\nassets: \[.*\]\n---\n\nMask the date\.$/
+      /^---\ntitle: PII Handling\nstatus: approved\nversion: 0\.5\nowner: .*\nassets: \[.*\]\n---\n\nMask the date\.$/
     );
   });
 

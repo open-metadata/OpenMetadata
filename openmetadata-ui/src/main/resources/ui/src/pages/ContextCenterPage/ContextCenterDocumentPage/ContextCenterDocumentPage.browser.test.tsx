@@ -22,6 +22,7 @@ import { page, userEvent } from 'vitest/browser';
 import { ContextMemory } from '../../../generated/entity/context/contextMemory';
 import {
   ContextFile,
+  FileType,
   ProcessingStatus,
 } from '../../../generated/entity/data/contextFile';
 import { serveShellChrome } from '../../../test/browser/app-mode/appMode';
@@ -54,6 +55,15 @@ const escalation = {
   answer: 'The category manager, within four hours.',
 } as ContextMemory;
 
+/** One empty page, wider than the space a preview has. */
+const WIDE_PDF = [
+  '%PDF-1.4',
+  '1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj',
+  '2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj',
+  '3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 2400 1200]>>endobj',
+  'trailer<</Root 1 0 R>>',
+].join('\n');
+
 const policies = makeFolder(1, { name: 'policies' });
 const policy = (overrides: Partial<ContextFile> = {}) =>
   makeContextFile(
@@ -79,7 +89,8 @@ const openDocument = async (
   {
     memories = [],
     passage,
-  }: { memories?: ContextMemory[]; passage?: string } = {}
+    content = TEXT,
+  }: { memories?: ContextMemory[]; passage?: string; content?: string } = {}
 ) => {
   const sent = {
     deletes: [] as URL[],
@@ -89,7 +100,7 @@ const openDocument = async (
   serveSurroundings();
   const drive = serveDrive({ files: [file], folders: [policies] });
   worker.use(
-    http.get(`${FILES_API}/:id/download`, () => HttpResponse.text(TEXT)),
+    http.get(`${FILES_API}/:id/download`, () => HttpResponse.text(content)),
     http.get(`${FILES_API}/:id/text`, () => HttpResponse.text(TEXT)),
     http.get(`${FILES_API}/:id/passages`, ({ request }) => {
       sent.passageQueries.push(new URL(request.url).searchParams.get('q'));
@@ -154,6 +165,106 @@ describe('Context Center document page', suiteTimeout(90_000), () => {
         page.getByTestId('document-preview-content').element()
       ).getPropertyValue('zoom')
     ).toBe('1.1');
+  });
+
+  test('a Word file shows as a page with its structure', async () => {
+    worker.use(
+      http.get(`${FILES_API}/:id/wordDocument`, () =>
+        HttpResponse.json({
+          title: 'Policy',
+          content:
+            '<h1>Policy</h1><table><tbody><tr><td>dob</td></tr></tbody></table><script>alert(1)</script>',
+          omittedPictures: 1,
+        })
+      )
+    );
+    await openDocument(
+      policy({
+        name: 'policy.docx',
+        fileExtension: 'docx',
+        fileType: FileType.Document,
+      })
+    );
+    const word = page.getByTestId('word-preview');
+
+    await expect
+      .element(word.getByRole('heading', { name: 'Policy' }))
+      .toBeVisible();
+    await expect.element(word.getByRole('cell', { name: 'dob' })).toBeVisible();
+    expect(word.element().querySelector('script')).toBeNull();
+  });
+
+  test('a Word file that cannot be read offers its download', async () => {
+    worker.use(
+      http.get(`${FILES_API}/:id/wordDocument`, () =>
+        HttpResponse.json({ message: 'Not a Word file' }, { status: 400 })
+      )
+    );
+    await openDocument(
+      policy({
+        name: 'policy.docx',
+        fileExtension: 'docx',
+        fileType: FileType.Document,
+      })
+    );
+
+    await expect
+      .element(page.getByText('Preview is not available for this file type'))
+      .toBeVisible();
+  });
+
+  test('a Markdown file shows its table and checklist', async () => {
+    await openDocument(policy({ name: 'policy.md', fileExtension: 'md' }), {
+      content:
+        '| Column | Rule |\n| --- | --- |\n| dob | Mask |\n\n- [x] Reviewed',
+    });
+    const markdown = page.getByTestId('markdown-preview');
+
+    await expect
+      .element(markdown.getByRole('cell', { name: 'dob' }))
+      .toBeVisible();
+    await expect.element(markdown.getByRole('checkbox')).toBeChecked();
+  });
+
+  test('a JSON file shows as text', async () => {
+    await openDocument(
+      policy({
+        name: 'policy.json',
+        fileExtension: 'json',
+        fileType: FileType.Other,
+      }),
+      { content: '{ "rule": "mask" }' }
+    );
+
+    await expect.element(page.getByText('{ "rule": "mask" }')).toBeVisible();
+  });
+
+  test('a PDF fits the space it has and grows when zoomed in', async () => {
+    await openDocument(
+      policy({
+        name: 'policy.pdf',
+        fileExtension: 'pdf',
+        fileType: FileType.PDF,
+      }),
+      { content: WIDE_PDF }
+    );
+    const preview = page.getByTestId('document-preview-content');
+    const getPage = () =>
+      preview.element().querySelector('canvas')?.getBoundingClientRect();
+    const getSpace = () =>
+      preview.element().parentElement?.getBoundingClientRect().width ?? 0;
+
+    await expect.poll(() => getPage()?.width ?? 0).toBeGreaterThan(200);
+
+    const fitted = getPage()?.width ?? 0;
+
+    expect(fitted).toBeLessThanOrEqual(getSpace());
+
+    await userEvent.click(page.getByTestId('zoom-in'));
+
+    await expect
+      .poll(() => (getPage()?.width ?? 0) / fitted)
+      .toBeCloseTo(1.1, 1);
   });
 
   test('the breadcrumb leads back to the list filtered to the folder', async () => {

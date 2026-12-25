@@ -18,7 +18,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import java.util.Locale;
 import java.util.UUID;
 import org.apache.http.client.HttpResponseException;
 import org.junit.jupiter.api.Test;
@@ -59,8 +58,7 @@ class KnowledgePageMarkdownIT {
     String markdown = read(admin, article);
 
     assertEquals(
-        "---\ntitle: Refund rules\nstatus: "
-            + article.getEntityStatus().value().toLowerCase(Locale.ROOT)
+        "---\ntitle: Refund rules\nstatus: approved"
             + "\nversion: 0.1\nowner: \nassets: []\n---\n\n:::rule{level=\"never\"}\nJoin back\n:::",
         markdown);
   }

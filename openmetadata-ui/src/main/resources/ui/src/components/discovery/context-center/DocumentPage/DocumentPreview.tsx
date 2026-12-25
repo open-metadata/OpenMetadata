@@ -23,13 +23,20 @@ import { ContextFile } from '../../../../generated/entity/data/contextFile';
 import { useFilePreviewContent } from '../../../../hooks/useFilePreviewContent';
 import { handleAssetDownload } from '../../../../utils/ContextCenterPureUtils';
 import FilePreviewer from '../../../common/FilePreviewer/FilePreviewer';
+import { PreviewRendererId } from '../../../common/FilePreviewer/FilePreviewer.types';
+import { resolveRenderer } from '../../../common/FilePreviewer/FilePreviewer.utils';
 import Loader from '../../../common/Loader/Loader';
 import { stepZoom, ZOOM_MAX, ZOOM_MIN } from './documentPage.utils';
+
+const PICTURES = new Set([PreviewRendererId.Image, PreviewRendererId.Pdf]);
 
 const DocumentPreview: FC<{ file: ContextFile }> = ({ file }) => {
   const { t } = useTranslation();
   const [zoom, setZoom] = useState(1);
   const { status, blob } = useFilePreviewContent(file);
+  const isPicture = PICTURES.has(
+    resolveRenderer({ ...file, mimeType: file.contentType })
+  );
 
   if (status === 'too-large' || status === 'error') {
     return (
@@ -81,14 +88,17 @@ const DocumentPreview: FC<{ file: ContextFile }> = ({ file }) => {
         />
       </Box>
       <div className="tw:min-h-0 tw:flex-1 tw:overflow-auto">
-        {/* Zooming the wrapper scales every file type the same way. */}
+        {/* Zooming the wrapper scales every file type. Text wraps again; a picture of a page fits the
+            space it has, so that space has to grow with it. */}
         <div
+          className="tw:mx-auto"
           data-testid="document-preview-content"
-          style={{ zoom }} // style-guard-allow: the zoom level the person picked
+          style={{ zoom, width: isPicture ? `${zoom * 100}%` : undefined }} // style-guard-allow: the zoom level the person picked
         >
           <FilePreviewer
             content={blob}
             fileExtension={file.fileExtension}
+            fileId={file.id}
             fileName={file.displayName ?? file.name}
             fileType={file.fileType}
             mimeType={file.contentType}

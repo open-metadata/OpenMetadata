@@ -10,11 +10,12 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { ArticleExpand } from '@openmetadata/ui-core-components/icons';
 import { FC } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   ARTICLE_BUTTON,
-  ARTICLE_STYLES,
+  ARTICLE_SELECT,
   HISTORY_STYLES,
 } from './ArticlePage.styles';
 import { VersionCompare } from './useVersions';
@@ -51,16 +52,21 @@ const VersionBar: FC<VersionBarProps> = ({
       </span>
       <span className={HISTORY_STYLES.barAuthor}>{author}</span>
       <span className="tw:flex-1" />
-      <select
-        aria-label={t('label.compare')}
-        className={ARTICLE_STYLES.select}
-        value={compare}
-        onChange={(event) =>
-          onCompareChange(event.target.value as VersionCompare)
-        }>
-        <option value="previous">{t('label.what-this-version-changed')}</option>
-        <option value="now">{t('label.what-changed-since-then')}</option>
-      </select>
+      <span className={ARTICLE_SELECT.frame}>
+        <select
+          aria-label={t('label.compare')}
+          className={ARTICLE_SELECT.control}
+          value={compare}
+          onChange={(event) =>
+            onCompareChange(event.target.value as VersionCompare)
+          }>
+          <option value="previous">
+            {t('label.what-this-version-changed')}
+          </option>
+          <option value="now">{t('label.what-changed-since-then')}</option>
+        </select>
+        <ArticleExpand className={ARTICLE_SELECT.arrow} size={12} />
+      </span>
       <button
         className={ARTICLE_BUTTON.neutralSmall}
         type="button"

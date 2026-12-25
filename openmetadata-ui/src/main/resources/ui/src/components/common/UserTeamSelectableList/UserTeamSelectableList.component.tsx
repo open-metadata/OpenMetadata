@@ -76,6 +76,7 @@ export const UserTeamSelectableList = ({
   triggerDataTestId = 'edit-owner',
   triggerClassName,
   options,
+  placement = 'bottom end',
 }: UserSelectDropdownProps) => {
   const { t } = useTranslation();
   // What the picker selects: the preview header, its tags and the dialog name.
@@ -560,7 +561,7 @@ export const UserTeamSelectableList = ({
           overlayClassName
         )}
         isOpen={isOpen}
-        placement="bottom end"
+        placement={placement}
         triggerRef={triggerRef}
         onOpenChange={handleOpenChange}>
         {popoverContent}

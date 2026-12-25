@@ -41,6 +41,7 @@ export interface ArticleVersion {
 }
 
 const FIELD_LABEL_KEYS: Record<string, string> = {
+  certification: 'label.certification',
   dataProducts: 'label.data-product-plural',
   displayName: 'label.title',
   domains: 'label.domain-plural',

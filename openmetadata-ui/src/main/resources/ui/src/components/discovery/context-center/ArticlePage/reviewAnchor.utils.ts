@@ -16,9 +16,11 @@ import { Anchor } from '../../../../generated/entity/feed/inlineReview';
 
 /** How much text around the words is kept to tell two equal quotes apart. */
 const CONTEXT_LENGTH = 40;
+
 /** Stands for the edge between two blocks, so a quote never matches across one by accident. */
-const BLOCK_BREAK = '\n';
-/** Stands for something in the text that is not text, such as an image. */
+export const BLOCK_BREAK = '\n';
+
+/** Stands for something in the text that is not text, such as an image or a catalog item. */
 const NOT_TEXT = '\uFFFC';
 
 export interface TextRange {
@@ -46,7 +48,7 @@ const readText = (doc: DocumentNode): DocumentText => {
       add(node.text ?? '', position);
     } else if (node.isTextblock) {
       add(BLOCK_BREAK, position);
-    } else if (node.isInline && node.isLeaf) {
+    } else if (node.isLeaf) {
       add(NOT_TEXT, position);
     }
   });
@@ -54,7 +56,7 @@ const readText = (doc: DocumentNode): DocumentText => {
   return { text, positions };
 };
 
-const countSharedEnd = (left: string, right: string): number => {
+export const countSharedEnd = (left: string, right: string): number => {
   const limit = Math.min(left.length, right.length);
   let count = 0;
   while (count < limit && left.at(-1 - count) === right.at(-1 - count)) {
@@ -102,11 +104,9 @@ const toRange = (
       to: positions[start + length - 1] + 1,
     };
   }
-  const before = positions[start - 1];
+  const place = start > 0 ? positions[start - 1] + 1 : 0;
 
-  return before === undefined
-    ? undefined
-    : { from: before + 1, to: before + 1 };
+  return { from: place, to: place };
 };
 
 /**

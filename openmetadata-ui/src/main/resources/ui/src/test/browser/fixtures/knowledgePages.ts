@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { applyPatch, deepClone, Operation } from 'fast-json-patch';
-import { countBy } from 'lodash';
+import { countBy, get, sortBy } from 'lodash';
 import { http, HttpResponse } from 'msw';
 import { KNOWLEDGE_CENTER_CLASSIFICATION } from '../../../constants/constants';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
@@ -162,6 +162,26 @@ const matchesTerm = (page: KnowledgePage, q: string) => {
 const isListed = (isArchived: boolean) => (page: KnowledgePage) =>
   Boolean(page.deleted) === isArchived;
 
+/** The value a list sorts by: a path into the page, or a name the index makes up from it. */
+const sortValue = (page: KnowledgePage, field: string): string | number => {
+  const owner = page.owners?.[0];
+  const indexed = { ...page, ownerDisplayName: owner?.displayName ?? '' };
+  const value = get(indexed, field.replace(/\.keyword$/, ''), '');
+
+  return typeof value === 'number' ? value : String(value).toLowerCase();
+};
+
+const sorted = (
+  pages: KnowledgePage[],
+  field: string | null,
+  order: string | null
+): KnowledgePage[] => {
+  const ascending = sortBy(pages, (page) => sortValue(page, field ?? ''));
+  const inOrder = order === 'asc' ? ascending : ascending.reverse();
+
+  return field ? inOrder : pages;
+};
+
 const hierarchyNode = (
   page: KnowledgePage,
   pages: KnowledgePage[]
@@ -253,7 +273,11 @@ export const servePages = (
         );
 
       return HttpResponse.json({
-        data: listed.slice(offset, offset + limit),
+        data: sorted(
+          listed,
+          url.searchParams.get('sortBy'),
+          url.searchParams.get('sortOrder')
+        ).slice(offset, offset + limit),
         paging: { offset, limit, total: listed.length },
       });
     }),
@@ -385,6 +409,27 @@ export const servePages = (
 
       return HttpResponse.json({});
     }),
+    // The folders and articles above the listed ones, asked for by name in the body.
+    http.post('/api/v1/search/query', async ({ request }) => {
+      const body = (await request.json()) as {
+        index: string;
+        queryFilter: string;
+      };
+      if (body.index !== 'page') {
+        return undefined;
+      }
+      const hits = pages
+        .filter(isListed(false))
+        .filter((page) => matchesQueryFilter(page, body.queryFilter));
+
+      return HttpResponse.json({
+        hits: {
+          total: { value: hits.length, relation: 'eq' },
+          hits: hits.map((page) => ({ _id: page.id, _source: page })),
+        },
+        aggregations: {},
+      });
+    }),
     http.get('/api/v1/search/query', ({ request }) => {
       const url = new URL(request.url);
       if (url.searchParams.get('index') !== 'page') {
@@ -407,11 +452,17 @@ export const servePages = (
       return HttpResponse.json({
         hits: {
           total: { value: hits.length, relation: 'eq' },
-          hits: hits.slice(from, from + size).map((page) => ({
-            _index: 'page_search_index',
-            _id: page.id,
-            _source: page,
-          })),
+          hits: sorted(
+            hits,
+            url.searchParams.get('sort_field'),
+            url.searchParams.get('sort_order')
+          )
+            .slice(from, from + size)
+            .map((page) => ({
+              _index: 'page_search_index',
+              _id: page.id,
+              _source: page,
+            })),
         },
         aggregations: {},
       });

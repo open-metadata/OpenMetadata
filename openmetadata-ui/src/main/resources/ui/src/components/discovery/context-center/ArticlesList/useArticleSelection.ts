@@ -36,6 +36,12 @@ export const useArticleSelection = (articles: KnowledgePage[]) => {
     []
   );
   const clear = useCallback(() => setSelectedIds(new Set()), []);
+  const isAllSelected =
+    articles.length > 0 && selected.length === articles.length;
+  const toggleAll = () =>
+    setSelectedIds(new Set(isAllSelected ? [] : articles.map(({ id }) => id)));
 
-  return { clear, selected, selectedIds, toggle };
+  return { clear, isAllSelected, selected, selectedIds, toggle, toggleAll };
 };
+
+export type ArticleSelection = ReturnType<typeof useArticleSelection>;

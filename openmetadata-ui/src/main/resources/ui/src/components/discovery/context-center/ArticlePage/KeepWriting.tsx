@@ -24,11 +24,12 @@ const endsEmpty = ({ state }: Editor) => {
 
 interface KeepWritingProps {
   editor: Editor;
-  isSuggesting: boolean;
+  /** Set in Suggesting, where the new block is written beside the text and not in it. */
+  onNewBlock?: (position: number) => unknown;
 }
 
-/** The space under the last block; pressing it starts a new one, or goes on after the last words. */
-const KeepWriting: FC<KeepWritingProps> = ({ editor, isSuggesting }) => {
+/** The space under the last block; pressing it starts a new one. */
+const KeepWriting: FC<KeepWritingProps> = ({ editor, onNewBlock }) => {
   const { t } = useTranslation();
   const [isHidden, setIsHidden] = useState(() => endsEmpty(editor));
 
@@ -43,13 +44,18 @@ const KeepWriting: FC<KeepWritingProps> = ({ editor, isSuggesting }) => {
   }, [editor]);
 
   const handlePress = () => {
-    const chain = editor.chain();
-    if (!isSuggesting) {
-      chain.insertContentAt(editor.state.doc.content.size, {
-        type: 'paragraph',
-      });
+    const end = editor.state.doc.content.size;
+    if (onNewBlock) {
+      onNewBlock(end);
+    } else {
+      editor
+        .chain()
+        .insertContentAt(end, { type: 'paragraph' })
+        .focus('end')
+        .run();
+      // The command moves the cursor a frame later, and would miss a key pressed before that.
+      editor.view.focus();
     }
-    chain.focus('end').run();
   };
 
   if (isHidden) {

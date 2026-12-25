@@ -20,6 +20,7 @@ import {
 import { SearchIndex } from '../enums/search.enum';
 import { Asset, AssetType } from '../generated/attachments/asset';
 import { ContextFilePassages } from '../generated/api/data/contextFilePassages';
+import { ImportedArticle } from '../generated/api/data/importedArticle';
 import { ContextFile } from '../generated/entity/data/contextFile';
 import { Folder } from '../generated/entity/data/folder';
 import { EntityReference } from '../generated/entity/type';
@@ -176,6 +177,18 @@ export const getContextFileText = async (id: string): Promise<string> => {
     `/contextCenter/drive/files/${id}/text`,
     // Axios parses any body that looks like JSON; a .json file's text must stay text.
     { responseType: 'text', transformResponse: (body: string) => body }
+  );
+
+  return response.data;
+};
+
+/** The words and structure of a Word file, as HTML that is not safe to show yet. */
+export const readDriveWordDocument = async (
+  id: string
+): Promise<ImportedArticle> => {
+  const response = await APIClient.get<ImportedArticle>(
+    `/contextCenter/drive/files/${id}/wordDocument`,
+    { params: { include: Include.All } }
   );
 
   return response.data;

@@ -19,6 +19,7 @@ import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.DefaultValue;
 import jakarta.ws.rs.GET;
+import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.PATCH;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.PUT;
@@ -56,6 +57,7 @@ import org.glassfish.jersey.media.multipart.FormDataContentDisposition;
 import org.glassfish.jersey.media.multipart.FormDataParam;
 import org.openmetadata.schema.api.data.ContextFilePassages;
 import org.openmetadata.schema.api.data.CreateContextFile;
+import org.openmetadata.schema.api.data.ImportedArticle;
 import org.openmetadata.schema.api.data.MoveContextFileRequest;
 import org.openmetadata.schema.api.data.RestoreEntity;
 import org.openmetadata.schema.attachments.Asset;
@@ -78,6 +80,7 @@ import org.openmetadata.service.attachments.AssetService;
 import org.openmetadata.service.attachments.AssetServiceFactory;
 import org.openmetadata.service.attachments.AzureAssetService;
 import org.openmetadata.service.attachments.S3AssetService;
+import org.openmetadata.service.authoring.WordDocument;
 import org.openmetadata.service.context.center.ContextFilePassageService;
 import org.openmetadata.service.context.center.ContextFileProcessingService;
 import org.openmetadata.service.context.center.MemoryExtractionState;
@@ -431,6 +434,27 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
       @PathParam("id") UUID id) {
     final ContextFile file = visibleFile(uriInfo, securityContext, id, Include.NON_DELETED);
     return passageService.readText(file, securityContext);
+  }
+
+  @GET
+  @Path("/{id}/wordDocument")
+  @Operation(
+      operationId = "readDriveWordDocument",
+      summary = "Read a Word file's words and structure, to preview it",
+      description = "Keeps headings, lists, tables, links and emphasis, and leaves pictures out.")
+  public ImportedArticle readWordDocument(
+      @Context UriInfo uriInfo,
+      @Context SecurityContext securityContext,
+      @PathParam("id") UUID id,
+      @QueryParam("include") @DefaultValue("non-deleted") Include include)
+      throws IOException {
+    final Asset asset = resolveAsset(visibleFile(uriInfo, securityContext, id, include));
+    if (asset == null) {
+      throw new NotFoundException("No current content found for this file");
+    }
+    try (InputStream content = repository.readAsset(asset).join()) {
+      return WordDocument.read(content);
+    }
   }
 
   @GET

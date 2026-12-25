@@ -65,8 +65,10 @@ const ArticlePage: FC<{ fqn: string }> = ({ fqn }) => {
     isBlocked,
     isMissing,
     isRefused,
+    canEditStatus,
     canEditText,
     canEditTitle,
+    canPublish,
     canDelete,
   } = useArticle({
     fqn,
@@ -127,7 +129,9 @@ const ArticlePage: FC<{ fqn: string }> = ({ fqn }) => {
     <ArticleDocument
       article={article}
       canDelete={canDelete}
+      canEditStatus={canEditStatus}
       canEditTitle={canEditTitle}
+      canPublish={canPublish}
       key={article.id}
       snapshot={snapshot}
       sync={sync}

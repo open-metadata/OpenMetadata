@@ -62,6 +62,12 @@ public record AuthoringAccess(Authorizer authorizer) {
     return editor;
   }
 
+  /** Whoever may create entities of this type publishes, on top of being able to edit this one. */
+  public void requirePublisher(SecurityContext securityContext, String entityType, UUID id) {
+    requireEditor(securityContext, entityType, id);
+    authorize(securityContext, entityType, id, MetadataOperation.CREATE);
+  }
+
   private boolean mayEdit(SecurityContext securityContext, String entityType, UUID id) {
     boolean mayEdit = true;
     try {

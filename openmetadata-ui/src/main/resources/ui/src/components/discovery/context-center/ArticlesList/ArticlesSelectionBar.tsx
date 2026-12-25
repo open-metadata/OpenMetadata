@@ -10,26 +10,26 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { Dropdown } from '@openmetadata/ui-core-components';
 import {
-  Box,
-  Button,
-  Dropdown,
-  Typography,
-} from '@openmetadata/ui-core-components';
-import {
-  Documents,
-  Tag01,
-  Trash01,
+  ArticleAdd,
+  ArticleArchived,
+  ArticleMove,
 } from '@openmetadata/ui-core-components/icons';
 import { FC, useMemo, useState } from 'react';
+import { Button as AriaButton } from 'react-aria-components';
 import { useTranslation } from 'react-i18next';
 import { ResourceEntity } from '../../../../enums/permissions.enum';
+import { Operation } from '../../../../generated/entity/policies/policy';
+import { EntityReference } from '../../../../generated/entity/type';
 import { TagLabel } from '../../../../generated/type/tagLabel';
 import { useBulkEntityPermissions } from '../../../../hooks/useEntityPermissions/useBulkEntityPermissions';
 import { KnowledgePage } from '../../../../interface/knowledge-center.interface';
-import DeleteModal from '../../../common/DeleteModal/DeleteModal';
+import { ARTICLE_BUTTON } from '../ArticlePage/ArticlePage.styles';
 import AddTagsModal from './AddTagsModal';
 import ArticleFolderMenu from './ArticleFolderMenu';
+import { ARTICLES_LIST_STYLES } from './ArticlesList.styles';
+import SetDomainModal from './SetDomainModal';
 import { useArticleArchive } from './useArticleArchive';
 import { useArticleBulkActions } from './useArticleBulkActions';
 
@@ -49,7 +49,7 @@ const ArticlesSelectionBar: FC<ArticlesSelectionBarProps> = ({
 }) => {
   const { t } = useTranslation();
   const [isTagging, setIsTagging] = useState(false);
-  const [isDeleting, setIsDeleting] = useState(false);
+  const [isSettingDomain, setIsSettingDomain] = useState(false);
   const fqns = useMemo(
     () => selected.map(({ fullyQualifiedName }) => fullyQualifiedName),
     [selected]
@@ -58,7 +58,7 @@ const ArticlesSelectionBar: FC<ArticlesSelectionBarProps> = ({
     ResourceEntity.KNOWLEDGE_PAGE,
     fqns
   );
-  const { addTags, isApplying, move } = useArticleBulkActions({
+  const { addTags, isApplying, move, setDomain } = useArticleBulkActions({
     folderId,
     selected,
     onChanged,
@@ -67,6 +67,9 @@ const ArticlesSelectionBar: FC<ArticlesSelectionBarProps> = ({
   const isBusy = isApplying || isArchiving;
   const canDelete = fqns.every((fqn) => flagsByFqn[fqn]?.canDelete);
   const canMove = fqns.every((fqn) => flagsByFqn[fqn]?.canEditAll);
+  const canSetDomain = fqns.every((fqn) =>
+    flagsByFqn[fqn]?.can(Operation.EditDomains)
+  );
   const canTag = fqns.every((fqn) => flagsByFqn[fqn]?.canEditTags);
 
   const handleAddTags = (tags: TagLabel[]) => {
@@ -74,69 +77,72 @@ const ArticlesSelectionBar: FC<ArticlesSelectionBarProps> = ({
     void addTags(tags);
   };
 
+  const handleSetDomain = (domain: EntityReference) => {
+    setIsSettingDomain(false);
+    void setDomain(domain);
+  };
+
   return (
-    <Box
-      align="center"
-      className="tw:mb-3 tw:rounded-xl tw:border tw:border-brand-subtle tw:bg-brand-primary tw:px-4 tw:py-2"
-      data-testid="articles-selection-bar"
-      gap={2}>
-      <Typography
-        as="span"
-        className="tw:text-brand-secondary"
-        size="text-sm"
-        weight="semibold">
+    <div
+      className={ARTICLES_LIST_STYLES.selection}
+      data-testid="articles-selection-bar">
+      <output className="tw:font-medium">
         {selected.length} {t('label.selected-lowercase')}
-      </Typography>
-      <Button color="tertiary" size="sm" onClick={onClear}>
-        {t('label.clear')}
-      </Button>
+      </output>
       <span className="tw:flex-1" />
       <Dropdown.Root>
-        <Button
-          color="tertiary"
+        <AriaButton
+          className={ARTICLE_BUTTON.quietSmall}
           data-testid="bulk-move-articles"
-          iconLeading={Documents}
-          isDisabled={!canMove || isBusy}
-          size="sm">
-          {t('label.move')}
-        </Button>
+          isDisabled={!canMove || isBusy}>
+          <ArticleMove size={15} />
+          {t('label.set-domain-or-folder')}
+        </AriaButton>
         <Dropdown.Popover className="tw:w-60" placement="bottom end">
-          <ArticleFolderMenu onPick={(folder) => void move(folder)} />
+          <ArticleFolderMenu
+            canSetDomain={canSetDomain}
+            onPick={(folder) => void move(folder)}
+            onSetDomain={() => setIsSettingDomain(true)}
+          />
         </Dropdown.Popover>
       </Dropdown.Root>
-      <Button
-        color="tertiary"
+      <button
+        className={ARTICLE_BUTTON.quietSmall}
         data-testid="bulk-tag-articles"
-        iconLeading={Tag01}
-        isDisabled={!canTag || isBusy}
-        size="sm"
+        disabled={!canTag || isBusy}
+        type="button"
         onClick={() => setIsTagging(true)}>
-        {t('label.add-entity', { entity: t('label.tag-plural') })}
-      </Button>
-      <Button
-        color="tertiary"
-        data-testid="bulk-delete-articles"
-        iconLeading={Trash01}
-        isDisabled={!canDelete || isBusy}
-        size="sm"
-        onClick={() => setIsDeleting(true)}>
-        {t('label.delete')}
-      </Button>
-      <DeleteModal
-        entityTitle={t('label.article-with-count', { count: selected.length })}
-        isDeleting={isArchiving}
-        message={t('message.delete-articles-move-to-archive')}
-        open={isDeleting}
-        onCancel={() => setIsDeleting(false)}
-        onDelete={() => void archive(selected)}
-      />
+        <ArticleAdd size={15} />
+        {t('label.add-entity', { entity: t('label.tag-lowercase') })}
+      </button>
+      <button
+        className={ARTICLE_BUTTON.quietSmall}
+        data-testid="bulk-archive-articles"
+        disabled={!canDelete || isBusy}
+        type="button"
+        onClick={() => void archive(selected)}>
+        <ArticleArchived size={15} />
+        {t('label.archive')}
+      </button>
+      <button
+        className={ARTICLE_BUTTON.quietSmall}
+        type="button"
+        onClick={onClear}>
+        {t('label.clear')}
+      </button>
       {isTagging && (
         <AddTagsModal
           onAdd={handleAddTags}
           onClose={() => setIsTagging(false)}
         />
       )}
-    </Box>
+      {isSettingDomain && (
+        <SetDomainModal
+          onClose={() => setIsSettingDomain(false)}
+          onSet={handleSetDomain}
+        />
+      )}
+    </div>
   );
 };
 

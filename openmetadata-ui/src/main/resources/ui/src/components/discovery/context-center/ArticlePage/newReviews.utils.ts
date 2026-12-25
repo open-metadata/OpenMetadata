@@ -13,13 +13,18 @@
 
 import { Node } from '@tiptap/pm/model';
 import { CreateInlineReview } from '../../../../generated/api/feed/createInlineReview';
-import { Kind } from '../../../../generated/entity/feed/inlineReview';
+import {
+  Kind,
+  ReplacementType,
+} from '../../../../generated/entity/feed/inlineReview';
 import { createAnchor } from './reviewAnchor.utils';
 import {
   findReviewMarkup,
+  isBlocksMarkup,
   removeReviewMarkup,
   ReviewMarkup,
 } from './reviewMarkup.utils';
+import { storeBlocks } from './suggestedBlocks.utils';
 
 // Characters no text uses, to find in the text where the markup was in the Markdown.
 const START = '\uE000';
@@ -35,6 +40,30 @@ const findCharacter = (doc: Node, character: string) => {
   });
 
   return found;
+};
+
+/** Suggested blocks go between two blocks, so a paragraph of its own marks their place. */
+const toBlocksRequest = (
+  source: string,
+  { text, raw, start }: ReviewMarkup,
+  read: (source: string) => Node
+): CreateInlineReview[] => {
+  const before = removeReviewMarkup(source.slice(0, start));
+  const after = removeReviewMarkup(source.slice(start + raw.length));
+  const marked = read(`${before}\n\n${START}\n\n${after}`);
+  const place = findCharacter(marked, START) - 1;
+  const replacement = storeBlocks(read(text));
+
+  return place >= 0 && replacement
+    ? [
+        {
+          kind: Kind.Suggestion,
+          anchor: createAnchor(read(source), { from: place, to: place }),
+          replacement,
+          replacementType: ReplacementType.Blocks,
+        },
+      ]
+    : [];
 };
 
 const toRequest = (
@@ -72,5 +101,9 @@ export const findNewReviews = (
 
       return index < 0;
     })
-    .flatMap((markup) => toRequest(source, markup, read));
+    .flatMap((markup) =>
+      isBlocksMarkup(markup)
+        ? toBlocksRequest(source, markup, read)
+        : toRequest(source, markup, read)
+    );
 };

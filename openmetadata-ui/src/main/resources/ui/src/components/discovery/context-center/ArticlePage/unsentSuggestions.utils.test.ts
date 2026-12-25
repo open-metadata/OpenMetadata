@@ -26,9 +26,25 @@ describe('createUnsentSuggestions', () => {
   it('has what was typed before the page closed ready to send', () => {
     createUnsentSuggestions('me', 'a1').setTyping(suggest('dob'));
     const reopened = createUnsentSuggestions('me', 'a1');
-    reopened.finishTyping();
+    reopened.finishWriting();
 
     expect(reopened.getFinished()).toEqual([suggest('dob')]);
+  });
+
+  it('keeps the block being written apart from what is typed and sent', () => {
+    const unsent = createUnsentSuggestions('me', 'a1');
+    unsent.setBlock(suggest('new block'));
+    unsent.setTyping(suggest('dob'));
+    unsent.finish(suggest('dob'));
+
+    expect(unsent.getFinished()).toEqual([suggest('dob')]);
+
+    unsent.finishWriting();
+
+    expect(unsent.getFinished()).toEqual([
+      suggest('dob'),
+      suggest('new block'),
+    ]);
   });
 
   it('forgets a suggestion once the server has it, and only that one', () => {

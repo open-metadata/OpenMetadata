@@ -347,7 +347,8 @@ export const createMarkdownReader = (context: MarkdownContext) => {
     return {
       doc: blocks.parse(page.body),
       errors: findErrors(tokens, countLines(frontMatter) + 1),
-      missing: findMissing(body, context.names),
+      // Also in suggested blocks, which are not in the text itself.
+      missing: findMissing(source, context.names),
     };
   };
 };

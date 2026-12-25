@@ -33,14 +33,67 @@ import { formatServerContent } from '../../../../utils/BlockEditorUtils';
 import { showErrorToast, showSuccessToast } from '../../../../utils/ToastUtils';
 import { DraftSync } from './draftSync.utils';
 import { replaceText, TextReplacement } from './replaceText.utils';
-import { locateAnchor } from './reviewAnchor.utils';
+import { BLOCK_BREAK, locateAnchor, TextRange } from './reviewAnchor.utils';
 import { reviewMarksKey } from './reviewMarks';
 import { getNextSuggestion, getSuggestionsInOrder } from './reviewOrder.utils';
+import {
+  addsBlocks,
+  findBlocks,
+  getBlocksPlace,
+  readBlocks,
+} from './suggestedBlocks.utils';
 import { useDecisionHistory } from './useDecisionHistory';
 
 const TYPE = EntityType.KNOWLEDGE_PAGE;
 
 const isOpen = ({ status }: InlineReview) => status === Status.Open;
+
+type ReviewChange = TextReplacement & { id: string };
+
+/** What accepting a suggestion does to the text. */
+const toChange = (
+  { schema, state }: Editor,
+  { id, replacement = '', replacementType }: InlineReview,
+  range: TextRange
+): ReviewChange =>
+  addsBlocks({ replacementType })
+    ? {
+        id,
+        ...getBlocksPlace(state.doc, range.from),
+        text: '',
+        blocks: readBlocks(schema, replacement),
+      }
+    : { id, ...range, text: replacement };
+
+/** What takes an accepted suggestion out again, unless its words or blocks were changed since. */
+const toUndo = (
+  { schema, state }: Editor,
+  { id, anchor, replacement = '', replacementType }: InlineReview
+): ReviewChange | undefined => {
+  if (!addsBlocks({ replacementType })) {
+    const range = locateAnchor(state.doc, { ...anchor, quote: replacement });
+
+    return range && { id, ...range, text: anchor.quote };
+  }
+  const added = findBlocks(
+    state.doc,
+    readBlocks(schema, replacement),
+    anchor.prefix
+  );
+  // The blocks took the place of an empty line, or were all the text there is.
+  const needsLine =
+    anchor.prefix?.endsWith(BLOCK_BREAK) ||
+    (added?.from === 0 && added.to === state.doc.content.size);
+
+  return (
+    added && {
+      id,
+      ...added,
+      text: '',
+      blocks: needsLine ? [schema.nodes.paragraph.create()] : [],
+    }
+  );
+};
 
 /** The comments and suggestions of an article, and what people do with them. */
 export const useArticleReviews = (
@@ -191,7 +244,7 @@ export const useArticleReviews = (
 
   /** Accepts suggestions whose words are known to be at these places. */
   const acceptAt = useCallback(
-    async (placed: Array<TextReplacement & { id: string }>) => {
+    async (placed: ReviewChange[]) => {
       const ids = placed.map(({ id }) => id);
       const nextId = getCardAfter(ids);
       try {
@@ -210,9 +263,7 @@ export const useArticleReviews = (
       const placed = openReviews.flatMap((review) => {
         const range = ids.includes(review.id) && ranges?.get(review.id);
 
-        return range
-          ? [{ id: review.id, ...range, text: review.replacement ?? '' }]
-          : [];
+        return editor && range ? [toChange(editor, review, range)] : [];
       });
       if (placed.length > 0) {
         await acceptAt(placed);
@@ -239,13 +290,9 @@ export const useArticleReviews = (
   /** Puts the old words back; returns the reviews whose new words are still there to be replaced. */
   const undoAccepted = useCallback(
     async (accepted: InlineReview[]): Promise<string[]> => {
-      const placed = accepted.flatMap(({ id, anchor, replacement = '' }) => {
-        const range =
-          editor &&
-          locateAnchor(editor.state.doc, { ...anchor, quote: replacement });
-
-        return range ? [{ id, ...range, text: anchor.quote }] : [];
-      });
+      const placed = accepted.flatMap(
+        (review) => (editor && toUndo(editor, review)) ?? []
+      );
       const ids = placed.map(({ id }) => id);
       if (ids.length > 0) {
         await decideWithText(ids, Status.Open, placed);

@@ -46,11 +46,14 @@ export const useCardPlaces = (
       ...column.querySelectorAll<HTMLElement>('[data-review-card]'),
     ].map((card) => {
       const id = card.dataset.reviewCard ?? '';
+      const block = marks?.ranges.has(id) ? marks.hosts.get(id) : undefined;
+      const range =
+        id === NEW_CARD_ID ? marks?.composing : marks?.ranges.get(id);
 
       return {
         id,
         height: card.offsetHeight,
-        y: topOf(id === NEW_CARD_ID ? marks?.composing : marks?.ranges.get(id)),
+        y: block ? block.getBoundingClientRect().top - columnTop : topOf(range),
       };
     });
     const next = placeCards(boxes, selectedId);

@@ -25,9 +25,10 @@ export interface CreateInlineReview {
      */
     message?: string;
     /**
-     * What a suggestion puts in place of the quoted words.
+     * What a suggestion puts in place of the quoted words, or the blocks it adds.
      */
-    replacement?: string;
+    replacement?:     string;
+    replacementType?: ReplacementType;
 }
 
 /**
@@ -55,4 +56,13 @@ export interface Anchor {
 export enum Kind {
     Comment = "Comment",
     Suggestion = "Suggestion",
+}
+
+/**
+ * What a suggestion's replacement is. Words take the place of the quoted ones. Blocks are
+ * content in the format of the entity's text, and go after the block the anchor is in.
+ */
+export enum ReplacementType {
+    Blocks = "Blocks",
+    Words = "Words",
 }

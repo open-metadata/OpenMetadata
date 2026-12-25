@@ -26,6 +26,16 @@
         "Rejected"
       ]
     },
+    "replacementType": {
+      "javaType": "org.openmetadata.schema.entity.feed.InlineReviewReplacementType",
+      "description": "What a suggestion's replacement is. Words take the place of the quoted ones. Blocks are content in the format of the entity's text, and go after the block the anchor is in.",
+      "type": "string",
+      "enum": [
+        "Words",
+        "Blocks"
+      ],
+      "default": "Words"
+    },
     "anchor": {
       "javaType": "org.openmetadata.schema.entity.feed.InlineReviewAnchor",
       "description": "The words a comment or suggestion is about, with the text around them to find them again after an edit.",
@@ -104,6 +114,9 @@
     "replacement": {
       "description": "What a suggestion puts in place of the quoted words. Empty when it removes them. Absent on a comment.",
       "type": "string"
+    },
+    "replacementType": {
+      "$ref": "#/definitions/replacementType"
     },
     "message": {
       "description": "The comment, or the reason for the suggestion.",
