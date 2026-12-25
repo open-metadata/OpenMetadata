@@ -233,15 +233,41 @@ const focusRecenterNode = (
   }
 };
 
+// React Flow can take several frames to apply thousands of new positions, and
+// fitting before that fits the previous drawing (the preview's).
+const MAX_FRAMES_TO_APPLY_POSITIONS = 120;
+
+const waitForPositions = async (
+  drawnNodes: Node[],
+  activeReactFlowInstance: ReactFlowInstance | undefined
+) => {
+  const last = drawnNodes[drawnNodes.length - 1];
+  const isApplied = () => {
+    const position =
+      last && activeReactFlowInstance?.getNode(last.id)?.position;
+
+    return (
+      !position ||
+      (position.x === last.position.x && position.y === last.position.y)
+    );
+  };
+  for (
+    let frame = 0;
+    frame < MAX_FRAMES_TO_APPLY_POSITIONS && (frame < 2 || !isApplied());
+    frame++
+  ) {
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  }
+};
+
 // Fits the whole graph once React Flow has the new positions, capped at the
 // default zoom so a small graph is not blown up.
 const fitLineageIntoView = async (
+  drawnNodes: Node[],
   activeReactFlowInstance: ReactFlowInstance | undefined,
   maxZoom: number
 ): Promise<void> => {
-  await new Promise((resolve) =>
-    requestAnimationFrame(() => requestAnimationFrame(resolve))
-  );
+  await waitForPositions(drawnNodes, activeReactFlowInstance);
   activeReactFlowInstance?.fitView({
     padding: 0.2,
     maxZoom,
@@ -280,7 +306,7 @@ export const recenterLineage = async (
       zoomValue
     );
   } else if (recenter === true) {
-    await fitLineageIntoView(activeReactFlowInstance, zoomValue);
+    await fitLineageIntoView(drawnNodes, activeReactFlowInstance, zoomValue);
   }
 };
 
