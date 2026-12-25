@@ -985,7 +985,8 @@
         "openmetadata-spec/src/main/resources/json/schema/tests/**",
         "openmetadata-spec/src/main/resources/json/schema/api/tests/**",
         "openmetadata-spec/src/main/resources/json/schema/api/data/createTableProfile.json",
-        "bootstrap/sql/migrations/native/2.1.1/**"
+        "bootstrap/sql/migrations/native/2.1.1/**",
+        "bootstrap/sql/migrations/native/2.2.0/**"
       ],
       "tests": [
         "*TestCase*IT",
