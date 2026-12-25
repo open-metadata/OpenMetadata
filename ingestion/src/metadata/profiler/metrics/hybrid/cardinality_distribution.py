@@ -177,6 +177,10 @@ class CardinalityDistribution(HybridMetric):
                 df_value_counts = df[self.col.name].value_counts()
                 combined_value_counts = combined_value_counts.add(df_value_counts, fill_value=0)
 
+            # Adding chunk counts reindexes to the sorted union of category
+            # names, so restore count order before picking the top categories.
+            combined_value_counts = combined_value_counts.sort_values(ascending=False, kind="mergesort")
+
             top_categories = {}
             others_count = 0
 
