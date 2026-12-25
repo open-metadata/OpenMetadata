@@ -241,7 +241,9 @@ public final class GovernanceApprovalRegistry {
   }
 
   // A rebuild that an invalidation overtook still answers its own request, which ran alongside the
-  // change, but is not stored: the next request rebuilds from the changed definitions.
+  // change, but is not stored: the next request rebuilds from the changed definitions. Nor is one
+  // read inside a caller's transaction: on MySQL that reads the database as of its first read, so
+  // it can predate a workflow change committed (and invalidated) since.
   private static Snapshot currentSnapshot() {
     Cache cache = CACHE.get();
     Snapshot snapshot = cache.snapshot;
@@ -258,7 +260,9 @@ public final class GovernanceApprovalRegistry {
                   snapshot.triggeringBotUsers(),
                   snapshot.inheritedChangeEntityTypes())
               : compute(epoch, now);
-      CACHE.compareAndSet(cache, new Cache(snapshot));
+      if (!Entity.getCollectionDAO().isInTransaction()) {
+        CACHE.compareAndSet(cache, new Cache(snapshot));
+      }
     }
     return snapshot;
   }

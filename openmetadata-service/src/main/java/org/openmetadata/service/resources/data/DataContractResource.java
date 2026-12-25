@@ -32,6 +32,7 @@ import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.json.JsonPatch;
+import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -107,6 +108,7 @@ import org.openmetadata.service.security.policyevaluator.ResourceContextInterfac
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.ODCSConverter;
 import org.openmetadata.service.util.RestUtil;
+import org.openmetadata.service.util.ValidatorUtil;
 
 @Slf4j
 @Path("/v1/dataContracts")
@@ -1784,6 +1786,7 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
             request.objectName(),
             ODCSImportIssues.discarding(),
             document.original());
+    assertValidName(contract);
     nativeCustomProperties.apply(contract, document.original(), ODCSImportIssues.discarding());
     qualityRuleImporter.resolveSlaColumn(contract);
     List<ODCSRuleOutcome> outcomes = importQualityRules(securityContext, request, contract, null);
@@ -1807,11 +1810,26 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
     nativeCustomProperties.apply(imported, document.original(), ODCSImportIssues.discarding());
     qualityRuleImporter.resolveSlaColumn(imported);
     DataContract existing = loadExistingContract(request.entityRef());
+    if (existing == null) {
+      assertValidName(imported); // a merge keeps the stored name, so only a create stores this one
+    }
     List<ODCSRuleOutcome> outcomes =
         importQualityRules(securityContext, request, imported, existing);
     DataContract contract = existing == null ? imported : mergeImport(existing, imported, mode);
     stampUpdate(contract, securityContext);
     return withSkippedQualityRules(createOrUpdate(uriInfo, securityContext, contract), outcomes);
+  }
+
+  /**
+   * An ODCS document does not go through the request validation a native create gets, so its name
+   * is checked against the entity name rules here, before any test case is written.
+   */
+  private static void assertValidName(DataContract contract) {
+    Set<ConstraintViolation<DataContract>> violations =
+        ValidatorUtil.VALIDATOR.validateProperty(contract, "name");
+    if (!violations.isEmpty()) {
+      throw new IllegalArgumentException("name " + violations.iterator().next().getMessage());
+    }
   }
 
   private static DataContract mergeImport(

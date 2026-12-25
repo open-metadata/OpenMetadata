@@ -1,9 +1,8 @@
 package org.openmetadata.sdk.services.events;
 
-import java.util.HashMap;
-import java.util.Map;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
+import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpClient;
 import org.openmetadata.sdk.network.HttpMethod;
@@ -50,27 +49,28 @@ public class ChangeEventService {
       String entityDeleted,
       Long timestamp)
       throws OpenMetadataException {
+    ListParams params =
+        new ListParams()
+            .addFilter("entityCreated", entityCreated)
+            .addFilter("entityUpdated", entityUpdated)
+            .addFilter("entityRestored", entityRestored)
+            .addFilter("entityDeleted", entityDeleted)
+            .addFilter("timestamp", timestamp == null ? null : timestamp.toString());
+    return list(params);
+  }
 
-    Map<String, String> queryParams = new HashMap<>();
-    if (entityCreated != null) {
-      queryParams.put("entityCreated", entityCreated);
-    }
-    if (entityUpdated != null) {
-      queryParams.put("entityUpdated", entityUpdated);
-    }
-    if (entityRestored != null) {
-      queryParams.put("entityRestored", entityRestored);
-    }
-    if (entityDeleted != null) {
-      queryParams.put("entityDeleted", entityDeleted);
-    }
-    if (timestamp != null) {
-      queryParams.put("timestamp", timestamp.toString());
-    }
-
-    RequestOptions options = RequestOptions.builder().queryParams(queryParams).build();
-
-    // Execute and deserialize manually to preserve generic type
+  /**
+   * Query change events with filters, a limit and the cursor of the previous page. A caller whose
+   * view is restricted can get a short or empty page with {@code paging.after} set: pass it back as
+   * {@code after}, with the same filters, until it is null.
+   *
+   * @param params filters (entityCreated, entityUpdated, entityRestored, entityDeleted,
+   *     timestamp), limit and after
+   * @return List of matching ChangeEvent objects
+   * @throws OpenMetadataException if request fails
+   */
+  public ListResponse<ChangeEvent> list(ListParams params) throws OpenMetadataException {
+    RequestOptions options = RequestOptions.builder().queryParams(params.toQueryParams()).build();
     String responseStr = httpClient.executeForString(HttpMethod.GET, BASE_PATH, null, options);
     return deserializeListResponse(responseStr);
   }

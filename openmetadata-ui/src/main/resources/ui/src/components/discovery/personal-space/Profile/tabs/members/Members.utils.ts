@@ -107,17 +107,19 @@ export const flattenTeamHierarchy = (teams: TeamNode[]): SelectItemType[] =>
 export const withoutId = (ids: string[], key: string | number): string[] =>
   ids.filter((id) => id !== String(key));
 
-// Keep the currently-selected role items when merging a fresh server page, so a
-// selection doesn't vanish just because it fell outside the latest search page.
-export const mergeRoleItems = (
-  prev: SelectItemType[],
-  fetched: SelectItemType[],
+// A selected id keeps its label after a search replaces the options: look it
+// up among the items picked earlier, then the current options. Storing the
+// result as the new "picked" list keeps it bounded by the selection.
+export const resolveSelectedItems = (
+  picked: SelectItemType[],
+  items: SelectItemType[],
   selected: string[]
 ): SelectItemType[] => {
-  const kept = prev.filter((item) => selected.includes(String(item.id)));
-  const keptIds = new Set(kept.map((k) => k.id));
+  const byId = new Map(
+    [...items, ...picked].map((item) => [String(item.id), item])
+  );
 
-  return [...kept, ...fetched.filter((n) => !keptIds.has(n.id))];
+  return selected.map((id) => byId.get(id) ?? { id, label: id });
 };
 
 // Parse a result CSV (as papaparse string[][]) into header + keyed-cell rows for

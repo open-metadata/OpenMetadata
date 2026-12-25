@@ -284,7 +284,7 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
         SqlQueryCounter.forRequests(
             Entity.getJdbi(),
             SELECT,
-            SqlQueryCounter.excludingSubjectCacheReloads()
+            SqlQueryCounter.excludingCacheReloads()
                 .and(
                     statement ->
                         issued.add(
@@ -357,7 +357,7 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
         SqlQueryCounter.forRequests(
             Entity.getJdbi(),
             SELECT,
-            SqlQueryCounter.excludingSubjectCacheReloads()
+            SqlQueryCounter.excludingCacheReloads()
                 .and(
                     statement ->
                         issued.add(

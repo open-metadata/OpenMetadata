@@ -68,6 +68,7 @@ const SelectChip = ({
       hideCounts
       commitMode={isMulti ? 'staged' : 'immediate'}
       data-testid={`search-dropdown-${key}`}
+      isLoading={descriptor.isLoading}
       isOpen={isOpen}
       label={label}
       options={options.map((option) => ({

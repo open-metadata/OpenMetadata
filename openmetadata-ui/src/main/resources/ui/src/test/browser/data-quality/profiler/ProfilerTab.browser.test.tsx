@@ -499,9 +499,42 @@ const save = async (puts: TableProfilerConfig[], count: number) => {
   await expect.element(modal()).not.toBeInTheDocument();
 };
 
+/**
+ * Picks column `name` in the field `testId`. A pick can be lost without the
+ * click failing: the field is left empty and the form will not save. So the
+ * field confirms the pick, and only one that did not stick is made again.
+ */
 const pickColumn = async (testId: string, name: string) => {
-  await userEvent.fill(modal().getByTestId(testId).getByRole('combobox'), name);
-  await userEvent.click(page.getByRole('option', { name, exact: true }));
+  const field = modal().getByTestId(testId);
+  const input = field.getByRole('combobox');
+  const chip = field
+    .getByTestId('autocomplete-selected-item')
+    .getByText(name, { exact: true });
+  const isPicked = () =>
+    chip.query() !== null ||
+    (input.element() as HTMLInputElement).value === name;
+
+  await expect
+    .poll(
+      async () => {
+        if (!isPicked()) {
+          // Not the whole name: only a pick can then put it in the input.
+          await userEvent.fill(input, name.slice(1));
+          await userEvent.click(
+            page.getByRole('option', { name, exact: true }),
+            { timeout: scaled(2_000) }
+          );
+        }
+
+        return isPicked();
+      },
+      {
+        timeout: scaled(10_000),
+        interval: 300,
+        message: `${name} was not picked in ${testId}`,
+      }
+    )
+    .toBe(true);
 };
 
 const SAVED_WITHOUT_SAMPLE: TableProfilerConfig = {
@@ -578,5 +611,20 @@ describe('Profiler › table settings', suiteTimeout(150_000), () => {
     await save(puts, 3);
 
     expect(puts[2]).toEqual(SAVED_WITHOUT_SAMPLE);
+  });
+
+  test('saves on Enter in a field', async () => {
+    const puts = serveProfilerConfig();
+    await openProfiler('data-quality', ADMIN);
+    await openSettings();
+
+    await userEvent.fill(modal().getByTestId('sample-data-count-input'), '100');
+    await userEvent.keyboard('{Enter}');
+
+    await expect.poll(() => puts).toHaveLength(1);
+
+    expect(puts[0].sampleDataCount).toBe(100);
+
+    await expect.element(modal()).not.toBeInTheDocument();
   });
 });

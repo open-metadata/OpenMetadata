@@ -15,10 +15,11 @@ import { SEMANTIC_TAG_OPERATORS } from '../../constants/DataContract.constants';
 import { EntityReferenceFields } from '../../enums/AdvancedSearch.enum';
 import { SearchIndex } from '../../enums/search.enum';
 import { t } from '../i18next/LocalUtil';
-import jsonLogicSearchClassBase, {
+import jsonLogicSearchClassBase from '../JSONLogicSearchClassBase';
+import {
   HAS_PARENT_OPERATOR,
   withParentFetch,
-} from '../JSONLogicSearchClassBase';
+} from '../queryBuilder/hasParent';
 import { withGlossaryTermField } from '../queryBuilderWidgets/glossaryTermQueryField';
 import { getTermQuery } from '../SearchPureUtils';
 

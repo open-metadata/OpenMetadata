@@ -179,7 +179,7 @@ public class RuleEvaluator {
     }
 
     if (resourceContext.getEntity() == null || resourceContext.getEntity().getId() == null) {
-      LOG.info(
+      LOG.debug(
           "hasDomain() - List operation detected (no specific resource), returning true for post-filtering");
       return true;
     }
@@ -205,7 +205,7 @@ public class RuleEvaluator {
               .collect(Collectors.joining(","));
     }
 
-    LOG.info(
+    LOG.debug(
         "hasDomain() check - User: {}, UserDomains: {}, ResourceDomains: {}, Entity: {}",
         userName,
         userDomainNames,
@@ -217,22 +217,22 @@ public class RuleEvaluator {
     // If resource has no domains, allow access to everyone - should be restricted with other
     // controlled policies
     if (nullOrEmpty(resourceDomains)) {
-      LOG.info("hasDomain() - Resource has no domains, returning true");
+      LOG.debug("hasDomain() - Resource has no domains, returning true");
       return true;
     }
 
     // Resource has domains, check if user has domains
     if (nullOrEmpty(userDomains)) {
-      LOG.info("hasDomain() - Resource has domains but user doesn't, returning false");
+      LOG.debug("hasDomain() - Resource has domains but user doesn't, returning false");
       return false;
     }
 
     if (subjectContext.hasDomains(resourceDomains)) {
-      LOG.info("hasDomain() - Domain hierarchy match found, returning true");
+      LOG.debug("hasDomain() - Domain hierarchy match found, returning true");
       return true;
     }
 
-    LOG.info("hasDomain() - No matching domains found, returning false");
+    LOG.debug("hasDomain() - No matching domains found, returning false");
     return false;
   }
 

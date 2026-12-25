@@ -973,3 +973,17 @@ class TestMetabaseDefaultDashboard:
     def test_default_dashboard_holds_every_orphan_without_filters(self):
         source = self._source({}, ["11", "10"])
         assert self._ingested(source) == {"excluded": ["2", "3"], "kept": ["1", "2"], DEFAULT_DASHBOARD: ["4"]}
+
+    def test_orphan_charts_ingested_when_last_dashboard_fetch_fails(self):
+        source = self._source({}, ["10", "11"])
+        get = source.client.client.get
+
+        def get_with_failed_dashboard(path: str):
+            if path == "/dashboard/11":
+                raise ConnectionError("Unable to fetch the last dashboard")
+            return get(path)
+
+        with patch.object(source.client.client, "get", side_effect=get_with_failed_dashboard) as fetch:
+            assert self._ingested(source) == {"kept": ["1", "2"], DEFAULT_DASHBOARD: ["3", "4"]}
+
+        fetch.assert_any_call("/dashboard/11")
