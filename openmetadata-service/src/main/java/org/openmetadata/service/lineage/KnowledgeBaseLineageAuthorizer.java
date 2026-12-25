@@ -52,10 +52,10 @@ public final class KnowledgeBaseLineageAuthorizer {
       final BiConsumer<OperationContext, ResourceContextInterface> authorize) {
     final List<EntityReference> before = stored == null ? List.of() : stored.getKnowledgeBases();
     final List<EntityReference> added = notListedIn(before, written.getKnowledgeBases());
-    requireComplete(written, added);
     if (!added.isEmpty() || !notListedIn(written.getKnowledgeBases(), before).isEmpty()) {
       authorize.accept(editLineage(AI_APPLICATION), application(stored, written));
     }
+    requireComplete(written, added);
     for (final EntityReference knowledgeBase : added) {
       authorize.accept(
           editLineage(knowledgeBase.getType()),

@@ -361,6 +361,27 @@ public class AIApplicationKnowledgeBaseLineageIT extends McpTestBase {
                         .withKnowledgeBases(List.of(policies.getEntityReference()))));
   }
 
+  /** Permission is checked first, so a refused caller gets no verdict on the entries it sent. */
+  @Test
+  void aDenyOnEditLineageOfApplicationsRefusesAnIncompleteKnowledgeBase(TestNamespace ns) {
+    AIApplication application = application(ns, "assistant");
+    List<Rule> rules = new ArrayList<>(applicationRules(ns));
+    rules.add(
+        rule(ns, "denyapp", Entity.AI_APPLICATION, List.of(MetadataOperation.EDIT_LINEAGE))
+            .withEffect(Rule.Effect.DENY));
+    OpenMetadataClient caller = clientFor(ns, "incomplete", rules);
+
+    assertThrows(
+        ForbiddenException.class,
+        () ->
+            patch(
+                caller,
+                "/v1/aiApplications/" + application.getId(),
+                "[{\"op\":\"add\",\"path\":\"/knowledgeBases\",\"value\":[{\"id\":\""
+                    + UUID.randomUUID()
+                    + "\",\"type\":\"\"}]}]"));
+  }
+
   /** As DELETE /v1/lineage, removing the edge needs EditLineage on the application end. */
   @Test
   void aDenyOnEditLineageOfApplicationsKeepsTheirKnowledgeBasesListed(TestNamespace ns) {
