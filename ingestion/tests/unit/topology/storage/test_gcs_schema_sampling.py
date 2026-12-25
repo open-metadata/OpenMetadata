@@ -262,12 +262,30 @@ def test_gcs_sampling_keeps_fallback_when_no_export_matches(sample_schema):
     assert not source.status.warnings
 
 
-def test_gcs_unresolved_custom_export_prevents_cleanup(gcs_listing):
-    source, offsets = gcs_listing({"orders/empty.json": b"", "orders/export.data": b"[]"}, 1000)
-    entry = MetadataEntry(dataPath="orders", structureFormat="json")
+@pytest.mark.parametrize("filename", ["export.data", "part.json"])
+@pytest.mark.parametrize("payload", [b"[]", b"invalid"], ids=["empty", "invalid"])
+def test_gcs_complete_listing_protects_only_unresolved_child(gcs_listing, opened_keys, filename, payload):
+    key = f"orders/v1.2/{filename}"
+    source, offsets = gcs_listing({"orders/v1.2/empty.json": b"", key: payload}, 1000)
+    entry = MetadataEntry(dataPath="orders/v1.2/", structureFormat="json")
 
     assert source._generate_container_details(GCSBucketResponse(name=BUCKET, project_id=PROJECT), entry) is None
     assert offsets == [0]
+    assert opened_keys == [key, key]
+    list(source.mark_containers_as_deleted())
+
+    source.metadata.delete_stale_entities.assert_called_once()
+    request = source.metadata.delete_stale_entities.call_args.kwargs
+    assert request["live_fqns"] == {f"synthetic.{BUCKET}", f'synthetic.{BUCKET}."orders/v1.2"', "synthetic.other"}
+    assert source.container_source_state == {f"synthetic.{BUCKET}", "synthetic.other"}
+
+
+def test_gcs_unresolved_child_cannot_protect_an_unregistered_parent(gcs_listing):
+    source, _ = gcs_listing({"orders/export.json": b"[]"}, 1000)
+    entry = MetadataEntry(dataPath="orders", structureFormat="json")
+    assert source._generate_container_details(GCSBucketResponse(name=BUCKET, project_id=PROJECT), entry) is None
+    source.container_source_state.remove(f"synthetic.{BUCKET}")
+
     list(source.mark_containers_as_deleted())
     source.metadata.delete_stale_entities.assert_not_called()
 

@@ -159,17 +159,21 @@ def iter_schema_sample_keys(
         if deferred:
             found_samples = True
             yield from deferred
+        # A successful read stops the iterator before this point. An unregistered bucket
+        # can be deleted recursively even when the child is protected individually.
         if continuation or found_samples:
-            # Exhaustion means no data columns. A partition-only container can still be registered before cleanup.
             service = getattr(source.context.get(), "objectstore_service")  # noqa: B009
-            source._exhausted_sample_fqns.update(
-                (fqn._build(service, bucket_name), fqn._build(service, bucket_name, prefix.strip(KEY_SEPARATOR)))
-            )
-        if continuation:
-            source.status.warning(
-                f"{bucket_name}/{prefix.rstrip(KEY_SEPARATOR)}",
-                f"Stopped schema sampling after {max_batches} listing batches while more objects remained.",
-            )
+            source._required_sample_fqns.add(fqn._build(service, bucket_name))
+            child = fqn._build(service, bucket_name, prefix.strip(KEY_SEPARATOR))
+            if continuation:
+                source._required_sample_fqns.add(child)
+                source.status.warning(
+                    f"{bucket_name}/{prefix.rstrip(KEY_SEPARATOR)}",
+                    f"Stopped schema sampling after {max_batches} listing batches while more objects remained.",
+                )
+            else:
+                # The listing confirmed this prefix exists, even though its samples yielded no columns.
+                source._protected_sample_fqns.add(child)
     except Exception:
         logger.debug(traceback.format_exc())
         source._listing_incomplete = True
@@ -292,7 +296,8 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
 
     topology = StorageServiceTopology()
     container_source_state = PerSourceState(set)
-    _exhausted_sample_fqns = PerSourceState(set)
+    _required_sample_fqns = PerSourceState(set)
+    _protected_sample_fqns = PerSourceState(set)
 
     global_manifest: ManifestMetadataConfig | None
 
@@ -570,13 +575,17 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
             return
         if self._listing_incomplete:
             logger.warning("Skipping container deletion because a bucket listing failed or stopped early.")
-        elif not self._exhausted_sample_fqns.issubset(self.container_source_state):
-            logger.warning("Skipping container deletion because schema sampling left a container unregistered.")
+        elif not self._required_sample_fqns.issubset(self.container_source_state):
+            logger.warning("Skipping container deletion because a sampled bucket or capped prefix was not registered.")
         else:
+            # Protection must not count as registration for a capped sample of the same prefix.
+            live_fqns = self.container_source_state
+            if self._protected_sample_fqns:
+                live_fqns = live_fqns | self._protected_sample_fqns
             yield from delete_entity_from_source(
                 metadata=self.metadata,
                 entity_type=Container,
-                entity_source_state=self.container_source_state,
+                entity_source_state=live_fqns,
                 recursive=self.source_config.markDeletedContainers,
                 params={"service": self.context.get().objectstore_service},
             )

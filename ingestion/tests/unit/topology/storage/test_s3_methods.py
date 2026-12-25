@@ -27,11 +27,14 @@ import pandas as pd
 import pytest
 from botocore.exceptions import ClientError
 
+from metadata.generated.schema.entity.data.container import Container
 from metadata.generated.schema.metadataIngestion.storage.containerMetadataConfig import (
     MetadataEntry,
 )
+from metadata.generated.schema.type.basic import FullyQualifiedEntityName
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.ingestion.api.status import Status
+from metadata.ingestion.models.delete_entity import DeleteEntity
 from metadata.ingestion.source.storage.s3.metadata import (
     S3BucketResponse,
     S3ContainerDetails,
@@ -54,7 +57,8 @@ def _make_s3_source():
     source.source_config.containerFilterPattern = None
     source.context.get.return_value.objectstore_service = "s3_service"
     source._listing_incomplete = False
-    source._exhausted_sample_fqns = set()
+    source._required_sample_fqns = set()
+    source._protected_sample_fqns = set()
 
     # Bind real methods to the mock
     source.list_keys = S3Source.list_keys.__get__(source)
@@ -483,17 +487,57 @@ def test_s3_custom_export_and_healthy_request_counts(s3_json_source, scenario):
     }
 
 
-def test_s3_unresolved_custom_export_prevents_cleanup(s3_json_source):
+@pytest.mark.parametrize("payload", [b"[]", b"invalid"], ids=["empty", "invalid"])
+def test_s3_unresolved_custom_export_allows_unrelated_cleanup(s3_json_source, payload):
     source = s3_json_source
     source.s3_client.list_objects_v2.return_value = {
-        "Contents": [{"Key": "orders/empty.json", "Size": 0}, {"Key": "orders/export.data", "Size": 2}]
+        "Contents": [{"Key": "orders/empty.json", "Size": 0}, {"Key": "orders/export.data", "Size": len(payload)}]
     }
-    source.s3_client.get_object.side_effect = lambda **_: {"Body": BytesIO(b"[]")}
+    source.s3_client.get_object.side_effect = lambda **_: {"Body": BytesIO(payload)}
     entry = MetadataEntry(dataPath="orders", structureFormat="json")
+    source.container_source_state.add("synthetic.other")
+    # An older server returns None, so the connector computes the stale candidates locally.
+    source.metadata.delete_stale_entities.return_value = None
+    source.metadata.list_all_entities.return_value = [
+        Container.model_construct(fullyQualifiedName=FullyQualifiedEntityName(root=name))
+        for name in ("synthetic.bucket", "synthetic.bucket.orders", "synthetic.other", "synthetic.other.orders")
+    ]
 
     assert source._generate_container_details(S3BucketResponse(Name="bucket"), entry) is None
+    results = list(source.mark_containers_as_deleted())
+
+    assert all(not result.left for result in results)
+    stale = [
+        result.right.entity.fullyQualifiedName.root for result in results if isinstance(result.right, DeleteEntity)
+    ]
+    assert stale == ["synthetic.other.orders"]
+    source.metadata.delete_stale_entities.assert_called_once()
+    assert source.metadata.delete_stale_entities.call_args.kwargs["live_fqns"] == {
+        "synthetic.bucket",
+        "synthetic.bucket.orders",
+        "synthetic.other",
+    }
+    assert source.container_source_state == {"synthetic.bucket", "synthetic.other"}
+    assert source.s3_client.list_objects_v2.call_count == 1
+    assert source.s3_client.get_object.call_count == 2
+
+
+def test_s3_complete_listing_cannot_satisfy_a_capped_prefix_registration(s3_json_source):
+    source = s3_json_source
+    entry = MetadataEntry(dataPath="orders", structureFormat="json")
+    page = {"Contents": [{"Key": "orders/part.json", "Size": 2}]}
+    source.s3_client.list_objects_v2.side_effect = [
+        page,
+        *[dict(page, IsTruncated=True, NextContinuationToken=str(i)) for i in range(3)],
+    ]
+    source.s3_client.get_object.side_effect = lambda **_: {"Body": BytesIO(b"[]")}
+
+    for _ in range(2):
+        assert source._generate_container_details(S3BucketResponse(Name="bucket"), entry) is None
+
     list(source.mark_containers_as_deleted())
     source.metadata.delete_stale_entities.assert_not_called()
+    assert source.s3_client.list_objects_v2.call_count == 4
 
 
 class TestGetColumnsFromSamples:
