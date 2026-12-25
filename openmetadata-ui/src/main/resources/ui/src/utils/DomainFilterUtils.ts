@@ -20,7 +20,6 @@ import type {
   QueryFilterInterface,
 } from '../pages/ExplorePage/ExplorePage.interface';
 import { getEntityReferenceFromEntity } from './EntityReferenceUtils';
-import { getCustomPropertyQueryFilter } from './ExplorePureUtils';
 import Fqn from './Fqn';
 
 export const getDomainSubtreeClauses = (
@@ -236,54 +235,6 @@ export const initializeDomainEntityRef = (
   }
 
   return undefined;
-};
-
-export const domainBuildESQuery = (
-  filters: Record<string, string[]>,
-  baseFilter?: string,
-  customPropertyFilter?: string
-): Record<string, unknown> => {
-  let query = baseFilter ? JSON.parse(baseFilter) : null;
-
-  if (!query) {
-    query = {
-      query: {
-        bool: {
-          must: [],
-        },
-      },
-    };
-  }
-
-  if (!query.query) {
-    query.query = { bool: { must: [] } };
-  }
-  if (!query.query.bool) {
-    query.query.bool = { must: [] };
-  }
-  if (!query.query.bool.must) {
-    query.query.bool.must = [];
-  }
-
-  for (const [filterKey, values] of Object.entries(filters)) {
-    if (!values?.length) {
-      continue;
-    }
-
-    query.query.bool.must.push(
-      values.length === 1
-        ? { term: { [filterKey]: values[0] } }
-        : { terms: { [filterKey]: values } }
-    );
-  }
-
-  const customPropertyQuery =
-    getCustomPropertyQueryFilter(customPropertyFilter);
-  if (customPropertyQuery) {
-    query.query.bool.must.push(customPropertyQuery.query);
-  }
-
-  return query;
 };
 
 /**
