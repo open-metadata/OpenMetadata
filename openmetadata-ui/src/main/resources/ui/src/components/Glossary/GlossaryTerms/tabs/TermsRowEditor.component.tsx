@@ -97,6 +97,7 @@ const TermsRow: React.FC<TermsRowProps> = ({
       data-testid={`relation-row-${rowId}`}>
       <div className="tw:w-67.5 tw:shrink-0">
         <Select
+          aria-label={t('label.relation-type')}
           className="w-full"
           fontSize="sm"
           items={relationTypeOptions}

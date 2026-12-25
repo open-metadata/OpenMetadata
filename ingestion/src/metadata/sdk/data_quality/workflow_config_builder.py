@@ -44,6 +44,7 @@ from metadata.generated.schema.metadataIngestion.workflow import (
 from metadata.generated.schema.type.basic import (
     ComponentConfig,
     FullyQualifiedEntityName,
+    TestCaseEntityName,
     Uuid,
 )
 from metadata.generated.schema.type.entityReference import EntityReference
@@ -91,6 +92,7 @@ class WorkflowConfigBuilder:
         self.raise_on_error: bool = False
         self.success_threshold: int = 90
         self.enable_streamable_logs: bool = False
+        self.run_only_added: bool = False
 
     def add_test_definition(self, test_definition: TestCaseDefinition) -> Self:
         """Add test definition to workflow config
@@ -181,6 +183,10 @@ class WorkflowConfigBuilder:
         self.enable_streamable_logs = enable
         return self
 
+    def with_run_only_added(self, run_only_added: bool) -> Self:
+        self.run_only_added = run_only_added
+        return self
+
     def build(self) -> OpenMetadataWorkflowConfig:
         """Build the complete OpenMetadata workflow configuration.
 
@@ -198,11 +204,18 @@ class WorkflowConfigBuilder:
             "DatabaseConnection entity not provided. Call `WorkflowConfigBuilder.add_table()` first.`"
         )
 
+        # Without names, the source picks up every test case stored for the table
+        test_case_names = (
+            [TestCaseEntityName(definition.name) for definition in self.test_definitions]
+            if self.run_only_added
+            else None
+        )
+
         test_suite_pipeline = TestSuitePipeline(
             entityFullyQualifiedName=FullyQualifiedEntityName(root=self.table.fullyQualifiedName.root),
             type=TestSuiteConfigType.TestSuite,
             serviceConnections=None,
-            testCases=None,
+            testCases=test_case_names,
         )
 
         source_config = SourceConfig(config=test_suite_pipeline)

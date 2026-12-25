@@ -66,6 +66,7 @@ import static org.openmetadata.service.resources.tags.TagLabelUtil.checkDisabled
 import static org.openmetadata.service.resources.tags.TagLabelUtil.checkMutuallyExclusive;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.checkMutuallyExclusiveForUserAppliedTags;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.populateTagLabel;
+import static org.openmetadata.service.search.SearchConstants.TAGS_FQN;
 import static org.openmetadata.service.security.DefaultAuthorizer.getSubjectContext;
 import static org.openmetadata.service.util.EntityUtil.compareTagLabel;
 import static org.openmetadata.service.util.EntityUtil.entityReferenceListMatch;
@@ -1157,16 +1158,17 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   protected void setInheritedFields(T entity, Fields fields) {
-    if (!requiresParentForInheritance(entity, fields)) {
-      return;
-    }
-    EntityReference parentRef = getParentReference(entity);
-    String inheritableFields =
-        parentRef == null ? getInheritableFields() : getInheritableFields(parentRef.getType());
-    EntityInterface<?> parent = resolveInheritanceParentLeniently(entity, inheritableFields);
-    if (parent != null) {
-      // Keep single-entity inheritance path aligned with batch/recursive inheritance path.
-      applyInheritance(entity, fields, parent);
+    if (requiresParentForInheritance(entity, fields)) {
+      EntityReference parentRef = getParentReference(entity);
+      String inheritableFields =
+          parentRef == null
+              ? getInheritableFields()
+              : inheritableFieldsFor(fields, parentRef.getType());
+      EntityInterface<?> parent = resolveInheritanceParentLeniently(entity, inheritableFields);
+      if (parent != null) {
+        // Keep single-entity inheritance path aligned with batch/recursive inheritance path.
+        applyInheritance(entity, fields, parent);
+      }
     }
   }
 
@@ -1250,10 +1252,23 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   /**
-   * Adds {@code tags} to the fields loaded on a parent, but only while tag propagation is enabled
-   * and only when both sides declare the field. Requesting a field the parent type does not declare
-   * is rejected as unknown, and loading the parent's tags on every read would be wasted work for the
-   * deployments — the default — that have propagation switched off.
+   * {@link #getInheritableFields(String)} without {@code tags} when this read does not ask for them:
+   * {@link #inheritTags} would drop the parent's tags, and asking for them makes every further
+   * ancestor load its own.
+   */
+  protected final String inheritableFieldsFor(final Fields fields, final String parentEntityType) {
+    final String inheritableFields = getInheritableFields(parentEntityType);
+    return inheritableFields == null || requiresParentForPropagatedTags(fields)
+        ? inheritableFields
+        : Arrays.stream(inheritableFields.split(","))
+            .map(String::trim)
+            .filter(field -> !FIELD_TAGS.equals(field))
+            .collect(Collectors.joining(","));
+  }
+
+  /**
+   * Adds {@code tags} to the fields loaded on a parent when both sides declare the field.
+   * Requesting a field the parent type does not declare is rejected as unknown.
    */
   protected final String withPropagatedTags(String fields, String parentEntityType) {
     if (!supportsTags || parentEntityType == null) {
@@ -1393,15 +1408,10 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     // find() above does not hydrate tags, so this ancestor would contribute only the tags it
     // inherits in turn and never its own -- see fetchInheritableRelationships.
     fetchAndSetTags(List.of(entity), fields);
-    if (!requiresParentForInheritance(entity, fields)) {
-      return entity;
-    }
-
     EntityReference containerRef =
-        resolveParentReferenceFromToRecords(inheritanceRelations, Relationship.CONTAINS, null);
-    if (containerRef == null) {
-      containerRef = getFromEntityRef(entity.getId(), Relationship.CONTAINS, null, false);
-    }
+        requiresParentForInheritance(entity, fields)
+            ? resolveParentReferenceFromToRecords(inheritanceRelations, Relationship.CONTAINS, null)
+            : null;
     if (containerRef != null) {
       // Preserve the requested inheritance shape (e.g. retentionPeriod-only), but only for this
       // repository's declared inheritable fields to avoid leaking invalid fields up the chain.
@@ -1429,26 +1439,22 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return new ArrayList<>(relations);
   }
 
+  /**
+   * The parent fields an ancestor needs to answer {@code fields}. A read that inherits only tags
+   * asks the next ancestor for tags alone, and a read without tags never asks for them.
+   */
   private String projectInheritanceFields(Fields fields, String parentEntityType) {
-    String inheritableFields = getInheritableFields();
-    if (inheritableFields == null || inheritableFields.isBlank()) {
-      return withPropagatedTags("", parentEntityType);
-    }
-    if (fields == null || nullOrEmpty(fields.getFieldList())) {
-      return withPropagatedTags(inheritableFields, parentEntityType);
-    }
-
-    List<String> projectedFields = new ArrayList<>();
-    for (String inheritableField : inheritableFields.split(",")) {
-      String normalized = inheritableField.trim();
-      if (!normalized.isEmpty() && fields.contains(normalized)) {
-        projectedFields.add(normalized);
-      }
-    }
-
-    String projected =
-        projectedFields.isEmpty() ? inheritableFields : String.join(",", projectedFields);
-    return withPropagatedTags(projected, parentEntityType);
+    final boolean needsTags = requiresParentForPropagatedTags(fields);
+    final List<String> inheritableFields =
+        Arrays.stream(Objects.requireNonNullElse(getInheritableFields(), "").split(","))
+            .map(String::trim)
+            .filter(field -> !field.isEmpty())
+            .toList();
+    final List<String> requested =
+        fields == null ? List.of() : inheritableFields.stream().filter(fields::contains).toList();
+    final String projected =
+        String.join(",", requested.isEmpty() && !needsTags ? inheritableFields : requested);
+    return needsTags ? withPropagatedTags(projected, parentEntityType) : projected;
   }
 
   public void fetchInheritableRelationships(List<T> entities, Fields fields) {
@@ -1601,7 +1607,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     // thread-local parent cache was really buying on this path.
     var parentsById = new HashMap<UUID, EntityInterface<?>>();
     for (var entry : parentRefsByType.entrySet()) {
-      String parentFields = getInheritableFields(entry.getKey());
+      String parentFields = inheritableFieldsFor(fields, entry.getKey());
       List<? extends EntityInterface<?>> parents =
           Entity.getEntitiesForInheritance(entry.getValue(), parentFields, ALL);
       for (var parent : parents) {
@@ -4385,6 +4391,32 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   /**
+   * Evicts the cached reads of the assets {@code ownerId} owns. They hold the owners without the
+   * deleted ones, so they go stale when the owner is deleted or restored, although no row of the
+   * asset changes. Without the shared cache, owners are read from the database each time.
+   */
+  protected final void evictOwnedAssets(UUID ownerId) {
+    prepareOwnedAssetsEviction(List.of(ownerId)).run();
+  }
+
+  /**
+   * {@link #evictOwnedAssets} for a hard delete: finds the assets now, while the ownership rows
+   * still name them, and evicts them when the returned action runs, once those rows are gone.
+   */
+  protected final Runnable prepareOwnedAssetsEviction(List<UUID> ownerIds) {
+    List<CoreRelationshipDAOs.EntityRelationshipRecord> assets =
+        CacheBundle.getCachedRelationshipDao() == null
+            ? List.of()
+            : ownerIds.stream().flatMap(ownerId -> ownedAssets(ownerId).stream()).toList();
+    return () ->
+        assets.forEach(asset -> invalidateCacheForEntity(asset.getType(), asset.getId(), null));
+  }
+
+  private List<CoreRelationshipDAOs.EntityRelationshipRecord> ownedAssets(UUID ownerId) {
+    return daoCollection.relationshipDAO().findTo(ownerId, entityType, Relationship.OWNS.ordinal());
+  }
+
+  /**
    * Call after a direct {@code tag_usage} write commits. Bulk tag and glossary operations bypass
    * {@code EntityUpdater}, so they must evict the asset before reindexing; column writes pass the
    * parent table reference.
@@ -4571,9 +4603,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   private static List<EntityReference> findTaggedEntitiesPage(String tagFqn, int from) {
     List<EntityReference> page;
     try {
-      page =
-          ReindexingUtil.findReferenceInElasticSearchAcrossAllIndexes(
-              "tags.tagFQN", ReindexingUtil.escapeQueryStringPhrase(tagFqn), from);
+      page = ReindexingUtil.findReferenceInElasticSearchAcrossAllIndexes(TAGS_FQN, tagFqn, from);
     } catch (Exception e) {
       LOG.warn("Search-based cache invalidation failed for tag={}", tagFqn, e);
       page = List.of();
@@ -16313,16 +16343,22 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
   protected Map<UUID, List<EntityReference>> batchFetchFromIdsManyToOne(
       List<T> entities, Relationship relationship, String toEntityType) {
+    // Use Include.ALL to get all relationships including those for soft-deleted entities
+    return batchFetchFromIdsManyToOne(entities, relationship, toEntityType, ALL);
+  }
+
+  protected Map<UUID, List<EntityReference>> batchFetchFromIdsManyToOne(
+      List<T> entities, Relationship relationship, String toEntityType, Include edgeInclude) {
     var resultMap = new HashMap<UUID, List<EntityReference>>();
     if (entities == null || entities.isEmpty()) {
       return resultMap;
     }
 
-    // Use Include.ALL to get all relationships including those for soft-deleted entities
     var records =
         daoCollection
             .relationshipDAO()
-            .findToBatch(entityListToStrings(entities), relationship.ordinal(), toEntityType, ALL);
+            .findToBatch(
+                entityListToStrings(entities), relationship.ordinal(), toEntityType, edgeInclude);
 
     var idReferenceMap =
         Entity.getEntityReferencesByIds(

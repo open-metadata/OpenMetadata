@@ -572,7 +572,7 @@ describe('Platform lineage page', () => {
       // react-aria draws a list's empty state as its one option.
       await expect
         .element(page.getByRole('option'))
-        .toHaveTextContent('No data found');
+        .toHaveTextContent('No Data Assets found');
       await expect.element(location()).toHaveTextContent(/^\/lineage$/);
     },
     scaled(90_000)

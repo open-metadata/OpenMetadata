@@ -26,11 +26,15 @@ export interface UrlStateConfig {
   pageKey?: string;
   pageSizeKey?: string;
   defaultPageSize?: number;
+  /** Read and write the Custom Properties filter. Off for listings nested in another listing's page. */
+  enableCustomPropertyFilter?: boolean;
 }
 
 export interface UrlState {
   searchQuery: string;
   filters: Record<string, string[]>;
+  /** The Custom Properties filter: a serialised Elasticsearch query, as Explore keeps it. */
+  customPropertyFilter?: string;
   currentPage: number;
   pageSize: number;
 }
@@ -40,6 +44,7 @@ export interface UrlStateHook {
   parsedFilters: ExploreQuickFilterField[];
   setSearchQuery: (query: string) => void;
   setFilters: (filters: ExploreQuickFilterField[]) => void;
+  setCustomPropertyFilter: (value: string) => void;
   setCurrentPage: (page: number) => void;
   setPageSize: (pageSize: number) => void;
   resetFilters: () => void;
@@ -154,6 +159,9 @@ export interface ListingData<T> {
   baseFilter?: string;
   handleSearchChange: (query: string) => void;
   handleFilterChange: (filters: ExploreQuickFilterField[]) => void;
+  handleCustomPropertyFilterChange: (value: string) => void;
+  /** Clears every filter and keeps the search. */
+  handleClearFilters: () => void;
   handleClearAll: () => void;
   handlePageChange: (page: number) => void;
   handlePageSizeChange?: (pageSize: number) => void;

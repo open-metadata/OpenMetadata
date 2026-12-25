@@ -484,6 +484,49 @@ describe('IncidentManagerPage', () => {
     );
   });
 
+  it('should show loading instead of the previous test cases while a search is pending', async () => {
+    const mockSearchQuery = require('../../rest/searchAPI').searchQuery;
+    mockSearchQuery.mockResolvedValue({
+      hits: {
+        hits: [
+          {
+            _source: {
+              fullyQualifiedName: 'test_case_1',
+              name: 'test_case_1',
+              entityType: 'testCase',
+            },
+          },
+        ],
+      },
+    });
+
+    await act(async () => {
+      render(<IncidentManager />);
+    });
+
+    await act(async () => {
+      fireEvent.click(await screen.findByTestId('test-case-select'));
+    });
+
+    expect(await screen.findByTestId('test_case_1')).toBeInTheDocument();
+
+    const callsBeforeSearch = mockSearchQuery.mock.calls.length;
+    fireEvent.change(screen.getByTestId('search-input'), {
+      target: { value: 'orders' },
+    });
+
+    // Before the debounce fires, so a stale test case cannot be picked.
+    expect(mockSearchQuery).toHaveBeenCalledTimes(callsBeforeSearch);
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(screen.queryByTestId('test_case_1')).not.toBeInTheDocument();
+
+    expect(await screen.findByTestId('test_case_1')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(mockSearchQuery).toHaveBeenLastCalledWith(
+      expect.objectContaining({ query: 'orders' })
+    );
+  });
+
   it('should handle status change', async () => {
     const mockUseNavigate = require('react-router-dom').useNavigate;
     const navigate = jest.fn();

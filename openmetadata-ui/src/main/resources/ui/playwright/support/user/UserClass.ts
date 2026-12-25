@@ -18,6 +18,7 @@ import {
   SYSTEM_POLICY_NAMES,
 } from '../../constant/permission';
 import {
+  assertFulfilled,
   deleteFixtureEntity,
   okJson,
   withNotFoundRetry,
@@ -51,10 +52,9 @@ export class UserClass {
 
   responseData: UserResponseDataType = {} as UserResponseDataType;
   private isExistingUser = false;
-  isUserDataSteward = false;
-  private readonly dataStewardPolicy = new PolicyClass();
-  private readonly dataStewardRoles = new RolesClass();
-  private dataStewardTeam: TeamClass | undefined;
+  // Every policy, role and team the set*Role / setCustomRulePolicy methods have
+  // created for this user, in creation order. delete() removes them.
+  private accessControlEntities: (PolicyClass | RolesClass | TeamClass)[] = [];
   isAdmin: boolean;
 
   constructor(data?: UserData, isAdmin = false) {
@@ -187,7 +187,9 @@ export class UserClass {
     const role = new RolesClass();
 
     await policy.create(apiContext, rules);
+    this.accessControlEntities.push(policy);
     await role.create(apiContext, [policy.responseData.name]);
+    this.accessControlEntities.push(role);
     const team = new TeamClass({
       name: `${prefix}-${id}`,
       displayName: `${prefix} Team ${id}`,
@@ -198,6 +200,7 @@ export class UserClass {
       policies: policy.responseData.id ? [policy.responseData.id] : [],
     });
     await team.create(apiContext);
+    this.accessControlEntities.push(team);
   }
 
   async setDataConsumerRole(apiContext: APIRequestContext) {
@@ -206,10 +209,12 @@ export class UserClass {
     const dataConsumerRoles = new RolesClass();
 
     await dataConsumerPolicy.create(apiContext, DATA_CONSUMER_RULES);
+    this.accessControlEntities.push(dataConsumerPolicy);
     await dataConsumerRoles.create(apiContext, [
       dataConsumerPolicy.responseData.name,
       SYSTEM_POLICY_NAMES.taskAuthorPolicy,
     ]);
+    this.accessControlEntities.push(dataConsumerRoles);
     const dataConsumerTeam = new TeamClass({
       name: `PW%data_consumer_team-${id}`,
       displayName: `PW Data Consumer Team ${id}`,
@@ -221,39 +226,47 @@ export class UserClass {
         : [],
     });
     await dataConsumerTeam.create(apiContext);
+    this.accessControlEntities.push(dataConsumerTeam);
   }
 
   async setDataStewardRole(apiContext: APIRequestContext) {
-    this.isUserDataSteward = true;
     const id = uuid();
-    await this.dataStewardPolicy.create(apiContext, DATA_STEWARD_RULES);
-    await this.dataStewardRoles.create(apiContext, [
-      this.dataStewardPolicy.responseData.name,
+    const dataStewardPolicy = new PolicyClass();
+    const dataStewardRoles = new RolesClass();
+
+    await dataStewardPolicy.create(apiContext, DATA_STEWARD_RULES);
+    this.accessControlEntities.push(dataStewardPolicy);
+    await dataStewardRoles.create(apiContext, [
+      dataStewardPolicy.responseData.name,
     ]);
-    this.dataStewardTeam = new TeamClass({
+    this.accessControlEntities.push(dataStewardRoles);
+    const dataStewardTeam = new TeamClass({
       name: `PW%data_steward_team-${id}`,
       displayName: `PW Data Steward Team ${id}`,
       description: 'playwright data steward team description',
       teamType: 'Group',
       users: [this.responseData.id],
-      defaultRoles: this.dataStewardRoles.responseData.id
-        ? [this.dataStewardRoles.responseData.id]
+      defaultRoles: dataStewardRoles.responseData.id
+        ? [dataStewardRoles.responseData.id]
         : [],
     });
-    await this.dataStewardTeam.create(apiContext);
+    await dataStewardTeam.create(apiContext);
+    this.accessControlEntities.push(dataStewardTeam);
   }
 
   async delete(apiContext: APIRequestContext, hardDelete = true) {
-    if (this.isUserDataSteward) {
-      await this.dataStewardPolicy.delete(apiContext);
-      await this.dataStewardRoles.delete(apiContext);
-      await this.dataStewardTeam?.delete(apiContext);
+    // One failed delete must not strand the rest, or the user.
+    const results: PromiseSettledResult<unknown>[] = [];
+    for (const entity of this.accessControlEntities) {
+      results.push(...(await Promise.allSettled([entity.delete(apiContext)])));
     }
+    this.accessControlEntities = [];
 
     const response = await deleteFixtureEntity(
       apiContext,
       `/api/v1/users/${this.responseData.id}?recursive=false&hardDelete=${hardDelete}`
     );
+    assertFulfilled(results);
 
     return response.body;
   }

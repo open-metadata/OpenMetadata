@@ -850,7 +850,8 @@
   --color-bg-disabled: var(--color-bg-disabled, theme(--color-gray-100));
   --color-bg-disabled_subtle: var(--color-bg-disabled_subtle, theme(--color-gray-50));
   --color-bg-active: var(--color-bg-active, theme(--color-gray-50));
-  --color-bg-overlay: var(--color-bg-overlay, theme(--color-gray-950));
+  /* Every backdrop is bg-overlay/50; in light mode it is the primary text colour. */
+  --color-bg-overlay: var(--color-bg-overlay, theme(--color-text-primary));
   --color-bg-page: var(--color-bg-page, theme(--color-bg-primary));
   --color-bg-canvas: var(--color-bg-canvas, theme(--color-bg-secondary));
   --color-bg-surface: var(--color-bg-surface, theme(--color-bg-primary));
@@ -1345,7 +1346,7 @@
     --color-bg-secondary_alt: theme(--color-bg-primary);
     --color-bg-brand-solid: theme(--color-brand-600);
     --color-bg-brand-solid_hover: theme(--color-brand-500);
-    /* Modal scrim reads as a near-black veil (bg-overlay/70), not a gray wash. */
+    /* Dark mode keeps the near-black scrim, at the shared 50%. */
     --color-bg-overlay: theme(--color-gray-950);
     --color-bg-page: theme(--color-gray-950);
     --color-bg-canvas: theme(--color-gray-900);

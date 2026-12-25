@@ -156,7 +156,7 @@ concurrently, and keep only the last run of a nested class that several ITs inhe
 
 A unit test (`*Test`) lives next to the code it tests; an IT (`*IT`) lives in
 `openmetadata-integration-tests`. Every IT runs in the lane its class-level `TestLane` constant
-picks (nightly and on a `java` dispatch while ADR:2026-12-10-java-integration-lanes-are-out-of-the-merge-queue-until-they-fit-their-limit holds), never a method tag; `search-it` stays in its nightly
+picks, never a method tag; `search-it` stays in its nightly
 workflow as a temporary exception. Benchmark, scale and load tests never gate a merge and run on
 demand (ADR:2026-12-08-exclusive-integration-tests-run-in-the-serial-lane).
 

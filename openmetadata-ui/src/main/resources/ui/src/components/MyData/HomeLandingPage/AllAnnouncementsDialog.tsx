@@ -192,11 +192,11 @@ const AllAnnouncementsDialog: React.FC<AllAnnouncementsDialogProps> = ({
               <div className="tw:flex tw:size-8 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-lg tw:bg-utility-blue-50 tw:text-utility-blue-700">
                 <Announcement02 height={16} width={16} />
               </div>
-              <Typography size="text-sm" weight="semibold">
+              <Dialog.Title size="text-sm">
                 {t('label.all-entity', {
                   entity: t('label.announcement-plural'),
                 })}
-              </Typography>
+              </Dialog.Title>
               <Badge
                 className="tw:rounded-md"
                 color="gray-blue"

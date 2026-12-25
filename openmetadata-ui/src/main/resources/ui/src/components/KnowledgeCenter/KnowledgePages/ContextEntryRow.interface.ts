@@ -19,6 +19,7 @@ export interface ContextEntryRowProps {
   label: string;
   to: LinkProps['to'];
   target?: LinkProps['target'];
+  rel?: LinkProps['rel'];
   isLast: boolean;
   dataTestId: string;
   linkDataTestId: string;

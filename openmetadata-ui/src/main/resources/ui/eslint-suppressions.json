@@ -82,11 +82,6 @@
       "count": 1
     }
   },
-  "playwright/e2e/Features/IncidentManager.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 4
-    }
-  },
   "playwright/e2e/Features/IngestionListNameSorting.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 2
@@ -1140,7 +1135,7 @@
   },
   "src/components/common/RolesCard/RolesCard.component.tsx": {
     "sonarjs/prefer-native-lodash-alternative": {
-      "count": 3
+      "count": 2
     }
   },
   "src/components/common/SelectionCardGroup/SelectionCardGroup.tsx": {
@@ -1401,11 +1396,6 @@
     }
   },
   "src/components/observability/IncidentManager/IncidentGroups/IncidentTrendSparkline.tsx": {
-    "jsx-a11y/prefer-tag-over-role": {
-      "count": 1
-    }
-  },
-  "src/components/observability/TestCaseDetail/RunTestCaseButton/RunTestCaseButton.tsx": {
     "jsx-a11y/prefer-tag-over-role": {
       "count": 1
     }

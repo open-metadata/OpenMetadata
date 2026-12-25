@@ -34,6 +34,7 @@ import java.io.IOException;
 import java.lang.reflect.Field;
 import java.net.ServerSocket;
 import java.net.URI;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Duration;
@@ -300,9 +301,23 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
     STALL_WATCHDOG =
         ServerStallWatchdog.forEmbeddedServer(
             stallProbe(),
-            Path.of(System.getProperty("integrationTests.diagnosticsDir", "target/ci-diagnostics")),
+            diagnosticsDir(),
             Duration.ofSeconds(Long.getLong("integrationTests.stallThresholdSeconds", 180)));
     STALL_WATCHDOG.start();
+  }
+
+  private static Path diagnosticsDir() {
+    return Path.of(System.getProperty("integrationTests.diagnosticsDir", "target/ci-diagnostics"));
+  }
+
+  /** Stopping the container removes it with its log, before CI collects the container logs. */
+  private static void saveSearchLog() {
+    try {
+      Files.createDirectories(diagnosticsDir());
+      Files.writeString(diagnosticsDir().resolve("search.log"), SEARCH_CONTAINER.getLogs());
+    } catch (IOException | RuntimeException e) {
+      LOG.warn("Could not save the search engine's log", e);
+    }
   }
 
   private static ServerStallWatchdog.DatabaseProbe stallProbe() {
@@ -1027,6 +1042,7 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
 
     try {
       if (SEARCH_CONTAINER != null) {
+        saveSearchLog();
         SEARCH_CONTAINER.stop();
       }
     } catch (Exception e) {

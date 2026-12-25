@@ -103,6 +103,7 @@ import org.slf4j.MDC;
 public class K8sPipelineClient extends PipelineServiceClient {
 
   private static final String PLATFORM = "Kubernetes";
+  private static final String SUSPEND = "suspend";
 
   // K8s resource naming prefixes
   private static final String CONFIG_MAP_PREFIX = "om-config-";
@@ -771,8 +772,10 @@ public class K8sPipelineClient extends PipelineServiceClient {
           spec = new HashMap<>(spec);
           cronOMJob.put("spec", spec);
         }
-        boolean currentlySuspended = Boolean.TRUE.equals(spec.getOrDefault("suspend", false));
-        spec.put("suspend", !currentlySuspended);
+        // Set from the flag given, not flipped from the job's state, so a repeat is a no-op.
+        final boolean resume = !Boolean.TRUE.equals(ingestionPipeline.getEnabled());
+        final boolean wasRunning = !Boolean.TRUE.equals(spec.get(SUSPEND));
+        spec.put(SUSPEND, !resume);
 
         executeWithRetry(
             () ->
@@ -786,11 +789,11 @@ public class K8sPipelineClient extends PipelineServiceClient {
                         cronOMJob)
                     .execute());
 
-        String newState = currentlySuspended ? "enabled" : "disabled";
-        ingestionPipeline.setEnabled(currentlySuspended);
+        final String newState = resume ? "enabled" : "disabled";
+        ingestionPipeline.setEnabled(resume);
         LOG.info("Pipeline {} is now {} [correlationId={}]", pipelineName, newState, correlationId);
 
-        return buildSuccessResponse("Pipeline " + newState);
+        return buildSuccessResponse("Pipeline " + newState).withWasRunning(wasRunning);
       }
 
       V1CronJob cronJob =
@@ -798,8 +801,9 @@ public class K8sPipelineClient extends PipelineServiceClient {
               () ->
                   batchApi.readNamespacedCronJob(cronJobName, k8sConfig.getNamespace()).execute());
 
-      boolean currentlySuspended = Boolean.TRUE.equals(cronJob.getSpec().getSuspend());
-      cronJob.getSpec().setSuspend(!currentlySuspended);
+      final boolean resume = !Boolean.TRUE.equals(ingestionPipeline.getEnabled());
+      final boolean wasRunning = !Boolean.TRUE.equals(cronJob.getSpec().getSuspend());
+      cronJob.getSpec().setSuspend(!resume);
 
       executeWithRetry(
           () ->
@@ -807,11 +811,11 @@ public class K8sPipelineClient extends PipelineServiceClient {
                   .replaceNamespacedCronJob(cronJobName, k8sConfig.getNamespace(), cronJob)
                   .execute());
 
-      String newState = currentlySuspended ? "enabled" : "disabled";
-      ingestionPipeline.setEnabled(currentlySuspended);
+      final String newState = resume ? "enabled" : "disabled";
+      ingestionPipeline.setEnabled(resume);
       LOG.info("Pipeline {} is now {} [correlationId={}]", pipelineName, newState, correlationId);
 
-      return buildSuccessResponse("Pipeline " + newState);
+      return buildSuccessResponse("Pipeline " + newState).withWasRunning(wasRunning);
 
     } catch (ApiException e) {
       if (e.getCode() == 404) {

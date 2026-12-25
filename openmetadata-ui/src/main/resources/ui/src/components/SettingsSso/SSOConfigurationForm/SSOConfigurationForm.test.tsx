@@ -11,13 +11,7 @@
  *  limitations under the License.
  */
 
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, InternalAxiosRequestConfig } from 'axios';
 import { applyPatch } from 'fast-json-patch';
 import { get } from 'lodash';
@@ -49,6 +43,7 @@ import {
   submitTestLoginCredentials,
   validateSecurityConfiguration,
 } from '../../../rest/securityConfigAPI';
+import { renderWithQueryClient } from '../../../test/unit/test-utils';
 import { getAuthConfig } from '../../../utils/AuthProvider.util';
 import { showErrorToast, showWarningToast } from '../../../utils/ToastUtils';
 import { useAuthProvider } from '../../Auth/AuthProviders/AuthProvider';
@@ -307,7 +302,7 @@ describe('SSOConfigurationForm', () => {
   });
 
   const renderComponent = (props: Partial<SSOConfigurationFormProps> = {}) => {
-    return render(
+    return renderWithQueryClient(
       <MemoryRouter>
         <SSOConfigurationFormRJSF {...defaultProps} {...props} />
       </MemoryRouter>
@@ -445,13 +440,14 @@ describe('SSOConfigurationForm', () => {
     it('shows the saved client type without letting it change', async () => {
       renderComponent({ forceEditMode: true });
 
+      // Exact names: the uiSchema labels, not the raw enum values.
       const confidential = await screen.findByRole('radio', {
-        name: /^confidential$/i,
+        name: 'Confidential',
       });
 
       expect(confidential).toBeChecked();
       expect(confidential).toBeDisabled();
-      expect(screen.getByRole('radio', { name: /^public$/i })).toBeDisabled();
+      expect(screen.getByRole('radio', { name: 'Public' })).toBeDisabled();
       expect(
         screen.getByText('message.sso-client-type-locked')
       ).toBeInTheDocument();
