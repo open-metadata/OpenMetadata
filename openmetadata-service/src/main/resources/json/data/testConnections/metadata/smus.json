@@ -19,8 +19,14 @@
     {
       "name": "SearchCatalog",
       "description": "Search the domain's catalog for assets.",
-      "errorMessage": "Failed to search the catalog. Add the identity to the projects to read as a member, at least as a viewer.",
+      "errorMessage": "Failed to search the catalog. Check that the credentials allow datazone:SearchListings.",
       "mandatory": true
+    },
+    {
+      "name": "ReadProjectInventory",
+      "description": "Read the inventory of each project the Project Filter Pattern includes.",
+      "errorMessage": "The identity is not a member of these projects, so a run reads only their published listings, without custom form values or data quality. Add the identity to each project as a member, at least as a viewer, to read its full inventory.",
+      "mandatory": false
     }
   ]
 }
