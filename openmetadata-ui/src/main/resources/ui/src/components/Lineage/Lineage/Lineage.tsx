@@ -557,7 +557,8 @@ export const Lineage = ({
           recenter,
           preview.nodes,
           activeReactFlowInstance,
-          zoomValue
+          zoomValue,
+          isLatestRedraw
         );
       };
 
@@ -593,7 +594,8 @@ export const Lineage = ({
         recenter,
         visibleNodes,
         activeReactFlowInstance,
-        zoomValue
+        zoomValue,
+        isLatestRedraw
       );
     },
     [

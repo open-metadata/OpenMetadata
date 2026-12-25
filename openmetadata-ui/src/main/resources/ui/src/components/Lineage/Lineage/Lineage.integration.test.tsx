@@ -224,6 +224,7 @@ const mockReactFlowInstance = {
   viewportInitialized: true,
   setCenter: jest.fn(),
   fitView: jest.fn(),
+  getNode: jest.fn(),
   getZoom: jest.fn(() => 1),
 } as unknown as ReactFlowInstance;
 

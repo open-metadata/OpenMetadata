@@ -258,21 +258,27 @@ const waitForPositions = async (
   ) {
     await new Promise((resolve) => requestAnimationFrame(resolve));
   }
+
+  return isApplied();
 };
 
 // Fits the whole graph once React Flow has the new positions, capped at the
-// default zoom so a small graph is not blown up.
+// default zoom so a small graph is not blown up. A newer drawing that started
+// or landed during the wait owns the view, so this one is not fitted.
 const fitLineageIntoView = async (
   drawnNodes: Node[],
   activeReactFlowInstance: ReactFlowInstance | undefined,
-  maxZoom: number
+  maxZoom: number,
+  isCurrent: () => boolean
 ): Promise<void> => {
-  await waitForPositions(drawnNodes, activeReactFlowInstance);
-  activeReactFlowInstance?.fitView({
-    padding: 0.2,
-    maxZoom,
-    duration: ZOOM_TRANSITION_DURATION,
-  });
+  const isApplied = await waitForPositions(drawnNodes, activeReactFlowInstance);
+  if (isApplied && isCurrent()) {
+    activeReactFlowInstance?.fitView({
+      padding: 0.2,
+      maxZoom,
+      duration: ZOOM_TRANSITION_DURATION,
+    });
+  }
 };
 
 // The lineage's nodes and its root entity, each once.
@@ -296,7 +302,8 @@ export const recenterLineage = async (
   recenter: string | boolean | undefined,
   drawnNodes: Node[],
   activeReactFlowInstance: ReactFlowInstance | undefined,
-  zoomValue: number
+  zoomValue: number,
+  isCurrent: () => boolean = () => true
 ): Promise<void> => {
   if (typeof recenter === 'string') {
     focusRecenterNode(
@@ -306,7 +313,12 @@ export const recenterLineage = async (
       zoomValue
     );
   } else if (recenter === true) {
-    await fitLineageIntoView(drawnNodes, activeReactFlowInstance, zoomValue);
+    await fitLineageIntoView(
+      drawnNodes,
+      activeReactFlowInstance,
+      zoomValue,
+      isCurrent
+    );
   }
 };
 
