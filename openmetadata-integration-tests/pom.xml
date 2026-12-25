@@ -1316,6 +1316,8 @@
                          NamespaceCleanup default dropped to 2 min so a *failed* cascade stops
                          billing 15 idle minutes to every ordinary test. -->
                     <jpw.cleanup.cascadeTimeoutMin>15</jpw.cleanup.cascadeTimeoutMin>
+                    <!-- 100k entities fill the 2g in-memory database, and every later write fails. -->
+                    <dbContainerTmpfs>false</dbContainerTmpfs>
                   </systemPropertyVariables>
                   <trimStackTrace>false</trimStackTrace>
                   <reportFormat>plain</reportFormat>

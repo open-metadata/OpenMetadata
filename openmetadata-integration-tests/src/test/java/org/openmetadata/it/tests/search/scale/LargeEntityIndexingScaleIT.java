@@ -76,7 +76,8 @@ class LargeEntityIndexingScaleIT {
   /** Just past both limits, so an item that costs a field or a nested object fails the write. */
   private static final int ITEMS = 10_100;
 
-  private static final int TEXT_LENGTH = 16_000_000;
+  /** At 16 MB the engine ran out of heap and rejected the writes of the test that ran next. */
+  private static final int TEXT_LENGTH = 2_000_000;
 
   static final List<Arguments> LARGE_ENTITIES =
       List.of(
