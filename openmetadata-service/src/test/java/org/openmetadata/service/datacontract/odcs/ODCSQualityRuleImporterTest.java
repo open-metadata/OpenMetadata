@@ -206,6 +206,36 @@ class ODCSQualityRuleImporterTest {
     assertEquals(1, contract.getSla().getRefreshFrequency().getInterval());
   }
 
+  @Test
+  void freshnessRuleAgainstUnitLessSlaReportsConflictInsteadOfCrashing() {
+    DataContract contract = contract(freshness("updated_at", 6.0));
+    contract.setSla(
+        new ContractSLA()
+            .withRefreshFrequency(new RefreshFrequency().withInterval(2).withUnit(null)));
+
+    List<ODCSRuleOutcome> outcomes = importer.apply(request(contract, Set.of()));
+
+    UnsupportedOutcome conflict = assertInstanceOf(UnsupportedOutcome.class, outcomes.getFirst());
+    assertTrue(conflict.reason().contains("of 2,"), conflict.reason());
+    assertTrue(conflict.reason().contains("6 hour(s)"), conflict.reason());
+    assertEquals(2, contract.getSla().getRefreshFrequency().getInterval());
+    assertNull(contract.getSla().getRefreshFrequency().getUnit());
+  }
+
+  @Test
+  void freshnessRuleAgainstUnitLessSlaWithSameIntervalReportsConflict() {
+    DataContract contract = contract(freshness("updated_at", 6.0));
+    contract.setSla(
+        new ContractSLA()
+            .withRefreshFrequency(new RefreshFrequency().withInterval(6).withUnit(null)));
+
+    List<ODCSRuleOutcome> outcomes = importer.apply(request(contract, Set.of()));
+
+    UnsupportedOutcome conflict = assertInstanceOf(UnsupportedOutcome.class, outcomes.getFirst());
+    assertTrue(conflict.reason().contains("of 6,"), conflict.reason());
+    assertTrue(conflict.reason().contains("6 hour(s)"), conflict.reason());
+  }
+
   /** An exported contract states its refresh frequency both as an SLA property and as the rule. */
   @Test
   void freshnessRuleThatAgreesWithTheSlaCountsAsApplied() {
