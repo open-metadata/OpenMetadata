@@ -55,9 +55,9 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
  * to resolve the task authorizes the decision about the reviewed memory; superseding a disputed
  * memory additionally needs the right to read and supersede it directly. Every check runs before
  * the first write, so a refusal leaves both memories as they were and the task open, except one:
- * an approval refused because another decision replaced a disputed memory first points the review
- * at the replacing memory. A write that fails later leaves the task open for a retry, which
- * converges.
+ * after an approval refused because another decision replaced a disputed memory, the review is
+ * pointed at the replacing memory ({@link ReplacedSinceDetection}). A write that fails later leaves
+ * the task open for a retry, which converges.
  */
 @Slf4j
 public final class MemoryConflictResolution {
@@ -99,6 +99,24 @@ public final class MemoryConflictResolution {
   private static final ThreadLocal<UUID> DECIDING = new ThreadLocal<>();
 
   private MemoryConflictResolution() {}
+
+  /**
+   * Refuses an approval over a claim another decision replaced. The refusal undoes the transaction
+   * that resolves the task, so whoever opened it calls {@link #pointReview} once it has ended.
+   */
+  public static final class ReplacedSinceDetection extends PreconditionFailedException {
+    private final transient Runnable pointReview;
+
+    private ReplacedSinceDetection(Runnable pointReview) {
+      super(MemoryConflictDecision.REPLACED_SINCE_DETECTION);
+      this.pointReview = pointReview;
+    }
+
+    /** Points the review at the replacing memory, so the next decision compares it. */
+    public void pointReview() {
+      pointReview.run();
+    }
+  }
 
   static boolean isDeciding(UUID memoryId) {
     return memoryId != null && memoryId.equals(DECIDING.get());
@@ -198,7 +216,7 @@ public final class MemoryConflictResolution {
   /**
    * Approving over a claim another decision replaced since detection would leave two values
    * Approved, so the decision is refused. When the person deciding may read the value that replaced
-   * it, the review is first pointed at it, written as that person, so they compare it; otherwise
+   * it, the review is then pointed at it, written as that person, so they compare it; otherwise
    * nothing is written and the memory needs a requeue. The chain starts at every disputed memory
    * still stored: one a person deleted after another decision replaced it takes nothing back.
    */
@@ -215,14 +233,11 @@ public final class MemoryConflictResolution {
                 archivedWithSources()::isMarked)
             : Map.of();
     if (!later.isEmpty()) {
-      boolean nameable = later.values().stream().allMatch(value -> mayBeNamedBy(value, user));
-      if (nameable) {
-        repoint(reviewed, MemoryConflictDecision.repointed(disputes, later, now()), user);
+      if (later.values().stream().allMatch(value -> mayBeNamedBy(value, user))) {
+        List<MemoryDispute> repointed = MemoryConflictDecision.repointed(disputes, later, now());
+        throw new ReplacedSinceDetection(() -> repoint(reviewed, repointed, user));
       }
-      throw new PreconditionFailedException(
-          nameable
-              ? MemoryConflictDecision.REPLACED_SINCE_DETECTION
-              : MemoryConflictDecision.REPLACED_OUT_OF_SIGHT);
+      throw new PreconditionFailedException(MemoryConflictDecision.REPLACED_OUT_OF_SIGHT);
     }
   }
 

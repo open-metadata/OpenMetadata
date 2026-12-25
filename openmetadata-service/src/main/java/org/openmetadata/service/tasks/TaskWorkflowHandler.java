@@ -73,6 +73,7 @@ import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.context.review.MemoryConflictResolution;
+import org.openmetadata.service.context.review.MemoryConflictResolution.ReplacedSinceDetection;
 import org.openmetadata.service.events.ChangeEventHandler;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.TaskStateConflictException;
@@ -262,7 +263,7 @@ public class TaskWorkflowHandler {
           serializeOntologyReview(
               task.getId(), () -> resolveTaskInUnit(refreshOntologyReviewTask(task), request));
     } else {
-      resolved = resolveTaskInUnit(task, request);
+      resolved = resolveAndPointReview(task, request);
     }
     return resolved;
   }
@@ -368,6 +369,15 @@ public class TaskWorkflowHandler {
   private Task refreshOntologyReviewTask(final Task task) {
     final Task current = taskRefresher.apply(task.getId());
     return current == null ? task : current;
+  }
+
+  private Task resolveAndPointReview(final Task task, final ResolutionRequest request) {
+    try {
+      return resolveTaskInUnit(task, request);
+    } catch (ReplacedSinceDetection refused) {
+      refused.pointReview();
+      throw refused;
+    }
   }
 
   private Task resolveTaskInUnit(final Task task, final ResolutionRequest request) {
