@@ -8,19 +8,29 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateDataContract;
+import org.openmetadata.schema.api.data.CreateDatabase;
+import org.openmetadata.schema.api.data.CreateDatabaseSchema;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.entity.data.DataContract;
+import org.openmetadata.schema.entity.data.Database;
+import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.services.DatabaseService;
+import org.openmetadata.schema.services.connections.database.PostgresConnection;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.OpenMetadataException;
+import org.openmetadata.sdk.fluent.DatabaseServices;
 
 /**
  * Integration tests for DataContract permission and security operations.
@@ -38,32 +48,25 @@ public class DataContractPermissionIT {
   private Table createTestTable(TestNamespace ns, String tableName) {
     String shortId = ns.shortPrefix();
 
-    org.openmetadata.schema.services.connections.database.PostgresConnection conn =
-        org.openmetadata.sdk.fluent.DatabaseServices.postgresConnection()
-            .hostPort("localhost:5432")
-            .username("test")
-            .build();
+    PostgresConnection conn =
+        DatabaseServices.postgresConnection().hostPort("localhost:5432").username("test").build();
 
-    org.openmetadata.schema.entity.services.DatabaseService service =
-        org.openmetadata.sdk.fluent.DatabaseServices.builder()
+    DatabaseService service =
+        DatabaseServices.builder()
             .name("dc_perm_svc_" + shortId)
             .connection(conn)
             .description("Test Postgres service for data contract permissions")
             .create();
 
-    org.openmetadata.schema.api.data.CreateDatabase dbReq =
-        new org.openmetadata.schema.api.data.CreateDatabase();
+    CreateDatabase dbReq = new CreateDatabase();
     dbReq.setName("dc_perm_db_" + shortId);
     dbReq.setService(service.getFullyQualifiedName());
-    org.openmetadata.schema.entity.data.Database database =
-        SdkClients.adminClient().databases().create(dbReq);
+    Database database = SdkClients.adminClient().databases().create(dbReq);
 
-    org.openmetadata.schema.api.data.CreateDatabaseSchema schemaReq =
-        new org.openmetadata.schema.api.data.CreateDatabaseSchema();
+    CreateDatabaseSchema schemaReq = new CreateDatabaseSchema();
     schemaReq.setName("dc_perm_schema_" + shortId);
     schemaReq.setDatabase(database.getFullyQualifiedName());
-    org.openmetadata.schema.entity.data.DatabaseSchema schema =
-        SdkClients.adminClient().databaseSchemas().create(schemaReq);
+    DatabaseSchema schema = SdkClients.adminClient().databaseSchemas().create(schemaReq);
 
     CreateTable tableRequest = new CreateTable();
     tableRequest.setName(tableName);
@@ -80,10 +83,14 @@ public class DataContractPermissionIT {
     return SdkClients.adminClient().tables().create(tableRequest);
   }
 
+  private static void assertForbidden(Executable request, String message) {
+    assertEquals(
+        403, assertThrows(OpenMetadataException.class, request, message).getStatusCode(), message);
+  }
+
   @Test
   void testAllUsersCanReadDataContracts(TestNamespace ns) {
-    org.openmetadata.it.bootstrap.SharedEntities shared =
-        org.openmetadata.it.bootstrap.SharedEntities.get();
+    SharedEntities shared = SharedEntities.get();
     Table table = createTestTable(ns, ns.prefix("read_test_table"));
 
     CreateDataContract request =
@@ -102,12 +109,15 @@ public class DataContractPermissionIT {
     assertNotNull(retrieved);
     assertEquals(created.getId(), retrieved.getId());
     assertEquals(created.getName(), retrieved.getName());
+
+    DataContract retrievedByUser2 =
+        SdkClients.user2Client().dataContracts().get(created.getId().toString());
+    assertEquals(created.getId(), retrievedByUser2.getId());
   }
 
   @Test
   void testTableOwnerCanCreateDataContract(TestNamespace ns) {
-    org.openmetadata.it.bootstrap.SharedEntities shared =
-        org.openmetadata.it.bootstrap.SharedEntities.get();
+    SharedEntities shared = SharedEntities.get();
 
     CreateTable tableRequest = new CreateTable();
     tableRequest.setName(ns.prefix("owner_table"));
@@ -140,8 +150,7 @@ public class DataContractPermissionIT {
 
   @Test
   void testTableOwnerCanDeleteTheirDataContract(TestNamespace ns) {
-    org.openmetadata.it.bootstrap.SharedEntities shared =
-        org.openmetadata.it.bootstrap.SharedEntities.get();
+    SharedEntities shared = SharedEntities.get();
 
     CreateTable tableRequest = new CreateTable();
     tableRequest.setName(ns.prefix("delete_owner_table"));
@@ -176,8 +185,7 @@ public class DataContractPermissionIT {
 
   @Test
   void testTableOwnerCanPatchTheirDataContract(TestNamespace ns) {
-    org.openmetadata.it.bootstrap.SharedEntities shared =
-        org.openmetadata.it.bootstrap.SharedEntities.get();
+    SharedEntities shared = SharedEntities.get();
 
     CreateTable tableRequest = new CreateTable();
     tableRequest.setName(ns.prefix("patch_owner_table"));
@@ -213,8 +221,7 @@ public class DataContractPermissionIT {
 
   @Test
   void testTableOwnerCanUpdateTheirDataContract(TestNamespace ns) {
-    org.openmetadata.it.bootstrap.SharedEntities shared =
-        org.openmetadata.it.bootstrap.SharedEntities.get();
+    SharedEntities shared = SharedEntities.get();
 
     CreateTable tableRequest = new CreateTable();
     tableRequest.setName(ns.prefix("update_owner_table"));
@@ -251,15 +258,14 @@ public class DataContractPermissionIT {
   void testRegularUserCannotCreateDataContractForOthersTable(TestNamespace ns) {
     Table table = createTestTable(ns, ns.prefix("others_table"));
 
-    // USER2 has no roles, should not be able to create DataContract for admin's table
+    // USER2 holds only the default DataConsumer role, which does not include Create
     CreateDataContract request =
         new CreateDataContract()
             .withName(ns.prefix("unauthorized_contract"))
             .withEntity(table.getEntityReference())
             .withDescription("Should fail - user doesn't own table");
 
-    assertThrows(
-        Exception.class,
+    assertForbidden(
         () -> SdkClients.user2Client().dataContracts().create(request),
         "Regular user should not be able to create contract for others' table");
   }
@@ -276,9 +282,8 @@ public class DataContractPermissionIT {
 
     DataContract contract = SdkClients.adminClient().dataContracts().create(request);
 
-    // USER2 has no roles, should not be able to delete admin's DataContract
-    assertThrows(
-        Exception.class,
+    // USER2 holds only the default DataConsumer role, which does not include Delete
+    assertForbidden(
         () -> SdkClients.user2Client().dataContracts().delete(contract.getId().toString()),
         "Regular user should not be able to delete others' contract");
   }
@@ -296,18 +301,16 @@ public class DataContractPermissionIT {
 
     DataContract contract = SdkClients.adminClient().dataContracts().create(request);
 
-    // USER2 has no roles, should not be able to patch admin's DataContract
+    // Changing the status needs EditAll, which the default DataConsumer role of USER2 lacks
     contract.setEntityStatus(EntityStatus.APPROVED);
 
-    assertThrows(
-        Exception.class,
+    assertForbidden(
         () ->
             SdkClients.user2Client().dataContracts().update(contract.getId().toString(), contract),
         "Regular user should not be able to patch others' contract");
   }
 
-  @org.junit.jupiter.api.Disabled(
-      "OpenMetadata allows PATCH operations by default - not restricted by ownership")
+  /** A PUT that moves a stored contract to another status needs EditAll on it. */
   @Test
   void testRegularUserCannotUpdateOthersDataContract(TestNamespace ns) {
     Table table = createTestTable(ns, ns.prefix("update_protected_table"));
@@ -316,24 +319,21 @@ public class DataContractPermissionIT {
         new CreateDataContract()
             .withName(ns.prefix("update_protected"))
             .withEntity(table.getEntityReference())
+            .withEntityStatus(EntityStatus.DRAFT)
             .withDescription("Original description");
 
-    DataContract contract = SdkClients.adminClient().dataContracts().create(request);
+    SdkClients.adminClient().dataContracts().create(request);
 
-    // USER2 has no roles, should not be able to update admin's DataContract
-    contract.setDescription("Unauthorized update");
+    request.setEntityStatus(EntityStatus.APPROVED);
 
-    assertThrows(
-        Exception.class,
-        () ->
-            SdkClients.user2Client().dataContracts().update(contract.getId().toString(), contract),
+    assertForbidden(
+        () -> SdkClients.user2Client().dataContracts().createOrUpdate(request),
         "Regular user should not be able to update others' contract");
   }
 
   @Test
   void testUserWithCreateDataContractPermissionCanCreate(TestNamespace ns) {
-    org.openmetadata.it.bootstrap.SharedEntities shared =
-        org.openmetadata.it.bootstrap.SharedEntities.get();
+    SharedEntities shared = SharedEntities.get();
 
     CreateTable tableRequest = new CreateTable();
     tableRequest.setName(ns.prefix("permission_table"));
@@ -361,22 +361,5 @@ public class DataContractPermissionIT {
 
     assertNotNull(contract);
     assertEquals(request.getName(), contract.getName());
-  }
-
-  @Test
-  void testUserWithoutPermissionsCannotCreateDataContract(TestNamespace ns) {
-    Table table = createTestTable(ns, ns.prefix("no_permission_table"));
-
-    // USER2 has no roles, should not be able to create DataContract
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("no_permission_contract"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Should fail - no permissions");
-
-    assertThrows(
-        Exception.class,
-        () -> SdkClients.user2Client().dataContracts().create(request),
-        "User without permissions should not be able to create contract");
   }
 }

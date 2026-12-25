@@ -49,8 +49,6 @@ import org.openmetadata.service.Entity;
 @ExtendWith(TestNamespaceExtension.class)
 public class WorkflowRedeploySignalIT {
   private static final String WORKFLOWS_PATH = "/v1/governance/workflowDefinitions";
-  private static final String WORKFLOW_CONSUMER_PATH =
-      "/v1/events/subscriptions/name/WorkflowEventConsumer/diagnosticInfo";
   private static final String MARKER = "redeployed";
   private static final int DOMAINS_CREATED_DURING_REDEPLOYS = 30;
   private static final Duration CREATE_INTERVAL = Duration.ofMillis(300);
@@ -61,7 +59,7 @@ public class WorkflowRedeploySignalIT {
   void entityCreatedWhileItsWorkflowRedeploysStillStartsTheWorkflow(TestNamespace ns)
       throws Exception {
     String marker = ns.prefix(MARKER);
-    ObjectNode request = stageWorkflowRequest(ns, marker);
+    ObjectNode request = stageWorkflowRequest(ns.prefix("redeployWorkflow"), marker);
     JsonNode workflow = JsonUtils.readTree(execute(HttpMethod.POST, WORKFLOWS_PATH, request));
     try {
       List<Domain> domains = createDomainsWhileRedeploying(ns, marker, request);
@@ -78,12 +76,12 @@ public class WorkflowRedeploySignalIT {
   @Test
   void suspendedWorkflowRedeployedTakesNoSignal(TestNamespace ns) throws Exception {
     String marker = ns.prefix(MARKER);
-    ObjectNode request = stageWorkflowRequest(ns, marker);
+    ObjectNode request = stageWorkflowRequest(ns.prefix("redeployWorkflow"), marker);
     JsonNode workflow = JsonUtils.readTree(execute(HttpMethod.POST, WORKFLOWS_PATH, request));
     try {
       changeWorkflowState(workflow, "suspend");
       List<Domain> whileSuspended = createDomainsWhileRedeploying(ns, marker, request);
-      awaitEventsHandled();
+      awaitEarlierEventsHandled(ns);
 
       changeWorkflowState(workflow, "resume");
       awaitWorkflowSetDraft(List.of(createDomain(ns, marker + "resumed")));
@@ -133,19 +131,18 @@ public class WorkflowRedeploySignalIT {
   }
 
   /**
-   * Waits until the workflow consumer has handled every event so far. It can be far behind: it waits
-   * 30 seconds at each event number that a rolled back change took and never filled.
+   * One consumer handles the events of every test in order, and can be well behind. Once this
+   * domain reaches its own active workflow, every event created before it has been handled too.
    */
-  private static void awaitEventsHandled() {
-    long latest = workflowConsumer().get("latestOffset").asLong();
-    Awaitility.await("the workflow consumer handles the events up to " + latest)
-        .atMost(STATUS_TIMEOUT)
-        .pollInterval(Duration.ofSeconds(2))
-        .until(() -> workflowConsumer().get("currentOffset").asLong() >= latest);
-  }
-
-  private static JsonNode workflowConsumer() {
-    return JsonUtils.readTree(execute(HttpMethod.GET, WORKFLOW_CONSUMER_PATH, null));
+  private static void awaitEarlierEventsHandled(TestNamespace ns) {
+    String marker = ns.prefix("handled");
+    ObjectNode request = stageWorkflowRequest(ns.prefix("activeWorkflow"), marker);
+    JsonNode workflow = JsonUtils.readTree(execute(HttpMethod.POST, WORKFLOWS_PATH, request));
+    try {
+      awaitWorkflowSetDraft(List.of(createDomain(ns, marker)));
+    } finally {
+      deleteWorkflow(workflow);
+    }
   }
 
   private static void awaitWorkflowSetDraft(List<Domain> domains) {
@@ -169,7 +166,7 @@ public class WorkflowRedeploySignalIT {
   }
 
   /** Sets every marked domain to Draft; its trigger filter excludes all other domains. */
-  private static ObjectNode stageWorkflowRequest(TestNamespace ns, String marker) {
+  private static ObjectNode stageWorkflowRequest(String name, String marker) {
     JsonNodeFactory json = JsonNodeFactory.instance;
     ObjectNode trigger = json.objectNode().put("type", "eventBasedEntity");
     ObjectNode config = trigger.putObject("config");
@@ -201,7 +198,7 @@ public class WorkflowRedeploySignalIT {
     edges.addObject().put("from", "setDraft").put("to", "end");
 
     ObjectNode workflow = json.objectNode();
-    workflow.put("name", ns.prefix("redeployWorkflow"));
+    workflow.put("name", name);
     workflow.put("displayName", "Redeployed workflow");
     workflow.put("description", "Sets marked domains to Draft");
     workflow.set("trigger", trigger);

@@ -33,6 +33,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.entity.data.DataContract;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.datacontract.ContractValidation;
@@ -40,6 +42,7 @@ import org.openmetadata.schema.entity.datacontract.SchemaValidation;
 import org.openmetadata.schema.entity.datacontract.odcs.ODCSImportIssue;
 import org.openmetadata.schema.entity.datacontract.odcs.ODCSImportIssueSeverity;
 import org.openmetadata.schema.entity.datacontract.odcs.ODCSImportReport;
+import org.openmetadata.schema.entity.datacontract.odcs.ODCSQualityRule;
 import org.openmetadata.schema.entity.datacontract.odcs.ODCSQualityRuleOutcome;
 import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.type.Column;
@@ -105,6 +108,44 @@ class ODCSImportAnalyzerTest {
             .orElseThrow()
             .getTestCaseName());
     assertTrue(fields(report).contains("businessName"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"v3.1.0", "v3.0.2", "v3.0.1", "v3.0.0", "v2.2.2", "v2.2.1"})
+  void reportNamesTheDocumentsVersionAndTurnsItsRuleIntoATestCase(String version)
+      throws JsonProcessingException {
+    DataContract contract =
+        new DataContract()
+            .withId(UUID.randomUUID())
+            .withName("accounts_contract")
+            .withEntity(
+                new EntityReference()
+                    .withType("table")
+                    .withName("accounts")
+                    .withFullyQualifiedName("svc.db.sch.accounts"))
+            .withSchema(
+                List.of(new Column().withName("region").withDataType(ColumnDataType.STRING)))
+            .withOdcsQualityRules(
+                List.of(
+                    new ODCSQualityRule()
+                        .withName("region_not_null")
+                        .withColumn("region")
+                        .withType(ODCSQualityRule.Type.LIBRARY)
+                        .withMetric(ODCSQualityRule.OdcsQualityMetric.NULL_VALUES)
+                        .withMustBe(0.0)));
+    String document =
+        YAML.writeValueAsString(
+            new ODCSExportService(ignored -> List.of())
+                .export(contract, version, ODCSExportContext.EMPTY)
+                .requireValid());
+
+    ODCSImportReport report =
+        analyze(document, options(true, true), passing()).getOdcsImportReport();
+
+    assertEquals(version, report.getOdcsVersion());
+    assertEquals(
+        List.of(ODCSQualityRuleOutcome.Outcome.TEST_CASE),
+        report.getQualityRules().stream().map(ODCSQualityRuleOutcome::getOutcome).toList());
   }
 
   @Test
