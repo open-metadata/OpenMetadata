@@ -62,6 +62,9 @@ interface PageLevel {
   /** Whether folders past the first few are shown, so they can be put away again. */
   showsMoreFolders: boolean;
   isLoading: boolean;
+  /** Part of the level could not be read, so what is listed may not be all of it. */
+  hasFailed: boolean;
+  onRetry: () => void;
   onShowMoreFolders: () => void;
   onShowFewerFolders: () => void;
 }
@@ -69,7 +72,7 @@ interface PageLevel {
 /** Folders of a level; the Articles list leaves them out, so all must be reachable from here. */
 const useLevelFolders = (scope: PageLevelScope, holdsFolders: boolean) => {
   const [limit, setLimit] = useState(MENU_FOLDERS_SIZE);
-  const { data, isLoading } = useQuery({
+  const { data, isLoadingError, isLoading, refetch } = useQuery({
     queryKey: [
       ...CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY,
       'folders',
@@ -86,7 +89,9 @@ const useLevelFolders = (scope: PageLevelScope, holdsFolders: boolean) => {
   return {
     folders,
     folderTotal: data?.paging.total ?? 0,
+    isLoadingError,
     isLoading,
+    refetch,
     showsMoreFolders: limit > MENU_FOLDERS_SIZE,
     onShowMoreFolders: useCallback(
       () => setLimit((current) => current + MENU_MORE_FOLDERS_SIZE),
@@ -108,10 +113,17 @@ export const usePageLevel = (
   const {
     folders,
     folderTotal,
+    isLoadingError: haveFoldersFailed,
     isLoading: isLoadingFolders,
+    refetch: refetchFolders,
     ...moreFolders
   } = useLevelFolders(scope, holdsFolders);
-  const { data: level, isLoading: isLoadingPages } = useQuery({
+  const {
+    data: level,
+    isLoadingError: havePagesFailed,
+    isLoading: isLoadingPages,
+    refetch: refetchPages,
+  } = useQuery({
     queryKey: [...CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY, 'level', scope],
     // Folders are mixed in with the articles here, so room is left for many of them.
     queryFn: () =>
@@ -161,7 +173,16 @@ export const usePageLevel = (
     articleCount,
     hasMoreArticles,
     hiddenFolderCount: Math.max(0, folderTotal - folders.length),
+    hasFailed: haveFoldersFailed || havePagesFailed,
     isLoading,
+    onRetry: () => {
+      if (haveFoldersFailed) {
+        void refetchFolders();
+      }
+      if (havePagesFailed) {
+        void refetchPages();
+      }
+    },
     ...moreFolders,
   };
 };

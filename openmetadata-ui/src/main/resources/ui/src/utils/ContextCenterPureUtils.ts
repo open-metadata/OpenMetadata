@@ -144,6 +144,9 @@ export const refreshArticleCountAndMenu = () => {
   });
 };
 
+const createPageName = (type: PageType) =>
+  `${type}_${cryptoRandomString({ length: 8, type: 'alphanumeric' })}`;
+
 interface ArticleStart {
   title?: string;
   /** Saved as a draft: nobody has published it yet. */
@@ -165,10 +168,7 @@ export const startArticle = async (
   const data: CreateKnowledgePage = {
     description: '',
     displayName: title,
-    name: `${PageType.ARTICLE}_${cryptoRandomString({
-      length: 8,
-      type: 'alphanumeric',
-    })}`,
+    name: createPageName(PageType.ARTICLE),
     owners: [{ id: userId, type: 'user' }],
     page: { publicationDate: new Date(), relatedArticles: [] },
     pageType: PageType.ARTICLE,
@@ -207,15 +207,18 @@ export const createArticleKnowledgePage = async (
   }
 };
 
-/** Creates a folder page: it only holds other pages, so it has no body. Throws on failure. */
+/**
+ * Creates a folder page: it only holds other pages, so it has no body. What a person calls it is
+ * its display name, since the name is part of the address of everything in it. Throws on failure.
+ */
 export const createFolderKnowledgePage = async (
-  name: string,
+  displayName: string,
   userId: string,
   placement: PagePlacement = {}
 ): Promise<KnowledgePage> => {
   const folder = await postKnowledgePage({
-    name,
-    displayName: name,
+    name: createPageName(PageType.FOLDER),
+    displayName,
     owners: [{ id: userId, type: 'user' }],
     page: {},
     pageType: PageType.FOLDER,
@@ -233,10 +236,7 @@ export const createQuickLinkKnowledgePage = async (
   placement: PagePlacement = {}
 ): Promise<KnowledgePage> => {
   const quickLink = await postKnowledgePage({
-    name: `${PageType.QUICK_LINK}_${cryptoRandomString({
-      length: 8,
-      type: 'alphanumeric',
-    })}`,
+    name: createPageName(PageType.QUICK_LINK),
     displayName: formData.displayName ?? '',
     description: formData.description,
     owners: userId ? [{ id: userId, type: 'user' }] : [],

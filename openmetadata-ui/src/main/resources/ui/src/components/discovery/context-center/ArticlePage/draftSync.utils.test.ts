@@ -21,6 +21,7 @@ const PUBLISHED = 'Refunds take five days.';
 const outdated = { response: { status: 412 } };
 const unreachable = { message: 'Network Error' };
 const gone = { response: { status: 404 } };
+const broken = { response: { status: 500 } };
 
 /** Behaves like the drafts API: it refuses a save that was not made from its latest state. */
 class FakeServer implements DraftServer {
@@ -28,6 +29,7 @@ class FakeServer implements DraftServer {
   public draft?: { content: string; revision: string; base: string };
   public isReachable = true;
   public isGone = false;
+  public isBroken = false;
   public savedTexts: string[] = [];
   private count = 0;
 
@@ -49,6 +51,9 @@ class FakeServer implements DraftServer {
     }
     if (this.isGone) {
       throw gone;
+    }
+    if (this.isBroken) {
+      throw broken;
     }
     if (revision !== this.draft?.revision) {
       throw outdated;
@@ -167,6 +172,39 @@ describe('DraftSync', () => {
 
     expect(sync.getSnapshot().saveState).toBe('refused');
     expect(local.read()?.content).toBe('Refunds');
+  });
+
+  it('says a save the server failed is not saved, rather than offline, and can be sent again', async () => {
+    const server = new FakeServer();
+    const local = createLocal();
+    const sync = await open(server, local);
+    server.isBroken = true;
+
+    sync.change('Refunds');
+    await jest.advanceTimersByTimeAsync(800);
+
+    expect(sync.getSnapshot().saveState).toBe('failed');
+    expect(local.read()?.content).toBe('Refunds');
+
+    server.isBroken = false;
+    await sync.flush();
+
+    expect(server.savedTexts).toEqual(['Refunds']);
+    expect(sync.getSnapshot().saveState).toBe('saved');
+  });
+
+  it('leaves no copy on the device of words that were typed and taken back', async () => {
+    const server = new FakeServer();
+    const local = createLocal();
+    const sync = await open(server, local);
+
+    sync.change(`${PUBLISHED} Or`);
+    sync.change(PUBLISHED);
+    await jest.advanceTimersByTimeAsync(800);
+
+    expect(local.read()).toBeUndefined();
+    expect(server.savedTexts).toEqual([]);
+    expect(sync.getSnapshot().saveState).toBe('saved');
   });
 
   it('saves at least every 3 seconds while typing goes on', async () => {

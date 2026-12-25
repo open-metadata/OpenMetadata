@@ -18,6 +18,7 @@ import static org.openmetadata.service.util.EntityUtil.getId;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -54,9 +55,11 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.authoring.CatalogItems;
+import org.openmetadata.service.authoring.ContentDraftService;
 import org.openmetadata.service.context.center.AiProviderHolder;
 import org.openmetadata.service.context.center.MemoryExtractionState;
 import org.openmetadata.service.context.center.MemorySourceLifecycle;
+import org.openmetadata.service.context.center.PageContextProcessingEngine;
 import org.openmetadata.service.context.center.PageContextProcessingEngineHolder;
 import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.llm.LLMClientHolder;
@@ -597,6 +600,12 @@ public class KnowledgePageRepository extends EntityRepository<Page> {
       throw new IllegalArgumentException(
           "The page this one is in is archived. Restore that page first.");
     }
+  }
+
+  /** A PUT to an archived page restores it as well. */
+  @Override
+  protected void validateBeforeRestore(Page original, Page updated) {
+    validateRestore(original.getId());
   }
 
   private static boolean isArchived(EntityReference page) {
@@ -1144,6 +1153,20 @@ public class KnowledgePageRepository extends EntityRepository<Page> {
 
     if (isArticleBodyChanged(original, updated)) {
       schedulePillExtraction(updated.getId());
+      PostCommitActionQueue.runOrDefer(() -> settleDraft(updated));
+    }
+  }
+
+  /**
+   * A draft that waited for approval becomes the article's text here, outside the request that
+   * published it. The write has committed, so nothing here may fail it.
+   */
+  private void settleDraft(Page published) {
+    try {
+      new ContentDraftService(daoCollection, Clock.systemUTC())
+          .settleIfPublished(KNOWLEDGE_PAGE_ENTITY, published.getId(), published.getDescription());
+    } catch (RuntimeException e) {
+      LOG.warn("Unable to settle the published draft of page {}", published.getId(), e);
     }
   }
 
@@ -1189,7 +1212,15 @@ public class KnowledgePageRepository extends EntityRepository<Page> {
   @Transaction
   protected void restoreAdditionalChildren(UUID pageId, String restoredBy) {
     memorySourceLifecycle().restoreExtractedMemories(pageId, KNOWLEDGE_PAGE_ENTITY);
-    PostCommitActionQueue.runOrDefer(() -> restoreFromSearch(find(pageId, Include.ALL)));
+    PostCommitActionQueue.runOrDefer(() -> resumeRestored(find(pageId, Include.ALL)));
+  }
+
+  /** Archiving cancelled the extraction a page was waiting for, and nothing else starts it again. */
+  private void resumeRestored(Page restored) {
+    restoreFromSearch(restored);
+    if (PageContextProcessingEngine.isInFlight(restored)) {
+      schedulePillExtraction(restored.getId());
+    }
   }
 
   @Override

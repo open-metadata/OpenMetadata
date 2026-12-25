@@ -124,6 +124,46 @@ describe('Pictures in an article', suiteTimeout(120_000), () => {
     await networkIdle();
   });
 
+  test('words typed while a picture uploads are saved without the unfinished picture', async () => {
+    let finish = () => {};
+    const uploaded = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const serveSlowly = () => {
+      serveUploads();
+      worker.use(
+        http.post('/api/v1/attachments/upload', async () => {
+          await uploaded;
+
+          return HttpResponse.json(
+            { id: ASSET_ID, url: ASSET_URL },
+            { status: 201 }
+          );
+        })
+      );
+    };
+    const { drafts } = await openArticle(ADMIN, ARTICLE, [], serveSlowly);
+    await dropOn(text().getByText('Drop an image'));
+    await userEvent.click(text().getByText('Before.'));
+    await moveCursor('{End}');
+    await userEvent.keyboard(' Now');
+
+    await expect
+      .poll(() => drafts.saves.at(-1)?.content, AUTOSAVE_WAIT)
+      .toContain('Before. Now');
+    expect(
+      drafts.saves.filter(({ content }) => content.includes('data-uploading'))
+    ).toEqual([]);
+
+    finish();
+
+    await expect
+      .poll(() => drafts.saves.at(-1)?.content, AUTOSAVE_WAIT)
+      .toContain(`data-url="${ASSET_URL}"`);
+
+    await networkIdle();
+  });
+
   test('without object storage it says why and leaves the words alone', async () => {
     await openArticle(ADMIN, ARTICLE, [], refuseUploads);
     await dropOn(text().getByText('Drop an image'));

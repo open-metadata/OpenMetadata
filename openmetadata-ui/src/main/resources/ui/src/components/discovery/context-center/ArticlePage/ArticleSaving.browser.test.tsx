@@ -105,6 +105,26 @@ describe(
         .toBe('<p>Refunds take three days.</p>');
     });
 
+    test('a draft with two edits to choose from cannot be published yet', async () => {
+      const { drafts } = await openArticle(ADMIN, ARTICLE);
+      const publish = page.getByTestId('publish-article');
+      await typeInArticle(' Really.');
+
+      await expect.element(publish, AUTOSAVE_WAIT).toBeEnabled();
+
+      drafts.saveElsewhere('<p>Refunds take two days.</p>');
+      await typeInArticle(' Yes.');
+
+      await expect
+        .element(page.getByTestId('my-text'), AUTOSAVE_WAIT)
+        .toBeVisible();
+      await expect.element(publish).toBeDisabled();
+
+      await userEvent.click(button('Use this one'));
+
+      await expect.element(publish).toBeEnabled();
+    });
+
     test('an article whose draft cannot be loaded says so instead of loading for ever', async () => {
       await goToArticle(ADMIN, ARTICLE, [], failContentDrafts);
 

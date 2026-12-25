@@ -1,7 +1,7 @@
 # Context Center content is written into its container's domain
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-24 (initial) · v2 2026-12-25 (data product moves; names that cannot be checked)
+- **Revisions:** v1 2026-12-24 (initial) · v2 2026-12-25 (data product moves; names that cannot be checked) · v3 2026-12-25 (generated folder names)
 - **Deciders:** Sriharsha Chintalapani
 - **Guard:** `KnowledgePageDomainIT`, `ContextFileDomainIT`, `ContainerSearchNamesTest`
 - **Related:** ADR:2026-10-21-domain-moves-are-authorized-in-the-write-pipeline,
@@ -44,3 +44,9 @@ Giving a domain to a folder that had none does not restrict what is already insi
 qualified name still contains the names of its containers, as it does for tables. A new kind of
 Context Center content must be added to `ContainerDomains`. Revisit if content without a domain
 should ever be hidden by default.
+
+## Amendment (v3, 2026-12-25)
+**An article folder gets a generated `name`**, as articles do, and what a person types is its
+`displayName`. The name is part of the fully qualified name of everything inside, so a typed one would
+put `?`, `#` and `/` into the address of each article, and tell a reader who may not view the folder what
+it is called. Folders made through the API keep the name they are given.

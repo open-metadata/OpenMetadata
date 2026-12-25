@@ -23,8 +23,10 @@ import { CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY } from '../../../../utils/Contex
 import { showErrorToast, showSuccessToast } from '../../../../utils/ToastUtils';
 import {
   getDomainPatch,
+  getIdsInside,
   getMovePatch,
   getTagPatch,
+  getTopmostArticles,
 } from './articleChanges.utils';
 
 interface ArticleBulkActionsOptions {
@@ -47,13 +49,14 @@ export const useArticleBulkActions = ({
   const entity = t('label.article-plural');
 
   const patchAll = async (
+    articles: KnowledgePage[],
     getPatch: (article: KnowledgePage) => Operation[],
     successKey: string,
     errorKey: string
   ) => {
     setIsApplying(true);
-    const changes = selected
-      .map(({ id }, index) => ({ id, patch: getPatch(selected[index]) }))
+    const changes = articles
+      .map((article) => ({ id: article.id, patch: getPatch(article) }))
       .filter(({ patch }) => patch.length > 0);
     const results = await Promise.allSettled(
       changes.map(({ id, patch }) => patchKnowledgePage(id, patch))
@@ -78,7 +81,10 @@ export const useArticleBulkActions = ({
   };
 
   const move = async (folder?: KnowledgePage) => {
-    const moved = await patchAll(
+    // What is under a moved article moves with it, and stays under it.
+    const topmost = getTopmostArticles(selected);
+    const movedIds = await patchAll(
+      topmost,
       (article) => getMovePatch(article, folder),
       'message.entity-moved-successfully',
       'server.move-entity-error'
@@ -87,11 +93,13 @@ export const useArticleBulkActions = ({
       !folderFqn ||
       folder?.fullyQualifiedName === folderFqn ||
       folder?.fullyQualifiedName.startsWith(`${folderFqn}.`);
-    onChanged(isStillInside ? [] : moved);
+    const moved = topmost.filter(({ id }) => movedIds.includes(id));
+    onChanged(isStillInside ? [] : getIdsInside(selected, moved));
   };
 
   const addTags = async (tags: TagLabel[]) => {
     await patchAll(
+      selected,
       (article) => getTagPatch(article, tags),
       'server.entity-updated-success',
       'server.entity-updating-error'
@@ -101,6 +109,7 @@ export const useArticleBulkActions = ({
 
   const setDomain = async (domain: EntityReference) => {
     await patchAll(
+      selected,
       (article) => getDomainPatch(article, domain),
       'server.entity-updated-success',
       'server.entity-updating-error'

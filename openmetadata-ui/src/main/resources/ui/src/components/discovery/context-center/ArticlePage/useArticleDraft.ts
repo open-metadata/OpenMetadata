@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { getEncodedFqn } from '../../../../utils/StringUtils';
 import { AxiosError } from 'axios';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { EntityType } from '../../../../enums/entity.enum';
@@ -47,7 +48,8 @@ const createServer = ({
   publish: (revision) => publishContentDraft(TYPE, id, revision),
   discard: () => discardContentDraft(TYPE, id),
   loadPublished: async () =>
-    (await getKnowledgePageByFqn(fullyQualifiedName)).description ?? '',
+    (await getKnowledgePageByFqn(getEncodedFqn(fullyQualifiedName)))
+      .description ?? '',
 });
 
 /** Loads the shared draft of an article for someone who may edit it, and keeps it saved. */

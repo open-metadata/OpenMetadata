@@ -104,8 +104,8 @@ public final class InlineReviewService {
   }
 
   /**
-   * Answers someone's own open comment: with a change to the same words, or, when it is about the
-   * whole text, with what the agent has to say about any of it.
+   * Answers someone's own open comment: with a change to the same words or a remark on them, or,
+   * when it is about the whole text, with what the agent has to say about any of it.
    */
   public List<InlineReview> answerAsAgent(
       String entityType, UUID entityId, UUID commentId, Reviewer asker, AgentEditor editor) {
@@ -134,20 +134,9 @@ public final class InlineReviewService {
 
   private static List<CreateInlineReview> ask(
       AgentEditor editor, InlineReview comment, String text) {
-    List<CreateInlineReview> answers;
-    if (DraftReviews.isOnWholeText(comment)) {
-      answers = editor.review(comment.getMessage(), text);
-    } else {
-      AgentEditor.Edit edit = editor.edit(comment.getMessage(), comment.getAnchor(), text);
-      answers =
-          List.of(
-              new CreateInlineReview()
-                  .withKind(InlineReviewKind.SUGGESTION)
-                  .withAnchor(comment.getAnchor())
-                  .withReplacement(edit.replacement())
-                  .withMessage(edit.reason()));
-    }
-    return answers;
+    return DraftReviews.isOnWholeText(comment)
+        ? editor.review(comment.getMessage(), text)
+        : List.of(editor.edit(comment.getMessage(), comment.getAnchor(), text));
   }
 
   private static void requireAnswerable(InlineReview comment, Reviewer asker) {

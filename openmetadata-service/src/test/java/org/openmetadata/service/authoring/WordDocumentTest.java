@@ -34,6 +34,7 @@ import org.jsoup.Jsoup;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.api.data.ImportedArticle;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTAbstractNum;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTStyle;
@@ -86,6 +87,22 @@ class WordDocumentTest {
     ImportedArticle article = read(text.written());
 
     assertEquals(compact(text.html()), compact(article.getContent()));
+  }
+
+  /** A file can name any level, and each one would become an element. */
+  @ParameterizedTest
+  @ValueSource(ints = {9, 100_000_000, Integer.MAX_VALUE})
+  void aListIsNoDeeperThanWordAllows(int level) throws IOException {
+    ImportedArticle article = read(document -> writeItemAt(document, BigInteger.valueOf(level)));
+
+    assertEquals(9, Jsoup.parseBodyFragment(article.getContent()).select("ul, ol").size());
+  }
+
+  @Test
+  void aListItemAboveTheTopLevelIsAtTheTopLevel() throws IOException {
+    ImportedArticle article = read(document -> writeItemAt(document, BigInteger.valueOf(-1)));
+
+    assertEquals(1, Jsoup.parseBodyFragment(article.getContent()).select("ul, ol").size());
   }
 
   @Test
@@ -161,6 +178,13 @@ class WordDocumentTest {
     var level = bullets.addNewLvl();
     level.setIlvl(depth);
     level.addNewNumFmt().setVal(STNumberFormat.BULLET);
+  }
+
+  private static void writeItemAt(XWPFDocument document, BigInteger level) {
+    XWPFParagraph item = document.createParagraph();
+    item.setNumID(BigInteger.ONE);
+    item.setNumILvl(level);
+    item.createRun().setText("Deep");
   }
 
   private static void writeItem(XWPFDocument document, BigInteger list, int depth, String text) {

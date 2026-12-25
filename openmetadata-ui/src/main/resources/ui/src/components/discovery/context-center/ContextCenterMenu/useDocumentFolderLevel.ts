@@ -41,7 +41,12 @@ export const useDocumentFolderLevel = (
 ) => {
   const [folderLimit, setFolderLimit] = useState(FOLDER_PAGE_SIZE);
 
-  const { data: folderPage, isLoading: isLoadingFolders } = useQuery({
+  const {
+    data: folderPage,
+    isLoadingError: haveFoldersFailed,
+    isLoading: isLoadingFolders,
+    refetch: refetchFolders,
+  } = useQuery({
     queryKey: [
       ...CONTEXT_CENTER_MENU_DOCUMENTS_QUERY_KEY,
       'folders',
@@ -58,7 +63,12 @@ export const useDocumentFolderLevel = (
     placeholderData: (previous) => previous,
   });
 
-  const { data: filePage, isLoading: isLoadingFiles } = useQuery({
+  const {
+    data: filePage,
+    isLoadingError: haveFilesFailed,
+    isLoading: isLoadingFiles,
+    refetch: refetchFiles,
+  } = useQuery({
     queryKey: [...CONTEXT_CENTER_MENU_DOCUMENTS_QUERY_KEY, 'files', folderId],
     queryFn: () => listContextFiles({ folderId, limit: MENU_FILES_SIZE }),
     enabled: Boolean(folderId),
@@ -74,7 +84,16 @@ export const useDocumentFolderLevel = (
     fileTotal,
     hasMoreFiles: fileTotal > files.length,
     hasMoreFolders: Boolean(folderPage?.paging.after),
+    hasFailed: haveFoldersFailed || haveFilesFailed,
     isLoading: isLoadingFolders || isLoadingFiles,
+    onRetry: () => {
+      if (haveFoldersFailed) {
+        void refetchFolders();
+      }
+      if (haveFilesFailed) {
+        void refetchFiles();
+      }
+    },
     showMoreFolders: useCallback(
       () => setFolderLimit((limit) => limit + FOLDER_PAGE_SIZE),
       []

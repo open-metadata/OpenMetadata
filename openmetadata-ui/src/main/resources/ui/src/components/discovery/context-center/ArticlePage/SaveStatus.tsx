@@ -21,6 +21,7 @@ import { useTranslation } from 'react-i18next';
 import { formatDateTime } from '../../../../utils/date-time/DateTimeUtils';
 import { ARTICLE_BUTTON, ARTICLE_STYLES } from './ArticlePage.styles';
 import { ArticleSaveStatus } from './ArticlePage.types';
+import { DraftSaveState } from './draftSync.types';
 
 interface SaveStatusProps {
   status: ArticleSaveStatus;
@@ -33,6 +34,7 @@ const LABEL_KEYS = {
   saving: 'label.saving-ellipsis',
   offline: 'label.offline-kept-on-this-device',
   refused: 'label.not-saved',
+  failed: 'label.not-saved',
   conflict: 'label.two-edits-to-the-same-text',
 } as const;
 
@@ -41,11 +43,17 @@ const EXPLANATION_KEYS = {
   saving: 'message.article-saving',
   offline: 'message.article-offline',
   refused: 'message.article-not-saved',
+  failed: 'message.article-save-failed',
   conflict: 'message.article-two-edits',
 } as const;
 
+interface SaveStatusKeys {
+  label: string;
+  explanation: string;
+}
+
 /** What to say while the only copy of new text is the open page. */
-const NOT_KEPT_KEYS = {
+const NOT_KEPT_KEYS: Partial<Record<DraftSaveState, SaveStatusKeys>> = {
   saving: {
     label: 'label.saving-ellipsis',
     explanation: 'message.article-only-in-this-page',
@@ -54,12 +62,25 @@ const NOT_KEPT_KEYS = {
     label: 'label.offline-not-saved',
     explanation: 'message.article-only-in-this-page',
   },
-} as const;
+  failed: {
+    label: 'label.not-saved',
+    explanation: 'message.article-only-in-this-page',
+  },
+};
 
-const getKeys = ({ state, isKeptOnDevice }: ArticleSaveStatus) =>
-  !isKeptOnDevice && (state === 'saving' || state === 'offline')
-    ? NOT_KEPT_KEYS[state]
-    : { label: LABEL_KEYS[state], explanation: EXPLANATION_KEYS[state] };
+const getKeys = ({
+  state,
+  isKeptOnDevice,
+}: ArticleSaveStatus): SaveStatusKeys => {
+  const notKept = isKeptOnDevice ? undefined : NOT_KEPT_KEYS[state];
+
+  return (
+    notKept ?? {
+      label: LABEL_KEYS[state],
+      explanation: EXPLANATION_KEYS[state],
+    }
+  );
+};
 
 /** The saved state beside the breadcrumb; opening it explains where the text is. */
 const SaveStatus: FC<SaveStatusProps> = ({
@@ -70,7 +91,7 @@ const SaveStatus: FC<SaveStatusProps> = ({
   const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
   const keys = getKeys(status);
-  const isUnsent = status.state === 'offline' || status.state === 'refused';
+  const isUnsent = ['offline', 'refused', 'failed'].includes(status.state);
   const needsAttention = isUnsent || status.state === 'conflict';
   const Icon = isUnsent ? ArticleOffline : ArticleSaved;
 

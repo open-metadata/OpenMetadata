@@ -71,6 +71,9 @@ class KnowledgePageDomainIT {
   private static final String TOP_LEVEL = PAGES + "/search/hierarchy?limit=1000";
   private static final Duration INDEXED_WITHIN = Duration.ofSeconds(60);
   private static final Duration INDEX_POLL = Duration.ofSeconds(1);
+  private static final String GROUPED_BY_FOLDER =
+      "v1/search/aggregate?index=page&field=parent.displayName.keyword";
+  private static final int OK = 200;
   private static final int FORBIDDEN = 403;
 
   @Test
@@ -277,6 +280,15 @@ class KnowledgePageDomainIT {
     assertNull(latestListed(member, open).getParent());
   }
 
+  /** A group is a name without the document it came from, so it cannot be left out afterwards. */
+  @Test
+  void onlyAReaderOfEveryFolderGroupsArticlesByTheirFoldersName(TestNamespace ns) {
+    RestClient member = domainOnlyUser(ns, "member", List.of(createDomain(ns, "finance")));
+
+    assertEquals(FORBIDDEN, statusOf(member, GROUPED_BY_FOLDER));
+    assertEquals(OK, statusOf(RestClient.admin(), GROUPED_BY_FOLDER));
+  }
+
   @Test
   void aMovedArticleDropsADataProductOfTheDomainItLeft(TestNamespace ns) throws Exception {
     RestClient admin = RestClient.admin();
@@ -311,6 +323,12 @@ class KnowledgePageDomainIT {
 
     assertEquals(Set.of(retail.getId()), domainIds(admin, folder));
     assertEquals(Set.of(retail.getId()), domainIds(admin, article));
+  }
+
+  private static int statusOf(RestClient rest, String path) {
+    try (Response response = rest.rawGet(path)) {
+      return response.getStatus();
+    }
   }
 
   private static DataProduct createDataProduct(TestNamespace ns, String name, Domain domain) {

@@ -67,7 +67,8 @@ export const useArticleArchive = (
     );
   };
 
-  const archive = async (articles: KnowledgePage[]) => {
+  /** The undo is a restore, which asks for more rights than archiving. */
+  const archive = async (articles: KnowledgePage[], canUndo: boolean) => {
     const archived = await applyToAll(articles, (id) =>
       deleteKnowledgePage(id, true, false)
     );
@@ -76,17 +77,19 @@ export const useArticleArchive = (
       const key = toast.success(
         <>
           {t('message.articles-moved-to-archive', { count: archived.length })}{' '}
-          <Button
-            className="tw:ml-2"
-            color="link-color"
-            data-testid="undo-archive"
-            size="sm"
-            onClick={() => {
-              toast.dismiss(key);
-              void undo(archived);
-            }}>
-            {t('label.undo')}
-          </Button>
+          {canUndo && (
+            <Button
+              className="tw:ml-2"
+              color="link-color"
+              data-testid="undo-archive"
+              size="sm"
+              onClick={() => {
+                toast.dismiss(key);
+                void undo(archived);
+              }}>
+              {t('label.undo')}
+            </Button>
+          )}
         </>,
         { timeout: UNDO_TIMEOUT_MS }
       );

@@ -24,7 +24,6 @@ import org.openmetadata.schema.entity.feed.InlineReviewKind;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.llm.LLMClientHolder;
 import org.openmetadata.service.llm.LLMCompletionClient;
-import org.openmetadata.service.llm.LLMCompletionException;
 
 /** Asks the language model for new words for one passage of a text, or for a review of it all. */
 public record AgentEditor(LLMCompletionClient model) {
@@ -41,6 +40,7 @@ public record AgentEditor(LLMCompletionClient model) {
       the article gives.
       """;
 
+  private static final String NO_CHANGE = "I have no better words for this.";
   private static final int MAX_REMARKS = 10;
   private static final String NOTHING_FOUND =
       "I read the whole article and found nothing to change.";
@@ -68,7 +68,7 @@ public record AgentEditor(LLMCompletionClient model) {
   private record ReviewQuestion(String request, String article) {}
 
   /** What the model proposes: the new words, and why. */
-  record Edit(String replacement, String reason) {}
+  private record Edit(String replacement, String reason) {}
 
   private record Question(
       String request, String passage, String before, String after, String article) {}
@@ -80,17 +80,18 @@ public record AgentEditor(LLMCompletionClient model) {
     return new AgentEditor(LLMClientHolder.get());
   }
 
-  Edit edit(String request, InlineReviewAnchor passage, String html) {
+  /** A change to the words of {@code passage}, or a comment when the model has none. */
+  CreateInlineReview edit(String request, InlineReviewAnchor passage, String html) {
     Question question =
         new Question(
             request, passage.getQuote(), passage.getPrefix(), passage.getSuffix(), articleOf(html));
     List<Edit> edits =
         model.completeStructured(INSTRUCTIONS, JsonUtils.pojoToJson(question), Edit.class);
     Edit edit = edits.isEmpty() ? new Edit(null, null) : edits.getFirst();
-    if (edit.replacement() == null || edit.replacement().equals(passage.getQuote())) {
-      throw new LLMCompletionException("The agent proposed no change to this text");
-    }
-    return nullOrEmpty(edit.reason()) ? new Edit(edit.replacement(), request) : edit;
+    boolean isChange = isChange(edit.replacement(), passage);
+    String unexplained = isChange ? request : NO_CHANGE;
+    return onWords(
+        passage, edit.replacement(), nullOrEmpty(edit.reason()) ? unexplained : edit.reason());
   }
 
   /** The comments and suggestions the model has on the whole text; at least one. */
@@ -117,12 +118,16 @@ public record AgentEditor(LLMCompletionClient model) {
 
   private static CreateInlineReview onWords(
       InlineReviewAnchor place, String replacement, String reason) {
-    boolean isChange = replacement != null && !replacement.equals(place.getQuote());
+    boolean isChange = isChange(replacement, place);
     return new CreateInlineReview()
         .withKind(isChange ? InlineReviewKind.SUGGESTION : InlineReviewKind.COMMENT)
         .withAnchor(place)
         .withReplacement(isChange ? replacement : null)
         .withMessage(reason);
+  }
+
+  private static boolean isChange(String replacement, InlineReviewAnchor place) {
+    return replacement != null && !replacement.equals(place.getQuote());
   }
 
   private static CreateInlineReview onWholeText(String message) {

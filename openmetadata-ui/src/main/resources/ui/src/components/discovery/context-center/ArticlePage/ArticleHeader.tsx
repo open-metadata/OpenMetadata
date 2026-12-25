@@ -179,6 +179,7 @@ const ArticleHeader: FC<ArticleHeaderProps> = ({
         <button
           className={ARTICLE_BUTTON.main}
           data-testid="publish-article"
+          disabled={saveStatus.state === 'conflict'}
           type="button"
           onClick={onPublish}>
           {t('label.publish-version', { version: nextVersion })}

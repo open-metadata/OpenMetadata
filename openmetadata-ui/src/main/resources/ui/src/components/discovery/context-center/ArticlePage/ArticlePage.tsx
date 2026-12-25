@@ -71,6 +71,7 @@ const ArticlePage: FC<{ fqn: string }> = ({ fqn }) => {
     canEditTitle,
     canPublish,
     canDelete,
+    canRestore,
   } = useArticle({
     fqn,
     onFolderOpened: showFolder,
@@ -147,6 +148,7 @@ const ArticlePage: FC<{ fqn: string }> = ({ fqn }) => {
       canEditStatus={canEditStatus}
       canEditTitle={canEditTitle}
       canPublish={canPublish}
+      canRestore={canRestore}
       key={article.id}
       snapshot={snapshot}
       sync={sync}

@@ -68,3 +68,16 @@ export const getTopmostArticles = (articles: KnowledgePage[]) =>
         fullyQualifiedName.startsWith(`${other.fullyQualifiedName}.`)
       )
   );
+
+/** The ids of the articles that are among the given ones or somewhere under them. */
+export const getIdsInside = (
+  articles: KnowledgePage[],
+  tops: KnowledgePage[]
+): string[] =>
+  articles
+    .filter(({ fullyQualifiedName }) =>
+      tops.some((top) =>
+        `${fullyQualifiedName}.`.startsWith(`${top.fullyQualifiedName}.`)
+      )
+    )
+    .map(({ id }) => id);

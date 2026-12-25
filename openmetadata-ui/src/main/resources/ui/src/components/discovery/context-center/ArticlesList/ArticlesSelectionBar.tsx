@@ -120,7 +120,7 @@ const ArticlesSelectionBar: FC<ArticlesSelectionBarProps> = ({
         data-testid="bulk-archive-articles"
         disabled={!canDelete || isBusy}
         type="button"
-        onClick={() => void archive(selected)}>
+        onClick={() => void archive(selected, canMove)}>
         <ArticleArchived size={15} />
         {t('label.archive')}
       </button>
