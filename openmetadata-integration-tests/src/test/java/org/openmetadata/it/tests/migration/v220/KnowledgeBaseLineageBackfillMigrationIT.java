@@ -1,6 +1,7 @@
 package org.openmetadata.it.tests.migration.v220;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.List;
 import java.util.Map;
@@ -8,6 +9,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.jdbi.v3.core.Handle;
+import org.jdbi.v3.core.JdbiException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -127,6 +129,35 @@ class KnowledgeBaseLineageBackfillMigrationIT {
         });
   }
 
+  /** A retry adds no edge that is already stored, so kept edges would never be counted. */
+  @Test
+  void aFailedRecountKeepsNoEdges(TestNamespace ns) {
+    Domain domain = domain(ns, "sources");
+    DataProduct documents = dataProduct(ns, "documents", domain);
+    String schema = DatabaseSchemaTestFactory.createSimple(ns).getFullyQualifiedName();
+    Table policies = table(ns, schema, "policies", domain, documents);
+    String application = UUID.randomUUID().toString();
+
+    ScratchDatabase.withDatabase(
+        scratch -> {
+          ScratchTables.create(scratch, RELATIONSHIPS, APPLICATIONS, TABLES);
+          copy(scratch, TABLES, "id", policies);
+          storeApplication(
+              scratch,
+              application,
+              "[{\"id\":\"%s\",\"type\":\"table\"}]".formatted(policies.getId()));
+
+          assertThrows(
+              JdbiException.class,
+              () -> KnowledgeBaseLineageBackfill.migrate(scratch, ScratchDatabase.dialect()),
+              "the recount has no data product table to read");
+          assertEquals(0, storedRelationships(scratch));
+
+          ScratchTables.create(scratch, DATA_PRODUCTS);
+          assertEquals(1, KnowledgeBaseLineageBackfill.migrate(scratch, ScratchDatabase.dialect()));
+        });
+  }
+
   @Test
   void anEntryThatNamesNoAssetGetsNoEdge() {
     String id = UUID.randomUUID().toString();
@@ -144,13 +175,15 @@ class KnowledgeBaseLineageBackfillMigrationIT {
 
           assertEquals(0, KnowledgeBaseLineageBackfill.migrate(scratch, ScratchDatabase.dialect()));
 
-          assertEquals(
-              0,
-              scratch
-                  .createQuery("SELECT COUNT(*) FROM entity_relationship")
-                  .mapTo(Integer.class)
-                  .one());
+          assertEquals(0, storedRelationships(scratch));
         });
+  }
+
+  private static int storedRelationships(Handle scratch) {
+    return scratch
+        .createQuery("SELECT COUNT(*) FROM entity_relationship")
+        .mapTo(Integer.class)
+        .one();
   }
 
   private static void storeApplication(Handle scratch, String id, String knowledgeBases) {

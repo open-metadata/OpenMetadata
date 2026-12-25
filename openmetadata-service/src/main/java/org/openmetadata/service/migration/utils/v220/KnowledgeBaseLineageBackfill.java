@@ -93,16 +93,25 @@ public final class KnowledgeBaseLineageBackfill {
 
   /** Adds the missing edges, recounts the rollups they belong to and returns how many it added. */
   public static int migrate(final Handle handle, final ConnectionType database) {
-    final int added =
-        IdBatches.fold(
-            handle, APPLICATION_TABLE, 0, (total, ids) -> total + backfill(handle, database, ids));
+    // One transaction: a retry finds stored edges and adds none, so edges kept from a run whose
+    // recount failed would never be counted.
+    final int added = handle.inTransaction(transaction -> addAndRecount(transaction, database));
     LOG.info("Backfilled knowledge base lineage: {} edges added", added);
     if (added > 0) {
-      DomainLineageRebuild.rebuild(handle.attach(CollectionDAO.class));
-      DataProductLineageRebuild.rebuildAll(handle, database);
       LOG.info(
           "Run `./bootstrap/openmetadata-ops.sh reindex --force --entities=aiApplication` so the"
               + " lineage views read the added knowledge base edges.");
+    }
+    return added;
+  }
+
+  private static int addAndRecount(final Handle handle, final ConnectionType database) {
+    final int added =
+        IdBatches.fold(
+            handle, APPLICATION_TABLE, 0, (total, ids) -> total + backfill(handle, database, ids));
+    if (added > 0) {
+      DomainLineageRebuild.rebuild(handle.attach(CollectionDAO.class));
+      DataProductLineageRebuild.rebuildAll(handle, database);
     }
     return added;
   }
