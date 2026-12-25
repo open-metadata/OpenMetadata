@@ -30,6 +30,9 @@ from metadata.generated.schema.entity.services.connections.dashboard.qlikSenseCo
 from metadata.generated.schema.entity.services.connections.database.cassandraConnection import (
     CassandraConnection,
 )
+from metadata.generated.schema.entity.services.connections.database.cloudberryConnection import (
+    CloudberryConnection,
+)
 from metadata.generated.schema.entity.services.connections.database.db2Connection import (
     Db2Connection,
 )
@@ -206,9 +209,10 @@ class SSLManager:
     @setup_ssl.register(PostgresConnection)
     @setup_ssl.register(RedshiftConnection)
     @setup_ssl.register(GreenplumConnection)
+    @setup_ssl.register(CloudberryConnection)
     def _(self, connection):
         connection = cast(
-            PostgresConnection | RedshiftConnection | GreenplumConnection,  # noqa: TC006
+            PostgresConnection | RedshiftConnection | GreenplumConnection | CloudberryConnection,  # noqa: TC006
             connection,
         )
 
@@ -535,7 +539,7 @@ def _(connection, *args, **kwargs):
 @check_ssl_and_init.register(GreenplumConnection)
 def _(connection):
     connection = cast(
-        PostgresConnection | RedshiftConnection | GreenplumConnection,  # noqa: TC006
+        PostgresConnection | RedshiftConnection | GreenplumConnection | CloudberryConnection,  # noqa: TC006
         connection,
     )
     # Previously only caCertificate was extracted, causing sslCertificate and sslKey
@@ -549,6 +553,14 @@ def _(connection):
             key=ssl.root.sslKey if ssl else None,
         )
     return None
+
+
+@check_ssl_and_init.register(CloudberryConnection)
+def _(connection):
+    from metadata.ingestion.source.database.cloudberry.connection import validate_ssl_config
+
+    validate_ssl_config(connection)
+    return check_ssl_and_init.dispatch(PostgresConnection)(connection)
 
 
 @check_ssl_and_init.register(CassandraConnection)
@@ -594,6 +606,9 @@ def _(connection):
 
 
 def get_ssl_connection(service_config):
+    if isinstance(service_config, CloudberryConnection):
+        # Its connection owner must propagate TLS errors instead of falling back to an unconfigured engine.
+        return get_connection(service_config)
     try:
         # To be cleaned up as part of https://github.com/open-metadata/OpenMetadata/issues/15913
         ssl_manager: SSLManager = check_ssl_and_init(service_config)

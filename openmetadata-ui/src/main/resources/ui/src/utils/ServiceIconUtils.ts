@@ -18,6 +18,7 @@ import burstiq from '../assets/img/service-icon-burstiq.webp';
 import cassandra from '../assets/img/service-icon-cassandra.webp';
 import clickhouse from '../assets/img/service-icon-clickhouse.webp';
 import clickzetta from '../assets/img/service-icon-clickzetta.webp';
+import cloudberry from '../assets/img/service-icon-cloudberry.png';
 import cockroach from '../assets/img/service-icon-cockroach.webp';
 import couchbase from '../assets/img/service-icon-couchbase.webp';
 import customdashboard from '../assets/img/service-icon-custom-dashboard.webp';
@@ -191,6 +192,7 @@ const SERVICE_ICON_LOADERS: Record<string, string> = {
   cassandra: cassandra,
   couchbase: couchbase,
   greenplum: greenplum,
+  cloudberry: cloudberry,
   teradata: teradata,
   cockroach: cockroach,
   timescale: timescale,
