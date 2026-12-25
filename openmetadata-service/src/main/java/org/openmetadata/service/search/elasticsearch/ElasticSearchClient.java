@@ -536,6 +536,16 @@ public class ElasticSearchClient implements SearchClient {
   }
 
   @Override
+  public void invalidateLineageCacheAfterDelete() {
+    ESLineageGraphBuilder builder = lineageGraphBuilder;
+    if (builder != null) {
+      builder.invalidateLineageCacheAfterDelete();
+    } else {
+      RedisLineageGraphCache.invalidateEveryRootShared();
+    }
+  }
+
+  @Override
   public void invalidateLineageCache(String fqn) {
     ESLineageGraphBuilder builder = lineageGraphBuilder;
     if (builder != null) {

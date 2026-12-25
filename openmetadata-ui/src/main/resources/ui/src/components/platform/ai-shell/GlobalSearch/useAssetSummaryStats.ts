@@ -51,7 +51,14 @@ export const useAssetSummaryStats = (
     let isCurrent = true;
 
     Promise.allSettled([
-      queryClient.fetchQuery(lineagePagingQuery({ fqn, type: entityType })),
+      queryClient.fetchQuery(
+        lineagePagingQuery({
+          fqn,
+          type: entityType,
+          upstreamDepth: 1,
+          downstreamDepth: 1,
+        })
+      ),
       hasColumns
         ? getListTestCaseIncidentStatus({
             originEntityFQN: fqn,

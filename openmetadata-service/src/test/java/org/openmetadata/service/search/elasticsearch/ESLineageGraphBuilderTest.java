@@ -18,8 +18,9 @@ import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
-import static org.openmetadata.service.Entity.FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD;
+import static org.openmetadata.service.search.SearchClient.FQN_FIELD;
 import static org.openmetadata.service.search.SearchClient.GLOBAL_SEARCH_ALIAS;
+import static org.openmetadata.service.search.SearchUtils.DOWNSTREAM_NODE_KEY;
 
 import com.nimbusds.jose.util.Pair;
 import es.co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -32,6 +33,7 @@ import java.io.IOException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -55,7 +57,6 @@ import org.openmetadata.service.cache.CacheConfig;
 import org.openmetadata.service.cache.InMemoryCacheProvider;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.search.SearchRepository;
-import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
 import org.openmetadata.service.search.lineage.LineageGraphConfiguration;
 import org.openmetadata.service.search.lineage.LineageQueryContext;
 import org.openmetadata.service.search.lineage.LineageVisibility;
@@ -134,6 +135,38 @@ class ESLineageGraphBuilderTest {
 
       assertEquals(500, error.getResponse().getStatus());
       assertFalse(error instanceof MissingLineageEntityException);
+    }
+  }
+
+  /** A timed-out search would hand back partial hits, which a cached walk would keep. */
+  @Test
+  void aTimedOutHopOrDocumentReadFailsInsteadOfReturningPartialHits() throws IOException {
+    try (final MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      stubRootRepository(entity);
+      final SearchResponse<JsonData> timeout =
+          new SearchResponse.Builder<JsonData>()
+              .took(1)
+              .timedOut(true)
+              .shards(shards -> shards.total(1).successful(1).failed(0))
+              .hits(hits -> hits.hits(List.of()))
+              .build();
+      when(esClient.search(any(SearchRequest.class), eq(JsonData.class))).thenReturn(timeout);
+      final ESLineageGraphBuilder builder = new ESLineageGraphBuilder(esClient);
+
+      assertThrows(
+          SearchException.class,
+          () ->
+              builder.walkHop(
+                  LineageDirection.DOWNSTREAM,
+                  Map.of(DOWNSTREAM_NODE_KEY, Set.of("hash")),
+                  null,
+                  false,
+                  List.of(FQN_FIELD)));
+      assertThrows(
+          SearchException.class,
+          () -> builder.documentsById(Set.of(UUID.randomUUID().toString()), List.of(), null));
+      assertThrows(
+          SearchException.class, () -> builder.documentsByHash(Set.of("hash"), List.of(), null));
     }
   }
 
@@ -1066,10 +1099,6 @@ class ESLineageGraphBuilderTest {
                       anyList()))
           .thenReturn(rootDoc);
 
-      Hit<JsonData> mockHit = (Hit<JsonData>) Mockito.mock(Hit.class);
-      JsonData mockJsonData = Mockito.mock(JsonData.class);
-      when(mockHit.source()).thenReturn(mockJsonData);
-
       Map<String, Object> downstreamDoc = new HashMap<>();
       downstreamDoc.put("fullyQualifiedName", DOWNSTREAM_FQN);
       downstreamDoc.put("entityType", "table");
@@ -1078,7 +1107,8 @@ class ESLineageGraphBuilderTest {
       esUtilsMock.when(() -> EsUtils.jsonDataToMap(any(JsonData.class))).thenReturn(downstreamDoc);
 
       stubEsClientSearch();
-      when(hitsMetadata.hits()).thenReturn(List.of(mockHit), List.of());
+      Hit<JsonData> mockHit = hitFor(new HashMap<>(), downstreamDoc);
+      when(hitsMetadata.hits()).thenReturn(List.of(mockHit));
 
       esUtilsMock
           .when(
@@ -1155,15 +1185,10 @@ class ESLineageGraphBuilderTest {
                       anyList()))
           .thenReturn(rootDoc);
 
-      JsonData jsonA = Mockito.mock(JsonData.class);
-      JsonData jsonB = Mockito.mock(JsonData.class);
-      JsonData jsonC = Mockito.mock(JsonData.class);
-      Hit<JsonData> hitA = (Hit<JsonData>) Mockito.mock(Hit.class);
-      Hit<JsonData> hitB = (Hit<JsonData>) Mockito.mock(Hit.class);
-      Hit<JsonData> hitC = (Hit<JsonData>) Mockito.mock(Hit.class);
-      when(hitA.source()).thenReturn(jsonA);
-      when(hitB.source()).thenReturn(jsonB);
-      when(hitC.source()).thenReturn(jsonC);
+      Map<JsonData, Map<String, Object>> docs = new HashMap<>();
+      Hit<JsonData> hitA = hitFor(docs, docA);
+      Hit<JsonData> hitB = hitFor(docs, docB);
+      Hit<JsonData> hitC = hitFor(docs, docC);
 
       stubEsClientSearch();
       // The walk and the page load both see all three; sorting orders them a, b, c
@@ -1172,20 +1197,7 @@ class ESLineageGraphBuilderTest {
 
       esUtilsMock
           .when(() -> EsUtils.jsonDataToMap(any(JsonData.class)))
-          .thenAnswer(
-              invocation -> {
-                JsonData jsonData = invocation.getArgument(0);
-                if (jsonData == jsonA) {
-                  return docA;
-                }
-                if (jsonData == jsonB) {
-                  return docB;
-                }
-                if (jsonData == jsonC) {
-                  return docC;
-                }
-                return Map.of();
-              });
+          .thenAnswer(invocation -> docs.getOrDefault(invocation.getArgument(0), Map.of()));
 
       lineageUtilMock
           .when(() -> LineageUtil.replaceWithEntityLevelTagsBatch(anyList()))
@@ -1424,8 +1436,10 @@ class ESLineageGraphBuilderTest {
           List.of(
               hitFor(docs, entityDoc(hidden, List.of(lineageEdge(ROOT_FQN, hidden)))),
               hitFor(docs, entityDoc(a, List.of(lineageEdge(ROOT_FQN, a)))));
+      // Each hop answers what its search matches: the documents with an edge from the frontier.
+      // hidden is not counted, so it never joins the frontier and leaf is first reached from b.
       List<Hit<JsonData>> secondHop =
-          List.of(hitFor(docs, leafDoc), hitFor(docs, entityDoc(b, List.of(lineageEdge(a, b)))));
+          List.of(hitFor(docs, entityDoc(b, List.of(lineageEdge(a, b)))));
       List<Hit<JsonData>> thirdHop = List.of(hitFor(docs, leafDoc));
       utilsMock
           .when(() -> EsUtils.jsonDataToMap(any(JsonData.class)))
@@ -1671,17 +1685,14 @@ class ESLineageGraphBuilderTest {
           Mockito.atLeastOnce());
       int pageCall =
           keys.getAllValues()
-              .indexOf(
-                  Map.of(
-                      FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD,
-                      Set.of(
-                          FullyQualifiedName.buildHash(fqnB), FullyQualifiedName.buildHash(fqnC))));
-      assertTrue(pageCall >= 0, "one request loads exactly the page's two documents");
+              .indexOf(Map.of("_id", Set.of(idOf(fqnB).toString(), idOf(fqnC).toString())));
+      assertTrue(pageCall >= 0, "one request loads exactly the page's two documents, by id");
       assertEquals(List.of(), includes.getAllValues().get(pageCall), "with the caller's fields");
       assertEquals(
-          AbstractLineageGraphBuilder.LINEAGE_WALK_FIELDS,
+          List.of("fullyQualifiedName", "id", "entityType"),
           includes.getAllValues().get(0),
-          "the walk reads only what finds the next level");
+          "a downstream hop's search already matched an edge from the frontier, so it reads only"
+              + " which entity each hit is");
       assertTrue(
           ((Map<String, Object>) result.getNodes().get(fqnB).getEntity()).containsKey("columns"),
           "a page node is the whole document, not the walk's");
@@ -1693,10 +1704,9 @@ class ESLineageGraphBuilderTest {
   private static Hit<JsonData> hitFor(
       Map<JsonData, Map<String, Object>> docs, Map<String, Object> doc) {
     JsonData json = Mockito.mock(JsonData.class);
-    Hit<JsonData> hit = Mockito.mock(Hit.class);
-    when(hit.source()).thenReturn(json);
     docs.put(json, doc);
-    return hit;
+    return Hit.of(
+        hit -> hit.index("global_search").id(Objects.toString(doc.get("id"), null)).source(json));
   }
 
   @SuppressWarnings("unchecked")
@@ -1732,29 +1742,15 @@ class ESLineageGraphBuilderTest {
                       anyList()))
           .thenReturn(rootDoc, docA, docB);
 
-      JsonData jsonA = Mockito.mock(JsonData.class);
-      JsonData jsonB = Mockito.mock(JsonData.class);
-      Hit<JsonData> hitA = (Hit<JsonData>) Mockito.mock(Hit.class);
-      Hit<JsonData> hitB = (Hit<JsonData>) Mockito.mock(Hit.class);
-      when(hitA.source()).thenReturn(jsonA);
-      when(hitB.source()).thenReturn(jsonB);
-
       stubEsClientSearch();
-      when(hitsMetadata.hits()).thenReturn(List.of(hitA, hitB), List.of());
+      Map<JsonData, Map<String, Object>> docs = new HashMap<>();
+      Hit<JsonData> hitA = hitFor(docs, docA);
+      Hit<JsonData> hitB = hitFor(docs, docB);
+      when(hitsMetadata.hits()).thenReturn(List.of(hitA, hitB));
 
       esUtilsMock
           .when(() -> EsUtils.jsonDataToMap(any(JsonData.class)))
-          .thenAnswer(
-              invocation -> {
-                JsonData jsonData = invocation.getArgument(0);
-                if (jsonData == jsonA) {
-                  return docA;
-                }
-                if (jsonData == jsonB) {
-                  return docB;
-                }
-                return Map.of();
-              });
+          .thenAnswer(invocation -> docs.getOrDefault(invocation.getArgument(0), Map.of()));
 
       lineageUtilMock
           .when(() -> LineageUtil.replaceWithEntityLevelTagsBatch(anyList()))
