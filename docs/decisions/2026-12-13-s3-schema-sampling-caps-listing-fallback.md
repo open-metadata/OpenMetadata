@@ -1,7 +1,7 @@
 # S3 schema sampling checks at most three listing pages
 
 - **Status:** Proposed (pending maintainer review)
-- **Revisions:** v1 2026-12-13 (initial) · v2 2026-12-23 (shared sampling and deletion safety)
+- **Revisions:** v1 2026-12-13 (initial) · v2 2026-12-23 (shared sampling and deletion safety) · v3 2026-12-24 (custom extensions)
 - **Deciders:** Storage ingestion maintainers (pending review)
 - **Guard:** `TestGetColumnsFromSamples` in `ingestion/tests/unit/topology/storage/test_s3_methods.py`
 - **Related:** #40463, ADR:2026-12-02-a-storage-run-with-an-incomplete-listing-deletes-no-containers
@@ -26,10 +26,11 @@ can still be missed; no data-driven ordering of object keys is assumed.
 ## Amendment
 
 The three-page limit stays in place. Apply the shared file selection and registration
-rules in ADR:2026-12-13-gcs-schema-sampling-retries-one-listing-batch. A capped sample
-still produces a warning. Reconciliation can proceed only if every capped bucket and
-container was registered and no listing failed. A matching path in a different bucket
-cannot satisfy that check.
+rules in ADR:2026-12-13-gcs-schema-sampling-retries-one-listing-batch. Custom extensions
+use spare slots after stronger candidates. A capped sample still produces a warning.
+When sampling reaches the cap or exhausts all reads without data columns, require both
+bucket and container registration before reconciliation. A matching path in a different
+bucket cannot satisfy that check.
 
 If a truncated S3 response lacks a continuation token, use the returned objects but
 warn and block cleanup. The connector cannot establish that it saw the whole listing.

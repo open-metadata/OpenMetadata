@@ -18,7 +18,10 @@ without needing a running OpenMetadata server.
 """
 
 import datetime
+from io import BytesIO
+from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
+from uuid import UUID
 
 import pandas as pd
 import pytest
@@ -27,6 +30,7 @@ from botocore.exceptions import ClientError
 from metadata.generated.schema.metadataIngestion.storage.containerMetadataConfig import (
     MetadataEntry,
 )
+from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.ingestion.api.status import Status
 from metadata.ingestion.source.storage.s3.metadata import (
     S3BucketResponse,
@@ -50,7 +54,7 @@ def _make_s3_source():
     source.source_config.containerFilterPattern = None
     source.context.get.return_value.objectstore_service = "s3_service"
     source._listing_incomplete = False
-    source._capped_sample_fqns = set()
+    source._exhausted_sample_fqns = set()
 
     # Bind real methods to the mock
     source.list_keys = S3Source.list_keys.__get__(source)
@@ -350,18 +354,23 @@ class TestGetSampleFilePath:
 
         assert list(source._get_sample_file_paths("bucket", entry)) == expected
 
-    def test_extensionless_export_survives_zero_byte_match(self):
+    @pytest.mark.parametrize("filename", ["part-00000", "export.data", "other.custom.gz", "events.ndjson"])
+    def test_fallback_survives_zero_byte_match(self, filename):
         source = _make_s3_source()
         entry = MetadataEntry(dataPath="data", structureFormat="json")
         source.s3_client.list_objects_v2.return_value = {
             "Contents": [
                 {"Key": "data/empty.json", "Size": 0},
                 {"Key": "data/debug.log", "Size": 20},
-                {"Key": "data/part-00000", "Size": 75},
+                {"Key": "data/debug.LOG.GZ", "Size": 20},
+                {"Key": "data/debug.LOG.zip", "Size": 20},
+                {"Key": "data/debug.log.1.gz", "Size": 20},
+                {"Key": "data/other.csv", "Size": 20},
+                {"Key": f"data/{filename}", "Size": 75},
             ]
         }
 
-        assert list(source._get_sample_file_paths("bucket", entry)) == ["data/part-00000"]
+        assert list(source._get_sample_file_paths("bucket", entry)) == [f"data/{filename}"]
 
     def test_truncated_page_without_token_protects_unseen_container(self):
         source = _make_s3_source()
@@ -412,6 +421,79 @@ class TestGetSampleFilePath:
         assert len(samples) == MAX_SAMPLE_FILES
         assert samples[:2] == ["data/empty.json", "data/empty.json.gz"]
         assert samples[-1].startswith("data/part-")
+
+
+@pytest.fixture
+def s3_json_source():
+    """Use the real JSON reader, container registration and reconciliation with an in-memory transport."""
+    source = S3Source.__new__(S3Source)
+    source.s3_client = Mock()
+    source.source_config = SimpleNamespace(markDeletedContainers=True)
+    source.service_connection = SimpleNamespace(awsConfig=None, consoleEndpointURL="https://storage.example")
+    source.context.get().objectstore_service = "synthetic"
+    source.session = None
+    source.inference_limits = NO_LIMITS
+    source.status = Status()
+    source._listing_incomplete = False
+    source.metadata = Mock()
+    source.metadata.es_search_from_fqn.return_value = []
+    source.metadata.get_by_id.return_value = SimpleNamespace(
+        fullyQualifiedName=SimpleNamespace(root="synthetic.bucket")
+    )
+    source.container_source_state.add("synthetic.bucket")
+    return source
+
+
+@pytest.mark.parametrize("scenario", ["same-page", "next-page", "healthy"])
+def test_s3_custom_export_and_healthy_request_counts(s3_json_source, scenario):
+    source = s3_json_source
+    payload = b'{"order_id": 42, "amount": 12.50}\n'
+    marker = {"Key": "orders/empty.json", "Size": 0}
+    export = {"Key": "orders/export.data", "Size": len(payload)}
+    expected_key = export["Key"]
+    if scenario == "next-page":
+        source.s3_client.list_objects_v2.side_effect = [
+            {"Contents": [marker], "IsTruncated": True, "NextContinuationToken": "two"},
+            {"Contents": [export]},
+        ]
+    elif scenario == "healthy":
+        expected_key = "orders/real.json"
+        source.s3_client.list_objects_v2.return_value = {
+            "Contents": [export, {"Key": expected_key, "Size": len(payload)}],
+            "IsTruncated": True,
+            "NextContinuationToken": "unused",
+        }
+    else:
+        source.s3_client.list_objects_v2.return_value = {"Contents": [marker, export]}
+    source.s3_client.get_object.side_effect = lambda **_: {"Body": BytesIO(payload)}
+    entry = MetadataEntry(dataPath="orders", structureFormat="json")
+    (details,) = source._generate_structured_containers(
+        S3BucketResponse(Name="bucket"), [entry], parent=EntityReference(id=UUID(int=1), type="container")
+    )
+    list(source.yield_create_container_requests(details))
+    list(source.mark_containers_as_deleted())
+
+    assert [column.name.root for column in details.data_model.columns] == ["order_id", "amount"]
+    assert source.s3_client.list_objects_v2.call_count == (2 if scenario == "next-page" else 1)
+    assert [request.kwargs["Key"] for request in source.s3_client.get_object.call_args_list] == [expected_key] * 2
+    source.metadata.delete_stale_entities.assert_called_once()
+    assert source.metadata.delete_stale_entities.call_args.kwargs["live_fqns"] == {
+        "synthetic.bucket",
+        "synthetic.bucket.orders",
+    }
+
+
+def test_s3_unresolved_custom_export_prevents_cleanup(s3_json_source):
+    source = s3_json_source
+    source.s3_client.list_objects_v2.return_value = {
+        "Contents": [{"Key": "orders/empty.json", "Size": 0}, {"Key": "orders/export.data", "Size": 2}]
+    }
+    source.s3_client.get_object.side_effect = lambda **_: {"Body": BytesIO(b"[]")}
+    entry = MetadataEntry(dataPath="orders", structureFormat="json")
+
+    assert source._generate_container_details(S3BucketResponse(Name="bucket"), entry) is None
+    list(source.mark_containers_as_deleted())
+    source.metadata.delete_stale_entities.assert_not_called()
 
 
 class TestGetColumnsFromSamples:

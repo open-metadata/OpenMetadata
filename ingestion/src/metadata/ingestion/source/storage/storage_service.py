@@ -97,16 +97,16 @@ from metadata.utils.storage_utils import DEFAULT_EXCLUDE_SEGMENTS, is_excluded_a
 logger = ingestion_logger()
 
 
-def _extensionless_samples(keys: list[str]) -> tuple[list[str], list[str]]:
-    """Separate export parts from ambiguous filenames such as 'metadata', even under dotted directories."""
+def _fallback_samples(keys: Iterable[str]) -> tuple[list[str], list[str]]:
+    """Keep extensionless parts ahead of ambiguous exports, excluding logs and other known formats."""
     parts, other = [], []
     for key in keys:
-        leaf = key.rsplit(KEY_SEPARATOR, 1)[-1].removesuffix(".gz")
-        if "." not in leaf:
-            if leaf.startswith("part-"):
-                parts.append(key)
-            else:
-                other.append(key)
+        leaf = key.rsplit(KEY_SEPARATOR, 1)[-1].lower().removesuffix(".gz")
+        if "." not in leaf and leaf.startswith("part-"):
+            parts.append(key)
+        # Rotated and compressed logs (debug.log.1.gz, debug.LOG.zip) can contain valid JSON.
+        elif {"log", "ndjson"}.isdisjoint(leaf.split(".")[1:]) and infer_structure_format(key) is None:
+            other.append(key)
     return parts, other
 
 
@@ -143,9 +143,10 @@ def iter_schema_sample_keys(
                 exact or compatible or sample_key_candidates(empty, structure_format, allow_fallback=False)
             )
             if seen_format_match:
-                parts, other = _extensionless_samples(eligible)
+                matched = set(exact + compatible)
+                parts, other = _fallback_samples(key for key in eligible if key not in matched)
                 samples = pick_sample_keys(exact, compatible, parts)
-                # A suffixless sidecar can look like data. Try it only after stronger candidates across batches.
+                # A custom suffix can be an export or a sidecar. Try stronger candidates across batches first.
                 if other and len(samples) < MAX_SAMPLE_FILES:
                     deferred.extend(pick_sample_keys(other)[: MAX_SAMPLE_FILES - len(samples)])
             else:
@@ -158,12 +159,13 @@ def iter_schema_sample_keys(
         if deferred:
             found_samples = True
             yield from deferred
-        if continuation:
-            # A capped sample can still emit a partition-only container. Check registration at reconciliation.
+        if continuation or found_samples:
+            # Exhaustion means no data columns. A partition-only container can still be registered before cleanup.
             service = getattr(source.context.get(), "objectstore_service")  # noqa: B009
-            source._capped_sample_fqns.update(
+            source._exhausted_sample_fqns.update(
                 (fqn._build(service, bucket_name), fqn._build(service, bucket_name, prefix.strip(KEY_SEPARATOR)))
             )
+        if continuation:
             source.status.warning(
                 f"{bucket_name}/{prefix.rstrip(KEY_SEPARATOR)}",
                 f"Stopped schema sampling after {max_batches} listing batches while more objects remained.",
@@ -290,7 +292,7 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
 
     topology = StorageServiceTopology()
     container_source_state = PerSourceState(set)
-    _capped_sample_fqns = PerSourceState(set)
+    _exhausted_sample_fqns = PerSourceState(set)
 
     global_manifest: ManifestMetadataConfig | None
 
@@ -568,8 +570,8 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
             return
         if self._listing_incomplete:
             logger.warning("Skipping container deletion because a bucket listing failed or stopped early.")
-        elif not self._capped_sample_fqns.issubset(self.container_source_state):
-            logger.warning("Skipping container deletion because a capped schema sample left a container unregistered.")
+        elif not self._exhausted_sample_fqns.issubset(self.container_source_state):
+            logger.warning("Skipping container deletion because schema sampling left a container unregistered.")
         else:
             yield from delete_entity_from_source(
                 metadata=self.metadata,

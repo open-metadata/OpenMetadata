@@ -154,9 +154,11 @@ def test_gcs_sampling_recovers_when_initial_window_has_no_candidates(sample_sche
     assert not source.status.warnings
 
 
-def test_gcs_sampling_ignores_json_log_after_empty_matching_exports(sample_schema, opened_keys):
-    log_key = "orders/year=2026/debug.log"
-    objects = {**empty_exports_and_markers(500), log_key: b'{"log_only": true}\n'}
+@pytest.mark.parametrize("filename", ["debug.log", "debug.LOG.1.gz"])
+def test_gcs_sampling_ignores_json_log_after_empty_matching_exports(sample_schema, opened_keys, filename):
+    log_key = f"orders/year=2026/{filename}"
+    log = b'{"log_only": true}\n'
+    objects = {**empty_exports_and_markers(500), log_key: gzip.compress(log) if filename.endswith(".gz") else log}
 
     columns, offsets, source = sample_schema(objects, 1000)
 
@@ -170,10 +172,11 @@ def test_gcs_sampling_ignores_json_log_after_empty_matching_exports(sample_schem
 
 
 @pytest.mark.parametrize("markers, expected_offsets", [(0, [0]), (999, [0, 1000])])
-def test_gcs_sampling_reads_extensionless_export_after_zero_byte_match(
-    sample_schema, opened_keys, markers, expected_offsets
+@pytest.mark.parametrize("filename", ["part-00000", "export.data", "export.custom"])
+def test_gcs_sampling_reads_fallback_after_zero_byte_match(
+    sample_schema, opened_keys, markers, expected_offsets, filename
 ):
-    key = "orders/year=2026.01/part-00000"
+    key = f"orders/year=2026.01/{filename}"
     objects = {
         **success_markers(markers),
         "orders/year=2022/empty.json": b"",
@@ -185,9 +188,12 @@ def test_gcs_sampling_reads_extensionless_export_after_zero_byte_match(
 
     assert columns == EXPECTED_COLUMNS
     # The JSON reader opens the same object for format detection and parsing.
-    assert set(opened_keys) == {key}
+    assert opened_keys == [key, key]
     assert offsets == expected_offsets
-    assert f"synthetic.{BUCKET}.orders" in source.container_source_state
+    list(source.mark_containers_as_deleted())
+    source.metadata.delete_stale_entities.assert_called_once()
+    live = source.metadata.delete_stale_entities.call_args.kwargs["live_fqns"]
+    assert live == {f"synthetic.{BUCKET}", f"synthetic.{BUCKET}.orders", "synthetic.other"}
 
 
 @pytest.mark.parametrize(
@@ -198,8 +204,16 @@ def test_gcs_sampling_reads_extensionless_export_after_zero_byte_match(
         ("empty.json", b"", "part-00000.gz", POPULATED_EXPORT),
         ("empty.json", b"", "part-00000.ndjson", gzip.decompress(POPULATED_EXPORT)),
         ("empty.json", b"", "export", gzip.decompress(POPULATED_EXPORT)),
+        ("empty.json.gz", EMPTY_EXPORT, "export.data.gz", POPULATED_EXPORT),
     ],
-    ids=["empty-gzip", "empty-array", "gzip-without-inner-suffix", "newline-delimited-json", "unnamed-format"],
+    ids=[
+        "empty-gzip",
+        "empty-array",
+        "gzip-without-inner-suffix",
+        "newline-delimited-json",
+        "unnamed-format",
+        "custom-gzip",
+    ],
 )
 def test_gcs_sampling_uses_remaining_slots_after_empty_match(
     sample_schema, opened_keys, empty_key, empty_data, full_key, full_data
@@ -218,11 +232,12 @@ def test_gcs_sampling_uses_remaining_slots_after_empty_match(
     assert not source.status.warnings
 
 
-def test_gcs_sampling_prefers_later_export_to_ambiguous_sidecar(sample_schema, opened_keys):
+@pytest.mark.parametrize("sidecar", ["metadata", "metadata.custom"])
+def test_gcs_sampling_prefers_later_export_to_ambiguous_sidecar(sample_schema, opened_keys, sidecar):
     objects = {
         **success_markers(998),
         "orders/year=2022/empty.json": b"",
-        "orders/year=2022/metadata": b'{"meta": true}\n',
+        f"orders/year=2022/{sidecar}": b'{"meta": true}\n',
         POPULATED_KEY: POPULATED_EXPORT,
     }
 
@@ -247,9 +262,20 @@ def test_gcs_sampling_keeps_fallback_when_no_export_matches(sample_schema):
     assert not source.status.warnings
 
 
+def test_gcs_unresolved_custom_export_prevents_cleanup(gcs_listing):
+    source, offsets = gcs_listing({"orders/empty.json": b"", "orders/export.data": b"[]"}, 1000)
+    entry = MetadataEntry(dataPath="orders", structureFormat="json")
+
+    assert source._generate_container_details(GCSBucketResponse(name=BUCKET, project_id=PROJECT), entry) is None
+    assert offsets == [0]
+    list(source.mark_containers_as_deleted())
+    source.metadata.delete_stale_entities.assert_not_called()
+
+
 @pytest.mark.parametrize("page_size, expected_offsets", [(1000, [0]), (500, [0, 500])])
-def test_gcs_sampling_healthy_window_does_not_use_continuation(sample_schema, page_size, expected_offsets):
-    objects = success_markers(999)
+def test_gcs_sampling_healthy_window_does_not_use_continuation(sample_schema, opened_keys, page_size, expected_offsets):
+    objects = success_markers(998)
+    objects["orders/year=2023/export.data"] = b'{"wrong": true}\n'
     objects["orders/year=2024/part.json.gz"] = POPULATED_EXPORT
     objects[POPULATED_KEY] = POPULATED_EXPORT
 
@@ -257,6 +283,7 @@ def test_gcs_sampling_healthy_window_does_not_use_continuation(sample_schema, pa
 
     assert columns == EXPECTED_COLUMNS
     assert offsets == expected_offsets
+    assert opened_keys == ["orders/year=2024/part.json.gz"] * 2
     assert not source.status.warnings
     assert not source._listing_incomplete
 
