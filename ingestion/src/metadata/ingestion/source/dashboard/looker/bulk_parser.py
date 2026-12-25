@@ -192,6 +192,21 @@ class BulkLkmlParser(metaclass=Singleton):
 
         raise ReadException(f"Error trying to read the file [{path}]")
 
+    def get_parsed_file(self, relative_path: str) -> str | None:
+        """Look up a parsed file by its repo-relative path.
+
+        ``parsed_files`` keys are the base-path-prefixed filesystem paths produced by
+        ``LocalReader.get_local_files`` (e.g. ``/tmp/.../repo/hello/explores/e.explore.lkml``),
+        so a repo-relative path (e.g. from ``get_path_from_link``) must be joined to each
+        reader's ``base_path`` to match. Without this, the explore LookML lookup always
+        missed because the relative key could never equal the prefixed key.
+        """
+        for reader in (self.reader, *self.additional_readers):
+            key = Includes(str(Path(reader.base_path) / relative_path))
+            if key in self.parsed_files:
+                return self.parsed_files[key]
+        return None
+
     def get_view_from_cache(self, view_name: ViewName) -> LookMlView | None:
         """
         Check if view is cached, and return it.
