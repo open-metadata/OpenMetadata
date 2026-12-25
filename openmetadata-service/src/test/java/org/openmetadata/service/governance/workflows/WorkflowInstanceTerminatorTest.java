@@ -47,6 +47,8 @@ import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 import org.openmetadata.schema.governance.workflows.WorkflowInstance;
 import org.openmetadata.schema.governance.workflows.WorkflowInstance.WorkflowStatus;
+import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.WorkflowInstanceConflictException;
 import org.openmetadata.service.governance.workflows.WorkflowInstanceTerminator.Engine;
 import org.openmetadata.service.governance.workflows.WorkflowInstanceTerminator.TerminationOutcome;
@@ -404,6 +406,10 @@ class WorkflowInstanceTerminatorTest {
     givenRunningTree();
     UUID decidedMeanwhile = UUID.randomUUID();
     UUID openedMeanwhile = UUID.randomUUID();
+    EntityReference term =
+        new EntityReference().withType(Entity.GLOSSARY_TERM).withId(UUID.randomUUID());
+    rows.subjects.put(decidedMeanwhile, term);
+    rows.subjects.put(openedMeanwhile, term);
     when(taskCloser.findTaskIds(List.of(ROOT_ID, CHILD_ID, GRANDCHILD_ID)))
         .thenReturn(List.of(decidedMeanwhile), List.of(openedMeanwhile));
 

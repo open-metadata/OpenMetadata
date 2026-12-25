@@ -15,9 +15,11 @@ package org.openmetadata.service.governance.workflows;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
@@ -159,10 +161,12 @@ public final class WorkflowUnit {
     return locked.isEmpty() ? null : locked.get(0);
   }
 
-  private void lockTasks(List<UUID> taskIds) {
-    List<EntityReference> subjects =
-        taskIds.stream().map(rows::subjectOf).filter(Objects::nonNull).toList();
+  private void lockTasks(List<EntityReference> subjects, List<UUID> taskIds) {
     new LockPlan(subjects, taskIds).take(openUnit(), rows);
+  }
+
+  private List<EntityReference> subjectsOf(List<UUID> taskIds) {
+    return taskIds.stream().map(rows::subjectOf).filter(Objects::nonNull).toList();
   }
 
   private <R> R whileResolving(UUID taskId, Supplier<R> resolution) {
@@ -274,18 +278,24 @@ public final class WorkflowUnit {
     }
 
     /**
-     * Locks the tasks listed, then lists them again and locks any new one: a resolution this waited
-     * for may have opened the next task of the run, and has committed it by then. Runs {@code work}
-     * with the tasks as listed once held.
+     * Locks the subjects of the tasks listed and lists them again, until the listing names no new
+     * subject: a resolution this waited for may have opened the next task of the run, about another
+     * entity even, and has committed it by then. Only then locks the tasks, since no subject may be
+     * locked after a task. Runs {@code work} with the tasks held.
      */
     public void run(Consumer<List<UUID>> work) {
       units.run(
           () -> {
+            Set<UUID> lockedSubjects = new HashSet<>();
             List<UUID> listed = openTasks.get();
-            lockTasks(listed);
-            List<UUID> held = openTasks.get();
-            lockTasks(held.stream().filter(id -> !listed.contains(id)).toList());
-            work.accept(held);
+            List<EntityReference> subjects = subjectsOf(listed);
+            while (lockedSubjects.addAll(subjects.stream().map(EntityReference::getId).toList())) {
+              lockSubjects(subjects);
+              listed = openTasks.get();
+              subjects = subjectsOf(listed);
+            }
+            lockTasks(subjects, listed);
+            work.accept(listed);
             return null;
           });
     }

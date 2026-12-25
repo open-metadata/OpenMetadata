@@ -214,11 +214,32 @@ class WorkflowUnitTest {
     assertEquals(List.of(List.of(TASK, opened)), held);
     assertEquals(
         List.of(
-            "lock glossaryTerm [%s]".formatted(TERM),
-            "lock task [%s]".formatted(TASK),
-            "lock task [%s]".formatted(opened)),
+            "lock glossaryTerm [%s]".formatted(TERM), "lock task [%s, %s]".formatted(TASK, opened)),
         rows.statements,
-        "the new task's subject is already held, so only its row is locked");
+        "the new task's subject is already held, so only the tasks are left to lock");
+  }
+
+  @Test
+  void aRunLocksTheEntityOfATaskOpenedMeanwhileBeforeAnyTask() {
+    storedTask(TaskEntityStatus.Open);
+    UUID opened = UUID.fromString("00000000-0000-0000-0000-000000000012");
+    EntityReference other =
+        new EntityReference().withType(Entity.GLOSSARY).withId(UUID.randomUUID());
+    rows.subjects.put(opened, other);
+    List<List<UUID>> listings = new ArrayList<>(List.of(List.of(TASK), List.of(TASK, opened)));
+    List<List<UUID>> held = new ArrayList<>();
+
+    workflowUnit
+        .run(() -> listings.size() > 1 ? listings.remove(0) : listings.get(0))
+        .run(held::add);
+
+    assertEquals(List.of(List.of(TASK, opened)), held);
+    assertEquals(
+        List.of(
+            "lock glossaryTerm [%s]".formatted(TERM),
+            "lock glossary [%s]".formatted(other.getId()),
+            "lock task [%s, %s]".formatted(TASK, opened)),
+        rows.statements);
   }
 
   @Test

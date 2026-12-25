@@ -40,13 +40,14 @@ class JobsLockTheirSubjectFirstTest {
             calls.add("subject of " + run);
             return Optional.of(TERM);
           },
-          subject -> calls.add("lock " + subject.getId()));
+          subject -> calls.add("lock " + subject.getId()),
+          job -> calls.add("read again " + job.getProcessInstanceId()));
 
   @Test
-  void aJobOfARunAboutAnEntityLocksItBeforeItRuns() {
+  void aJobOfARunAboutAnEntityLocksItThenReadsItsRunAgain() {
     processor.process(context(Phase.BEFORE_EXECUTE, "run-1"));
 
-    assertEquals(List.of("subject of run-1", "lock " + TERM.getId()), calls);
+    assertEquals(List.of("subject of run-1", "lock " + TERM.getId(), "read again run-1"), calls);
   }
 
   @Test

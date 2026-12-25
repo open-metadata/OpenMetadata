@@ -41,7 +41,6 @@ import org.openmetadata.service.governance.workflows.WorkflowRerun;
 import org.openmetadata.service.governance.workflows.WorkflowUnit;
 import org.openmetadata.service.governance.workflows.inheritance.ParentChange;
 import org.openmetadata.service.jdbi3.TaskRepository;
-import org.openmetadata.service.jdbi3.UnitOfWork;
 import org.openmetadata.service.resources.feeds.MessageParser;
 import org.openmetadata.service.util.FreshReadScope;
 
@@ -219,50 +218,41 @@ public final class DerivedAssigneeRefresh {
 
   /**
    * The node's empty-assignee strategy is {@code none} and nobody is left to ask, so the step is
-   * approved as it would have been had it opened with nobody to ask.
+   * approved as it would have been had it opened with nobody to ask. An approval is not undone, so
+   * the task's lock is taken first: a task decided, closed or reassigned since the refresh read it
+   * is left as it now is. The checks, the approval recorded and the resolution are one unit.
    */
   private static void approveAutomatically(
       final TaskRepository repository, final Task task, final ApprovalStep step) {
-    if (unchangedSinceRead(repository, task)) {
-      LOG.info("Task {} has nobody left to ask; its workflow approves it", task.getId());
-      resolveAutomatically(task, step);
-    }
+    WorkflowUnit.forTask(task.getId())
+        .ifUndecided(
+            locked -> {
+              repository.setFieldsInternal(locked, repository.getFields(TASK_FIELDS));
+              if (sameAssignees(locked.getAssignees(), task.getAssignees())
+                  && stillUnderReview(step)) {
+                LOG.info("Task {} has nobody left to ask; its workflow approves it", task.getId());
+                resolveAutomatically(task, step);
+              }
+            });
   }
 
-  // An approval is not undone, so it waits for nothing: a task decided, closed or reassigned since
-  // the refresh read it is left as it now is.
-  // Read inside the refresh's fresh-read scope, so neither the status nor the assignees are cached.
-  private static boolean unchangedSinceRead(final TaskRepository repository, final Task read) {
-    final Task current = repository.get(null, read.getId(), repository.getFields(TASK_FIELDS));
-    return !TaskRepository.isTerminalStatus(current.getStatus())
-        && sameAssignees(current.getAssignees(), read.getAssignees());
-  }
-
-  // One unit: a resolution that fails rolls back the approval recorded for it and the engine
-  // state readied for it, so nothing is left to undo.
   private static void resolveAutomatically(final Task task, final ApprovalStep step) {
-    UnitOfWork.run(
-        () -> {
-          // A change request is decided by its recorded decisions, not by the task: record the
-          // automatic approval as the step does when it opens with nobody to ask, so the commit
-          // publishes it.
-          if (step.reviewsChangeRequest()) {
-            ApprovalDecisionService.recordAutomaticApproval(
-                step.changeRequest().changeRequestId(), step.changeRequest().revisionNumber());
-          }
-          ApprovalStepRuntime.prepareAutomaticApproval(step);
-          TaskWorkflowHandler.getInstance()
-              .resolveTaskWithWorkflow(
-                  task,
-                  TaskWorkflowLifecycleResolver.defaultTransitionId(
-                      task, TaskResolutionType.Approved),
-                  TaskResolutionType.AutoApproved,
-                  null,
-                  null,
-                  "Approved automatically: nobody is left to ask after the owners or reviewers"
-                      + " changed",
-                  WorkflowEventConsumer.GOVERNANCE_BOT);
-        });
+    // A change request is decided by its recorded decisions, not by the task: record the automatic
+    // approval as the step does when it opens with nobody to ask, so the commit publishes it.
+    if (step.reviewsChangeRequest()) {
+      ApprovalDecisionService.recordAutomaticApproval(
+          step.changeRequest().changeRequestId(), step.changeRequest().revisionNumber());
+    }
+    ApprovalStepRuntime.prepareAutomaticApproval(step);
+    TaskWorkflowHandler.getInstance()
+        .resolveTaskWithWorkflow(
+            task,
+            TaskWorkflowLifecycleResolver.defaultTransitionId(task, TaskResolutionType.Approved),
+            TaskResolutionType.AutoApproved,
+            null,
+            null,
+            "Approved automatically: nobody is left to ask after the owners or reviewers changed",
+            WorkflowEventConsumer.GOVERNANCE_BOT);
   }
 
   /** Writes the assignees unless the task already has them; true when they were written. */

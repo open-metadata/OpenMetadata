@@ -16,11 +16,16 @@ package org.openmetadata.service.governance.workflows;
 import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import org.flowable.common.engine.api.FlowableOptimisticLockingException;
+import org.flowable.common.engine.impl.persistence.cache.EntityCache;
+import org.flowable.common.engine.impl.persistence.entity.Entity;
 import org.flowable.engine.impl.persistence.entity.ExecutionEntity;
+import org.flowable.engine.impl.persistence.entity.ExecutionEntityImpl;
 import org.flowable.engine.impl.util.CommandContextUtil;
 import org.flowable.job.api.Job;
 import org.flowable.job.service.JobProcessor;
 import org.flowable.job.service.JobProcessorContext;
+import org.flowable.variable.service.impl.persistence.entity.VariableInstanceEntityImpl;
 import org.openmetadata.schema.type.EntityReference;
 
 /**
@@ -35,27 +40,38 @@ import org.openmetadata.schema.type.EntityReference;
 final class JobsLockTheirSubjectFirst implements JobProcessor {
   private final Function<String, Optional<EntityReference>> subjectOfRun;
   private final Consumer<EntityReference> lockSubject;
+  private final Consumer<Job> readAgain;
 
   JobsLockTheirSubjectFirst() {
-    this(JobsLockTheirSubjectFirst::subjectOfRun, WorkflowUnit::lockSubject);
+    this(
+        JobsLockTheirSubjectFirst::subjectOfRun,
+        WorkflowUnit::lockSubject,
+        JobsLockTheirSubjectFirst::readAgain);
   }
 
   JobsLockTheirSubjectFirst(
       Function<String, Optional<EntityReference>> subjectOfRun,
-      Consumer<EntityReference> lockSubject) {
+      Consumer<EntityReference> lockSubject,
+      Consumer<Job> readAgain) {
     this.subjectOfRun = subjectOfRun;
     this.lockSubject = lockSubject;
+    this.readAgain = readAgain;
   }
 
   @Override
   public void process(JobProcessorContext context) {
     // Every executable job is a Job; a history job carries no process instance.
-    String run =
-        context.getJobEntity() instanceof Job job && job.isExclusive()
-            ? job.getProcessInstanceId()
-            : null;
-    if (context.isInPhase(JobProcessorContext.Phase.BEFORE_EXECUTE) && run != null) {
-      subjectOfRun.apply(run).ifPresent(lockSubject);
+    if (context.isInPhase(JobProcessorContext.Phase.BEFORE_EXECUTE)
+        && context.getJobEntity() instanceof Job job
+        && job.isExclusive()
+        && job.getProcessInstanceId() != null) {
+      subjectOfRun
+          .apply(job.getProcessInstanceId())
+          .ifPresent(
+              subject -> {
+                lockSubject.accept(subject);
+                readAgain.accept(job);
+              });
     }
   }
 
@@ -64,5 +80,27 @@ final class JobsLockTheirSubjectFirst implements JobProcessor {
     ExecutionEntity run =
         CommandContextUtil.getExecutionEntityManager().findById(processInstanceId);
     return run == null ? Optional.empty() : RunSubjects.of(run::getVariable);
+  }
+
+  /**
+   * Naming the subject loaded the run, and whoever held the lock may have changed it since. The
+   * engine is made to read it again; a job whose place in the run is gone stops as any job that
+   * lost to another transaction.
+   */
+  private static void readAgain(Job job) {
+    EntityCache loaded = CommandContextUtil.getEntityCache();
+    forget(loaded, ExecutionEntityImpl.class);
+    forget(loaded, VariableInstanceEntityImpl.class);
+    // MyBatis answers a query it already ran in this session from memory.
+    CommandContextUtil.getDbSqlSession().getSqlSession().clearCache();
+    if (CommandContextUtil.getExecutionEntityManager().findById(job.getExecutionId()) == null) {
+      throw new FlowableOptimisticLockingException(
+          "The run left the step of job %s while the job waited for the lock of its entity"
+              .formatted(job.getId()));
+    }
+  }
+
+  private static <T extends Entity> void forget(EntityCache loaded, Class<T> type) {
+    loaded.findInCache(type).forEach(row -> loaded.cacheRemove(type, row.getId()));
   }
 }
