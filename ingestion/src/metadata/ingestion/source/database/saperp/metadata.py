@@ -218,6 +218,7 @@ class SaperpSource(CommonDbSourceService):
                     col_decimal_length,
                     sap_column.datatype,
                 )
+                raw_length = col_data_length
                 col_data_length = 1 if col_data_length is None else col_data_length
                 om_column = Column(
                     name=ColumnName(
@@ -239,8 +240,8 @@ class SaperpSource(CommonDbSourceService):
                 )
                 if column_type == DataType.ARRAY.value:
                     om_column.arrayDataType = DataType.UNKNOWN
-                if col_data_length and col_decimal_length:
-                    om_column.precision = col_data_length
+                if raw_length and col_decimal_length:
+                    om_column.precision = raw_length
                     om_column.scale = col_decimal_length
                 om_columns.append(om_column)
             except Exception as exc:
