@@ -14,8 +14,8 @@ import { http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { TermBoost } from '../../../generated/configuration/searchSettings';
-import { renderWithApp } from '../../../test/browser/renderWithApp';
 import { worker } from '../../../test/browser/msw';
+import { renderWithApp } from '../../../test/browser/renderWithApp';
 import TermBoostList from './TermBoostList';
 
 const TIER_TAG = {
