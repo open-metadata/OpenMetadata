@@ -59,6 +59,7 @@ import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.tuple.ImmutablePair;
@@ -2388,37 +2389,47 @@ public class LineageRepository {
       JsonNode upstreamEdges,
       JsonNode downstreamEdges,
       boolean includeDeleted) {
+    missingEdgeEndsByType(entityMap, upstreamEdges, downstreamEdges)
+        .forEach((type, references) -> loadEdgeEnds(entityMap, type, references, includeDeleted));
+  }
+
+  /** The ends of these edges that {@code entityMap} does not hold yet, by entity type. */
+  private static Map<String, Map<UUID, EntityReference>> missingEdgeEndsByType(
+      Map<String, JsonNode> entityMap, JsonNode upstreamEdges, JsonNode downstreamEdges) {
     Map<String, Map<UUID, EntityReference>> missingByType = new HashMap<>();
-    for (JsonNode edges : List.of(upstreamEdges, downstreamEdges)) {
-      for (JsonNode edge : edges) {
-        for (JsonNode end : List.of(edge.path("fromEntity"), edge.path("toEntity"))) {
-          String id = end.path("id").asText();
-          String type = end.path("type").asText();
-          if (!id.isEmpty() && !type.isEmpty() && !entityMap.containsKey(id)) {
-            missingByType
-                .computeIfAbsent(type, t -> new LinkedHashMap<>())
-                .putIfAbsent(
-                    UUID.fromString(id),
-                    new EntityReference().withId(UUID.fromString(id)).withType(type));
-          }
-        }
-      }
+    Stream.of(upstreamEdges, downstreamEdges)
+        .flatMap(edges -> StreamSupport.stream(edges.spliterator(), false))
+        .flatMap(edge -> Stream.of(edge.path("fromEntity"), edge.path("toEntity")))
+        .filter(end -> !end.path("id").asText().isEmpty() && !end.path("type").asText().isEmpty())
+        .filter(end -> !entityMap.containsKey(end.path("id").asText()))
+        .forEach(
+            end -> {
+              UUID id = UUID.fromString(end.path("id").asText());
+              String type = end.path("type").asText();
+              missingByType
+                  .computeIfAbsent(type, t -> new LinkedHashMap<>())
+                  .putIfAbsent(id, new EntityReference().withId(id).withType(type));
+            });
+    return missingByType;
+  }
+
+  /** Reads these edge ends of one type, with their owners and domains, into {@code entityMap}. */
+  private static void loadEdgeEnds(
+      Map<String, JsonNode> entityMap,
+      String type,
+      Map<UUID, EntityReference> references,
+      boolean includeDeleted) {
+    Set<String> allowed = Entity.getEntityRepository(type).getAllowedFields();
+    String fields =
+        String.join(",", Stream.of(FIELD_OWNERS, FIELD_DOMAINS).filter(allowed::contains).toList());
+    for (Object entity :
+        Entity.getEntities(
+            new ArrayList<>(references.values()),
+            fields,
+            includeDeleted ? Include.ALL : Include.NON_DELETED)) {
+      JsonNode node = JsonUtils.valueToTree(entity);
+      entityMap.put(node.path("id").asText(), node);
     }
-    missingByType.forEach(
-        (type, references) -> {
-          Set<String> allowed = Entity.getEntityRepository(type).getAllowedFields();
-          String fields =
-              String.join(
-                  ",", Stream.of(FIELD_OWNERS, FIELD_DOMAINS).filter(allowed::contains).toList());
-          for (Object entity :
-              Entity.getEntities(
-                  new ArrayList<>(references.values()),
-                  fields,
-                  includeDeleted ? Include.ALL : Include.NON_DELETED)) {
-            JsonNode node = JsonUtils.valueToTree(entity);
-            entityMap.put(node.path("id").asText(), node);
-          }
-        });
   }
 
   private static void applyTemporalFields(

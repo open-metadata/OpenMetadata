@@ -13,12 +13,19 @@
 
 package org.openmetadata.service.search.lineage;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.service.Entity.FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD;
 import static org.openmetadata.service.search.SearchUtils.DOWNSTREAM_NODE_KEY;
+import static org.openmetadata.service.search.SearchUtils.PIPELINE_AS_EDGE_KEY;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -28,8 +35,13 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.locks.LockSupport;
+import jdk.jfr.Recording;
+import jdk.jfr.consumer.RecordingFile;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.openmetadata.schema.api.lineage.EntityCountLineageRequest;
 import org.openmetadata.schema.api.lineage.LineageDirection;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
@@ -38,7 +50,6 @@ import org.openmetadata.schema.type.lineage.NodeInformation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.cache.CacheConfig;
 import org.openmetadata.service.cache.InMemoryCacheProvider;
-import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder.LineageWalkKey;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
@@ -48,6 +59,9 @@ import org.openmetadata.service.util.FullyQualifiedName;
 class LineageDepthWalkTest {
 
   private static final String ROOT = "svc.db.schema.root";
+  private static final String PINNED_EVENT = "jdk.VirtualThreadPinned";
+  private static final String PROBE_THREAD = "lineage-walk-probe";
+  private static final Duration SEARCH_LATENCY = Duration.ofMillis(20);
   private static final String NO_VIEWS =
       "{\"query\":{\"bool\":{\"must_not\":[{\"term\":{\"tableType\":\"view\"}}]}}}";
   private static final String LOOKER_FILTER =
@@ -230,21 +244,28 @@ class LineageDepthWalkTest {
   void aHardDeletedParentStillNamedOnItsChildsEdgesIsLeftOut() throws Exception {
     builder.edge("kept", ROOT).edge("gone", ROOT).hardDelete("gone");
 
-    SearchLineageResult result = emptyResult();
-    Map<Integer, Integer> counts = builder.entityCountPage(result, upstream(null), null);
+    LineageDepths depths = walkOver(builder).depths(walkKey(LineageDirection.UPSTREAM, 1), null);
 
-    assertEquals(Map.of(1, 1), counts);
-    assertEquals(Map.of(fqn("kept"), -1), depthsOnPage(result));
+    assertEquals(List.of(fqn("kept")), depths.within(1, null));
+    assertEquals(Optional.empty(), depths.outOfStep());
   }
 
-  /** The asset still exists but its document is missing: the index is out of step with it. */
+  /**
+   * The asset still exists but the index has no document for it, so the index is out of step. The
+   * counts leave it out; a page cut from the walk fails rather than come back short.
+   */
   @Test
-  void anUpstreamParentInTheDatabaseButNotTheIndexFailsTheWalk() {
-    builder.edge("ghost", ROOT).forget("ghost");
+  void anUpstreamParentTheIndexIsOutOfStepWithIsLeftOutOfTheCountsAndFailsThePage()
+      throws Exception {
+    builder.edge("kept", ROOT).edge("ghost", ROOT).forget("ghost");
+    LineageDepthWalk walk = walkOver(builder);
 
+    LineageDepths depths = walk.depths(walkKey(LineageDirection.UPSTREAM, 1), null);
+
+    assertEquals(List.of(fqn("kept")), depths.within(1, null));
     assertThrows(
         MissingLineageEntityException.class,
-        () -> builder.entityCountPage(emptyResult(), upstream(null), null));
+        () -> walk.pageDocuments(List.of(fqn("kept")), List.of(), Map.of(), depths));
   }
 
   /** The root's edge still names the parent's old id; the parent is read under its name. */
@@ -274,13 +295,14 @@ class LineageDepthWalkTest {
   @Test
   void aPageNodeHardDeletedSinceTheWalkIsLeftOffThePage() throws Exception {
     builder.edge(ROOT, "a").edge(ROOT, "b");
-    builder.entityCountPage(emptyResult(), downstream(1, 0, 50, null), null);
+    LineageDepthWalk walk = walkOver(builder);
+    LineageDepths depths = walk.depths(walkKey(LineageDirection.DOWNSTREAM, 1), null);
     builder.hardDelete("a");
 
-    SearchLineageResult result = emptyResult();
-    builder.entityCountPage(result, downstream(1, 0, 50, null), null);
+    Map<String, Map<String, Object>> page =
+        walk.pageDocuments(List.of(fqn("a"), fqn("b")), List.of(), Map.of(), depths);
 
-    assertEquals(Map.of(fqn("b"), 1), depthsOnPage(result));
+    assertEquals(Set.of(fqn("b")), page.keySet());
   }
 
   /**
@@ -303,15 +325,35 @@ class LineageDepthWalkTest {
     assertEquals(Set.of(fqn("hub") + "--->" + fqn("mid")), result.getUpstreamEdges().keySet());
   }
 
+  /**
+   * A walked child whose id the walk did not read is read by its name, and the hub's other children
+   * still are not.
+   */
+  @Test
+  void anUpstreamPageReadsAWalkedChildWithoutAnIdByItsName() throws Exception {
+    builder.edge("hub", "mid").edge("mid", ROOT).idHiddenFromWalk("mid");
+    for (int i = 0; i < 50; i++) {
+      builder.edge("hub", "elsewhere_" + i);
+    }
+
+    SearchLineageResult result = emptyResult();
+    builder.entityCountPage(
+        result, downstream(2, 0, 50, null).withDirection(LineageDirection.UPSTREAM), null);
+
+    assertEquals(1, builder.childDocumentsRead);
+    assertEquals(Set.of(fqn("hub") + "--->" + fqn("mid")), result.getUpstreamEdges().keySet());
+  }
+
   @Test
   void aPageNodeGoneFromTheIndexFailsThePage() throws Exception {
     builder.edge(ROOT, "a");
-    builder.entityCountPage(emptyResult(), downstream(1, 0, 50, null), null);
+    LineageDepthWalk walk = walkOver(builder);
+    LineageDepths depths = walk.depths(walkKey(LineageDirection.DOWNSTREAM, 1), null);
     builder.forget("a");
 
     assertThrows(
         MissingLineageEntityException.class,
-        () -> builder.entityCountPage(emptyResult(), downstream(1, 0, 50, null), null));
+        () -> walk.pageDocuments(List.of(fqn("a")), List.of(), Map.of(), depths));
   }
 
   @Test
@@ -379,10 +421,109 @@ class LineageDepthWalkTest {
     int hopsOfThePage = builder.hops;
     Map<Integer, Integer> counts =
         builder.walkedDepthCounts(
-            builder.countWalkKey(request, LineageDirection.DOWNSTREAM, 3), null, null);
+            builder.walkKey(request, LineageDirection.DOWNSTREAM, 3), null, null);
 
     assertEquals(Map.of(1, 1, 2, 1), counts);
     assertEquals(hopsOfThePage, builder.hops);
+  }
+
+  /**
+   * Two pipelines feed one table, each running one of its two edges. The upstream page of one
+   * pipeline lists the input of the edge it runs, not the other pipeline's input.
+   */
+  @Test
+  void aPipelineRootListsOnlyTheInputsOfTheEdgesItRuns() throws Exception {
+    builder.pipeline("p1").pipeline("p2").edgeVia("in1", "out", "p1").edgeVia("in2", "out", "p2");
+
+    SearchLineageResult result = emptyResult();
+    builder.entityCountPage(result, pipelineUpstream("p1"), null);
+
+    assertEquals(Map.of(fqn("in1"), -1), depthsOnPage(result));
+  }
+
+  /**
+   * A pipeline root walked by name: its output table also has an edge no pipeline runs, which the
+   * walk neither follows nor fails on.
+   */
+  @Test
+  void aPipelineRootWalkedByNameSkipsTheEdgesNoPipelineRuns() throws Exception {
+    builder.pipeline("p1").edgeVia("in1", "out", "p1").edge("other", "out");
+    LineageWalkKey byName =
+        new LineageWalkKey(
+            fqn("p1"), null, LineageDirection.UPSTREAM, 1, null, false, true, null, null);
+
+    LineageDepths depths = builder.walkDepths(byName, null);
+
+    assertEquals(List.of(fqn("in1")), depths.within(1, null));
+  }
+
+  @Test
+  void aWalkThatFailsIsNotCachedAndFailsWithItsOwnError() throws Exception {
+    builder.edge(ROOT, "a");
+    builder.failNextHop = true;
+
+    assertThrows(
+        IOException.class,
+        () -> builder.walkedDepthCounts(walkKey(LineageDirection.DOWNSTREAM, 1), null, null));
+    assertEquals(
+        Map.of(1, 1),
+        builder.walkedDepthCounts(walkKey(LineageDirection.DOWNSTREAM, 1), null, null));
+  }
+
+  /**
+   * The walk's searches block while no cache lock is held, so a walk on a virtual thread never pins
+   * it to its carrier (ADR:2026-10-14-cache-misses-that-do-io-load-outside-the-cache-lock).
+   */
+  @Test
+  void aWalkOnAVirtualThreadDoesNotPinIt(@TempDir Path recordingDir) throws Exception {
+    builder.edge(ROOT, "a").edge("a", "b");
+    builder.afterNextHop = () -> LockSupport.parkNanos(SEARCH_LATENCY.toNanos());
+
+    long pins =
+        pinsWhileRunning(
+            recordingDir,
+            () -> builder.walkedDepthCounts(walkKey(LineageDirection.DOWNSTREAM, 3), null, null));
+
+    assertEquals(0, pins, "the walk pinned the virtual thread to its carrier");
+  }
+
+  /** Guards the test above against passing vacuously: a search inside a loading get does pin. */
+  @Test
+  void aSearchInsideACacheLoadingGetPinsTheVirtualThread(@TempDir Path recordingDir)
+      throws Exception {
+    Cache<String, String> loading = Caffeine.newBuilder().maximumSize(1).build();
+
+    long pins =
+        pinsWhileRunning(
+            recordingDir,
+            () ->
+                loading.get(
+                    "walk",
+                    key -> {
+                      LockSupport.parkNanos(SEARCH_LATENCY.toNanos());
+                      return key;
+                    }));
+
+    assertTrue(pins > 0, "JFR should report the loading get pinning");
+  }
+
+  private static long pinsWhileRunning(Path recordingDir, Callable<?> work) throws Exception {
+    Path dump = recordingDir.resolve("pins.jfr");
+    try (Recording recording = new Recording()) {
+      recording.enable(PINNED_EVENT).withThreshold(Duration.ZERO);
+      recording.start();
+      Thread.ofVirtual()
+          .name(PROBE_THREAD)
+          .start(() -> assertDoesNotThrow(() -> work.call()))
+          .join();
+      recording.stop();
+      recording.dump(dump);
+    }
+    return RecordingFile.readAllEvents(dump).stream()
+        .filter(event -> PINNED_EVENT.equals(event.getEventType().getName()))
+        .filter(event -> event.getThread() != null)
+        .filter(event -> PROBE_THREAD.equals(event.getThread().getJavaName()))
+        .count();
   }
 
   @Test
@@ -397,6 +538,21 @@ class LineageDepthWalkTest {
 
     assertEquals(Map.of(1, 1), counts);
     assertEquals(2 * hops, builder.hops);
+  }
+
+  /** The connected-via upstream page of pipeline {@code name}, rooted at its id. */
+  private EntityCountLineageRequest pipelineUpstream(String name) {
+    return downstream(1, 0, 50, null)
+        .withFqn(fqn(name))
+        .withRootId(UUID.fromString(builder.entity(name).get("id").toString()))
+        .withDirection(LineageDirection.UPSTREAM)
+        .withIsConnectedVia(true);
+  }
+
+  /** A walk over {@code index}, with its searches and its database. */
+  private static LineageDepthWalk walkOver(GraphBuilder index) {
+    return new LineageDepthWalk(
+        index::walkHop, index::documentsById, index::documentsByHash, index::firstExisting);
   }
 
   private static EntityCountLineageRequest upstream(String queryFilter) {
@@ -456,8 +612,10 @@ class LineageDepthWalkTest {
     private final Set<String> filteredIds = new HashSet<>();
     private final Set<String> hydrated = new HashSet<>();
     private final Set<String> hardDeletedIds = new HashSet<>();
+    private final Set<String> idHiddenFromWalk = new HashSet<>();
     private int hops;
     private int childDocumentsRead;
+    private boolean failNextHop;
     private Runnable afterNextHop;
 
     GraphBuilder() {
@@ -506,6 +664,36 @@ class LineageDepthWalkTest {
     /** Removes {@code name}'s document from the index; edges naming it stay on its children. */
     GraphBuilder forget(String name) {
       documents.remove(handle(name));
+      return this;
+    }
+
+    GraphBuilder pipeline(String name) {
+      documents.computeIfAbsent(handle(name), handle -> document(handle, "pipeline"));
+      return this;
+    }
+
+    /** An edge from {@code from} to {@code to} that pipeline {@code via} runs. */
+    @SuppressWarnings("unchecked")
+    GraphBuilder edgeVia(String from, String to, String via) {
+      edge(from, to);
+      List<Map<String, Object>> edges =
+          (List<Map<String, Object>>) entity(to).get("upstreamLineage");
+      Map<String, Object> pipeline = entity(via);
+      edges
+          .get(edges.size() - 1)
+          .put(
+              "pipeline",
+              Map.of(
+                  "id", pipeline.get("id"),
+                  "type", "pipeline",
+                  "fullyQualifiedName", pipeline.get("fullyQualifiedName"),
+                  "fqnHash", pipeline.get("fqnHash")));
+      return this;
+    }
+
+    /** Hides {@code name}'s id from the walk's hops; the page's own reads still see it. */
+    GraphBuilder idHiddenFromWalk(String name) {
+      idHiddenFromWalk.add(handle(name));
       return this;
     }
 
@@ -574,16 +762,21 @@ class LineageDepthWalkTest {
         Map<String, Set<String>> terms,
         String queryFilter,
         boolean includeDeleted,
-        List<String> fields) {
+        List<String> fields)
+        throws IOException {
       hops++;
-      Set<String> onlyIds = idsIn(queryFilter);
+      if (failNextHop) {
+        failNextHop = false;
+        throw new IOException("search failed");
+      }
+      Map<String, Set<String>> only = termsIn(queryFilter);
       List<Map<String, Object>> hits =
           documents.values().stream()
               .filter(document -> matchesAny(document, terms))
               .filter(document -> deletedIds.contains(document.get("id")) == includeDeleted)
               .filter(document -> queryFilter == null || !filteredIds.contains(document.get("id")))
-              .filter(document -> onlyIds == null || onlyIds.contains(document.get("id")))
-              .map(document -> (Map<String, Object>) new HashMap<>(document))
+              .filter(document -> only.isEmpty() || matchesAny(document, only))
+              .map(document -> hiddenFromWalk(document, fields))
               .toList();
       if (fields.contains("upstreamLineage")) {
         childDocumentsRead += hits.size();
@@ -596,20 +789,37 @@ class LineageDepthWalkTest {
       return hits;
     }
 
-    /** The ids a query filter's {@code _id} terms keep, or null when it has none. */
-    private static Set<String> idsIn(String queryFilter) {
-      if (queryFilter == null || !queryFilter.contains("\"_id\"")) {
-        return null;
+    private Map<String, Object> hiddenFromWalk(Map<String, Object> document, List<String> fields) {
+      Map<String, Object> copy = new HashMap<>(document);
+      if (!fields.contains("upstreamLineage")
+          && idHiddenFromWalk.contains(document.get("fullyQualifiedName"))) {
+        copy.remove("id");
       }
-      Set<String> ids = new HashSet<>();
-      JsonUtils.readTree(queryFilter)
-          .findValues("_id")
-          .forEach(values -> values.forEach(id -> ids.add(id.asText())));
-      return ids;
+      return copy;
     }
 
-    @Override
-    protected Optional<EntityReference> firstInDatabase(List<EntityReference> references) {
+    /** The terms a query filter keeps documents by, field to values; none when it has none. */
+    private static Map<String, Set<String>> termsIn(String queryFilter) {
+      Map<String, Set<String>> terms = new HashMap<>();
+      if (queryFilter != null && queryFilter.contains("\"terms\"")) {
+        JsonUtils.readTree(queryFilter)
+            .findValues("terms")
+            .forEach(
+                byField ->
+                    byField
+                        .fields()
+                        .forEachRemaining(
+                            field -> {
+                              Set<String> values = new HashSet<>();
+                              field.getValue().forEach(value -> values.add(value.asText()));
+                              terms.put(field.getKey(), values);
+                            }));
+      }
+      return terms;
+    }
+
+    /** The database behind this index: every entity but the hard-deleted ones. */
+    Optional<EntityReference> firstExisting(List<EntityReference> references) {
       return references.stream()
           .filter(reference -> !hardDeletedIds.contains(String.valueOf(reference.getId())))
           .findFirst();
@@ -631,6 +841,16 @@ class LineageDepthWalkTest {
                   .anyMatch(e -> values.contains(fromEntity(e).get("fqnHash")));
               case "upstreamLineage.fromEntity.id.keyword" -> upstream.stream()
                   .anyMatch(e -> values.contains(fromEntity(e).get("id")));
+              case PIPELINE_AS_EDGE_KEY -> upstream.stream()
+                  .anyMatch(
+                      e ->
+                          pipelineOf(e).containsKey("fqnHash")
+                              && values.contains(pipelineOf(e).get("fqnHash")));
+              case "upstreamLineage.pipeline.id.keyword" -> upstream.stream()
+                  .anyMatch(
+                      e ->
+                          pipelineOf(e).containsKey("id")
+                              && values.contains(pipelineOf(e).get("id")));
               default -> false;
             };
         if (matches) {
@@ -643,6 +863,11 @@ class LineageDepthWalkTest {
     @SuppressWarnings("unchecked")
     private static Map<String, Object> fromEntity(Map<String, Object> edge) {
       return (Map<String, Object>) edge.get("fromEntity");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> pipelineOf(Map<String, Object> edge) {
+      return (Map<String, Object>) edge.getOrDefault("pipeline", Map.of());
     }
 
     @Override
@@ -689,6 +914,12 @@ class LineageDepthWalkTest {
         }
       }
       return found;
+    }
+
+    @Override
+    protected List<Map<String, Object>> rootCandidates(
+        String fqn, String entityType, List<String> fields) {
+      return List.of();
     }
 
     @Override

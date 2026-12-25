@@ -66,15 +66,26 @@ one failed the page, until the walk expired. A hard delete also leaves the delet
 its children's documents, so an upstream walk met parents with no document and failed every lineage
 they fed.
 
+- **The walk lives in `LineageDepthWalk`**, given the index searches and the database check it
+  needs. It loads outside its cache's lock: concurrent reads of one uncached walk wait on one shared
+  future, run on the first reader's thread
+  (ADR:2026-10-14-cache-misses-that-do-io-load-outside-the-cache-lock). A walk that fails is not
+  cached, and a search that times out fails the walk instead of caching a short one.
 - **An upstream hop reads each parent its frontier's edges name** with the request's deleted flag
-  and structural filter, so a soft-deleted or filtered-out parent is neither counted nor listed.
-- **A delete, soft delete or restore clears the server's walks**, as a lineage write does, when the
-  asset carries lineage or holds assets that do. Its search writes refresh first. Another server
-  sees it within the expiry.
+  and structural filter, so a soft-deleted or filtered-out parent is neither counted nor listed. A
+  pipeline-connected hop that matches a document through the edges a frontier pipeline runs reaches
+  only the parents of those edges.
+- **A delete, soft delete or restore clears the server's walks and every cached page**, when the
+  asset carries lineage or holds assets that do. Its search writes refresh first. Any root's page
+  may list the asset, so the Redis page cache rotates a version stamp held in every cached field
+  (ADR:2026-12-17-search-lineage-graph-cache-uses-redis v2) rather than dropping one root. Another
+  server's walks see the delete within the expiry.
 - **A parent or page node the index has under neither its id nor its name is left out when its
   entity is gone from the database** (a stale edge of a hard-deleted asset). When its entity still
-  exists, the index is out of step with it and the request fails, as
-  ADR:2026-10-27-a-missing-search-lineage-root-returns-404 has it. The walk keeps each node's entity
-  type for that check.
+  exists, the index is out of step with it: the counts leave it out with a warning, so the summary
+  panel on every asset it feeds keeps answering, and a page cut from that walk fails rather than
+  come back short (ADR:2026-10-27-a-missing-search-lineage-root-returns-404 v2). The walk keeps
+  each node's entity type for that check.
 - **An upstream page reads only its nodes' walked children**, which hold its edges toward the root,
-  so a widely used parent's other children are not read.
+  so a widely used parent's other children are not read. Document reads go in batches of one search
+  window.

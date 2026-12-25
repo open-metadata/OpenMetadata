@@ -1,7 +1,7 @@
 # Search lineage graph cache uses Redis via CacheProvider instead of JVM Guava
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-17 (initial)
+- **Revisions:** v1 2026-12-17 (initial) · v2 2026-12-25 (a delete drops every root)
 - **Deciders:** Sriharsha Chintalapani
 - **Guard:** `RedisLineageGraphCacheTest`, `AbstractLineageGraphBuilderTest`
 - **Related:** ADR:2026-10-15-redis-commands-keep-their-keys-in-one-hash-slot,
@@ -49,3 +49,16 @@ no longer cache search-lineage graphs in memory. Transitive edge mutations (wher
 is deeper than the cached root) stay bounded by `lineageTtlSeconds` (default 60s) rather than
 scanning a reverse index. Revisit only if telemetry shows 60s transitive staleness is unacceptable
 on a workload that cannot rely on direct root invalidation.
+
+## Amendment: a delete drops every root (v2, 2026-12-25)
+
+A deleted, soft-deleted or restored asset may sit in the cached page of any root, and only its own
+root's hash is known to the per-root invalidation, so pages of other roots kept listing it for the
+TTL.
+
+- **Every cached field digest carries a keyspace-wide version stamp** (`<ns>:lineage:sgver`). A
+  delete, soft delete or restore of an asset that carries lineage, or holds assets that do, rotates
+  it, so no cached variant of any root is read again; the old fields expire with their hash.
+- Lineage edge writes keep the per-root invalidation and TTL backstop above.
+- A point invalidation needs the stamp to name its field; when Redis cannot give it, the root's
+  whole hash is dropped instead.

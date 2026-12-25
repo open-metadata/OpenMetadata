@@ -1849,17 +1849,17 @@ class LineageRepositoryTest {
   private static SearchLineageResult entityCountPage(
       UUID rootId, String rootFqn, UUID neighbourId, String neighbourFqn) {
     Map<String, NodeInformation> nodes = new HashMap<>();
-    nodes.put(rootFqn, nodeInfo(rootId, rootFqn));
-    nodes.put(neighbourFqn, nodeInfo(neighbourId, neighbourFqn));
+    nodes.put(rootFqn, nodeInfo(Entity.TOPIC, rootId, rootFqn));
+    nodes.put(neighbourFqn, nodeInfo(Entity.TOPIC, neighbourId, neighbourFqn));
     Map<String, EsLineageData> edges = new HashMap<>();
-    edges.put("e1", lineageEdge(neighbourId, neighbourFqn, rootId, rootFqn));
+    edges.put("e1", lineageEdge(Entity.TOPIC, neighbourId, neighbourFqn, rootId, rootFqn));
     return new SearchLineageResult()
         .withNodes(nodes)
         .withUpstreamEdges(edges)
         .withDownstreamEdges(new HashMap<>());
   }
 
-  private static NodeInformation nodeInfo(UUID id, String fqn) {
+  private static NodeInformation nodeInfo(String type, UUID id, String fqn) {
     return new NodeInformation()
         .withEntity(
             new HashMap<>(
@@ -1867,25 +1867,20 @@ class LineageRepositoryTest {
                     "id",
                     id.toString(),
                     "entityType",
-                    Entity.TOPIC,
+                    type,
                     "fullyQualifiedName",
                     fqn,
                     "name",
                     fqn)));
   }
 
-  private static EsLineageData lineageEdge(UUID fromId, String fromFqn, UUID toId, String toFqn) {
+  private static EsLineageData lineageEdge(
+      String type, UUID fromId, String fromFqn, UUID toId, String toFqn) {
     return new EsLineageData()
         .withFromEntity(
-            new RelationshipRef()
-                .withId(fromId)
-                .withType(Entity.TOPIC)
-                .withFullyQualifiedName(fromFqn))
+            new RelationshipRef().withId(fromId).withType(type).withFullyQualifiedName(fromFqn))
         .withToEntity(
-            new RelationshipRef()
-                .withId(toId)
-                .withType(Entity.TOPIC)
-                .withFullyQualifiedName(toFqn));
+            new RelationshipRef().withId(toId).withType(type).withFullyQualifiedName(toFqn));
   }
 
   /**
@@ -1902,23 +1897,11 @@ class LineageRepositoryTest {
     String childFqn = "db.schema.listed_child";
     String parentFqn = "db.schema.retired_parent";
     Map<String, NodeInformation> nodes = new HashMap<>();
-    nodes.put(rootFqn, tableNode(rootId, rootFqn));
-    nodes.put(childFqn, tableNode(childId, childFqn));
+    nodes.put(rootFqn, nodeInfo(Entity.TABLE, rootId, rootFqn));
+    nodes.put(childFqn, nodeInfo(Entity.TABLE, childId, childFqn));
     Map<String, EsLineageData> edges = new HashMap<>();
     edges.put(
-        "e1",
-        new EsLineageData()
-            .withDocId("e1")
-            .withFromEntity(
-                new RelationshipRef()
-                    .withId(parentId)
-                    .withType(Entity.TABLE)
-                    .withFullyQualifiedName(parentFqn))
-            .withToEntity(
-                new RelationshipRef()
-                    .withId(childId)
-                    .withType(Entity.TABLE)
-                    .withFullyQualifiedName(childFqn)));
+        "e1", lineageEdge(Entity.TABLE, parentId, parentFqn, childId, childFqn).withDocId("e1"));
     when(searchRepository.searchLineageByEntityCount(any(), any()))
         .thenReturn(
             new SearchLineageResult()
@@ -1951,21 +1934,6 @@ class LineageRepositoryTest {
 
     assertTrue(withDeleted.contains(parentFqn), withDeleted);
     assertFalse(withoutDeleted.contains(parentFqn), withoutDeleted);
-  }
-
-  private static NodeInformation tableNode(UUID id, String fqn) {
-    return new NodeInformation()
-        .withEntity(
-            new HashMap<>(
-                Map.of(
-                    "id",
-                    id.toString(),
-                    "entityType",
-                    Entity.TABLE,
-                    "fullyQualifiedName",
-                    fqn,
-                    "name",
-                    fqn)));
   }
 
   /** Guards ADR:2026-12-09-lineage-csv-export-columns-are-append-only. */

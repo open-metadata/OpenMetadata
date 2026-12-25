@@ -19,7 +19,9 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 
 /**
  * The nodes one lineage walk reached from its root, each at the shallowest depth the walk reached
@@ -37,9 +39,11 @@ public final class LineageDepths {
   record Reached(int depth, String id, String type) {}
 
   private final Map<String, Reached> reachedByFqn;
+  private final String outOfStep;
 
-  LineageDepths(Map<String, Reached> reachedByFqn) {
+  LineageDepths(Map<String, Reached> reachedByFqn, String outOfStep) {
     this.reachedByFqn = Collections.unmodifiableMap(new LinkedHashMap<>(reachedByFqn));
+    this.outOfStep = outOfStep;
   }
 
   public int size() {
@@ -64,6 +68,14 @@ public final class LineageDepths {
     return reached == null ? null : reached.type();
   }
 
+  /**
+   * A parent the walk left out because the search index has no document for it while its entity
+   * exists, so a page cut from this walk would be silently short.
+   */
+  public Optional<String> outOfStep() {
+    return Optional.ofNullable(outOfStep);
+  }
+
   /** The nodes reached within {@code maxDepth} that {@code counted} holds (all when it is null). */
   public List<String> within(int maxDepth, Set<String> counted) {
     List<String> fqns = new ArrayList<>();
@@ -78,19 +90,13 @@ public final class LineageDepths {
 
   /** How many of {@code fqns} sit at each depth; a depth holding none of them is left out. */
   public Map<Integer, Integer> countByDepth(Collection<String> fqns) {
-    Map<Integer, Integer> counts = new LinkedHashMap<>();
+    Map<Integer, Integer> counts = new TreeMap<>();
     for (String fqn : fqns) {
       Reached reached = reachedByFqn.get(fqn);
       if (reached != null) {
         counts.merge(reached.depth(), 1, Integer::sum);
       }
     }
-    return sortedByDepth(counts);
-  }
-
-  private static Map<Integer, Integer> sortedByDepth(Map<Integer, Integer> counts) {
-    Map<Integer, Integer> sorted = new LinkedHashMap<>();
-    counts.keySet().stream().sorted().forEach(depth -> sorted.put(depth, counts.get(depth)));
-    return sorted;
+    return counts;
   }
 }

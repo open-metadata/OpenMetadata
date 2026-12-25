@@ -494,10 +494,13 @@ public class LineageCountVisibilityIT {
             "pipecount_elsewhere_in",
             create -> create.withTags(List.of(piiSensitive())));
     Table elsewhereOut = table(ns, schema, "pipecount_elsewhere_out", UnaryOperator.identity());
+    // The root runs input → output; input is fed by the pipeline parent, which runs elsewhereIn →
+    // elsewhereOut. Only the inputs of the edges a pipeline runs are upstream of that pipeline.
     edgeVia(input.getEntityReference(), output.getEntityReference(), root);
-    edgeVia(parent.getEntityReference(), output.getEntityReference(), null);
+    edgeVia(parent.getEntityReference(), input.getEntityReference(), null);
     edgeVia(elsewhereIn.getEntityReference(), elsewhereOut.getEntityReference(), parent);
-    SearchDocs.awaitDoc(TABLE_INDEX, output.getId(), doc -> upstreamCount(doc) == 2);
+    SearchDocs.awaitDoc(TABLE_INDEX, output.getId(), doc -> upstreamCount(doc) == 1);
+    SearchDocs.awaitDoc(TABLE_INDEX, input.getId(), doc -> upstreamCount(doc) == 1);
     SearchDocs.awaitDoc(TABLE_INDEX, elsewhereOut.getId(), doc -> upstreamCount(doc) == 1);
     // The walk reads the parent pipeline's own document, which is in another index than the tables.
     awaitIndexed(PIPELINE_INDEX, root.getId());
@@ -505,7 +508,7 @@ public class LineageCountVisibilityIT {
     String path =
         "/v1/lineage/getPaginationInfo?fqn="
             + encodeURIComponent(root.getFullyQualifiedName())
-            + "&type=pipeline&upstreamDepth=2&downstreamDepth=0";
+            + "&type=pipeline&upstreamDepth=3&downstreamDepth=0";
 
     Counts all = counts(SdkClients.adminClient(), path);
     Counts seen = counts(restricted, path);

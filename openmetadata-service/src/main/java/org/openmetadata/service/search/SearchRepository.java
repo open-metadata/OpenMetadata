@@ -5992,7 +5992,7 @@ public class SearchRepository {
       } else {
         deleteDescendantColumns(entity, entityType);
       }
-      forgetLineageWalksOf(entity, indexMapping);
+      invalidateLineageAfterDelete(entity, indexMapping);
     } catch (Exception ie) {
       SearchIndexRetryQueue.enqueue(
           entityId,
@@ -6025,7 +6025,7 @@ public class SearchRepository {
         for (String writeIndex : getWriteIndexNames(indexMapping)) {
           searchClient.deleteEntityByFQNPrefix(writeIndex, fqn);
         }
-        forgetLineageWalksOf(entity, indexMapping);
+        invalidateLineageAfterDelete(entity, indexMapping);
       } catch (Exception ie) {
         SearchIndexRetryQueue.enqueue(
             entity.getId() != null ? entity.getId().toString() : null,
@@ -6111,7 +6111,7 @@ public class SearchRepository {
       if (Entity.TABLE.equals(entityType)) {
         softDeleteOrRestoreTableColumns((Table) entity, delete);
       }
-      forgetLineageWalksOf(entity, indexMapping);
+      invalidateLineageAfterDelete(entity, indexMapping);
     } catch (Exception ie) {
       SearchIndexRetryQueue.enqueue(
           entityId,
@@ -6128,15 +6128,15 @@ public class SearchRepository {
   }
 
   /**
-   * Clears the lineage walks a delete, soft delete or restore can leave stale: walks that reached
-   * the asset, or the assets beneath it that its delete takes along. The search writes before this
-   * refresh the index, so a walk that starts afterwards reads the change
+   * Clears the cached lineage pages and walks a delete, soft delete or restore can leave stale:
+   * any that hold the asset, or the assets beneath it that its delete takes along. The search
+   * writes before this refresh the index, so a walk that starts afterwards reads the change
    * (ADR:2026-12-22-impact-analysis-counts-each-asset-once-from-one-cached-walk).
    */
-  private void forgetLineageWalksOf(EntityInterface<?> entity, IndexMapping indexMapping) {
+  private void invalidateLineageAfterDelete(EntityInterface<?> entity, IndexMapping indexMapping) {
     if (SearchIndex.carriesLineage(entity.getEntityReference().getType())
         || !childAliasesOf(indexMapping).isEmpty()) {
-      searchClient.invalidateLineageCache(entity.getFullyQualifiedName());
+      searchClient.invalidateLineageCacheAfterDelete();
     }
   }
 

@@ -9,7 +9,6 @@ import static org.openmetadata.service.search.SearchUtils.GRAPH_AGGREGATION;
 import static org.openmetadata.service.search.SearchUtils.getLineageDirection;
 import static org.openmetadata.service.search.SearchUtils.getRelationshipRef;
 import static org.openmetadata.service.search.SearchUtils.getUpstreamLineageListIfExist;
-import static org.openmetadata.service.search.SearchUtils.isConnectedVia;
 import static org.openmetadata.service.search.elasticsearch.ElasticSearchClient.SOURCE_FIELDS_TO_EXCLUDE;
 import static org.openmetadata.service.util.LineageUtil.getNodeInformation;
 
@@ -36,7 +35,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.lineage.EntityCountLineageRequest;
 import org.openmetadata.schema.api.lineage.EsLineageData;
 import org.openmetadata.schema.api.lineage.LineageDirection;
-import org.openmetadata.schema.api.lineage.LineagePaginationInfo;
 import org.openmetadata.schema.api.lineage.RelationshipRef;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
@@ -48,7 +46,6 @@ import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.search.ColumnFilterMatcher;
 import org.openmetadata.service.search.ColumnMetadataCache;
 import org.openmetadata.service.search.LineagePathPreserver;
-import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
 import org.openmetadata.service.search.lineage.LineageGraphCache;
 import org.openmetadata.service.search.lineage.LineageGraphConfiguration;
 import org.openmetadata.service.search.lineage.LineageVisibility;
@@ -698,7 +695,8 @@ public class ESLineageGraphBuilder
         .orElseThrow(() -> new MissingLineageEntityException(fqn));
   }
 
-  private List<Map<String, Object>> rootCandidates(
+  @Override
+  protected List<Map<String, Object>> rootCandidates(
       String fqn, String entityType, List<String> fields) throws IOException {
     SearchRequest request =
         EsUtils.getSearchRequest(
@@ -761,135 +759,6 @@ public class ESLineageGraphBuilder
     }
 
     return 0;
-  }
-
-  public LineagePaginationInfo getLineagePaginationInfo(
-      String fqn,
-      int upstreamDepth,
-      int downstreamDepth,
-      String queryFilter,
-      boolean includeDeleted,
-      String entityType)
-      throws IOException {
-    return getLineagePaginationInfo(
-        fqn, upstreamDepth, downstreamDepth, queryFilter, includeDeleted, entityType, null, null);
-  }
-
-  public LineagePaginationInfo getLineagePaginationInfo(
-      String fqn,
-      int upstreamDepth,
-      int downstreamDepth,
-      String queryFilter,
-      boolean includeDeleted,
-      String entityType,
-      Long startTime,
-      Long endTime)
-      throws IOException {
-    return getLineagePaginationInfo(
-        fqn,
-        upstreamDepth,
-        downstreamDepth,
-        queryFilter,
-        includeDeleted,
-        entityType,
-        startTime,
-        endTime,
-        null);
-  }
-
-  /** Counts from {@code rootId} when the caller resolved it, else from the root found by FQN. */
-  public LineagePaginationInfo getLineagePaginationInfo(
-      String fqn,
-      int upstreamDepth,
-      int downstreamDepth,
-      String queryFilter,
-      boolean includeDeleted,
-      String entityType,
-      Long startTime,
-      Long endTime,
-      UUID resolvedRootId)
-      throws IOException {
-    return getLineagePaginationInfo(
-        new SearchLineageRequest()
-            .withFqn(fqn)
-            .withUpstreamDepth(upstreamDepth)
-            .withDownstreamDepth(downstreamDepth)
-            .withQueryFilter(queryFilter)
-            .withIncludeDeleted(includeDeleted)
-            .withEntityType(entityType)
-            .withStartTime(startTime)
-            .withEndTime(endTime)
-            .withRootId(resolvedRootId),
-        LineageVisibility.EVERYTHING);
-  }
-
-  /**
-   * The pagination info of the lineage {@code counted} describes (its root, depths, filter and time
-   * window), counting in each direction only the nodes {@code visibility} counts there. Counts from
-   * its root id when the caller resolved it, else from the root found by FQN.
-   */
-  public LineagePaginationInfo getLineagePaginationInfo(
-      SearchLineageRequest counted, LineageVisibility visibility) throws IOException {
-    String fqn = counted.getFqn();
-    int upstreamDepth = counted.getUpstreamDepth();
-    int downstreamDepth = counted.getDownstreamDepth();
-    String queryFilter = counted.getQueryFilter();
-    boolean includeDeleted = Boolean.TRUE.equals(counted.getIncludeDeleted());
-    String entityType = counted.getEntityType();
-    Long startTime = counted.getStartTime();
-    Long endTime = counted.getEndTime();
-    UUID resolvedRootId = counted.getRootId();
-    Set<String> countedUpstream = visibility.countedIn(LineageDirection.UPSTREAM);
-    Set<String> countedDownstream = visibility.countedIn(LineageDirection.DOWNSTREAM);
-
-    Map<Integer, Integer> upstreamDepthCounts = new HashMap<>();
-    Map<Integer, Integer> downstreamDepthCounts = new HashMap<>();
-    upstreamDepthCounts.put(0, 1);
-    downstreamDepthCounts.put(0, 1);
-
-    String countFilter = getStructuralFilterOnly(queryFilter);
-    UUID rootId =
-        resolvedRootId != null
-            ? resolvedRootId
-            : LineageUtil.selectLineageRoot(
-                    rootCandidates(fqn, entityType, LineageUtil.ROOT_SOURCE_FIELDS))
-                .map(AbstractLineageGraphBuilder::rootIdOf)
-                .orElse(null);
-    boolean connectedVia = isConnectedVia(entityType);
-    if (upstreamDepth > 0) {
-      upstreamDepthCounts.putAll(
-          walkedDepthCounts(
-              new LineageWalkKey(
-                  fqn,
-                  rootId,
-                  LineageDirection.UPSTREAM,
-                  upstreamDepth,
-                  countFilter,
-                  includeDeleted,
-                  connectedVia,
-                  startTime,
-                  endTime),
-              queryFilter,
-              countedUpstream));
-    }
-    if (downstreamDepth > 0) {
-      downstreamDepthCounts.putAll(
-          walkedDepthCounts(
-              new LineageWalkKey(
-                  fqn,
-                  rootId,
-                  LineageDirection.DOWNSTREAM,
-                  downstreamDepth,
-                  countFilter,
-                  includeDeleted,
-                  connectedVia,
-                  startTime,
-                  endTime),
-              queryFilter,
-              countedDownstream));
-    }
-
-    return buildPaginationInfo(upstreamDepthCounts, downstreamDepthCounts);
   }
 
   public SearchLineageResult searchLineageByEntityCount(EntityCountLineageRequest request)
@@ -1105,7 +974,9 @@ public class ESLineageGraphBuilder
             fields,
             SOURCE_FIELDS_TO_EXCLUDE);
     List<Map<String, Object>> documents = new ArrayList<>();
-    for (Hit<JsonData> hit : esClient.search(searchRequest, JsonData.class).hits().hits()) {
+    SearchResponse<JsonData> response = esClient.search(searchRequest, JsonData.class);
+    LineageUtil.rejectTimedOutSearch(response.timedOut(), GLOBAL_SEARCH_ALIAS);
+    for (Hit<JsonData> hit : response.hits().hits()) {
       Map<String, Object> document =
           hit.source() == null ? Map.of() : EsUtils.jsonDataToMap(hit.source());
       if (!document.isEmpty()) {
@@ -1148,7 +1019,9 @@ public class ESLineageGraphBuilder
             includeFields,
             SOURCE_FIELDS_TO_EXCLUDE);
     Map<String, Map<String, Object>> documents = new HashMap<>();
-    for (Hit<JsonData> hit : esClient.search(searchRequest, JsonData.class).hits().hits()) {
+    SearchResponse<JsonData> response = esClient.search(searchRequest, JsonData.class);
+    LineageUtil.rejectTimedOutSearch(response.timedOut(), GLOBAL_SEARCH_ALIAS);
+    for (Hit<JsonData> hit : response.hits().hits()) {
       Map<String, Object> esDoc =
           hit.source() == null ? Map.of() : EsUtils.jsonDataToMap(hit.source());
       if (!esDoc.isEmpty()) {
@@ -1174,7 +1047,9 @@ public class ESLineageGraphBuilder
             includeFields,
             SOURCE_FIELDS_TO_EXCLUDE);
     Map<String, Map<String, Object>> documents = new HashMap<>();
-    for (Hit<JsonData> hit : esClient.search(searchRequest, JsonData.class).hits().hits()) {
+    SearchResponse<JsonData> response = esClient.search(searchRequest, JsonData.class);
+    LineageUtil.rejectTimedOutSearch(response.timedOut(), GLOBAL_SEARCH_ALIAS);
+    for (Hit<JsonData> hit : response.hits().hits()) {
       if (hit.source() != null) {
         documents.put(hit.id(), EsUtils.jsonDataToMap(hit.source()));
       }

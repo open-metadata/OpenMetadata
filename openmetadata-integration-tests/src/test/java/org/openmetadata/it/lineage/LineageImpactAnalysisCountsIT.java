@@ -1,4 +1,4 @@
-package org.openmetadata.it.tests;
+package org.openmetadata.it.lineage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -8,7 +8,6 @@ import java.io.StringReader;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -58,11 +57,21 @@ import org.openmetadata.sdk.network.RequestOptions;
  *
  * b is a direct child and also a grandchild through a, so it is counted once, at depth 1, by the
  * table view, its badge, the depth-1 view and getPaginationInfo alike. b, c and d are Tier1 and a
- * is not, so a Tier1 view shows d, whose only parent it leaves out.
+ * is not, so a Tier1 view shows d, whose only parent it leaves out. The walk logic itself is
+ * covered by {@code LineageDepthWalkTest}; these cases check what the API and export return.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 public class LineageImpactAnalysisCountsIT {
 
+  /** How long a new lineage takes to reach the search index. */
+  private static final Duration INDEXED = Duration.ofSeconds(90);
+
+  /** How long a delete takes to leave the pages: its search writes and cache invalidation. */
+  private static final Duration DELETE_SEEN = Duration.ofSeconds(30);
+
+  private static final Duration POLL = Duration.ofMillis(500);
+  private static final Map<String, String> RECURSIVE_HARD_DELETE =
+      Map.of("hardDelete", "true", "recursive", "true");
   private static final ObjectMapper MAPPER = new ObjectMapper();
   private static final String TIER1_FILTER =
       "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"tier.tagFQN\":\"Tier.Tier1\"}}]}}}";
@@ -74,9 +83,9 @@ public class LineageImpactAnalysisCountsIT {
 
   private OpenMetadataClient client;
   private TestNamespace namespace;
+  private DatabaseService databaseService;
+  private DashboardService dashboardService;
   private DatabaseSchema schema;
-  private Table grandparent;
-  private Table parent;
   private Table root;
   private Table a;
   private Table b;
@@ -87,11 +96,12 @@ public class LineageImpactAnalysisCountsIT {
   void setUp() {
     client = SdkClients.adminClient();
     namespace = new TestNamespace("LineageImpactCountsIT");
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(namespace);
-    schema = DatabaseSchemaTestFactory.createSimple(namespace, service);
+    databaseService = DatabaseServiceTestFactory.createPostgres(namespace);
+    dashboardService = DashboardServiceTestFactory.createLooker(namespace);
+    schema = DatabaseSchemaTestFactory.createSimple(namespace, databaseService);
 
-    grandparent = table("grandparent", null);
-    parent = table("parent", null);
+    Table grandparent = table("grandparent", null);
+    Table parent = table("parent", null);
     root = table("root", null);
     a = table("a", null);
     b = table("b", TIER1);
@@ -107,8 +117,8 @@ public class LineageImpactAnalysisCountsIT {
     edge(a, d);
 
     Awaitility.await("lineage of " + root.getName() + " indexed")
-        .atMost(Duration.ofSeconds(90))
-        .pollInterval(Duration.ofMillis(500))
+        .atMost(INDEXED)
+        .pollInterval(POLL)
         .ignoreExceptions()
         .until(
             () ->
@@ -118,85 +128,36 @@ public class LineageImpactAnalysisCountsIT {
 
   @AfterAll
   void tearDown() {
-    for (Table table : Arrays.asList(d, c, b, a, root, parent, grandparent)) {
-      if (table == null) {
-        continue;
-      }
-      try {
-        client.tables().delete(table.getId().toString());
-      } catch (Exception ignored) {
-        // already gone
-      }
-    }
+    client.databaseServices().delete(databaseService.getId().toString(), RECURSIVE_HARD_DELETE);
+    client.dashboardServices().delete(dashboardService.getId().toString(), RECURSIVE_HARD_DELETE);
   }
 
   @Test
-  void tableViewCountsATableReachedTwiceOnceAtItsShallowestDepth() throws Exception {
+  void thePageItsBadgeAndThePaginationInfoCountEachTableOnceAtItsShallowestDepth()
+      throws Exception {
     JsonNode page = entityCount(3, null);
+    Map<Integer, Integer> badge =
+        depthCounts(page.path("paginationInfo").path("downstreamDepthInfo"));
+    JsonNode paginationInfo = paginationInfo(fqn(root), 2, 3);
 
-    assertEquals(
-        Map.of(0, 1, 1, 2, 2, 2),
-        depthCounts(page.path("paginationInfo").path("downstreamDepthInfo")));
+    assertEquals(Map.of(0, 1, 1, 2, 2, 2), badge);
     assertEquals(Map.of(fqn(a), 1, fqn(b), 1, fqn(c), 2, fqn(d), 2), nodeDepths(page, fqn(root)));
+    assertEquals(Map.of(fqn(a), 1, fqn(b), 1), nodeDepths(entityCount(1, null), fqn(root)));
+    assertEquals(badge, depthCounts(paginationInfo.path("downstreamDepthInfo")));
+    assertEquals(Map.of(0, 1, 1, 1, 2, 1), depthCounts(paginationInfo.path("upstreamDepthInfo")));
   }
 
   @Test
-  void depthOneShowsTheSameDirectChildrenItsBadgeCounts() throws Exception {
-    JsonNode depthThree = entityCount(3, null);
-    JsonNode depthOne = entityCount(1, null);
-
-    assertEquals(
-        depthCounts(depthThree.path("paginationInfo").path("downstreamDepthInfo")).get(1),
-        nodeDepths(depthOne, fqn(root)).size());
-    assertEquals(Map.of(fqn(a), 1, fqn(b), 1), nodeDepths(depthOne, fqn(root)));
-  }
-
-  @Test
-  void aNodeFilterCountsEachMatchOnce() throws Exception {
+  void aFilteredPageCountsEachMatchOnceAndItsExportListsEveryAssetItShows() throws Exception {
     JsonNode page = entityCount(3, TIER1_FILTER);
+    Map<String, Set<String>> sourcesByImpacted = exportSources(root, TIER1_FILTER);
 
     assertEquals(
         Map.of(0, 1, 1, 1, 2, 2),
         depthCounts(page.path("paginationInfo").path("downstreamDepthInfo")));
     assertEquals(Map.of(fqn(b), 1, fqn(c), 2, fqn(d), 2), nodeDepths(page, fqn(root)));
-  }
-
-  @Test
-  void aFilteredExportListsEveryAssetTheFilteredTableShows() throws Exception {
-    Map<String, Set<String>> sourcesByImpacted = exportSources(root, TIER1_FILTER, false);
-
     assertEquals(Set.of(fqn(b), fqn(c), fqn(d)), sourcesByImpacted.keySet());
     assertEquals(Set.of(fqn(a)), sourcesByImpacted.get(fqn(d)));
-  }
-
-  /**
-   * live → retired → retired_child, both retired tables soft-deleted. An export that includes
-   * deleted assets walks them, lists the Tier1 child, and keeps its row from the parent the filter
-   * leaves out, though that parent is deleted.
-   */
-  @Test
-  void anExportOfDeletedAssetsKeepsARowFromADeletedParentItDoesNotList() throws Exception {
-    Table live = table("deleted_lineage_live_root", null);
-    Table retired = table("deleted_lineage_retired", null);
-    Table retiredChild = table("deleted_lineage_retired_child", TIER1);
-    try {
-      edge(live, retired);
-      edge(retired, retiredChild);
-      client.tables().delete(retired.getId().toString());
-      client.tables().delete(retiredChild.getId().toString());
-
-      Awaitility.await("the export of deleted assets lists the retired child")
-          .atMost(Duration.ofSeconds(60))
-          .pollInterval(Duration.ofSeconds(1))
-          .ignoreExceptions()
-          .untilAsserted(
-              () ->
-                  assertEquals(
-                      Map.of(fqn(retiredChild), Set.of(fqn(retired))),
-                      exportSources(live, TIER1_FILTER, true)));
-    } finally {
-      client.tables().delete(live.getId().toString());
-    }
   }
 
   /**
@@ -208,7 +169,6 @@ public class LineageImpactAnalysisCountsIT {
   void aChartSharingItsNameWithADashboardIsListedAndExportedAsTheChart() throws Exception {
     Table source = table("same_name_source", null);
     Table elsewhere = table("same_name_elsewhere", null);
-    DashboardService service = DashboardServiceTestFactory.createLooker(namespace);
     String name = namespace.prefix("same_name");
     Chart chart =
         client
@@ -216,54 +176,37 @@ public class LineageImpactAnalysisCountsIT {
             .create(
                 new CreateChart()
                     .withName(name)
-                    .withService(service.getFullyQualifiedName())
+                    .withService(dashboardService.getFullyQualifiedName())
                     .withChartType(ChartType.Bar));
     Dashboard dashboard =
         client
             .dashboards()
             .create(
-                new CreateDashboard().withName(name).withService(service.getFullyQualifiedName()));
-    try {
-      assertEquals(chart.getFullyQualifiedName(), dashboard.getFullyQualifiedName());
-      edge(reference(source), new EntityReference().withId(chart.getId()).withType("chart"));
-      edge(
-          reference(elsewhere),
-          new EntityReference().withId(dashboard.getId()).withType("dashboard"));
+                new CreateDashboard()
+                    .withName(name)
+                    .withService(dashboardService.getFullyQualifiedName()));
+    assertEquals(chart.getFullyQualifiedName(), dashboard.getFullyQualifiedName());
+    edge(reference(source), new EntityReference().withId(chart.getId()).withType("chart"));
+    edge(
+        reference(elsewhere),
+        new EntityReference().withId(dashboard.getId()).withType("dashboard"));
 
-      Awaitility.await("the lineage of " + source.getName() + " lists the chart")
-          .atMost(Duration.ofSeconds(60))
-          .pollInterval(Duration.ofSeconds(1))
-          .ignoreExceptions()
-          .untilAsserted(
-              () ->
-                  assertEquals(
-                      chart.getId().toString(),
-                      entityCount(fqn(source), "Downstream", 3, null)
-                          .path("nodes")
-                          .path(chart.getFullyQualifiedName())
-                          .path("entity")
-                          .path("id")
-                          .asText()));
-      assertEquals(
-          Map.of(chart.getFullyQualifiedName(), Set.of(fqn(source))),
-          exportSources(source, null, false));
-    } finally {
-      client.charts().delete(chart.getId().toString());
-      client.dashboards().delete(dashboard.getId().toString());
-      client.tables().delete(source.getId().toString());
-      client.tables().delete(elsewhere.getId().toString());
-    }
-  }
-
-  @Test
-  void paginationInfoCountsEveryRequestedDepthInBothDirections() throws Exception {
-    assertEquals(Map.of(0, 1, 1, 1), depthCounts(paginationInfo(1, 1).path("upstreamDepthInfo")));
-    assertEquals(Map.of(0, 1, 1, 2), depthCounts(paginationInfo(1, 1).path("downstreamDepthInfo")));
-
-    JsonNode all = paginationInfo(2, 3);
-    assertEquals(Map.of(0, 1, 1, 1, 2, 1), depthCounts(all.path("upstreamDepthInfo")));
-    assertEquals(Map.of(0, 1, 1, 2, 2, 2), depthCounts(all.path("downstreamDepthInfo")));
-    assertEquals(5, all.path("totalDownstreamEntities").asInt());
+    Awaitility.await("the lineage of " + source.getName() + " lists the chart")
+        .atMost(INDEXED)
+        .pollInterval(POLL)
+        .ignoreExceptions()
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    chart.getId().toString(),
+                    entityCount(fqn(source), "Downstream", 3, null)
+                        .path("nodes")
+                        .path(chart.getFullyQualifiedName())
+                        .path("entity")
+                        .path("id")
+                        .asText()));
+    assertEquals(
+        Map.of(chart.getFullyQualifiedName(), Set.of(fqn(source))), exportSources(source, null));
   }
 
   /**
@@ -275,36 +218,29 @@ public class LineageImpactAnalysisCountsIT {
     Table up = table("hard_deleted_up", null);
     Table middle = table("hard_deleted_middle", null);
     Table down = table("hard_deleted_down", null);
-    try {
-      edge(up, middle);
-      edge(middle, down);
-      Awaitility.await("lineage of " + middle.getName() + " indexed")
-          .atMost(Duration.ofSeconds(60))
-          .pollInterval(Duration.ofMillis(500))
-          .ignoreExceptions()
-          .until(() -> upstreamOf(middle).size() == 1);
+    edge(up, middle);
+    edge(middle, down);
+    Awaitility.await("lineage of " + middle.getName() + " indexed")
+        .atMost(INDEXED)
+        .pollInterval(POLL)
+        .ignoreExceptions()
+        .until(() -> upstreamOf(middle).size() == 1);
 
-      client.tables().delete(up.getId().toString(), Map.of("hardDelete", "true"));
+    client.tables().delete(up.getId().toString(), Map.of("hardDelete", "true"));
 
-      Awaitility.await("the hard-deleted parent leaves the upstream page")
-          .atMost(Duration.ofSeconds(30))
-          .pollInterval(Duration.ofMillis(500))
-          .untilAsserted(() -> assertEquals(Map.of(), upstreamOf(middle)));
-      assertEquals(
-          Map.of(fqn(down), 1),
-          nodeDepths(entityCount(fqn(middle), "Downstream", 1, null), fqn(middle)));
-      assertEquals(
-          Map.of(0, 1), depthCounts(paginationInfo(fqn(middle), 1, 1).path("upstreamDepthInfo")));
-    } finally {
-      hardDeleteQuietly(down);
-      hardDeleteQuietly(middle);
-      hardDeleteQuietly(up);
-    }
+    Awaitility.await("the hard-deleted parent leaves the upstream page")
+        .atMost(DELETE_SEEN)
+        .pollInterval(POLL)
+        .untilAsserted(() -> assertEquals(Map.of(), upstreamOf(middle)));
+    assertEquals(Map.of(fqn(down), 1), downstreamOf(middle));
+    assertEquals(
+        Map.of(0, 1), depthCounts(paginationInfo(fqn(middle), 1, 1).path("upstreamDepthInfo")));
   }
 
   /**
-   * Deleting an asset drops it from the next read of a lineage whose walk is cached: a soft-deleted
-   * child is no longer listed or counted, and a hard-deleted one is left off without an error.
+   * Deleting an asset drops it from the next read of a lineage already read, whose page and walk
+   * are cached: a soft-deleted child is no longer listed or counted, and a hard-deleted one is left
+   * off without an error.
    */
   @Test
   void aDeletedAssetLeavesTheNextPageOfALineageAlreadyRead() throws Exception {
@@ -312,39 +248,33 @@ public class LineageImpactAnalysisCountsIT {
     Table x = table("cached_x", null);
     Table y = table("cached_y", null);
     Table z = table("cached_z", null);
-    try {
-      edge(origin, x);
-      edge(origin, y);
-      edge(origin, z);
-      Awaitility.await("lineage of " + origin.getName() + " indexed")
-          .atMost(Duration.ofSeconds(60))
-          .pollInterval(Duration.ofMillis(500))
-          .ignoreExceptions()
-          .until(() -> downstreamOf(origin).size() == 3);
+    edge(origin, x);
+    edge(origin, y);
+    edge(origin, z);
+    Awaitility.await("lineage of " + origin.getName() + " indexed")
+        .atMost(INDEXED)
+        .pollInterval(POLL)
+        .ignoreExceptions()
+        .until(() -> downstreamOf(origin).size() == 3);
 
-      client.tables().delete(z.getId().toString());
-      Awaitility.await("the soft-deleted child leaves the page and the count")
-          .atMost(Duration.ofSeconds(30))
-          .pollInterval(Duration.ofMillis(500))
-          .untilAsserted(
-              () -> {
-                JsonNode page = entityCount(fqn(origin), "Downstream", 1, null);
-                assertEquals(Map.of(fqn(x), 1, fqn(y), 1), nodeDepths(page, fqn(origin)));
-                assertEquals(
-                    Map.of(0, 1, 1, 2),
-                    depthCounts(page.path("paginationInfo").path("downstreamDepthInfo")));
-              });
+    client.tables().delete(z.getId().toString());
+    Awaitility.await("the soft-deleted child leaves the page and the count")
+        .atMost(DELETE_SEEN)
+        .pollInterval(POLL)
+        .untilAsserted(
+            () -> {
+              JsonNode page = entityCount(fqn(origin), "Downstream", 1, null);
+              assertEquals(Map.of(fqn(x), 1, fqn(y), 1), nodeDepths(page, fqn(origin)));
+              assertEquals(
+                  Map.of(0, 1, 1, 2),
+                  depthCounts(page.path("paginationInfo").path("downstreamDepthInfo")));
+            });
 
-      client.tables().delete(y.getId().toString(), Map.of("hardDelete", "true"));
-      Awaitility.await("the hard-deleted child leaves the page")
-          .atMost(Duration.ofSeconds(30))
-          .pollInterval(Duration.ofMillis(500))
-          .untilAsserted(() -> assertEquals(Map.of(fqn(x), 1), downstreamOf(origin)));
-    } finally {
-      for (Table table : List.of(x, y, z, origin)) {
-        hardDeleteQuietly(table);
-      }
-    }
+    client.tables().delete(y.getId().toString(), Map.of("hardDelete", "true"));
+    Awaitility.await("the hard-deleted child leaves the page")
+        .atMost(DELETE_SEEN)
+        .pollInterval(POLL)
+        .untilAsserted(() -> assertEquals(Map.of(fqn(x), 1), downstreamOf(origin)));
   }
 
   private Map<String, Integer> upstreamOf(Table table) throws Exception {
@@ -355,24 +285,13 @@ public class LineageImpactAnalysisCountsIT {
     return nodeDepths(entityCount(fqn(table), "Downstream", 1, null), fqn(table));
   }
 
-  private void hardDeleteQuietly(Table table) {
-    try {
-      client.tables().delete(table.getId().toString(), Map.of("hardDelete", "true"));
-    } catch (Exception ignored) {
-      // already gone
-    }
-  }
-
   /** Each impacted asset of a downstream export of {@code from}, with the sources it is fed by. */
-  private Map<String, Set<String>> exportSources(
-      Table from, String queryFilter, boolean includeDeleted) throws Exception {
+  private Map<String, Set<String>> exportSources(Table from, String queryFilter) throws Exception {
     CsvJobClient jobs = CsvJobClient.onDefaultServer();
     String jobId =
         jobs.startExport(
             "/v1/lineage/exportByEntityCountAsync?entityType=table&direction=Downstream"
-                + "&nodeDepth=3&maxDepth=3&includeDeleted="
-                + includeDeleted
-                + "&fqn="
+                + "&nodeDepth=3&maxDepth=3&includeDeleted=false&fqn="
                 + URLEncoder.encode(fqn(from), StandardCharsets.UTF_8)
                 + (queryFilter == null
                     ? ""
@@ -411,23 +330,16 @@ public class LineageImpactAnalysisCountsIT {
   }
 
   private void edge(EntityReference from, EntityReference to) {
-    AddLineage addLineage =
-        new AddLineage()
-            .withEdge(
-                new EntitiesEdge()
-                    .withFromEntity(from)
-                    .withToEntity(to)
-                    .withLineageDetails(
-                        new LineageDetails().withSource(LineageDetails.Source.MANUAL)));
-    Awaitility.await("lineage " + from.getId() + " → " + to.getId())
-        .atMost(Duration.ofSeconds(30))
-        .pollInterval(Duration.ofMillis(250))
-        .ignoreExceptions()
-        .until(
-            () -> {
-              client.lineage().addLineage(addLineage);
-              return true;
-            });
+    client
+        .lineage()
+        .addLineage(
+            new AddLineage()
+                .withEdge(
+                    new EntitiesEdge()
+                        .withFromEntity(from)
+                        .withToEntity(to)
+                        .withLineageDetails(
+                            new LineageDetails().withSource(LineageDetails.Source.MANUAL))));
   }
 
   private static EntityReference reference(Table table) {
@@ -435,7 +347,7 @@ public class LineageImpactAnalysisCountsIT {
   }
 
   private JsonNode entityCount(int depth, String queryFilter) throws Exception {
-    return entityCount("Downstream", depth, queryFilter);
+    return entityCount(fqn(root), "Downstream", depth, queryFilter);
   }
 
   private JsonNode entityCount(String direction, int depth, String queryFilter) throws Exception {
@@ -464,10 +376,6 @@ public class LineageImpactAnalysisCountsIT {
             .getHttpClient()
             .executeForString(
                 HttpMethod.GET, "/v1/lineage/getLineageByEntityCount", null, options.build()));
-  }
-
-  private JsonNode paginationInfo(int upstreamDepth, int downstreamDepth) throws Exception {
-    return paginationInfo(fqn(root), upstreamDepth, downstreamDepth);
   }
 
   private JsonNode paginationInfo(String rootFqn, int upstreamDepth, int downstreamDepth)
