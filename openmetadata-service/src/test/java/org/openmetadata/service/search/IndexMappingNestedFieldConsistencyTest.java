@@ -88,18 +88,32 @@ class IndexMappingNestedFieldConsistencyTest {
   }
 
   /**
-   * Mappings of entities with custom properties that declare no {@code extension} field, tracked in
-   * https://github.com/open-metadata/OpenMetadata/issues/41251. Remove an entry once it is fixed.
+   * Mappings of entities, or of their columns, with custom properties that declare no {@code
+   * extension} field, tracked in https://github.com/open-metadata/OpenMetadata/issues/41251. Remove
+   * an entry once it is fixed.
    */
   private static final Set<String> KNOWN_MISSING_EXTENSION =
       Set.of(
+          "container[jp] dataModel.columns",
+          "container[ko] dataModel.columns",
+          "container[ru] dataModel.columns",
+          "container[zh] dataModel.columns",
           "dashboardDataModel[jp]",
+          "dashboardDataModel[jp] columns",
           "dashboardDataModel[ko]",
+          "dashboardDataModel[ko] columns",
+          "dashboardDataModel[ru] columns",
           "dashboardDataModel[zh]",
+          "dashboardDataModel[zh] columns",
           "directory[jp]",
           "directory[ko]",
           "directory[ru]",
           "directory[zh]",
+          "file[en] columns",
+          "file[jp] columns",
+          "file[ko] columns",
+          "file[ru] columns",
+          "file[zh] columns",
           "pipeline[jp]",
           "pipeline[ko]",
           "pipeline[zh]",
@@ -108,19 +122,34 @@ class IndexMappingNestedFieldConsistencyTest {
           "spreadsheet[ru]",
           "spreadsheet[zh]",
           "worksheet[jp]",
+          "worksheet[jp] columns",
           "worksheet[ko]",
+          "worksheet[ko] columns",
           "worksheet[ru]",
-          "worksheet[zh]");
+          "worksheet[ru] columns",
+          "worksheet[zh]",
+          "worksheet[zh] columns");
+
+  /** Collections whose elements carry custom properties of their own, as columns do. */
+  private static final List<String> EXTENSIBLE_COLLECTIONS =
+      List.of(
+          "columns",
+          "dataModel.columns",
+          "messageSchema.schemaFields",
+          "requestSchema.schemaFields",
+          "responseSchema.schemaFields");
 
   @Test
   void everyEntityWithCustomPropertiesDeclaresExtension() {
     // Under the dynamic root, an undeclared extension turns each custom property key into a new
     // mapped field, and past index.mapping.total_fields.limit the entity can no longer be indexed
     // (#28865). The rule above checks the shape of every extension that is declared.
+    final Set<String> missing = mappingsWithoutExtension();
+    missing.addAll(collectionsWithoutExtension());
     assertEquals(
         KNOWN_MISSING_EXTENSION,
-        mappingsWithoutExtension(),
-        "Every mapping of an entity with custom properties declares extension; remove a "
+        missing,
+        "Every mapping of an entity or column with custom properties declares extension; remove a "
             + "KNOWN_MISSING_EXTENSION entry once it does");
   }
 
@@ -193,6 +222,17 @@ class IndexMappingNestedFieldConsistencyTest {
             missing.add(key);
           }
         });
+    return missing;
+  }
+
+  private static Set<String> collectionsWithoutExtension() {
+    final Set<String> missing = new TreeSet<>();
+    allMappings.forEach(
+        (key, mapping) ->
+            EXTENSIBLE_COLLECTIONS.stream()
+                .filter(path -> fieldAt(mapping, path).has("properties"))
+                .filter(path -> fieldAt(mapping, path + ".extension").isMissingNode())
+                .forEach(path -> missing.add(key + " " + path)));
     return missing;
   }
 
