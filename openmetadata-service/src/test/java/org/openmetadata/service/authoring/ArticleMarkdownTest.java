@@ -91,6 +91,21 @@ class ArticleMarkdownTest {
             "<div data-type=\"catalog-item\" data-kind=\"lineage\" data-id=\"t1\"></div>",
             "::lineage{fqn=\"svc.\\\"a.b\\\".loans\"}"),
         new Block(
+            "data asset that is not a table",
+            "<div data-type=\"catalog-item\" data-kind=\"table\" data-id=\"t1\""
+                + " data-asset-type=\"aiApplication\"></div>",
+            "::aiApplication{fqn=\"svc.\\\"a.b\\\".loans\"}"),
+        new Block(
+            "lineage of something that is not a table",
+            "<div data-type=\"catalog-item\" data-kind=\"lineage\" data-id=\"t1\""
+                + " data-asset-type=\"dashboard\"></div>",
+            "::lineage{type=\"dashboard\" fqn=\"svc.\\\"a.b\\\".loans\"}"),
+        new Block(
+            "data asset of an unknown type",
+            "<div data-type=\"catalog-item\" data-kind=\"table\" data-id=\"t1\""
+                + " data-asset-type=\"nonsense\"></div>",
+            "::table{fqn=\"svc.\\\"a.b\\\".loans\"}"),
+        new Block(
             "catalog item without a name",
             "<div data-type=\"catalog-item\" data-kind=\"term\" data-id=\"hidden\"></div>",
             "::term{id=\"hidden\"}"),

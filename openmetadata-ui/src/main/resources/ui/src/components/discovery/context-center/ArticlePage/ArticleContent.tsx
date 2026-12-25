@@ -11,16 +11,17 @@
  *  limitations under the License.
  */
 import type { Editor } from '@tiptap/core';
-import { FC, lazy, useCallback, useRef } from 'react';
+import { FC, lazy, useCallback, useMemo, useRef } from 'react';
 import { EntityType } from '../../../../enums/entity.enum';
 import { KnowledgePage } from '../../../../interface/knowledge-center.interface';
+import { CatalogPickerContext } from '../../../BlockEditor/Extensions/ArticleBlocks/catalogPicker.context';
 import { EntityAttachmentProvider } from '../../../common/EntityDescription/EntityAttachmentProvider/EntityAttachmentProvider';
 import withSuspenseFallback from '../../../AppRouter/withSuspenseFallback';
 import ArticleBody from './ArticleBody';
 import ArticleEnd from './ArticleEnd';
 import ArticleHeading from './ArticleHeading';
 import { ARTICLE_STYLES } from './ArticlePage.styles';
-import { countAccepted } from './ArticlePage.utils';
+import { countAccepted, getDataAssets } from './ArticlePage.utils';
 import ArticleTools from './ArticleTools';
 import {
   ArticleChange,
@@ -100,6 +101,13 @@ const ArticleContent: FC<ArticleContentProps> = ({
     [sync]
   );
 
+  // A block of the text itself is only changed by someone who edits, not by a suggestion.
+  const canPick = mode === 'editing';
+  const picking = useMemo(
+    () => ({ canPick, linkedIds: getDataAssets(article).map(({ id }) => id) }),
+    [article, canPick]
+  );
+
   return (
     <div className={ARTICLE_STYLES.document} ref={documentRef}>
       <ArticleHeading
@@ -131,27 +139,29 @@ const ArticleContent: FC<ArticleContentProps> = ({
           canUploadImages={Boolean(sync)}
           entityFqn={article.fullyQualifiedName}
           entityType={EntityType.KNOWLEDGE_PAGE}>
-          <ArticleBody
-            key={article.id}
-            marks={reviewing.marks}
-            mode={mode}
-            newBlock={reviewing.newBlock}
-            text={text}
-            textVersion={snapshot.textVersion}
-            onChange={handleTextChange}
-            onEditorReady={onEditorReady}
-            onReviewAccept={(id) => reviewing.accept([id])}
-            onReviewReject={reviewing.reject}
-            onReviewSelect={onReviewSelect}
-            onUndoDecision={reviewing.undoLast}
-          />
-          <SuggestedBlocks
-            marks={reviewing.marks}
-            newBlock={reviewing.newBlock}
-            onAccept={(id) => reviewing.accept([id])}
-            onReject={reviewing.reject}
-            onSelect={onReviewSelect}
-          />
+          <CatalogPickerContext.Provider value={picking}>
+            <ArticleBody
+              key={article.id}
+              marks={reviewing.marks}
+              mode={mode}
+              newBlock={reviewing.newBlock}
+              text={text}
+              textVersion={snapshot.textVersion}
+              onChange={handleTextChange}
+              onEditorReady={onEditorReady}
+              onReviewAccept={(id) => reviewing.accept([id])}
+              onReviewReject={reviewing.reject}
+              onReviewSelect={onReviewSelect}
+              onUndoDecision={reviewing.undoLast}
+            />
+            <SuggestedBlocks
+              marks={reviewing.marks}
+              newBlock={reviewing.newBlock}
+              onAccept={(id) => reviewing.accept([id])}
+              onReject={reviewing.reject}
+              onSelect={onReviewSelect}
+            />
+          </CatalogPickerContext.Provider>
         </EntityAttachmentProvider>
       </div>
       {editor && !isBehind && (

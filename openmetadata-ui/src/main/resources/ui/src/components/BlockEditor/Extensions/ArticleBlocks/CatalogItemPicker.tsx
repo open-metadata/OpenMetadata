@@ -11,62 +11,158 @@
  *  limitations under the License.
  */
 
-import { ChevronDown } from '@openmetadata/ui-core-components/icons';
-import { FC, useState } from 'react';
+import { Box } from '@openmetadata/ui-core-components';
+import { FC, useEffect, useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { SearchIndex } from '../../../../enums/search.enum';
-import DataAssetAsyncSelectList from '../../../DataAssets/DataAssetAsyncSelectList/DataAssetAsyncSelectList';
-import {
-  ARTICLE_STYLES,
-  CATALOG_CARD,
-} from '../../../discovery/context-center/ArticlePage/ArticlePage.styles';
-import { CatalogKind } from './catalogItem.types';
+import { CATALOG_PICKER } from '../../../discovery/context-center/ArticlePage/ArticlePage.styles';
+import { useCloseOutside } from '../../../discovery/context-center/ArticlePage/useCloseOutside';
+import { CATALOG_ASSETS, CATALOG_KIND_WORDS } from './catalogItem.constants';
+import { CatalogKind, CatalogOption } from './catalogItem.types';
+import { KIND_ICONS } from './CatalogItemIcon';
+import CatalogOptionList from './CatalogOptionList';
+import { useCatalogPicker } from './useCatalogPicker';
 
 interface CatalogItemPickerProps {
   kind: CatalogKind;
-  onPick: (id: string) => void;
+  /** What the block shows now, if anything. */
+  chosenId?: string;
+  /** What the article already uses, which is offered first. */
+  usedIds: string[];
+  onPick: (option: CatalogOption) => void;
+  /** For a click elsewhere, which leaves the block as it is. */
+  onClose: () => void;
+  /** For Escape, and for Backspace when the field is empty and the block shows nothing yet. */
+  onCancel: () => void;
 }
 
-const INDEX: Record<CatalogKind, SearchIndex> = {
-  table: SearchIndex.TABLE,
-  metric: SearchIndex.METRIC,
-  term: SearchIndex.GLOSSARY_TERM,
-  lineage: SearchIndex.TABLE,
-  quality: SearchIndex.TABLE,
-};
+/** What is printed on the keys, which is not translated. */
+const KEY_HINTS = { cancel: 'esc', nextTab: 'tab' };
 
-/** Chooses what a block shows. A catalog is too long for a list, so pressing it starts a search. */
-const CatalogItemPicker: FC<CatalogItemPickerProps> = ({ kind, onPick }) => {
+/**
+ * Searches the catalog for what a block shows, inside the block.
+ *
+ * This is not the core combobox. While its list is open, that one hides everything around it from
+ * screen readers by changing the elements of the text it stands in. The editor takes that for an
+ * edit and draws them again, the new ones are hidden too, and the page never answers again.
+ */
+const CatalogItemPicker: FC<CatalogItemPickerProps> = ({
+  kind,
+  chosenId,
+  usedIds,
+  onPick,
+  onClose,
+  onCancel,
+}) => {
   const { t } = useTranslation();
-  const [isSearching, setIsSearching] = useState(false);
-  const label = t('label.pick-from-the-catalog');
+  const id = useId();
+  const frameRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const picker = useCatalogPicker({
+    kind,
+    chosenId,
+    usedIds,
+    onPick,
+    onCancel,
+  });
+  const Icon = KIND_ICONS[kind];
+  const label = t(CATALOG_KIND_WORDS[kind].search);
 
-  return isSearching ? (
-    <div className={CATALOG_CARD.search}>
-      <DataAssetAsyncSelectList
-        // eslint-disable-next-line jsx-a11y/no-autofocus -- it takes the place of the button that was pressed
-        autoFocus
-        multiple={false}
-        placeholder={label}
-        searchIndex={INDEX[kind]}
-        onChange={(option) => {
-          const id = Array.isArray(option)
-            ? option[0]?.reference.id
-            : option?.reference.id;
-          if (id) {
-            onPick(id);
+  useCloseOutside(frameRef, true, onClose);
+
+  useEffect(() => {
+    // After the editor, which puts the cursor back into the text once it has added the block.
+    const timer = setTimeout(() =>
+      inputRef.current?.focus({ preventScroll: true })
+    );
+
+    return () => clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!picker.isLoading) {
+      menuRef.current?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [picker.isLoading]);
+
+  useEffect(() => {
+    menuRef.current
+      ?.querySelectorAll('[aria-selected=true], [aria-pressed=true]')
+      .forEach((shown) =>
+        shown.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      );
+  }, [picker.activeId, picker.type]);
+
+  return (
+    <div
+      data-catalog-picker
+      className={CATALOG_PICKER.frame}
+      data-testid="catalog-picker"
+      ref={frameRef}>
+      <div className={CATALOG_PICKER.field}>
+        <Icon aria-hidden="true" className="tw:flex-none" size={18} />
+        <input
+          aria-activedescendant={
+            picker.activeId ? `${id}-${picker.activeId}` : undefined
           }
-        }}
-      />
+          aria-autocomplete="list"
+          aria-controls={id}
+          aria-expanded="true"
+          aria-label={label}
+          autoComplete="off"
+          className={CATALOG_PICKER.input}
+          placeholder={label}
+          ref={inputRef}
+          role="combobox"
+          spellCheck={false}
+          value={picker.text}
+          onChange={({ target }) => picker.search(target.value)}
+          onKeyDown={picker.handleKey}
+        />
+        <span aria-hidden="true" className={CATALOG_PICKER.key}>
+          {KEY_HINTS.cancel}
+        </span>
+      </div>
+      {/* Pressing something in the list would otherwise take the cursor out of the field. */}
+      <Box
+        className={CATALOG_PICKER.menu}
+        direction="col"
+        ref={menuRef}
+        onMouseDown={(event) => event.preventDefault()}>
+        {picker.tabs.length > 0 && (
+          <div className={CATALOG_PICKER.tabs}>
+            <div className={CATALOG_PICKER.tabList}>
+              {picker.tabs.map((tab) => (
+                <button
+                  aria-pressed={tab === picker.type}
+                  className={
+                    tab === picker.type
+                      ? CATALOG_PICKER.tabOn
+                      : CATALOG_PICKER.tab
+                  }
+                  key={tab ?? 'all'}
+                  tabIndex={-1}
+                  type="button"
+                  onClick={() => picker.openTab(tab)}>
+                  {t(tab ? CATALOG_ASSETS[tab].label : 'label.all')}
+                </button>
+              ))}
+            </div>
+            <span aria-hidden="true" className={CATALOG_PICKER.switch}>
+              {t('label.switch')}
+              <span className={CATALOG_PICKER.key}>{KEY_HINTS.nextTab}</span>
+            </span>
+          </div>
+        )}
+        <CatalogOptionList
+          chosenId={chosenId}
+          id={id}
+          kind={kind}
+          picker={picker}
+          onPick={onPick}
+        />
+      </Box>
     </div>
-  ) : (
-    <button
-      className={`${ARTICLE_STYLES.select} ${ARTICLE_STYLES.picker}`}
-      type="button"
-      onClick={() => setIsSearching(true)}>
-      {label}
-      <ChevronDown size={14} />
-    </button>
   );
 };
 

@@ -153,7 +153,9 @@ describe('An article as Markdown', suiteTimeout(120_000), () => {
     await rewrite('Rate:', 'Rate:\n\n::metric{fqn="late_rate"}');
 
     await expect
-      .element(articleBody().getByRole('link', { name: 'late_rate' }))
+      .element(
+        articleBody().getByRole('link', { name: 'late_rate', exact: true })
+      )
       .toBeVisible();
     await expect
       .poll(() => drafts.saves.at(-1)?.content, AUTOSAVE_WAIT)

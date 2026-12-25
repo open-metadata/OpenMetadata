@@ -11,12 +11,10 @@
  *  limitations under the License.
  */
 
-import { CatalogKind } from '../../../BlockEditor/Extensions/ArticleBlocks/catalogItem.types';
+import { CatalogItemKey } from '../../../BlockEditor/Extensions/ArticleBlocks/catalogItem.types';
 
 /** What ties the items an article shows, which it stores by id, to the names Markdown uses. */
-export interface CatalogName {
-  kind: CatalogKind;
-  id: string;
+export interface CatalogName extends CatalogItemKey {
   fqn: string;
 }
 

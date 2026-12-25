@@ -15,18 +15,15 @@ import { AxiosError } from 'axios';
 import { TFunction } from 'i18next';
 import { uniqBy } from 'lodash';
 import { EntityType } from '../../../../enums/entity.enum';
-import { GlossaryTerm } from '../../../../generated/entity/data/glossaryTerm';
-import { Metric } from '../../../../generated/entity/data/metric';
-import { Table } from '../../../../generated/entity/data/table';
+import { TestSuite } from '../../../../generated/tests/testCase';
+import { AssetCertification } from '../../../../generated/type/assetCertification';
+import { EntityReference } from '../../../../generated/entity/type';
+import { TagLabel } from '../../../../generated/type/tagLabel';
 import {
   EdgeDetails,
   LineageData,
 } from '../../../../interface/lineage.interface';
-import {
-  getCatalogMetric,
-  getCatalogTable,
-  getCatalogTerm,
-} from '../../../../rest/catalogItemAPI';
+import { getCatalogItem } from '../../../../rest/catalogItemAPI';
 import { getLineageDataByFQN } from '../../../../rest/lineageAPI';
 import { getTestCaseExecutionSummary } from '../../../../rest/testAPI';
 import { getTextFromHtmlString } from '../../../../utils/BlockEditorPureUtils';
@@ -34,44 +31,80 @@ import { getEntityLinkFromType } from '../../../../utils/EntityLinkUtils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { getTierTags } from '../../../../utils/TablePureUtils';
 import {
+  getEntityRowMeta,
+  getFqnParents,
+} from '../../../platform/ai-shell/GlobalSearch/useGlobalSearchResults';
+import { CATALOG_ASSETS } from './catalogItem.constants';
+import {
+  AssetType,
   CatalogItemFacts,
-  CatalogKind,
+  CatalogItemKey,
   LineageSide,
 } from './catalogItem.types';
 
-/** The kind of entity each block points at. */
-export const ENTITY_TYPE: Record<CatalogKind, EntityType> = {
-  table: EntityType.TABLE,
-  metric: EntityType.METRIC,
-  term: EntityType.GLOSSARY_TERM,
-  lineage: EntityType.TABLE,
-  quality: EntityType.TABLE,
+/** The parts of any kind of entity that a block shows. */
+interface CatalogEntity {
+  name: string;
+  displayName?: string;
+  fullyQualifiedName?: string;
+  description?: string;
+  deleted?: boolean;
+  owners?: EntityReference[];
+  tags?: TagLabel[];
+  certification?: AssetCertification;
+  entityStatus?: string;
+  testSuite?: TestSuite;
+}
+
+export const isAssetType = (type?: string | null): type is AssetType =>
+  Object.keys(CATALOG_ASSETS).some((known) => known === type);
+
+/** The kind of entity a block points at. */
+export const getItemType = ({
+  kind,
+  assetType,
+}: Pick<CatalogItemKey, 'assetType' | 'kind'>): EntityType => {
+  let type: EntityType = assetType ?? EntityType.TABLE;
+  if (kind === 'metric') {
+    type = EntityType.METRIC;
+  } else if (kind === 'term') {
+    type = EntityType.GLOSSARY_TERM;
+  }
+
+  return type;
 };
 
-const getFacts = (item: Table | Metric | GlossaryTerm, kind: CatalogKind) => ({
-  name: getEntityName(item),
-  fqn: item.fullyQualifiedName ?? '',
-  link: getEntityLinkFromType(item.fullyQualifiedName ?? '', ENTITY_TYPE[kind]),
-  isDeleted: item.deleted ?? false,
-});
+/** Where the API has the entities of a type. */
+export const getItemPath = (type: EntityType): string => {
+  let path = type === EntityType.METRIC ? 'metrics' : 'glossaryTerms';
+  if (isAssetType(type)) {
+    path = CATALOG_ASSETS[type].path;
+  }
 
-const getTier = (tags: Table['tags'] = []) => {
-  const tier = getTierTags(tags);
-
-  return tier?.displayName ?? tier?.tagFQN.split('.').pop();
+  return path;
 };
 
-const getOwnedSummary = (
-  t: TFunction,
-  label: string,
-  owners: Table['owners']
-) =>
-  owners?.length
-    ? t('message.entity-owned-by', {
-        entity: label,
-        owner: owners.map(getEntityName).join(', '),
-      })
-    : label;
+const getFields = ({ kind }: CatalogItemKey) => {
+  let fields = 'owners,tags,certification';
+  if (kind === 'term') {
+    // Terms have no certification, and the API refuses fields it does not know.
+    fields = 'owners,tags';
+  } else if (kind === 'quality') {
+    fields = 'owners,tags,certification,testSuite';
+  }
+
+  return fields;
+};
+
+export const getTagName = (tag?: TagLabel) =>
+  tag?.displayName ?? tag?.name ?? tag?.tagFQN.split('.').pop();
+
+const getCertification = ({ certification }: CatalogEntity) => {
+  const label = certification?.tagLabel;
+  const name = getTagName(label);
+
+  return label && name ? { name, fqn: label.tagFQN } : undefined;
+};
 
 export const getLineageSide = (
   edges: Record<string, EdgeDetails>,
@@ -84,12 +117,12 @@ export const getLineageSide = (
 
   return {
     name: items[0]?.fullyQualifiedName,
-    isMetric: items[0]?.type === EntityType.METRIC,
+    type: items[0]?.type,
     others: Math.max(0, items.length - 1),
   };
 };
 
-const getTests = async ({ testSuite }: Table) => {
+const getTests = async ({ testSuite }: CatalogEntity) => {
   const { success = 0, total = 0 } = testSuite?.id
     ? await getTestCaseExecutionSummary(testSuite.id)
     : {};
@@ -97,10 +130,13 @@ const getTests = async ({ testSuite }: Table) => {
   return { passed: success, total };
 };
 
-const getLineage = async ({ fullyQualifiedName = '' }: Table) => {
+const getLineage = async (
+  { fullyQualifiedName = '' }: CatalogEntity,
+  entityType: EntityType
+) => {
   const data: LineageData = await getLineageDataByFQN({
     fqn: fullyQualifiedName,
-    entityType: EntityType.TABLE,
+    entityType,
   });
 
   return {
@@ -109,58 +145,50 @@ const getLineage = async ({ fullyQualifiedName = '' }: Table) => {
   };
 };
 
-const readTable = async (
-  id: string,
-  kind: CatalogKind,
-  t: TFunction
+/** Reads what a block shows, as the person looking at it is allowed to see it. */
+export const readCatalogItem = async (
+  item: CatalogItemKey
 ): Promise<CatalogItemFacts> => {
-  const table = await getCatalogTable(id);
+  const type = getItemType(item);
+  const entity = await getCatalogItem<CatalogEntity>(
+    getItemPath(type),
+    item.id,
+    getFields(item)
+  );
+  const fqn = entity.fullyQualifiedName ?? '';
 
   return {
-    ...getFacts(table, kind),
-    summary: getOwnedSummary(t, t('label.table'), table.owners),
-    ...(kind === 'table' && { tag: getTier(table.tags) }),
-    ...(kind === 'quality' && { tests: await getTests(table) }),
-    ...(kind === 'lineage' && { lineage: await getLineage(table) }),
+    name: getEntityName(entity),
+    fqn,
+    entityType: type,
+    link: getEntityLinkFromType(fqn, type),
+    isDeleted: entity.deleted ?? false,
+    place: getEntityRowMeta(type, getFqnParents(fqn)),
+    description: getTextFromHtmlString(entity.description),
+    owners: entity.owners ?? [],
+    tier: getTagName(getTierTags(entity.tags ?? [])),
+    certification: getCertification(entity),
+    status: item.kind === 'term' ? entity.entityStatus : undefined,
+    ...(item.kind === 'quality' && { tests: await getTests(entity) }),
+    ...(item.kind === 'lineage' && {
+      lineage: entity.deleted ? undefined : await getLineage(entity, type),
+    }),
   };
 };
 
-/** Reads what a block shows, as the person looking at it is allowed to see it. */
-export const readCatalogItem = async (
-  kind: CatalogKind,
-  id: string,
-  t: TFunction
-): Promise<CatalogItemFacts> => {
-  let facts: CatalogItemFacts;
-  if (kind === 'metric') {
-    const metric = await getCatalogMetric(id);
-    facts = {
-      ...getFacts(metric, kind),
-      summary: getOwnedSummary(t, t('label.metric'), metric.owners),
-      tag: getTier(metric.tags),
-    };
-  } else if (kind === 'term') {
-    const term = await getCatalogTerm(id);
-    facts = {
-      ...getFacts(term, kind),
-      summary: getTextFromHtmlString(term.description ?? ''),
-      tag: term.entityStatus,
-    };
-  } else {
-    facts = await readTable(id, kind, t);
-  }
-
-  return facts;
-};
-
 /** One key for everything that shows an item, so that it is read once. */
-export const getCatalogItemQuery = (
-  kind: CatalogKind,
-  id: string,
-  t: TFunction
-) => ({
-  queryKey: ['catalogItem', kind, id],
-  queryFn: () => readCatalogItem(kind, id, t),
+export const getCatalogItemQuery = (item: CatalogItemKey) => ({
+  queryKey: ['catalogItem', item.kind, getItemType(item), item.id],
+  queryFn: () => readCatalogItem(item),
   retry: (count: number, error: Error) =>
     !(error as AxiosError).response?.status && count < 2,
 });
+
+/** For example "9 of 9 tests pass". */
+export const getTestWords = (
+  t: TFunction,
+  { passed, total }: { passed: number; total: number }
+): string =>
+  total > 0
+    ? t('message.tests-passing', { passed, total })
+    : t('message.no-tests-yet');

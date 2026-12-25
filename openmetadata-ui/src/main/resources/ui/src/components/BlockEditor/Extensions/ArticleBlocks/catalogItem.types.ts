@@ -11,6 +11,9 @@
  *  limitations under the License.
  */
 
+import { EntityReference } from '../../../../generated/entity/type';
+import type { CATALOG_ASSETS } from './catalogItem.constants';
+
 export const CATALOG_KINDS = [
   'table',
   'metric',
@@ -21,15 +24,33 @@ export const CATALOG_KINDS = [
 
 export type CatalogKind = (typeof CATALOG_KINDS)[number];
 
+/** The kinds of entity a data asset or lineage block can show. */
+export type AssetType = keyof typeof CATALOG_ASSETS;
+
+/** What a block points at. */
+export interface CatalogItemKey {
+  kind: CatalogKind;
+  id: string;
+  /** Unset for a table, which was all a block could show at first. */
+  assetType?: AssetType | null;
+}
+
 /** What a block says about an item the reader may open. */
 export interface CatalogItemFacts {
   name: string;
   fqn: string;
+  entityType: string;
   /** Where the item's own page is. */
   link: string;
   isDeleted: boolean;
-  summary: string;
-  tag?: string;
+  /** What it is and where it is, for example "Table · Snowflake › raw_bureau". */
+  place: string;
+  description: string;
+  owners: EntityReference[];
+  tier?: string;
+  certification?: { name: string; fqn: string };
+  /** How far a glossary term is with its approval. */
+  status?: string;
   tests?: { passed: number; total: number };
   lineage?: { upstream: LineageSide; downstream: LineageSide };
 }
@@ -37,6 +58,24 @@ export interface CatalogItemFacts {
 /** The first item on one side of another, and how many more there are. */
 export interface LineageSide {
   name?: string;
-  isMetric: boolean;
+  type?: string;
   others: number;
+}
+
+/** An item someone can choose for a block. */
+export interface CatalogOption {
+  id: string;
+  entityType: string;
+  name: string;
+  /** What tells it from others with the same name. */
+  detail: string;
+  /** Its tier and its certification. */
+  chips: string[];
+  /** What the block would show of it, such as how many tests pass. */
+  value?: string;
+}
+
+export interface CatalogOptions {
+  options: CatalogOption[];
+  total: number;
 }

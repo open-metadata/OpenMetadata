@@ -28,10 +28,12 @@ import org.openmetadata.it.util.DenyPolicyPrincipals;
 import org.openmetadata.it.util.RestrictedCallers;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.ai.CreatePromptTemplate;
 import org.openmetadata.schema.api.data.CreateMetric;
 import org.openmetadata.schema.api.data.CreatePage;
 import org.openmetadata.schema.api.data.PublishContentDraft;
 import org.openmetadata.schema.api.data.SaveContentDraft;
+import org.openmetadata.schema.entity.ai.PromptTemplate;
 import org.openmetadata.schema.entity.data.Article;
 import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.data.Page;
@@ -121,6 +123,34 @@ class KnowledgePageMarkdownIT {
             .at("/data");
     assertEquals(1, showingMetric.size());
     assertEquals(article.getId().toString(), showingMetric.at("/0/id").asText());
+  }
+
+  @Test
+  void anAiAssetIsNamedAndLinkedLikeATable(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    PromptTemplate prompt =
+        admin.create(
+            "v1/promptTemplates",
+            new CreatePromptTemplate()
+                .withName(ns.prefix("explain_refund"))
+                .withTemplateContent("Explain {{refund}}"),
+            PromptTemplate.class);
+    Page article =
+        createArticle(
+            admin,
+            ns,
+            "<div data-type=\"catalog-item\" data-kind=\"table\" data-id=\""
+                + prompt.getId()
+                + "\" data-asset-type=\"promptTemplate\"></div>");
+
+    String markdown = read(admin, article);
+    Page stored = admin.get(PAGES + "/" + article.getId() + "?fields=relatedEntities", Page.class);
+
+    assertTrue(
+        markdown.endsWith("::promptTemplate{fqn=\"" + prompt.getFullyQualifiedName() + "\"}"),
+        markdown);
+    assertTrue(
+        stored.getRelatedEntities().stream().anyMatch(item -> prompt.getId().equals(item.getId())));
   }
 
   private static String showing(UUID metric) {

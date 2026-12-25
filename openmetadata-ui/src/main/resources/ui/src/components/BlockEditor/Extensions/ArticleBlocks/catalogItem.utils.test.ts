@@ -26,14 +26,14 @@ describe('getLineageSide', () => {
         { a: edge('raw'), b: edge('raw'), c: edge('ref') },
         'fromEntity'
       )
-    ).toEqual({ name: 'raw', isMetric: false, others: 1 });
+    ).toEqual({ name: 'raw', type: 'table', others: 1 });
   });
 
   it('tells a metric from data', () => {
     expect(getLineageSide({ a: edge('rate', 'metric') }, 'fromEntity')).toEqual(
       {
         name: 'rate',
-        isMetric: true,
+        type: 'metric',
         others: 0,
       }
     );
@@ -42,7 +42,7 @@ describe('getLineageSide', () => {
   it('has no name when nothing is there', () => {
     expect(getLineageSide({}, 'toEntity')).toEqual({
       name: undefined,
-      isMetric: false,
+      type: undefined,
       others: 0,
     });
   });

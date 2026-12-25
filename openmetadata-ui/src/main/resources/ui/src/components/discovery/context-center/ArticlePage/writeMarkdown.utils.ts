@@ -220,13 +220,17 @@ export const createMarkdownWriter = (context: MarkdownContext) => {
     return [rows[0], rule, ...rows.slice(1)].join('\n');
   };
 
-  const writeCatalogItem = ({ attrs: { kind, id } }: Node) => {
+  const writeCatalogItem = ({ attrs: { kind, id, assetType } }: Node) => {
     const fqn = names.find((name) => name.id === id)?.fqn;
     // Without a name the reader may not open the item, or it is gone. Its id gives neither away.
     const reference =
       id && !fqn ? `id="${quote(id)}"` : `fqn="${quote(fqn ?? '')}"`;
 
-    return `::${kind}{${reference}}`;
+    // A data asset is written as what it is. Lineage has to say what it is of, except for a table.
+    const type = kind === 'lineage' && assetType ? `type="${assetType}" ` : '';
+    const name = kind === 'table' ? assetType ?? kind : kind;
+
+    return `::${name}{${type}${reference}}`;
   };
 
   const writeToggle = (node: Node, isEscaped: boolean) => {

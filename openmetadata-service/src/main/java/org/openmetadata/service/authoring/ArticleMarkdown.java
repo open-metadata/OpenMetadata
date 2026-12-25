@@ -27,6 +27,7 @@ import org.jsoup.nodes.Element;
 import org.jsoup.nodes.Node;
 import org.jsoup.nodes.TextNode;
 import org.jsoup.parser.Parser;
+import org.openmetadata.service.Entity;
 
 /**
  * Writes an article's text as the Markdown agents read. The article page writes the same form for
@@ -243,7 +244,18 @@ final class ArticleMarkdown {
         id.isEmpty() || name.isPresent()
             ? "fqn=\"" + quote(name.orElse("")) + "\""
             : "id=\"" + quote(id) + "\"";
-    return "::" + item.attr("data-kind") + "{" + reference + "}";
+    return "::" + directive(item) + reference + "}";
+  }
+
+  /** A data asset is written as what it is. Lineage says what it is of, except for a table. */
+  private static String directive(Element item) {
+    String kind = item.attr("data-kind");
+    String type = CatalogItems.typeOf(item);
+    return switch (kind) {
+      case "table" -> type + "{";
+      case "lineage" -> Entity.TABLE.equals(type) ? "lineage{" : "lineage{type=\"" + type + "\" ";
+      default -> kind + "{";
+    };
   }
 
   private static String file(Element file) {

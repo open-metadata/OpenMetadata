@@ -47,7 +47,13 @@ const LIST_ITEMS = new Set(['listItem', 'taskItem']);
 const MAX_SLASH_LENGTH = 24;
 
 const insertItem = (kind: CatalogKind) => (chain: Chain) =>
-  chain.insertContent({ type: 'catalogItem', attrs: { kind } });
+  chain
+    .command(({ editor }) => {
+      editor.storage.catalogItem.isAdding = true;
+
+      return true;
+    })
+    .insertContent({ type: 'catalogItem', attrs: { kind } });
 
 /** What makes the paragraph with the cursor into each kind of block. */
 const MAKE: Record<BlockType, (chain: Chain) => Chain> = {

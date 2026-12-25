@@ -28,7 +28,7 @@ const MissingItemsNote: FC<{ editor: Editor }> = ({ editor }) => {
   const doc = useEditorDocument(editor);
   const items = useMemo(() => findCatalogItems(doc), [doc]);
   const missing = useQueries({
-    queries: items.map(({ kind, id }) => getCatalogItemQuery(kind, id, t)),
+    queries: items.map(getCatalogItemQuery),
     combine: (results) =>
       results.flatMap(({ data, error }, index) => {
         const item = items[index];
