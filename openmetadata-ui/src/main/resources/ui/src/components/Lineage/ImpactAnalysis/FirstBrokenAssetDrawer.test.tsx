@@ -53,9 +53,10 @@ describe('FirstBrokenAssetDrawer', () => {
     renderDrawer();
     fireEvent.click(await screen.findByTestId('first-broken-bad'));
 
-    expect(await screen.findByTestId('first-broken-found')).toHaveTextContent(
-      'raw'
-    );
+    const found = await screen.findByTestId('first-broken-found');
+
+    expect(found).toHaveTextContent('label.impact-first-broken-found');
+    expect(found).toHaveTextContent('raw');
     expect(mockBisect).toHaveBeenLastCalledWith({
       broken: BROKEN,
       good: [],

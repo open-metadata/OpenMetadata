@@ -30,11 +30,11 @@ jest.mock('../../../rest/tasksAPI', () => ({
 }));
 
 const LINK = 'https://metadata.example.com/table/orders/lineage';
-const owner = (name: string) => ({
+const owner = (name: string, fullyQualifiedName = name) => ({
   id: `${name}-id`,
   type: 'user',
   name,
-  fullyQualifiedName: name,
+  fullyQualifiedName,
 });
 const onClose = jest.fn();
 
@@ -83,6 +83,22 @@ describe('TellOwnersModal', () => {
     expect(message).toContain('[@ana](');
     expect(message).toContain('[@ben](');
     expect(message).toContain(LINK);
+  });
+
+  it('mentions an owner with a dot in the name without the quotes', async () => {
+    (getLineageImpactOwners as jest.Mock).mockResolvedValue({
+      data: [{ owner: owner('ana.diaz', '"ana.diaz"'), assets: 3 }],
+      withoutOwner: 0,
+    });
+    renderModal('message');
+    await screen.findByTestId('owner-ana.diaz');
+    fireEvent.click(screen.getByText('label.send'));
+
+    await waitFor(() => expect(createConversation).toHaveBeenCalled());
+
+    const [{ message }] = (createConversation as jest.Mock).mock.calls[0];
+
+    expect(message).toContain('/users/ana.diaz)');
   });
 
   it('opens a task for each owner that is chosen', async () => {

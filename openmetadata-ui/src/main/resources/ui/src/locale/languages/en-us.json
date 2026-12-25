@@ -1884,6 +1884,7 @@
     "impact-changed-columns": "Changed columns",
     "impact-compare": "Compare with an earlier day",
     "impact-first-broken": "Find the first broken asset",
+    "impact-first-broken-found": "First broken asset",
     "impact-last-assets-only": "Only the last assets of each path",
     "impact-looks-right": "Looks right",
     "impact-looks-wrong": "Looks wrong",

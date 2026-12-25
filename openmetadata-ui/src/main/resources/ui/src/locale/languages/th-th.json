@@ -1884,6 +1884,7 @@
     "impact-changed-columns": "คอลัมน์ที่เปลี่ยน",
     "impact-compare": "เปรียบเทียบกับวันก่อนหน้า",
     "impact-first-broken": "ค้นหาทรัพย์สินแรกที่เสียหาย",
+    "impact-first-broken-found": "ทรัพย์สินแรกที่เสียหาย",
     "impact-last-assets-only": "เฉพาะทรัพย์สินสุดท้ายของแต่ละเส้นทาง",
     "impact-looks-right": "ดูถูกต้อง",
     "impact-looks-wrong": "ดูไม่ถูกต้อง",

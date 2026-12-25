@@ -1884,6 +1884,7 @@
     "impact-changed-columns": "変更されたカラム",
     "impact-compare": "以前の日と比較",
     "impact-first-broken": "最初に壊れたアセットを探す",
+    "impact-first-broken-found": "最初に壊れたアセット",
     "impact-last-assets-only": "各パスの末端のアセットのみ",
     "impact-looks-right": "正しいようです",
     "impact-looks-wrong": "誤りのようです",

@@ -1884,6 +1884,7 @@
     "impact-changed-columns": "已變更的欄位",
     "impact-compare": "與較早的日期比較",
     "impact-first-broken": "尋找第一個出錯的資產",
+    "impact-first-broken-found": "第一個出錯的資產",
     "impact-last-assets-only": "僅顯示每條路徑的最後一個資產",
     "impact-looks-right": "看起來正確",
     "impact-looks-wrong": "看起來有誤",

@@ -43,11 +43,15 @@ import Loader from '../../common/Loader/Loader';
 
 export type TellOwnersBy = 'message' | 'task';
 
-/** The chat shows a link with an @ as a mention, and tells the mentioned person. */
+/**
+ * The chat shows a link with an @ as a mention, and tells the mentioned person.
+ * It goes by name, as the chat's own mentions do: a full name with a dot in it
+ * is quoted, and the quotes would show.
+ */
 const mention = (owner: EntityReference) =>
   `[@${getEntityName(owner)}](${buildMentionLink(
     ENTITY_URL_MAP[owner.type as EntityUrlMapType],
-    owner.fullyQualifiedName ?? owner.name ?? ''
+    owner.name ?? owner.fullyQualifiedName ?? ''
   )})`;
 
 interface TellOwnersModalProps {

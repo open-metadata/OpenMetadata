@@ -1884,6 +1884,7 @@
     "impact-changed-columns": "Изменённые столбцы",
     "impact-compare": "Сравнить с более ранним днём",
     "impact-first-broken": "Найти первый неисправный объект",
+    "impact-first-broken-found": "Первый неисправный объект",
     "impact-last-assets-only": "Только последние объекты каждого пути",
     "impact-looks-right": "Выглядит верно",
     "impact-looks-wrong": "Выглядит неверно",

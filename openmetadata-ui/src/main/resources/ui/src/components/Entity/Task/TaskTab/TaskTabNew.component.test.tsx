@@ -537,6 +537,11 @@ jest.mock('../../../common/InlineEdit/InlineEdit.component', () => ({
   default: jest.fn().mockImplementation(({ children }) => children),
 }));
 
+jest.mock('../../../common/RichTextEditor/RichTextEditorPreviewerV1', () => ({
+  __esModule: true,
+  default: ({ markdown }: { markdown: string }) => <p>{markdown}</p>,
+}));
+
 jest.mock('../MetadataCompletionTask/MetadataCompletionTask', () => ({
   __esModule: true,
   default: jest.fn().mockReturnValue(<p>MetadataCompletionTask</p>),
@@ -773,6 +778,26 @@ describe('TaskTabNew Component', () => {
     });
 
     expect(screen.getByText('label.action-required')).toBeInTheDocument();
+  });
+
+  it('shows what a custom task asks for, as no form says it', async () => {
+    const customTask = {
+      ...MOCK_TASK,
+      type: TaskEntityType.CustomTask,
+      category: TaskCategory.Custom,
+      description: 'Move off discount_amount before Friday.',
+      payload: undefined,
+    } as Task;
+
+    await act(async () => {
+      render(<TaskTabNew {...mockProps} task={customTask} />, {
+        wrapper: MemoryRouter,
+      });
+    });
+
+    expect(screen.getByTestId('custom-task-description')).toHaveTextContent(
+      'Move off discount_amount before Friday.'
+    );
   });
 
   it('offers no action on a Revise and resubmit task but keeps its comments', async () => {

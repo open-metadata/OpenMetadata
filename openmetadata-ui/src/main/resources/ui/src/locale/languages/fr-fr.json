@@ -1884,6 +1884,7 @@
     "impact-changed-columns": "Colonnes modifiées",
     "impact-compare": "Comparer avec un jour précédent",
     "impact-first-broken": "Trouver le premier actif défaillant",
+    "impact-first-broken-found": "Premier actif défaillant",
     "impact-last-assets-only": "Seulement les derniers actifs de chaque chemin",
     "impact-looks-right": "Semble correct",
     "impact-looks-wrong": "Semble incorrect",

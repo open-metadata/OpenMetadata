@@ -173,6 +173,7 @@ import InlineEdit from '../../../common/InlineEdit/InlineEdit.component';
 import EntityPopOverCard from '../../../common/PopOverCard/EntityPopOverCard';
 import UserPopOverCard from '../../../common/PopOverCard/UserPopOverCard';
 import ProfilePicture from '../../../common/ProfilePicture/ProfilePicture';
+import RichTextEditorPreviewerV1 from '../../../common/RichTextEditor/RichTextEditorPreviewerV1';
 import {
   isApproveTransition,
   isRejectTransition,
@@ -2061,6 +2062,23 @@ export const TaskTabNew = ({
     );
   };
 
+  // Nothing else on the panel says what a task without a form asks for.
+  const renderCustomTaskDescription = () => {
+    const isShown =
+      task.type === TaskEntityType.CustomTask &&
+      !shouldRenderTaskPayload &&
+      Boolean(task.description);
+
+    return isShown ? (
+      <div data-testid="custom-task-description">
+        <RichTextEditorPreviewerV1
+          enableSeeMoreVariant={false}
+          markdown={task.description ?? ''}
+        />
+      </div>
+    ) : null;
+  };
+
   const renderActionRequiredSection = () => {
     // A Revise and resubmit task is completed by editing the asset; it has no action of its own.
     if (!isTaskActionable || rest.isOpenInDrawer || isRevisionRequest(task)) {
@@ -2291,6 +2309,7 @@ export const TaskTabNew = ({
       )}
       <TaskReviewVotes currentUserId={currentUser?.id} task={task} />
       <div>
+        {renderCustomTaskDescription()}
         {renderFeedbackOrTaskPayload()}
         {renderActionRequiredSection()}
 

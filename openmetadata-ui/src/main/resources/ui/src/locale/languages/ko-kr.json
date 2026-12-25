@@ -1884,6 +1884,7 @@
     "impact-changed-columns": "변경된 열",
     "impact-compare": "이전 날짜와 비교",
     "impact-first-broken": "처음 손상된 자산 찾기",
+    "impact-first-broken-found": "처음 손상된 자산",
     "impact-last-assets-only": "각 경로의 마지막 자산만",
     "impact-looks-right": "올바른 것 같음",
     "impact-looks-wrong": "잘못된 것 같음",

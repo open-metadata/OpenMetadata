@@ -41,6 +41,7 @@ interface FirstBrokenAssetDrawerProps {
 
 const AssetLink = ({ asset }: { asset: EntityReference }) => (
   <Link
+    rel="noreferrer"
     target="_blank"
     to={getEntityLinkFromType(
       asset.fullyQualifiedName ?? '',
@@ -121,7 +122,7 @@ const FirstBrokenAssetDrawer = ({
         {data?.found ? (
           <Alert
             data-testid="first-broken-found"
-            title={t('label.impact-first-broken')}
+            title={t('label.impact-first-broken-found')}
             variant="success">
             <AssetLink asset={data.found} />
           </Alert>

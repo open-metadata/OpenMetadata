@@ -1884,6 +1884,7 @@
     "impact-changed-columns": "Geänderte Spalten",
     "impact-compare": "Mit einem früheren Tag vergleichen",
     "impact-first-broken": "Das erste fehlerhafte Asset finden",
+    "impact-first-broken-found": "Erstes fehlerhaftes Asset",
     "impact-last-assets-only": "Nur die letzten Assets jedes Pfads",
     "impact-looks-right": "Sieht richtig aus",
     "impact-looks-wrong": "Sieht falsch aus",

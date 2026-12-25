@@ -1884,6 +1884,7 @@
     "impact-changed-columns": "Ändrade kolumner",
     "impact-compare": "Jämför med en tidigare dag",
     "impact-first-broken": "Hitta den första felaktiga tillgången",
+    "impact-first-broken-found": "Första felaktiga tillgången",
     "impact-last-assets-only": "Endast de sista tillgångarna på varje sökväg",
     "impact-looks-right": "Ser rätt ut",
     "impact-looks-wrong": "Ser fel ut",
