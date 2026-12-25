@@ -40,6 +40,7 @@ import ScheduleInterval from '../../components/Settings/Services/AddIngestion/St
 import IngestionStepper from '../../components/Settings/Services/Ingestion/IngestionStepper/IngestionStepper.component';
 import { STEPS_FOR_APP_INSTALL } from '../../constants/Applications.constant';
 import { GlobalSettingOptions } from '../../constants/GlobalSettings.constants';
+import { DEFAULT_PIPELINE_TIMEZONE } from '../../constants/Schedular.constants';
 import { useLimitStore } from '../../context/LimitsProvider/useLimitsStore';
 import { TabSpecificField } from '../../enums/entity.enum';
 import {
@@ -59,7 +60,6 @@ import {
   getCronDefaultValue,
   getDefaultScheduleValue,
 } from '../../utils/CronExpressionUtils';
-import { getBrowserTimezone } from '../../utils/date-time/DateTimeUtils';
 import { getEntityMissingError } from '../../utils/EntityDisplayPureUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
 import { formatFormDataForSubmit } from '../../utils/JSONSchemaFormUtils';
@@ -78,9 +78,6 @@ const AppInstall = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [isSavingLoading, setIsSavingLoading] = useState(false);
   const [scheduleValue, setScheduleValue] = useState<string>();
-  const [timezoneValue, setTimezoneValue] = useState<string | undefined>(
-    getBrowserTimezone
-  );
   // `undefined` is a valid on-demand selection, so initialization needs its own flag.
   const isScheduleInitialized = useRef(false);
   const [isScheduleValid, setIsScheduleValid] = useState(true);
@@ -220,7 +217,8 @@ const AppInstall = () => {
         scheduleTimeline: isEmpty(cron)
           ? ScheduleTimeline.None
           : ScheduleTimeline.Custom,
-        ...(cron ? { cronExpression: cron, timezone: timezoneValue } : {}),
+        // No zone is sent, so the server stores its default (UTC).
+        ...(cron ? { cronExpression: cron } : {}),
       },
       name: fqn,
       description: appData?.description,
@@ -311,10 +309,9 @@ const AppInstall = () => {
             <ScheduleInterval
               defaultSchedule={defaultValue}
               includePeriodOptions={initialOptions}
-              timezone={timezoneValue}
+              timezone={DEFAULT_PIPELINE_TIMEZONE}
               value={scheduleValue}
               onChange={setScheduleValue}
-              onTimezoneChange={setTimezoneValue}
               onValidityChange={setIsScheduleValid}
             />
             <div className="tw:mt-4 tw:flex tw:justify-end tw:gap-3">
@@ -352,7 +349,6 @@ const AppInstall = () => {
     defaultValue,
     isSavingLoading,
     isScheduleValid,
-    timezoneValue,
     openScheduleStep,
     scheduleValue,
   ]);

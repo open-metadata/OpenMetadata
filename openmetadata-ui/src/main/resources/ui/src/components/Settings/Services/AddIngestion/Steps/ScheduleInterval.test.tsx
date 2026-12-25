@@ -643,96 +643,20 @@ describe('ScheduleInterval', () => {
     ).toBeInTheDocument();
   });
 
-  it('should not render the timezone picker when the owner stores no timezone', async () => {
+  it('should leave the description without a zone when none is given', async () => {
     await renderComponent({ value: '0 0 * * *' });
 
-    expect(screen.queryByTestId('timezone-select')).not.toBeInTheDocument();
     expect(screen.getByTestId('schedule-description')).not.toHaveTextContent(
       '('
     );
   });
 
-  it('should render the timezone picker and name the zone in the description', async () => {
-    await renderComponent({
-      value: '0 0 * * *',
-      timezone: 'Europe/Tallinn',
-      onTimezoneChange: jest.fn(),
-    });
+  it('should show a stored zone as its offset', async () => {
+    await renderComponent({ value: '0 0 * * *', timezone: 'Europe/Tallinn' });
 
-    expect(screen.getByTestId('timezone-select')).toHaveValue('Europe/Tallinn');
+    // Tallinn observes daylight saving: +02:00 in winter, +03:00 in summer.
     expect(screen.getByTestId('schedule-description')).toHaveTextContent(
-      '(Europe/Tallinn)'
+      /\(UTC\+0[23]:00\)$/
     );
-  });
-
-  it('should emit the chosen timezone', async () => {
-    const onTimezoneChange = jest.fn();
-    await renderComponent({
-      value: '0 0 * * *',
-      timezone: 'Europe/Tallinn',
-      onTimezoneChange,
-    });
-
-    fireEvent.change(screen.getByTestId('timezone-select'), {
-      target: { value: 'Asia/Tokyo' },
-    });
-
-    expect(onTimezoneChange).toHaveBeenCalledWith('Asia/Tokyo');
-  });
-
-  it('should hand the zone back to the server default when the picker is cleared', async () => {
-    const onTimezoneChange = jest.fn();
-    await renderComponent({
-      value: '0 0 * * *',
-      timezone: 'Europe/Tallinn',
-      onTimezoneChange,
-    });
-
-    fireEvent.click(screen.getByTestId('combobox-clear'));
-
-    expect(onTimezoneChange).toHaveBeenCalledWith(undefined);
-    expect(screen.getByTestId('timezone-select-input')).toHaveValue('');
-  });
-
-  it('should narrow the timezone list to the typed text and show all zones again for the selected one', async () => {
-    await renderComponent({
-      value: '0 0 * * *',
-      timezone: 'Europe/Tallinn',
-      onTimezoneChange: jest.fn(),
-    });
-
-    const allOptions = screen
-      .getByTestId('timezone-select')
-      .querySelectorAll('option').length;
-
-    expect(allOptions).toBeGreaterThan(100);
-
-    fireEvent.change(screen.getByTestId('timezone-select-input'), {
-      target: { value: 'new_york' },
-    });
-
-    const narrowed = Array.from(
-      screen.getByTestId('timezone-select').querySelectorAll('option')
-    ).map((option) => option.value);
-
-    expect(narrowed).toEqual(['America/New_York']);
-
-    fireEvent.change(screen.getByTestId('timezone-select-input'), {
-      target: { value: 'Europe/Tallinn' },
-    });
-
-    expect(
-      screen.getByTestId('timezone-select').querySelectorAll('option').length
-    ).toBe(allOptions);
-  });
-
-  it('should not render the timezone picker for an on-demand schedule', async () => {
-    await renderComponent({
-      value: '',
-      timezone: 'Europe/Tallinn',
-      onTimezoneChange: jest.fn(),
-    });
-
-    expect(screen.queryByTestId('timezone-select')).not.toBeInTheDocument();
   });
 });

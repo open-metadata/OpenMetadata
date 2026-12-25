@@ -29,7 +29,6 @@ import {
 } from '../../utils/common';
 import {
   selectOnDemandSchedule,
-  selectScheduleTimezone,
   selectScheduleType,
 } from '../../utils/scheduleInterval';
 import { settingClick } from '../../utils/sidebar';
@@ -282,30 +281,92 @@ test.describe('Search Index Application', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
       await expect(configDialog).not.toBeVisible();
     });
 
-    await test.step('Schedule the application in a timezone', async () => {
-      await page.click('[data-testid="edit-button"]');
-      await selectScheduleType(page);
-      await selectScheduleTimezone(page, 'Asia/Tokyo');
+    await test.step('Schedule the application, its stored zone shown and kept', async () => {
+      // A zone stored on the app (only the API can set one) is shown as its
+      // offset, and saving the schedule keeps it. Asia/Kolkata has no
+      // daylight saving, so its label is always the same. The step seeds its
+      // own cron too: later steps, and so any retry or rerun, leave the app on
+      // demand, where no schedule is shown.
+      const seededSchedule = {
+        scheduleTimeline: 'Custom',
+        cronExpression: '0 3 * * *',
+        timezone: 'Asia/Kolkata',
+      };
+      const { apiContext, afterAction } = await getApiContext(page);
+      const storedApp = await (
+        await apiContext.get('/api/v1/apps/name/SearchIndexingApplication')
+      ).json();
+      const originalSchedule = storedApp.appSchedule;
+      const setSchedule = (schedule?: Record<string, unknown>) =>
+        apiContext.patch('/api/v1/apps/name/SearchIndexingApplication', {
+          data: [
+            schedule
+              ? { op: 'add', path: '/appSchedule', value: schedule }
+              : { op: 'remove', path: '/appSchedule' },
+          ],
+          headers: { 'Content-Type': 'application/json-patch+json' },
+        });
 
-      const deployResponse = page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/apps') &&
-          !response.url().includes('/status') &&
-          response.request().method() !== 'GET'
-      );
-      await page
-        .getByTestId('update-schedule-modal')
-        .getByTestId('deploy-button')
-        .click();
-      const savedApp = await (await deployResponse).json();
+      // The app is shared by the whole server: put its schedule back however
+      // the step ends, even when the seed itself fails after the server saved it.
+      let restoreOk = false;
+      try {
+        const seeded = await setSchedule(seededSchedule);
 
-      expect(savedApp.appSchedule.timezone).toBe('Asia/Tokyo');
+        expect(seeded.ok()).toBe(true);
 
-      await toastNotification(page, 'Schedule saved successfully');
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await expect(page.getByTestId('cron-string')).toHaveText(
+          /\(UTC\+05:30\)$/
+        );
 
-      await expect(page.getByTestId('schedule-timezone')).toHaveText(
-        'Asia/Tokyo'
-      );
+        await page.click('[data-testid="edit-button"]');
+        await selectScheduleType(page);
+
+        await expect(
+          page
+            .getByTestId('update-schedule-modal')
+            .getByTestId('schedule-description')
+        ).toHaveText(/\(UTC\+05:30\)$/);
+
+        const deployResponse = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/apps') &&
+            !response.url().includes('/status') &&
+            response.request().method() !== 'GET'
+        );
+        await page
+          .getByTestId('update-schedule-modal')
+          .getByTestId('deploy-button')
+          .click();
+        const savedApp = await (await deployResponse).json();
+
+        expect(savedApp.appSchedule.cronExpression).toBe(
+          seededSchedule.cronExpression
+        );
+        expect(savedApp.appSchedule.timezone).toBe('Asia/Kolkata');
+
+        await toastNotification(page, 'Schedule saved successfully');
+
+        await expect(page.getByTestId('cron-string')).toHaveText(
+          /\(UTC\+05:30\)$/
+        );
+      } finally {
+        try {
+          // Recorded, not asserted here: a failed assertion in a finally
+          // would hide the error that ended the try.
+          restoreOk = (await setSchedule(originalSchedule)).ok();
+        } finally {
+          await afterAction();
+        }
+      }
+
+      expect(restoreOk).toBe(true);
+
+      // The page still holds the seeded schedule; a later save from it would
+      // store that zone again.
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.getByTestId('edit-button').waitFor();
     });
 
     await test.step('Edit application', async () => {

@@ -29,30 +29,18 @@ jest.mock('../../../../../../context/LimitsProvider/useLimitsStore', () => ({
 
 interface ScheduleIntervalStubProps {
   onChange: (cron: string) => void;
-  onTimezoneChange: (timezone: string) => void;
   onValidityChange: (isValid: boolean) => void;
 }
 
 jest.mock(
   '../../../../../Settings/Services/AddIngestion/Steps/ScheduleInterval',
   () =>
-    jest.fn(
-      ({
-        onChange,
-        onTimezoneChange,
-        onValidityChange,
-      }: ScheduleIntervalStubProps) => (
-        <>
-          <button onClick={() => onChange('0 12 * * 3')}>
-            Change schedule
-          </button>
-          <button onClick={() => onTimezoneChange('Asia/Tokyo')}>
-            Change timezone
-          </button>
-          <button onClick={() => onValidityChange(false)}>Make invalid</button>
-        </>
-      )
-    )
+    jest.fn(({ onChange, onValidityChange }: ScheduleIntervalStubProps) => (
+      <>
+        <button onClick={() => onChange('0 12 * * 3')}>Change schedule</button>
+        <button onClick={() => onValidityChange(false)}>Make invalid</button>
+      </>
+    ))
 );
 
 const app = {
@@ -109,15 +97,6 @@ describe('AppScheduleEdit', () => {
     expect(onSave).toHaveBeenCalledWith('0 12 * * 3', 'Europe/Tallinn');
   });
 
-  it('saves the timezone the user picked', () => {
-    const { onSave } = renderEdit({});
-
-    fireEvent.click(screen.getByText('Change timezone'));
-    fireEvent.click(screen.getByTestId('save-button'));
-
-    expect(onSave).toHaveBeenCalledWith('30 0 * * 0', 'Asia/Tokyo');
-  });
-
   it('saves an empty cron for an app that has no schedule yet', () => {
     const { onSave } = renderEdit({
       appData: { ...app, appSchedule: undefined },
@@ -133,7 +112,7 @@ describe('AppScheduleEdit', () => {
     expect(onSave).toHaveBeenCalledWith('', undefined);
   });
 
-  it('leaves the zone unset for an app without a stored zone instead of seeding the browser zone', () => {
+  it('shows UTC for an app without a stored zone and saves it without one', () => {
     const { onSave } = renderEdit({
       appData: {
         ...app,
@@ -145,7 +124,7 @@ describe('AppScheduleEdit', () => {
     });
 
     expect(ScheduleInterval).toHaveBeenLastCalledWith(
-      expect.objectContaining({ timezone: undefined }),
+      expect.objectContaining({ timezone: 'UTC' }),
       expect.anything()
     );
 
@@ -178,10 +157,10 @@ describe('AppScheduleEdit', () => {
     expect(onSave).not.toHaveBeenCalled();
   });
 
-  it('asks before discarding a timezone-only change on cancel', async () => {
+  it('asks before discarding a schedule change on cancel', async () => {
     const { onCancel } = renderEdit({});
 
-    fireEvent.click(screen.getByText('Change timezone'));
+    fireEvent.click(screen.getByText('Change schedule'));
     fireEvent.click(screen.getByTestId('cancel-button'));
 
     expect(

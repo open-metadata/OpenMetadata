@@ -13,8 +13,8 @@
 /**
  * playwright/e2e/Pages/SearchIndexApplication.spec.ts: the classic
  * Settings › Applications pages for Search Indexing. Its schedule tab shows
- * the last run and its config, the schedule saves a timezone and then goes
- * back to on demand, the configuration form saves the picked entities and
+ * the last run and its config, the schedule saves in UTC with no timezone
+ * picker and then goes back to on demand, the configuration form saves the picked entities and
  * language, the app uninstalls and installs again from the marketplace, and
  * Run now triggers it. The server's side: a run scoped to tables with its own
  * batch size succeeds (TestSuiteReindexIT#reindexScopedToTablesWithBatchSizeSucceeds,
@@ -29,7 +29,6 @@ import {
   App,
   ScheduleTimeline,
 } from '../../../generated/entity/applications/app';
-import { pickOption } from '../advanced-search/queryBuilder';
 import { pickSuggestion } from '../data-contracts/dataContract';
 import { ADMIN_USER } from '../fixtures/user';
 import { worker } from '../msw';
@@ -198,7 +197,7 @@ describe(
       await expect.element(configDialog).not.toBeInTheDocument();
     });
 
-    test('schedules the app in a timezone, then back to on demand', async () => {
+    test('schedules the app in UTC with no timezone picker, then back to on demand', async () => {
       await openApplications();
       await openDetails();
       await userEvent.click(page.getByTestId('edit-button'));
@@ -206,26 +205,24 @@ describe(
 
       await expect.element(page.getByTestId('cron-container')).toBeVisible();
 
-      await pickOption(page.getByTestId('timezone-select'), 'Asia/Tokyo', {
-        leave: () =>
-          scheduleModal().getByText('Schedule', { exact: true }).first(),
-      });
+      await expect
+        .element(scheduleModal().getByTestId('schedule-description'))
+        .toHaveTextContent(/\(UTC\)$/);
+
       await saveSchedule();
 
       await expect.poll(() => server.patches).toHaveLength(1);
 
-      expect(server.patches[0]).toContainEqual(
-        expect.objectContaining({
-          path: '/appSchedule/timezone',
-          value: 'Asia/Tokyo',
-        })
+      expect(server.patches[0]).not.toContainEqual(
+        expect.objectContaining({ path: '/appSchedule/timezone' })
       );
 
       await toast('Schedule saved successfully');
 
+      // An app with no stored zone runs in the server's, UTC.
       await expect
-        .element(page.getByTestId('schedule-timezone'))
-        .toHaveTextContent('Asia/Tokyo');
+        .element(page.getByTestId('cron-string'))
+        .toHaveTextContent(/\(UTC\)$/);
 
       await userEvent.click(page.getByTestId('edit-button'));
       await userEvent.click(page.getByTestId('schedular-on-demand'));

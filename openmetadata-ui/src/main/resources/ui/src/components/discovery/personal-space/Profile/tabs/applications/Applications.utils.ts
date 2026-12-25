@@ -188,19 +188,18 @@ export const getAppResources = (
 
 /**
  * `cron` is undefined for apps without a schedule step (no `appSchedule` is
- * sent); an empty string means "on demand".
+ * sent); an empty string means "on demand". No zone is sent: the server runs a
+ * new schedule in its own (ADR:2026-12-18-schedules-show-their-zone-as-a-utc-offset).
  */
 export const buildCreateAppRequest = ({
   app,
   configuration,
   cron,
-  timezone,
   ingestionRunner,
 }: {
   app: AppMarketPlaceDefinition;
   configuration?: Record<string, unknown>;
   cron?: string;
-  timezone?: string;
   ingestionRunner?: EntityReference;
 }): CreateAppRequest => ({
   name: app.fullyQualifiedName ?? app.name,
@@ -213,7 +212,6 @@ export const buildCreateAppRequest = ({
         ? ScheduleTimeline.None
         : ScheduleTimeline.Custom,
       ...(cron ? { cronExpression: cron } : {}),
-      ...(cron && timezone ? { timezone } : {}),
     },
   }),
   // Only External apps that opt in may carry an ingestion runner.

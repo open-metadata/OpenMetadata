@@ -193,27 +193,33 @@ export const getTimeZone = (): string => {
 };
 
 /**
- * Returns the local UTC offset label, e.g. `UTC+05:30` / `UTC-07:00`.
+ * Returns a zone's current UTC offset label, e.g. `UTC+05:30` / `UTC-07:00`:
+ * the viewer's zone when none is given, the zone as written when it is not one
+ * Luxon knows.
  */
-export const getUtcOffsetLabel = (): string =>
-  DateTime.local().toFormat("'UTC'ZZ");
+export const getUtcOffsetLabel = (timezone?: string): string => {
+  const now = timezone ? DateTime.now().setZone(timezone) : DateTime.local();
 
-/** The viewer's IANA zone, the natural default for a new schedule. */
-export const getBrowserTimezone = (): string =>
-  Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-
-// Intl.supportedValuesOf is ES2022, above the lib target, and absent in older
-// browsers: the list then holds only UTC and the zone already saved.
-export const getTimezoneOptions = (current?: string): string[] => {
-  const intl = Intl as unknown as {
-    supportedValuesOf?: (key: 'timeZone') => string[];
-  };
-  const zones = intl.supportedValuesOf?.('timeZone') ?? [];
-
-  return Array.from(
-    new Set(['UTC', ...zones, ...(current ? [current] : [])])
-  ).sort((a, b) => a.localeCompare(b));
+  return now.isValid ? now.toFormat("'UTC'ZZ") : timezone ?? '';
 };
+
+/**
+ * The zone a schedule runs in, for display: `UTC` when its offset today is
+ * zero, otherwise the offset, e.g. `UTC+05:30`. A zone Luxon cannot read is
+ * shown as written.
+ */
+export const getScheduleZoneLabel = (timezone: string): string => {
+  const now = DateTime.now().setZone(timezone);
+
+  return now.isValid && now.offset === 0 ? 'UTC' : getUtcOffsetLabel(timezone);
+};
+
+/**
+ * A schedule's text followed by the zone it runs in, e.g. `At 06:00 AM (UTC)`
+ * or `At 06:00 AM (UTC+05:30)`. Text without a zone is returned as is.
+ */
+export const withScheduleTimezone = (text: string, timezone?: string) =>
+  text && timezone ? `${text} (${getScheduleZoneLabel(timezone)})` : text;
 
 /**
  * @param timeStamp EPOCH millis
@@ -635,8 +641,7 @@ export const getScheduleDescriptionTexts = (
     const scheduleTime = scheduleDescription
       .slice(0, firstSentenceEndIndex)
       .trim();
-    const descriptionFirstPart =
-      scheduleTime && timezone ? `${scheduleTime} (${timezone})` : scheduleTime;
+    const descriptionFirstPart = withScheduleTimezone(scheduleTime, timezone);
     const descriptionSecondPart = capitalize(
       scheduleDescription.slice(firstSentenceEndIndex + 1).trim()
     );
