@@ -1008,15 +1008,17 @@ public class TestCaseResolutionStatusRepository
       try {
         Task current = taskRepository.get(null, taskId, taskRepository.getFields("*"));
         if (canAdvanceToAssignedStage(current)) {
-          TaskWorkflowHandler.getInstance()
-              .resolveTaskWithWorkflow(
-                  current,
-                  IncidentWorkflowStages.ASSIGN_TRANSITION_ID,
-                  null,
-                  null,
-                  null,
-                  null,
-                  updatedBy);
+          UnitOfWork.isolated(
+              () ->
+                  TaskWorkflowHandler.getInstance()
+                      .resolveTaskWithWorkflow(
+                          current,
+                          IncidentWorkflowStages.ASSIGN_TRANSITION_ID,
+                          null,
+                          null,
+                          null,
+                          null,
+                          updatedBy));
           LOG.info("Incident task {} auto-advanced to the assigned stage", taskId);
         } else {
           LOG.warn(

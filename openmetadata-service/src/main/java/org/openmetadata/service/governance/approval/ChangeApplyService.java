@@ -47,6 +47,7 @@ import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.workflows.RegistryReviewNotes;
 import org.openmetadata.service.governance.workflows.WorkflowUnit;
 import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.jdbi3.UnitOfWork;
 import org.openmetadata.service.util.FreshReadScope;
 
 /**
@@ -79,7 +80,9 @@ public final class ChangeApplyService {
     ChangeRequest request = ChangeRequestService.get(changeRequestId);
     EntityRepository<?> repository = Entity.getEntityRepository(request.getEntityType());
     try (FreshReadScope.Handle fresh = FreshReadScope.enter()) {
-      return repository.executeInTransaction(() -> applyBypassingCache(repository, request));
+      // Isolated: a change that turns out not to apply leaves none of its writes in the open unit.
+      return UnitOfWork.isolated(
+          () -> repository.executeInTransaction(() -> applyBypassingCache(repository, request)));
     } catch (IllegalArgumentException | EntityNotFoundException | WebApplicationException e) {
       return ChangeRequestService.flagConflicts(
           changeRequestId, new Applicability(List.of(), notApplicable(e)));

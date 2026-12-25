@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.openmetadata.it.tests.ChangeRequestITSupport.*;
 import static org.openmetadata.it.util.SearchDocs.awaitDoc;
 import static org.openmetadata.it.util.SearchDocs.tagFqns;
@@ -43,12 +44,14 @@ import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateGlossary;
 import org.openmetadata.schema.api.governance.CreateWorkflowDefinition;
+import org.openmetadata.schema.api.governance.OverrideChangeRequest;
 import org.openmetadata.schema.api.tasks.ResolveTask;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.Table;
@@ -69,6 +72,7 @@ import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.approval.ChangeApplyService;
 import org.openmetadata.service.governance.approval.ChangeRequestService;
+import org.openmetadata.service.jdbi3.UnitOfWork;
 import org.openmetadata.service.util.EntityUtil;
 
 @Execution(ExecutionMode.SAME_THREAD)
@@ -527,6 +531,42 @@ class ChangeRequestApplyIT extends BaseWorkflowDefinitionIT {
     assertEquals(EntityUtil.nextVersion(product.getVersion()), applied.getVersion());
     assertEquals(
         List.of("description", INPUT_PORTS), changedFields(applied.getChangeDescription()));
+  }
+
+  // The description is written before the port is refused; inside a workflow step's transaction the
+  // refusal is caught, and the description must not be published by the step's commit.
+  @Test
+  void test_heldDescriptionIsNotPublishedWhenItsPortCannotBeAdded(TestNamespace ns)
+      throws Exception {
+    assumeFalse(OssTestServer.isExternalMode(), "Applies the change in the server's JVM");
+    OpenMetadataClient admin = SdkClients.adminClient();
+    DataProduct product = reviewedDataProduct(admin, ns, "portRefused");
+    Table table = portTable(admin, ns, "portRefused");
+    deployEntityGate(
+        admin, DATA_PRODUCT, product.getFullyQualifiedName(), List.of("description", INPUT_PORTS));
+    admin
+        .dataProducts()
+        .patch(
+            product.getId().toString(),
+            MAPPER.readTree(
+                "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"held together\"}]"));
+    admin.dataProducts().inputPorts(product.getId()).add(portsOf(table));
+    JsonNode request = onlyChangeRequest(admin, product.getId());
+    admin
+        .tables()
+        .delete(table.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+
+    UnitOfWork.run(
+        () ->
+            ChangeRequestService.override(
+                UUID.fromString(request.get("id").asText()),
+                new OverrideChangeRequest().withExpectedRevision(2).withReason("Publish it now"),
+                user1().name()));
+
+    assertEquals("Pending", changeRequest(request.get("id").asText()).get("status").asText());
+    assertEquals(
+        product.getDescription(),
+        admin.dataProducts().get(product.getId().toString(), "").getDescription());
   }
 
   @Test

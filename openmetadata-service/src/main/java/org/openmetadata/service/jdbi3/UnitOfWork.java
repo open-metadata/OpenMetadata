@@ -213,17 +213,17 @@ public final class UnitOfWork {
    * {@link #savepoint} for a caller that may have no unit open: a lock wait that timed out replays
    * the unit, where {@link #contained} would lose the work.
    */
+  public static <T> T isolated(final Supplier<T> work) {
+    final UnitOfWork open = CURRENT.get();
+    return open == null ? work.get() : open.inSavepoint(work, false);
+  }
+
   public static void isolated(final Runnable work) {
-    current()
-        .ifPresentOrElse(
-            open ->
-                open.inSavepoint(
-                    () -> {
-                      work.run();
-                      return null;
-                    },
-                    false),
-            work);
+    isolated(
+        () -> {
+          work.run();
+          return null;
+        });
   }
 
   private <T> T inSavepoint(final Supplier<T> step, final boolean dispensable) {
