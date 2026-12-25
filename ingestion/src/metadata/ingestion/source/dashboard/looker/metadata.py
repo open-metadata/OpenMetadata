@@ -1177,7 +1177,7 @@ class LookerSource(DashboardServiceSource):
         file definition and add it here
         """
         # Only look to parse if creds are in
-        if self.repository_credentials:
+        if self.repository_credentials and explore.lookml_link:
             try:
                 project_parser = self.parser.get(explore.project_name)
                 if project_parser:
