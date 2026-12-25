@@ -3506,7 +3506,10 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
     }
     assertEquals(
         TaskEntityStatus.Cancelled, client.tasks().get(closing.getId().toString()).getStatus());
-    assertTrue(processInstanceIdsForBusinessKey(workflowInstanceId).isEmpty());
+    // A status change ends the run in a follow-up job, once its own transaction commits.
+    await("the run of the closed task has ended")
+        .atMost(Duration.ofSeconds(30))
+        .until(() -> processInstanceIdsForBusinessKey(workflowInstanceId).isEmpty());
     ChangeRequestITSupport.awaitWorkflowInstanceOf(
         closing, WorkflowInstance.WorkflowStatus.CANCELLED);
     assertTrue(
