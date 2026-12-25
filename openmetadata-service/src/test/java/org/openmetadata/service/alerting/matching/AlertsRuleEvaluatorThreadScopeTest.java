@@ -2,15 +2,15 @@ package org.openmetadata.service.alerting.matching;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.mockStatic;
 
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.mockito.MockedStatic;
+import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.feed.Announcement;
 import org.openmetadata.schema.entity.feed.Thread;
 import org.openmetadata.schema.entity.tasks.Task;
@@ -28,6 +28,12 @@ class AlertsRuleEvaluatorThreadScopeTest {
   private static final String OWN_FQN = "ITEM-00042";
   private static final String OTHER_TERM_FQN = "glossary.otherTerm";
   private static final UUID TERM_ID = UUID.randomUUID();
+
+  @BeforeAll
+  static void registerEntityClasses() {
+    EntityInterface.ENTITY_TYPE_TO_CLASS_MAP.putIfAbsent(Entity.TASK, Task.class);
+    EntityInterface.ENTITY_TYPE_TO_CLASS_MAP.putIfAbsent(Entity.ANNOUNCEMENT, Announcement.class);
+  }
 
   @Test
   void matchAnyEntityFqn_threadAboutListedEntity_returnsTrue() {
@@ -97,16 +103,14 @@ class AlertsRuleEvaluatorThreadScopeTest {
   @ParameterizedTest
   @MethodSource("eventsAboutATerm")
   void matchAnyEntityFqn_taskOrAnnouncement_readsTheAssetItIsAbout(ChangeEvent event) {
-    try (MockedStatic<Entity> ignored = taskAndAnnouncementTypes()) {
-      AlertsRuleEvaluator evaluator = new AlertsRuleEvaluator(event);
+    AlertsRuleEvaluator evaluator = new AlertsRuleEvaluator(event);
 
-      assertTrue(evaluator.matchAnyEntityFqn(List.of(TERM_FQN)));
-      assertTrue(evaluator.matchAnyEntityFqn(List.of("glossary")));
-      assertTrue(evaluator.matchAnyEntityFqn(List.of(OWN_FQN)));
-      assertFalse(evaluator.matchAnyEntityFqn(List.of("glossary.termOther")));
-      assertFalse(evaluator.matchAnySource(List.of("glossaryTerm")));
-      assertTrue(evaluator.matchAnySource(List.of(event.getEntityType())));
-    }
+    assertTrue(evaluator.matchAnyEntityFqn(List.of(TERM_FQN)));
+    assertTrue(evaluator.matchAnyEntityFqn(List.of("glossary")));
+    assertTrue(evaluator.matchAnyEntityFqn(List.of(OWN_FQN)));
+    assertFalse(evaluator.matchAnyEntityFqn(List.of("glossary.termOther")));
+    assertFalse(evaluator.matchAnySource(List.of("glossaryTerm")));
+    assertTrue(evaluator.matchAnySource(List.of(event.getEntityType())));
   }
 
   private static Stream<ChangeEvent> eventsAboutATerm() {
@@ -123,18 +127,7 @@ class AlertsRuleEvaluatorThreadScopeTest {
   @ParameterizedTest
   @MethodSource("eventsAboutNothing")
   void matchAnyEntityFqn_taskOrAnnouncementAboutNothing_returnsFalse(ChangeEvent event) {
-    try (MockedStatic<Entity> ignored = taskAndAnnouncementTypes()) {
-      assertFalse(new AlertsRuleEvaluator(event).matchAnyEntityFqn(List.of(TERM_FQN)));
-    }
-  }
-
-  private static MockedStatic<Entity> taskAndAnnouncementTypes() {
-    MockedStatic<Entity> entity = mockStatic(Entity.class);
-    entity.when(() -> Entity.getEntityClassFromType(Entity.TASK)).thenReturn(Task.class);
-    entity
-        .when(() -> Entity.getEntityClassFromType(Entity.ANNOUNCEMENT))
-        .thenReturn(Announcement.class);
-    return entity;
+    assertFalse(new AlertsRuleEvaluator(event).matchAnyEntityFqn(List.of(TERM_FQN)));
   }
 
   private static Stream<ChangeEvent> eventsAboutNothing() {
