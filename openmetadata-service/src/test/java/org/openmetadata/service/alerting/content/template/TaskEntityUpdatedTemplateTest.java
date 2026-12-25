@@ -13,6 +13,7 @@
 
 package org.openmetadata.service.alerting.content.template;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -20,11 +21,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.InputStream;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.service.alerting.content.template.handlebars.HandlebarsHelper;
@@ -34,9 +39,10 @@ import org.openmetadata.service.alerting.content.template.sandbox.TemplateSandbo
 /**
  * Renders the dedicated {@code system-notification-task-entity-updated} template through the real
  * Handlebars engine (all production helpers, {@code buildEntityUrl} base URL overridden so no DB is
- * needed) to prove the format reads well for the two incident-task scenarios:
+ * needed) to prove each kind of task update says what happened:
  *
  * <ul>
+ *   <li>the status changed → the outcome, its reason, and that a closed task needs no action,
  *   <li>a comment was added → "commented on …" with the latest reply (the @-mention payload),
  *   <li>an assignee changed → "updated the assignees of …" with the assignee list and no reply.
  * </ul>
@@ -49,6 +55,7 @@ class TaskEntityUpdatedTemplateTest {
 
   private TemplateSandbox sandbox;
   private String templateBody;
+  private String templateSubject;
 
   @BeforeEach
   void setUp() throws Exception {
@@ -71,6 +78,7 @@ class TaskEntityUpdatedTemplateTest {
       assertNotNull(in, "dedicated task template must be on the classpath: " + TEMPLATE);
       JsonNode node = new ObjectMapper().readTree(in);
       templateBody = node.get("templateBody").asText();
+      templateSubject = node.get("templateSubject").asText();
     }
   }
 
@@ -124,14 +132,122 @@ class TaskEntityUpdatedTemplateTest {
     assertFalse(out.contains("updated the assignees"), out);
   }
 
+  private Map<String, Object> glossaryApproval(String status, int assignees) {
+    List<Map<String, String>> people =
+        IntStream.range(0, assignees).mapToObj(i -> Map.of("name", "reviewer" + i)).toList();
+    Map<String, Object> task = new HashMap<>();
+    task.put("taskId", "TASK-00042");
+    task.put("fullyQualifiedName", "TASK-00042");
+    task.put("updatedBy", "dana");
+    task.put("category", "Approval");
+    task.put("status", status);
+    task.put(
+        "about",
+        Map.of(
+            "type",
+            "glossaryTerm",
+            "name",
+            "Churn",
+            "fullyQualifiedName",
+            "Sales.Churn",
+            "displayName",
+            "Churn Rate"));
+    task.put("assignees", people);
+    return task;
+  }
+
+  private String render(String template, Map<String, Object> task, String... changedFields)
+      throws Exception {
+    List<FieldChange> changes =
+        Stream.of(changedFields)
+            .map(field -> new FieldChange().withName(field).withNewValue("new"))
+            .toList();
+    ChangeDescription change = new ChangeDescription().withFieldsUpdated(changes);
+    Map<String, Object> ctx =
+        Map.of(
+            "event",
+            Map.of("changeDescription", change),
+            "entity",
+            task,
+            "publisherName",
+            "Governance Tasks");
+    return unescape(sandbox.render(template, ctx));
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "Approved, approved the",
+    "Rejected, rejected the",
+    "Completed, completed the",
+    "Cancelled, cancelled the",
+    "Expired, changed the status to <strong>Expired</strong> on the"
+  })
+  void closedTask_namesTheOutcomeInTheSubjectAndTheBody(String status, String sentence)
+      throws Exception {
+    Map<String, Object> task = glossaryApproval(status, 1);
+    task.put("resolution", Map.of("type", "Approved"));
+
+    String subject = render(templateSubject, task, "status", "resolution");
+    String body = render(templateBody, task, "status", "resolution");
+
+    assertEquals("[Governance Tasks] - " + status + ": Glossary Term Churn Rate", subject);
+    assertTrue(body.contains("@dana</strong> " + sentence), body);
+    assertTrue(body.contains("href=\"" + BASE_URL + "/tasks/TASK-00042\">TASK-00042</a>"), body);
+    assertTrue(body.contains("No action needed: this task is closed."), body);
+    // The asset's list of open tasks would be empty, so a closed task links its main page.
+    assertTrue(body.contains("href=\"" + BASE_URL + "/glossary/Sales.Churn\">"), body);
+    assertFalse(body.contains("Assignees:"), body);
+    assertFalse(body.contains("Reason:"), body);
+  }
+
   @Test
-  void nonCommentUpdate_rendersPlainUpdateWithoutReply() throws Exception {
-    // A status/resolution change carries neither a 'comments' nor an 'assignees' delta, so the
-    // template must not claim "commented on" nor re-surface a pre-existing comment as a new reply.
+  void rejectionWithAComment_showsItAsTheReason() throws Exception {
+    Map<String, Object> task = glossaryApproval("Rejected", 1);
+    task.put("resolution", Map.of("type", "Rejected", "comment", "Duplicate of Attrition"));
+    task.put("comments", List.of(Map.of("message", "Duplicate of Attrition")));
+
+    String body = render(templateBody, task, "status", "resolution");
+
+    assertTrue(body.contains("rejected the"), body);
+    assertTrue(body.contains("<strong>Reason:</strong> Duplicate of Attrition"), body);
+    assertFalse(body.contains("commented on"), body);
+    assertFalse(body.contains("Reply:"), body);
+  }
+
+  @Test
+  void statusChangeOfATaskStillOpen_keepsItsAssigneesAndDoesNotCallItClosed() throws Exception {
+    String body = render(templateBody, glossaryApproval("InProgress", 1), "status");
+
+    assertTrue(body.contains("changed the status to <strong>In Progress</strong> on the"), body);
+    assertTrue(body.contains("/glossary/Sales.Churn/activity_feed/tasks\">"), body);
+    assertTrue(body.contains("@reviewer0"), body);
+    assertFalse(body.contains("No action needed"), body);
+  }
+
+  @Test
+  void vote_saysSo() throws Exception {
+    String body = render(templateBody, glossaryApproval("Open", 1), "reviewVotes");
+
+    assertTrue(body.contains("@dana</strong> voted on the"), body);
+  }
+
+  @ParameterizedTest
+  @CsvSource({"5, @reviewer4", "6, 6 people"})
+  void manyAssignees_areCountedNotListed(int assignees, String shown) throws Exception {
+    String body = render(templateBody, glossaryApproval("Open", assignees), "assignees");
+
+    assertTrue(body.contains(shown), body);
+    assertEquals(assignees <= 5, body.contains("@reviewer0"), body);
+  }
+
+  @Test
+  void otherUpdate_rendersPlainUpdateWithoutReply() throws Exception {
+    // Neither a 'status', a 'comments' nor an 'assignees' delta, so the template must not claim one
+    // nor re-surface a pre-existing comment as a new reply.
     ChangeDescription cd =
         new ChangeDescription()
             .withFieldsUpdated(
-                List.of(new FieldChange().withName("status").withNewValue("Closed")));
+                List.of(new FieldChange().withName("priority").withNewValue("High")));
     Map<String, Object> ctx =
         Map.of(
             "event", Map.of("changeDescription", cd),

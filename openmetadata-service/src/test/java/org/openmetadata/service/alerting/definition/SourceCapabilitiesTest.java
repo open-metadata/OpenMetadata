@@ -246,6 +246,26 @@ class SourceCapabilitiesTest {
   }
 
   @Test
+  void tasksAndAnnouncementsAreScopedLikeAssets() {
+    List<String> scoping =
+        List.of(
+            "filterByOwnerName",
+            "filterByFqn",
+            "filterByEventType",
+            "filterByUpdaterName",
+            "filterByDomain",
+            "filterByUpdaterIsBot");
+
+    List<String> onTasks =
+        names(of(AlertType.NOTIFICATION, List.of(Entity.TASK), null).getFilters());
+    assertTrue(onTasks.containsAll(scoping), onTasks::toString);
+    assertTrue(onTasks.contains("filterByMentionedName"), onTasks::toString);
+    assertEquals(
+        scoping,
+        names(of(AlertType.NOTIFICATION, List.of(Entity.ANNOUNCEMENT), null).getFilters()));
+  }
+
+  @Test
   void nothingSelectedOffersTheDefaultRecipients() {
     assertEquals(
         EventsSubscriptionRegistry.defaultRecipientCategories(),

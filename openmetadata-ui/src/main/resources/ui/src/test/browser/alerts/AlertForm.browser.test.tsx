@@ -1174,13 +1174,18 @@ describe('Notification alert form', suiteTimeout(180_000), () => {
     await expect.element(byTestId('destination-1')).not.toBeInTheDocument();
   });
 
-  test('a task alert is saved with its mentions and assignees', async () => {
+  test('a task alert is saved with the asset its tasks are about, its mentions and assignees', async () => {
     const server = serveAlerts();
     serveCorpus();
     await renderWithToasts('/settings/notifications/add-notification');
 
     await fillBasics('pw-task-alert', 'Task alert');
     await chooseSource('task');
+    await addRule(
+      'filter',
+      0,
+      fqnFilter('Entity FQN', DASHBOARD.fullyQualifiedName)
+    );
     await addDestination(0, { category: 'Mentions', type: 'Email' });
     await addDestination(1, { category: 'Assignees', type: 'Email' });
     await saveAndOpenDetails(server, NOTIFICATION_DETAILS);
@@ -1188,6 +1193,9 @@ describe('Notification alert form', suiteTimeout(180_000), () => {
     const [created] = server.created;
 
     expect(created.resources).toEqual(['task']);
+    expect(rulesOf(created.input?.filters)).toEqual([
+      ['filterByFqn', 'include', [DASHBOARD.fullyQualifiedName]],
+    ]);
     expect(destinationsOf(created as EventSubscription)).toEqual([
       ['Mentions', 'Email'],
       ['Assignees', 'Email'],
