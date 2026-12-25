@@ -1049,7 +1049,8 @@ export const parseExploreQueryFilterParam = (
     if (parsed?.type === 'group') {
       return { tree: parsed };
     }
-    if (isObject(parsed?.query)) {
+    // The search rejects an empty query, so it is no filter.
+    if (isObject(parsed?.query) && !isEmpty(parsed.query)) {
       return { queryFilter: parsed };
     }
   } catch {

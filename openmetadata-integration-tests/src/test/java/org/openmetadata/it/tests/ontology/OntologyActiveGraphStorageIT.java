@@ -202,7 +202,7 @@ class OntologyActiveGraphStorageIT {
   }
 
   private static void migrateQueue(Fixture fixture, ConnectionType dialect) {
-    for (final String version : List.of("2.0.2", "2.1.0")) {
+    for (final String version : List.of("2.0.2", "2.1.0", "2.2.0")) {
       final var migration =
           repositoryRoot()
               .resolve("bootstrap/sql/migrations/native")

@@ -14,8 +14,13 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { ReactNode } from 'react';
 import { SearchIndex } from '../../../enums/search.enum';
+import { searchDomains } from '../../../rest/domainAPI';
 import { searchQuery } from '../../../rest/searchAPI';
-import { useUserTeamOptions } from './useEntityReferenceOptions';
+import {
+  getPickerFieldProps,
+  useDomainOptions,
+  useUserTeamOptions,
+} from './useEntityReferenceOptions';
 
 jest.mock('../../../rest/searchAPI', () => ({
   searchQuery: jest.fn(),
@@ -203,4 +208,48 @@ it('exposes search failure and retries the same query without fabricating empty 
   await waitFor(() => expect(result.current.error).toBeNull());
 
   expect(optionLabels(result.current.options)).toEqual(['Recovered reviewer']);
+});
+
+describe('useDomainOptions', () => {
+  it('offers subdomains the search nests under their parent', async () => {
+    (searchDomains as jest.Mock).mockResolvedValueOnce([
+      {
+        id: 'sales',
+        name: 'Sales',
+        fullyQualifiedName: 'Sales',
+        children: [
+          {
+            id: 'emea',
+            name: 'EMEA',
+            fullyQualifiedName: 'Sales.EMEA',
+            children: [
+              { id: 'uk', name: 'UK', fullyQualifiedName: 'Sales.EMEA.UK' },
+            ],
+          },
+        ],
+      },
+    ]);
+    const { result } = renderHook(() => useDomainOptions(), {
+      wrapper: createWrapper(),
+    });
+
+    act(() => result.current.onFocus());
+
+    await waitFor(() =>
+      expect(optionLabels(result.current.options)).toEqual([
+        'Sales',
+        'EMEA',
+        'UK',
+      ])
+    );
+  });
+});
+
+it('treats a picker without a fetching flag as not loading', () => {
+  expect(
+    getPickerFieldProps(
+      { options: [], onFocus: jest.fn(), onSearchChange: jest.fn() },
+      'Databases'
+    ).isLoading
+  ).toBe(false);
 });

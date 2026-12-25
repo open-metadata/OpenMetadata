@@ -85,6 +85,21 @@ class TestHistogramUtils(TestCase):
         formatted_label = self.histogram._format_bin_labels(99999999)
         assert formatted_label == "100.000M and up"
 
+    def test_histogram_label_formatter_fractional(self):
+        """bin bounds below 1 keep their value instead of reading as trillions"""
+        formatted_label = self.histogram._format_bin_labels(0.25, 0.5)
+        assert formatted_label == "0.25 to 0.5"
+
+        formatted_label = self.histogram._format_bin_labels(-0.5, 0)
+        assert formatted_label == "-0.5 to 0"
+
+        # Adjacent narrow bins must not collapse to the same label.
+        first_bin = self.histogram._format_bin_labels(0.5, 0.5005)
+        second_bin = self.histogram._format_bin_labels(0.5005, 0.501)
+        assert first_bin == "0.5 to 0.5005"
+        assert second_bin == "0.5005 to 0.501"
+        assert first_bin != second_bin
+
     def test_histogram_label_formatter_floats(self):
         """test label formatter for histogram for floats"""
         formatted_label = self.histogram._format_bin_labels(167893.98542, 194993.98542)

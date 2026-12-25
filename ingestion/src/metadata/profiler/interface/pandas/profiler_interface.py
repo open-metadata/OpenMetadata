@@ -428,7 +428,7 @@ class PandasProfilerInterface(ProfilerInterface, PandasInterfaceMixin):
             if profile:
                 if metric_type == MetricTypes.Table.value:
                     profile_results["table"].update(profile)
-                if metric_type == MetricTypes.System.value:
+                elif metric_type == MetricTypes.System.value:
                     profile_results["system"] = profile
                 elif metric_type == MetricTypes.Custom.value and column is None:
                     profile_results["table"].update(profile)

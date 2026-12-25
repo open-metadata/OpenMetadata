@@ -257,7 +257,8 @@ const Certification = ({
         entity: t('label.certification-plural-lowercase'),
       })}
       isDisabled={isDisabled}
-      isLoading={isLoading}
+      // Covers the search debounce too, so the previous results are not offered meanwhile.
+      isLoading={isLoading || searchText !== effectiveSearchText}
       isLoadingMore={isLoadingMore}
       isOpen={isOpen}
       label={t('label.certification')}

@@ -25,6 +25,7 @@ import {
   isMembersViewAllowed,
   makeBreadcrumbAction,
   mergeDomainEdits,
+  resolveSelectedItems,
 } from './Members.utils';
 
 const t = (key: string, params?: Record<string, string | number>) =>
@@ -325,5 +326,24 @@ describe('team tab sub-page header', () => {
       fqn: 'Engineering',
       name: 'Engineering',
     });
+  });
+});
+
+describe('resolveSelectedItems', () => {
+  const analyst = { id: 'r1', label: 'Analyst' };
+  const steward = { id: 'r2', label: 'Steward' };
+
+  it('labels a selection from what was picked when the options no longer hold it', () => {
+    expect(resolveSelectedItems([analyst], [steward], ['r1', 'r2'])).toEqual([
+      analyst,
+      steward,
+    ]);
+  });
+
+  it('drops picked items that are no longer selected and falls back to the id', () => {
+    expect(resolveSelectedItems([analyst, steward], [], ['r2', 'r9'])).toEqual([
+      steward,
+      { id: 'r9', label: 'r9' },
+    ]);
   });
 });

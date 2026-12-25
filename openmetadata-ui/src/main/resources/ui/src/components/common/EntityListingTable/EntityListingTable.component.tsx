@@ -83,7 +83,9 @@ const EntityListingTable = <T extends { id: string; name: string }>({
           />
         )}
       </Table.Header>
+      {/* React Aria caches a row per entity; without these a shown or hidden column leaves stale cells. */}
       <Table.Body
+        dependencies={[columns, renderCell]}
         items={entities}
         renderEmptyState={() =>
           emptyMessage ? (
@@ -97,6 +99,7 @@ const EntityListingTable = <T extends { id: string; name: string }>({
             className={onEntityClick ? 'tw:cursor-pointer' : undefined}
             columns={columns}
             data-testid={entity.name}
+            dependencies={[renderCell]}
             id={entity.id}
             key={entity.id}
             onAction={onEntityClick ? () => onEntityClick(entity) : undefined}>

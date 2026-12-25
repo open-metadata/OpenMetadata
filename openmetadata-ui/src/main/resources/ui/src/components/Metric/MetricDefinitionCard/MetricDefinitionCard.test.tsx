@@ -227,6 +227,35 @@ describe('MetricDefinitionCard', () => {
     expect(screen.queryByText('label.field-required')).not.toBeInTheDocument();
   });
 
+  it('keeps an existing unit that is no longer in the reusable list', async () => {
+    const onUpdate = jest.fn().mockResolvedValue(undefined);
+    const savedUnit = {
+      unitOfMeasurement: UnitOfMeasurement.Other,
+      customUnitOfMeasurement: 'kWh',
+    };
+    render(
+      <MemoryRouter>
+        <MetricDefinitionCard
+          canEdit
+          metric={{ ...metric, ...savedUnit }}
+          onUpdate={onUpdate}
+        />
+      </MemoryRouter>
+    );
+
+    fireEvent.click(screen.getByTestId('metric-definition-edit'));
+
+    expect(screen.getByTestId('metric-definition-custom-unit')).toHaveValue(
+      'kWh'
+    );
+
+    fireEvent.click(screen.getByTestId('metric-definition-save'));
+
+    await waitFor(() =>
+      expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining(savedUnit))
+    );
+  });
+
   it('requires a custom unit when Unit is Other', async () => {
     const onUpdate = jest.fn();
     render(

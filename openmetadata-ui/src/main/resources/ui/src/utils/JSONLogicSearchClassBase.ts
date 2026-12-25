@@ -53,6 +53,11 @@ import advancedSearchClassBase from './AdvancedSearchClassBase';
 import { getEntityFeedLink } from './EntityPureUtils';
 import { lifecycleStatusAutocomplete } from './governance/lifecycle/LifecycleStatus.utils';
 import { t } from './i18next/LocalUtil';
+import {
+  HAS_PARENT_OPERATOR,
+  withParentFetch,
+  type ParentFieldSettings,
+} from './queryBuilder/hasParent';
 import type { QueryBuilderConfigModes } from './queryBuilder/types';
 import { OMConfig } from './QueryBuilderOMConfig';
 import { getFieldsByKeys } from './QueryBuilderPureUtils';
@@ -62,20 +67,8 @@ import { escapeESReservedCharacters, getEncodedFqn } from './StringUtils';
 
 const TAG_PARENT_FETCH_LIMIT = 1000;
 
-// Custom op evaluated by the server's LogicOps: the element sits under a picked parent, each saved as its entity link.
-export const HAS_PARENT_OPERATOR = 'hasParent';
 // The value widget of "Has parent": lists the parents the field names in `fieldSettings.parentAsyncFetch`.
 const PARENT_WIDGET = 'parentPicker';
-
-// Where a field that offers "Has parent" lists its parents (Tags: classifications and glossaries).
-export interface ParentFieldSettings {
-  parentAsyncFetch?: SelectFieldSettings['asyncFetch'];
-}
-
-// Spread into a field's `fieldSettings`, which RAQB types without room for the parent list.
-export const withParentFetch = (
-  parentAsyncFetch: SelectFieldSettings['asyncFetch']
-): ParentFieldSettings => ({ parentAsyncFetch });
 
 const tagSourceListValues = (): Record<TagSource, string> => ({
   [TagSource.Classification]: t('label.classification'),
