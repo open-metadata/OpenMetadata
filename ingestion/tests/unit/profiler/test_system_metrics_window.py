@@ -131,6 +131,48 @@ def test_databricks_history_bounds(runner: QueryRunner, window: SystemMetricsWin
         assert f"timestamp < timestamp_seconds({int(window.end.timestamp())})" in sql
 
 
+@pytest.mark.parametrize(
+    ("catalog", "schema", "table", "expected_identifier", "expected_literals"),
+    [
+        (
+            "warehouse",
+            "sales",
+            "orders",
+            "`warehouse`.`sales`.`orders`",
+            ("'warehouse'", "'sales'", "'orders'"),
+        ),
+        (
+            "warehouse`':catalog--",
+            "sales`'--",
+            "orders\\'`--",
+            "`warehouse``':catalog--`.`sales``'--`.`orders\\'``--`",
+            (r"'warehouse`\':catalog--'", r"'sales`\'--'", r"'orders\\\'`--'"),
+        ),
+    ],
+    ids=["ordinary-names", "special-characters"],
+)
+def test_databricks_history_quotes_names(
+    runner: QueryRunner,
+    catalog: str,
+    schema: str,
+    table: str,
+    expected_identifier: str,
+    expected_literals: tuple[str, str, str],
+):
+    named_runner = create_autospec(
+        QueryRunner, instance=True, session=runner.session, schema_name=schema, table_name=table
+    )
+    DatabricksSystemMetricsComputer(runner.session, named_runner, catalog, WINDOWS[0]).get_system_metrics()
+    statements = [call.args[0].compile() for call in executed_commands(runner)]
+    assert len(statements) == 3
+    for statement in statements:
+        assert not statement.params
+        sql = str(statement)
+        assert f"FROM (DESCRIBE HISTORY {expected_identifier})" in sql
+        for literal, alias in zip(expected_literals, ("database", "schema", "table"), strict=True):
+            assert f"{literal} AS {alias}" in sql
+
+
 @pytest.mark.parametrize("window", WINDOWS)
 def test_exasol_audit_bounds(runner: QueryRunner, window: SystemMetricsWindow):
     ExasolSystemMetricsComputer(runner.session, runner, window).get_system_metrics()
@@ -161,3 +203,38 @@ def test_redshift_history_bounds(
         count = 2 if instance == RedshiftInstanceType.PROVISIONED else 1
         assert sql.count(f">= TIMESTAMP '{window.start:%Y-%m-%d} 00:00:00'") == count
         assert sql.count("< TIMESTAMP '2026-01-03 00:00:00'") == count
+
+
+@pytest.mark.parametrize("instance", list(RedshiftInstanceType))
+@pytest.mark.parametrize(
+    ("database", "schema"),
+    [("warehouse", "sales"), ("warehouse' OR 1=1 --", "sales' OR 1=1 --")],
+)
+def test_redshift_history_binds_database_and_schema(
+    runner: QueryRunner,
+    instance: RedshiftInstanceType,
+    database: str,
+    schema: str,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(
+        "metadata.profiler.metrics.system.redshift.system.get_redshift_instance_type", lambda _: instance
+    )
+    runner.session.get_bind().url.database = database
+    runner.schema_name = schema
+
+    RedshiftSystemMetricsComputer(runner.session, runner, WINDOWS[0]).get_system_metrics()
+
+    commands = executed_commands(runner)
+    assert len(commands) == 3
+    for call in commands:
+        sql = str(call.args[0])
+        assert database not in sql
+        assert schema not in sql
+        if instance == RedshiftInstanceType.PROVISIONED:
+            assert 'sti."database" = :database' in sql
+            assert 'sti."schema" = :schema' in sql
+        else:
+            assert "lower(data.database) = lower(:database)" in sql
+            assert "lower(data.schema) = lower(:schema)" in sql
+        assert call.args[1] == {"database": database, "schema": schema}

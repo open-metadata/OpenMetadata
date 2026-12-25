@@ -22,25 +22,35 @@ export const getWidgetHint = ({
   return rawErrors?.[0] ?? options.help ?? schema.description;
 };
 
+const formatWidgetLabel = (label: string) =>
+  /^[a-z][a-zA-Z0-9]*$/.test(label) ? getFormDisplayLabel(label) : label; // camelCase id
+
 export const getWidgetLabel = ({
   hideLabel,
   label,
   schema,
 }: Pick<WidgetProps, 'hideLabel' | 'label' | 'schema'>) => {
-  const looksLikeRawKey = (s: string) => /^[a-z][a-zA-Z0-9]*$/.test(s); // camelCase id
-
   // A map entry's label is its key, which CoreWrapIfAdditionalTemplate already
   // shows as an editable input beside the value.
   if (hideLabel || (schema && ADDITIONAL_PROPERTY_FLAG in schema)) {
     return undefined;
   }
 
-  return looksLikeRawKey(label) ? getFormDisplayLabel(label) : label;
+  return formatWidgetLabel(label);
 };
 
-// A map entry's value has no visible label, so its key names it for assistive tech.
+// A map entry's value, or a field whose label the parent hides, has no visible
+// label, so its key or title names it for assistive tech.
 export const getWidgetAriaProps = ({
+  hideLabel,
   label,
   schema,
-}: Pick<WidgetProps, 'label' | 'schema'>): { 'aria-label'?: string } =>
-  schema && ADDITIONAL_PROPERTY_FLAG in schema ? { 'aria-label': label } : {};
+}: Pick<WidgetProps, 'label' | 'schema'> & {
+  hideLabel?: boolean;
+}): { 'aria-label'?: string } => {
+  if (schema && ADDITIONAL_PROPERTY_FLAG in schema) {
+    return { 'aria-label': label };
+  }
+
+  return hideLabel && label ? { 'aria-label': formatWidgetLabel(label) } : {};
+};

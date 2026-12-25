@@ -659,8 +659,8 @@ FROM
     data
     INNER JOIN  pg_catalog.svv_table_info sti ON data.tbl = sti.table_id
 where
-    sti."database" = '{database}' AND
-    sti."schema" = '{schema}' AND
+    sti."database" = :database AND
+    sti."schema" = :schema AND
     "rows" != 0
 GROUP BY 2,3,4,5
 ORDER BY 5 DESC
@@ -706,8 +706,8 @@ SELECT
     data.starttime
 FROM data
 WHERE
-    lower(data.database) = lower('{database}')
-    AND lower(data.schema) = lower('{schema}')
+    lower(data.database) = lower(:database)
+    AND lower(data.schema) = lower(:schema)
 GROUP BY
     data.database,
     data.schema,

@@ -97,6 +97,7 @@ const OMMultiSelectWidget = ({
 
   // A slower earlier fetch must not overwrite the newest results.
   const latestRequestRef = useRef(0);
+  const [isSearching, setIsSearching] = useState(false);
   const isFetchingMoreRef = useRef(false);
 
   const rememberLabels = useCallback(
@@ -130,13 +131,23 @@ const OMMultiSelectWidget = ({
         return;
       }
       const requestId = ++latestRequestRef.current;
-      const result = await asyncFetch(search);
-      if (requestId !== latestRequestRef.current) {
-        return;
+      setIsSearching(true);
+      try {
+        const result = await asyncFetch(search);
+        if (requestId === latestRequestRef.current) {
+          const fetched = toSelectItems(result.values);
+          rememberLabels(fetched);
+          setResults({
+            search,
+            items: fetched,
+            hasMore: Boolean(result.hasMore),
+          });
+        }
+      } finally {
+        if (requestId === latestRequestRef.current) {
+          setIsSearching(false);
+        }
       }
-      const fetched = toSelectItems(result.values);
-      rememberLabels(fetched);
-      setResults({ search, items: fetched, hasMore: Boolean(result.hasMore) });
     },
     [asyncFetch, rememberLabels]
   );
@@ -244,6 +255,7 @@ const OMMultiSelectWidget = ({
         {...(isAsync
           ? {
               filterOption: () => true,
+              isLoading: isSearching,
               onPopoverScroll: handlePopoverScroll,
               onSearchChange: loadAsync,
             }

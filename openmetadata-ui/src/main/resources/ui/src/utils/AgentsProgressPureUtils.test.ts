@@ -359,3 +359,85 @@ describe('resetAgentProgress', () => {
     });
   });
 });
+
+describe('database Auto Classification progress', () => {
+  const agent: Agent = {
+    ...baseAgent,
+    isDatabaseAutoClassification: true,
+    currentRunId: 'run-1',
+    status: 'running',
+    assets: 98,
+  };
+
+  it('shows actual progress and recovered tables after a replacement starts', () => {
+    const update = buildUpdate({
+      totalAssetsIngested: 20,
+      globalCounters: [
+        { entityType: 'Table', done: 20, total: 100, restored: 18 },
+      ],
+    });
+
+    expect(
+      applyProgressToAgent({ ...agent, pct: 98, target: 100 }, update)
+    ).toMatchObject({
+      assets: 20,
+      pct: 20,
+      restored: 18,
+    });
+  });
+
+  it('clears recovered counts when a new snapshot has none', () => {
+    const update = buildUpdate({
+      globalCounters: [{ entityType: 'Table', done: 20, total: 100 }],
+    });
+
+    expect(
+      applyProgressToAgent({ ...agent, restored: 90 }, update).restored
+    ).toBe(0);
+  });
+
+  it('keeps an unknown inventory indeterminate while displaying recovered tables', () => {
+    expect(
+      applyProgressToAgent(agent, buildUpdate({ totalAssetsIngested: 98 }))
+    ).toMatchObject({ assets: 98, target: 0, pct: 0 });
+  });
+
+  it('discards a previously known table total when it becomes unknown', () => {
+    const update = buildUpdate({
+      globalCounters: [{ entityType: 'Table', done: 98, total: null }],
+    });
+
+    expect(
+      applyProgressToAgent({ ...agent, target: 100, pct: 98 }, update)
+    ).toMatchObject({ assets: 98, target: 0, pct: 0 });
+    expect(
+      applyProgressToAgent(
+        { ...baseAgent, assets: 98, target: 100, pct: 98 },
+        update
+      )
+    ).toMatchObject({ assets: 98, target: 100, pct: 98 });
+  });
+
+  it('waits for pipeline status before turning completion into success', () => {
+    expect(
+      applyProgressToAgent(
+        agent,
+        buildUpdate({ updateType: ProgressUpdateType.PipelineComplete })
+      ).status
+    ).toBe('running');
+    expect(
+      applyProgressToAgent(
+        { ...agent, status: 'failed' },
+        buildUpdate({ updateType: ProgressUpdateType.PipelineComplete })
+      ).status
+    ).toBe('failed');
+  });
+
+  it('clears errors and warnings when a fresh run resets the card', () => {
+    expect(resetAgentProgress(agent)).toMatchObject({
+      assets: 0,
+      errors: 0,
+      warnings: 0,
+    });
+  });
+});

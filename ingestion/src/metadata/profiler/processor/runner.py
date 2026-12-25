@@ -25,6 +25,7 @@ from sqlalchemy.orm import Query, Session
 from sqlalchemy.sql.elements import ColumnClause
 from sqlalchemy.sql.visitors import replacement_traverse
 
+from metadata.utils.helpers import is_safe_sql_query
 from metadata.utils.logger import query_runner_logger
 from metadata.utils.sqa_utils import (
     get_query_filter_for_runner,
@@ -271,6 +272,9 @@ class QueryRunner:
             *entities: entities to select
             **kwargs: kwargs to pass to the query
         """
+        if not self.profile_sample_query or not is_safe_sql_query(self.profile_sample_query):
+            raise RuntimeError("SQL expression is not safe")
+
         filter_ = get_query_filter_for_runner(kwargs)
         group_by_ = get_query_group_by_for_runner(kwargs)
         user_query = text(f"{self.profile_sample_query}").columns(*self.raw_dataset.__table__.c).subquery()

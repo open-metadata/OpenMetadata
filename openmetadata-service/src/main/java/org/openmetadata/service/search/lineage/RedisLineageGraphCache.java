@@ -12,6 +12,7 @@
  */
 package org.openmetadata.service.search.lineage;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.cache.CacheStats;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -24,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
@@ -57,6 +59,9 @@ public class RedisLineageGraphCache implements LineageGraphCache {
   private static final String METRICS_LAYER = "search_lineage";
   private static final int FIELD_HASH_BYTES = 16;
   private static final String NULL_MARKER = "<null>";
+
+  /** Outlives every cached variant, so an idle keyspace keeps reading under one stamp. */
+  private static final Duration VERSION_TTL = Duration.ofDays(1);
 
   private static final Invalidatable INVALIDATOR =
       (type, id, fqn) -> {
@@ -134,9 +139,17 @@ public class RedisLineageGraphCache implements LineageGraphCache {
     if (hasValidFqn(key) && configured != null) {
       try {
         String hashKey = configured.keys().searchLineageGraphHash(key.getFqn());
-        String field = fieldForKey(key);
-        configured.provider().hdel(hashKey, field);
-        LOG.debug("Search lineage cache HDEL key={} field={}", hashKey, field);
+        Optional<String> version =
+            configured.provider().get(configured.keys().searchLineageGraphVersion());
+        if (version.isPresent()) {
+          String field = fieldForKey(key) + "@" + version.get();
+          configured.provider().hdel(hashKey, field);
+          LOG.debug("Search lineage cache HDEL key={} field={}", hashKey, field);
+        } else {
+          // Without the stamp the variant cannot be named (Redis is down), so its root goes.
+          configured.provider().del(hashKey);
+          LOG.debug("Search lineage cache DEL key={} (version unknown)", hashKey);
+        }
       } catch (Exception e) {
         LOG.debug("Search lineage cache HDEL failed fqn={}", key.getFqn(), e);
         recordError();
@@ -157,6 +170,56 @@ public class RedisLineageGraphCache implements LineageGraphCache {
         recordError();
       }
     }
+  }
+
+  /**
+   * Rotates the version stamp, so no cached variant of any root is read again. A delete, soft delete
+   * or restore takes this path: the asset may sit in any root's cached page, and only the root's own
+   * hash is known to the per-root invalidation that lineage writes use.
+   */
+  @Override
+  public void invalidateEveryRoot() {
+    ActiveCache configured = resolveConfiguredCache();
+    if (configured != null) {
+      rotateVersion(configured.provider(), configured.keys());
+    }
+  }
+
+  /** {@link #invalidateEveryRoot} for a server whose lineage builder has not started yet. */
+  public static void invalidateEveryRootShared() {
+    CacheProvider provider = CacheBundle.getCacheProvider();
+    CacheConfig cacheConfig = CacheBundle.getCacheConfig();
+    if (isCacheConfigured(provider, cacheConfig)) {
+      rotateVersion(provider, new CacheKeys(cacheConfig.redis.keyspace));
+    }
+  }
+
+  private static void rotateVersion(CacheProvider provider, CacheKeys keys) {
+    try {
+      provider.set(keys.searchLineageGraphVersion(), UUID.randomUUID().toString(), VERSION_TTL);
+      LOG.debug("Search lineage cache version rotated");
+    } catch (Exception e) {
+      LOG.debug("Search lineage cache version rotation failed", e);
+      recordError();
+    }
+  }
+
+  /** The cached field for {@code key}: its digest under the current version stamp. */
+  @VisibleForTesting
+  static String versionedField(CacheProvider provider, CacheKeys keys, LineageCacheKey key) {
+    return fieldForKey(key) + "@" + currentVersion(provider, keys);
+  }
+
+  private static String currentVersion(CacheProvider provider, CacheKeys keys) {
+    String versionKey = keys.searchLineageGraphVersion();
+    String candidate = UUID.randomUUID().toString();
+    return provider
+        .get(versionKey)
+        .orElseGet(
+            () ->
+                provider.setIfAbsent(versionKey, candidate, VERSION_TTL)
+                    ? candidate
+                    : provider.get(versionKey).orElse(candidate));
   }
 
   @Override
@@ -211,7 +274,7 @@ public class RedisLineageGraphCache implements LineageGraphCache {
     Optional<SearchLineageResult> result = Optional.empty();
     try {
       String hashKey = active.keys().searchLineageGraphHash(key.getFqn());
-      String field = fieldForKey(key);
+      String field = versionedField(active.provider(), active.keys(), key);
       Optional<String> stored = active.provider().hget(hashKey, field);
       if (stored.isPresent()) {
         result = decodeEntry(active.provider(), hashKey, field, stored.get(), key);
@@ -256,7 +319,7 @@ public class RedisLineageGraphCache implements LineageGraphCache {
       ActiveCache active, LineageCacheKey key, SearchLineageResult result, int nodeCount) {
     try {
       String hashKey = active.keys().searchLineageGraphHash(key.getFqn());
-      String field = fieldForKey(key);
+      String field = versionedField(active.provider(), active.keys(), key);
       String json = JsonUtils.pojoToJson(result);
       String encoded = CacheValueCodec.encode(json, active.cacheConfig().compressionThresholdBytes);
       if (CacheValueCodec.exceedsMaxEntrySize(encoded, active.cacheConfig().maxEntrySizeBytes)) {

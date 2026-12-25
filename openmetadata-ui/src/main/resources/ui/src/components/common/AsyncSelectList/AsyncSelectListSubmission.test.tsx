@@ -184,4 +184,25 @@ describe('a typed search waiting on its debounce', () => {
       unmountFirst ? [''] : ['', 'PII']
     );
   });
+
+  it('hides the previous options from the keystroke, before the search runs', async () => {
+    const fetchOptions = jest
+      .fn()
+      .mockResolvedValue({ data: [personal], paging: { total: 1 } });
+    render(<AsyncSelectList open fetchOptions={fetchOptions} />);
+
+    expect(
+      await screen.findByTestId(`tag-${personal.value}`)
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole('combobox'), {
+      target: { value: 'PII' },
+    });
+
+    expect(fetchOptions).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(
+      screen.queryByTestId(`tag-${personal.value}`)
+    ).not.toBeInTheDocument();
+  });
 });

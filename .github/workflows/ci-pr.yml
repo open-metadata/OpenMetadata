@@ -189,7 +189,7 @@ jobs:
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           java-version: "21"
-          distribution: "temurin"
+          distribution: "corretto"
       # Fail-fast checkstyle: if formatting fails, skip unit tests and report
       # the exact files in the summary below.
       - name: Java checkstyle

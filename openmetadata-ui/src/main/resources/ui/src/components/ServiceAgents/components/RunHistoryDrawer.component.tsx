@@ -339,7 +339,12 @@ const RunHistoryDrawer: FC<RunHistoryDrawerProps> = ({
 }) => {
   const { t } = useTranslation();
   const { isPending, isUnavailable } = useAgentActionAvailability();
-  const { runs, isLoading } = useAgentRuns(agent.fqn, true, fetchRuns);
+  const { runs, isLoading } = useAgentRuns(
+    agent.fqn,
+    true,
+    fetchRuns,
+    agent.isDatabaseAutoClassification
+  );
   const [selId, setSelId] = useState<string | undefined>();
   const Icon = AGENT_TYPE_ICON[agent.type] ?? (() => null);
 
@@ -399,6 +404,7 @@ const RunHistoryDrawer: FC<RunHistoryDrawerProps> = ({
               data-testid="agent-link-button"
               href={agentLinkProps.href}
               iconTrailing={LinkExternal01}
+              rel="noopener noreferrer"
               target="_blank">
               {agentLinkProps.label}
             </Button>

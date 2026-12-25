@@ -20,8 +20,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.ShortStackFactory;
+import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.search.ReindexHelpers;
 import org.openmetadata.it.search.SearchClient;
 import org.openmetadata.it.server.ServerHandle;
@@ -482,8 +485,30 @@ public class DataContractValidationAppIT {
     assertEquals(stored.getId(), storedContractOf(table).getId());
   }
 
-  @Test
-  void aResultsContractGivenADescriptionIsKeptWhenTheSchemaContractGoes(TestNamespace ns) {
+  /** What a user can set on a results contract that keeps it when its schema contract goes. */
+  enum UserSetField {
+    DESCRIPTION {
+      @Override
+      DataContract applyTo(DataContract contract, TestNamespace ns) {
+        return contract.withDescription("Written by the table's owner");
+      }
+    },
+    // Reviewers are a relationship, not part of the stored JSON, so the cleanup reads them apart.
+    REVIEWERS {
+      @Override
+      DataContract applyTo(DataContract contract, TestNamespace ns) {
+        return contract.withReviewers(
+            List.of(UserTestFactory.createUser(ns, "reviewer").getEntityReference()));
+      }
+    };
+
+    abstract DataContract applyTo(DataContract contract, TestNamespace ns);
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(UserSetField.class)
+  void aResultsContractGivenSomethingByAUserIsKeptWhenTheSchemaContractGoes(
+      UserSetField field, TestNamespace ns) {
     assumeFalse(TestSuiteBootstrap.isK8sEnabled(), "App trigger needs the embedded scheduler");
     Table table = ShortStackFactory.table(ns);
     DataContract parent = schemaContract(ns, table, EntityStatus.APPROVED);
@@ -493,10 +518,8 @@ public class DataContractValidationAppIT {
         .dataContracts()
         .update(
             stored.getId().toString(),
-            SdkClients.adminClient()
-                .dataContracts()
-                .get(stored.getId().toString())
-                .withDescription("Written by the table's owner"));
+            field.applyTo(
+                SdkClients.adminClient().dataContracts().get(stored.getId().toString()), ns));
 
     SdkClients.adminClient()
         .dataContracts()

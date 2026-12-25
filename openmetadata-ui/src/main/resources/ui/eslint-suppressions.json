@@ -1135,7 +1135,7 @@
   },
   "src/components/common/RolesCard/RolesCard.component.tsx": {
     "sonarjs/prefer-native-lodash-alternative": {
-      "count": 3
+      "count": 2
     }
   },
   "src/components/common/SelectionCardGroup/SelectionCardGroup.tsx": {

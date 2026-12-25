@@ -33,7 +33,7 @@ jest.mock('@openmetadata/ui-core-components', () => ({
       onSearchChange,
       popoverHeader,
       popoverFooter,
-      emptyState,
+      isLoading,
     }: {
       items: MockItem[];
       selectedItems: MockItem[];
@@ -46,7 +46,7 @@ jest.mock('@openmetadata/ui-core-components', () => ({
       onSearchChange: (value: string) => void;
       popoverHeader?: ReactNode;
       popoverFooter?: ReactNode;
-      emptyState?: ReactNode;
+      isLoading?: boolean;
     }) => (
       <div data-testid="asset-select-list">
         <span data-testid="placeholder">{placeholder}</span>
@@ -70,12 +70,15 @@ jest.mock('@openmetadata/ui-core-components', () => ({
         />
         {popoverHeader}
         <div data-testid="listbox" onScroll={onPopoverScroll}>
-          {items.length === 0 && emptyState}
-          {items.map((item) => (
-            <button key={item.id} onClick={() => onItemInserted(item.id)}>
-              {children(item)}
-            </button>
-          ))}
+          {isLoading ? (
+            <div data-testid="picker-loading" />
+          ) : (
+            items.map((item) => (
+              <button key={item.id} onClick={() => onItemInserted(item.id)}>
+                {children(item)}
+              </button>
+            ))
+          )}
         </div>
         {popoverFooter}
       </div>
@@ -103,9 +106,6 @@ jest.mock('../DataAssetSelectList/DataAssetPickerCountBar', () =>
   jest.fn(({ count, total }: { count: number; total: number }) => (
     <div data-testid="count-bar">{`${count} of ${total}`}</div>
   ))
-);
-jest.mock('../DataAssetSelectList/DataAssetPickerLoading', () =>
-  jest.fn(() => <div data-testid="picker-loading" />)
 );
 jest.mock('../DataAssetSelectList/DataAssetPickerFooter', () =>
   jest.fn(() => <div data-testid="picker-footer" />)
@@ -217,7 +217,7 @@ describe('DataAssetAsyncSelectList', () => {
     expect(screen.getByTestId('option-svc.db.orders')).toBeInTheDocument();
   });
 
-  it('replaces the previous results with the loading state while a new search runs', async () => {
+  it('replaces the previous results with the loading state from the keystroke', async () => {
     jest.useFakeTimers();
     render(<DataAssetAsyncSelectList debounceTimeout={100} />);
     await open();
@@ -234,14 +234,16 @@ describe('DataAssetAsyncSelectList', () => {
     fireEvent.change(screen.getByTestId('search'), {
       target: { value: 'users' },
     });
-    await act(async () => {
-      jest.advanceTimersByTime(100);
-    });
 
+    expect(mockSearchQuery).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('picker-loading')).toBeInTheDocument();
     expect(
       screen.queryByTestId('option-svc.db.orders')
     ).not.toBeInTheDocument();
+
+    await act(async () => {
+      jest.advanceTimersByTime(100);
+    });
 
     await act(async () => {
       resolvers[0](searchResponse([TABLES[1]]));

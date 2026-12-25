@@ -7849,9 +7849,10 @@ wheels = [
 
 [[package]]
 name = "mlflow-skinny"
-version = "3.14.0"
+version = "3.18.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
+    { name = "anyio" },
     { name = "cachetools" },
     { name = "click" },
     { name = "cloudpickle" },
@@ -7867,6 +7868,7 @@ dependencies = [
     { name = "protobuf" },
     { name = "pydantic" },
     { name = "python-dotenv" },
+    { name = "python-multipart" },
     { name = "pyyaml" },
     { name = "requests" },
     { name = "sqlparse" },
@@ -7875,9 +7877,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "uvicorn" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e8/4f/a054cd8860590e4e942aee1aab3c94307878159f945fa844acc9ea787721/mlflow_skinny-3.14.0.tar.gz", hash = "sha256:e50f4506422c7737157ae6643c165122af7898345f2e828fa93c4f10128653cf", size = 2901772, upload-time = "2026-06-17T07:57:44.252Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f9/63/c09dd157da4fb39ef8ab1612b344a153b0122ff76c37e77166f6e6c42d61/mlflow_skinny-3.18.2.tar.gz", hash = "sha256:5de5a33218edd2b04ec20e62982bc3dbf42f4ab34b143a2e3626b32be1f17dc9", size = 3767857, upload-time = "2026-12-17T07:11:32.214Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/58/e7/b80f76ce689b9d6f21cdb84abb2b02148a1149e63a6428dd2c629cefd061/mlflow_skinny-3.14.0-py3-none-any.whl", hash = "sha256:a4880e086365871ef9d78e727a34ea5fb1ce615689579998d48e8c65ee1665a9", size = 3462788, upload-time = "2026-06-17T07:57:42.583Z" },
+    { url = "https://files.pythonhosted.org/packages/2d/8d/d863750ba87217324a03b7540323828af797cfee80c40b22df3cd4bafe30/mlflow_skinny-3.18.2-py3-none-any.whl", hash = "sha256:a5320f7790f6b094629e30acc0b5710da271c4e594336a0c15f859d0acb4c8ef", size = 4439808, upload-time = "2026-12-17T07:11:30.223Z" },
 ]
 
 [[package]]
@@ -10956,12 +10958,12 @@ requires-dist = [
     { name = "mistune", marker = "extra == 'all'", specifier = ">=3.3.3" },
     { name = "mistune", marker = "extra == 'all-dev-env'", specifier = ">=3.3.3" },
     { name = "mistune", marker = "extra == 'slim'", specifier = ">=3.3.3" },
-    { name = "mlflow-skinny", marker = "extra == 'all'", specifier = ">=3.13.0,<3.15" },
-    { name = "mlflow-skinny", marker = "extra == 'all-dev-env'", specifier = ">=3.13.0,<3.15" },
-    { name = "mlflow-skinny", marker = "extra == 'mlflow'", specifier = ">=3.13.0,<3.15" },
-    { name = "mlflow-skinny", marker = "extra == 'playwright'", specifier = ">=3.13.0,<3.15" },
-    { name = "mlflow-skinny", marker = "extra == 'slim'", specifier = ">=3.13.0,<3.15" },
-    { name = "mlflow-skinny", marker = "extra == 'test'", specifier = ">=3.13.0,<3.15" },
+    { name = "mlflow-skinny", marker = "extra == 'all'", specifier = ">=3.18.0,<3.19" },
+    { name = "mlflow-skinny", marker = "extra == 'all-dev-env'", specifier = ">=3.18.0,<3.19" },
+    { name = "mlflow-skinny", marker = "extra == 'mlflow'", specifier = ">=3.18.0,<3.19" },
+    { name = "mlflow-skinny", marker = "extra == 'playwright'", specifier = ">=3.18.0,<3.19" },
+    { name = "mlflow-skinny", marker = "extra == 'slim'", specifier = ">=3.18.0,<3.19" },
+    { name = "mlflow-skinny", marker = "extra == 'test'", specifier = ">=3.18.0,<3.19" },
     { name = "msal", marker = "extra == 'all'", specifier = "~=1.2" },
     { name = "msal", marker = "extra == 'all-dev-env'", specifier = "~=1.2" },
     { name = "msal", marker = "extra == 'azure-sso'", specifier = "~=1.2" },
@@ -11388,8 +11390,8 @@ requires-dist = [
     { name = "teradatasqlalchemy", marker = "extra == 'teradata'", specifier = "==20.0.0.9" },
     { name = "teradatasqlalchemy", marker = "extra == 'test'", specifier = "==20.0.0.9" },
     { name = "teradatasqlalchemy", marker = "extra == 'test-unit'", specifier = "==20.0.0.9" },
-    { name = "testcontainers", marker = "extra == 'test'", specifier = "~=4.8.0" },
-    { name = "testcontainers", marker = "extra == 'test-unit'" },
+    { name = "testcontainers", marker = "extra == 'test'", specifier = "~=4.15.0" },
+    { name = "testcontainers", marker = "extra == 'test-unit'", specifier = "~=4.15.0" },
     { name = "thrift", marker = "extra == 'all'", specifier = ">=0.25.0,<1" },
     { name = "thrift", marker = "extra == 'all-dev-env'", specifier = ">=0.25.0,<1" },
     { name = "thrift", marker = "extra == 'databricks'", specifier = ">=0.25.0,<1" },
@@ -11531,7 +11533,7 @@ test = [
     { name = "skops" },
     { name = "socksio", specifier = "==1.*" },
     { name = "sqlalchemy-ibmi", specifier = "==0.9.3" },
-    { name = "testcontainers", specifier = "~=4.8.0" },
+    { name = "testcontainers", specifier = "~=4.15.0" },
     { name = "tomli", marker = "python_full_version < '3.11'", specifier = ">=2" },
 ]
 test-build = [
@@ -16454,17 +16456,18 @@ wheels = [
 
 [[package]]
 name = "testcontainers"
-version = "4.8.2"
+version = "4.15.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "docker" },
+    { name = "python-dotenv" },
     { name = "typing-extensions" },
     { name = "urllib3" },
     { name = "wrapt" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/1f/72/c58d84f5704c6caadd9f803a3adad5ab54ac65328c02d13295f40860cf33/testcontainers-4.8.2.tar.gz", hash = "sha256:dd4a6a2ea09e3c3ecd39e180b6548105929d0bb78d665ce9919cb3f8c98f9853", size = 63590, upload-time = "2024-10-14T03:50:19.058Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4b/13/2cc466bddf26d0085f30a2b2bd56b7f8708b54a54db833eec97c5c69129b/testcontainers-4.15.0.tar.gz", hash = "sha256:085cde086337632e19002719460b7b80bbab2bdd51bb3ea04f77d0de96504706", size = 95340, upload-time = "2026-07-24T23:08:01.731Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/80/77/5ac0dff2903a033d83d971fd85957356abdb66a327f3589df2b3d1a586b4/testcontainers-4.8.2-py3-none-any.whl", hash = "sha256:9e19af077cd96e1957c13ee466f1f32905bc6c5bc1bc98643eb18be1a989bfb0", size = 104326, upload-time = "2024-10-14T03:50:16.957Z" },
+    { url = "https://files.pythonhosted.org/packages/00/7e/424aac8b355597835deb333e757a0e94b5ccf38ad00f07fe6ed1f4e17c88/testcontainers-4.15.0-py3-none-any.whl", hash = "sha256:8796c14e76604031ad39cf0ed3b8e9806283a1fbf5270965c2b1c594caa31b74", size = 160771, upload-time = "2026-07-24T23:08:00.13Z" },
 ]
 
 [[package]]
