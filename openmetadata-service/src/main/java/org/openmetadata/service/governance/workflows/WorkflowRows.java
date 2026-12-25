@@ -14,6 +14,7 @@
 package org.openmetadata.service.governance.workflows;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.type.EntityReference;
@@ -57,12 +58,12 @@ interface WorkflowRows {
       WorkflowSubjectGuardDAO guard = guard();
       ids.forEach(guard::insertIfAbsent);
       // MySQL's insert has locked each row already; Postgres's leaves an existing row unlocked.
-      guard.lockExisting(ids);
+      ids.forEach(guard::lockIfPresent);
     }
 
     @Override
     public List<String> lockExistingSubjects(List<String> ids) {
-      return guard().lockExisting(ids);
+      return ids.stream().map(guard()::lockIfPresent).filter(Objects::nonNull).toList();
     }
 
     private static WorkflowSubjectGuardDAO guard() {
@@ -72,7 +73,9 @@ interface WorkflowRows {
     @Override
     public List<Task> lockTasks(List<String> ids) {
       EntityDAO<?> dao = Entity.getEntityRepository(Entity.TASK).getDao();
-      return dao.lockJsonForUpdate(dao.getTableName(), ids).stream()
+      return ids.stream()
+          .map(id -> dao.findJsonByIdForUpdate(UUID.fromString(id), Include.ALL))
+          .filter(Objects::nonNull)
           .map(json -> JsonUtils.readValue(json, Task.class))
           .toList();
     }

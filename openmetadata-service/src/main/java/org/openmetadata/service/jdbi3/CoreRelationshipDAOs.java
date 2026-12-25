@@ -2711,11 +2711,13 @@ public interface CoreRelationshipDAOs {
         connectionType = POSTGRES)
     void insertIfAbsent(@Bind("entityId") String entityId);
 
-    /** Locks the rows that exist, in id order, and returns their ids. */
-    @SqlQuery(
-        "SELECT entityId FROM workflow_subject_guard WHERE entityId IN (<entityIds>) "
-            + "ORDER BY entityId FOR UPDATE")
-    List<String> lockExisting(@BindList("entityIds") List<String> entityIds);
+    /**
+     * Locks the entity's row and returns its id, or null when there is none. One entity per
+     * statement: for a list MySQL may scan the whole table, and then waits on the rows of entities
+     * that are not in it.
+     */
+    @SqlQuery("SELECT entityId FROM workflow_subject_guard WHERE entityId = :entityId FOR UPDATE")
+    String lockIfPresent(@Bind("entityId") String entityId);
   }
 
   /** The single row recording which domain lineage repairs are due. */

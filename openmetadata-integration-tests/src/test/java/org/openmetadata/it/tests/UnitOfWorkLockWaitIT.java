@@ -13,14 +13,17 @@
 
 package org.openmetadata.it.tests;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import jakarta.ws.rs.ServiceUnavailableException;
 import java.time.Duration;
+import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.jdbi.v3.core.Handle;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -29,6 +32,7 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.workflows.WorkflowUnit;
 import org.openmetadata.service.jdbi3.DeadlockRetry;
 import org.openmetadata.service.jdbi3.UnitOfWork;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
@@ -98,6 +102,24 @@ class UnitOfWorkLockWaitIT {
       holder.rollback();
       assertTrue(waited.compareTo(lockWait) >= 0, "waited " + waited + ", at least one lock wait");
       assertTrue(DeadlockRetry.isTransient(busy.getCause()), "a lock wait timeout replays");
+    }
+  }
+
+  /** Given the ids as one list, MySQL scanned the small guard table and waited on every row. */
+  @Test
+  void aDeleteOfManyEntitiesDoesNotWaitForAStepOnAnotherEntity() {
+    List<UUID> deleted = Stream.generate(UUID::randomUUID).limit(1000).toList();
+    try (Handle step = Entity.getJdbi().open()) {
+      step.begin();
+      step.execute(
+          "INSERT INTO workflow_subject_guard (entityId) VALUES (?)", UUID.randomUUID().toString());
+
+      assertDoesNotThrow(
+          () ->
+              UnitOfWork.run(
+                  () -> WorkflowUnit.lockDeletedSubjects(Entity.GLOSSARY_TERM, deleted)));
+
+      step.rollback();
     }
   }
 }

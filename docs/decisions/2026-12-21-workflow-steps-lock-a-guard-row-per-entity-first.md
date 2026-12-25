@@ -1,11 +1,11 @@
 # Workflow steps lock a guard row per entity first
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-21 (initial) · v2 2026-12-25 (what is read before the lock is read again after it; outside steps take none)
+- **Revisions:** v1 2026-12-21 (initial) · v2 2026-12-25 (what is read before the lock is read again after it; outside steps take none; each row is locked by its own statement)
 - **Deciders:** OpenMetadata maintainers
 - **Guard:** `LockPlanTest`, `JobsLockTheirSubjectFirstTest`, `RunDeletesUseTheirIndexTest`,
   `WorkflowInstanceTerminatorTest`, `WorkflowLayersArchTest`, `DerivedTaskAssigneesIT`,
-  `WorkflowCommandTransactionIT`
+  `WorkflowCommandTransactionIT`, `UnitOfWorkLockWaitIT`
 - **Related:** #40857, ADR:2026-12-09-resolving-a-task-is-never-cancelled-by-its-own-entity-change,
   ADR:2026-11-26-domain-lineage-rollup-writers-lock-guard-rows-in-one-order
 
@@ -37,6 +37,9 @@ shared write path of all of them, and leaves every future write path to keep the
   it with `INSERT ... ON DUPLICATE KEY UPDATE`, which locks the row exclusively at once; `INSERT
   IGNORE` would take a shared lock first, and two steps upgrading it deadlock. Postgres adds it with
   `INSERT ... ON CONFLICT DO NOTHING`, then `SELECT ... FOR UPDATE`.
+- **Each row is locked by its own statement**, in id order. With a list of ids MySQL may scan the
+  whole table instead of looking the ids up, and a locking scan waits on every locked row it
+  passes: a delete with many children would wait for a step on an entity it does not touch.
 - **An entity's workflow lock is its guard row, never its own row.** `LockPlan` locks the guard
   rows, types then ids sorted, then the task rows by id, and refuses a new subject after a task
   row (ADR:2026-12-09-resolving-a-task-is-never-cancelled-by-its-own-entity-change).
