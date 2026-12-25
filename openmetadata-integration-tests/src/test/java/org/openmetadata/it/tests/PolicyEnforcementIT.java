@@ -2,7 +2,9 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.List;
@@ -42,6 +44,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.models.ListParams;
+import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
 
 /**
@@ -128,6 +131,115 @@ public class PolicyEnforcementIT {
         () -> clientFor(outsider).glossaries().patch(glossary.getId(), renameTo("By outsider")));
     assertDoesNotThrow(
         () -> clientFor(member).glossaries().patch(glossary.getId(), renameTo("By member")));
+  }
+
+  /**
+   * The debug/evaluate REST endpoint must mirror enforcement: when an owner-team deny rule matches,
+   * it reports DENIED (not ALLOWED) and includes the owner-team deny rule as an evaluation step.
+   */
+  @Test
+  void debugEvaluateEndpointReportsDeniedForOwnerTeamDenyRule(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+
+    // Owner team's policy: DENY VIEW_BASIC on tables
+    Policy denyPolicy =
+        admin
+            .policies()
+            .create(
+                new CreatePolicy()
+                    .withName(ns.prefix("ownerTeamDenyPolicy"))
+                    .withDescription("Denies VIEW_BASIC on tables for the owner team")
+                    .withRules(
+                        List.of(
+                            new Rule()
+                                .withName("denyViewBasic")
+                                .withResources(List.of(Entity.TABLE))
+                                .withOperations(List.of(MetadataOperation.VIEW_BASIC))
+                                .withEffect(Rule.Effect.DENY))));
+    Team ownerTeam =
+        admin
+            .teams()
+            .create(
+                new CreateTeam()
+                    .withName(ns.prefix("ownerTeam"))
+                    .withDescription("Team that owns a table")
+                    .withTeamType(CreateTeam.TeamType.GROUP)
+                    .withPolicies(List.of(denyPolicy.getId())));
+
+    // User's policy: ALLOW VIEW_ALL on tables (so without the deny rule, it would be ALLOWED)
+    Policy allowPolicy =
+        admin
+            .policies()
+            .create(
+                new CreatePolicy()
+                    .withName(ns.prefix("userAllowPolicy"))
+                    .withDescription("Grants VIEW_ALL on tables")
+                    .withRules(
+                        List.of(
+                            new Rule()
+                                .withName("allowViewAll")
+                                .withResources(List.of(Entity.TABLE))
+                                .withOperations(List.of(MetadataOperation.VIEW_ALL))
+                                .withEffect(Rule.Effect.ALLOW))));
+    Role allowRole =
+        admin
+            .roles()
+            .create(
+                new CreateRole()
+                    .withName(ns.prefix("allowRole"))
+                    .withDescription("Role carrying the allow policy")
+                    .withPolicies(List.of(allowPolicy.getFullyQualifiedName())));
+    User user = createUser(ns, "debugger", allowRole, null);
+
+    // Create a table owned by the team (user is NOT a member)
+    ServiceHierarchy hierarchy = createServiceHierarchy(ns);
+    admin
+        .tables()
+        .patch(
+            hierarchy.table().getId(),
+            addPatch("/owners", List.of(Map.of("id", ownerTeam.getId(), "type", Entity.TEAM))));
+
+    // Call the debug/evaluate endpoint as admin
+    String response =
+        admin
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/permissions/debug/evaluate?user="
+                    + user.getName()
+                    + "&resource=table&resourceId="
+                    + hierarchy.table().getId()
+                    + "&operation=VIEW_BASIC",
+                null);
+
+    JsonNode result = JsonUtils.readValue(response, JsonNode.class);
+    assertFalse(result.get("allowed").asBoolean(), "debug endpoint must report allowed=false");
+    assertEquals("DENIED", result.get("finalDecision").asText());
+
+    // Verify there is a matched deny step (from the owner-team policy)
+    JsonNode steps = result.get("evaluationSteps");
+    boolean hasMatchedDenyStep = false;
+    for (JsonNode step : steps) {
+      if ("deny".equals(step.get("effect").asText()) && step.get("matched").asBoolean()) {
+        hasMatchedDenyStep = true;
+        break;
+      }
+    }
+    assertTrue(hasMatchedDenyStep, "debug output must include a matched deny step");
+
+    // Type-level check (no resourceId) should still report ALLOWED (no owner-team deny applies)
+    String typeLevelResponse =
+        admin
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/permissions/debug/evaluate?user="
+                    + user.getName()
+                    + "&resource=table&operation=VIEW_BASIC",
+                null);
+    JsonNode typeLevelResult = JsonUtils.readValue(typeLevelResponse, JsonNode.class);
+    assertTrue(typeLevelResult.get("allowed").asBoolean(), "type-level check should be ALLOWED");
+    assertEquals("ALLOWED", typeLevelResult.get("finalDecision").asText());
   }
 
   @Test
