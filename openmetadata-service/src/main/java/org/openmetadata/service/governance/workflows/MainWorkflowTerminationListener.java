@@ -5,15 +5,15 @@ import static org.openmetadata.service.governance.workflows.WorkflowHandler.getP
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.flowable.engine.delegate.DelegateExecution;
-import org.flowable.engine.delegate.JavaDelegate;
+import org.flowable.engine.delegate.ExecutionListener;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.UnitOfWork;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 
 @Slf4j
-public class MainWorkflowTerminationListener implements JavaDelegate {
+public class MainWorkflowTerminationListener implements ExecutionListener {
   @Override
-  public void execute(DelegateExecution execution) {
+  public void notify(DelegateExecution execution) {
     // businessKey identifies the OM WorkflowInstance; a null key means the process was not
     // started through the OM trigger path so there is no WorkflowInstance row to update.
     String businessKey = execution.getProcessInstanceBusinessKey();

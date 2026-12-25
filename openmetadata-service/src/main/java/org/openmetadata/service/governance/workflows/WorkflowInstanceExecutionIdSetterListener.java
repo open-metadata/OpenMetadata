@@ -8,12 +8,12 @@ import static org.openmetadata.service.governance.workflows.WorkflowHandler.getP
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.flowable.engine.delegate.DelegateExecution;
-import org.flowable.engine.delegate.JavaDelegate;
+import org.flowable.engine.delegate.ExecutionListener;
 
 @Slf4j
-public class WorkflowInstanceExecutionIdSetterListener implements JavaDelegate {
+public class WorkflowInstanceExecutionIdSetterListener implements ExecutionListener {
   @Override
-  public void execute(DelegateExecution execution) {
+  public void notify(DelegateExecution execution) {
     String workflowName = getProcessDefinitionKeyFromId(execution.getProcessDefinitionId());
     String processInstanceId = execution.getProcessInstanceId();
 

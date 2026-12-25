@@ -620,7 +620,7 @@ class SinkTaskDelegateTest {
     DelegateExecution trigger = mock(DelegateExecution.class);
     when(trigger.getVariable(SubWorkflowFailureListener.SUB_WORKFLOW_FAILURE_VARIABLE))
         .thenReturn(persistedFailure.getValue());
-    new SubWorkflowFailureListener().execute(trigger);
+    new SubWorkflowFailureListener().notify(trigger);
     verify(trigger).setVariable("failure", true);
   }
 

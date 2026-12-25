@@ -86,7 +86,7 @@ class WorkflowInstanceStageListenerTest {
 
   @Test
   void aFailedStageHistoryWriteIsRecordedAsAnExceptionNotAsCompletedOrFailed() {
-    new WorkflowInstanceStageListener().execute(stageEndExecution());
+    new WorkflowInstanceStageListener().notify(stageEndExecution());
 
     WorkflowInstanceState failedStage = stored(failedStageStateId);
     assertEquals(WorkflowStatus.EXCEPTION, failedStage.getStatus());

@@ -5,7 +5,7 @@ import static org.openmetadata.service.governance.workflows.WorkflowHandler.getP
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.flowable.engine.delegate.DelegateExecution;
-import org.flowable.engine.delegate.JavaDelegate;
+import org.flowable.engine.delegate.ExecutionListener;
 import org.openmetadata.schema.governance.workflows.WorkflowInstance;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.elements.TriggerFactory;
@@ -13,7 +13,7 @@ import org.openmetadata.service.jdbi3.UnitOfWork;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 
 @Slf4j
-public class WorkflowInstanceListener implements JavaDelegate {
+public class WorkflowInstanceListener implements ExecutionListener {
 
   private static final String STATUS_VARIABLE_KEY = "status";
 
@@ -21,7 +21,7 @@ public class WorkflowInstanceListener implements JavaDelegate {
   public static final String SUSPENDED_START_VARIABLE = "startedWhileSuspended";
 
   @Override
-  public void execute(DelegateExecution execution) {
+  public void notify(DelegateExecution execution) {
     String workflowName = getProcessDefinitionKeyFromId(execution.getProcessDefinitionId());
     String processInstanceId = execution.getProcessInstanceId();
     String eventName = execution.getEventName();

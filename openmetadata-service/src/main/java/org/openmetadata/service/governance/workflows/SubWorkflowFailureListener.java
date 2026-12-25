@@ -7,7 +7,7 @@ import static org.openmetadata.service.governance.workflows.WorkflowVariableHand
 import org.flowable.bpmn.model.FlowableListener;
 import org.flowable.bpmn.model.IOParameter;
 import org.flowable.engine.delegate.DelegateExecution;
-import org.flowable.engine.delegate.JavaDelegate;
+import org.flowable.engine.delegate.ExecutionListener;
 import org.openmetadata.service.governance.workflows.flowable.builders.FlowableListenerBuilder;
 
 /**
@@ -21,12 +21,12 @@ import org.openmetadata.service.governance.workflows.flowable.builders.FlowableL
  * variable and this listener only ever sets {@code failure} to true: a later successful run of the
  * called workflow, in a loop or a parallel multi-instance, does not clear an earlier failure.
  */
-public class SubWorkflowFailureListener implements JavaDelegate {
+public class SubWorkflowFailureListener implements ExecutionListener {
 
   public static final String SUB_WORKFLOW_FAILURE_VARIABLE = "subWorkflowFailure";
 
   @Override
-  public void execute(DelegateExecution execution) {
+  public void notify(DelegateExecution execution) {
     if (Boolean.TRUE.equals(execution.getVariable(SUB_WORKFLOW_FAILURE_VARIABLE))) {
       execution.setVariable(FAILURE_VARIABLE, true);
     }

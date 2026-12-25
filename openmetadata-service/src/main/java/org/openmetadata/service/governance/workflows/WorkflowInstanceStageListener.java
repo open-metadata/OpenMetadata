@@ -14,15 +14,15 @@ import java.util.Optional;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.flowable.engine.delegate.DelegateExecution;
-import org.flowable.engine.delegate.JavaDelegate;
+import org.flowable.engine.delegate.ExecutionListener;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.UnitOfWork;
 import org.openmetadata.service.jdbi3.WorkflowInstanceStateRepository;
 
 @Slf4j
-public class WorkflowInstanceStageListener implements JavaDelegate {
+public class WorkflowInstanceStageListener implements ExecutionListener {
   @Override
-  public void execute(DelegateExecution execution) {
+  public void notify(DelegateExecution execution) {
     String workflowName = getProcessDefinitionKeyFromId(execution.getProcessDefinitionId());
     String processInstanceId = execution.getProcessInstanceId();
     String eventName = execution.getEventName();

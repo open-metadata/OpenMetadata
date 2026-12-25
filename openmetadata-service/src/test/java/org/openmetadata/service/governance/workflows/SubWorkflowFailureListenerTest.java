@@ -33,7 +33,7 @@ class SubWorkflowFailureListenerTest {
     when(execution.getVariable(SubWorkflowFailureListener.SUB_WORKFLOW_FAILURE_VARIABLE))
         .thenReturn(true);
 
-    listener.execute(execution);
+    listener.notify(execution);
 
     verify(execution).setVariable(Workflow.FAILURE_VARIABLE, true);
   }
@@ -44,7 +44,7 @@ class SubWorkflowFailureListenerTest {
     when(execution.getVariable(SubWorkflowFailureListener.SUB_WORKFLOW_FAILURE_VARIABLE))
         .thenReturn(null);
 
-    listener.execute(execution);
+    listener.notify(execution);
 
     verify(execution, never()).setVariable(eq(Workflow.FAILURE_VARIABLE), any());
   }
@@ -76,7 +76,7 @@ class SubWorkflowFailureListenerTest {
           .when(() -> Entity.getEntityTimeSeriesRepository(anyString()))
           .thenAnswer(invocation -> repository);
 
-      new WorkflowInstanceListener().execute(execution);
+      new WorkflowInstanceListener().notify(execution);
     }
 
     @SuppressWarnings("unchecked")

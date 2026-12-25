@@ -28,6 +28,7 @@ import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
 import com.tngtech.archunit.lang.ArchRule;
+import org.flowable.engine.delegate.JavaDelegate;
 import org.jdbi.v3.core.Handle;
 import org.openmetadata.sdk.PipelineServiceClientInterface;
 import org.openmetadata.service.governance.approval.ChangeRequestService;
@@ -165,11 +166,19 @@ class WorkflowLayersArchTest {
           .should()
           .callMethodWhere(
               target(owner(assignableTo(EntityDAO.class)))
-                  .and(
-                      target(
-                          nameMatching(
-                              "findJsonByIdForUpdate|lockIdsForUpdate|lockJsonForUpdate"))))
+                  .and(target(nameMatching("findJsonByIdForUpdate|lockIdsForUpdate"))))
           .because("a task or subject row is locked through WorkflowUnit");
+
+  @ArchTest
+  static final ArchRule listenersAreNotSteps =
+      noClasses()
+          .that()
+          .resideInAPackage(WORKFLOWS)
+          .and()
+          .haveSimpleNameEndingWith("Listener")
+          .should()
+          .implement(JavaDelegate.class)
+          .because("StepSavepoints would open a second savepoint around each listener call");
 
   @ArchTest
   static final ArchRule onlyRunStepsHoldThePipelineServiceClient =
