@@ -218,6 +218,8 @@ const TestSuiteDetail = () => {
     onDescriptionUpdate,
     handleDisplayNameChange,
     handleTestSuiteUpdate,
+    canRestore,
+    handleRestoreTestSuite,
   } = useTestSuiteDetailsPage();
 
   // Consumer via the hook's raw `testSuitePermissions: OperationPermission` field, mirroring
@@ -448,8 +450,9 @@ const TestSuiteDetail = () => {
                 <ManageButton
                   isRecursiveDelete
                   afterDeleteAction={afterDeleteAction}
-                  allowSoftDelete={false}
+                  allowSoftDelete={!testSuite?.deleted}
                   canDelete={permissions.hasDeletePermission}
+                  canRestore={canRestore}
                   deleted={testSuite?.deleted}
                   displayName={getEntityName(testSuite)}
                   editDisplayNamePermission={flags.canEditDisplayName}
@@ -458,6 +461,7 @@ const TestSuiteDetail = () => {
                   entityType={EntityType.TEST_SUITE}
                   extraDropdownContent={extraDropdownContent}
                   onEditDisplayName={handleDisplayNameChange}
+                  onRestoreEntity={handleRestoreTestSuite}
                 />
               </Box>
             </Box>

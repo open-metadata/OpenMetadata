@@ -22,10 +22,11 @@ import {
   addTestCasesToLogicalTestSuiteBulk,
   getListTestCaseBySearch,
   getTestSuiteByName,
+  restoreTestSuite,
   updateTestSuiteById,
 } from '../../rest/testAPI';
 import { getDerivedPermissionFlags } from '../../utils/PermissionDerivation';
-import { showErrorToast } from '../../utils/ToastUtils';
+import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
 import { useTestSuiteDetailsPage } from './useTestSuiteDetailsPage';
 
 const mockTestSuite = {
@@ -183,6 +184,7 @@ jest.mock('../../utils/TestCaseUtils', () => ({
 
 jest.mock('../../utils/ToastUtils', () => ({
   showErrorToast: jest.fn(),
+  showSuccessToast: jest.fn(),
 }));
 
 describe('useTestSuiteDetailsPage', () => {
@@ -212,6 +214,7 @@ describe('useTestSuiteDetailsPage', () => {
     });
     (updateTestSuiteById as jest.Mock).mockResolvedValue(mockTestSuite);
     (addTestCasesToLogicalTestSuiteBulk as jest.Mock).mockResolvedValue({});
+    (restoreTestSuite as jest.Mock).mockResolvedValue(mockTestSuite);
   });
 
   it('should fetch permissions, the suite and its test cases on mount', async () => {
@@ -1223,6 +1226,105 @@ describe('useTestSuiteDetailsPage', () => {
 
     await waitFor(() => {
       expect(result.current.testCaseResult[0].name).toBe('tc_1_renamed');
+    });
+  });
+
+  describe('handleRestoreTestSuite', () => {
+    it('should expose canRestore as true when EditAll is granted', async () => {
+      const { result } = renderTestSuiteDetailsHook();
+
+      await waitFor(() => {
+        expect(result.current.testSuite).toEqual(mockTestSuite);
+      });
+
+      expect(result.current.canRestore).toBe(true);
+    });
+
+    it('should expose canRestore as false when EditAll is denied', async () => {
+      setMockPermissions({
+        ...mockPermissions,
+        EditAll: false,
+      });
+
+      const { result } = renderTestSuiteDetailsHook();
+
+      await waitFor(() => {
+        expect(result.current.testSuite).toEqual(mockTestSuite);
+      });
+
+      expect(result.current.canRestore).toBe(false);
+    });
+
+    it('should restore the test suite and update the detail query', async () => {
+      const { result } = renderTestSuiteDetailsHook();
+
+      await waitFor(() => {
+        expect(result.current.testSuite).toEqual(mockTestSuite);
+      });
+
+      await act(async () => {
+        await result.current.handleRestoreTestSuite();
+      });
+
+      expect(restoreTestSuite).toHaveBeenCalledWith(mockTestSuite.id);
+      expect(showSuccessToast).toHaveBeenCalled();
+    });
+
+    it('should return true on successful restore', async () => {
+      const { result } = renderTestSuiteDetailsHook();
+
+      await waitFor(() => {
+        expect(result.current.testSuite).toEqual(mockTestSuite);
+      });
+
+      let isRestored: boolean | undefined;
+      await act(async () => {
+        isRestored = await result.current.handleRestoreTestSuite();
+      });
+
+      expect(isRestored).toBe(true);
+    });
+
+    it('should report restore failures without showing a success toast', async () => {
+      const error = new Error('Restore failed');
+      (restoreTestSuite as jest.Mock).mockRejectedValueOnce(error);
+
+      const { result } = renderTestSuiteDetailsHook();
+
+      await waitFor(() => {
+        expect(result.current.testSuite).toEqual(mockTestSuite);
+      });
+
+      let isRestored: boolean | undefined;
+      await act(async () => {
+        isRestored = await result.current.handleRestoreTestSuite();
+      });
+
+      expect(showErrorToast).toHaveBeenCalledWith(error);
+      expect(showSuccessToast).not.toHaveBeenCalled();
+      expect(isRestored).toBe(false);
+    });
+
+    it('should return false without calling restoreTestSuite when testSuite has no id', async () => {
+      // When view permission is denied the suite query never fires, so
+      // testSuite stays undefined — the handler must short-circuit to false.
+      setMockPermissions({ ViewAll: false, ViewBasic: false });
+
+      const { result } = renderTestSuiteDetailsHook();
+
+      await waitFor(() => {
+        expect(mockUseEntityPermissions).toHaveBeenCalled();
+      });
+
+      (restoreTestSuite as jest.Mock).mockClear();
+
+      let isRestored: boolean | undefined;
+      await act(async () => {
+        isRestored = await result.current.handleRestoreTestSuite();
+      });
+
+      expect(restoreTestSuite).not.toHaveBeenCalled();
+      expect(isRestored).toBe(false);
     });
   });
 });

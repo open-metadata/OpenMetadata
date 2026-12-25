@@ -311,6 +311,30 @@ describe('testAPI tests', () => {
       });
     });
 
+    describe('restoreTestSuite', () => {
+      it('should restore a test suite by id', async () => {
+        const mockPut = jest.fn().mockResolvedValue({ data: mockTestSuite });
+        jest.mock('./axiosClient', () => ({
+          __esModule: true,
+          default: {
+            put: mockPut,
+          },
+        }));
+
+        const { restoreTestSuite } = require('./testAPI');
+
+        const result = await restoreTestSuite(mockTestSuite.id);
+
+        expect(mockPut).toHaveBeenCalledWith(
+          '/dataQuality/testSuites/restore',
+          {
+            id: mockTestSuite.id,
+          }
+        );
+        expect(result).toEqual(mockTestSuite);
+      });
+    });
+
     describe('createTestCase', () => {
       it('should create a test case', async () => {
         const mockPost = jest.fn().mockResolvedValue({ data: mockTestCase });
