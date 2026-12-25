@@ -43,7 +43,7 @@ from metadata.utils.schema_inference import (
 if TYPE_CHECKING:
     from pandas import DataFrame as PandasDataFrame
 
-    from metadata.readers.models import ConfigSource
+    from metadata.models.datalake import ConfigSource
 
 logger = utils_logger()
 
