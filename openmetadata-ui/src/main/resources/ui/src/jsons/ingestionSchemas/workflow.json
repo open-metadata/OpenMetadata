@@ -1242,6 +1242,7 @@
                   "description": "List of metrics to compute. If empty, then all metrics will be computed",
                   "type": "array",
                   "items": {
+                    "title": "MetricType",
                     "javaType": "org.openmetadata.schema.profiler.MetricType",
                     "description": "This schema defines all possible metric types in OpenMetadata.",
                     "type": "string",

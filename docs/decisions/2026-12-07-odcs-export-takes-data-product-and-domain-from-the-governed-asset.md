@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-07 (initial)
 - **Deciders:** Governance (OpenMetadata)
-- **Guard:** `ODCSExportContextTest`, `DataContractResourceIT.testODCSExportLabelsComeFromTheGovernedAsset`, `DataContractResourceIT.testODCSExportOmitsLabelsImportedFromAnOlderExport`, `DataContractResourceIT.testODCSExportOmitsLabelsForACallerWhoCannotViewTheAsset`, `DataContractResourceIT.testODCSExportRoundTripKeepsInheritance`
+- **Guard:** `ODCSExportContextTest`, `DataContractOdcsExportIT.testODCSExportOmitsLabelsForACallerWhoCannotViewTheAsset`, `DataContractOdcsExportIT.testODCSExportRoundTripKeepsInheritance`
 - **Related:** #38981, #39944, ADR:2026-11-04-odcs-preserves-unmapped-fields-as-generic-json, ADR:2026-11-05-odcs-exports-use-versioned-schema-backed-mappers
 
 ## Context
