@@ -74,6 +74,25 @@ describe('SubPanelItem', () => {
     expect(screen.getByText('rows')).toBeInTheDocument();
   });
 
+  it.each([
+    { shown: 'its own page', hasActiveRow: false, isMarked: true },
+    { shown: 'a row of its tree', hasActiveRow: true, isMarked: false },
+  ])(
+    'is marked as the open page: $isMarked, when $shown is open',
+    ({ hasActiveRow, isMarked }) => {
+      renderItem({
+        isActive: true,
+        tree: { content: null, isOpen: true, hasActiveRow, onToggle },
+      });
+
+      expect(
+        screen
+          .getByRole('link')
+          .classList.contains('ask-sub-panel__item--active')
+      ).toBe(isMarked);
+    }
+  );
+
   it('opens the tree with the arrow without following the link', async () => {
     renderItem({ tree: { content: null, isOpen: false, onToggle } });
     const arrow = screen.getByTestId('ask-sub-panel-item-articles-toggle');

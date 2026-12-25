@@ -12,22 +12,34 @@
  */
 import { ButtonUtility, Dropdown } from '@openmetadata/ui-core-components';
 import { Plus } from '@openmetadata/ui-core-components/icons';
+import classNames from 'classnames';
 import { FC } from 'react';
 import { MenuAddAction } from './ContextCenterMenu.types';
 
 // Shown while the row is hovered or holds keyboard focus, and always where there is no hover.
 const REVEAL_CLASS =
-  'tw:shrink-0 tw:opacity-0 tw:group-hover/menu-row:opacity-100 tw:group-focus-within/menu-row:opacity-100 tw:aria-expanded:opacity-100 tw:[@media(hover:none)]:opacity-100';
+  'tw:opacity-0 tw:group-hover/menu-row:opacity-100 tw:group-focus-within/menu-row:opacity-100 tw:aria-expanded:opacity-100 tw:[@media(hover:none)]:opacity-100';
 
 export interface MenuAddButtonProps {
   /** What the + offers. One action runs on press; several open a menu. */
   actions: MenuAddAction[];
   /** Accessible name of the + when it opens a menu. */
   label: string;
+  /** The open article's row keeps its + in view. */
+  isAlwaysShown?: boolean;
   testId: string;
 }
 
-const MenuAddButton: FC<MenuAddButtonProps> = ({ actions, label, testId }) => {
+const MenuAddButton: FC<MenuAddButtonProps> = ({
+  actions,
+  label,
+  isAlwaysShown = false,
+  testId,
+}) => {
+  const className = classNames('tw:shrink-0', {
+    [REVEAL_CLASS]: !isAlwaysShown,
+  });
+
   if (actions.length === 0) {
     return null;
   }
@@ -35,7 +47,7 @@ const MenuAddButton: FC<MenuAddButtonProps> = ({ actions, label, testId }) => {
   if (actions.length === 1) {
     return (
       <ButtonUtility
-        className={REVEAL_CLASS}
+        className={className}
         data-testid={testId}
         icon={Plus}
         size="xs"
@@ -48,7 +60,7 @@ const MenuAddButton: FC<MenuAddButtonProps> = ({ actions, label, testId }) => {
   return (
     <Dropdown.Root>
       <ButtonUtility
-        className={REVEAL_CLASS}
+        className={className}
         data-testid={testId}
         icon={Plus}
         size="xs"

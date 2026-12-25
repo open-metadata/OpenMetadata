@@ -14,7 +14,9 @@ import { useCallback } from 'react';
 import { ArticleSortOption } from '../../../../constants/ContextCenter.constants';
 import { getKnowledgePageFields } from '../../../../constants/KnowledgeCenter.constant';
 import { SearchIndex } from '../../../../enums/search.enum';
+import { Include } from '../../../../generated/type/include';
 import { CursorPageParams } from '../../../../hooks/useCursorPagedList';
+import { useApplicationStore } from '../../../../hooks/useApplicationStore';
 import { useReloadablePagedList } from '../../../../hooks/useReloadablePagedList';
 import { KnowledgePage } from '../../../../interface/knowledge-center.interface';
 import { ExploreQuickFilterField } from '../../../../interface/quickFilter.interface';
@@ -30,21 +32,30 @@ import {
   getCursorOffset,
   getOffsetPaging,
 } from '../../../../utils/SearchPagedList.utils';
+import { ArticlesView, getArticlesViewFilter } from './articlesView.utils';
 
 export interface ArticlesListFilters {
-  scope: PageLevelScope;
+  /** Lists what is in the archive instead. */
+  isArchived?: boolean;
+  scope?: PageLevelScope;
   searchText: string;
-  quickFilters: ExploreQuickFilterField[];
+  quickFilters?: ExploreQuickFilterField[];
   sort: ArticleSortOption;
+  view?: ArticlesView;
 }
+
+const NO_SCOPE: PageLevelScope = {};
+const NO_QUICK_FILTERS: ExploreQuickFilterField[] = [];
 
 const readPageFromDatabase = async (
   params: CursorPageParams,
-  { restSortBy, sortOrder }: ArticleSortOption
+  { restSortBy, sortOrder }: ArticleSortOption,
+  isArchived: boolean
 ) => {
   const offset = getCursorOffset(params);
   const { data, paging } = await getListKnowledgePages({
     fields: getKnowledgePageFields(['parent']),
+    include: isArchived ? Include.Deleted : Include.NonDeleted,
     limit: params.limit,
     offset,
     sortBy: restSortBy,
@@ -59,12 +70,16 @@ const readPageFromDatabase = async (
  * list is narrowed or sorted by something only search can sort by.
  */
 export const useArticlesList = ({
-  scope,
+  isArchived = false,
+  scope = NO_SCOPE,
   searchText,
-  quickFilters,
+  quickFilters = NO_QUICK_FILTERS,
   sort,
+  view = 'all',
 }: ArticlesListFilters) => {
+  const userId = useApplicationStore((state) => state.currentUser?.id ?? '');
   const hasActiveFilters =
+    view !== 'all' ||
     Object.keys(scope).length > 0 ||
     quickFilters.some((field) => field.value?.length);
   const isNarrowed = Boolean(searchText) || hasActiveFilters;
@@ -75,10 +90,12 @@ export const useArticlesList = ({
       isSearch
         ? fetchSearchPage<KnowledgePage>(
             {
+              includeDeleted: isArchived,
               query: searchText,
               queryFilter: getCombinedQueryFilterObject(
                 getQuickFilterQuery(quickFilters),
-                getArticlesScopeFilter(scope)
+                getArticlesScopeFilter(scope),
+                getArticlesViewFilter(view, userId)
               ),
               searchIndex: SearchIndex.KNOWLEDGE_PAGE_INDEX,
               sortField: sort.esSortField,
@@ -86,8 +103,8 @@ export const useArticlesList = ({
             },
             params
           )
-        : readPageFromDatabase(params, sort),
-    [isSearch, quickFilters, scope, searchText, sort]
+        : readPageFromDatabase(params, sort, isArchived),
+    [isArchived, isSearch, quickFilters, scope, searchText, sort, userId, view]
   );
 
   const { rows, ...list } = useReloadablePagedList(fetchPage);

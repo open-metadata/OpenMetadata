@@ -19,19 +19,17 @@ import {
 import Fqn from './Fqn';
 
 /** How many items a tree level lists before its "All N" link to the list page. */
-export const MENU_TREE_LEVEL_SIZE = 5;
+export const MENU_ARTICLES_SIZE = 3;
+export const MENU_FILES_SIZE = 8;
+
+/** How many article folders a level shows until the person asks for the others. */
+export const MENU_FOLDERS_SIZE = 8;
+export const MENU_MORE_FOLDERS_SIZE = 100;
 
 /** Query parameters the list pages read to filter by what was picked in the menu. */
 export const MENU_LIST_PARAMS = {
-  DOMAIN: 'domain',
   FOLDER: 'folder',
-  WITHOUT_DOMAIN: 'withoutDomain',
 } as const;
-
-export const NO_DOMAIN_KEY = 'no-domain';
-
-export const getDomainKey = (domainFqn: string): string =>
-  `domain:${domainFqn}`;
 
 export const getPageKey = (pageFqn: string): string => `page:${pageFqn}`;
 
@@ -40,11 +38,9 @@ export const getFolderKey = (folderFqn: string): string =>
 
 export const getFileKey = (fileId: string): string => `file:${fileId}`;
 
-/** Which pages one level of the Articles tree lists. */
+/** Which pages one level of the Articles tree lists: those of a parent page, or the top ones. */
 export interface PageLevelScope {
   parent?: string;
-  domain?: string;
-  withoutDomain?: boolean;
 }
 
 const withQuery = (path: string, params: Record<string, string>): string =>
@@ -55,61 +51,31 @@ export const getArticlesListScope = (
   query: URLSearchParams
 ): PageLevelScope => {
   const parent = query.get(MENU_LIST_PARAMS.FOLDER);
-  const domain = query.get(MENU_LIST_PARAMS.DOMAIN);
-  let scope: PageLevelScope = {};
-  if (parent) {
-    scope = { parent };
-  } else if (domain) {
-    scope = { domain };
-  } else if (query.has(MENU_LIST_PARAMS.WITHOUT_DOMAIN)) {
-    scope = { withoutDomain: true };
-  }
 
-  return scope;
+  return parent ? { parent } : {};
 };
 
 /**
  * Search filter for every article and quick link in a scope, however deep. Folders are left out:
  * they only hold other pages and are opened from the menu.
  */
-export const getArticlesScopeFilter = ({
-  parent,
-  domain,
-  withoutDomain,
-}: PageLevelScope) => {
-  const must: Record<string, unknown>[] = [];
-  const mustNot: Record<string, unknown>[] = [
-    { term: { pageType: PageType.FOLDER } },
-  ];
-  if (parent) {
-    must.push({ prefix: { fullyQualifiedName: `${parent}.` } });
-  }
-  if (domain) {
-    must.push({ term: { 'domains.fullyQualifiedName': domain } });
-  }
-  if (withoutDomain) {
-    mustNot.push({ exists: { field: 'domains.id' } });
-  }
+export const getArticlesScopeFilter = ({ parent }: PageLevelScope) => ({
+  query: {
+    bool: {
+      must: parent ? [{ prefix: { fullyQualifiedName: `${parent}.` } }] : [],
+      must_not: [{ term: { pageType: PageType.FOLDER } }],
+    },
+  },
+});
 
-  return { query: { bool: { must, must_not: mustNot } } };
-};
-
-/** The Articles list filtered to the level's domain, to "no domain", or to its parent page. */
+/** The Articles list, filtered to a parent page when there is one. */
 export const getArticlesListHref = (
   listPath: string,
-  scope: PageLevelScope
-): string => {
-  let href = listPath;
-  if (scope.parent) {
-    href = withQuery(listPath, { [MENU_LIST_PARAMS.FOLDER]: scope.parent });
-  } else if (scope.domain) {
-    href = withQuery(listPath, { [MENU_LIST_PARAMS.DOMAIN]: scope.domain });
-  } else if (scope.withoutDomain) {
-    href = withQuery(listPath, { [MENU_LIST_PARAMS.WITHOUT_DOMAIN]: 'true' });
-  }
-
-  return href;
-};
+  { parent }: PageLevelScope
+): string =>
+  parent
+    ? withQuery(listPath, { [MENU_LIST_PARAMS.FOLDER]: parent })
+    : listPath;
 
 export const getDocumentsListHref = (
   listPath: string,
@@ -126,39 +92,44 @@ export const getActiveArticleFqn = (pathname: string): string | undefined =>
     pathname
   )?.params.fqn;
 
-const getArticlesFilterKey = (query: URLSearchParams): string | undefined => {
-  const folderFqn = query.get(MENU_LIST_PARAMS.FOLDER);
-  const domainFqn = query.get(MENU_LIST_PARAMS.DOMAIN);
-  let key: string | undefined;
-  if (folderFqn) {
-    key = getPageKey(folderFqn);
-  } else if (domainFqn) {
-    key = getDomainKey(domainFqn);
-  } else if (query.has(MENU_LIST_PARAMS.WITHOUT_DOMAIN)) {
-    key = NO_DOMAIN_KEY;
-  }
+/** The page the Articles tree opens to: the open article, or the folder the list is filtered to. */
+export const getActivePageFqn = (
+  pathname: string,
+  search: string,
+  listPath: string
+): string | undefined => {
+  const folderFqn =
+    pathname === listPath
+      ? new URLSearchParams(search).get(MENU_LIST_PARAMS.FOLDER)
+      : undefined;
 
-  return key;
+  return getActiveArticleFqn(pathname) ?? folderFqn ?? undefined;
 };
 
-/** The Articles tree row to highlight: the open article, or what the list is filtered to. */
+/** The Articles tree row to highlight. */
 export const getActiveArticlesKey = (
   pathname: string,
   search: string,
   listPath: string
 ): string | undefined => {
-  const activeFqn = getActiveArticleFqn(pathname);
-  const filterKey =
-    pathname === listPath
-      ? getArticlesFilterKey(new URLSearchParams(search))
-      : undefined;
+  const pageFqn = getActivePageFqn(pathname, search, listPath);
 
-  return activeFqn ? getPageKey(activeFqn) : filterKey;
+  return pageFqn ? getPageKey(pageFqn) : undefined;
 };
 
 /** The id of the document the current URL shows, if it shows one. */
 export const getActiveDocumentId = (pathname: string): string | undefined =>
   matchPath(ROUTES.CONTEXT_CENTER_DOCUMENT_DETAIL, pathname)?.params.id;
+
+/** Whether the documents tree has a row for what the current URL shows: a document, or a folder's files. */
+export const hasActiveDocumentsRow = (
+  pathname: string,
+  search: string,
+  listPath: string
+): boolean =>
+  Boolean(getActiveDocumentId(pathname)) ||
+  (pathname === listPath &&
+    Boolean(new URLSearchParams(search).get(MENU_LIST_PARAMS.FOLDER)));
 
 /**
  * A page's or folder's fully qualified name is its parent's plus its own name, so the chain from
@@ -171,7 +142,7 @@ export const getFqnChain = (fqn: string): string[] => {
 };
 
 /**
- * The page of the open chain that belongs to a level: the top of the chain for a domain level, or
+ * The page of the open chain that belongs to a level: the top of the chain for the top level, or
  * the page right under the level's parent.
  */
 export const getPinnedPageFqn = (
@@ -206,12 +177,6 @@ export const getMenuPageName = ({
   name,
 }: Pick<PageHierarchy, 'displayName' | 'name'>): string =>
   (displayName ?? name).trim();
-
-export const getDomainNameFromFqn = (domainFqn: string): string => {
-  const parts = Fqn.split(domainFqn);
-
-  return parts[parts.length - 1] ?? domainFqn;
-};
 
 /** The label shown beside a file: its extension in capitals (PDF, CSV, MD, DOC). */
 export const getFileTypeLabel = (

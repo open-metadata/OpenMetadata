@@ -1,0 +1,206 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+import type { Editor } from '@tiptap/core';
+import classNames from 'classnames';
+import { FC, useCallback, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { KnowledgePage } from '../../../../interface/knowledge-center.interface';
+import DocumentTitle from '../../../common/DocumentTitle/DocumentTitle';
+import ArticleContent from './ArticleContent';
+import ArticleHeader from './ArticleHeader';
+import { ARTICLE_STYLES } from './ArticlePage.styles';
+import { ArticleChange, ArticlePanel } from './ArticlePage.types';
+import { getArticleCrumbs, getPublishableVersion } from './ArticlePage.utils';
+import { DraftSnapshot } from './draftSync.types';
+import { DraftSync } from './draftSync.utils';
+import ArticleSidePanel from './ArticleSidePanel';
+import EditorNotes from './EditorNotes';
+import ReviewColumn from './ReviewColumn';
+import { useArticleMode } from './useArticleMode';
+import { useArticlePanel } from './useArticlePanel';
+import { useArticleSocial } from './useArticleSocial';
+import { useArticleReviewing } from './useArticleReviewing';
+import { useMaximized } from './useMaximized';
+import { useVersions } from './useVersions';
+import VersionBar from './VersionBar';
+
+interface ArticleDocumentProps {
+  article: KnowledgePage;
+  title: string;
+  /** Unset for someone who may not edit the text. */
+  sync?: DraftSync;
+  snapshot: DraftSnapshot;
+  canEditTitle: boolean;
+  /** Also what lets someone bring the article back. */
+  canDelete: boolean;
+  onArticleChange: ArticleChange;
+  onPublish: () => void;
+  onRestored: () => void;
+  onRetrySave: () => void;
+  onTitleChange: (title: string) => void;
+}
+
+/** An article on screen: header, title, status, details and text. */
+const ArticleDocument: FC<ArticleDocumentProps> = ({
+  article,
+  title,
+  sync,
+  snapshot,
+  canEditTitle,
+  canDelete,
+  onArticleChange,
+  onPublish,
+  onRestored,
+  onRetrySave,
+  onTitleChange,
+}) => {
+  const { t } = useTranslation();
+  const { mode, modes, setMode } = useArticleMode(Boolean(sync));
+  const social = useArticleSocial(article, onArticleChange);
+  const [isMaximized, setIsMaximized] = useMaximized();
+  const [editor, setEditor] = useState<Editor | null>(null);
+  const reviewing = useArticleReviewing(article.id, editor, mode, sync);
+  const { composer } = reviewing;
+  const { panel, setPanel, selectInText } = useArticlePanel({
+    isComposing: composer.composing !== undefined,
+    select: reviewing.select,
+    selectedId: reviewing.selectedId,
+  });
+  const history = useVersions(article, editor, panel === 'history');
+  const { viewed, showNow, restore } = history;
+
+  const handlePanelChange = useCallback(
+    (next?: ArticlePanel) => {
+      setPanel(next);
+      showNow();
+      if (next === 'markdown' || next === 'history') {
+        setIsMaximized(true);
+      }
+    },
+    [setIsMaximized, setPanel, showNow]
+  );
+
+  const handleRestore = useCallback(() => {
+    restore();
+    setMode('editing');
+  }, [restore, setMode]);
+
+  const crumbs = useMemo(() => getArticleCrumbs(t, article), [article, t]);
+  const name = title || t('label.untitled');
+
+  return (
+    <main
+      className={classNames(ARTICLE_STYLES.page, {
+        'tw:fixed! tw:inset-0 tw:z-50': isMaximized,
+      })}
+      data-testid="article-page">
+      <DocumentTitle title={name} />
+      <ArticleHeader
+        article={article}
+        canDelete={canDelete}
+        crumbs={crumbs}
+        isMaximized={isMaximized}
+        mode={mode}
+        modes={modes}
+        name={name}
+        nextVersion={getPublishableVersion(
+          article.version,
+          snapshot.hasDraft && !viewed
+        )}
+        openReviewCount={reviewing.openCount}
+        panel={panel}
+        saveStatus={{
+          state: snapshot.saveState,
+          isKeptOnDevice: snapshot.isKeptOnDevice,
+          savedAt: snapshot.savedAt,
+        }}
+        social={social}
+        onMaximizedChange={setIsMaximized}
+        onModeChange={setMode}
+        onPanelChange={handlePanelChange}
+        onPublish={onPublish}
+        onRetrySave={onRetrySave}
+      />
+      {viewed && (
+        <VersionBar
+          compare={history.compare}
+          version={viewed}
+          onBack={showNow}
+          onCompareChange={history.setCompare}
+          onRestore={sync && handleRestore}
+        />
+      )}
+      {sync && !viewed && (
+        <EditorNotes
+          editor={editor}
+          recoveredFrom={snapshot.recoveredFrom}
+          sync={sync}
+        />
+      )}
+      <div className="tw:flex tw:min-h-0 tw:flex-1 tw:max-[1100px]:flex-wrap tw:max-[1100px]:overflow-auto">
+        <div className="tw:flex tw:h-full tw:min-w-0 tw:flex-1 tw:items-start tw:overflow-auto tw:max-[1100px]:flex-wrap">
+          <ArticleContent
+            article={article}
+            canEditTitle={canEditTitle}
+            canRestore={canDelete}
+            editor={editor}
+            history={history}
+            isMaximized={isMaximized}
+            mode={mode}
+            reviewing={reviewing}
+            snapshot={snapshot}
+            social={social}
+            sync={sync}
+            title={title}
+            onEditorReady={setEditor}
+            onRestored={onRestored}
+            onReviewSelect={selectInText}
+            onTitleChange={onTitleChange}
+          />
+          {panel === 'comments' && (
+            <ReviewColumn
+              canDecide={reviewing.canDecide}
+              composing={composer.composing}
+              editor={editor}
+              isEditor={Boolean(sync)}
+              reviews={reviewing.shown}
+              selectedId={reviewing.selectedId}
+              onAccept={reviewing.accept}
+              onCancelNew={composer.cancel}
+              onReject={reviewing.reject}
+              onReply={reviewing.reply}
+              onResolve={reviewing.resolve}
+              onSelect={reviewing.select}
+              onSubmitNew={composer.submit}
+              onUndo={reviewing.undo}
+            />
+          )}
+        </div>
+        <ArticleSidePanel
+          article={article}
+          editor={editor}
+          hasDraft={snapshot.hasDraft}
+          history={history}
+          isEditing={mode === 'editing'}
+          panel={panel}
+          reviewing={reviewing}
+          title={name}
+          onClose={() => handlePanelChange('comments')}
+        />
+      </div>
+    </main>
+  );
+};
+
+export default ArticleDocument;

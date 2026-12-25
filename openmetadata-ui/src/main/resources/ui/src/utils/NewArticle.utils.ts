@@ -12,11 +12,16 @@
  */
 
 import { isEmpty } from 'lodash';
+import { createLocalTextStore } from '../components/discovery/context-center/ArticlePage/localTextStore.utils';
+import { EntityType } from '../enums/entity.enum';
+import { useApplicationStore } from '../hooks/useApplicationStore';
 import {
   ArticleDraft,
   useArticleDraftStore,
 } from '../hooks/useArticleDraftStore';
+import { useContextCenterMenuStore } from '../hooks/useContextCenterMenuStore';
 import { KnowledgePage } from '../interface/knowledge-center.interface';
+import { getContentDraft } from '../rest/contentDraftAPI';
 import {
   deleteKnowledgePage,
   getKnowledgePageByFqn,
@@ -44,9 +49,21 @@ export const isUntouchedArticle = (page: KnowledgePage): boolean =>
     page.dataProducts,
   ].every(isEmpty);
 
+/** What was typed on this device and may not have reached the server yet. */
+const getTypedHere = (id: string, fqn: string): Partial<ArticleDraft>[] => {
+  const userId = useApplicationStore.getState().currentUser?.id ?? '';
+  const { typedTitle } = useContextCenterMenuStore.getState();
+
+  return [
+    useArticleDraftStore.getState().getDraft(id) ?? {},
+    { description: createLocalTextStore(userId).read(id)?.content },
+    { displayName: typedTitle?.fqn === fqn ? typedTitle.title : undefined },
+  ];
+};
+
 /**
  * Deletes an article that was created and left with nothing in it. Text typed but not saved yet
- * is in the local draft; everything else is read from the server, since the delete is permanent.
+ * is on this device; everything else is read from the server, since the delete is permanent.
  */
 export const removeArticleIfUntouched = async ({
   id,
@@ -55,16 +72,18 @@ export const removeArticleIfUntouched = async ({
   id: string;
   fqn: string;
 }): Promise<void> => {
-  const draft = useArticleDraftStore.getState().getDraft(id);
-  if (draft && !hasNoText(draft)) {
+  if (!getTypedHere(id, fqn).every(hasNoText)) {
     return;
   }
 
   try {
-    const page = await getKnowledgePageByFqn(getEncodedFqn(fqn), {
-      fields: 'tags,relatedEntities,children,reviewers,dataProducts',
-    });
-    if (isUntouchedArticle(page)) {
+    const [page, draft] = await Promise.all([
+      getKnowledgePageByFqn(getEncodedFqn(fqn), {
+        fields: 'tags,relatedEntities,children,reviewers,dataProducts',
+      }),
+      getContentDraft(EntityType.KNOWLEDGE_PAGE, id),
+    ]);
+    if (isUntouchedArticle(page) && hasNoText({ description: draft.content })) {
       await deleteKnowledgePage(id, false, true);
       removeFromKnowledgeCenterRecentViewed(id);
       refreshArticleCountAndMenu();

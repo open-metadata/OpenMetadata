@@ -81,6 +81,11 @@ class ContextCenterClassBase {
     return ROUTES.CONTEXT_CENTER_ARTICLES;
   }
 
+  /** The page an article starts on. */
+  public getNewArticlePath(): string {
+    return ROUTES.CONTEXT_CENTER_NEW_ARTICLE;
+  }
+
   public getDocumentsListPath(): string {
     return ROUTES.CONTEXT_CENTER_DOCUMENTS;
   }

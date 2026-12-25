@@ -1,0 +1,408 @@
+/*
+ *  Copyright 2026 Collate
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+package org.openmetadata.it.governance.knowledge;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import java.util.List;
+import java.util.stream.Stream;
+import org.apache.http.client.HttpResponseException;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.openmetadata.it.util.DenyPolicyPrincipals;
+import org.openmetadata.it.util.ImpersonatingClients;
+import org.openmetadata.it.util.RestrictedCallers;
+import org.openmetadata.it.util.RestrictedCallers.Caller;
+import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.data.CreatePage;
+import org.openmetadata.schema.api.data.MovedInlineReview;
+import org.openmetadata.schema.api.data.SaveContentDraft;
+import org.openmetadata.schema.api.feed.CreateInlineReview;
+import org.openmetadata.schema.api.feed.CreateInlineReviewReply;
+import org.openmetadata.schema.api.feed.DecideInlineReviews;
+import org.openmetadata.schema.api.feed.InlineReviewDecision;
+import org.openmetadata.schema.api.feed.OpenReviewCount;
+import org.openmetadata.schema.entity.data.Article;
+import org.openmetadata.schema.entity.data.Page;
+import org.openmetadata.schema.entity.data.PageType;
+import org.openmetadata.schema.entity.domains.Domain;
+import org.openmetadata.schema.entity.feed.InlineReview;
+import org.openmetadata.schema.entity.feed.InlineReviewAnchor;
+import org.openmetadata.schema.entity.feed.InlineReviewKind;
+import org.openmetadata.schema.entity.feed.InlineReviewReply;
+import org.openmetadata.schema.entity.feed.InlineReviewStatus;
+import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.type.ContentDraft;
+import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.sdk.test.util.RestClient;
+
+/** Comments and suggestions sit beside an article's text, and only a person decides them. */
+@ExtendWith(TestNamespaceExtension.class)
+@Execution(ExecutionMode.CONCURRENT)
+class KnowledgePageReviewIT {
+  private static final String PAGES = "v1/contextCenter/pages";
+  private static final String PUBLISHED = "Refunds take five days.";
+  private static final String ACCEPTED = "Refunds take three days.";
+  private static final int BAD_REQUEST = 400;
+  private static final int FORBIDDEN = 403;
+  private static final int PRECONDITION_FAILED = 412;
+
+  @Test
+  void aReaderSuggestsButDoesNotDecide(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    Page article = createArticle(admin, ns);
+    RestClient reader = reader(ns);
+
+    InlineReview suggestion = create(reader, article, suggestThreeDays());
+    HttpResponseException refused =
+        assertThrows(
+            HttpResponseException.class,
+            () -> decide(reader, article, suggestion, InlineReviewStatus.REJECTED, null));
+
+    assertEquals(FORBIDDEN, refused.getStatusCode(), refused.getMessage());
+    assertFalse(suggestion.getByAgent());
+    assertEquals(List.of(InlineReviewStatus.OPEN), statuses(admin, article));
+    assertEquals(PUBLISHED, admin.getById(PAGES, article.getId(), "", Page.class).getDescription());
+  }
+
+  @Test
+  void acceptingASuggestionChangesTheDraftWithIt(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    Page article = createArticle(admin, ns);
+    InlineReview suggestion = create(reader(ns), article, suggestThreeDays());
+
+    InlineReviewDecision decision =
+        decide(
+            admin,
+            article,
+            suggestion,
+            InlineReviewStatus.ACCEPTED,
+            edit(draft(admin, article), ACCEPTED));
+
+    assertEquals(ACCEPTED, decision.getDraft().getContent());
+    assertEquals(ACCEPTED, draft(admin, article).getContent());
+    assertEquals(List.of(InlineReviewStatus.ACCEPTED), statuses(admin, article));
+    assertEquals(PUBLISHED, admin.getById(PAGES, article.getId(), "", Page.class).getDescription());
+  }
+
+  @Test
+  void aSuggestionStaysOpenWhenItsTextCannotBeSaved(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    Page article = createArticle(admin, ns);
+    InlineReview suggestion = create(admin, article, suggestThreeDays());
+    ContentDraft seen = draft(admin, article);
+    admin.update(
+        draftPath(article), edit(seen, "Refunds take five working days."), ContentDraft.class);
+
+    HttpResponseException refused =
+        assertThrows(
+            HttpResponseException.class,
+            () ->
+                decide(
+                    admin, article, suggestion, InlineReviewStatus.ACCEPTED, edit(seen, ACCEPTED)));
+
+    assertEquals(PRECONDITION_FAILED, refused.getStatusCode(), refused.getMessage());
+    assertEquals(List.of(InlineReviewStatus.OPEN), statuses(admin, article));
+    assertEquals("Refunds take five working days.", draft(admin, article).getContent());
+  }
+
+  @Test
+  void aDecisionCanBeUndoneButNotMadeTwice(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    Page article = createArticle(admin, ns);
+    InlineReview suggestion = create(admin, article, suggestThreeDays());
+    decide(admin, article, suggestion, InlineReviewStatus.REJECTED, null);
+
+    HttpResponseException refused =
+        assertThrows(
+            HttpResponseException.class,
+            () -> decide(admin, article, suggestion, InlineReviewStatus.REJECTED, null));
+    InlineReviewDecision undone = decide(admin, article, suggestion, InlineReviewStatus.OPEN, null);
+
+    assertEquals(PRECONDITION_FAILED, refused.getStatusCode(), refused.getMessage());
+    assertEquals(InlineReviewStatus.OPEN, undone.getReviews().getFirst().getStatus());
+    assertNull(undone.getReviews().getFirst().getDecidedBy());
+  }
+
+  @Test
+  void anAgentSuggestsForAnEditorButDoesNotDecide(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    Page article = createArticle(admin, ns);
+    RestClient agent = agentOfAnEditor(ns);
+
+    InlineReview suggestion = create(agent, article, suggestThreeDays());
+    HttpResponseException refused =
+        assertThrows(
+            HttpResponseException.class,
+            () ->
+                decide(
+                    agent,
+                    article,
+                    suggestion,
+                    InlineReviewStatus.ACCEPTED,
+                    edit(draft(admin, article), ACCEPTED)));
+
+    assertTrue(suggestion.getByAgent());
+    assertEquals(FORBIDDEN, refused.getStatusCode(), refused.getMessage());
+    assertEquals(PUBLISHED, draft(admin, article).getContent());
+  }
+
+  @Test
+  void theAuthorOfACommentResolvesIt(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    Page article = createArticle(admin, ns);
+    RestClient reader = reader(ns);
+    InlineReview comment = create(reader, article, comment("Is this still true?"));
+
+    InlineReviewDecision decision =
+        decide(reader, article, comment, InlineReviewStatus.RESOLVED, null);
+
+    assertEquals(
+        comment.getAuthor().getId(), decision.getReviews().getFirst().getDecidedBy().getId());
+    assertEquals(List.of(InlineReviewStatus.RESOLVED), statuses(admin, article));
+  }
+
+  @Test
+  void repliesAreKeptInOrder(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    Page article = createArticle(admin, ns);
+    InlineReview comment = create(admin, article, comment("Is this still true?"));
+
+    reply(admin, article, comment, "Checking");
+    reply(reader(ns), article, comment, "It is");
+
+    assertEquals(
+        List.of("Checking", "It is"),
+        list(admin, article).getFirst().getReplies().stream()
+            .map(InlineReviewReply::getMessage)
+            .toList());
+  }
+
+  @Test
+  void aCommentFollowsItsWordsThroughAnEdit(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    Page article = createArticle(admin, ns);
+    InlineReview comment = create(admin, article, comment("Is this still true?"));
+    InlineReviewAnchor moved = anchor("five working days").withPrefix("Refunds take ");
+
+    admin.update(
+        draftPath(article),
+        edit(draft(admin, article), "Refunds take five working days.")
+            .withMovedReviews(
+                List.of(new MovedInlineReview().withId(comment.getId()).withAnchor(moved))),
+        ContentDraft.class);
+
+    assertEquals(moved, list(admin, article).getFirst().getAnchor());
+  }
+
+  @Test
+  void anotherDomainsReaderSeesNoComments(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    Domain finance = RestrictedCallers.domain(ns, "finance");
+    Domain retail = RestrictedCallers.domain(ns, "retail");
+    Page article =
+        admin.create(
+            PAGES, article(ns).withDomains(List.of(finance.getFullyQualifiedName())), Page.class);
+    create(admin, article, comment("Is this still true?"));
+    RestClient outsider =
+        client(RestrictedCallers.of(RestrictedCallers.domainOnlyUser(ns, retail)));
+
+    HttpResponseException refused =
+        assertThrows(HttpResponseException.class, () -> list(outsider, article));
+
+    assertEquals(FORBIDDEN, refused.getStatusCode(), refused.getMessage());
+  }
+
+  @Test
+  void openReviewsAreCountedOnlyForArticlesTheReaderCanOpen(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    Domain finance = RestrictedCallers.domain(ns, "finance");
+    Domain retail = RestrictedCallers.domain(ns, "retail");
+    Page readable = createIn(admin, ns, "readable", retail);
+    Page blocked = createIn(admin, ns, "blocked", finance);
+    InlineReview resolved = create(admin, readable, comment("Is this still true?"));
+    decide(admin, readable, resolved, InlineReviewStatus.RESOLVED, null);
+    create(admin, readable, comment("Which days?"));
+    create(admin, readable, suggestThreeDays());
+    create(admin, blocked, comment("Is this still true?"));
+    RestClient reader = client(RestrictedCallers.of(RestrictedCallers.domainOnlyUser(ns, retail)));
+
+    List<OpenReviewCount> counts =
+        JsonUtils.readValue(
+            reader.get(
+                "v1/inlineReviews/page/openCounts?entityId="
+                    + readable.getId()
+                    + "&entityId="
+                    + blocked.getId(),
+                String.class),
+            new TypeReference<>() {});
+
+    assertEquals(
+        List.of(new OpenReviewCount().withEntityId(readable.getId()).withCount(2)), counts);
+  }
+
+  @ParameterizedTest
+  @MethodSource("incompleteRequests")
+  void anIncompleteRequestIsRefused(IncompleteRequest incomplete, TestNamespace ns)
+      throws Exception {
+    RestClient admin = RestClient.admin();
+    Page article = createArticle(admin, ns);
+
+    HttpResponseException refused =
+        assertThrows(
+            HttpResponseException.class, () -> create(admin, article, incomplete.request()));
+
+    assertEquals(BAD_REQUEST, refused.getStatusCode(), refused.getMessage());
+  }
+
+  record IncompleteRequest(String missing, CreateInlineReview request) {}
+
+  static Stream<IncompleteRequest> incompleteRequests() {
+    return Stream.of(
+        new IncompleteRequest("a comment's message", comment(" ")),
+        new IncompleteRequest("the words of a comment", comment("Why?").withAnchor(anchor(""))),
+        new IncompleteRequest("the suggested text", suggestThreeDays().withReplacement(null)));
+  }
+
+  /** An agent acting for a person who may edit articles. */
+  static RestClient agentOfAnEditor(TestNamespace ns) {
+    User editor =
+        SdkClients.adminClient().users().getByName(RestrictedCallers.ordinary(ns).label());
+    return client(RestrictedCallers.impersonating(ns, editor));
+  }
+
+  private static RestClient reader(TestNamespace ns) {
+    return client(
+        RestrictedCallers.of(
+            DenyPolicyPrincipals.userDeniedWhen(
+                ns.shortPrefix("reader"), "page", MetadataOperation.EDIT_DESCRIPTION, "true", ns)));
+  }
+
+  private static RestClient client(Caller caller) {
+    RestClient rest = RestClient.forToken(caller.token());
+    return caller.impersonate() == null
+        ? rest
+        : rest.withHeader(ImpersonatingClients.IMPERSONATE_HEADER, caller.impersonate());
+  }
+
+  private static CreatePage article(TestNamespace ns) {
+    return new CreatePage()
+        .withName(ns.prefix("refunds"))
+        .withDescription(PUBLISHED)
+        .withPageType(PageType.ARTICLE)
+        .withPage(new Article());
+  }
+
+  private static Page createArticle(RestClient rest, TestNamespace ns)
+      throws HttpResponseException {
+    return rest.create(PAGES, article(ns), Page.class);
+  }
+
+  private static Page createIn(RestClient rest, TestNamespace ns, String name, Domain domain)
+      throws HttpResponseException {
+    return rest.create(
+        PAGES,
+        article(ns).withName(ns.prefix(name)).withDomains(List.of(domain.getFullyQualifiedName())),
+        Page.class);
+  }
+
+  private static InlineReviewAnchor anchor(String quote) {
+    return new InlineReviewAnchor().withQuote(quote);
+  }
+
+  private static CreateInlineReview comment(String message) {
+    return new CreateInlineReview()
+        .withKind(InlineReviewKind.COMMENT)
+        .withAnchor(anchor("five days"))
+        .withMessage(message);
+  }
+
+  private static CreateInlineReview suggestThreeDays() {
+    return new CreateInlineReview()
+        .withKind(InlineReviewKind.SUGGESTION)
+        .withAnchor(anchor("five"))
+        .withReplacement("three")
+        .withMessage("The policy changed");
+  }
+
+  private static SaveContentDraft edit(ContentDraft editedFrom, String content) {
+    return new SaveContentDraft()
+        .withContent(content)
+        .withRevision(editedFrom.getRevision())
+        .withBase(editedFrom.getBase());
+  }
+
+  private static String path(Page article) {
+    return "v1/inlineReviews/page/" + article.getId();
+  }
+
+  private static String draftPath(Page article) {
+    return "v1/contentDrafts/page/" + article.getId();
+  }
+
+  private static ContentDraft draft(RestClient rest, Page article) throws HttpResponseException {
+    return rest.get(draftPath(article), ContentDraft.class);
+  }
+
+  private static InlineReview create(RestClient rest, Page article, CreateInlineReview request)
+      throws HttpResponseException {
+    return rest.create(path(article), request, InlineReview.class);
+  }
+
+  private static void reply(RestClient rest, Page article, InlineReview review, String message)
+      throws HttpResponseException {
+    rest.create(
+        path(article) + "/" + review.getId() + "/replies",
+        new CreateInlineReviewReply().withMessage(message),
+        InlineReview.class);
+  }
+
+  private static InlineReviewDecision decide(
+      RestClient rest,
+      Page article,
+      InlineReview review,
+      InlineReviewStatus status,
+      SaveContentDraft text)
+      throws HttpResponseException {
+    return rest.update(
+        path(article) + "/decisions",
+        new DecideInlineReviews()
+            .withIds(List.of(review.getId()))
+            .withStatus(status)
+            .withDraft(text),
+        InlineReviewDecision.class);
+  }
+
+  private static List<InlineReview> list(RestClient rest, Page article)
+      throws HttpResponseException {
+    return JsonUtils.readValue(rest.get(path(article), String.class), new TypeReference<>() {});
+  }
+
+  private static List<InlineReviewStatus> statuses(RestClient rest, Page article)
+      throws HttpResponseException {
+    return list(rest, article).stream().map(InlineReview::getStatus).toList();
+  }
+}

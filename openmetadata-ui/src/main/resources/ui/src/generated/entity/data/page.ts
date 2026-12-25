@@ -35,6 +35,11 @@ export interface Page {
      */
     dataProducts?: EntityReference[];
     /**
+     * When true the page is in the archive: readers, search and agents no longer get it, and it
+     * can be restored.
+     */
+    deleted?: boolean;
+    /**
      * Description of a Knowledge Page.
      */
     description?: string;

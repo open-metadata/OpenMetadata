@@ -27,6 +27,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.jdbi.v3.core.mapper.RowMapper;
 import org.jdbi.v3.core.statement.StatementContext;
 import org.jdbi.v3.sqlobject.CreateSqlObject;
@@ -58,6 +60,12 @@ public interface KnowledgeAssetDAOs {
 
   @CreateSqlObject
   KnowledgePageDAO knowledgePageDAO();
+
+  @CreateSqlObject
+  ContentDraftDAO contentDraftDAO();
+
+  @CreateSqlObject
+  InlineReviewDAO inlineReviewDAO();
 
   interface FolderDAO extends EntityDAO<org.openmetadata.schema.entity.data.Folder> {
     @Override
@@ -459,11 +467,6 @@ public interface KnowledgeAssetDAOs {
         @Bind("version") String version,
         @Bind("updatedAt") Long updatedAt);
 
-    @Override
-    default boolean supportsSoftDelete() {
-      return false;
-    }
-
     /**
      * When the caller supplies {@code entityId} + {@code entityType} (e.g. from a data-asset
      * page that wants the list of knowledge pages referencing it), join against
@@ -487,7 +490,7 @@ public interface KnowledgeAssetDAOs {
       }
       Map<String, Object> bindMap = new HashMap<>();
       if (!nullOrEmpty(entityId) && !nullOrEmpty(entityType)) {
-        String knowledgePageTypeQuery = getKnowledgePageTypeQuery("AND", filter);
+        String pageConditions = getPageConditions("AND", filter);
         String condition =
             String.format(
                 "INNER JOIN entity_relationship ON knowledge_center.id = entity_relationship.toId %s %s "
@@ -497,7 +500,7 @@ public interface KnowledgeAssetDAOs {
                 tagFilterCondition,
                 entityId,
                 getRelationCondition(entityType),
-                knowledgePageTypeQuery);
+                pageConditions);
         bindMap.put("toEntityType", KNOWLEDGE_PAGE_ENTITY);
         bindMap.put("tagFQN", tagFQN);
         bindPageType(bindMap, filter);
@@ -510,8 +513,7 @@ public interface KnowledgeAssetDAOs {
 
       String knowledgePageQueryClause =
           String.format(
-              "%s %s %s",
-              tagListCondition, tagFilterCondition, getKnowledgePageTypeQuery("", filter));
+              "%s %s %s", tagListCondition, tagFilterCondition, getPageConditions("", filter));
       return listCount(
           getTableName(),
           getNameHashColumn(),
@@ -535,7 +537,7 @@ public interface KnowledgeAssetDAOs {
       }
       Map<String, Object> bindMap = new HashMap<>();
       if (!nullOrEmpty(entityId) && !nullOrEmpty(entityType)) {
-        String knowledgePageTypeQuery = getKnowledgePageTypeQuery("AND", filter);
+        String pageConditions = getPageConditions("AND", filter);
         String condition =
             String.format(
                 "INNER JOIN entity_relationship ON knowledge_center.id = entity_relationship.toId %s %s entity_relationship.fromId IN (%s) "
@@ -545,7 +547,7 @@ public interface KnowledgeAssetDAOs {
                 tagFilterCondition,
                 entityId,
                 getRelationCondition(entityType),
-                knowledgePageTypeQuery);
+                pageConditions);
         bindMap.put("toEntity", KNOWLEDGE_PAGE_ENTITY);
         bindMap.put("beforeName", beforeName);
         bindMap.put("beforeId", beforeId);
@@ -560,8 +562,7 @@ public interface KnowledgeAssetDAOs {
       }
       String knowledgePageQueryClause =
           String.format(
-              "%s %s %s",
-              tagListCondition, tagFilterCondition, getKnowledgePageTypeQuery("", filter));
+              "%s %s %s", tagListCondition, tagFilterCondition, getPageConditions("", filter));
       beforeName = FullyQualifiedName.unquoteName(beforeName);
       return listBefore(
           getTableName(),
@@ -587,7 +588,7 @@ public interface KnowledgeAssetDAOs {
       }
       Map<String, Object> bindMap = new HashMap<>();
       if (!nullOrEmpty(entityId) && !nullOrEmpty(entityType)) {
-        String knowledgePageTypeQuery = getKnowledgePageTypeQuery("AND", filter);
+        String pageConditions = getPageConditions("AND", filter);
         String condition =
             String.format(
                 "INNER JOIN entity_relationship ON knowledge_center.id = entity_relationship.toId %s %s entity_relationship.fromId IN (%s) "
@@ -597,7 +598,7 @@ public interface KnowledgeAssetDAOs {
                 tagFilterCondition,
                 entityId,
                 getRelationCondition(entityType),
-                knowledgePageTypeQuery);
+                pageConditions);
         bindMap.put("toEntity", KNOWLEDGE_PAGE_ENTITY);
         bindMap.put("afterName", afterName);
         bindMap.put("afterId", afterId);
@@ -612,8 +613,7 @@ public interface KnowledgeAssetDAOs {
       }
       String knowledgePageQueryClause =
           String.format(
-              "%s %s %s",
-              tagListCondition, tagFilterCondition, getKnowledgePageTypeQuery("", filter));
+              "%s %s %s", tagListCondition, tagFilterCondition, getPageConditions("", filter));
       afterName = FullyQualifiedName.unquoteName(afterName);
       return listAfter(
           getTableName(),
@@ -644,15 +644,23 @@ public interface KnowledgeAssetDAOs {
       return nullOrEmpty(domainCondition) ? where : where + " AND " + domainCondition;
     }
 
-    private String getKnowledgePageTypeQuery(String clause, ListFilter filter) {
+    private String getPageConditions(String clause, ListFilter filter) {
+      String conditions =
+          Stream.of(getPageTypeCondition(filter), filter.getIncludeCondition(getTableName()))
+              .filter(condition -> !condition.isEmpty())
+              .collect(Collectors.joining(" AND "));
+      String noCondition = "AND".equals(clause) ? "" : "TRUE";
+      return conditions.isEmpty() ? noCondition : String.format(" %s %s", clause, conditions);
+    }
+
+    private String getPageTypeCondition(ListFilter filter) {
       String condition = "";
       if (!nullOrEmpty(filter.getQueryParam(Filter.PAGE_TYPE))) {
         condition = pageTypeColumn() + " = :pageType";
       } else if (!nullOrEmpty(filter.getQueryParam(Filter.EXCLUDED_PAGE_TYPE))) {
         condition = pageTypeColumn() + " <> :excludedPageType";
       }
-      String noCondition = "AND".equals(clause) ? "" : "TRUE";
-      return condition.isEmpty() ? noCondition : String.format(" %s %s", clause, condition);
+      return condition;
     }
 
     private String pageTypeColumn() {

@@ -15,7 +15,8 @@
  * Writing an article from the Context Center menu against a real server. What the menu and the
  * lists render for a given state is covered by the browser tests in
  * `components/discovery/context-center/ContextCenterMenu` and `pages/ContextCenterPage`; this
- * proves that the menu, the folder's list and the search index agree after a reload.
+ * proves that the menu, the folder's list and the search index agree after a reload, and that the
+ * text people read is the one that was published.
  */
 
 import { DOMAIN_TAGS } from '../../../constant/config';
@@ -44,11 +45,13 @@ test.describe(
       await afterAction();
     });
 
-    test('an article written in a menu folder is in that folder after a reload', async ({
+    test('an article written and published in a menu folder is there after a reload', async ({
       adminPage: page,
       browser,
     }) => {
       const articleTitle = `pw article ${uuid()}`;
+      const text = `Refunds take five days ${uuid()}`;
+      const articleText = page.getByTestId('article-body');
       const folderList = `/context-center/articles?folder=${folderName}`;
       const folderRow = page.getByTestId(`menu-page-${folderName}`);
       const articleRow = page.getByTestId(`menu-page-${articleTitle}`);
@@ -74,10 +77,16 @@ test.describe(
         await waitForSearchIndexed(apiContext, folderName, PAGE_INDEX);
       });
 
-      await test.step('Write an article in the folder', async () => {
+      await test.step('Write an article in the folder and publish it', async () => {
         await page.goto(folderList);
         await createArticleFromButton(page);
-        await page.getByTestId('entity-header-display-name').fill(articleTitle);
+        await page.getByTestId('article-template-blank').click();
+        await page.getByTestId('article-title').fill(articleTitle);
+        await articleText.click();
+        await page.keyboard.type(text);
+        await page.getByTestId('publish-article').click();
+
+        await expect(page.getByTestId('publish-article')).toBeHidden();
 
         await expect(articleRow).toBeVisible();
 
@@ -92,6 +101,7 @@ test.describe(
 
         await expect(folderRow).toBeVisible();
         await expect(articleRow).toBeVisible();
+        await expect(articleText).toHaveText(text);
       });
 
       await test.step('The folder lists it', async () => {

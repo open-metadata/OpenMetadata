@@ -12,10 +12,10 @@
  */
 import {
   File06,
-  Folder as FolderIcon,
+  FolderOpen,
   Upload01,
 } from '@openmetadata/ui-core-components/icons';
-import { FC, ReactNode } from 'react';
+import { FC, ReactNode, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ContextFile } from '../../../../generated/entity/data/contextFile';
 import { Folder } from '../../../../generated/entity/data/folder';
@@ -71,27 +71,37 @@ const FolderRow: FC<FolderRowProps> = ({
   const isExpanded = useContextCenterMenuStore((state) =>
     state.expandedKeys.documents.includes(key)
   );
+  const expandKeys = useContextCenterMenuStore((state) => state.expandKeys);
   const name = getEntityName(folder);
+  const uploadLabel = t('label.upload-to-name', { name });
   const addActions = canCreate
     ? [
         {
           id: 'upload',
-          label: t('label.upload-file'),
+          label: uploadLabel,
           icon: Upload01,
           onAction: () => onUpload(folder),
         },
       ]
     : [];
 
+  // Filtering the list to a folder also opens it here; the person can close it afterwards.
+  useEffect(() => {
+    if (isActive) {
+      expandKeys('documents', [key]);
+    }
+  }, [expandKeys, isActive, key]);
+
   return (
     <MenuTreeItem
       addActions={addActions}
+      count={folder.childrenCount || undefined}
       hasChildren={hasContents(folder)}
       href={getDocumentsListHref(
         contextCenterClassBase.getDocumentsListPath(),
         folder.id
       )}
-      icon={FolderIcon}
+      icon={FolderOpen}
       id={key}
       isActive={isActive}
       label={name}
@@ -175,7 +185,7 @@ const DocumentFolderLevel: FC<DocumentFolderLevelProps> = ({
       ))}
       {level.hasMoreFolders ? (
         <MenuTreeItem
-          isMuted
+          isLink
           id={`${levelKey}:more-folders`}
           label={t('label.show-more')}
           testId={`menu-more-folders-${levelKey}`}
@@ -191,7 +201,7 @@ const DocumentFolderLevel: FC<DocumentFolderLevelProps> = ({
       ))}
       {level.hasMoreFiles ? (
         <MenuTreeItem
-          isMuted
+          isLink
           href={getDocumentsListHref(
             contextCenterClassBase.getDocumentsListPath(),
             parentFolder?.id

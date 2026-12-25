@@ -192,6 +192,18 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
   }
 
   @Override
+  protected void retainViewableValues(
+      SecurityContext securityContext, Fields fields, List<ContextFile> entities) {
+    clearHiddenReference(securityContext, entities, ContextFile::getFolder, ContextFile::setFolder);
+  }
+
+  @Override
+  protected ContextFile viewableValues(SecurityContext securityContext, ContextFile entity) {
+    return withoutHiddenReference(
+        securityContext, entity, ContextFile::getFolder, ContextFile::setFolder);
+  }
+
+  @Override
   public ContextFile addHref(UriInfo uriInfo, ContextFile file) {
     super.addHref(uriInfo, file);
     Entity.withHref(uriInfo, file.getFolder());

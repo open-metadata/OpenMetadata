@@ -89,6 +89,17 @@ public class FolderResource extends EntityResource<Folder, FolderRepository> {
   }
 
   @Override
+  protected void retainViewableValues(
+      SecurityContext securityContext, Fields fields, List<Folder> entities) {
+    clearHiddenReference(securityContext, entities, Folder::getParent, Folder::setParent);
+  }
+
+  @Override
+  protected Folder viewableValues(SecurityContext securityContext, Folder entity) {
+    return withoutHiddenReference(securityContext, entity, Folder::getParent, Folder::setParent);
+  }
+
+  @Override
   public Folder addHref(UriInfo uriInfo, Folder folder) {
     super.addHref(uriInfo, folder);
     Entity.withHref(uriInfo, folder.getParent());

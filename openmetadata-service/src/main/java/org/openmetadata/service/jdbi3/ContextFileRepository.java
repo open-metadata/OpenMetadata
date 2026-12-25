@@ -31,6 +31,7 @@ import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
+import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.attachments.Asset;
 import org.openmetadata.schema.entity.data.ContextFile;
 import org.openmetadata.schema.entity.data.ContextFileContent;
@@ -58,6 +59,7 @@ import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.exception.PreconditionFailedException;
+import org.openmetadata.service.governance.approval.ApprovalGate.Edit;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
 import org.openmetadata.service.jdbi3.EntityTimeSeriesDAO.OrderBy;
 import org.openmetadata.service.jdbi3.KnowledgeAssetDAOs.ContextFileDAO.FolderCount;
@@ -65,7 +67,9 @@ import org.openmetadata.service.jdbi3.KnowledgeAssetDAOs.ContextFileDAO.FolderFi
 import org.openmetadata.service.resources.drive.ContextFileResource;
 import org.openmetadata.service.resources.drive.ContextFileVisibility;
 import org.openmetadata.service.search.vector.ContextFileBodyTextContributor;
+import org.openmetadata.service.security.ChangeActor;
 import org.openmetadata.service.security.DefaultAuthorizer;
+import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.RowDecisionGate;
@@ -501,6 +505,20 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
     }
   }
 
+  /** Names the container a create is authorized against. */
+  @Override
+  public EntityInterface<?> getParentEntity(ContextFile file, String fields) {
+    return file.getFolder() == null
+        ? null
+        : Entity.getEntity(file.getFolder(), fields, Include.ALL);
+  }
+
+  /** Domains are written, not inherited: one without a domain is open to everyone. */
+  @Override
+  protected boolean requiresParentForInheritance(ContextFile file, EntityUtil.Fields fields) {
+    return false;
+  }
+
   @Override
   public void prepare(ContextFile file, boolean update) {
     if (file.getFolder() != null) {
@@ -511,6 +529,7 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
     // import) gets the actionable error rather than a raw DB unique-constraint 409. Skipped on
     // update: a same-name PUT resolves to the existing row (restore), and move validates itself.
     if (!update) {
+      ContainerDomains.assign(file, file.getFolder());
       validateNoDuplicateFileName(file.getName(), file.getFolder(), null);
     }
     file.setRelatedEntities(
@@ -802,7 +821,11 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
 
   public ContextFile moveContextFile(UUID id, EntityReference newFolderRef, String user) {
     ContextFile original =
-        Entity.getEntity(CONTEXT_FILE_ENTITY, id, "folder,owners,tags", Include.NON_DELETED);
+        Entity.getEntity(
+            CONTEXT_FILE_ENTITY,
+            id,
+            "folder,owners,tags,domains,dataProducts",
+            Include.NON_DELETED);
     ContextFile updated = JsonUtils.deepCopy(original, ContextFile.class);
 
     EntityReference resolvedFolder = null;
@@ -812,6 +835,14 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
       resolvedFolder = folder.getEntityReference();
     }
     updated.setFolder(resolvedFolder);
+    if (hasMoved(original, updated)) {
+      ContainerDomains.assign(updated, resolvedFolder);
+      authorizeDomainWrite(
+          original,
+          updated,
+          ChangeActor.recorded(user, ImpersonationContext.getImpersonatedBy()),
+          Edit.Kind.PUT);
+    }
     validateNoDuplicateFileName(original.getName(), resolvedFolder, updated.getId());
     setFullyQualifiedName(updated);
     EntityUtil.recordWriter(updated, user);
@@ -821,6 +852,19 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
     updater.update();
     emitMoveChangeEvent(original, updated);
     return updated;
+  }
+
+  /** A moved file takes its folder's domain, also when a bot, whose PUT keeps the stored one, moves it. */
+  @Override
+  protected List<EntityReference> writtenDomains(
+      ContextFile original, ContextFile updated, Operation operation, boolean byBot) {
+    return super.writtenDomains(
+        original, updated, operation, byBot && !hasMoved(original, updated));
+  }
+
+  private static boolean hasMoved(ContextFile original, ContextFile updated) {
+    return !Objects.equals(
+        EntityUtil.getId(original.getFolder()), EntityUtil.getId(updated.getFolder()));
   }
 
   private void emitMoveChangeEvent(ContextFile original, ContextFile updated) {
@@ -888,6 +932,18 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
       followSharing();
       updateFolder();
       updateRelatedEntities();
+      moveContents();
+    }
+
+    private void moveContents() {
+      // Later passes replay the change against baselines the stored contents never saw.
+      if (isIndexBaselinePass()) {
+        new ContainerDomains(daoCollection, searchRepository)
+            .moveContents(
+                original,
+                updated,
+                ChangeActor.recorded(updated.getUpdatedBy(), updated.getImpersonatedBy()));
+      }
     }
 
     private void updateRelatedEntities() {

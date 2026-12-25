@@ -1,0 +1,35 @@
+{
+  "$id": "https://open-metadata.org/schema/api/feed/createInlineReview.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CreateInlineReview",
+  "description": "Comment on, or suggest a change to, words in the text of an entity.",
+  "javaType": "org.openmetadata.schema.api.feed.CreateInlineReview",
+  "type": "object",
+  "properties": {
+    "kind": {
+      "$ref": "../../entity/feed/inlineReview.json#/definitions/kind"
+    },
+    "anchor": {
+      "$ref": "../../entity/feed/inlineReview.json#/definitions/anchor"
+    },
+    "replacement": {
+      "description": "What a suggestion puts in place of the quoted words.",
+      "type": "string",
+      "maxLength": 50000
+    },
+    "message": {
+      "description": "The comment, or the reason for the suggestion.",
+      "$ref": "../../type/basic.json#/definitions/markdown"
+    },
+    "evidence": {
+      "description": "What an agent based its suggestion on.",
+      "type": "string",
+      "maxLength": 2000
+    }
+  },
+  "required": [
+    "kind",
+    "anchor"
+  ],
+  "additionalProperties": false
+}

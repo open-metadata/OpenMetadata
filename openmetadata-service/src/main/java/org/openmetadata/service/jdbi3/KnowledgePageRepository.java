@@ -6,6 +6,7 @@ import static org.openmetadata.schema.type.EventType.ENTITY_FIELDS_CHANGED;
 import static org.openmetadata.schema.type.Relationship.EDITED_BY;
 import static org.openmetadata.schema.type.Relationship.HAS;
 import static org.openmetadata.schema.type.Relationship.RELATED_TO;
+import static org.openmetadata.service.Entity.FIELD_DOMAINS;
 import static org.openmetadata.service.Entity.FIELD_PARENT;
 import static org.openmetadata.service.Entity.USER;
 import static org.openmetadata.service.Entity.getEntity;
@@ -27,9 +28,11 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
+import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.attachments.Asset;
 import org.openmetadata.schema.attachments.AssetType;
 import org.openmetadata.schema.entity.data.Article;
@@ -50,6 +53,7 @@ import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.authoring.CatalogItems;
 import org.openmetadata.service.context.center.AiProviderHolder;
 import org.openmetadata.service.context.center.MemoryExtractionState;
 import org.openmetadata.service.context.center.MemorySourceLifecycle;
@@ -57,11 +61,11 @@ import org.openmetadata.service.context.center.PageContextProcessingEngineHolder
 import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.llm.LLMClientHolder;
 import org.openmetadata.service.resources.knowledge.KnowledgePageResource;
-import org.openmetadata.service.search.PageHierarchyLevel;
 import org.openmetadata.service.search.PropagationDescriptor;
 import org.openmetadata.service.search.SearchSortFilter;
 import org.openmetadata.service.search.vector.PageBodyTextContributor;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.ChangeActor;
 import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.listaccess.AccessScope;
@@ -71,6 +75,7 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.PostCommitActionQueue;
 import org.openmetadata.service.util.RestUtil;
 
 @Slf4j
@@ -224,7 +229,7 @@ public class KnowledgePageRepository extends EntityRepository<Page> {
       EntityReference ref =
           refById.computeIfAbsent(
               parentId,
-              id -> Entity.getEntityReferenceById(KNOWLEDGE_PAGE_ENTITY, id, Include.NON_DELETED));
+              id -> Entity.getEntityReferenceById(KNOWLEDGE_PAGE_ENTITY, id, Include.ALL));
       parentByPageId.put(pageId, ref);
     }
     return parentByPageId;
@@ -368,11 +373,32 @@ public class KnowledgePageRepository extends EntityRepository<Page> {
     }
   }
 
+  /** Names the container a create is authorized against. */
+  @Override
+  public EntityInterface<?> getParentEntity(Page page, String fields) {
+    return page.getParent() == null
+        ? null
+        : Entity.getEntity(page.getParent(), fields, Include.ALL);
+  }
+
+  /** Domains are written, not inherited: one without a domain is open to everyone. */
+  @Override
+  protected boolean requiresParentForInheritance(Page page, EntityUtil.Fields fields) {
+    return false;
+  }
+
   @Override
   public void restorePatchAttributes(Page original, Page updated) {
     // Patch can't update Children
     super.restorePatchAttributes(original, updated);
     updated.withChildren(original.getChildren());
+    if (hasMoved(original, updated)) {
+      ContainerDomains.assign(updated, updated.getParent());
+    }
+  }
+
+  private static boolean hasMoved(Page original, Page updated) {
+    return !Objects.equals(getId(original.getParent()), getId(updated.getParent()));
   }
 
   private List<EntityReference> filterOutDomainsAndDataProducts(List<EntityReference> entities) {
@@ -449,7 +475,11 @@ public class KnowledgePageRepository extends EntityRepository<Page> {
   @Override
   public void prepare(Page knowledgePage, boolean update) {
     resolveParent(knowledgePage);
+    if (!update) {
+      ContainerDomains.assign(knowledgePage, knowledgePage.getParent());
+    }
     prepareFolder(knowledgePage);
+    linkShownItems(knowledgePage);
 
     // Validate Related Entities
     List<EntityReference> relatedEntities = knowledgePage.getRelatedEntities();
@@ -476,6 +506,25 @@ public class KnowledgePageRepository extends EntityRepository<Page> {
       if (!update && !nullOrEmpty(knowledgePage.getDescription()) && isExtractionEnabled()) {
         knowledgePage.setProcessingStatus(PageProcessingStatus.Queued);
       }
+    }
+  }
+
+  /**
+   * Makes what an article shows in its live blocks part of its data assets, so that a table, metric
+   * or term can say which articles show it. Taking a block out leaves the link, because the same
+   * asset may have been added by hand.
+   */
+  private static void linkShownItems(Page page) {
+    List<EntityReference> assets = listOrEmpty(page.getRelatedEntities());
+    Set<UUID> linked = assets.stream().map(EntityReference::getId).collect(Collectors.toSet());
+    List<EntityReference> added =
+        page.getPageType() == PageType.ARTICLE
+            ? CatalogItems.shownIn(page.getDescription()).stream()
+                .filter(item -> !linked.contains(item.getId()))
+                .toList()
+            : List.of();
+    if (!added.isEmpty()) {
+      page.setRelatedEntities(Stream.concat(assets.stream(), added.stream()).toList());
     }
   }
 
@@ -523,19 +572,10 @@ public class KnowledgePageRepository extends EntityRepository<Page> {
       int limit,
       SubjectContext caller) {
     String pageTypeValue = pageType != null ? pageType.value() : null;
-    return getHierarchyLevelWithSearch(
-        PageHierarchyLevel.under(parent, pageTypeValue), sortFilter, offset, limit, caller);
-  }
-
-  public ResultList<PageHierarchy> getHierarchyLevelWithSearch(
-      PageHierarchyLevel level,
-      SearchSortFilter sortFilter,
-      int offset,
-      int limit,
-      SubjectContext caller) {
     return searchRepository
         .getSearchClient()
-        .listPageHierarchy(level, sortFilter, offset, limit, AccessScope.forUser(caller));
+        .listPageHierarchy(
+            parent, pageTypeValue, sortFilter, offset, limit, AccessScope.forUser(caller));
   }
 
   public ResultList<PageHierarchy> getHierarchyWithSearchForActivePage(
@@ -817,8 +857,16 @@ public class KnowledgePageRepository extends EntityRepository<Page> {
       }
     }
 
+    /** A patch that moves the page names only its parent, and its domain follows. */
+    @Override
+    protected boolean shouldCompare(String fieldName) {
+      return super.shouldCompare(fieldName)
+          || (FIELD_DOMAINS.equals(fieldName) && hasMoved(original, updated));
+    }
+
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
+      moveContents();
       // Update Related Terms
       updateRelatedEntities(original, updated);
 
@@ -845,6 +893,17 @@ public class KnowledgePageRepository extends EntityRepository<Page> {
       }
 
       updateParent(original, updated);
+    }
+
+    private void moveContents() {
+      // Later passes replay the change against baselines the stored contents never saw.
+      if (isIndexBaselinePass()) {
+        new ContainerDomains(daoCollection, searchRepository)
+            .moveContents(
+                original,
+                updated,
+                ChangeActor.recorded(updated.getUpdatedBy(), updated.getImpersonatedBy()));
+      }
     }
 
     /**
@@ -1031,13 +1090,29 @@ public class KnowledgePageRepository extends EntityRepository<Page> {
     }
   }
 
+  @Override
+  protected void entitySpecificCleanup(Page page) {
+    daoCollection.contentDraftDAO().delete(page.getId().toString());
+    daoCollection.inlineReviewDAO().deleteByEntity(page.getId().toString());
+  }
+
   // Memory cleanup runs in these hooks while the page -> memory MENTIONED_IN edges still exist; a
-  // hard delete's cleanup() removes them before postDelete. A page has no deleted field, so every
-  // delete is permanent and releases them; the soft hook mirrors ContextFileRepository's archive.
+  // hard delete's cleanup() removes them before postDelete. Archiving keeps the memories, restoring
+  // brings them back, and a permanent delete releases them.
   @Override
   @Transaction
   protected void softDeleteAdditionalChildren(UUID pageId, String deletedBy) {
     memorySourceLifecycle().archiveExtractedMemories(pageId, KNOWLEDGE_PAGE_ENTITY);
+    PostCommitActionQueue.runOrDefer(() -> deleteFromSearch(find(pageId, Include.ALL), false));
+  }
+
+  // Both hooks run for every page of an archived or restored subtree. The subtree's search
+  // documents have no field naming all their ancestors, so each page updates its own.
+  @Override
+  @Transaction
+  protected void restoreAdditionalChildren(UUID pageId, String restoredBy) {
+    memorySourceLifecycle().restoreExtractedMemories(pageId, KNOWLEDGE_PAGE_ENTITY);
+    PostCommitActionQueue.runOrDefer(() -> restoreFromSearch(find(pageId, Include.ALL)));
   }
 
   @Override
@@ -1047,8 +1122,7 @@ public class KnowledgePageRepository extends EntityRepository<Page> {
   }
 
   /**
-   * A page delete is always permanent (a page has no deleted field), so it always releases its
-   * memories, but a memory a person decided (its release was refused) keeps its source edge until
+   * A permanent delete releases a page's memories, but a memory a person decided (its release was refused) keeps its source edge until
    * cleanup() runs. Capture such memories while that edge stands, and reindex them once cleanup has
    * committed, so the search document no longer names the deleted page. A refresh inside {@link
    * #hardDeleteAdditionalChildren} would re-embed the page before the edge is gone.

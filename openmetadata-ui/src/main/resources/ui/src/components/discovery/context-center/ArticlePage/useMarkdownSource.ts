@@ -1,0 +1,149 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+import type { Editor } from '@tiptap/core';
+import { Node } from '@tiptap/pm/model';
+import { AxiosError } from 'axios';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { CreateInlineReview } from '../../../../generated/api/feed/createInlineReview';
+import { InlineReview } from '../../../../generated/entity/feed/inlineReview';
+import { getEntityName } from '../../../../utils/EntityNameUtils';
+import { showErrorToast } from '../../../../utils/ToastUtils';
+import { findNewReviews } from './newReviews.utils';
+import { createMarkdownReader } from './readMarkdown.utils';
+import { replaceDocument } from './replaceDocument.utils';
+import { getReviewMarkup } from './reviewMarkup.utils';
+import { reviewMarksKey } from './reviewMarks';
+import { useCatalogNames } from './useCatalogNames';
+import { useEditorDocument } from './useEditorDocument';
+import { createMarkdownWriter, MarkdownNote } from './writeMarkdown.utils';
+
+interface MarkdownSourceInput {
+  editor: Editor;
+  frontMatter: string;
+  /** The open comments and suggestions. */
+  reviews: InlineReview[];
+  onAddReview: (request: CreateInlineReview) => Promise<unknown>;
+}
+
+const getImages = (doc: Node) => {
+  const images = new Map<string, Record<string, string>>();
+  doc.descendants(({ type, attrs }) => {
+    if (type.name === 'fileAttachment' && attrs.url) {
+      images.set(attrs.url, {
+        'data-filename': attrs.fileName ?? '',
+        'data-mimetype': attrs.mimeType ?? '',
+        ...(attrs.fileSize && { 'data-filesize': String(attrs.fileSize) }),
+      });
+    }
+  });
+
+  return images;
+};
+
+const getNotes = (editor: Editor, reviews: InlineReview[]): MarkdownNote[] => {
+  const ranges = reviewMarksKey.getState(editor.state)?.ranges;
+
+  return reviews.flatMap((review) => {
+    const range = ranges?.get(review.id);
+    const [before, after] = getReviewMarkup(
+      review,
+      getEntityName(review.author),
+      range?.from !== range?.to
+    );
+
+    return range ? [{ ...range, before, after }] : [];
+  });
+};
+
+/** The article's working text as Markdown. Edits here change the article, and the other way round. */
+export const useMarkdownSource = ({
+  editor,
+  frontMatter,
+  reviews,
+  onAddReview,
+}: MarkdownSourceInput) => {
+  const doc = useEditorDocument(editor);
+  /** What the person typed, kept as typed until they leave the box. */
+  const [typed, setTyped] = useState<string>();
+  const writtenRef = useRef('');
+  const { names, isUnknown, lookUp } = useCatalogNames(doc);
+
+  const context = useMemo(
+    () => ({ schema: editor.schema, names, images: getImages(doc) }),
+    // The images only change with the text that is being written here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [editor.schema, names]
+  );
+  const read = useMemo(() => createMarkdownReader(context), [context]);
+  const write = useMemo(() => createMarkdownWriter(context), [context]);
+
+  const written = useMemo(
+    () =>
+      typed === undefined
+        ? frontMatter + write(doc, getNotes(editor, reviews))
+        : writtenRef.current,
+    [doc, editor, frontMatter, reviews, typed, write]
+  );
+  writtenRef.current = written;
+  const source = typed ?? written;
+  const result = useMemo(() => read(source), [read, source]);
+  const { missing } = result;
+
+  useEffect(() => lookUp(missing));
+
+  const hadMissingRef = useRef(false);
+  useEffect(() => {
+    // A name was found, so what stood there as text can become its block.
+    if (hadMissingRef.current && editor.isEditable) {
+      replaceDocument(editor, read(source).doc);
+    }
+    hadMissingRef.current = missing.length > 0;
+    // Only when names were found; typing applies its own text.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [names]);
+  useEffect(() => {
+    hadMissingRef.current = missing.length > 0;
+  }, [missing]);
+
+  const change = (next: string) => {
+    setTyped(next);
+    replaceDocument(editor, read(next).doc);
+  };
+
+  const finish = async () => {
+    if (typed === undefined) {
+      return;
+    }
+    const added = findNewReviews(
+      typed,
+      writtenRef.current,
+      (text) => read(text).doc
+    );
+    try {
+      await Promise.all(added.map(onAddReview));
+      setTyped(undefined);
+    } catch (error) {
+      showErrorToast(error as AxiosError);
+    }
+  };
+
+  return {
+    source,
+    errors: result.errors.filter(
+      ({ problem, name }) => problem !== 'not-in-catalog' || isUnknown(name)
+    ),
+    change,
+    finish,
+  };
+};

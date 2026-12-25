@@ -14,6 +14,11 @@ import { applyPatch, deepClone, Operation } from 'fast-json-patch';
 import { countBy } from 'lodash';
 import { http, HttpResponse } from 'msw';
 import { KNOWLEDGE_CENTER_CLASSIFICATION } from '../../../constants/constants';
+import { useApplicationStore } from '../../../hooks/useApplicationStore';
+import {
+  QueryVoteType,
+  VotingDataProps,
+} from '../../../interface/entity/vote.interface';
 import {
   CreateKnowledgePage,
   KnowledgePage,
@@ -131,6 +136,8 @@ export interface PagesServer {
   creates: CreateKnowledgePage[];
   /** Each DELETE's URL (`/contextCenter/pages/{id}?recursive=…&hardDelete=…`). */
   deletes: URL[];
+  /** The vote each PUT asked for, in order. */
+  votes: string[];
   /**
    * Holds every PATCH from now on until `release` applies them, or `drop`
    * fails them as a reload would have cut them off. Either ends the hold.
@@ -150,6 +157,10 @@ const matchesTerm = (page: KnowledgePage, q: string) => {
     )
   );
 };
+
+/** Archived pages are listed only when asked for, and then alone. */
+const isListed = (isArchived: boolean) => (page: KnowledgePage) =>
+  Boolean(page.deleted) === isArchived;
 
 const hierarchyNode = (
   page: KnowledgePage,
@@ -190,6 +201,7 @@ export const servePages = (
     patches: [],
     creates: [],
     deletes: [],
+    votes: [],
     hold: () => {
       const queue: Array<(apply: boolean) => void> = [];
       waiting = queue;
@@ -203,16 +215,39 @@ export const servePages = (
     held: () => waiting?.length ?? 0,
   };
 
+  const update = (
+    id: string,
+    change: (page: KnowledgePage) => Partial<KnowledgePage>
+  ) => {
+    pages = pages.map((page) =>
+      page.id === id ? { ...page, ...change(page) } : page
+    );
+  };
+  /** The signed-in person, as a reference on a page. */
+  const reader = () => ({
+    id: useApplicationStore.getState().currentUser?.id ?? '',
+    type: 'user',
+  });
+
   worker.use(
+    http.get('/api/v1/inlineReviews/page/openCounts', () =>
+      HttpResponse.json([])
+    ),
     http.get(PAGES_API, ({ request }) => {
       const url = new URL(request.url);
       server.lists.push(url);
       const offset = Number(url.searchParams.get('offset') ?? 0);
       const limit = Number(url.searchParams.get('limit') ?? 10);
       const tagFQN = url.searchParams.get('tagFQN');
-      // The list answers with articles and quick links; folders only show in the hierarchy.
+      const pageType = url.searchParams.get('pageType');
+      // Without a type the list answers with articles and quick links, and leaves folders out.
       const listed = pages
-        .filter((page) => page.pageType !== PageType.FOLDER)
+        .filter(isListed(url.searchParams.get('include') === 'deleted'))
+        .filter((page) =>
+          pageType
+            ? page.pageType === pageType
+            : page.pageType !== PageType.FOLDER
+        )
         .filter(
           (page) => !tagFQN || page.tags?.some((tag) => tag.tagFQN === tagFQN)
         );
@@ -228,21 +263,15 @@ export const servePages = (
       const parent = url.searchParams.get('parent');
       const offset = Number(url.searchParams.get('offset') ?? 0);
       const limit = Number(url.searchParams.get('limit') ?? 100);
-      const domain = url.searchParams.get('domain');
       const pageType = url.searchParams.get('pageType');
-      const isInDomain = (page: KnowledgePage) =>
-        domain
-          ? page.domains?.some((ref) => ref.fullyQualifiedName === domain)
-          : url.searchParams.get('withoutDomain') !== 'true' ||
-            !page.domains?.length;
       const level = pages
+        .filter(isListed(false))
         .filter((page) =>
           parent
             ? page.parent?.fullyQualifiedName === parent
             : !page.parent?.fullyQualifiedName
         )
-        .filter((page) => !pageType || page.pageType === pageType)
-        .filter(isInDomain);
+        .filter((page) => !pageType || page.pageType === pageType);
 
       return HttpResponse.json({
         data: level
@@ -305,15 +334,56 @@ export const servePages = (
       return HttpResponse.json(updated);
     }),
     http.delete(`${PAGES_API}/:id`, ({ request, params }) => {
-      server.deletes.push(new URL(request.url));
+      const url = new URL(request.url);
+      server.deletes.push(url);
       const removed = pages.find((page) => page.id === String(params.id));
-      pages = pages.filter(
-        (page) =>
-          page.id !== removed?.id &&
-          page.parent?.fullyQualifiedName !== removed?.fullyQualifiedName
-      );
+      const isUnderRemoved = (page: KnowledgePage) =>
+        page.id === removed?.id ||
+        page.parent?.fullyQualifiedName === removed?.fullyQualifiedName;
+      pages =
+        url.searchParams.get('hardDelete') === 'false'
+          ? pages.map((page) =>
+              isUnderRemoved(page) ? { ...page, deleted: true } : page
+            )
+          : pages.filter((page) => !isUnderRemoved(page));
 
       return HttpResponse.json(removed);
+    }),
+    http.put(`${PAGES_API}/restore`, async ({ request }) => {
+      const { id } = (await request.json()) as { id: string };
+      update(id, () => ({ deleted: false }));
+
+      return HttpResponse.json(server.current(id));
+    }),
+    http.put(`${PAGES_API}/:id/vote`, async ({ request, params }) => {
+      const { updatedVoteType } = (await request.json()) as VotingDataProps;
+      server.votes.push(updatedVoteType);
+      const isUp = updatedVoteType === QueryVoteType.votedUp;
+      const isDown = updatedVoteType === QueryVoteType.votedDown;
+      update(String(params.id), () => ({
+        votes: {
+          upVotes: Number(isUp),
+          downVotes: Number(isDown),
+          upVoters: isUp ? [reader()] : [],
+          downVoters: isDown ? [reader()] : [],
+        },
+      }));
+
+      return HttpResponse.json({ entity: server.current(String(params.id)) });
+    }),
+    http.put(`${PAGES_API}/:id/followers`, ({ params }) => {
+      update(String(params.id), ({ followers }) => ({
+        followers: [...(followers ?? []), reader()],
+      }));
+
+      return HttpResponse.json({});
+    }),
+    http.delete(`${PAGES_API}/:id/followers/:userId`, ({ params }) => {
+      update(String(params.id), ({ followers }) => ({
+        followers: followers?.filter(({ id }) => id !== params.userId),
+      }));
+
+      return HttpResponse.json({});
     }),
     http.get('/api/v1/search/query', ({ request }) => {
       const url = new URL(request.url);
@@ -324,9 +394,14 @@ export const servePages = (
       const from = Number(url.searchParams.get('from') ?? 0);
       const size = Number(url.searchParams.get('size') ?? 10);
       const hits = pages
+        .filter(isListed(url.searchParams.get('deleted') === 'true'))
         .filter((page) => matchesTerm(page, url.searchParams.get('q') ?? ''))
         .filter((page) =>
-          matchesQueryFilter(page, url.searchParams.get('query_filter'))
+          matchesQueryFilter(
+            // The index holds the ids of the followers alone.
+            { ...page, followers: page.followers?.map(({ id }) => id) },
+            url.searchParams.get('query_filter')
+          )
         );
 
       return HttpResponse.json({
@@ -351,6 +426,7 @@ export const servePages = (
       }
       const counts = countBy(
         pages
+          .filter(isListed(false))
           .filter((page) => matchesQueryFilter(page, searchParams.get('q')))
           .flatMap((page) => valuesAt(page, field)),
         (value) => (field === 'entityStatus' ? value.toLowerCase() : value)
@@ -364,33 +440,6 @@ export const servePages = (
               key,
               doc_count,
             })),
-          },
-        },
-      });
-    }),
-    // The menu's Articles tree reads which domains hold pages.
-    http.post('/api/v1/search/aggregate', async ({ request }) => {
-      const body = (await request.clone().json()) as {
-        index?: string;
-        fieldName?: string;
-      };
-      if (
-        body.index !== 'page' ||
-        body.fieldName !== 'domains.fullyQualifiedName'
-      ) {
-        return undefined;
-      }
-      const fqns = new Set(
-        pages.flatMap((page) =>
-          (page.domains ?? []).map((ref) => ref.fullyQualifiedName)
-        )
-      );
-
-      return HttpResponse.json({
-        hits: { total: { value: pages.length }, hits: [] },
-        aggregations: {
-          'sterms#domains.fullyQualifiedName': {
-            buckets: [...fqns].map((key) => ({ key, doc_count: 1 })),
           },
         },
       });
@@ -420,3 +469,21 @@ export const servePages = (
 
   return server;
 };
+
+/** Serves the versions of an article, given newest first, as `GET /contextCenter/pages/{id}/versions`. */
+export const servePageVersions = (versions: KnowledgePage[]) =>
+  worker.use(
+    http.get(`${PAGES_API}/${versions[0].id}/versions`, () =>
+      HttpResponse.json({
+        entityType: 'page',
+        versions: versions.map((version) => JSON.stringify(version)),
+      })
+    ),
+    http.get('/api/v1/users/name/:name', ({ params }) =>
+      HttpResponse.json({
+        id: uid('a771c0de', 1),
+        name: params.name,
+        displayName: `${params.name} person`,
+      })
+    )
+  );

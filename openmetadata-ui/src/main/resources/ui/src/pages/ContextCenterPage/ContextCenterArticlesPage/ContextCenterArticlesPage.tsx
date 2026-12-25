@@ -22,11 +22,12 @@ import { ChevronDown } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
 import cryptoRandomString from 'crypto-random-string-with-promisify-polyfill';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ReflexContainer, ReflexElement, ReflexSplitter } from 'react-reflex';
 import { useNavigate } from 'react-router-dom';
 import { withActivityFeed } from '../../../components/AppRouter/withActivityFeed';
+import withSuspenseFallback from '../../../components/AppRouter/withSuspenseFallback';
 import DocumentTitle from '../../../components/common/DocumentTitle/DocumentTitle';
 import '../../../components/common/ResizablePanels/resizable-panels.less';
 import ArticleDetailHeader from '../../../components/ContextCenter/ArticleDetailHeader/ArticleDetailHeader.component';
@@ -61,7 +62,6 @@ import { SearchIndex } from '../../../enums/search.enum';
 import LimitWrapper from '../../../hoc/LimitWrapper';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useIsAiMode } from '../../../hooks/useAppMode';
-import { useContextCenterMenuStore } from '../../../hooks/useContextCenterMenuStore';
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
 import { useFqn } from '../../../hooks/useFqn';
 import { useNewArticleCleanup } from '../../../hooks/useNewArticleCleanup';
@@ -81,7 +81,6 @@ import {
   postKnowledgePage,
 } from '../../../rest/knowledgeCenterAPI';
 import contextCenterClassBase from '../../../utils/ContextCenterClassBase';
-import { getArticlesListHref } from '../../../utils/ContextCenterMenuUtils';
 import { createArticleKnowledgePage } from '../../../utils/ContextCenterPureUtils';
 import {
   CONTEXT_CENTER_ARTICLES_COUNT_QUERY_KEY,
@@ -93,6 +92,15 @@ import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
 import KnowledgePageVersionPage from '../../KnowledgePageVersionPage/KnowledgePageVersionPage';
+
+const ArticlePage = withSuspenseFallback(
+  lazy(
+    () =>
+      import(
+        '../../../components/discovery/context-center/ArticlePage/ArticlePage'
+      )
+  )
+);
 
 const ARTICLE_PLURAL_LABEL = 'label.article-plural';
 
@@ -111,17 +119,13 @@ function getIsArticleListingUnfiltered(
   return !isEntityScoped && !isFilteredOrSearched && !permissionFetchFailed;
 }
 
-const ContextCenterArticlesPage = () => {
+const ArticlesPage = () => {
   const { t, i18n } = useTranslation();
   const pageLayoutClassNames = useContextCenterPageLayout();
   const isAiMode = useIsAiMode();
   const navigate = useNavigate();
   const { fqn } = useFqn();
   const { version } = useRequiredParams<{ version?: string }>();
-  const setTypedTitle = useContextCenterMenuStore(
-    (state) => state.setTypedTitle
-  );
-  useNewArticleCleanup(fqn, isAiMode);
   const { currentUser } = useApplicationStore();
   const USERId = currentUser?.id ?? '';
   const { getResourcePermission } = usePermissionProvider();
@@ -162,18 +166,6 @@ const ContextCenterArticlesPage = () => {
     }))
   );
   const [sortId, setSortId] = useState<string>(DEFAULT_ARTICLE_SORT_OPTION.id);
-
-  // Search, links and bookmarks can lead to a folder; it shows as the list of what it holds.
-  const handleFolderOpened = useCallback(
-    (parent: string) =>
-      navigate(
-        getArticlesListHref(contextCenterClassBase.getArticlesListPath(), {
-          parent,
-        }),
-        { replace: true }
-      ),
-    [navigate]
-  );
 
   const handleQuickFilterSelect = useCallback(
     (field: ExploreQuickFilterField) => {
@@ -481,9 +473,7 @@ const ContextCenterArticlesPage = () => {
         <KnowledgePageDetailComponent
           isRightPanelOpen={isRightPanelOpen}
           onArticleSaved={() => handleFetchKnowledgePageHierarchy(true)}
-          onFolderOpened={isAiMode ? handleFolderOpened : undefined}
           onPageChange={handlePageChange}
-          onTitleChange={isAiMode ? setTypedTitle : undefined}
           onToggleRightPanel={handleToggleRightPanel}
         />
       );
@@ -518,10 +508,7 @@ const ContextCenterArticlesPage = () => {
     selectedSort,
     handlePageChange,
     handleFetchKnowledgePageHierarchy,
-    handleFolderOpened,
     handleToggleRightPanel,
-    isAiMode,
-    setTypedTitle,
   ]);
 
   const isArticleListingUnfiltered = getIsArticleListingUnfiltered(
@@ -699,4 +686,28 @@ const ContextCenterArticlesPage = () => {
   );
 };
 
-export default withActivityFeed(ContextCenterArticlesPage);
+const ArticlesPageWithFeed = withActivityFeed(ArticlesPage);
+
+/**
+ * AI mode opens an article on its own page. Notifications link to an article's activity tab, which
+ * that page does not have, so a link with a tab still opens the page shared with Classic.
+ */
+const ContextCenterArticlesPage = () => {
+  const isAiMode = useIsAiMode();
+  const { fqn } = useFqn();
+  const { tab, version } = useRequiredParams<{
+    tab?: string;
+    version?: string;
+  }>();
+  useNewArticleCleanup(fqn, isAiMode);
+
+  const isPlainArticleLink = Boolean(fqn) && !version && !tab;
+
+  return isAiMode && isPlainArticleLink ? (
+    <ArticlePage fqn={fqn} key={fqn} />
+  ) : (
+    <ArticlesPageWithFeed />
+  );
+};
+
+export default ContextCenterArticlesPage;

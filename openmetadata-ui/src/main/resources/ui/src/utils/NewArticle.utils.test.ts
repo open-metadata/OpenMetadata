@@ -15,7 +15,11 @@ import {
   KnowledgePage,
   PageType,
 } from '../interface/knowledge-center.interface';
+import { createLocalTextStore } from '../components/discovery/context-center/ArticlePage/localTextStore.utils';
+import { useApplicationStore } from '../hooks/useApplicationStore';
 import { useArticleDraftStore } from '../hooks/useArticleDraftStore';
+import { useContextCenterMenuStore } from '../hooks/useContextCenterMenuStore';
+import { getContentDraft } from '../rest/contentDraftAPI';
 import {
   deleteKnowledgePage,
   getKnowledgePageByFqn,
@@ -29,6 +33,8 @@ jest.mock('../rest/knowledgeCenterAPI', () => ({
   deleteKnowledgePage: jest.fn(),
   getKnowledgePageByFqn: jest.fn(),
 }));
+
+jest.mock('../rest/contentDraftAPI', () => ({ getContentDraft: jest.fn() }));
 
 const article = (overrides: Partial<KnowledgePage> = {}) =>
   ({
@@ -77,7 +83,10 @@ describe('removeArticleIfUntouched', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     useArticleDraftStore.setState({ drafts: {} });
+    localStorage.clear();
+    useContextCenterMenuStore.getState().clearTypedTitle();
     (getKnowledgePageByFqn as jest.Mock).mockResolvedValue(article());
+    (getContentDraft as jest.Mock).mockResolvedValue({ content: '' });
   });
 
   it('deletes an article with nothing in it for good', async () => {
@@ -90,6 +99,35 @@ describe('removeArticleIfUntouched', () => {
     useArticleDraftStore
       .getState()
       .setDraft('article-id', { displayName: 'Runbook' });
+    await removeArticleIfUntouched(NEW_ARTICLE);
+
+    expect(deleteKnowledgePage).not.toHaveBeenCalled();
+  });
+
+  it('keeps an article whose text is only on this device', async () => {
+    const userId = useApplicationStore.getState().currentUser?.id ?? '';
+    createLocalTextStore(userId).write('article-id', {
+      base: 'base',
+      content: '<p>Typed offline</p>',
+    });
+    await removeArticleIfUntouched(NEW_ARTICLE);
+
+    expect(deleteKnowledgePage).not.toHaveBeenCalled();
+  });
+
+  it('keeps an article whose title is still being saved', async () => {
+    useContextCenterMenuStore
+      .getState()
+      .setTypedTitle(NEW_ARTICLE.fqn, 'Runbook');
+    await removeArticleIfUntouched(NEW_ARTICLE);
+
+    expect(deleteKnowledgePage).not.toHaveBeenCalled();
+  });
+
+  it('keeps an article whose text is only in its draft', async () => {
+    (getContentDraft as jest.Mock).mockResolvedValue({
+      content: '<p>Not published</p>',
+    });
     await removeArticleIfUntouched(NEW_ARTICLE);
 
     expect(deleteKnowledgePage).not.toHaveBeenCalled();

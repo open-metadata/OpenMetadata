@@ -110,8 +110,26 @@ public final class DescriptionSanitizer {
               "data-upload-progress",
               "data-is-image",
               "data-alt",
-              "data-callouttype")
+              "data-callouttype",
+              "data-question")
           .onElements("div")
+          // Article blocks: how strict a rule is, and what a live catalog block shows
+          .allowAttributes("data-level")
+          .matching(false, "must", "should", "never")
+          .onElements("div")
+          .allowAttributes("data-kind")
+          .matching(false, "table", "metric", "term", "lineage", "quality")
+          .onElements("div")
+          // To-do lists, which are plain bullets without these
+          .allowAttributes("data-type")
+          .matching(false, "taskList")
+          .onElements("ul")
+          .allowAttributes("data-type")
+          .matching(false, "taskItem")
+          .onElements("li")
+          .allowAttributes("data-checked")
+          .matching(false, "true", "false")
+          .onElements("li")
           .allowAttributes("data-url")
           .matching(
               (elementName, attributeName, value) -> {

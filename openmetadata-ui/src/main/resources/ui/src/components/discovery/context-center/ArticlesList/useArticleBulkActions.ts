@@ -1,0 +1,94 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+import { useQueryClient } from '@tanstack/react-query';
+import { AxiosError } from 'axios';
+import { Operation } from 'fast-json-patch';
+import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { TagLabel } from '../../../../generated/type/tagLabel';
+import { KnowledgePage } from '../../../../interface/knowledge-center.interface';
+import { patchKnowledgePage } from '../../../../rest/knowledgeCenterAPI';
+import { CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY } from '../../../../utils/ContextCenterQueryKeys';
+import { showErrorToast, showSuccessToast } from '../../../../utils/ToastUtils';
+import { getMovePatch, getTagPatch } from './articleChanges.utils';
+
+interface ArticleBulkActionsOptions {
+  /** The folder the list shows; an article moved elsewhere leaves the list. */
+  folderId?: string;
+  selected: KnowledgePage[];
+  /** Reads the list again; the given articles are no longer part of it. */
+  onChanged: (removedIds: string[]) => void;
+}
+
+/** Moves or tags the selected articles. One that fails does not stop the others. */
+export const useArticleBulkActions = ({
+  folderId,
+  selected,
+  onChanged,
+}: ArticleBulkActionsOptions) => {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const [isApplying, setIsApplying] = useState(false);
+  const entity = t('label.article-plural');
+
+  const patchAll = async (
+    getPatch: (article: KnowledgePage) => Operation[],
+    successKey: string,
+    errorKey: string
+  ) => {
+    setIsApplying(true);
+    const changes = selected
+      .map(({ id }, index) => ({ id, patch: getPatch(selected[index]) }))
+      .filter(({ patch }) => patch.length > 0);
+    const results = await Promise.allSettled(
+      changes.map(({ id, patch }) => patchKnowledgePage(id, patch))
+    );
+    const failure = results.find(({ status }) => status === 'rejected');
+    if (failure) {
+      showErrorToast(
+        (failure as PromiseRejectedResult).reason as AxiosError,
+        t(errorKey, { entity })
+      );
+    } else {
+      showSuccessToast(t(successKey, { entity }));
+    }
+    void queryClient.invalidateQueries({
+      queryKey: CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY,
+    });
+    setIsApplying(false);
+
+    return changes
+      .filter((_, index) => results[index].status === 'fulfilled')
+      .map(({ id }) => id);
+  };
+
+  const move = async (folder?: KnowledgePage) => {
+    const moved = await patchAll(
+      (article) => getMovePatch(article, folder),
+      'message.entity-moved-successfully',
+      'server.move-entity-error'
+    );
+    onChanged(folderId && folderId !== folder?.id ? moved : []);
+  };
+
+  const addTags = async (tags: TagLabel[]) => {
+    await patchAll(
+      (article) => getTagPatch(article, tags),
+      'server.entity-updated-success',
+      'server.entity-updating-error'
+    );
+    onChanged([]);
+  };
+
+  return { addTags, isApplying, move };
+};

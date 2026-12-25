@@ -439,6 +439,39 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
   protected void retainViewableValues(
       SecurityContext securityContext, Fields fields, List<T> entities) {}
 
+  /**
+   * For {@link #retainViewableValues}: clears the one entity each of {@code entities} names through
+   * {@code getter}, such as its parent, where the caller may not view it.
+   */
+  protected final void clearHiddenReference(
+      SecurityContext securityContext,
+      List<T> entities,
+      Function<T, EntityReference> getter,
+      BiConsumer<T, EntityReference> setter) {
+    Set<UUID> hidden =
+        viewPermissionFilter.hiddenIds(
+            securityContext, entities.stream().map(getter).filter(Objects::nonNull).toList());
+    entities.stream()
+        .filter(entity -> getter.apply(entity) != null)
+        .filter(entity -> hidden.contains(getter.apply(entity).getId()))
+        .forEach(entity -> setter.accept(entity, null));
+  }
+
+  /** For {@link #viewableValues}: a copy without that reference, or the entity when it is shown. */
+  protected final T withoutHiddenReference(
+      SecurityContext securityContext,
+      T entity,
+      Function<T, EntityReference> getter,
+      BiConsumer<T, EntityReference> setter) {
+    T shown = entity;
+    if (getter.apply(entity) != null) {
+      T copy = JsonUtils.deepCopy(entity, entityClass);
+      clearHiddenReference(securityContext, List.of(copy), getter, setter);
+      shown = getter.apply(copy) == null ? copy : entity;
+    }
+    return shown;
+  }
+
   /** The entity as a write response shows it to the caller; the entity itself when nothing hides. */
   protected T viewableValues(SecurityContext securityContext, T entity) {
     return entity;

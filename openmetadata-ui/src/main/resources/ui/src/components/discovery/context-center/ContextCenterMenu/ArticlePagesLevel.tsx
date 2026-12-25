@@ -12,10 +12,12 @@
  */
 import {
   Article,
-  Folder,
+  FolderOpen,
+  FolderPlus,
   QuickLink,
 } from '@openmetadata/ui-core-components/icons';
-import { FC, ReactNode, useEffect } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { FC, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EntityType } from '../../../../enums/entity.enum';
 import { useContextCenterMenuStore } from '../../../../hooks/useContextCenterMenuStore';
@@ -27,7 +29,6 @@ import {
 import contextCenterClassBase from '../../../../utils/ContextCenterClassBase';
 import {
   getArticlesListHref,
-  getMenuPageName,
   getPageKey,
   isChainAncestor,
   isFolderPage,
@@ -35,23 +36,23 @@ import {
 } from '../../../../utils/ContextCenterMenuUtils';
 import { MenuIcon } from './ContextCenterMenu.types';
 import MenuTreeItem from './MenuTreeItem';
-import { usePageLevel } from './usePageLevel';
+import { getArticleCountQuery, usePageLevel } from './usePageLevel';
+import { usePageName } from './usePageName';
 
 const PAGE_ICONS: Record<PageType, MenuIcon> = {
   [PageType.ARTICLE]: Article,
-  [PageType.FOLDER]: Folder,
+  [PageType.FOLDER]: FolderOpen,
   [PageType.QUICK_LINK]: QuickLink,
 };
 
 interface ArticleTreeContext {
-  /** The domain the level sits in; new articles added here take it. */
-  domainFqn?: string;
-  /** The open article's chain of pages from the top, when it lies in this level's branch. */
+  /** The open article's chain of pages from the top of the tree. */
   activeChain: string[];
   /** The tree key of the row to highlight. */
   activeKey?: string;
   canCreate: boolean;
   onCreateArticle: (placement: PagePlacement) => void;
+  onCreateFolder: (placement: PagePlacement) => void;
 }
 
 export interface ArticlePagesLevelProps extends ArticleTreeContext {
@@ -68,62 +69,59 @@ interface PageRowProps extends ArticleTreeContext {
   renderLevel: (levelKey: string, scope: PageLevelScope) => ReactNode;
 }
 
+/** A folder always opens, if only to say it is empty; an article opens once it has sub-articles. */
+const hasLevel = (page: PageHierarchy, activeChain: string[]): boolean =>
+  isFolderPage(page) ||
+  page.childrenCount > 0 ||
+  isChainAncestor(activeChain, page.fullyQualifiedName);
+
 const PageRow: FC<PageRowProps> = ({
   page,
   renderLevel,
   activeChain,
   activeKey,
   canCreate,
-  domainFqn,
   onCreateArticle,
+  onCreateFolder,
 }) => {
   const { t } = useTranslation();
   const key = getPageKey(page.fullyQualifiedName);
   const isExpanded = useContextCenterMenuStore((state) =>
     state.expandedKeys.articles.includes(key)
   );
-  // Selected per row, so a keystroke in the title renders only the row of the open article.
-  const typedTitle = useContextCenterMenuStore(({ typedTitle }) =>
-    typedTitle?.fqn === page.fullyQualifiedName ? typedTitle.title : undefined
-  );
-  const clearTypedTitle = useContextCenterMenuStore(
-    (state) => state.clearTypedTitle
-  );
-  // Once the menu's own data has the title, that data leads again, so a later rename shows.
-  const isTypedTitleSaved = typedTitle?.trim() === page.displayName;
-  useEffect(() => {
-    if (isTypedTitleSaved) {
-      clearTypedTitle();
-    }
-  }, [clearTypedTitle, isTypedTitleSaved]);
-  const name =
-    getMenuPageName({
-      ...page,
-      displayName: typedTitle ?? page.displayName,
-    }) || t('label.untitled');
+  const name = usePageName(page);
   const isFolder = isFolderPage(page);
-  const addActions =
-    canCreate && page.pageType !== PageType.QUICK_LINK
-      ? [
-          {
-            id: 'new-article',
-            label: t(isFolder ? 'label.new-article' : 'label.new-sub-article'),
-            onAction: () =>
-              onCreateArticle({
-                parent: { id: page.id, type: EntityType.KNOWLEDGE_PAGE },
-                domainFqn,
-              }),
-          },
-        ]
-      : [];
+  const { data: count } = useQuery({
+    ...getArticleCountQuery({ parent: page.fullyQualifiedName }),
+    enabled: isFolder && page.childrenCount > 0,
+  });
+  const placement = {
+    parent: { id: page.id, type: EntityType.KNOWLEDGE_PAGE },
+  };
+  const addArticle = {
+    id: 'new-article',
+    label: isFolder
+      ? t('label.new-article')
+      : t('label.new-sub-article-in-name', { name }),
+    icon: Article,
+    onAction: () => onCreateArticle(placement),
+  };
+  const addFolder = {
+    id: 'new-folder',
+    label: t('label.new-folder'),
+    icon: FolderPlus,
+    onAction: () => onCreateFolder(placement),
+  };
+  const canOpen = hasLevel(page, activeChain);
+  const canAdd = canCreate && page.pageType !== PageType.QUICK_LINK;
+  const addActions = isFolder ? [addArticle, addFolder] : [addArticle];
 
   return (
     <MenuTreeItem
-      addActions={addActions}
-      hasChildren={
-        page.childrenCount > 0 ||
-        isChainAncestor(activeChain, page.fullyQualifiedName)
-      }
+      addActions={canAdd ? addActions : []}
+      addLabel={t('label.add-to-name', { name })}
+      count={count}
+      hasChildren={canOpen}
       href={
         isFolder
           ? getArticlesListHref(contextCenterClassBase.getArticlesListPath(), {
@@ -136,7 +134,7 @@ const PageRow: FC<PageRowProps> = ({
       isActive={activeKey === key}
       label={name}
       testId={`menu-page-${name}`}>
-      {isExpanded
+      {isExpanded && canOpen
         ? renderLevel(key, { parent: page.fullyQualifiedName })
         : null}
     </MenuTreeItem>
@@ -186,19 +184,30 @@ const ArticlePagesLevel: FC<ArticlePagesLevelProps> = ({
   return (
     <>
       {level.folders.map(renderPage)}
-      {level.hasMoreFolders ? (
+      {level.hiddenFolderCount > 0 ? (
         <MenuTreeItem
-          isMuted
+          isLink
           id={`${levelKey}:more-folders`}
-          label={t('label.show-more')}
+          label={t('label.count-more-folder', {
+            count: level.hiddenFolderCount,
+          })}
           testId={`menu-more-folders-${levelKey}`}
-          onAction={level.showMoreFolders}
+          onAction={level.onShowMoreFolders}
+        />
+      ) : null}
+      {level.hiddenFolderCount === 0 && level.showsMoreFolders ? (
+        <MenuTreeItem
+          isLink
+          id={`${levelKey}:fewer-folders`}
+          label={t('label.show-fewer-folders')}
+          testId={`menu-fewer-folders-${levelKey}`}
+          onAction={level.onShowFewerFolders}
         />
       ) : null}
       {level.articles.map(renderPage)}
       {level.hasMoreArticles ? (
         <MenuTreeItem
-          isMuted
+          isLink
           href={getArticlesListHref(
             contextCenterClassBase.getArticlesListPath(),
             scope

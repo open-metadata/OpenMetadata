@@ -16,7 +16,7 @@ import { FOLDER_PAGE_SIZE } from '../../../../constants/ContextCenter.constants'
 import { ContextFile } from '../../../../generated/entity/data/contextFile';
 import { Folder } from '../../../../generated/entity/data/folder';
 import { listContextFiles, listFolders } from '../../../../rest/assetAPI';
-import { MENU_TREE_LEVEL_SIZE } from '../../../../utils/ContextCenterMenuUtils';
+import { MENU_FILES_SIZE } from '../../../../utils/ContextCenterMenuUtils';
 import { CONTEXT_CENTER_MENU_DOCUMENTS_QUERY_KEY } from '../../../../utils/ContextCenterQueryKeys';
 
 const NO_FOLDERS: Folder[] = [];
@@ -60,7 +60,7 @@ export const useDocumentFolderLevel = (
 
   const { data: filePage, isLoading: isLoadingFiles } = useQuery({
     queryKey: [...CONTEXT_CENTER_MENU_DOCUMENTS_QUERY_KEY, 'files', folderId],
-    queryFn: () => listContextFiles({ folderId, limit: MENU_TREE_LEVEL_SIZE }),
+    queryFn: () => listContextFiles({ folderId, limit: MENU_FILES_SIZE }),
     enabled: Boolean(folderId),
   });
 

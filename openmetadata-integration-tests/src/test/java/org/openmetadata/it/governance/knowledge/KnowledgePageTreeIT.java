@@ -35,23 +35,19 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.schema.api.data.CreatePage;
-import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.entity.data.Article;
 import org.openmetadata.schema.entity.data.Page;
 import org.openmetadata.schema.entity.data.PageHierarchy;
 import org.openmetadata.schema.entity.data.PageType;
-import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.test.util.RestClient;
-import org.openmetadata.sdk.test.util.SdkClients;
 import org.openmetadata.sdk.test.util.TestNamespace;
 import org.openmetadata.sdk.test.util.TestNamespaceExtension;
 
 /**
- * The knowledge page tree, one level at a time: a level can be narrowed to one domain or to the
- * pages with none, and a folder is a page that only holds other pages.
+ * The knowledge page tree, one level at a time. A folder is a page that only holds other pages.
  */
 @ExtendWith(TestNamespaceExtension.class)
 @Execution(ExecutionMode.CONCURRENT)
@@ -68,71 +64,22 @@ class KnowledgePageTreeIT {
   private static final int BAD_REQUEST = 400;
 
   @Test
-  void aDomainLevelListsOnlyThatDomainsTopLevelPages(TestNamespace ns) throws Exception {
-    RestClient admin = RestClient.admin();
-    Domain finance = createDomain(ns.prefix("finance"));
-    Domain retail = createDomain(ns.prefix("retail"));
-    Page financeArticle = admin.create(PAGES, article(ns.prefix("close"), finance), Page.class);
-    Page financeSubArticle =
-        admin.create(
-            PAGES,
-            article(ns.prefix("closeSteps"), finance)
-                .withParent(financeArticle.getEntityReference()),
-            Page.class);
-    Page retailArticle = admin.create(PAGES, article(ns.prefix("returns"), retail), Page.class);
-    Page noDomainArticle = admin.create(PAGES, article(ns.prefix("glossary"), null), Page.class);
-    Set<UUID> created =
-        Set.of(
-            financeArticle.getId(),
-            financeSubArticle.getId(),
-            retailArticle.getId(),
-            noDomainArticle.getId());
-
-    await("the retail level lists page " + retailArticle.getId())
-        .atMost(INDEXED_WITHIN)
-        .pollInterval(INDEX_POLL)
-        .untilAsserted(
-            () ->
-                assertEquals(
-                    Set.of(retailArticle.getId()),
-                    createdIdsIn(level(admin, domainQuery(retail)), created)));
-    assertEquals(
-        Set.of(financeArticle.getId()), createdIdsIn(level(admin, domainQuery(finance)), created));
-  }
-
-  @Test
-  void aLevelWithoutDomainListsOnlyPagesThatHaveNone(TestNamespace ns) throws Exception {
-    RestClient admin = RestClient.admin();
-    Domain finance = createDomain(ns.prefix("finance"));
-    Page financeArticle = admin.create(PAGES, article(ns.prefix("close"), finance), Page.class);
-    Page noDomainArticle = admin.create(PAGES, article(ns.prefix("glossary"), null), Page.class);
-    Set<UUID> created = Set.of(financeArticle.getId(), noDomainArticle.getId());
-
-    await("the finance level lists page " + financeArticle.getId())
-        .atMost(INDEXED_WITHIN)
-        .pollInterval(INDEX_POLL)
-        .untilAsserted(
-            () ->
-                assertEquals(
-                    Set.of(financeArticle.getId()),
-                    createdIdsIn(level(admin, domainQuery(finance)), created)));
-    assertEquals(
-        Set.of(noDomainArticle.getId()), createdIdsIn(level(admin, "withoutDomain=true"), created));
-  }
-
-  @Test
   void aLevelCountsItsDirectChildren(TestNamespace ns) throws Exception {
     RestClient admin = RestClient.admin();
-    Domain finance = createDomain(ns.prefix("finance"));
-    Page parent = admin.create(PAGES, article(ns.prefix("policy"), finance), Page.class);
+    Page folder = admin.create(PAGES, folder(ns.prefix("policies")), Page.class);
+    Page parent =
+        admin.create(
+            PAGES,
+            article(ns.prefix("policy")).withParent(folder.getEntityReference()),
+            Page.class);
     Page child =
         admin.create(
             PAGES,
-            article(ns.prefix("exceptions"), finance).withParent(parent.getEntityReference()),
+            article(ns.prefix("exceptions")).withParent(parent.getEntityReference()),
             Page.class);
     admin.create(
         PAGES,
-        article(ns.prefix("exceptionLog"), finance).withParent(child.getEntityReference()),
+        article(ns.prefix("exceptionLog")).withParent(child.getEntityReference()),
         Page.class);
 
     await("page " + parent.getId() + " reports one direct child")
@@ -141,32 +88,22 @@ class KnowledgePageTreeIT {
         .untilAsserted(
             () ->
                 assertEquals(
-                    Map.of(parent.getId(), 1),
-                    childCountsOf(level(admin, domainQuery(finance)), Set.of(parent.getId()))));
-  }
-
-  @Test
-  void aLevelCannotAskForADomainAndForNoDomainAtOnce() {
-    try (Response response =
-        RestClient.admin().rawGet(TREE_LEVEL + "?domain=Finance&withoutDomain=true")) {
-      assertEquals(BAD_REQUEST, response.getStatus(), response.readEntity(String.class));
-    }
+                    Map.of(parent.getId(), 1), childCountsOf(level(admin, parentQuery(folder)))));
   }
 
   @Test
   void aFolderHoldsArticlesAndOtherFolders(TestNamespace ns) throws Exception {
     RestClient admin = RestClient.admin();
-    Domain finance = createDomain(ns.prefix("finance"));
-    Page folder = admin.create(PAGES, folder(ns.prefix("policies"), finance), Page.class);
+    Page folder = admin.create(PAGES, folder(ns.prefix("policies")), Page.class);
     Page nestedFolder =
         admin.create(
             PAGES,
-            folder(ns.prefix("archive"), finance).withParent(folder.getEntityReference()),
+            folder(ns.prefix("archive")).withParent(folder.getEntityReference()),
             Page.class);
     Page articleInFolder =
         admin.create(
             PAGES,
-            article(ns.prefix("refunds"), finance).withParent(folder.getEntityReference()),
+            article(ns.prefix("refunds")).withParent(folder.getEntityReference()),
             Page.class);
 
     await("folder " + folder.getId() + " lists its two pages")
@@ -184,10 +121,10 @@ class KnowledgePageTreeIT {
   @Test
   void anArticlePlacedByItsFoldersIdAloneNamesTheFolder(TestNamespace ns) throws Exception {
     RestClient admin = RestClient.admin();
-    Page folder = admin.create(PAGES, folder(ns.prefix("policies"), null), Page.class);
+    Page folder = admin.create(PAGES, folder(ns.prefix("policies")), Page.class);
     EntityReference idAlone = new EntityReference().withId(folder.getId()).withType("page");
     Page article =
-        admin.create(PAGES, article(ns.prefix("refunds"), null).withParent(idAlone), Page.class);
+        admin.create(PAGES, article(ns.prefix("refunds")).withParent(idAlone), Page.class);
 
     await("search names the folder of article " + article.getId())
         .atMost(INDEXED_WITHIN)
@@ -201,11 +138,10 @@ class KnowledgePageTreeIT {
   @Test
   void aFolderIsRefusedUnderAnArticle(TestNamespace ns) throws Exception {
     RestClient admin = RestClient.admin();
-    Page article = admin.create(PAGES, article(ns.prefix("runbook"), null), Page.class);
+    Page article = admin.create(PAGES, article(ns.prefix("runbook")), Page.class);
 
     try (Response response =
-        admin.rawPost(
-            PAGES, folder(ns.prefix("steps"), null).withParent(article.getEntityReference()))) {
+        admin.rawPost(PAGES, folder(ns.prefix("steps")).withParent(article.getEntityReference()))) {
       assertEquals(BAD_REQUEST, response.getStatus(), response.readEntity(String.class));
     }
   }
@@ -213,8 +149,8 @@ class KnowledgePageTreeIT {
   @Test
   void aFolderCannotBeMovedUnderAnArticle(TestNamespace ns) throws Exception {
     RestClient admin = RestClient.admin();
-    Page article = admin.create(PAGES, article(ns.prefix("runbook"), null), Page.class);
-    Page folder = admin.create(PAGES, folder(ns.prefix("steps"), null), Page.class);
+    Page article = admin.create(PAGES, article(ns.prefix("runbook")), Page.class);
+    Page folder = admin.create(PAGES, folder(ns.prefix("steps")), Page.class);
     Page stored = admin.getById(PAGES, folder.getId(), PARENT_FIELD, Page.class);
     String original = JsonUtils.pojoToJson(stored);
     Page moved = JsonUtils.readValue(original, Page.class).withParent(article.getEntityReference());
@@ -230,8 +166,8 @@ class KnowledgePageTreeIT {
   @Test
   void aPlainListLeavesOutFolders(TestNamespace ns) throws Exception {
     RestClient admin = RestClient.admin();
-    Page folder = admin.create(PAGES, folder(ns.prefix("policies"), null), Page.class);
-    Page article = admin.create(PAGES, article(ns.prefix("refunds"), null), Page.class);
+    Page folder = admin.create(PAGES, folder(ns.prefix("policies")), Page.class);
+    Page article = admin.create(PAGES, article(ns.prefix("refunds")), Page.class);
     Set<UUID> created = Set.of(folder.getId(), article.getId());
 
     assertEquals(Set.of(article.getId()), listedIds(admin, "", created));
@@ -241,8 +177,8 @@ class KnowledgePageTreeIT {
   @Test
   void aSortedListLeavesOutFolders(TestNamespace ns) throws Exception {
     RestClient admin = RestClient.admin();
-    Page folder = admin.create(PAGES, folder(ns.prefix("policies"), null), Page.class);
-    Page article = admin.create(PAGES, article(ns.prefix("refunds"), null), Page.class);
+    Page folder = admin.create(PAGES, folder(ns.prefix("policies")), Page.class);
+    Page article = admin.create(PAGES, article(ns.prefix("refunds")), Page.class);
     Set<UUID> created = Set.of(folder.getId(), article.getId());
 
     await("the search index holds folder " + folder.getId())
@@ -260,32 +196,15 @@ class KnowledgePageTreeIT {
             () -> assertEquals(Set.of(article.getId()), listedIds(admin, SORTED, created)));
   }
 
-  private Domain createDomain(String name) {
-    return SdkClients.adminClient()
-        .domains()
-        .create(
-            new CreateDomain()
-                .withName(name)
-                .withDomainType(CreateDomain.DomainType.AGGREGATE)
-                .withDescription("Knowledge page tree test domain"));
+  private CreatePage article(String name) {
+    return new CreatePage().withName(name).withPageType(PageType.ARTICLE).withPage(new Article());
   }
 
-  private CreatePage article(String name, Domain domain) {
-    return page(name, domain).withPageType(PageType.ARTICLE).withPage(new Article());
-  }
-
-  private CreatePage folder(String name, Domain domain) {
-    return page(name, domain).withPageType(PageType.FOLDER).withPage(new HashMap<String, Object>());
-  }
-
-  private CreatePage page(String name, Domain domain) {
+  private CreatePage folder(String name) {
     return new CreatePage()
         .withName(name)
-        .withDomains(domain == null ? null : List.of(domain.getFullyQualifiedName()));
-  }
-
-  private String domainQuery(Domain domain) {
-    return "domain=" + URLEncoder.encode(domain.getFullyQualifiedName(), StandardCharsets.UTF_8);
+        .withPageType(PageType.FOLDER)
+        .withPage(new HashMap<String, Object>());
   }
 
   private String parentQuery(Page parent) {
@@ -320,16 +239,8 @@ class KnowledgePageTreeIT {
     }
   }
 
-  private Set<UUID> createdIdsIn(List<PageHierarchy> level, Set<UUID> created) {
+  private Map<UUID, Integer> childCountsOf(List<PageHierarchy> level) {
     return level.stream()
-        .map(PageHierarchy::getId)
-        .filter(created::contains)
-        .collect(Collectors.toSet());
-  }
-
-  private Map<UUID, Integer> childCountsOf(List<PageHierarchy> level, Set<UUID> pageIds) {
-    return level.stream()
-        .filter(node -> pageIds.contains(node.getId()))
         .collect(Collectors.toMap(PageHierarchy::getId, PageHierarchy::getChildrenCount));
   }
 

@@ -21,6 +21,7 @@ interface SearchPageRequest {
   searchIndex: SearchIndex;
   sortField: string;
   sortOrder: 'asc' | 'desc';
+  includeDeleted?: boolean;
 }
 
 /** Search pages by offset; carrying the offset as the cursor lets one list page over both. */

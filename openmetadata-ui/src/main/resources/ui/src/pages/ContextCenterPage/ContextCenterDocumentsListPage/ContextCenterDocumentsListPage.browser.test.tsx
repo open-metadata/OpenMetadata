@@ -87,6 +87,20 @@ describe('Context Center documents list', suiteTimeout(90_000), () => {
     expect(sent.fileLists.at(-1)?.searchParams.get('limit')).toBe('15');
   });
 
+  test('nothing on it is about domains, which access rules take care of', async () => {
+    const file = makeContextFile(1, {
+      domains: [{ id: 'finance', type: 'domain', name: 'Finance' }],
+    });
+    await openList({ files: [file] });
+
+    await expect.poll(shownRowIds).toEqual([rowId(file)]);
+
+    const list = page.getByTestId('context-center-documents-page');
+
+    await expect.element(list.getByText('Owners')).toBeVisible();
+    expect(list.getByText(/domain|finance/i).elements()).toHaveLength(0);
+  });
+
   test('a folder in the URL filters the list and its breadcrumb clears it', async () => {
     const inReports = makeContextFile(1, {}, reports);
     const loose = makeContextFile(2);

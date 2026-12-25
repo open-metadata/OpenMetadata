@@ -310,9 +310,25 @@ public class ConversationRepository {
       SecurityContext securityContext,
       Authorizer authorizer,
       CreateConversation request) {
+    Conversation conversation = newConversation(request, currentUser(securityContext));
+    authorizeRootCreate(securityContext, authorizer, conversation, conversation.getEntityRef());
+    store(conversation);
+    return withHref(uriInfo, conversation);
+  }
+
+  /**
+   * Starts a conversation about an entity its creator may not be able to view, such as a request for
+   * access to it. It checks no permission, so the caller decides whether the creator may do this.
+   */
+  public Conversation createUnchecked(EntityReference creator, CreateConversation request) {
+    Conversation conversation = newConversation(request, creator);
+    store(conversation);
+    return conversation;
+  }
+
+  private Conversation newConversation(CreateConversation request, EntityReference creator) {
     validateMessage(request.getMessage());
     Target target = resolveTarget(request.getAbout(), NON_DELETED);
-    EntityReference creator = currentUser(securityContext);
     long now = System.currentTimeMillis();
     Conversation conversation =
         new Conversation()
@@ -331,7 +347,10 @@ public class ConversationRepository {
             .withReplies(List.of())
             .withImpersonatedBy(ImpersonationContext.getImpersonatedBy());
     validateSourceInvariants(conversation);
-    authorizeRootCreate(securityContext, authorizer, conversation, target.reference());
+    return conversation;
+  }
+
+  private void store(Conversation conversation) {
     Entity.getJdbi()
         .useTransaction(
             handle -> {
@@ -345,9 +364,8 @@ public class ConversationRepository {
                   ROOT_TARGET,
                   conversation.getId(),
                   conversation.getMessage(),
-                  now);
+                  conversation.getCreatedAt());
             });
-    return withHref(uriInfo, conversation);
   }
 
   public Conversation get(

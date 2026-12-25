@@ -1,0 +1,736 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+/**
+ * An article in AI mode: writing, saving and publishing its text, and its modes. The whole signed-in
+ * app is real; only the network is mocked.
+ */
+import { http, HttpResponse } from 'msw';
+import { beforeEach, describe, expect, test } from 'vitest';
+import { page, userEvent } from 'vitest/browser';
+import { Status } from '../../../../generated/entity/feed/inlineReview';
+import {
+  articleBody,
+  AUTOSAVE_WAIT,
+  openArticle,
+  typeInArticle,
+} from '../../../../test/browser/app-mode/articlePage';
+import {
+  makeComment,
+  makeSuggestion,
+} from '../../../../test/browser/fixtures/inlineReviews';
+import {
+  childOf,
+  makeArticle,
+} from '../../../../test/browser/fixtures/knowledgePages';
+import {
+  ADMIN,
+  DENIED_EVERY_OPERATION,
+} from '../../../../test/browser/fixtures/personas';
+import { worker } from '../../../../test/browser/msw';
+import { networkIdle } from '../../../../test/browser/network';
+import { suiteTimeout } from '../../../../test/browser/timeouts';
+
+/** An AI model is configured, so the agent can be asked. */
+const serveAgent = () =>
+  worker.use(
+    http.get('/api/v1/inlineReviews/agent', () =>
+      HttpResponse.json({
+        available: true,
+        agent: {
+          id: 'b2f7c1de-0000-4000-8000-0000000000aa',
+          type: 'user',
+          name: 'governance-bot',
+          displayName: 'Governance Agent',
+        },
+      })
+    )
+  );
+
+const ARTICLE = makeArticle(1, {
+  displayName: 'Credit Risk Reporting Rules',
+  description: '<p>The share of open tradelines past due.</p>',
+  version: 0.3,
+});
+
+const body = articleBody;
+const mode = () => page.getByRole('combobox', { name: 'Mode' });
+const status = () => page.getByTestId('article-status');
+const saveStatus = () => page.getByTestId('article-save-status');
+const publish = () => page.getByTestId('publish-article');
+
+describe('Article page in AI mode', suiteTimeout(120_000), () => {
+  beforeEach(() => localStorage.clear());
+
+  test('typing is saved to the draft and leaves the published text alone', async () => {
+    const { pages, drafts } = await openArticle(ADMIN, ARTICLE);
+    await typeInArticle(' Reported monthly.');
+
+    await expect
+      .poll(() => drafts.saves.at(-1)?.content, AUTOSAVE_WAIT)
+      .toContain('past due. Reported monthly.');
+    await expect.element(saveStatus()).toHaveTextContent('Saved');
+    await expect
+      .element(status())
+      .toHaveTextContent('Agents read v0.3 until you publish');
+    expect(pages.patches).toHaveLength(0);
+  });
+
+  test('publishing sends the last saved text and ends the draft', async () => {
+    const { drafts } = await openArticle(ADMIN, ARTICLE);
+    await typeInArticle(' More.');
+
+    await expect.element(publish()).toHaveTextContent('Publish v0.4');
+
+    await userEvent.click(publish());
+
+    await expect.poll(() => drafts.published).toEqual(['revision-1']);
+    await expect.element(publish()).not.toBeInTheDocument();
+    await expect.element(status()).toHaveTextContent('Approved');
+
+    await networkIdle();
+  });
+
+  test('text typed without a connection is kept and sent when it returns', async () => {
+    const { drafts } = await openArticle(ADMIN, ARTICLE);
+    drafts.setOffline(true);
+    await typeInArticle(' Offline.');
+
+    await expect
+      .element(saveStatus(), AUTOSAVE_WAIT)
+      .toHaveTextContent('Offline, kept on this device');
+
+    drafts.setOffline(false);
+    window.dispatchEvent(new Event('online'));
+
+    await expect.poll(() => drafts.saves.at(-1)?.content).toContain('Offline.');
+    await expect.element(saveStatus()).toHaveTextContent('Saved');
+  });
+
+  test('someone without edit rights is not offered Editing and cannot type', async () => {
+    await openArticle(DENIED_EVERY_OPERATION, ARTICLE);
+
+    await expect.element(mode()).toHaveValue('viewing');
+    expect(
+      mode()
+        .getByRole('option')
+        .elements()
+        .map((option) => option.textContent)
+    ).toEqual(['Suggesting', 'Viewing']);
+    await expect.element(body()).toHaveAttribute('contenteditable', 'false');
+  });
+
+  test('maximize leaves only the text and Escape brings the rest back', async () => {
+    await openArticle(ADMIN, ARTICLE);
+    const breadcrumb = page
+      .getByTestId('article-header')
+      .getByRole('navigation', { name: 'Breadcrumb' });
+    const addSubArticle = page
+      .getByTestId('article-page')
+      .getByRole('button', { name: 'New sub-article' });
+
+    await expect.element(addSubArticle).toBeVisible();
+
+    await userEvent.click(page.getByRole('button', { name: 'Maximize' }));
+
+    await expect.element(breadcrumb).not.toBeInTheDocument();
+    await expect.element(addSubArticle).not.toBeInTheDocument();
+
+    await userEvent.keyboard('{Escape}');
+
+    await expect.element(breadcrumb).toBeVisible();
+    await expect.element(addSubArticle).toBeVisible();
+  });
+});
+
+describe(
+  'Voting on, following and deleting an article',
+  suiteTimeout(120_000),
+  () => {
+    beforeEach(() => localStorage.clear());
+
+    const helpful = () =>
+      page.getByRole('button', { name: 'Helpful', exact: true });
+    const notHelpful = () => page.getByRole('button', { name: 'Not helpful' });
+    const social = () => page.getByTestId('article-social');
+    const openMenu = () =>
+      userEvent.click(page.getByRole('button', { name: 'More actions' }));
+    const menuItem = (name: string) => page.getByRole('menuitem', { name });
+
+    test('a reader votes, changes the vote and takes it back', async () => {
+      const { pages } = await openArticle(DENIED_EVERY_OPERATION, ARTICLE);
+
+      await userEvent.click(helpful());
+
+      await expect.element(helpful()).toHaveAttribute('aria-pressed', 'true');
+      await expect.element(helpful()).toHaveTextContent('1');
+
+      await userEvent.click(notHelpful());
+
+      await expect
+        .element(notHelpful())
+        .toHaveAttribute('aria-pressed', 'true');
+      await expect.element(helpful()).toHaveTextContent('0');
+
+      await userEvent.click(notHelpful());
+
+      await expect
+        .element(notHelpful())
+        .toHaveAttribute('aria-pressed', 'false');
+      expect(pages.votes).toEqual(['votedUp', 'votedDown', 'unVoted']);
+    });
+
+    test('following from the page shows in the menu, which also stops it', async () => {
+      await openArticle(DENIED_EVERY_OPERATION, ARTICLE);
+      await userEvent.click(social().getByRole('button', { name: 'Follow' }));
+
+      await expect
+        .element(social().getByRole('button', { name: 'Following' }))
+        .toHaveTextContent('Following1');
+
+      await openMenu();
+      await userEvent.click(menuItem('Unfollow'));
+
+      await expect
+        .element(social().getByRole('button', { name: 'Follow' }))
+        .toHaveTextContent('Follow0');
+    });
+
+    test('an article nobody can read yet cannot be voted on', async () => {
+      await openArticle(ADMIN, { ...ARTICLE, description: '' });
+
+      await expect
+        .element(social().getByRole('button', { name: 'Follow' }))
+        .toBeVisible();
+      await expect.element(helpful()).not.toBeInTheDocument();
+    });
+
+    test('someone who may not delete is not offered it', async () => {
+      await openArticle(DENIED_EVERY_OPERATION, ARTICLE);
+      await openMenu();
+
+      await expect.element(menuItem('Copy link')).toBeVisible();
+      await expect.element(menuItem('Delete article')).not.toBeInTheDocument();
+    });
+
+    test('deleting asks first, says what goes with it and moves it to Archive', async () => {
+      const parent = makeArticle(4, {
+        displayName: 'Bureau Guide',
+        description: '<p>How to read bureau files.</p>',
+      });
+      const child = childOf(
+        makeArticle(5, {
+          fullyQualifiedName: `${parent.fullyQualifiedName}.sub`,
+        }),
+        parent
+      );
+      const { pages } = await openArticle(ADMIN, parent, [], undefined, [
+        child,
+      ]);
+      const dialog = page.getByRole('dialog', {
+        name: 'Delete “Bureau Guide”?',
+      });
+      await openMenu();
+      await userEvent.click(menuItem('Delete article'));
+
+      await expect
+        .element(dialog)
+        .toHaveTextContent(
+          'This also deletes its sub-article. It moves to Archive'
+        );
+
+      await userEvent.keyboard('{Escape}');
+
+      await expect.element(dialog).not.toBeInTheDocument();
+      expect(pages.deletes).toHaveLength(0);
+
+      await openMenu();
+      await userEvent.click(menuItem('Delete article'));
+      await userEvent.click(dialog.getByRole('button', { name: 'Delete' }));
+
+      await expect
+        .poll(() => window.location.pathname)
+        .toBe('/context-center/articles');
+      expect(pages.current(parent.id)?.deleted).toBe(true);
+      expect(pages.current(child.id)?.deleted).toBe(true);
+    });
+
+    test('an archived article says so, cannot be written in, and can be restored', async () => {
+      await openArticle(ADMIN, { ...ARTICLE, deleted: true });
+      const note = page.getByTestId('article-archived');
+
+      await expect
+        .element(note)
+        .toHaveTextContent('This article is in Archive');
+      await expect.element(social()).not.toBeInTheDocument();
+      await expect.element(body()).toHaveAttribute('contenteditable', 'false');
+
+      await userEvent.click(note.getByRole('button', { name: 'Restore' }));
+
+      await expect.element(social()).toBeVisible();
+      await expect.element(note).not.toBeInTheDocument();
+      await expect.element(body()).toHaveAttribute('contenteditable', 'true');
+    });
+  }
+);
+
+describe(
+  'Comments and suggestions on an article',
+  suiteTimeout(120_000),
+  () => {
+    beforeEach(() => localStorage.clear());
+
+    const REVIEWED = makeArticle(2, {
+      displayName: 'PII Handling',
+      description:
+        '<p>The share of open rows.</p><p>Withhold address.</p><p>Mask dob.</p>',
+      version: 0.5,
+    });
+    const ADDRESS = makeSuggestion(
+      1,
+      'Withhold address',
+      'Withhold any address'
+    );
+    const DOB = makeSuggestion(2, 'Mask dob', 'Mask dob and phone');
+    const COMMENT = makeComment(3, 'open rows', { message: 'Which rows?' });
+    const column = () => page.getByRole('complementary', { name: 'Comments' });
+    const card = (text: string) =>
+      column().getByRole('article').filter({ hasText: text });
+    const change = (text: string) =>
+      body().getByRole('insertion').filter({ hasText: text });
+
+    test('accepting beside the words changes only them, and undo puts the old words back', async () => {
+      const { drafts, reviewed } = await openArticle(ADMIN, REVIEWED, [
+        ADDRESS,
+        DOB,
+      ]);
+
+      await expect.element(change('Withhold any address')).toBeVisible();
+      await expect.element(column().getByText('2 changes')).toBeVisible();
+
+      await userEvent.click(
+        body().getByRole('button', { name: 'Accept' }).first()
+      );
+
+      await expect.poll(() => reviewed.decisions.length).toBe(1);
+      expect(reviewed.decisions[0].ids).toEqual([ADDRESS.id]);
+      expect(drafts.saves.at(-1)?.content).toBe(
+        '<p>The share of open rows.</p><p>Withhold any address.</p><p>Mask dob.</p>'
+      );
+
+      await userEvent.click(
+        card('Accepted by you').getByRole('button', { name: 'Undo' })
+      );
+
+      await expect.poll(() => reviewed.decisions.length).toBe(2);
+      expect(drafts.saves.at(-1)?.content).toContain(
+        '<p>Withhold address.</p>'
+      );
+      await expect.element(change('Withhold any address')).toBeVisible();
+
+      await networkIdle();
+    });
+
+    test('deciding on the open card goes on to the next change in the text', async () => {
+      const first = makeSuggestion(4, 'open rows', 'open, reportable rows');
+      const article = {
+        ...REVIEWED,
+        description: `<p>Rules.</p>${REVIEWED.description}`,
+      };
+      const { reviewed } = await openArticle(ADMIN, article, [
+        // Oldest first, as the server sends them; not the order of the text.
+        DOB,
+        first,
+        ADDRESS,
+      ]);
+      const summary = (text: string) =>
+        card(text).getByRole('button', { expanded: true });
+
+      await userEvent.click(change('open, reportable rows'));
+      await userEvent.click(
+        card('open, reportable rows').getByRole('button', { name: 'Accept' })
+      );
+
+      await expect.element(summary('Withhold any address')).toBeVisible();
+
+      await userEvent.click(
+        card('Withhold any address').getByRole('button', { name: 'Reject' })
+      );
+
+      await expect.element(summary('Mask dob and phone')).toBeVisible();
+      expect(reviewed.decisions.map(({ ids }) => ids)).toEqual([
+        [first.id],
+        [ADDRESS.id],
+      ]);
+
+      await networkIdle();
+    });
+
+    test('the undo shortcut takes back an accepted change', async () => {
+      const { drafts, reviewed } = await openArticle(ADMIN, REVIEWED, [
+        ADDRESS,
+      ]);
+
+      await userEvent.click(body().getByText('Mask dob.'));
+      await userEvent.click(body().getByRole('button', { name: 'Accept' }));
+
+      await expect.element(card('Accepted by you')).toBeVisible();
+
+      await userEvent.keyboard('{ControlOrMeta>}z{/ControlOrMeta}');
+
+      await expect.poll(() => reviewed.decisions.length).toBe(2);
+      expect(reviewed.decisions[1]).toMatchObject({
+        ids: [ADDRESS.id],
+        status: Status.Open,
+      });
+      expect(drafts.saves.at(-1)?.content).toContain(
+        '<p>Withhold address.</p>'
+      );
+      await expect.element(change('Withhold any address')).toBeVisible();
+
+      await networkIdle();
+    });
+
+    test('clicking marked words opens their card when the comments are closed', async () => {
+      await openArticle(ADMIN, REVIEWED, [ADDRESS]);
+      await userEvent.click(page.getByRole('button', { name: /^Comments/ }));
+
+      await expect.element(column()).not.toBeInTheDocument();
+
+      await userEvent.click(change('Withhold any address'));
+
+      await expect
+        .element(
+          card('Withhold any address').getByRole('button', { name: 'Reject' })
+        )
+        .toBeVisible();
+
+      await networkIdle();
+    });
+
+    test('accept all takes every open change in one step and leaves comments open', async () => {
+      const { drafts, reviewed } = await openArticle(ADMIN, REVIEWED, [
+        ADDRESS,
+        DOB,
+        COMMENT,
+      ]);
+      await userEvent.click(
+        column().getByRole('button', { name: 'Accept all' })
+      );
+
+      await expect.poll(() => reviewed.decisions.length).toBe(1);
+      expect(reviewed.decisions[0].ids).toEqual([ADDRESS.id, DOB.id]);
+      expect(drafts.saves.at(-1)?.content).toContain(
+        '<p>Withhold any address.</p><p>Mask dob and phone.</p>'
+      );
+      await expect.element(card('Which rows?')).toBeVisible();
+
+      await networkIdle();
+    });
+
+    test('rejecting leaves the text alone', async () => {
+      const { drafts, reviewed } = await openArticle(ADMIN, REVIEWED, [
+        ADDRESS,
+      ]);
+      await userEvent.click(body().getByRole('button', { name: 'Reject' }));
+
+      await expect.element(card('Rejected by you')).toBeVisible();
+      expect(reviewed.decisions[0].status).toBe('Rejected');
+      expect(drafts.saves).toHaveLength(0);
+      await expect.element(body()).toHaveTextContent('Withhold address.');
+
+      await networkIdle();
+    });
+
+    test('changes are decided in Editing and hidden in Viewing', async () => {
+      await openArticle(ADMIN, REVIEWED, [ADDRESS, COMMENT]);
+      const accept = () =>
+        page.getByRole('button', { name: /^Accept/ }).elements();
+
+      expect(accept()).not.toHaveLength(0);
+
+      await userEvent.selectOptions(mode(), 'suggesting');
+
+      await expect.element(column().getByText('1 change')).toBeVisible();
+      expect(accept()).toHaveLength(0);
+
+      await userEvent.selectOptions(mode(), 'viewing');
+
+      await expect
+        .poll(() => column().getByRole('article').elements())
+        .toHaveLength(1);
+      await expect.element(card('Which rows?')).toBeVisible();
+      expect(column().getByText('1 change').elements()).toHaveLength(0);
+    });
+
+    test('a reader resolves the comments they wrote and no others', async () => {
+      const mine = makeComment(4, 'Mask dob', {
+        author: { ...DENIED_EVERY_OPERATION.user, type: 'user' },
+        message: 'Is this still true?',
+      });
+      await openArticle(DENIED_EVERY_OPERATION, REVIEWED, [COMMENT, mine]);
+      const resolve = column().getByRole('button', { name: 'Resolve' });
+      await userEvent.click(column().getByText('Which rows?'));
+
+      await expect
+        .element(column().getByRole('textbox', { name: 'Reply' }))
+        .toBeVisible();
+      expect(resolve.elements()).toHaveLength(0);
+
+      await userEvent.click(column().getByText('Is this still true?'));
+
+      await expect.element(resolve).toBeVisible();
+
+      await networkIdle();
+    });
+
+    test('a comment on selected words shows beside them and in the text', async () => {
+      const { reviewed } = await openArticle(ADMIN, REVIEWED);
+      await userEvent.tripleClick(body().getByText('Mask dob.'));
+      await userEvent.click(
+        page
+          .getByRole('toolbar', { name: 'Selected text' })
+          .getByRole('button', { name: 'Comment' })
+      );
+      await userEvent.fill(
+        column().getByRole('textbox', { name: 'Add a comment' }),
+        'Phone too?'
+      );
+      await userEvent.click(column().getByRole('button', { name: 'Comment' }));
+
+      await expect.element(card('Phone too?')).toBeVisible();
+      expect(reviewed.creates).toHaveLength(1);
+      expect(reviewed.creates[0]).toMatchObject({
+        kind: 'Comment',
+        message: 'Phone too?',
+      });
+
+      await networkIdle();
+    });
+
+    test('the agent answers a request with a suggestion people can accept', async () => {
+      const { drafts, reviewed } = await openArticle(
+        ADMIN,
+        REVIEWED,
+        [],
+        serveAgent
+      );
+      await userEvent.tripleClick(body().getByText('Mask dob.'));
+      await userEvent.click(
+        page
+          .getByRole('toolbar', { name: 'Selected text' })
+          .getByRole('button', { name: 'Ask agent' })
+      );
+      await userEvent.fill(
+        column().getByRole('textbox', { name: 'Ask an agent' }),
+        'Say it in full'
+      );
+      await userEvent.click(column().getByRole('button', { name: 'Ask' }));
+
+      await expect
+        .element(card('@Governance Agent Say it in full'))
+        .toBeVisible();
+      await expect.element(change('agent words')).toBeVisible();
+
+      await userEvent.click(
+        card('agent words').getByRole('button', { name: 'agent words' })
+      );
+
+      await expect.element(card('The agent says why.')).toBeVisible();
+      expect(reviewed.creates).toHaveLength(1);
+      expect(drafts.saves).toHaveLength(0);
+
+      await networkIdle();
+    });
+
+    test('no agent is offered where no AI model is configured', async () => {
+      await openArticle(ADMIN, REVIEWED);
+      await userEvent.tripleClick(body().getByText('Mask dob.'));
+      const toolbar = page.getByRole('toolbar', { name: 'Selected text' });
+
+      await expect
+        .element(toolbar.getByRole('button', { name: 'Suggest' }))
+        .toBeVisible();
+      await expect
+        .element(toolbar.getByRole('button', { name: 'Ask agent' }))
+        .not.toBeInTheDocument();
+    });
+
+    test('a comment follows its words when text is added before them', async () => {
+      const { drafts } = await openArticle(ADMIN, REVIEWED, [
+        makeComment(4, 'dob', { message: 'Year only' }),
+      ]);
+      await userEvent.click(body().getByText('Mask dob.'));
+      await userEvent.keyboard('{Home}Never show dob. ');
+
+      await expect
+        .poll(() => drafts.saves.length, AUTOSAVE_WAIT)
+        .toBeGreaterThan(0);
+      expect(drafts.saves.at(-1)?.movedReviews).toEqual([
+        expect.objectContaining({
+          anchor: expect.objectContaining({
+            quote: 'dob',
+            prefix: expect.stringMatching(/Never show dob\. Mask $/),
+          }),
+        }),
+      ]);
+
+      await networkIdle();
+    });
+
+    test('someone without edit rights can suggest but not accept or reject', async () => {
+      await openArticle(DENIED_EVERY_OPERATION, REVIEWED, [ADDRESS]);
+      await userEvent.selectOptions(mode(), 'suggesting');
+
+      await expect.element(change('Withhold any address')).toBeVisible();
+      expect(
+        page.getByRole('button', { name: /^(Accept|Reject)/ }).elements()
+      ).toHaveLength(0);
+
+      await userEvent.tripleClick(body().getByText('Mask dob.'));
+
+      await expect
+        .element(page.getByRole('button', { name: 'Suggest', exact: true }))
+        .toBeVisible();
+    });
+
+    test('a refused accept leaves the text as it was', async () => {
+      const { drafts, reviewed } = await openArticle(ADMIN, REVIEWED, [
+        ADDRESS,
+      ]);
+      reviewed.refuseDecisions();
+      await userEvent.click(body().getByRole('button', { name: 'Accept' }));
+
+      await expect.poll(reviewed.getFailedCount).toBe(1);
+      await expect.element(change('Withhold any address')).toBeVisible();
+      expect(body().getByRole('deletion').element().textContent).toBe(
+        'Withhold address'
+      );
+      expect(drafts.saves).toHaveLength(0);
+
+      await networkIdle();
+    });
+
+    describe('Suggesting mode', () => {
+      const openSuggesting = async () => {
+        const servers = await openArticle(ADMIN, REVIEWED);
+        await userEvent.selectOptions(mode(), 'suggesting');
+
+        return servers;
+      };
+      const putCursorAfter = async (text: string) => {
+        await userEvent.click(body().getByText(text));
+        await userEvent.keyboard('{End}');
+      };
+      const leave = () =>
+        userEvent.click(body().getByText('Withhold address.'));
+      const cards = () => column().getByRole('article').elements();
+
+      test('typing suggests new words and leaves the approved text alone', async () => {
+        const { drafts, reviewed } = await openSuggesting();
+        await putCursorAfter('Mask dob.');
+        await userEvent.keyboard(' Phone too.');
+
+        await expect.element(change('Phone too.')).toBeVisible();
+        expect(reviewed.creates).toHaveLength(0);
+
+        await leave();
+
+        await expect.poll(() => reviewed.creates.length).toBe(1);
+        expect(reviewed.creates[0]).toMatchObject({
+          kind: 'Suggestion',
+          anchor: { quote: '', prefix: expect.stringMatching(/Mask dob\.$/) },
+          replacement: ' Phone too.',
+        });
+        await expect.poll(() => cards().length).toBe(1);
+        expect(drafts.saves).toHaveLength(0);
+
+        await networkIdle();
+      });
+
+      test('the space under the text goes on after the last words', async () => {
+        const { drafts, reviewed } = await openSuggesting();
+        await userEvent.click(
+          page.getByRole('button', { name: /^Click to keep writing/ })
+        );
+        await userEvent.keyboard(' Phone too.');
+        await leave();
+
+        await expect.poll(() => reviewed.creates.length).toBe(1);
+        expect(reviewed.creates[0]).toMatchObject({
+          anchor: { quote: '', prefix: expect.stringMatching(/Mask dob\.$/) },
+          replacement: ' Phone too.',
+        });
+        expect(drafts.saves).toHaveLength(0);
+
+        await networkIdle();
+      });
+
+      test('typing over erased words suggests one replacement', async () => {
+        const { reviewed } = await openSuggesting();
+        await putCursorAfter('Mask dob.');
+        await userEvent.keyboard(`${'{Backspace}'.repeat(4)}year`);
+
+        await expect
+          .element(body().getByRole('deletion'))
+          .toHaveTextContent('dob.');
+
+        await leave();
+
+        await expect.poll(() => reviewed.creates.length).toBe(1);
+        expect(reviewed.creates[0]).toMatchObject({
+          anchor: { quote: 'dob.' },
+          replacement: 'year',
+        });
+
+        await networkIdle();
+      });
+
+      test('shortcuts, new lines and Markdown rules do not change the text', async () => {
+        const { drafts, reviewed } = await openSuggesting();
+        await userEvent.tripleClick(body().getByText('Mask dob.'));
+        await userEvent.keyboard('{ControlOrMeta>}b{/ControlOrMeta}{Enter}');
+        await leave();
+
+        expect(body().element().querySelector('strong')).toBeNull();
+        expect(body().getByRole('paragraph').elements()).toHaveLength(3);
+        expect(drafts.saves).toHaveLength(0);
+        expect(reviewed.creates).toHaveLength(0);
+
+        await networkIdle();
+      });
+
+      test('a suggestion written offline stays and is sent once when the connection is back', async () => {
+        const { reviewed } = await openSuggesting();
+        reviewed.setOffline(true);
+        await putCursorAfter('Mask dob.');
+        await userEvent.keyboard(' Phone too.');
+        await leave();
+
+        await expect.poll(reviewed.getFailedCount).toBe(1);
+        await expect.element(change('Phone too.')).toBeVisible();
+
+        reviewed.setOffline(false);
+        globalThis.dispatchEvent(new Event('online'));
+
+        await expect.poll(() => reviewed.creates.length).toBe(1);
+        expect(reviewed.creates[0].replacement).toBe(' Phone too.');
+        await expect.poll(() => cards().length).toBe(1);
+
+        await networkIdle();
+
+        expect(reviewed.creates).toHaveLength(1);
+      });
+    });
+  }
+);

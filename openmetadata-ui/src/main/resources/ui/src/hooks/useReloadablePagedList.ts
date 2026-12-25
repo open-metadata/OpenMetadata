@@ -34,10 +34,18 @@ export const useReloadablePagedList = <T extends { id: string }>(
     [items, removedIds]
   );
 
-  /** Reads the list again; `removed` are the rows that no longer belong in it. */
+  /**
+   * Reads the list again; `removed` are the rows that no longer belong in it, `returned` the ones
+   * that do again.
+   */
   const reload = useCallback(
-    (removed: string[] = []) => {
-      setRemovedIds((current) => new Set([...current, ...removed]));
+    (removed: string[] = [], returned: string[] = []) => {
+      setRemovedIds(
+        (current) =>
+          new Set(
+            [...current, ...removed].filter((id) => !returned.includes(id))
+          )
+      );
       const isPageEmptied =
         removed.length > 0 && rows.every(({ id }) => removed.includes(id));
 

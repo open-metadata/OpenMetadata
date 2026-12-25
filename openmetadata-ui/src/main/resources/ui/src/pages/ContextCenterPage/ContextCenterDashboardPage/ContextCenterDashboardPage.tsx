@@ -147,8 +147,12 @@ const ContextCenterDashboardPage: FC = () => {
   );
 
   const handleCreateArticle = useCallback(async () => {
-    await createArticleKnowledgePage(currentUser?.id ?? '', navigate);
-  }, [currentUser, navigate]);
+    if (isAiMode) {
+      navigate(contextCenterClassBase.getNewArticlePath());
+    } else {
+      await createArticleKnowledgePage(currentUser?.id ?? '', navigate);
+    }
+  }, [currentUser, isAiMode, navigate]);
 
   const handleAddQuickLink = useCallback(
     async (formData: QuickLinkFormModalFormData) => {

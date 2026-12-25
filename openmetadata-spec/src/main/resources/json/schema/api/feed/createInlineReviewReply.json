@@ -1,0 +1,18 @@
+{
+  "$id": "https://open-metadata.org/schema/api/feed/createInlineReviewReply.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CreateInlineReviewReply",
+  "description": "Reply to a comment or suggestion.",
+  "javaType": "org.openmetadata.schema.api.feed.CreateInlineReviewReply",
+  "type": "object",
+  "properties": {
+    "message": {
+      "description": "The reply.",
+      "$ref": "../../type/basic.json#/definitions/nonBlankMarkdown"
+    }
+  },
+  "required": [
+    "message"
+  ],
+  "additionalProperties": false
+}

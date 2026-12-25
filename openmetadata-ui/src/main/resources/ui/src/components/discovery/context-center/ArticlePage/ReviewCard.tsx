@@ -1,0 +1,259 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+import {
+  ArticleCheck,
+  ArticleClose,
+  ArticleEvidence,
+} from '@openmetadata/ui-core-components/icons';
+import classNames from 'classnames';
+import { FC, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import {
+  InlineReview,
+  Kind,
+  Status,
+} from '../../../../generated/entity/feed/inlineReview';
+import { useApplicationStore } from '../../../../hooks/useApplicationStore';
+import {
+  ARTICLE_BUTTON,
+  ARTICLE_MARK,
+  ARTICLE_STYLES,
+  REVIEW_STYLES,
+} from './ArticlePage.styles';
+import ReviewAuthor from './ReviewAuthor';
+import { TYPING_ID } from './reviewMarks';
+
+export interface ReviewActions {
+  onSelect: (id: string) => void;
+  onAccept: (ids: string[]) => void;
+  onReject: (id: string) => void;
+  onResolve: (id: string) => void;
+  /** Resolves to whether the reply was stored. */
+  onReply: (id: string, message: string) => Promise<boolean>;
+  onUndo: (reviews: InlineReview[]) => void;
+}
+
+interface ReviewCardProps extends ReviewActions {
+  review: InlineReview;
+  isSelected: boolean;
+  /** Whether changes can be accepted and rejected now. */
+  canDecide: boolean;
+  /** An editor closes every comment, anyone else their own. */
+  isEditor: boolean;
+}
+
+const DECIDED_LABEL_KEYS: Record<Exclude<Status, Status.Open>, string> = {
+  [Status.Accepted]: 'message.accepted-by-you',
+  [Status.Rejected]: 'message.rejected-by-you',
+  [Status.Resolved]: 'message.resolved-by-you',
+};
+
+const DecidedReview: FC<Pick<ReviewCardProps, 'onUndo' | 'review'>> = ({
+  review,
+  onUndo,
+}) => {
+  const { t } = useTranslation();
+
+  return (
+    <div
+      className={classNames(
+        ARTICLE_STYLES.meta,
+        'tw:flex tw:items-center tw:gap-2 tw:text-[13px]/[19.5px]'
+      )}>
+      <ArticleCheck size={15} />
+      <span className="tw:min-w-0 tw:truncate">
+        {t(
+          DECIDED_LABEL_KEYS[review.status as keyof typeof DECIDED_LABEL_KEYS]
+        )}
+      </span>
+      <button
+        className={classNames(ARTICLE_STYLES.textButton, REVIEW_STYLES.undo)}
+        type="button"
+        onClick={() => onUndo([review])}>
+        {t('label.undo')}
+      </button>
+    </div>
+  );
+};
+
+const ReviewReply: FC<
+  Pick<ReviewCardProps, 'isEditor' | 'onReply' | 'onResolve' | 'review'>
+> = ({ review, isEditor, onReply, onResolve }) => {
+  const { t } = useTranslation();
+  const currentUser = useApplicationStore((state) => state.currentUser);
+  const [message, setMessage] = useState('');
+  const [isSending, setIsSending] = useState(false);
+  const canResolve =
+    review.kind === Kind.Comment &&
+    (isEditor || review.author.id === currentUser?.id);
+
+  const send = async () => {
+    setIsSending(true);
+    if (await onReply(review.id, message.trim())) {
+      setMessage('');
+    }
+    setIsSending(false);
+  };
+
+  return (
+    <div className="tw:mt-[11px]">
+      <textarea
+        aria-label={t('label.reply')}
+        className={REVIEW_STYLES.input}
+        placeholder={t('label.reply')}
+        rows={1}
+        value={message}
+        onChange={(event) => setMessage(event.target.value)}
+      />
+      <div className="tw:mt-2 tw:flex tw:items-center tw:gap-2">
+        <button
+          className={ARTICLE_BUTTON.neutralSmall}
+          disabled={isSending || !message.trim()}
+          type="button"
+          onClick={send}>
+          {t('label.reply')}
+        </button>
+        {canResolve && (
+          <button
+            className={classNames(ARTICLE_BUTTON.neutralSmall, 'tw:ml-auto')}
+            type="button"
+            onClick={() => onResolve(review.id)}>
+            <ArticleCheck size={15} />
+            {t('label.resolve')}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};
+
+/** What a selected card adds: the reason, the replies, and what can be done. */
+const ReviewThread: FC<
+  Omit<ReviewCardProps, 'isSelected' | 'onSelect' | 'onUndo'>
+> = ({
+  review,
+  canDecide,
+  isEditor,
+  onAccept,
+  onReject,
+  onReply,
+  onResolve,
+}) => {
+  const { t } = useTranslation();
+  const isSuggestion = review.kind === Kind.Suggestion;
+
+  return (
+    <>
+      {isSuggestion && review.message && (
+        <p className={classNames(ARTICLE_STYLES.paragraph, 'tw:mt-2')}>
+          {review.message}
+        </p>
+      )}
+      {review.evidence && (
+        <div className={REVIEW_STYLES.evidence}>
+          <ArticleEvidence className="tw:flex-none" size={14} />
+          <span className="tw:wrap-anywhere">{review.evidence}</span>
+        </div>
+      )}
+      {review.replies?.map((reply) => (
+        <div className={REVIEW_STYLES.reply} key={reply.id}>
+          <ReviewAuthor
+            author={reply.author}
+            createdAt={reply.createdAt}
+            isAgent={false}
+          />
+          <p className={ARTICLE_STYLES.paragraph}>{reply.message}</p>
+        </div>
+      ))}
+      {isSuggestion && canDecide && (
+        <div className="tw:mt-[11px] tw:flex tw:items-center tw:gap-2">
+          <button
+            className={ARTICLE_BUTTON.mainSmall}
+            type="button"
+            onClick={() => onAccept([review.id])}>
+            <ArticleCheck size={15} />
+            {t('label.accept')}
+          </button>
+          <button
+            className={ARTICLE_BUTTON.neutralSmall}
+            type="button"
+            onClick={() => onReject(review.id)}>
+            <ArticleClose size={15} />
+            {t('label.reject')}
+          </button>
+        </div>
+      )}
+      {/* The server takes replies once it has the suggestion. */}
+      {review.id !== TYPING_ID && (
+        <ReviewReply
+          isEditor={isEditor}
+          review={review}
+          onReply={onReply}
+          onResolve={onResolve}
+        />
+      )}
+    </>
+  );
+};
+
+const ReviewCard: FC<ReviewCardProps> = ({
+  review,
+  isSelected,
+  onSelect,
+  onUndo,
+  ...thread
+}) => {
+  const { t } = useTranslation();
+  const replyCount = review.replies?.length ?? 0;
+
+  if (review.status !== Status.Open) {
+    return <DecidedReview review={review} onUndo={onUndo} />;
+  }
+
+  return (
+    <>
+      <ReviewAuthor
+        author={review.author}
+        createdAt={review.createdAt}
+        isAgent={Boolean(review.byAgent)}
+      />
+      <button
+        aria-expanded={isSelected}
+        className={REVIEW_STYLES.summary}
+        type="button"
+        onClick={() => onSelect(review.id)}>
+        {review.kind === Kind.Suggestion ? (
+          <span className="tw:text-[14px]/[1.55] tw:wrap-anywhere">
+            {review.anchor.quote && (
+              <del className={ARTICLE_MARK.removed}>{review.anchor.quote}</del>
+            )}{' '}
+            {review.replacement && (
+              <ins className={ARTICLE_MARK.added}>{review.replacement}</ins>
+            )}
+          </span>
+        ) : (
+          <span className={ARTICLE_STYLES.paragraph}>{review.message}</span>
+        )}
+      </button>
+      {!isSelected && replyCount > 0 && (
+        <div className={classNames(ARTICLE_STYLES.meta, 'tw:mt-[7px]')}>
+          {t('label.reply-with-count', { count: replyCount })}
+        </div>
+      )}
+      {isSelected && <ReviewThread review={review} {...thread} />}
+    </>
+  );
+};
+
+export default ReviewCard;

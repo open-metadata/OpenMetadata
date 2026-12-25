@@ -105,7 +105,9 @@ export const updateKnowledgeCenterRecentViewed = (
   }
 };
 
-export const removeFromKnowledgeCenterRecentViewed = (pageId: string) => {
+const keepInRecentViewed = (
+  isKept: (page: RecentViewedKnowledgePage) => boolean
+) => {
   const { currentUser } = useApplicationStore.getState();
   const recentlyViewed = get(
     usePersistentStorage.getState().preferences,
@@ -113,10 +115,15 @@ export const removeFromKnowledgeCenterRecentViewed = (pageId: string) => {
     []
   ) as RecentlyViewedQuickLinks['data'];
 
-  updateKnowledgeCenterRecentViewed(
-    recentlyViewed.filter(({ id }) => id !== pageId)
-  );
+  updateKnowledgeCenterRecentViewed(recentlyViewed.filter(isKept));
 };
+
+export const removeFromKnowledgeCenterRecentViewed = (pageId: string) =>
+  keepInRecentViewed(({ id }) => id !== pageId);
+
+/** Drops a page the user may no longer open, whose name the list would otherwise keep showing. */
+export const removeBlockedPageFromRecentViewed = (fqn: string) =>
+  keepInRecentViewed(({ fullyQualifiedName }) => fullyQualifiedName !== fqn);
 
 export const getLink = (knowledgePage: KnowledgePage, testIdPrefix: string) => {
   const isQuickLink = knowledgePage.pageType === PageType.QUICK_LINK;

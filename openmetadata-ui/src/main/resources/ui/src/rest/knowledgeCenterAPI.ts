@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { CreateAccessRequest } from '../generated/api/feed/createAccessRequest';
 import { AxiosResponse } from 'axios';
 import { Operation } from 'fast-json-patch';
 import { PagingResponse } from 'Models';
@@ -30,12 +31,11 @@ import {
   getArticlesScopeFilter,
   PageLevelScope,
 } from '../utils/ContextCenterMenuUtils';
+import { getEncodedFqn } from '../utils/StringUtils';
 import APIClient from './axiosClient';
-import { postAggregateFieldOptions } from './miscAPI';
 import { searchQuery } from './searchAPI';
 
 const CONTEXT_CENTER_PAGES_PATH = '/contextCenter/pages';
-const PAGE_DOMAIN_FIELD = 'domains.fullyQualifiedName';
 
 export interface KnowledgePageHierarchyParams {
   parent?: string;
@@ -250,10 +250,6 @@ export const getPageHierarchy = async (
 export interface PageTreeLevelParams {
   /** Fully qualified name of the page whose children are listed. */
   parent?: string;
-  /** Lists the top-level pages of this domain. */
-  domain?: string;
-  /** Lists the top-level pages that have no domain. */
-  withoutDomain?: boolean;
   pageType?: PageType;
   offset?: number;
   limit?: number;
@@ -282,10 +278,6 @@ export const getPageHierarchyFromES = (
   activeFqn?: string
 ) => getPageTreeLevel({ parent, pageType, offset, limit, activeFqn });
 
-// A person rarely holds more domains than this; the tree lists the first ones and the list page
-// filters by any other.
-export const PAGE_DOMAIN_AGGREGATION_SIZE = 100;
-
 /** How many articles and quick links a level of the menu leads to, counting nested ones. */
 export const getArticleCount = async (
   scope: PageLevelScope
@@ -302,16 +294,11 @@ export const getArticleCount = async (
   return hits.total.value;
 };
 
-/** Fully qualified names of the domains that hold at least one page the caller may read. */
-export const getPageDomainFqns = async (): Promise<string[]> => {
-  const response = await postAggregateFieldOptions({
-    index: SearchIndex.KNOWLEDGE_PAGE_INDEX,
-    fieldName: PAGE_DOMAIN_FIELD,
-    fieldValue: '',
-    size: PAGE_DOMAIN_AGGREGATION_SIZE,
-  });
-  const buckets: { key: string }[] =
-    response.data.aggregations?.[`sterms#${PAGE_DOMAIN_FIELD}`]?.buckets ?? [];
-
-  return buckets.map((bucket) => bucket.key).sort((a, b) => a.localeCompare(b));
+/** Asks the owners of an article the caller can't open; the answer never says whether it exists. */
+export const requestArticleAccess = async (fqn: string, reason: string) => {
+  const request: CreateAccessRequest = { reason };
+  await APIClient.post(
+    `${CONTEXT_CENTER_PAGES_PATH}/name/${getEncodedFqn(fqn)}/accessRequests`,
+    request
+  );
 };
