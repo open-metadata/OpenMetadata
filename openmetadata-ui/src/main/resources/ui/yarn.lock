@@ -10730,12 +10730,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"eslint-plugin-jest-formatting@npm:^3.1.0":
-  version: 3.1.0
-  resolution: "eslint-plugin-jest-formatting@npm:3.1.0"
+"eslint-plugin-jest-formatting@npm:^4.0.0":
+  version: 4.0.0
+  resolution: "eslint-plugin-jest-formatting@npm:4.0.0"
   peerDependencies:
-    eslint: ">=0.8.0"
-  checksum: 10c0/fac94186abdfbb4059134171835fdce7941b09e3c0b6cab17661c2a2d6a80fc9452f476f0fe2062c524e08f9ff61cf1d669f7c6f7216db85016d2aeff701cbd6
+    eslint: ^8.0.0 || ^9.0.0 || ^10.0.0
+  checksum: 10c0/d7fa76eb6300ea4ad2f86b163d124e1a2463aa12230656e0c41b46d5c01eed74a336ed334050fdb68fb412249bc89662570494237b517b8f7972f0b97aa740e6
   languageName: node
   linkType: hard
 
@@ -15341,7 +15341,7 @@ __metadata:
     eslint-config-prettier: "npm:^9.1.0"
     eslint-plugin-i18next: "npm:^6.1.5"
     eslint-plugin-jest: "npm:^29.18.2"
-    eslint-plugin-jest-formatting: "npm:^3.1.0"
+    eslint-plugin-jest-formatting: "npm:^4.0.0"
     eslint-plugin-jsonc: "npm:^3.4.2"
     eslint-plugin-jsx-a11y: "npm:^6.10.2"
     eslint-plugin-playwright: "npm:^2.12.3"
