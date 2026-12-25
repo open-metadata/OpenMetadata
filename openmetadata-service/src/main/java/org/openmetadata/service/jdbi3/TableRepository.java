@@ -2798,7 +2798,7 @@ public class TableRepository extends EntityRepository<Table> {
           updatedConstraints,
           added,
           deleted,
-          EntityUtil.tableConstraintMatch);
+          EntityUtil.tableConstraintStateMatch);
 
       // manage table ER relationship based on table constraints
       addConstraintRelationship(origTable, added);
