@@ -1297,7 +1297,7 @@
       </build>
     </profile>
 
-    <!-- Scale + benchmark tests (@Tag("scale")). Excluded from PR runs by the
+    <!-- Every test tagged scale (TestLane.SCALE). Excluded from PR runs by the
          default failsafe config; nightly runs invoke `mvn verify -P scale-it`. -->
     <profile>
       <id>scale-it</id>
@@ -1319,14 +1319,9 @@
                   <reuseForks>true</reuseForks>
                   <argLine>@{argLine} -Xmx4096m -XX:+UseG1GC</argLine>
                   <includes>
-                    <include>**/tests/search/scale/*IT.java</include>
-                    <include>**/tests/security/scale/*IT.java</include>
-                    <include>**/tests/dataquality/scale/*IT.java</include>
-                    <include>**/tests/csv/scale/*IT.java</include>
-                    <include>**/tests/LineageCountVisibilityIT.java</include>
-                    <include>**/tests/OntologyCheckReconcileCostIT.java</include>
+                    <include>**/*IT.java</include>
                   </includes>
-                  <includedGroups>scale</includedGroups>
+                  <groups>scale</groups>
                   <systemPropertyVariables>
                     <junit.jupiter.extensions.autodetection.enabled>true</junit.jupiter.extensions.autodetection.enabled>
                     <junit.jupiter.execution.parallel.enabled>false</junit.jupiter.execution.parallel.enabled>

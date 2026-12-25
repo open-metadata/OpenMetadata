@@ -1,9 +1,9 @@
 # Exclusive integration tests run in the serial lane
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-08 (initial); v2 2026-12-15 (search-it selected by `TestTags.SEARCH_CLUSTER`, not by folder); v3 2026-12-20 (the constants class `TestTags` is renamed `TestLane`); v4 2026-12-20 (lanes are split into shards sized by a time budget; the no-shards rule is withdrawn); v5 2026-12-21 (an RDF class that needs exclusive access is tagged `serial` too and runs first, one at a time, in its `rdf` shard; no class keeps `@Isolated`)
+- **Revisions:** v1 2026-12-08 (initial); v2 2026-12-15 (search-it selected by `TestTags.SEARCH_CLUSTER`, not by folder); v3 2026-12-20 (the constants class `TestTags` is renamed `TestLane`); v4 2026-12-20 (lanes are split into shards sized by a time budget; the no-shards rule is withdrawn); v5 2026-12-21 (an RDF class that needs exclusive access is tagged `serial` too and runs first, one at a time, in its `rdf` shard; no class keeps `@Isolated`); v6 2026-12-25 (every test tagged `scale` runs nightly, selected by the tag)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** reviewer (`REVIEW.md`, "Flaky by construction"); the tag filters in the IT pom: `integrationTests.parallelExcludedGroups` on every `parallel-tests` execution, `integrationTests.isolatedGroups` on every `isolated-tests` execution and `groups` on the `search-it` execution
+- **Guard:** reviewer (`REVIEW.md`, "Flaky by construction"); the tag filters in the IT pom: `integrationTests.parallelExcludedGroups` on every `parallel-tests` execution, `integrationTests.isolatedGroups` on every `isolated-tests` execution and `groups` on the `search-it` and `scale-it` executions
 - **Related:** #39679, ADR:2026-11-24-backend-ci-gates-integration-lanes-behind-unit-tests-and-builds-once, ADR:2026-12-19-java-it-consolidates-to-two-profiles-with-measured-time-sharding, ADR:2026-12-20-java-it-shard-counts-follow-a-time-budget-and-refreshed-timings
 
 ## Context
@@ -24,9 +24,10 @@ repeated in 8 Maven profiles, and two classes had drifted into two lanes.
   the exception by losing the tag, not by moving package. They run one class at a time, so they
   carry no `@Isolated`.
 - **Benchmarks are not integration tests.** Benchmark, scale and load tests measure; they never
-  gate a merge. They move to their own module, `openmetadata-benchmarks`, and run on demand. Until
-  that module and its workflow exist they carry `TestTags.BENCHMARK`, `SCALE` or `LOAD` on the
-  class, no lane runs them automatically, and running one means selecting its tag by hand.
+  gate a merge. They move to their own module, `openmetadata-benchmarks`. Until that module and its
+  workflow exist they carry `TestLane.BENCHMARK`, `SCALE` or `LOAD` on the class. The nightly runs
+  every test tagged `scale`: the `scale-it` profile selects by the tag, never by a class list, so a
+  new scale test needs no workflow change. Benchmark and load tests run on demand, by their tag.
 - **A lane is chosen by a class-level JUnit tag** from `org.openmetadata.it.util.TestTags`, never
   a method-level one and never a class list. A class that needs exclusive access is tagged
   `@Tag(TestTags.SERIAL)`, and its Javadoc names the shared state it touches and why it cannot be
