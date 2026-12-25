@@ -14,7 +14,10 @@
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import { KnowledgePage } from '../../../../interface/knowledge-center.interface';
+import {
+  KnowledgePage,
+  PageType,
+} from '../../../../interface/knowledge-center.interface';
 import { serveShellChrome } from '../../../../test/browser/app-mode/appMode';
 import {
   makeArticle,
@@ -42,6 +45,7 @@ const OLD_RATES = makeArticle(3, {
 });
 
 const archive = () => page.getByTestId('archived-articles');
+const emptyList = () => page.getByTestId('empty-list');
 const row = ({ id }: KnowledgePage) =>
   page.getByTestId(`archived-article-${id}`);
 
@@ -98,6 +102,23 @@ describe('Archived articles', suiteTimeout(120_000), () => {
     expect(server.current(OLD_RATES.id)).toBeDefined();
   });
 
+  test('a quick link can be archived and restored too', async () => {
+    const link = makeArticle(4, {
+      deleted: true,
+      displayName: 'Bureau portal',
+      page: { url: 'https://bureau.example' },
+      pageType: PageType.QUICK_LINK,
+    });
+    const server = await openArchive([link]);
+
+    await expect.element(row(link)).toHaveTextContent('Bureau portal');
+
+    await userEvent.click(row(link).getByTestId('restore-article'));
+
+    await expect.element(row(link)).not.toBeInTheDocument();
+    expect(server.current(link.id)?.deleted).toBe(false);
+  });
+
   test('searches the archive', async () => {
     await openArchive([LIVE, OLD_RULES, OLD_RATES]);
     await userEvent.type(
@@ -106,6 +127,24 @@ describe('Archived articles', suiteTimeout(120_000), () => {
     );
 
     await expect.element(row(OLD_RATES)).not.toBeInTheDocument();
+    await expect.element(row(OLD_RULES)).toBeVisible();
+  });
+
+  test('a search of the archive without results can be cleared', async () => {
+    await openArchive([OLD_RULES]);
+    await userEvent.fill(
+      archive().getByRole('textbox', { name: 'Search archive' }),
+      'nowhere'
+    );
+
+    await expect
+      .element(emptyList())
+      .toHaveTextContent('No archived articles match “nowhere”');
+
+    await userEvent.click(
+      emptyList().getByRole('button', { name: 'Clear search' })
+    );
+
     await expect.element(row(OLD_RULES)).toBeVisible();
   });
 
@@ -124,6 +163,6 @@ describe('Archived articles', suiteTimeout(120_000), () => {
   test('says so when nothing is archived', async () => {
     await openArchive([LIVE]);
 
-    await expect.element(page.getByText('No archived items yet')).toBeVisible();
+    await expect.element(emptyList()).toHaveTextContent('Archive is empty');
   });
 });

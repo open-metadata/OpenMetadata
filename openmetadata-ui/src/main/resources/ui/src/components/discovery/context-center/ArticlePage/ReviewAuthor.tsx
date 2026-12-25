@@ -28,12 +28,14 @@ interface ReviewAuthorProps {
   author: EntityReference;
   isAgent: boolean;
   createdAt: number;
+  isOnArticle?: boolean;
 }
 
 const ReviewAuthor: FC<ReviewAuthorProps> = ({
   author,
   isAgent,
   createdAt,
+  isOnArticle = false,
 }) => {
   const { t } = useTranslation();
 
@@ -47,6 +49,7 @@ const ReviewAuthor: FC<ReviewAuthorProps> = ({
           ARTICLE_STYLES.meta,
           'tw:ml-auto tw:whitespace-nowrap'
         )}>
+        {isOnArticle && `${t('label.whole-article')} · `}
         {getShortRelativeTime(createdAt)}
       </span>
     </div>

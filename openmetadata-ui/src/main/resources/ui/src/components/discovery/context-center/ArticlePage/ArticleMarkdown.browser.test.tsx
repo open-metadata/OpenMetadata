@@ -142,6 +142,27 @@ describe('An article as Markdown', suiteTimeout(120_000), () => {
       .toBeVisible();
   });
 
+  test('leaving it again after a failure adds only the suggestion that is missing', async () => {
+    const { reviewed } = await open('<p>Mask the old date and name.</p>');
+    worker.use(
+      http.post('/api/v1/inlineReviews/page/:id', () => HttpResponse.error(), {
+        once: true,
+      })
+    );
+    await rewrite('old', '{--old--}{++full++}');
+    await rewrite('name', '{--name--}{++initials++}');
+    await userEvent.click(page.getByTestId('article-title'));
+
+    await expect.poll(() => reviewed.creates).toHaveLength(1);
+
+    await userEvent.click(source());
+    await userEvent.click(page.getByTestId('article-title'));
+
+    await expect
+      .poll(() => reviewed.creates.map(({ replacement }) => replacement).sort())
+      .toEqual(['full', 'initials']);
+  });
+
   test('a name in it is looked up in the catalog', async () => {
     worker.use(
       http.get('/api/v1/metrics/name/late_rate', () =>

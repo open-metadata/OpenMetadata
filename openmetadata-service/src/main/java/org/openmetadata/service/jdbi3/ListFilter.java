@@ -38,11 +38,9 @@ import org.openmetadata.service.util.FullyQualifiedName;
 public class ListFilter extends Filter<ListFilter> {
   public static final String PARENT_FOLDER_ID = "parentFolderId";
   public static final String ROOT_FOLDERS_ONLY = "rootFoldersOnly";
-  private static final String SUBFOLDER_CONDITION =
-      "(id %s (SELECT toId FROM entity_relationship WHERE %sfromEntity = 'folder' "
-          + "AND toEntity = 'folder' AND relation = "
-          + Relationship.CONTAINS.ordinal()
-          + "))";
+  private static final String IS_SUBFOLDER =
+      "fromEntity = 'folder' AND toEntity = 'folder' AND relation = "
+          + Relationship.CONTAINS.ordinal();
 
   /** The severity filter value for incidents with no severity. */
   public static final String NO_INCIDENT_SEVERITY = "none";
@@ -236,7 +234,7 @@ public class ListFilter extends Filter<ListFilter> {
     conditions.add(getSourceEntityCondition());
     conditions.add(getPrimaryEntityCondition());
     conditions.add(getFolderCondition());
-    conditions.add(getFolderLevelCondition());
+    conditions.add(getFolderLevelCondition(tableName));
     conditions.add(getAssetCondition());
     conditions.add(getOntologyIdCondition(tableName));
     conditions.add(getOntologyChangeSetStateCondition(tableName));
@@ -452,13 +450,20 @@ public class ListFilter extends Filter<ListFilter> {
   }
 
   /** One level of the folder tree: the folders inside a folder, or the ones inside none. */
-  private String getFolderLevelCondition() {
+  private String getFolderLevelCondition(String tableName) {
     String parentFolderId = queryParams.get(PARENT_FOLDER_ID);
     String condition = "";
     if (!nullOrEmpty(parentFolderId)) {
-      condition = String.format(SUBFOLDER_CONDITION, "IN", "fromId = :parentFolderId AND ");
+      condition =
+          "(id IN (SELECT toId FROM entity_relationship WHERE fromId = :parentFolderId AND "
+              + IS_SUBFOLDER
+              + "))";
     } else if (Boolean.parseBoolean(queryParams.get(ROOT_FOLDERS_ONLY))) {
-      condition = String.format(SUBFOLDER_CONDITION, "NOT IN", "");
+      String folderId = tableName == null ? "id" : tableName + ".id";
+      condition =
+          String.format(
+              "(NOT EXISTS (SELECT 1 FROM entity_relationship WHERE toId = %s AND %s))",
+              folderId, IS_SUBFOLDER);
     }
     return condition;
   }

@@ -374,7 +374,9 @@ public class SearchResource {
     final var filtered =
         SearchHitLineageFilter.filter(
             containerNames.redact(
-                filterTestCaseResponses(response, securityContext, request), securityContext),
+                filterTestCaseResponses(response, securityContext, request),
+                securityContext,
+                request.getSortFieldParam()),
             authorizer,
             securityContext,
             subject,
@@ -1053,14 +1055,25 @@ public class SearchResource {
   /** Bucket top hits return document sources, so what they name follows the caller's access. */
   private Response aggregateAsCallerMaySee(
       AggregationRequest aggregationRequest, SecurityContext securityContext) throws IOException {
+    containerNames.requireGroupable(
+        aggregationRequest.getFieldName(),
+        searchRepository.getEntityTypesForIndex(aggregationRequest.getIndex()),
+        securityContext);
     final SubjectContext subjectContext = getSubjectContext(securityContext);
     final SearchAccessDecision decision = SearchAccessDecision.capture();
+    final String sortField =
+        aggregationRequest.getTopHits() == null
+            ? null
+            : aggregationRequest.getTopHits().getSortField();
     return SearchHitLineageFilter.filter(
-        TestCaseSearchMasker.maskAggregation(
-            aggregationRequest,
-            authorizer,
+        containerNames.redact(
+            TestCaseSearchMasker.maskAggregation(
+                aggregationRequest,
+                authorizer,
+                securityContext,
+                new TestCaseSearchMasker.AggregationContext(searchRepository, subjectContext)),
             securityContext,
-            new TestCaseSearchMasker.AggregationContext(searchRepository, subjectContext)),
+            sortField),
         authorizer,
         securityContext,
         subjectContext,

@@ -14,7 +14,6 @@
 import { EntityType } from '../enums/entity.enum';
 import { SaveContentDraft } from '../generated/api/data/saveContentDraft';
 import { ContentDraft } from '../generated/type/contentDraft';
-import { KnowledgePage } from '../interface/knowledge-center.interface';
 import APIClient from './axiosClient';
 
 const getDraftPath = (entityType: EntityType, entityId: string) =>
@@ -49,7 +48,7 @@ export const publishContentDraft = async (
   entityId: string,
   revision: string
 ) => {
-  const response = await APIClient.post<KnowledgePage>(
+  const response = await APIClient.post<ContentDraft>(
     `${getDraftPath(entityType, entityId)}/publish`,
     { revision }
   );

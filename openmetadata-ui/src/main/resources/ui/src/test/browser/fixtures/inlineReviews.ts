@@ -65,8 +65,14 @@ export interface ReviewsServer {
   getFailedCount: () => number;
   /** Makes every write fail as it does without a connection. */
   setOffline: (isOffline: boolean) => void;
+  /** Keeps failing writes waiting for their failure until the returned function is called. */
+  holdFailures: () => () => void;
+  /** Answers every new comment and suggestion with this status. */
+  refuseCreates: (status: number) => void;
   /** Answers decisions the way the server does when the text changed in the meantime. */
   refuseDecisions: () => void;
+  /** Rejects one as another person would, without this page knowing; deciding it again is refused. */
+  rejectElsewhere: (id: string) => void;
 }
 
 /**
@@ -80,7 +86,10 @@ export const serveInlineReviews = (
 ): ReviewsServer => {
   let reviews = initial;
   let isOffline = false;
+  let failure = Promise.resolve();
   let isRefusing = false;
+  let createRefusal: number | undefined;
+  let decidedElsewhere: string | undefined;
   let failedCount = 0;
   const creates: CreateInlineReview[] = [];
   const decisions: DecideInlineReviews[] = [];
@@ -92,21 +101,36 @@ export const serveInlineReviews = (
     ),
     http.post(`${path}/:id/agentSuggestion`, ({ params }) => {
       const comment = reviews.find(({ id }) => id === params.id);
-      const suggestion: InlineReview = {
-        ...makeSuggestion(200, comment?.anchor.quote ?? '', 'agent words'),
-        byAgent: true,
-        message: 'The agent says why.',
-      };
-      reviews = [...reviews, suggestion];
+      const quote = comment?.anchor.quote;
+      const answer: InlineReview = quote
+        ? {
+            ...makeSuggestion(200, quote, 'agent words'),
+            byAgent: true,
+            message: 'The agent says why.',
+          }
+        : makeComment(200, '', {
+            byAgent: true,
+            message: 'The retention period is missing.',
+          });
+      reviews = [...reviews, answer];
 
-      return HttpResponse.json(suggestion, { status: 201 });
+      return HttpResponse.json([answer], { status: 201 });
     }),
     http.get(path, () => HttpResponse.json(reviews)),
     http.post(path, async ({ request }) => {
       if (isOffline) {
         failedCount += 1;
+        await failure;
 
         return HttpResponse.error();
+      }
+      if (createRefusal) {
+        failedCount += 1;
+
+        return HttpResponse.json(
+          { code: createRefusal, message: 'Not allowed' },
+          { status: createRefusal }
+        );
       }
       const create = (await request.json()) as CreateInlineReview;
       creates.push(create);
@@ -147,6 +171,20 @@ export const serveInlineReviews = (
         return HttpResponse.json({ code: 412 }, { status: 412 });
       }
       const decision = (await request.json()) as DecideInlineReviews;
+      const isDecided = reviews.some(
+        ({ id, status }) =>
+          decision.ids.includes(id) &&
+          id === decidedElsewhere &&
+          status !== Status.Open
+      );
+      if (isDecided) {
+        failedCount += 1;
+
+        return HttpResponse.json(
+          { code: 409, message: 'This was already decided' },
+          { status: 409 }
+        );
+      }
       decisions.push(decision);
       const draft = decision.draft && saveDraft(decision.draft);
       reviews = reviews.map((review) =>
@@ -168,6 +206,23 @@ export const serveInlineReviews = (
     getFailedCount: () => failedCount,
     setOffline: (next) => {
       isOffline = next;
+    },
+    holdFailures: () => {
+      let release = () => undefined as void;
+      failure = new Promise((resolve) => {
+        release = resolve;
+      });
+
+      return () => release();
+    },
+    refuseCreates: (status) => {
+      createRefusal = status;
+    },
+    rejectElsewhere: (id) => {
+      decidedElsewhere = id;
+      reviews = reviews.map((review) =>
+        review.id === id ? { ...review, status: Status.Rejected } : review
+      );
     },
     refuseDecisions: () => {
       isRefusing = true;

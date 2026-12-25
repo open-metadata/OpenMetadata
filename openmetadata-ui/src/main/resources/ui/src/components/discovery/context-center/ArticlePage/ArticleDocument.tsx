@@ -28,6 +28,7 @@ import { DraftSync } from './draftSync.utils';
 import ArticleSidePanel from './ArticleSidePanel';
 import EditorNotes from './EditorNotes';
 import ReviewColumn from './ReviewColumn';
+import { useArticleComment } from './useArticleComment';
 import { useArticleMode } from './useArticleMode';
 import { useArticlePanel } from './useArticlePanel';
 import { useArticleSocial } from './useArticleSocial';
@@ -94,6 +95,12 @@ const ArticleDocument: FC<ArticleDocumentProps> = ({
     [setPanel, showNow]
   );
 
+  const composeOnArticle = useArticleComment({
+    canComment: mode !== 'viewing' && !article.deleted,
+    start: composer.startOnArticle,
+    onPanelChange: handlePanelChange,
+  });
+
   const handleRestore = useCallback(() => {
     restore();
     setMode('editing');
@@ -129,6 +136,7 @@ const ArticleDocument: FC<ArticleDocumentProps> = ({
           savedAt: snapshot.savedAt,
         }}
         social={social}
+        onComposeOnArticle={composeOnArticle}
         onMaximizedChange={setIsMaximized}
         onModeChange={setMode}
         onPanelChange={handlePanelChange}
@@ -187,6 +195,7 @@ const ArticleDocument: FC<ArticleDocumentProps> = ({
               selectedId={reviewing.selectedId}
               onAccept={reviewing.accept}
               onCancelNew={composer.cancel}
+              onComposeOnArticle={composeOnArticle}
               onHideDecided={reviewing.hideDecided}
               onReject={reviewing.reject}
               onReply={reviewing.reply}

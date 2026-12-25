@@ -131,7 +131,12 @@ const ArticleContent: FC<ArticleContentProps> = ({
         <VersionText compare={compare} editor={editor} version={viewed} />
       )}
       {!viewed && (
-        <TwoEdits editor={editor} otherText={snapshot.otherText} sync={sync} />
+        <TwoEdits
+          editor={editor}
+          hasOtherChanged={snapshot.hasOtherChanged}
+          otherText={snapshot.otherText}
+          sync={sync}
+        />
       )}
       {/* Stays in place behind another text, with what was typed and its undo. */}
       <div hidden={isBehind}>

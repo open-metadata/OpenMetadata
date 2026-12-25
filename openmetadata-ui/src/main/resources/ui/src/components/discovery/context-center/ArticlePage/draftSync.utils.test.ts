@@ -302,6 +302,110 @@ describe('DraftSync', () => {
     });
   });
 
+  describe('when the other version changes while someone chooses', () => {
+    const openConflict = async () => {
+      const server = new FakeServer();
+      const mine = await open(server);
+      const theirs = await open(server);
+      theirs.change('Theirs');
+      await theirs.flush();
+      mine.change('Mine');
+      await mine.flush().catch(() => undefined);
+      theirs.change('Theirs, longer');
+      await theirs.flush();
+
+      return { mine, server };
+    };
+
+    it.each(['keepMine', 'takeOther'] as const)(
+      '%s asks again and overwrites nothing',
+      async (choose) => {
+        const { mine, server } = await openConflict();
+
+        await mine[choose]();
+
+        expect(server.draft?.content).toBe('Theirs, longer');
+        expect(mine.getText()).toBe('Mine');
+        expect(mine.getSnapshot()).toMatchObject({
+          saveState: 'conflict',
+          otherText: 'Theirs, longer',
+          hasOtherChanged: true,
+        });
+
+        await mine.keepMine();
+
+        expect(server.draft?.content).toBe('Mine');
+        expect(mine.getSnapshot()).toMatchObject({
+          saveState: 'saved',
+          hasOtherChanged: false,
+        });
+      }
+    );
+
+    it('asks again when the text was published meanwhile', async () => {
+      const { mine, server } = await openConflict();
+      await mine.keepMine();
+      server.published = 'Published elsewhere';
+
+      await mine.takeOther();
+
+      expect(server.draft?.content).toBe('Theirs, longer');
+      expect(mine.getSnapshot().otherText).toBe('Published elsewhere');
+    });
+
+    it('checks text brought back from the device the same way', async () => {
+      const server = new FakeServer();
+      const theirs = await open(server);
+      theirs.change('Theirs');
+      await theirs.flush();
+      const mine = await open(
+        server,
+        createLocal({ content: 'Mine', base: 'old' })
+      );
+      theirs.change('Theirs, longer');
+      await theirs.flush();
+
+      await mine.keepMine();
+
+      expect(server.draft?.content).toBe('Theirs, longer');
+      expect(mine.getSnapshot().otherText).toBe('Theirs, longer');
+    });
+  });
+
+  it('shows newer text when asked to, unless there is unsent text here', async () => {
+    const server = new FakeServer();
+    const sync = await open(server);
+    const theirs = await open(server);
+    theirs.change('Theirs');
+    await theirs.flush();
+
+    await sync.refresh();
+
+    expect(sync.getText()).toBe('Theirs');
+
+    theirs.change('Theirs, longer');
+    await theirs.flush();
+    sync.change('Mine');
+    await sync.refresh();
+
+    expect(sync.getText()).toBe('Mine');
+  });
+
+  it('can be published after someone else published the same text', async () => {
+    const server = new FakeServer();
+    const sync = await open(server);
+    sync.change('The same');
+    await sync.flush();
+    server.published = 'The same';
+
+    await expect(sync.publish()).rejects.toBe(outdated);
+
+    await jest.advanceTimersByTimeAsync(800);
+
+    expect(sync.getSnapshot().saveState).toBe('saved');
+    await expect(sync.publish()).resolves.toBeUndefined();
+  });
+
   it('publishes the latest text and leaves no draft', async () => {
     const server = new FakeServer();
     const sync = await open(server);
@@ -356,6 +460,24 @@ describe('DraftSync', () => {
         )
       ).rejects.toBe(error);
 
+    it('keeps what is typed while it waits for another request', async () => {
+      const server = new FakeServer();
+      const sync = await open(server);
+      sync.change('Refunds take');
+      const saving = sync.flush();
+      const decided = sync.commit(
+        'Refunds take three',
+        (request) => server.save(request),
+        jest.fn()
+      );
+
+      sync.change('Refunds take three days');
+      await Promise.all([saving, decided]);
+
+      expect(sync.getText()).toBe('Refunds take three days');
+      expect(server.draft?.content).toBe('Refunds take three days');
+    });
+
     it('is taken back when the server cannot be reached', async () => {
       const server = new FakeServer();
       const sync = await open(server);
@@ -363,6 +485,29 @@ describe('DraftSync', () => {
       await decide(server, sync, unreachable);
 
       expect(sync.getText()).toBe(server.published);
+      expect(sync.getSnapshot().saveState).toBe('saved');
+    });
+
+    it('leaves what was typed meanwhile to the next save when it came too late', async () => {
+      const server = new FakeServer();
+      const sync = await open(server);
+      const tooLate = { response: { status: 409 } };
+
+      await sync
+        .commit(
+          'Decided',
+          async () => {
+            throw tooLate;
+          },
+          () => sync.change('Typed meanwhile')
+        )
+        .catch(() => undefined);
+
+      expect(sync.getSnapshot().otherText).toBeUndefined();
+
+      await jest.advanceTimersByTimeAsync(800);
+
+      expect(server.draft?.content).toBe('Typed meanwhile');
       expect(sync.getSnapshot().saveState).toBe('saved');
     });
 

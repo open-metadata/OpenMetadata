@@ -18,10 +18,15 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.openmetadata.schema.api.feed.CreateInlineReview;
 import org.openmetadata.schema.entity.feed.InlineReviewAnchor;
+import org.openmetadata.schema.entity.feed.InlineReviewKind;
 import org.openmetadata.service.llm.CompletionOptions;
 import org.openmetadata.service.llm.CompletionResult;
 import org.openmetadata.service.llm.LLMCompletionClient;
@@ -29,6 +34,9 @@ import org.openmetadata.service.llm.LLMCompletionException;
 
 class AgentEditorTest {
   private static final String REQUEST = "Make it shorter";
+  private static final String ARTICLE =
+      "<h2>Scope</h2>\n<p>Refunds take <strong>five</strong> days<br>at most.</p>"
+          + "<ul><li><p>Paid by card.</p></li></ul>";
   private static final InlineReviewAnchor PASSAGE =
       new InlineReviewAnchor()
           .withQuote("take five days")
@@ -79,6 +87,85 @@ class AgentEditorTest {
 
     assertTrue(model.asked.contains("## Scope"), model.asked);
     assertFalse(model.asked.contains("Secret payroll"), model.asked);
+  }
+
+  @Test
+  void aRemarkOnWordsIsPlacedWhereTheEditorPutsThem() {
+    List<CreateInlineReview> reviews =
+        review(
+            "[{\"quote\": \"five days\", \"replacement\": \"5 days\", \"reason\": \"Shorter.\"},"
+                + "{\"quote\": \"Scope\", \"reason\": \"Which one?\"}]");
+
+    assertEquals(
+        List.of(
+            suggestion(
+                    "\nScope\nRefunds take ",
+                    "five days",
+                    "\uFFFCat most.\nPaid by card.",
+                    "5 days")
+                .withMessage("Shorter."),
+            comment(
+                new InlineReviewAnchor()
+                    .withQuote("Scope")
+                    .withPrefix("\n")
+                    .withSuffix("\nRefunds take five days\uFFFCat most.\nPaid by"),
+                "Which one?")),
+        reviews);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"ten days", "Refunds take five days at most", "a", ""})
+  void aRemarkThatHasNoCertainPlaceIsAboutTheWholeArticle(String quote) {
+    List<CreateInlineReview> reviews =
+        review(
+            "[{\"quote\": \"" + quote + "\", \"replacement\": \"x\", \"reason\": \"Unclear.\"}]");
+
+    assertEquals(List.of(comment(new InlineReviewAnchor().withQuote(""), "Unclear.")), reviews);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"[]", "[{\"quote\": \"Scope\"}]"})
+  void theAgentSaysSoWhenItHasNothingToSay(String answer) {
+    List<CreateInlineReview> reviews = review(answer);
+
+    assertEquals(
+        List.of(
+            comment(
+                new InlineReviewAnchor().withQuote(""),
+                "I read the whole article and found nothing to change.")),
+        reviews);
+  }
+
+  @Test
+  void onlyTheFirstTenRemarksAreKept() {
+    String answer =
+        IntStream.rangeClosed(1, 12)
+            .mapToObj(number -> "{\"quote\": \"\", \"reason\": \"Remark " + number + "\"}")
+            .collect(Collectors.joining(",", "[", "]"));
+
+    List<CreateInlineReview> reviews = review(answer);
+
+    assertEquals(10, reviews.size());
+    assertEquals("Remark 10", reviews.getLast().getMessage());
+  }
+
+  private static List<CreateInlineReview> review(String answer) {
+    return new AgentEditor(new ScriptedModel(answer)).review(REQUEST, ARTICLE);
+  }
+
+  private static CreateInlineReview suggestion(
+      String prefix, String quote, String suffix, String replacement) {
+    return new CreateInlineReview()
+        .withKind(InlineReviewKind.SUGGESTION)
+        .withAnchor(new InlineReviewAnchor().withQuote(quote).withPrefix(prefix).withSuffix(suffix))
+        .withReplacement(replacement);
+  }
+
+  private static CreateInlineReview comment(InlineReviewAnchor anchor, String message) {
+    return new CreateInlineReview()
+        .withKind(InlineReviewKind.COMMENT)
+        .withAnchor(anchor)
+        .withMessage(message);
   }
 
   private static final class ScriptedModel extends LLMCompletionClient {

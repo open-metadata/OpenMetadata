@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import {
+  ArticleComment,
   ArticleCopyLink,
   ArticleDelete,
   ArticleFollow,
@@ -18,6 +19,7 @@ import {
 } from '@openmetadata/ui-core-components/icons';
 import { FC, useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ComposeOnArticle } from './useArticleComment';
 import { useClipboard } from '../../../../hooks/useClipBoard';
 import { KnowledgePage } from '../../../../interface/knowledge-center.interface';
 import contextCenterClassBase from '../../../../utils/ContextCenterClassBase';
@@ -35,6 +37,8 @@ interface ArticleMoreMenuProps {
   article: KnowledgePage;
   canDelete: boolean;
   social: ArticleSocialActions;
+  /** Unset for someone who only reads. */
+  onComposeOnArticle?: ComposeOnArticle;
 }
 
 /** What can be done with an article besides writing and reading it. */
@@ -42,6 +46,7 @@ const ArticleMoreMenu: FC<ArticleMoreMenuProps> = ({
   article,
   canDelete,
   social: { isFollowing, toggleFollow },
+  onComposeOnArticle,
 }) => {
   const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
@@ -105,6 +110,16 @@ const ArticleMoreMenu: FC<ArticleMoreMenuProps> = ({
             <ArticleFollow size={17} />
             {t(isFollowing ? 'label.un-follow' : 'label.follow')}
           </button>
+          {onComposeOnArticle && (
+            <button
+              className={BLOCK_MENU_STYLES.item}
+              role="menuitem"
+              type="button"
+              onClick={run(() => onComposeOnArticle('comment'))}>
+              <ArticleComment size={17} />
+              {t('label.comment-on-article')}
+            </button>
+          )}
           {canDelete && (
             <>
               <div className="tw:my-[5px] tw:h-px tw:bg-article-line" />

@@ -72,7 +72,8 @@ export const ARTICLES_LIST_STYLES = {
     'tw:absolute tw:inset-0 tw:z-[5] tw:flex tw:items-center tw:gap-2 tw:rounded-[9px] tw:bg-article-tint tw:pr-1.5 tw:pl-3.5',
   active: 'tw:flex tw:min-h-3.5 tw:items-center',
   activeRow: 'tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:py-2',
-  count: 'tw:mr-1 tw:text-[13px]/[19.5px] tw:text-article-text-muted',
+  count:
+    'tw:mr-1 tw:empty:hidden tw:text-[13px]/[19.5px] tw:text-article-text-muted',
   // The design draws filters taller, with a wider gap, than the other pills.
   pill: `tw:h-7! tw:cursor-pointer tw:gap-1.5! ${ARTICLE_TAG.info} ${FOCUS}`,
   tableFrame: `tw:overflow-x-auto tw:px-1.5 ${PANEL}`,

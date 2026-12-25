@@ -18,14 +18,15 @@
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import { Status } from '../../../../generated/entity/feed/inlineReview';
+import { Kind, Status } from '../../../../generated/entity/feed/inlineReview';
 import {
   articleBody,
-  AUTOSAVE_WAIT,
-  openArticle,
-  typeInArticle,
   articleMode,
+  AUTOSAVE_WAIT,
+  moveCursor,
+  openArticle,
   pickMode,
+  typeInArticle,
 } from '../../../../test/browser/app-mode/articlePage';
 import {
   makeComment,
@@ -314,6 +315,7 @@ describe(
     const DOB = makeSuggestion(2, 'Mask dob', 'Mask dob and phone');
     const COMMENT = makeComment(3, 'open rows', { message: 'Which rows?' });
     const column = () => page.getByRole('complementary', { name: 'Comments' });
+    const noReviews = () => page.getByTestId('no-reviews');
     const card = (text: string) =>
       column().getByRole('article').filter({ hasText: text });
     const change = (text: string) =>
@@ -448,6 +450,25 @@ describe(
         '<p>Withhold any address.</p><p>Mask dob and phone.</p>'
       );
       await expect.element(card('Which rows?')).toBeVisible();
+
+      await networkIdle();
+    });
+
+    test('accept all leaves the second of two changes to the same words open', async () => {
+      const { drafts, reviewed } = await openArticle(ADMIN, REVIEWED, [
+        makeSuggestion(8, 'address', 'any address'),
+        ADDRESS,
+      ]);
+      await userEvent.click(
+        column().getByRole('button', { name: 'Accept all' })
+      );
+
+      await expect.poll(() => reviewed.decisions.length).toBe(1);
+      expect(reviewed.decisions[0].ids).toEqual([ADDRESS.id]);
+      expect(drafts.saves.at(-1)?.content).toContain(
+        '<p>Withhold any address.</p>'
+      );
+      await expect.element(column().getByText('1 change')).toBeVisible();
 
       await networkIdle();
     });
@@ -589,6 +610,88 @@ describe(
       await networkIdle();
     });
 
+    test('an article nobody commented on shows how to start, and takes a comment on all of it', async () => {
+      const { reviewed } = await openArticle(ADMIN, REVIEWED);
+
+      await expect
+        .element(noReviews())
+        .toHaveTextContent('Start the discussion');
+      await expect
+        .element(noReviews().getByRole('button', { name: /Ask an agent/ }))
+        .not.toBeInTheDocument();
+
+      await userEvent.click(
+        noReviews().getByRole('button', { name: /Comment on the article/ })
+      );
+      await userEvent.fill(
+        column().getByRole('textbox', { name: 'Comment on the whole article' }),
+        'Who owns this?'
+      );
+      await userEvent.click(
+        column().getByRole('button', { name: 'Comment', exact: true })
+      );
+
+      await expect
+        .element(card('Who owns this?'))
+        .toHaveTextContent('Whole article');
+      await expect.element(noReviews()).not.toBeInTheDocument();
+      expect(reviewed.creates).toEqual([
+        {
+          kind: Kind.Comment,
+          anchor: { quote: '' },
+          message: 'Who owns this?',
+        },
+      ]);
+    });
+
+    test('an agent reviews the whole article and answers beside it', async () => {
+      const { reviewed } = await openArticle(ADMIN, REVIEWED, [], serveAgent);
+      await userEvent.click(
+        noReviews().getByRole('button', { name: /Ask an agent to review/ })
+      );
+
+      const request = column().getByRole('textbox', {
+        name: 'Ask an agent to review',
+      });
+
+      await expect
+        .element(request)
+        .toHaveValue('Review this article for gaps and anything out of date.');
+
+      await userEvent.click(column().getByRole('button', { name: 'Ask' }));
+
+      await expect
+        .element(card('The retention period is missing.'))
+        .toHaveTextContent('Agent');
+      expect(reviewed.creates[0].anchor).toEqual({ quote: '' });
+    });
+
+    test('the menu comments on the article when other comments are there', async () => {
+      await openArticle(ADMIN, REVIEWED, [COMMENT]);
+      await userEvent.click(page.getByRole('button', { name: 'More actions' }));
+      await userEvent.click(
+        page.getByRole('menuitem', { name: 'Comment on article' })
+      );
+
+      await expect
+        .element(
+          column().getByRole('textbox', {
+            name: 'Comment on the whole article',
+          })
+        )
+        .toHaveFocus();
+    });
+
+    test('someone who only reads is told nobody commented and offered nothing', async () => {
+      await openArticle(ADMIN, REVIEWED);
+      await pickMode('Viewing');
+
+      await expect
+        .element(noReviews())
+        .toHaveTextContent('Nobody has commented on this article.');
+      expect(noReviews().getByRole('button').elements()).toHaveLength(0);
+    });
+
     test('no agent is offered where no AI model is configured', async () => {
       await openArticle(ADMIN, REVIEWED);
       await userEvent.tripleClick(body().getByText('Mask dob.'));
@@ -657,6 +760,26 @@ describe(
       await networkIdle();
     });
 
+    test('a suggestion someone else decided meanwhile goes away and leaves the text alone', async () => {
+      const { drafts, reviewed } = await openArticle(ADMIN, REVIEWED, [
+        ADDRESS,
+        DOB,
+      ]);
+      reviewed.rejectElsewhere(ADDRESS.id);
+      await userEvent.click(
+        body().getByRole('button', { name: 'Accept' }).first()
+      );
+
+      await expect
+        .element(page.getByText('This was already decided'))
+        .toBeVisible();
+      await expect.element(column().getByText('1 change')).toBeVisible();
+      await expect.element(body()).toHaveTextContent('Withhold address.');
+      expect(drafts.saves).toHaveLength(0);
+
+      await networkIdle();
+    });
+
     describe('Suggesting mode', () => {
       const openSuggesting = async () => {
         const servers = await openArticle(ADMIN, REVIEWED);
@@ -666,7 +789,7 @@ describe(
       };
       const putCursorAfter = async (text: string) => {
         await userEvent.click(body().getByText(text));
-        await userEvent.keyboard('{End}');
+        await moveCursor('{End}');
       };
       const leave = () =>
         userEvent.click(body().getByText('Withhold address.'));
@@ -748,6 +871,124 @@ describe(
         await networkIdle();
 
         expect(reviewed.creates).toHaveLength(1);
+      });
+
+      test('a suggestion is sent when the connection comes back before the failure is known', async () => {
+        const { reviewed } = await openSuggesting();
+        reviewed.setOffline(true);
+        const fail = reviewed.holdFailures();
+        await putCursorAfter('Mask dob.');
+        await userEvent.keyboard(' Phone too.');
+        await leave();
+
+        await expect.poll(reviewed.getFailedCount).toBe(1);
+
+        reviewed.setOffline(false);
+        globalThis.dispatchEvent(new Event('online'));
+        fail();
+
+        await expect.poll(() => reviewed.creates.length).toBe(1);
+        await expect.poll(() => cards().length).toBe(1);
+
+        await networkIdle();
+
+        expect(reviewed.creates).toHaveLength(1);
+      });
+
+      test('typing elsewhere keeps a suggestion that could not be sent, and both are sent once', async () => {
+        const { reviewed } = await openSuggesting();
+        reviewed.setOffline(true);
+        await putCursorAfter('Mask dob.');
+        await userEvent.keyboard(' Phone too.');
+        await putCursorAfter('Withhold address.');
+        await userEvent.keyboard(' Always.');
+
+        await expect.element(change('Phone too.')).toBeVisible();
+        await expect.element(change('Always.')).toBeVisible();
+
+        await putCursorAfter('Mask dob.');
+
+        await expect.poll(reviewed.getFailedCount).toBe(2);
+        await expect.poll(() => cards().length).toBe(2);
+
+        reviewed.setOffline(false);
+        globalThis.dispatchEvent(new Event('online'));
+
+        await expect
+          .poll(() => reviewed.creates.map(({ replacement }) => replacement))
+          .toEqual([' Phone too.', ' Always.']);
+
+        await networkIdle();
+
+        expect(reviewed.creates).toHaveLength(2);
+        await expect.poll(() => cards().length).toBe(2);
+      });
+
+      test('a suggestion left unsent follows the text in Editing and can be accepted there', async () => {
+        const { drafts, reviewed } = await openSuggesting();
+        reviewed.setOffline(true);
+        await putCursorAfter('Mask dob.');
+        await userEvent.keyboard(' Phone too.');
+        await pickMode('Editing');
+
+        await expect.poll(reviewed.getFailedCount).toBe(1);
+        await expect.element(change('Phone too.')).toBeVisible();
+
+        await putCursorAfter('Mask dob.');
+        await userEvent.keyboard('{Home}Always: ');
+        reviewed.setOffline(false);
+        await userEvent.click(body().getByRole('button', { name: 'Accept' }));
+
+        await expect.poll(() => reviewed.decisions.length).toBe(1);
+        expect(reviewed.creates).toHaveLength(1);
+        expect(reviewed.creates[0].anchor.prefix).toMatch(
+          /Always: Mask dob\.$/
+        );
+        expect(drafts.saves.at(-1)?.content).toContain(
+          '<p>Always: Mask dob. Phone too.</p>'
+        );
+
+        await networkIdle();
+      });
+
+      test('an unsent suggestion can be rejected and does not come back', async () => {
+        const { reviewed } = await openSuggesting();
+        reviewed.setOffline(true);
+        await putCursorAfter('Mask dob.');
+        await userEvent.keyboard(' Phone too.');
+        await pickMode('Editing');
+
+        await expect.poll(reviewed.getFailedCount).toBe(1);
+
+        await userEvent.click(body().getByRole('button', { name: 'Reject' }));
+
+        await expect.poll(() => cards().length).toBe(0);
+
+        reviewed.setOffline(false);
+        globalThis.dispatchEvent(new Event('online'));
+        await networkIdle();
+
+        expect(reviewed.creates).toHaveLength(0);
+        expect(
+          Object.keys(localStorage).filter((key) => key.includes('suggestions'))
+        ).toEqual([]);
+      });
+
+      test('a refused suggestion stays on screen and is not sent again', async () => {
+        const { reviewed } = await openSuggesting();
+        reviewed.refuseCreates(403);
+        await putCursorAfter('Mask dob.');
+        await userEvent.keyboard(' Phone too.');
+        await leave();
+
+        await expect.poll(reviewed.getFailedCount).toBe(1);
+        await expect.element(change('Phone too.')).toBeVisible();
+
+        globalThis.dispatchEvent(new Event('online'));
+        await networkIdle();
+
+        expect(reviewed.getFailedCount()).toBe(1);
+        await expect.element(change('Phone too.')).toBeVisible();
       });
     });
   }

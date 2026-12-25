@@ -10,6 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { ArticleSortOption } from '../../../../constants/ContextCenter.constants';
+import { SearchIndex } from '../../../../enums/search.enum';
 import { EntityStatus } from '../../../../generated/entity/data/page';
 import { ExploreQuickFilterField } from '../../../../interface/quickFilter.interface';
 import {
@@ -18,10 +20,11 @@ import {
 } from '../../../../utils/ContextCenterMenuUtils';
 import { getCombinedQueryFilterObject } from '../../../../utils/ExplorePage/ExplorePageUtils';
 import { getQuickFilterQuery } from '../../../../utils/ExplorePureUtils';
+import { SearchPageRequest } from '../../../../utils/SearchPagedList.utils';
 import { getArticleStatusFilter } from './articleStatus.utils';
 import { ArticlesView, getArticlesViewFilter } from './articlesView.utils';
 
-interface ArticlesFilterParts {
+export interface ArticlesFilterParts {
   quickFilters: ExploreQuickFilterField[];
   scope: PageLevelScope;
   statuses: EntityStatus[];
@@ -45,3 +48,23 @@ export const getArticlesFilter = ({
     getArticlesScopeFilter(scope),
     getArticlesViewFilter(view, userId)
   );
+
+interface ArticlesSearch extends ArticlesFilterParts {
+  isArchived?: boolean;
+  searchText: string;
+  sort: ArticleSortOption;
+}
+
+export const getArticlesSearch = ({
+  isArchived = false,
+  searchText,
+  sort,
+  ...parts
+}: ArticlesSearch): SearchPageRequest => ({
+  includeDeleted: isArchived,
+  query: searchText,
+  queryFilter: getArticlesFilter(parts),
+  searchIndex: SearchIndex.KNOWLEDGE_PAGE_INDEX,
+  sortField: sort.esSortField,
+  sortOrder: sort.sortOrder,
+});

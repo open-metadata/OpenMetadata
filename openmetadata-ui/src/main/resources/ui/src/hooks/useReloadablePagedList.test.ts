@@ -76,4 +76,21 @@ describe('useReloadablePagedList', () => {
 
     await waitFor(() => expect(result.current.rows[0]).toEqual({ id: '1' }));
   });
+
+  it('reads the list that is open now when an undo comes from an earlier one', async () => {
+    const { result, rerender } = await renderList();
+    const undoFromBefore = result.current.reload;
+    const other = [{ id: 'other' }];
+    rerender({
+      fetchPage: async () => ({
+        data: other,
+        paging: { total: 1, after: undefined },
+      }),
+    });
+    await waitFor(() => expect(result.current.rows).toEqual(other));
+
+    await act(async () => undoFromBefore([], ['1']));
+
+    expect(result.current.rows).toEqual(other);
+  });
 });

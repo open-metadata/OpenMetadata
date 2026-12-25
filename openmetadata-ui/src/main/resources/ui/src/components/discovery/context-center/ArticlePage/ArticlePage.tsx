@@ -23,6 +23,7 @@ import { getArticlesListHref } from '../../../../utils/ContextCenterMenuUtils';
 import { CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY } from '../../../../utils/ContextCenterQueryKeys';
 import { showErrorToast, showSuccessToast } from '../../../../utils/ToastUtils';
 import NoDataPlaceholder from '../../../common/EmptyPlaceholder/NoDataPlaceholder';
+import SomethingWentWrongPlaceholder from '../../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import Loader from '../../../common/Loader/Loader';
 import BlockedArticle from '../../../KnowledgeCenter/KnowledgePageDetailComponent/BlockedArticle';
 import ArticleDocument from './ArticleDocument';
@@ -75,7 +76,11 @@ const ArticlePage: FC<{ fqn: string }> = ({ fqn }) => {
     onFolderOpened: showFolder,
     onTitleSaved: refreshMenu,
   });
-  const { sync, snapshot } = useArticleDraft(article, userId, canEditText);
+  const { sync, snapshot, hasFailed } = useArticleDraft(
+    article,
+    userId,
+    canEditText
+  );
 
   const handleTitleChange = useCallback(
     (next: string) => {
@@ -116,6 +121,16 @@ const ArticlePage: FC<{ fqn: string }> = ({ fqn }) => {
       <div className="tw:relative tw:h-full tw:flex-1">
         <NoDataPlaceholder
           title={t('label.no-entity', { entity: t('label.article') })}
+        />
+      </div>
+    );
+  }
+
+  if (hasFailed) {
+    return (
+      <div className="tw:relative tw:h-full tw:flex-1">
+        <SomethingWentWrongPlaceholder
+          onReload={() => window.location.reload()}
         />
       </div>
     );

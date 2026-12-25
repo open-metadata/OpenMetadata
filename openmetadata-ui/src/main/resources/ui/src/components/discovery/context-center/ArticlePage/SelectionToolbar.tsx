@@ -24,6 +24,7 @@ import { useTranslation } from 'react-i18next';
 import { REVIEW_STYLES } from './ArticlePage.styles';
 import { ComposeKind } from './ArticlePage.types';
 import { TextRange } from './reviewAnchor.utils';
+import { getReplaceable } from './typedChange.utils';
 import { useReviewAgent } from './useReviewAgent';
 
 const HEIGHT_ABOVE_WORDS = 50;
@@ -39,6 +40,8 @@ interface SelectionToolbarProps {
 }
 
 interface Selected extends TextRange {
+  /** The part a suggestion can be about; unset when there is none. */
+  replaceable?: TextRange;
   left: number;
   top: number;
 }
@@ -70,6 +73,7 @@ const SelectionToolbar: FC<SelectionToolbarProps> = ({
       setSelected({
         from,
         to,
+        replaceable: getReplaceable(editor.state.doc, { from, to }),
         left: Math.max(
           MIN_LEFT,
           Math.min(words.left - edge.left, container.clientWidth - WIDTH)
@@ -88,8 +92,9 @@ const SelectionToolbar: FC<SelectionToolbarProps> = ({
     return null;
   }
 
-  const compose = (kind: ComposeKind) => {
-    onCompose(kind, { from: selected.from, to: selected.to });
+  const { from, to, replaceable } = selected;
+  const compose = (kind: ComposeKind, range: TextRange) => {
+    onCompose(kind, range);
     setSelected(undefined);
   };
 
@@ -122,22 +127,24 @@ const SelectionToolbar: FC<SelectionToolbarProps> = ({
       <button
         className={REVIEW_STYLES.toolbarButton}
         type="button"
-        onClick={() => compose('comment')}>
+        onClick={() => compose('comment', { from, to })}>
         <ArticleComment size={16} />
         {t('label.comment')}
       </button>
-      <button
-        className={REVIEW_STYLES.toolbarButton}
-        type="button"
-        onClick={() => compose('suggestion')}>
-        <ArticleSuggest size={16} />
-        {t('label.suggest')}
-      </button>
-      {agent && (
+      {replaceable && (
         <button
           className={REVIEW_STYLES.toolbarButton}
           type="button"
-          onClick={() => compose('ask')}>
+          onClick={() => compose('suggestion', replaceable)}>
+          <ArticleSuggest size={16} />
+          {t('label.suggest')}
+        </button>
+      )}
+      {agent && replaceable && (
+        <button
+          className={REVIEW_STYLES.toolbarButton}
+          type="button"
+          onClick={() => compose('ask', replaceable)}>
           <ArticleAgent size={16} />
           {t('label.ask-agent')}
         </button>

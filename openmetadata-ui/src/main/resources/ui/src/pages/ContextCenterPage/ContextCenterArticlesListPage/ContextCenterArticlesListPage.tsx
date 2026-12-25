@@ -14,7 +14,6 @@ import { FC, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import DocumentTitle from '../../../components/common/DocumentTitle/DocumentTitle';
-import ArticlesEmptyState from '../../../components/ContextCenter/ArticlesEmptyState/ArticlesEmptyState';
 import ActiveArticlesFilters from '../../../components/discovery/context-center/ArticlesList/ActiveArticlesFilters';
 import { getArticleCrumbs } from '../../../components/discovery/context-center/ArticlesList/articlePlace.utils';
 import { ARTICLES_PAGE_SIZES } from '../../../components/discovery/context-center/ArticlesList/ArticlesList.constants';
@@ -33,7 +32,10 @@ import { useArticlePlaces } from '../../../components/discovery/context-center/A
 import { useArticleSelection } from '../../../components/discovery/context-center/ArticlesList/useArticleSelection';
 import { useArticlesFilters } from '../../../components/discovery/context-center/ArticlesList/useArticlesFilters';
 import { useArticlesList } from '../../../components/discovery/context-center/ArticlesList/useArticlesList';
+import { useArticlesWaysOut } from '../../../components/discovery/context-center/ArticlesList/useArticlesWaysOut';
 import { useArticlesScope } from '../../../components/discovery/context-center/ArticlesList/useArticlesScope';
+import EmptyList from '../../../components/discovery/context-center/EmptyList/EmptyList';
+import { useGlobalSearchStore } from '../../../components/platform/ai-shell/GlobalSearch/useGlobalSearchStore';
 import {
   KnowledgePageAccessDenied,
   KnowledgePageListErrorState,
@@ -70,11 +72,23 @@ const ContextCenterArticlesListPage: FC = () => {
 
   const filters = useArticlesFilters();
   const [sort, setSort] = useState(DEFAULT_ARTICLES_SORT);
+  const searchText = useDebouncedValue(
+    filters.searchText.trim(),
+    SEARCH_DEBOUNCE_MS
+  );
+  const openSearch = useGlobalSearchStore((state) => state.openSearch);
+  const { candidates, folderRequest } = useArticlesWaysOut({
+    filters,
+    folder: label,
+    onLeaveFolder: () => navigate(listPath),
+    scope,
+    searchText,
+  });
   const list = useArticlesList({
     pageSizeOptions: ARTICLES_PAGE_SIZES,
     quickFilters: filters.quickFilters,
     scope,
-    searchText: useDebouncedValue(filters.searchText, SEARCH_DEBOUNCE_MS),
+    searchText,
     sort: sort.option,
     statuses: filters.statuses,
     view: filters.view,
@@ -101,11 +115,6 @@ const ContextCenterArticlesListPage: FC = () => {
     return list.onPageChange(page);
   };
 
-  const clearFilters = () => {
-    filters.clear();
-    navigate(listPath);
-  };
-
   const createArticle = () =>
     navigate(
       getArticlesListHref(contextCenterClassBase.getNewArticlePath(), scope)
@@ -127,15 +136,22 @@ const ContextCenterArticlesListPage: FC = () => {
   ];
 
   const renderNoneFound = () => (
-    <p className={ARTICLES_LIST_STYLES.none} data-testid="no-articles-found">
-      {t('message.nothing-matches-these-filters')}{' '}
-      <button
-        className={ARTICLES_LIST_STYLES.textButton}
-        type="button"
-        onClick={clearFilters}>
-        {t('label.clear-filter-plural')}
-      </button>
-    </p>
+    <EmptyList
+      actions={{
+        clearFilters: filters.clear,
+        clearSearch: () => filters.setSearchText(''),
+        create: canCreate ? createArticle : undefined,
+        searchEverything: () => openSearch('all', searchText),
+        viewAll: () => filters.setView('all'),
+      }}
+      candidates={candidates}
+      folder={label}
+      folderRequest={folderRequest}
+      hasFilters={filters.hasFilters}
+      kind="articles"
+      searchText={searchText}
+      view={filters.view}
+    />
   );
 
   const renderFound = () => (
@@ -178,7 +194,7 @@ const ContextCenterArticlesListPage: FC = () => {
         selectionBar={
           isSelecting && (
             <ArticlesSelectionBar
-              folderId={folder?.id}
+              folderFqn={folder?.fullyQualifiedName}
               selected={selection.selected}
               onChanged={handleArticlesChanged}
               onClear={selection.clear}
@@ -191,7 +207,7 @@ const ContextCenterArticlesListPage: FC = () => {
           <ActiveArticlesFilters
             filters={activeFilters}
             resultCount={
-              filters.active.length > 0 && !list.isLoading
+              filters.active.length > 0 && list.total > 0 && !list.isLoading
                 ? list.total
                 : undefined
             }
@@ -204,14 +220,7 @@ const ContextCenterArticlesListPage: FC = () => {
 
   const renderContent = () =>
     list.isEmpty ? (
-      <div
-        className={ARTICLES_LIST_STYLES.placeholder}
-        data-testid="articles-introduction">
-        <ArticlesEmptyState
-          canCreate={canCreate}
-          onCreateArticle={createArticle}
-        />
-      </div>
+      <div data-testid="articles-introduction">{renderNoneFound()}</div>
     ) : (
       renderList()
     );

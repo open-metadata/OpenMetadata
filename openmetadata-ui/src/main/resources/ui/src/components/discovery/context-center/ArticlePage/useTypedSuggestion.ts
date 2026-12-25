@@ -12,8 +12,8 @@
  */
 
 import type { Editor } from '@tiptap/core';
+import type { Transaction } from '@tiptap/pm/state';
 import { AxiosError } from 'axios';
-import { isEqual } from 'lodash';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CreateInlineReview } from '../../../../generated/api/feed/createInlineReview';
 import {
@@ -24,15 +24,20 @@ import {
 import { useApplicationStore } from '../../../../hooks/useApplicationStore';
 import { showErrorToast } from '../../../../utils/ToastUtils';
 import { createAnchor } from './reviewAnchor.utils';
-import { TYPING_ID } from './reviewMarks';
+import { isTypedInput, TYPING_ID } from './reviewMarks';
 import { getTypedChange, showTypedChange } from './suggestTyping';
 import { hasCursorLeft, TypedChange } from './typedChange.utils';
-import { createUnsentSuggestions } from './unsentSuggestions.utils';
+import { isRefusedForGood } from './unsentSuggestions.utils';
+import { AddReview } from './useArticleReviews';
+import { useUnsentSuggestions } from './useUnsentSuggestions';
 
 interface Sending {
-  change: TypedChange;
+  /** The change as it stands in the text now; unset once its words were deleted. */
+  change?: TypedChange;
   request: CreateInlineReview;
   result: Promise<InlineReview | undefined>;
+  hasFailed?: boolean;
+  isRefused?: boolean;
 }
 
 const toRequest = (editor: Editor, change: TypedChange) => ({
@@ -43,23 +48,23 @@ const toRequest = (editor: Editor, change: TypedChange) => ({
 
 /**
  * The suggestion being typed. It is on this device from the first key and goes to the server when
- * the cursor leaves it. While the server cannot be reached it stays on screen and is sent later.
+ * the cursor leaves it. One that cannot be sent then waits with its own card, and typing starts
+ * the next one.
  */
 export const useTypedSuggestion = (
   articleId: string,
   editor: Editor | null,
   isSuggesting: boolean,
-  add: (request: CreateInlineReview) => Promise<InlineReview>
+  add: AddReview,
+  { device, keep, sendAll }: ReturnType<typeof useUnsentSuggestions>
 ) => {
   const currentUser = useApplicationStore((state) => state.currentUser);
   const userId = currentUser?.id ?? '';
   const [change, setChange] = useState<TypedChange>();
   const [startedAt, setStartedAt] = useState(0);
   const sendingRef = useRef<Sending>();
-  const unsent = useMemo(
-    () => createUnsentSuggestions(userId, articleId),
-    [articleId, userId]
-  );
+  const isSuggestingRef = useRef(isSuggesting);
+  isSuggestingRef.current = isSuggesting;
 
   const discard = useCallback(() => {
     if (editor && !editor.isDestroyed) {
@@ -67,23 +72,64 @@ export const useTypedSuggestion = (
     }
   }, [editor]);
 
-  const send = useCallback(
-    async (request: CreateInlineReview) => {
-      try {
-        const created = await add(request);
-        unsent.remove(request);
+  const start = useCallback(
+    (request: CreateInlineReview, change: TypedChange): Sending => {
+      const sending: Sending = {
+        change,
+        request,
+        result: Promise.resolve(undefined),
+      };
+      const send = async () => {
+        try {
+          const created = await add(request);
+          device.remove(request);
 
-        return created;
-      } catch (error) {
-        if ((error as AxiosError).response) {
-          unsent.remove(request);
+          return created;
+        } catch (error) {
+          sending.hasFailed = true;
+          sending.isRefused = isRefusedForGood(
+            (error as AxiosError).response?.status
+          );
+          if (sending.isRefused) {
+            device.remove(request);
+          }
+          showErrorToast(error as AxiosError);
+
+          return undefined;
         }
-        showErrorToast(error as AxiosError);
+      };
+      device.finish(request);
+      sending.result = send();
 
-        return undefined;
+      return sending;
+    },
+    [add, device]
+  );
+
+  /** Takes a sent change out of the way, or lets one that failed wait once the cursor left it. */
+  const settle = useCallback(
+    (sending: Sending) => {
+      if (!editor || editor.isDestroyed || sendingRef.current !== sending) {
+        return;
+      }
+      const hasLeft =
+        !isSuggestingRef.current ||
+        !sending.change ||
+        hasCursorLeft(sending.change, editor.state.selection);
+      if (sending.hasFailed && !hasLeft) {
+        return;
+      }
+      sendingRef.current = undefined;
+      if (sending.hasFailed) {
+        device.remove(sending.request);
+        keep(sending.request, Boolean(sending.isRefused));
+      }
+      discard();
+      if (!sending.hasFailed) {
+        sendAll();
       }
     },
-    [add, unsent]
+    [device, discard, editor, keep, sendAll]
   );
 
   /** Sends what is being typed. Asking again while that runs gives the same result. */
@@ -92,21 +138,17 @@ export const useTypedSuggestion = (
       return undefined;
     }
     const current = getTypedChange(editor.state);
-    if (!current) {
-      return undefined;
+    if (current && sendingRef.current?.change !== current) {
+      sendingRef.current = start(toRequest(editor, current), current);
     }
-    if (sendingRef.current?.change !== current) {
-      const request = toRequest(editor, current);
-      unsent.finish(request);
-      sendingRef.current = { change: current, request, result: send(request) };
-    }
-    const created = await sendingRef.current.result;
-    if (created && getTypedChange(editor.state) === current) {
-      discard();
+    const sending = current && sendingRef.current;
+    const created = await sending?.result;
+    if (sending) {
+      settle(sending);
     }
 
     return created;
-  }, [discard, editor, send, unsent]);
+  }, [editor, settle, start]);
 
   useEffect(() => {
     if (!editor || editor.isDestroyed) {
@@ -115,16 +157,26 @@ export const useTypedSuggestion = (
     let previous = getTypedChange(editor.state);
     const store = (current?: TypedChange) => {
       const sending = sendingRef.current;
-      if (sending && sending.change === previous && current) {
-        // Typing went on after a failed attempt, so the longer text replaces the one kept.
-        unsent.remove(sending.request);
+      if (sending && sending.change === previous) {
+        // Typing went on after a failed attempt, so what is there now replaces the one kept.
+        device.remove(sending.request);
+        sendingRef.current = undefined;
       }
-      unsent.setTyping(current && toRequest(editor, current));
+      device.setTyping(current && toRequest(editor, current));
     };
-    const update = () => {
+    const follow = (current?: TypedChange) => {
+      if (sendingRef.current?.change === previous && sendingRef.current) {
+        sendingRef.current.change = current;
+      }
+    };
+    const update = ({ transaction }: { transaction: Transaction }) => {
       const current = getTypedChange(editor.state);
       if (current !== previous) {
-        store(current);
+        if (isTypedInput(transaction)) {
+          store(current);
+        } else {
+          follow(current);
+        }
         if (!previous) {
           setStartedAt(Date.now());
         }
@@ -143,7 +195,7 @@ export const useTypedSuggestion = (
       editor.off('transaction', update);
       editor.off('blur', leave);
     };
-  }, [editor, finish, unsent]);
+  }, [device, editor, finish]);
 
   useEffect(() => {
     if (!isSuggesting) {
@@ -152,24 +204,26 @@ export const useTypedSuggestion = (
   }, [finish, isSuggesting]);
 
   useEffect(() => {
-    const sendFinished = () =>
-      unsent.getFinished().forEach(async (request) => {
-        const created = await send(request);
-        if (
-          created &&
-          isEqual(sendingRef.current?.request, request) &&
-          editor &&
-          getTypedChange(editor.state) === sendingRef.current?.change
-        ) {
-          discard();
-        }
-      });
-    unsent.finishWriting();
-    sendFinished();
-    window.addEventListener('online', sendFinished);
+    /** What is on its way may still fail for the connection that was lost. */
+    const sendAgain = async () => {
+      const sending = sendingRef.current;
+      await sending?.result;
+      if (!sending?.hasFailed || sending.isRefused) {
+        return;
+      }
+      if (sendingRef.current === sending) {
+        // The cursor is still at it, so it is not among those that wait.
+        device.remove(sending.request);
+        sendingRef.current = undefined;
+        void finish();
+      } else {
+        sendAll();
+      }
+    };
+    window.addEventListener('online', sendAgain);
 
-    return () => window.removeEventListener('online', sendFinished);
-  }, [discard, editor, send, unsent]);
+    return () => window.removeEventListener('online', sendAgain);
+  }, [device, finish, sendAll]);
 
   const review = useMemo<InlineReview | undefined>(
     () =>

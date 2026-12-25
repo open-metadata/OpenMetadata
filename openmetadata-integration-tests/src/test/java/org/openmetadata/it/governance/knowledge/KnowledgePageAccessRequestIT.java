@@ -50,6 +50,7 @@ class KnowledgePageAccessRequestIT {
   private static final String PAGES = "v1/contextCenter/pages";
   private static final String REASON = "I audit chargebacks.";
   private static final int ACCEPTED = 202;
+  private static final int BAD_REQUEST = 400;
   private static final int FORBIDDEN = 403;
 
   @Test
@@ -89,10 +90,25 @@ class KnowledgePageAccessRequestIT {
     assertEquals(ACCEPTED, askForAccess(asker, ns.prefix("nowhere")));
   }
 
+  @Test
+  void aReasonThatIsTooLongDoesNotSayWhetherTheArticleExists(TestNamespace ns) throws Exception {
+    User owner = createUser(ns, "owner", List.of());
+    Page article = createArticle(ns, createDomain(ns, "retail", null), owner);
+    RestClient asker = clientFor(createOutsider(ns));
+    String tooLong = "a".repeat(10_000);
+
+    assertEquals(BAD_REQUEST, askForAccess(asker, article.getFullyQualifiedName(), tooLong));
+    assertEquals(BAD_REQUEST, askForAccess(asker, ns.prefix("nowhere"), tooLong));
+  }
+
   private static int askForAccess(RestClient asker, String fqn) {
+    return askForAccess(asker, fqn, REASON);
+  }
+
+  private static int askForAccess(RestClient asker, String fqn, String reason) {
     String path =
         PAGES + "/name/" + URLEncoder.encode(fqn, StandardCharsets.UTF_8) + "/accessRequests";
-    try (Response response = asker.rawPost(path, Map.of("reason", REASON))) {
+    try (Response response = asker.rawPost(path, Map.of("reason", reason))) {
       return response.getStatus();
     }
   }

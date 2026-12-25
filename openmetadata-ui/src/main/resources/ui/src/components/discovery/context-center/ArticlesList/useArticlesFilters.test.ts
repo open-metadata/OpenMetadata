@@ -41,7 +41,6 @@ describe('useArticlesFilters', () => {
 
   it('lists everything the articles are narrowed to', () => {
     expect(labels(renderFiltered())).toEqual([
-      'label.mine',
       '“risk”',
       'label.draft',
       'Ana',
@@ -61,14 +60,16 @@ describe('useArticlesFilters', () => {
         ?.onRemove()
     );
 
-    expect(labels(result)).toEqual(['label.mine', '“risk”', 'Ben']);
+    expect(labels(result)).toEqual(['“risk”', 'Ben']);
   });
 
-  it('clears all of them at once', () => {
+  it('clears the filters at once and keeps the view and the search', () => {
     const result = renderFiltered();
 
     act(() => result.current.clear());
 
-    expect(labels(result)).toEqual([]);
+    expect(labels(result)).toEqual(['“risk”']);
+    expect(result.current.hasFilters).toBe(false);
+    expect(result.current.view).toBe('mine');
   });
 });

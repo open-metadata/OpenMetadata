@@ -130,6 +130,17 @@ export const getFacetQueryFilter = (
 export const hasFacetSelection = (selection: GlobalSearchFacetSelection) =>
   Object.values(selection).some((values) => values.length > 0);
 
+/** Whether the reader narrowed one type with its own filters. */
+export const hasNarrowingFilters = ({
+  facets,
+  ...others
+}: {
+  facets: GlobalSearchFacetSelection;
+  customPropertyFilter: string;
+  taskStatus?: string;
+  taskType?: string;
+}) => hasFacetSelection(facets) || Object.values(others).some(Boolean);
+
 /** The open tab's facets and its Custom Properties filter, ANDed into one query filter. */
 export const getTabQueryFilter = (
   selection: GlobalSearchFacetSelection,

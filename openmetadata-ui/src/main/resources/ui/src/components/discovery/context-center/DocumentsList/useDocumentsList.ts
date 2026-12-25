@@ -19,7 +19,10 @@ import { ExploreQuickFilterField } from '../../../../interface/quickFilter.inter
 import { listContextFiles } from '../../../../rest/assetAPI';
 import { getCombinedQueryFilterObject } from '../../../../utils/ExplorePage/ExplorePageUtils';
 import { getQuickFilterQuery } from '../../../../utils/ExplorePureUtils';
-import { fetchSearchPage } from '../../../../utils/SearchPagedList.utils';
+import {
+  fetchSearchPage,
+  SearchPageRequest,
+} from '../../../../utils/SearchPagedList.utils';
 
 export interface DocumentsListFilters {
   folderId?: string;
@@ -31,6 +34,21 @@ export const getFolderQueryFilter = (folderId?: string) =>
   folderId
     ? { query: { bool: { must: [{ term: { 'folder.id': folderId } }] } } }
     : undefined;
+
+export const getDocumentsSearch = ({
+  folderId,
+  searchText,
+  quickFilters,
+}: DocumentsListFilters): SearchPageRequest => ({
+  query: searchText,
+  queryFilter: getCombinedQueryFilterObject(
+    getQuickFilterQuery(quickFilters),
+    getFolderQueryFilter(folderId)
+  ),
+  searchIndex: SearchIndex.DRIVE_FILE,
+  sortField: 'updatedAt',
+  sortOrder: 'desc',
+});
 
 /**
  * One numbered page of documents: read from the database, or from search once a search text or
@@ -49,16 +67,7 @@ export const useDocumentsList = ({
     (params: CursorPageParams) =>
       isSearch
         ? fetchSearchPage<ContextFile>(
-            {
-              query: searchText,
-              queryFilter: getCombinedQueryFilterObject(
-                getQuickFilterQuery(quickFilters),
-                getFolderQueryFilter(folderId)
-              ),
-              searchIndex: SearchIndex.DRIVE_FILE,
-              sortField: 'updatedAt',
-              sortOrder: 'desc',
-            },
+            getDocumentsSearch({ folderId, searchText, quickFilters }),
             params
           )
         : listContextFiles({ ...params, folderId }),

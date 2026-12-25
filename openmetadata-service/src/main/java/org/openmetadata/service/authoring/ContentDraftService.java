@@ -18,14 +18,11 @@ import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import jakarta.ws.rs.core.Response.Status;
 import jakarta.ws.rs.core.UriInfo;
 import java.time.Clock;
-import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.openmetadata.schema.EntityInterface;
-import org.openmetadata.schema.api.data.MovedInlineReview;
 import org.openmetadata.schema.api.data.SaveContentDraft;
-import org.openmetadata.schema.entity.feed.InlineReview;
 import org.openmetadata.schema.type.ContentDraft;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
@@ -95,7 +92,7 @@ public final class ContentDraftService {
             .withUpdatedAt(now)
             .withUpdatedBy(author);
     store(transaction, authored.entityType(), draft, stored == null);
-    moveReviews(transaction, authored, id, listOrEmpty(request.getMovedReviews()));
+    reviews(transaction, authored, id).move(listOrEmpty(request.getMovedReviews()));
     return draft;
   }
 
@@ -105,7 +102,13 @@ public final class ContentDraftService {
         transaction -> {
           authored.lock(transaction, id);
           transaction.contentDraftDAO().delete(id.toString());
+          reviews(transaction, authored, id).discard();
         });
+  }
+
+  /** Whether the entity has text that is not published. */
+  static boolean hasDraft(CollectionDAO dao, UUID id) {
+    return findDraft(dao, id) != null;
   }
 
   /** Publishes the draft as the entity's next version. */
@@ -129,22 +132,32 @@ public final class ContentDraftService {
     PutResponse<T> response = repository.updateIfCurrent(uriInfo, original, updated, userName);
     // An accepted response waits for approval, so its text is not published yet.
     if (response.getStatus() != Status.ACCEPTED) {
-      daoCollection.useTransaction(transaction -> settle(transaction, authored, draft));
+      String publishedText = response.getEntity().getDescription();
+      daoCollection.useTransaction(
+          transaction -> settle(transaction, authored, draft, publishedText));
     }
     return response;
   }
 
-  /** Text typed while its earlier state was being published stays a draft of what is out now. */
-  private void settle(
-      CollectionDAO transaction, AuthoredEntity<?> authored, ContentDraft published) {
+  /**
+   * Text typed while its earlier state was being published stays a draft of what is out now, which
+   * is the text as it was stored: storing it takes out what is not allowed in a description.
+   */
+  void settle(
+      CollectionDAO transaction,
+      AuthoredEntity<?> authored,
+      ContentDraft published,
+      String publishedText) {
     UUID id = published.getEntityId();
     authored.lock(transaction, id);
     ContentDraft stored = findDraft(transaction, id);
     if (stored != null && stored.getRevision().equals(published.getRevision())) {
       transaction.contentDraftDAO().delete(id.toString());
+      reviews(transaction, authored, id).publish(publishedText);
     } else if (stored != null && stored.getBase().equals(published.getBase())) {
-      stored.withBase(baseOf(published.getContent())).withStartedAt(clock.millis());
+      stored.withBase(baseOf(publishedText)).withStartedAt(clock.millis());
       store(transaction, authored.entityType(), stored, false);
+      reviews(transaction, authored, id).publishEarlier(publishedText);
     }
   }
 
@@ -187,19 +200,9 @@ public final class ContentDraftService {
     }
   }
 
-  private static void moveReviews(
-      CollectionDAO transaction,
-      AuthoredEntity<?> authored,
-      UUID id,
-      List<MovedInlineReview> moved) {
-    InlineReviewRows rows = new InlineReviewRows(transaction, authored.entityType());
-    for (InlineReview review :
-        rows.find(id, moved.stream().map(MovedInlineReview::getId).toList())) {
-      moved.stream()
-          .filter(move -> move.getId().equals(review.getId()))
-          .findFirst()
-          .ifPresent(move -> rows.update(review.withAnchor(move.getAnchor())));
-    }
+  private static DraftReviews reviews(
+      CollectionDAO transaction, AuthoredEntity<?> authored, UUID id) {
+    return new DraftReviews(new InlineReviewRows(transaction, authored.entityType()), id);
   }
 
   private static String baseOf(EntityInterface entity) {

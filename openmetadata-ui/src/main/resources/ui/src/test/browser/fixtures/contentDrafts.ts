@@ -47,6 +47,14 @@ export const serveNoContentDrafts = () =>
     )
   );
 
+/** The server cannot give the unpublished text of any article. */
+export const failContentDrafts = () =>
+  worker.use(
+    http.get('/api/v1/contentDrafts/page/:id', () =>
+      HttpResponse.json({ code: 500, message: 'Failed' }, { status: 500 })
+    )
+  );
+
 /**
  * Serves the unpublished text of one article the way ContentDraftResource does: every save gives
  * a new revision, a save on an old one is refused with 412, and publishing ends the draft.
@@ -108,7 +116,7 @@ export const serveContentDraft = (article: KnowledgePage): DraftsServer => {
       publishCount += 1;
       draft = undefined;
 
-      return HttpResponse.json({ ...article, description: publishedText });
+      return HttpResponse.json(current());
     }),
     http.delete(path, () => {
       draft = undefined;

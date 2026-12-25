@@ -85,6 +85,27 @@ describe('locateAnchor', () => {
     ).toBeUndefined();
   });
 
+  it('does not take the same words elsewhere for the ones that were deleted', () => {
+    const doc = docOf('Mask dob here.', 'Something entirely different: dob.');
+    const anchor = createAnchor(doc, { from: 6, to: 9 });
+    const without = docOf('Something entirely different: dob.');
+
+    expect(locateAnchor(without, anchor)).toBeUndefined();
+    expect(locateAnchor(without, anchor, { isAnyContext: true })).toEqual({
+      from: 31,
+      to: 34,
+    });
+  });
+
+  it('finds words of which only the text on one side changed', () => {
+    const anchor = createAnchor(docOf('Mask dob here.'), { from: 6, to: 9 });
+
+    expect(locateAnchor(docOf('Always hide dob here.'), anchor)).toEqual({
+      from: 13,
+      to: 16,
+    });
+  });
+
   it('finds nothing when the words were deleted', () => {
     expect(
       locateAnchor(docOf('Something else.'), { quote: 'Withhold address' })

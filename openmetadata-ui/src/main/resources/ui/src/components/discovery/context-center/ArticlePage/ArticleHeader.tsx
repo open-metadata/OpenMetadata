@@ -21,6 +21,7 @@ import {
 import classNames from 'classnames';
 import { FC, Fragment, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ComposeOnArticle } from './useArticleComment';
 import { Link } from 'react-router-dom';
 import { KnowledgePage } from '../../../../interface/knowledge-center.interface';
 import { ARTICLE_BUTTON, ARTICLE_STYLES } from './ArticlePage.styles';
@@ -50,6 +51,8 @@ interface ArticleHeaderProps {
   /** The version publishing would create; unset when there is nothing to publish. */
   nextVersion?: string;
   saveStatus: ArticleSaveStatus;
+  /** Unset for someone who only reads. */
+  onComposeOnArticle?: ComposeOnArticle;
   onMaximizedChange: (isMaximized: boolean) => void;
   onModeChange: (mode: ArticleMode) => void;
   onPanelChange: (panel?: ArticlePanel) => void;
@@ -70,6 +73,7 @@ const ArticleHeader: FC<ArticleHeaderProps> = ({
   panel,
   nextVersion,
   saveStatus,
+  onComposeOnArticle,
   onMaximizedChange,
   onModeChange,
   onPanelChange,
@@ -185,6 +189,7 @@ const ArticleHeader: FC<ArticleHeaderProps> = ({
           article={article}
           canDelete={canDelete}
           social={social}
+          onComposeOnArticle={onComposeOnArticle}
         />
       )}
     </header>

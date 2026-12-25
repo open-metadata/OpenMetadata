@@ -15,11 +15,14 @@ package org.openmetadata.service.authoring;
 
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
+import jakarta.ws.rs.WebApplicationException;
+import jakarta.ws.rs.core.Response.Status;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.data.SaveContentDraft;
 import org.openmetadata.schema.api.feed.CreateInlineReview;
 import org.openmetadata.schema.api.feed.DecideInlineReviews;
@@ -32,7 +35,6 @@ import org.openmetadata.schema.entity.feed.InlineReviewReply;
 import org.openmetadata.schema.entity.feed.InlineReviewStatus;
 import org.openmetadata.schema.type.ContentDraft;
 import org.openmetadata.service.exception.EntityNotFoundException;
-import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.security.AuthorizationException;
 
@@ -53,10 +55,14 @@ public final class InlineReviewService {
     this.clock = clock;
   }
 
-  public List<InlineReview> list(String entityType, UUID entityId, int limit) {
+  /** Without the ones about words that only the draft has, for a reader who may not see it. */
+  public List<InlineReview> list(String entityType, UUID entityId, int limit, Reviewer reader) {
     AuthoredEntity<?> authored = AuthoredEntity.of(entityType);
     authored.requireStored(entityId);
-    return rows(daoCollection, authored).list(entityId, limit);
+    InlineReviewRows rows = rows(daoCollection, authored);
+    List<InlineReview> listed =
+        reader.isEditor() ? rows.list(entityId, limit) : rows.listPublished(entityId, limit);
+    return listed.stream().map(review -> DraftReviews.asSeenBy(review, reader)).toList();
   }
 
   /** Entities with nothing open are left out. */
@@ -68,49 +74,80 @@ public final class InlineReviewService {
       String entityType, UUID entityId, CreateInlineReview request, Reviewer author) {
     AuthoredEntity<?> authored = AuthoredEntity.of(entityType);
     requireContent(request);
-    InlineReview review =
-        new InlineReview()
-            .withId(UUID.randomUUID())
-            .withEntityId(entityId)
-            .withKind(request.getKind())
-            .withStatus(InlineReviewStatus.OPEN)
-            .withAnchor(request.getAnchor())
-            .withReplacement(request.getReplacement())
-            .withReplacementType(request.getReplacementType())
-            .withMessage(request.getMessage())
-            .withEvidence(request.getEvidence())
-            .withAuthor(author.reference())
-            .withByAgent(author.isAgent())
-            .withCreatedAt(clock.millis());
+    InlineReview review = newReview(entityId, request, author);
     daoCollection.useTransaction(
         transaction -> {
-          authored.lock(transaction, entityId);
-          rows(transaction, authored).insert(review);
+          EntityInterface<?> entity = authored.lock(transaction, entityId);
+          boolean isOnDraft =
+              author.isEditor()
+                  && ContentDraftService.hasDraft(transaction, entityId)
+                  && !DraftReviews.isIn(entity.getDescription(), request.getAnchor());
+          rows(transaction, authored).insert(review.withOnDraft(isOnDraft));
         });
     return review;
   }
 
-  /** Answers someone's own open comment with a change the agent suggests to the same words. */
-  public InlineReview suggestAsAgent(
+  private InlineReview newReview(UUID entityId, CreateInlineReview request, Reviewer author) {
+    return new InlineReview()
+        .withId(UUID.randomUUID())
+        .withEntityId(entityId)
+        .withKind(request.getKind())
+        .withStatus(InlineReviewStatus.OPEN)
+        .withAnchor(request.getAnchor())
+        .withReplacement(request.getReplacement())
+        .withReplacementType(request.getReplacementType())
+        .withMessage(request.getMessage())
+        .withEvidence(request.getEvidence())
+        .withAuthor(author.reference())
+        .withByAgent(author.isAgent())
+        .withCreatedAt(clock.millis());
+  }
+
+  /**
+   * Answers someone's own open comment: with a change to the same words, or, when it is about the
+   * whole text, with what the agent has to say about any of it.
+   */
+  public List<InlineReview> answerAsAgent(
       String entityType, UUID entityId, UUID commentId, Reviewer asker, AgentEditor editor) {
     AuthoredEntity<?> authored = AuthoredEntity.of(entityType);
     InlineReview comment =
-        findAll(rows(daoCollection, authored), entityId, List.of(commentId)).getFirst();
+        DraftReviews.asSeenBy(
+            findAll(rows(daoCollection, authored), entityId, List.of(commentId), asker).getFirst(),
+            asker);
     requireAnswerable(comment, asker);
-    // The draft is only for people who can edit it, so it may not show in an answer to others.
-    String text =
-        asker.canEdit()
-            ? drafts.get(entityType, entityId).getContent()
-            : authored.find(entityId).getDescription();
-    AgentEditor.Edit edit =
-        editor.edit(comment.getMessage(), comment.getAnchor(), nullOrEmpty(text) ? "" : text);
-    CreateInlineReview suggestion =
-        new CreateInlineReview()
-            .withKind(InlineReviewKind.SUGGESTION)
-            .withAnchor(comment.getAnchor())
-            .withReplacement(edit.replacement())
-            .withMessage(edit.reason());
-    return create(entityType, entityId, suggestion, Reviewer.agent());
+    ContentDraft draft = asker.isEditor() ? drafts.get(entityType, entityId) : null;
+    String text = draft == null ? authored.find(entityId).getDescription() : draft.getContent();
+    // The agent read the draft, so its answer may repeat it to people who can't see the draft.
+    boolean isOnDraft = draft != null && draft.getRevision() != null;
+    Reviewer agent = Reviewer.agent();
+    List<InlineReview> answers =
+        ask(editor, comment, nullOrEmpty(text) ? "" : text).stream()
+            .map(answer -> newReview(entityId, answer, agent).withOnDraft(isOnDraft))
+            .toList();
+    daoCollection.useTransaction(
+        transaction -> {
+          authored.lock(transaction, entityId);
+          answers.forEach(rows(transaction, authored)::insert);
+        });
+    return answers;
+  }
+
+  private static List<CreateInlineReview> ask(
+      AgentEditor editor, InlineReview comment, String text) {
+    List<CreateInlineReview> answers;
+    if (DraftReviews.isOnWholeText(comment)) {
+      answers = editor.review(comment.getMessage(), text);
+    } else {
+      AgentEditor.Edit edit = editor.edit(comment.getMessage(), comment.getAnchor(), text);
+      answers =
+          List.of(
+              new CreateInlineReview()
+                  .withKind(InlineReviewKind.SUGGESTION)
+                  .withAnchor(comment.getAnchor())
+                  .withReplacement(edit.replacement())
+                  .withMessage(edit.reason()));
+    }
+    return answers;
   }
 
   private static void requireAnswerable(InlineReview comment, Reviewer asker) {
@@ -129,7 +166,7 @@ public final class InlineReviewService {
         transaction -> {
           authored.lock(transaction, entityId);
           InlineReviewRows rows = rows(transaction, authored);
-          InlineReview review = findAll(rows, entityId, List.of(reviewId)).getFirst();
+          InlineReview review = findAll(rows, entityId, List.of(reviewId), author).getFirst();
           List<InlineReviewReply> replies = new ArrayList<>(review.getReplies());
           replies.add(
               new InlineReviewReply()
@@ -138,7 +175,7 @@ public final class InlineReviewService {
                   .withAuthor(author.reference())
                   .withCreatedAt(clock.millis()));
           rows.update(review.withReplies(replies));
-          return review;
+          return DraftReviews.asSeenBy(review, author);
         });
   }
 
@@ -150,14 +187,19 @@ public final class InlineReviewService {
         transaction -> {
           authored.lock(transaction, entityId);
           InlineReviewRows rows = rows(transaction, authored);
-          List<InlineReview> reviews = findAll(rows, entityId, request.getIds());
-          reviews.forEach(review -> requireDecidable(review, request, decider));
+          findAll(rows, entityId, request.getIds(), decider)
+              .forEach(review -> requireDecidable(review, request, decider));
           ContentDraft draft =
               request.getDraft() == null
                   ? null
                   : saveDraft(transaction, authored, entityId, request.getDraft(), decider);
+          // Read again, because saving the text may have moved them.
+          List<InlineReview> reviews = findAll(rows, entityId, request.getIds(), decider);
           reviews.forEach(review -> rows.update(decided(review, request.getStatus(), decider)));
-          return new InlineReviewDecision().withReviews(reviews).withDraft(draft);
+          return new InlineReviewDecision()
+              .withReviews(
+                  reviews.stream().map(review -> DraftReviews.asSeenBy(review, decider)).toList())
+              .withDraft(draft);
         });
   }
 
@@ -167,7 +209,7 @@ public final class InlineReviewService {
       UUID entityId,
       SaveContentDraft draft,
       Reviewer decider) {
-    if (!decider.mayDecideSuggestions()) {
+    if (!decider.isEditor()) {
       throw new AuthorizationException("Only a person who can edit this text can change it");
     }
     return drafts.save(transaction, authored, entityId, draft, decider.reference());
@@ -189,15 +231,14 @@ public final class InlineReviewService {
       throw new IllegalArgumentException(
           String.format("A %s cannot be %s", review.getKind().value(), status.value()));
     }
-    boolean isAllowed =
-        decider.mayDecideSuggestions() || (isComment && decider.wrote(review.getAuthor()));
+    boolean isAllowed = decider.isEditor() || (isComment && decider.wrote(review.getAuthor()));
     if (!isAllowed) {
       throw new AuthorizationException(
           String.format("You are not allowed to decide this %s", review.getKind().value()));
     }
     if (review.getStatus() == status || (!isOpen(review) && status != InlineReviewStatus.OPEN)) {
-      throw new PreconditionFailedException(
-          String.format("This %s was already decided", review.getKind().value()));
+      throw new WebApplicationException(
+          String.format("This %s was already decided", review.getKind().value()), Status.CONFLICT);
     }
     requireText(review, request);
   }
@@ -225,8 +266,11 @@ public final class InlineReviewService {
     if (!isComment && request.getReplacement() == null) {
       throw new IllegalArgumentException("A suggestion needs the text it proposes");
     }
-    if (nullOrEmpty(request.getAnchor().getQuote())
-        && (isComment || request.getReplacement().isEmpty())) {
+    boolean namesNothing =
+        isComment
+            ? !DraftReviews.isOnWholeText(request.getKind(), request.getAnchor())
+            : request.getReplacement().isEmpty();
+    if (nullOrEmpty(request.getAnchor().getQuote()) && namesNothing) {
       throw new IllegalArgumentException("Name the words this is about");
     }
     if (request.getReplacementType() == InlineReviewReplacementType.BLOCKS
@@ -235,10 +279,14 @@ public final class InlineReviewService {
     }
   }
 
+  /** One that {@code reader} may not see is treated as one that is not there. */
   private static List<InlineReview> findAll(
-      InlineReviewRows rows, UUID entityId, List<UUID> requested) {
+      InlineReviewRows rows, UUID entityId, List<UUID> requested, Reviewer reader) {
     List<UUID> ids = requested.stream().distinct().toList();
-    List<InlineReview> reviews = rows.find(entityId, ids);
+    List<InlineReview> reviews =
+        rows.find(entityId, ids).stream()
+            .filter(review -> DraftReviews.isShownTo(review, reader))
+            .toList();
     if (reviews.size() != ids.size()) {
       throw EntityNotFoundException.byMessage(
           String.format("Some of the comments or suggestions %s no longer exist", ids));

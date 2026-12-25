@@ -42,7 +42,7 @@
       "type": "object",
       "properties": {
         "quote": {
-          "description": "The words themselves. Empty for a suggestion that only adds text.",
+          "description": "The words themselves. Empty for a suggestion that only adds text. A comment with no words, and no text before or after them, is about the whole text: everyone who can read the text gets it, and a draft never moves it.",
           "type": "string",
           "maxLength": 10000
         },
@@ -110,6 +110,15 @@
     },
     "anchor": {
       "$ref": "#/definitions/anchor"
+    },
+    "draftAnchor": {
+      "description": "Where the words are in the unpublished draft, once an edit moved them. Only stored: an answer gives the anchor of the text its reader sees.",
+      "$ref": "#/definitions/anchor"
+    },
+    "onDraft": {
+      "description": "Whether this is about words that only the unpublished draft has. Only people who can edit the text get it.",
+      "type": "boolean",
+      "default": false
     },
     "replacement": {
       "description": "What a suggestion puts in place of the quoted words. Empty when it removes them. Absent on a comment.",

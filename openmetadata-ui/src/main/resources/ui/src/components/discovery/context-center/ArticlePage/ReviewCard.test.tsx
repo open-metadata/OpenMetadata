@@ -18,6 +18,7 @@ import {
 } from '../../../../generated/entity/feed/inlineReview';
 import ReviewCard, { ReviewActions } from './ReviewCard';
 import { TYPING_ID } from './reviewMarks';
+import { createUnsentId } from './unsentSuggestions.utils';
 
 const COMMENT: InlineReview = {
   id: 'review-1',
@@ -152,6 +153,17 @@ describe('ReviewCard', () => {
     expect(onHideDecided).toHaveBeenCalledWith('review-1');
 
     jest.useRealTimers();
+  });
+
+  it('says that a suggestion was not sent yet, and takes no replies until then', () => {
+    renderCard({
+      id: createUnsentId(1),
+      kind: Kind.Suggestion,
+      replacement: 'in the register',
+    });
+
+    expect(screen.getByText('label.not-sent-yet')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   });
 
   it('takes no replies on a suggestion that is still being typed', () => {

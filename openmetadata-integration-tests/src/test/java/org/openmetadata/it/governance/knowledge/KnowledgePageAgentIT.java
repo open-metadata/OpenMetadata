@@ -39,6 +39,7 @@ import org.openmetadata.schema.api.data.ArticleDraft;
 import org.openmetadata.schema.api.data.CreateMetric;
 import org.openmetadata.schema.api.data.CreatePage;
 import org.openmetadata.schema.api.data.DescribeArticle;
+import org.openmetadata.schema.api.data.SaveContentDraft;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.feed.CreateInlineReview;
 import org.openmetadata.schema.api.feed.ReviewAgent;
@@ -53,6 +54,7 @@ import org.openmetadata.schema.entity.feed.InlineReviewAnchor;
 import org.openmetadata.schema.entity.feed.InlineReviewKind;
 import org.openmetadata.schema.entity.feed.InlineReviewStatus;
 import org.openmetadata.schema.entity.teams.Role;
+import org.openmetadata.schema.type.ContentDraft;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.sdk.test.util.RestClient;
@@ -126,6 +128,25 @@ class KnowledgePageAgentIT {
   }
 
   @Test
+  void whatTheAgentSuggestsFromTheDraftIsNotShownToReaders(TestNamespace ns) throws Exception {
+    LLMClientHolder.setForTesting(new ScriptedModel(SUGGESTED));
+    InlineReview comment = comment(admin);
+    String draftPath = "v1/contentDrafts/page/" + article.getId();
+    ContentDraft current = admin.get(draftPath, ContentDraft.class);
+    admin.update(
+        draftPath,
+        new SaveContentDraft()
+            .withContent("Refunds take five days. Not on holidays.")
+            .withBase(current.getBase()),
+        ContentDraft.class);
+
+    askAgent(admin, comment);
+
+    assertEquals(2, admin.get(path(), List.class).size());
+    assertEquals(1, reader(ns).get(path(), List.class).size());
+  }
+
+  @Test
   void aCommentIsGivenToTheAgentOnlyByItsAuthor(TestNamespace ns) throws Exception {
     LLMClientHolder.setForTesting(new ScriptedModel(SUGGESTED));
     InlineReview comment = comment(admin);
@@ -195,8 +216,11 @@ class KnowledgePageAgentIT {
 
   private InlineReview askAgent(RestClient asker, InlineReview comment)
       throws HttpResponseException {
-    return asker.create(
-        path() + "/" + comment.getId() + "/agentSuggestion", null, InlineReview.class);
+    InlineReview[] answers =
+        asker.create(
+            path() + "/" + comment.getId() + "/agentSuggestion", null, InlineReview[].class);
+    assertEquals(1, answers.length);
+    return answers[0];
   }
 
   private String path() {

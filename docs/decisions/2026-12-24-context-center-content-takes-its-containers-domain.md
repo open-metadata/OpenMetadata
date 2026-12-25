@@ -1,7 +1,7 @@
 # Context Center content is written into its container's domain
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-24 (initial)
+- **Revisions:** v1 2026-12-24 (initial) · v2 2026-12-25 (data product moves; names that cannot be checked)
 - **Deciders:** Sriharsha Chintalapani
 - **Guard:** `KnowledgePageDomainIT`, `ContextFileDomainIT`, `ContainerSearchNamesTest`
 - **Related:** ADR:2026-10-21-domain-moves-are-authorized-in-the-write-pipeline,
@@ -24,7 +24,8 @@ name articles of domains the reader is not in.
 - **Contents follow.** When a container's domain changes, everything below it that held exactly the
   old domain moves too, with the memories of those articles and files, archived content included. An
   item with no domain or another one stays, and so does what is below it. Clearing a container's
-  domain moves nothing, because it would open the whole subtree.
+  domain moves nothing, because it would open the whole subtree. The same holds when a data product
+  takes a container to its new domain.
 - **Moves are authorized.** Creating in, or moving to, a container needs access to its domain.
 - **Enforcement follows the platform's toggles.** The menu and the filtered lists are search reads,
   so they apply policies while the search toggle is on, as every other search read does. There is no
@@ -33,6 +34,8 @@ name articles of domains the reader is not in.
   in its details.
 - **A container the reader may not view is not named** as the `parent` or `folder` of an item they may.
   Search hits and the agents' search carry a copy of that name, which `ContainerSearchNames` removes.
+  Where a request leaves out what is needed to check it, the name goes too, and nobody from whom one could
+  be hidden can group search results by it.
 - **The menu does not show such an item.** Its levels follow the containers, and finding the items below
   hidden ones would check every article on each load. The Articles list and search show it.
 

@@ -16,7 +16,7 @@ import { ARTICLES_LIST_QUICK_FILTER_FIELDS } from '../../../../constants/Context
 import { EntityStatus } from '../../../../generated/entity/data/page';
 import { ExploreQuickFilterField } from '../../../../interface/quickFilter.interface';
 import { ARTICLE_STATUS_LABELS } from './ArticlesList.constants';
-import { ArticlesView, ARTICLES_VIEWS } from './articlesView.utils';
+import { ArticlesView } from './articlesView.utils';
 
 export interface ActiveArticlesFilter {
   id: string;
@@ -59,27 +59,16 @@ export const useArticlesFilters = () => {
     []
   );
 
+  /** Leaves the search text and the view. */
   const clear = useCallback(() => {
-    setSearchText('');
     setQuickFilters(getDefaultQuickFilters());
     setStatuses([]);
-    setView('all');
   }, []);
 
   const active = useMemo<ActiveArticlesFilter[]>(() => {
-    const viewLabel = ARTICLES_VIEWS.find(({ id }) => id === view)?.label;
     const text = searchText.trim();
 
     return [
-      ...(view === 'all'
-        ? []
-        : [
-            {
-              id: 'view',
-              label: t(viewLabel ?? ''),
-              onRemove: () => setView('all'),
-            },
-          ]),
       ...(text
         ? [
             {
@@ -102,22 +91,17 @@ export const useArticlesFilters = () => {
         }))
       ),
     ];
-  }, [
-    changeQuickFilter,
-    quickFilters,
-    removeStatus,
-    searchText,
-    statuses,
-    t,
-    view,
-  ]);
+  }, [changeQuickFilter, quickFilters, removeStatus, searchText, statuses, t]);
 
   return {
     active,
+    hasFilters:
+      statuses.length > 0 || quickFilters.some(({ value }) => value?.length),
     changeQuickFilter,
     clear,
     quickFilters,
     searchText,
+    setQuickFilters,
     setSearchText,
     setStatuses,
     setView,

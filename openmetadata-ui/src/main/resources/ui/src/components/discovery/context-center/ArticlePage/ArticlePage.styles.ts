@@ -359,6 +359,23 @@ export const REVIEW_STYLES = {
   toolbarButton: `tw:flex tw:h-9 tw:cursor-pointer tw:items-center tw:gap-[7px] tw:rounded-lg tw:px-3 tw:text-[14px] ${TOOLBAR_TEXT} ${FOCUS}`,
 } as const;
 
+/** The comments column before anyone wrote in it. */
+export const NO_REVIEWS_STYLES = {
+  frame: 'tw:px-1 tw:pt-[58px] tw:pb-6',
+  title: 'tw:mb-0 tw:text-[15px]/[1.4] tw:font-semibold tw:text-article-text',
+  text: 'tw:mt-[3px] tw:text-[13px]/[1.55] tw:text-article-text-muted',
+  actions:
+    'tw:mt-4 tw:divide-y tw:divide-article-line tw:overflow-hidden tw:rounded-xl tw:border tw:border-article-line',
+  action: [
+    'tw:flex tw:w-full tw:cursor-pointer tw:items-center tw:gap-3 tw:bg-article-panel tw:px-[13px] tw:py-[11px] tw:text-left tw:text-article-text',
+    'tw:hover:bg-article-raised tw:focus-visible:outline-2 tw:focus-visible:-outline-offset-2 tw:focus-visible:outline-article-selected',
+  ].join(' '),
+  actionIcon:
+    'tw:flex tw:size-[34px] tw:flex-none tw:items-center tw:justify-center tw:rounded-lg tw:bg-article-tint tw:text-article-brand',
+  actionName: 'tw:block tw:text-[14px]/[1.4] tw:font-medium',
+  actionHint: 'tw:block tw:text-[13px]/[1.4] tw:text-article-text-muted',
+} as const;
+
 const RULE_LEVEL = `tw:mt-px tw:h-[25px] tw:min-w-[62px] tw:flex-none tw:cursor-pointer tw:rounded-[7px] tw:text-center tw:text-[13px]/[19.5px] tw:font-semibold ${FOCUS}`;
 
 const CALLOUT =

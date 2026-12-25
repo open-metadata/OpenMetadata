@@ -344,7 +344,7 @@ public class SearchMetadataTool implements McpTool {
     response =
         TestCaseSearchMasker.maskSearch(
             response, authorizer, securityContext, Entity.getSearchRepository(), searchRequest);
-    response = new ContainerSearchNames(authorizer).redact(response, securityContext);
+    response = new ContainerSearchNames(authorizer).redact(response, securityContext, null);
     // Only requested lineage reaches the caller, so only then is it worth deciding.
     if (requestedFields.stream().anyMatch(LINEAGE_FIELDS::contains)) {
       response =

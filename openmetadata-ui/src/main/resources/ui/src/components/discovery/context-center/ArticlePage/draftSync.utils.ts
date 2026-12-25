@@ -32,6 +32,10 @@ const isRefused = (error: unknown) =>
     (error as AxiosError).response?.status ?? 0
   );
 
+/** Someone else already accepted or rejected what came with the text; the text itself is fine. */
+export const isAlreadyDecided = (error: unknown) =>
+  (error as AxiosError).response?.status === HttpStatusCode.Conflict;
+
 interface SendOptions {
   /** Sends the text even when the server has it, because something else goes with it. */
   isForced?: boolean;
@@ -45,9 +49,12 @@ interface SendOptions {
  */
 export class DraftSync {
   private content: string;
-  private sentContent: string;
+  /** Unset when the server has another text, or this one made from an older published text. */
+  private sentContent?: string;
   private revision?: string;
   private base: string;
+  /** What the server had when the person was asked to choose between two versions. */
+  private compared?: Pick<ContentDraft, 'publishedBase' | 'revision'>;
   /** The text without what was brought back from the device. */
   private recovered?: { textBefore: string; hadDraft: boolean };
   private readonly listeners = new Set<() => void>();
@@ -79,7 +86,7 @@ export class DraftSync {
       startedAt: draft.startedAt,
       textVersion: 0,
     };
-    this.recoverUnsentText();
+    this.recoverUnsentText(draft);
   }
 
   public getText = () => this.content;
@@ -122,7 +129,8 @@ export class DraftSync {
 
   /**
    * Changes the text together with something else the server has to store in the same step. When it
-   * is refused, `revert` takes the change out of the text again before anything is compared.
+   * is refused, `revert` takes the change out of the text again before anything is compared. It may
+   * have to wait for another request, and what is typed until then goes along.
    */
   public commit(
     content: string,
@@ -130,12 +138,11 @@ export class DraftSync {
     revert: () => void
   ): Promise<void> {
     this.saveSoon.cancel();
+    this.content = content;
 
-    return this.enqueue(() => {
-      this.content = content;
-
-      return this.send(store, { isForced: true, onFailure: revert });
-    });
+    return this.enqueue(() =>
+      this.send(store, { isForced: true, onFailure: revert })
+    );
   }
 
   public async publish(): Promise<void> {
@@ -187,27 +194,54 @@ export class DraftSync {
     }
   }
 
-  public async keepMine(): Promise<void> {
-    const latest = await this.server.load();
-    this.revision = latest.revision;
-    this.base = latest.publishedBase;
-    this.update({ saveState: 'saving', otherText: undefined });
-    await this.enqueue(() =>
-      this.send((request) => this.server.save(request), { isForced: true })
-    );
-  }
+  /** Shows what someone else saved, unless there is text here that the server does not have. */
+  public refresh = () =>
+    this.enqueue(async () => {
+      const latest = await this.server.load();
+      if (
+        this.content === this.sentContent &&
+        latest.revision !== this.revision
+      ) {
+        this.replaceText(latest);
+      }
+    });
 
-  public async takeOther(): Promise<void> {
-    const other = this.snapshot.otherText ?? '';
-    this.content = other;
-    this.update({ textVersion: this.snapshot.textVersion + 1 });
-    await this.keepMine();
-  }
+  public keepMine = () => this.choose(() => undefined);
+
+  public takeOther = () =>
+    this.choose(() => {
+      this.content = this.snapshot.otherText ?? '';
+      this.update({ textVersion: this.snapshot.textVersion + 1 });
+    });
 
   /** Leaves text that could not be sent on the device for the next visit. */
   public dispose() {
     this.saveSoon.flush();
     this.listeners.clear();
+  }
+
+  /** Saves the chosen text over the other one, unless that is no longer the one they saw. */
+  private async choose(take: () => void): Promise<void> {
+    const latest = await this.server.load();
+    const isAsCompared =
+      latest.revision === this.compared?.revision &&
+      latest.publishedBase === this.compared?.publishedBase;
+    if (!isAsCompared) {
+      await this.showBoth(latest, true);
+
+      return;
+    }
+    take();
+    this.revision = latest.revision;
+    this.base = latest.publishedBase;
+    this.update({
+      saveState: 'saving',
+      otherText: undefined,
+      hasOtherChanged: false,
+    });
+    await this.enqueue(() =>
+      this.send((request) => this.server.save(request), { isForced: true })
+    );
   }
 
   private async send(
@@ -252,7 +286,12 @@ export class DraftSync {
     if (!isSent) {
       this.keepOnDevice();
     }
-    if (!isRefusedAsOutdated(error)) {
+    if (isAlreadyDecided(error)) {
+      this.update({ saveState: isSent ? 'saved' : 'saving' });
+      if (!isSent) {
+        this.saveSoon();
+      }
+    } else if (!isRefusedAsOutdated(error)) {
       const unsentState = isRefused(error) ? 'refused' : 'offline';
       this.update({ saveState: isSent ? 'saved' : unsentState });
     } else if (isSent) {
@@ -263,19 +302,36 @@ export class DraftSync {
   }
 
   private async askToChoose() {
-    const latest = await this.server.load();
-    const isDraftNewer = latest.revision !== this.revision;
+    await this.showBoth(await this.server.load());
+  }
+
+  private async showBoth(latest: ContentDraft, hasOtherChanged = false) {
+    const known = this.compared ? this.compared.revision : this.revision;
+    const isDraftNewer = latest.revision !== known;
     const otherText = isDraftNewer
       ? latest.content ?? ''
       : await this.server.loadPublished();
     if (otherText === this.content) {
-      this.adopt(latest);
+      this.adoptSameText(latest);
     } else {
-      this.update({ saveState: 'conflict', otherText });
+      this.compared = latest;
+      this.update({ saveState: 'conflict', otherText, hasOtherChanged });
     }
   }
 
-  private recoverUnsentText() {
+  /** Two people wrote the same, so there is nothing to choose; what is left is saved as usual. */
+  private adoptSameText(latest: ContentDraft) {
+    const isStored =
+      latest.content === this.content && latest.base === latest.publishedBase;
+    this.sentContent = isStored ? this.content : undefined;
+    this.adopt(latest);
+    this.base = latest.publishedBase;
+    if (!isStored) {
+      this.saveSoon();
+    }
+  }
+
+  private recoverUnsentText(draft: ContentDraft) {
     const unsent = this.local.read(this.entityId);
     if (!unsent || unsent.content === this.content) {
       this.local.remove(this.entityId);
@@ -295,11 +351,13 @@ export class DraftSync {
       });
       this.saveSoon();
     } else {
+      this.compared = draft;
       this.update({ saveState: 'conflict', otherText });
     }
   }
 
   private adopt(draft?: ContentDraft) {
+    this.compared = undefined;
     if (draft) {
       this.revision = draft.revision;
       this.base = draft.base;
@@ -314,6 +372,7 @@ export class DraftSync {
       savedAt: draft?.updatedAt ?? this.snapshot.savedAt,
       startedAt: draft?.startedAt,
       otherText: undefined,
+      hasOtherChanged: false,
     });
   }
 

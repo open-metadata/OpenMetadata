@@ -35,7 +35,7 @@ describe('getArticleStatusFilter', () => {
     expect(getArticleStatusFilter([])).toBeUndefined();
   });
 
-  it('asks only for the status itself when no workflow decides it otherwise', () => {
+  it('asks for articles, not quick links, with the status itself', () => {
     expect(getArticleStatusFilter([EntityStatus.InReview])).toEqual({
       query: {
         bool: {
@@ -46,6 +46,7 @@ describe('getArticleStatusFilter', () => {
               },
             },
           ],
+          must_not: [{ term: { pageType: 'QuickLink' } }],
         },
       },
     });

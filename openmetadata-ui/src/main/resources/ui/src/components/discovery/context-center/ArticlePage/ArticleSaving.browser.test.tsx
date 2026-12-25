@@ -20,9 +20,11 @@ import { page, userEvent } from 'vitest/browser';
 import {
   articleBody,
   AUTOSAVE_WAIT,
+  goToArticle,
   openArticle,
   typeInArticle,
 } from '../../../../test/browser/app-mode/articlePage';
+import { failContentDrafts } from '../../../../test/browser/fixtures/contentDrafts';
 import { makeSuggestion } from '../../../../test/browser/fixtures/inlineReviews';
 import {
   makeArticle,
@@ -30,7 +32,7 @@ import {
 } from '../../../../test/browser/fixtures/knowledgePages';
 import { ADMIN } from '../../../../test/browser/fixtures/personas';
 import { worker } from '../../../../test/browser/msw';
-import { suiteTimeout } from '../../../../test/browser/timeouts';
+import { scaled, suiteTimeout } from '../../../../test/browser/timeouts';
 import { createLocalTextStore } from './localTextStore.utils';
 
 const ARTICLE = makeArticle(1, {
@@ -83,14 +85,33 @@ describe(
         .toHaveTextContent('two');
       await expect.element(articleBody()).not.toBeVisible();
 
+      drafts.saveElsewhere('<p>Refunds take three days.</p>');
+      await userEvent.click(button('Use this one'));
+
+      await expect
+        .element(page.getByText('The other version changed again.'))
+        .toBeVisible();
+      await expect
+        .element(page.getByTestId('other-text'))
+        .toHaveTextContent('three');
+
       await userEvent.click(button('Use this one'));
 
       await expect
         .element(articleBody())
-        .toHaveTextContent(/^Refunds take two days\.$/);
+        .toHaveTextContent(/^Refunds take three days\.$/);
       await expect
         .poll(() => drafts.saves.at(-1)?.content)
-        .toBe('<p>Refunds take two days.</p>');
+        .toBe('<p>Refunds take three days.</p>');
+    });
+
+    test('an article whose draft cannot be loaded says so instead of loading for ever', async () => {
+      await goToArticle(ADMIN, ARTICLE, [], failContentDrafts);
+
+      await expect
+        .element(button('Reload'), { timeout: scaled(60_000) })
+        .toBeVisible();
+      await expect.element(articleBody()).not.toBeInTheDocument();
     });
 
     test('the status counts the suggestions accepted into the draft', async () => {

@@ -8,7 +8,10 @@
   "properties": {
     "reason": {
       "description": "Why the caller needs access.",
-      "$ref": "../../type/basic.json#/definitions/nonBlankMarkdown"
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 5000,
+      "pattern": "^[\\s\\S]*\\S[\\s\\S]*$"
     }
   },
   "required": ["reason"],

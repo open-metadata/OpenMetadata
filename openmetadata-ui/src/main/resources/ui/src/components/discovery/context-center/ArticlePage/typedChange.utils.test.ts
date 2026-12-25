@@ -15,6 +15,7 @@ import { Schema } from '@tiptap/pm/model';
 import {
   eraseText,
   getCursor,
+  getReplaceable,
   hasCursorLeft,
   keepToOneBlock,
   typeText,
@@ -35,6 +36,42 @@ const doc = schema.node('doc', null, [
   paragraph('Next'),
 ]);
 const at = (position: number) => ({ from: position, to: position });
+
+describe('getReplaceable', () => {
+  it('ends with the first block of a longer selection', () => {
+    expect(getReplaceable(doc, { from: 6, to: 19 })).toEqual({
+      from: 6,
+      to: 13,
+    });
+  });
+
+  it('is nothing at the end of a block, where no words of it are selected', () => {
+    expect(getReplaceable(doc, { from: 13, to: 19 })).toBeUndefined();
+  });
+
+  it('is nothing for a selection with something that is not text', () => {
+    const withImage = new Schema({
+      nodes: {
+        doc: { content: 'paragraph+' },
+        paragraph: { content: 'inline*' },
+        image: { group: 'inline', inline: true },
+        text: { group: 'inline' },
+      },
+    });
+    const node = withImage.node('doc', null, [
+      withImage.node('paragraph', null, [
+        withImage.text('See '),
+        withImage.node('image'),
+      ]),
+    ]);
+
+    expect(getReplaceable(node, { from: 1, to: 6 })).toBeUndefined();
+    expect(getReplaceable(node, { from: 1, to: 5 })).toEqual({
+      from: 1,
+      to: 5,
+    });
+  });
+});
 
 describe('typeText', () => {
   it('goes on with the same change while the cursor stays at it', () => {

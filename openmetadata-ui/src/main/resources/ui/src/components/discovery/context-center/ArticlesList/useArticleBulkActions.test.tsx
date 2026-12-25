@@ -26,14 +26,15 @@ jest.mock('../../../../utils/ToastUtils', () => ({
   showSuccessToast: jest.fn(),
 }));
 
-const page = (id: string) => ({ id, name: id } as KnowledgePage);
+const page = (id: string) =>
+  ({ id, name: id, fullyQualifiedName: id } as KnowledgePage);
 const mockPatch = patchKnowledgePage as jest.Mock;
 
-const renderActions = (selected: KnowledgePage[], folderId?: string) => {
+const renderActions = (selected: KnowledgePage[], folderFqn?: string) => {
   const client = new QueryClient();
   const onChanged = jest.fn();
   const { result } = renderHook(
-    () => useArticleBulkActions({ folderId, selected, onChanged }),
+    () => useArticleBulkActions({ folderFqn, selected, onChanged }),
     {
       wrapper: ({ children }: PropsWithChildren) => (
         <QueryClientProvider client={client}>{children}</QueryClientProvider>
@@ -72,5 +73,25 @@ describe('useArticleBulkActions', () => {
 
     expect(onChanged).toHaveBeenCalledWith([]);
     expect(showSuccessToast).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['a folder inside the open one', 'old.sub', []],
+    ['a folder whose name only starts the same', 'older', ['a']],
+  ])('after a move into %s', async (_, target, removed) => {
+    const { onChanged, result } = renderActions([page('a')], 'old');
+
+    await act(() => result.current.move(page(target)));
+
+    expect(onChanged).toHaveBeenCalledWith(removed);
+  });
+
+  it('says nothing was moved when every article is already there', async () => {
+    const { result } = renderActions([page('a')]);
+
+    await act(() => result.current.move());
+
+    expect(mockPatch).not.toHaveBeenCalled();
+    expect(showSuccessToast).not.toHaveBeenCalled();
   });
 });
