@@ -120,10 +120,17 @@ public class FolderResource extends EntityResource<Folder, FolderRepository> {
           int limit,
       @QueryParam("before") String before,
       @QueryParam("after") String after,
-      @QueryParam("include") @DefaultValue("non-deleted") Include include) {
+      @QueryParam("include") @DefaultValue("non-deleted") Include include,
+      @Parameter(description = "List only the folders directly inside this folder.")
+          @QueryParam("parentId")
+          UUID parentId,
+      @Parameter(description = "List only the folders that are not inside another folder.")
+          @QueryParam("root")
+          @DefaultValue("false")
+          boolean root) {
+    ListFilter filter = folderLevelFilter(include, parentId, root);
     ResultList<Folder> folders =
-        super.listInternal(
-            uriInfo, securityContext, fieldsParam, new ListFilter(include), limit, before, after);
+        super.listInternal(uriInfo, securityContext, fieldsParam, filter, limit, before, after);
     countVisibleFiles(securityContext, folders.getData());
     return folders;
   }
@@ -154,6 +161,20 @@ public class FolderResource extends EntityResource<Folder, FolderRepository> {
     Folder folder = getByNameInternal(uriInfo, securityContext, fqn, fieldsParam, include);
     countVisibleFiles(securityContext, List.of(folder));
     return folder;
+  }
+
+  private static ListFilter folderLevelFilter(Include include, UUID parentId, boolean root) {
+    if (parentId != null && root) {
+      throw new IllegalArgumentException(
+          "Pass either 'parentId' or 'root' to list one level of folders, not both.");
+    }
+    ListFilter filter = new ListFilter(include);
+    if (parentId != null) {
+      filter.addQueryParam(ListFilter.PARENT_FOLDER_ID, parentId.toString());
+    } else if (root) {
+      filter.addQueryParam(ListFilter.ROOT_FOLDERS_ONLY, Boolean.TRUE.toString());
+    }
+    return filter;
   }
 
   /**

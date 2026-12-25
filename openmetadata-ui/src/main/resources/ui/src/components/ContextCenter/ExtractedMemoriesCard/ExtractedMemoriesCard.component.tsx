@@ -37,7 +37,6 @@ import {
   getListContextMemories,
 } from '../../../rest/contextMemoryAPI';
 import { CONTEXT_CENTER_MEMORIES_COUNT_QUERY_KEY } from '../../../utils/ContextCenterQueryKeys';
-import { getEntityName } from '../../../utils/EntityNameUtils';
 import {
   showErrorToast,
   showInfoToast,
@@ -50,6 +49,8 @@ import {
   getApprovalPendingCount,
   getDisplayedMemoryApproval,
 } from './ExtractedMemoriesCard.utils';
+import ExtractedMemoryRow from './ExtractedMemoryRow';
+import { useForgetMemory } from './useForgetMemory';
 
 interface ExtractedMemoriesCardProps {
   sourceId: string;
@@ -59,6 +60,14 @@ interface ExtractedMemoriesCardProps {
   sourceOwners?: EntityReference[];
   collapsible?: boolean;
   titleClassName?: string;
+  /** Shown when the document has no memories, in place of the plain "No memories". */
+  emptyMessage?: string;
+  /** The memory marked in the document's text. */
+  selectedMemoryId?: string;
+  /** Takes the clicked memory instead of opening it; each row then opens it from its own button. */
+  onSelectMemory?: (memory: ContextMemory) => void;
+  /** Offers Forget, with Undo, on the memories the person may delete. */
+  canForget?: boolean;
 }
 
 const ExtractedMemoriesCard: FC<ExtractedMemoriesCardProps> = ({
@@ -67,6 +76,10 @@ const ExtractedMemoriesCard: FC<ExtractedMemoriesCardProps> = ({
   sourceOwners,
   collapsible = false,
   titleClassName,
+  emptyMessage,
+  selectedMemoryId,
+  onSelectMemory,
+  canForget = false,
 }) => {
   const { t } = useTranslation();
   const { currentUser } = useApplicationStore();
@@ -77,6 +90,7 @@ const ExtractedMemoriesCard: FC<ExtractedMemoriesCardProps> = ({
   const [approvingSourceId, setApprovingSourceId] = useState<string>();
   // Bumped after a write, so both effects refetch for the document shown now.
   const [refreshCount, setRefreshCount] = useState(0);
+  const { forgottenIds, forget, undoForget } = useForgetMemory();
 
   const canApprove = canApproveExtractedMemories(currentUser, sourceOwners);
   const isApproving = approvingSourceId === sourceId;
@@ -184,13 +198,13 @@ const ExtractedMemoriesCard: FC<ExtractedMemoriesCardProps> = ({
     }
   }, [displayedApproval, sourceId, sourceType, t]);
 
-  const canDeleteMemory =
-    (memoryToView?.owners?.some((o) => o.name === currentUser?.name) ??
-      false) ||
+  const canDeleteMemory = (memory?: ContextMemory) =>
+    (memory?.owners?.some((o) => o.name === currentUser?.name) ?? false) ||
     Boolean(currentUser?.isAdmin);
 
+  const memoryCount = memories.length - forgottenIds.size;
   const memoriesTitle = `${t('label.memory-plural')}${
-    !isLoading && memories.length > 0 ? ` (${memories.length})` : ''
+    !isLoading && memoryCount > 0 ? ` (${memoryCount})` : ''
   }`;
 
   const approveAction = pendingCount > 0 && (
@@ -211,40 +225,26 @@ const ExtractedMemoriesCard: FC<ExtractedMemoriesCardProps> = ({
   const memoriesBody =
     memories.length === 0 ? (
       <Typography className="tw:text-utility-gray-400" size="text-sm">
-        {t('label.no-entity', { entity: t('label.memory-plural') })}
+        {emptyMessage ??
+          t('label.no-entity', { entity: t('label.memory-plural') })}
       </Typography>
     ) : (
       <Box direction="col">
         {memories.map((memory) => (
-          <Box
-            className="tw:py-1.5 tw:-mx-2 tw:px-2 tw:rounded-md tw:cursor-pointer tw:hover:bg-primary_hover"
-            data-testid={`extracted-memory-${memory.id}`}
-            direction="col"
+          <ExtractedMemoryRow
+            isForgotten={forgottenIds.has(memory.id)}
+            isSelected={memory.id === selectedMemoryId}
             key={memory.id}
-            role="button"
-            tabIndex={0}
-            onClick={() => setMemoryToView(memory)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                setMemoryToView(memory);
-              }
-            }}>
-            <Typography
-              ellipsis
-              className="tw:text-primary"
-              size="text-sm"
-              weight="medium">
-              {memory.title ?? getEntityName(memory)}
-            </Typography>
-            {memory.question && (
-              <Typography
-                ellipsis
-                className="tw:text-quaternary"
-                size="text-xs">
-                {memory.question}
-              </Typography>
-            )}
-          </Box>
+            memory={memory}
+            onClick={() => (onSelectMemory ?? setMemoryToView)(memory)}
+            onForget={
+              canForget && canDeleteMemory(memory)
+                ? () => forget(memory.id)
+                : undefined
+            }
+            onOpen={onSelectMemory ? () => setMemoryToView(memory) : undefined}
+            onUndoForget={() => undoForget(memory.id)}
+          />
         ))}
       </Box>
     );
@@ -264,7 +264,7 @@ const ExtractedMemoriesCard: FC<ExtractedMemoriesCardProps> = ({
       {memoryToView && (
         <CreateMemoryModal
           viewOnly
-          canDelete={canDeleteMemory}
+          canDelete={canDeleteMemory(memoryToView)}
           currentUserName={currentUser?.name}
           isAdminUser={currentUser?.isAdmin}
           isOpen={Boolean(memoryToView)}

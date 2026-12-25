@@ -1,0 +1,78 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+import { useCallback } from 'react';
+import { SearchIndex } from '../../../../enums/search.enum';
+import { ContextFile } from '../../../../generated/entity/data/contextFile';
+import { CursorPageParams } from '../../../../hooks/useCursorPagedList';
+import { useReloadablePagedList } from '../../../../hooks/useReloadablePagedList';
+import { ExploreQuickFilterField } from '../../../../interface/quickFilter.interface';
+import { listContextFiles } from '../../../../rest/assetAPI';
+import { getCombinedQueryFilterObject } from '../../../../utils/ExplorePage/ExplorePageUtils';
+import { getQuickFilterQuery } from '../../../../utils/ExplorePureUtils';
+import { fetchSearchPage } from '../../../../utils/SearchPagedList.utils';
+
+export interface DocumentsListFilters {
+  folderId?: string;
+  searchText: string;
+  quickFilters: ExploreQuickFilterField[];
+}
+
+export const getFolderQueryFilter = (folderId?: string) =>
+  folderId
+    ? { query: { bool: { must: [{ term: { 'folder.id': folderId } }] } } }
+    : undefined;
+
+/**
+ * One numbered page of documents: read from the database, or from search once a search text or
+ * filter is set.
+ */
+export const useDocumentsList = ({
+  folderId,
+  searchText,
+  quickFilters,
+}: DocumentsListFilters) => {
+  const hasActiveFilters = quickFilters.some((field) => field.value?.length);
+  const isSearch = Boolean(searchText) || hasActiveFilters;
+  const isNarrowed = isSearch || Boolean(folderId);
+
+  const fetchPage = useCallback(
+    (params: CursorPageParams) =>
+      isSearch
+        ? fetchSearchPage<ContextFile>(
+            {
+              query: searchText,
+              queryFilter: getCombinedQueryFilterObject(
+                getQuickFilterQuery(quickFilters),
+                getFolderQueryFilter(folderId)
+              ),
+              searchIndex: SearchIndex.DRIVE_FILE,
+              sortField: 'updatedAt',
+              sortOrder: 'desc',
+            },
+            params
+          )
+        : listContextFiles({ ...params, folderId }),
+    [folderId, isSearch, quickFilters, searchText]
+  );
+
+  const { rows, ...list } = useReloadablePagedList(fetchPage);
+
+  return {
+    ...list,
+    documents: rows,
+    hasActiveFilters,
+    /** There is no document at all, rather than none that match or a load that failed. */
+    isEmpty:
+      !list.isLoading && !list.hasFailed && !isNarrowed && list.total === 0,
+  };
+};

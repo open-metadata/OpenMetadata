@@ -21,6 +21,7 @@ import { useAllAppModules } from '../sharedAppModules';
 import { useActiveModuleStore } from '../state/useActiveModule';
 import { emitIntent } from '../useIntent';
 import ContextCenterSubNavSections from './ContextCenterSubNavSections';
+import ContextCenterSubPanel from './ContextCenterSubPanel';
 import MainPanel from './MainPanel';
 import {
   buildMainNavItems,
@@ -128,6 +129,7 @@ const Sidebar = () => {
   // one of MainPanel / SubPanel is open at a time.
   const showRail = collapsed;
   const showSubPanel = inSubMode && !subCollapsed;
+  const ActiveSubPanel = isContextCenter ? ContextCenterSubPanel : SubPanel;
   const showSubRail = inSubMode && subCollapsed;
 
   const handleToggleMain = useCallback(() => {
@@ -236,7 +238,7 @@ const Sidebar = () => {
         <Rail nodes={mainNavNodes} onToggle={handleToggleMain} />
       ) : null}
       {showSubPanel && activeSubNav ? (
-        <SubPanel
+        <ActiveSubPanel
           badges={contextCenterBadges}
           config={activeSubNav}
           dynamicSections={dynamicSections}

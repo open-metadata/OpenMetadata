@@ -12,14 +12,8 @@
  */
 
 import { Box, PageLayout } from '@openmetadata/ui-core-components';
-import {
-  Documents,
-  Stars01,
-  UploadCloud01,
-} from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
-import { TFunction } from 'i18next';
 import { uniqBy } from 'lodash';
 import {
   FC,
@@ -36,13 +30,18 @@ import { useSearchParams } from 'react-router-dom';
 import withSuspenseFallback from '../../../components/AppRouter/withSuspenseFallback';
 import DeleteModal from '../../../components/common/DeleteModal/DeleteModal';
 import DocumentTitle from '../../../components/common/DocumentTitle/DocumentTitle';
-import FeaturesPlaceholder from '../../../components/common/EmptyPlaceholder/FeaturesPlaceholder';
 import '../../../components/common/ResizablePanels/resizable-panels.less';
 import ArticlesListToolbar from '../../../components/ContextCenter/ArticlesListToolbar/ArticlesListToolbar';
 import ContextCenterHeader from '../../../components/ContextCenter/ContextCenterHeader/ContextCenterHeader.component';
 import { useContextCenterPageLayout } from '../../../components/ContextCenter/ContextCenterLayout/useContextCenterPageLayout';
 import DocumentFolderView from '../../../components/ContextCenter/DocumentsView/DocumentFolderView.component';
 import DocumentPreviewPanel from '../../../components/ContextCenter/DocumentsView/DocumentPreviewPanel.component';
+import DocumentsEmptyState from '../../../components/ContextCenter/DocumentsView/DocumentsEmptyState';
+import {
+  getBulkDeleteLabels,
+  getDefaultQuickFilters,
+  getSuccessfulIds,
+} from '../../../components/ContextCenter/DocumentsView/documentsList.utils';
 import DocumentsView from '../../../components/ContextCenter/DocumentsView/DocumentsView.component';
 import {
   DocumentFolderViewHandle,
@@ -50,14 +49,12 @@ import {
 } from '../../../components/ContextCenter/DocumentsView/DocumentsView.interface';
 import UploadDocumentModal from '../../../components/ContextCenter/UploadDocumentModal/UploadDocumentModal.component';
 import ExploreQuickFilters from '../../../components/Explore/ExploreQuickFilters';
-import { DOCUMENT_QUICK_FILTER_FIELDS } from '../../../constants/ContextCenter.constants';
 import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
 import { ResourceEntity } from '../../../enums/permissions.enum';
 import { SearchIndex } from '../../../enums/search.enum';
 import { ContextFile } from '../../../generated/entity/data/contextFile';
 import { Folder } from '../../../generated/entity/data/folder';
-import { BulkOperationResult } from '../../../generated/type/bulkOperationResult';
 import { usePaging } from '../../../hooks/paging/usePaging';
 import { useIsAiMode } from '../../../hooks/useAppMode';
 import { ExploreQuickFilterField } from '../../../interface/quickFilter.interface';
@@ -98,13 +95,6 @@ const FilePreviewModal = withSuspenseFallback(
   )
 );
 
-const getSuccessfulIds = (result: BulkOperationResult): Set<string> =>
-  new Set(
-    (result.successRequest ?? [])
-      .map((response) => response.request)
-      .filter((request): request is string => typeof request === 'string')
-  );
-
 const computeShowDocumentsEmptyState = (
   isDocumentsLoading: boolean,
   isFoldersLoading: boolean,
@@ -126,26 +116,6 @@ const computeShowDocumentsEmptyState = (
   return isDocumentsViewIdle && hasNoDocumentsOrFolders;
 };
 
-const getDefaultQuickFilters = (): ExploreQuickFilterField[] =>
-  DOCUMENT_QUICK_FILTER_FIELDS.map((field) => ({
-    ...field,
-    singleSelect: false,
-  }));
-
-const getBulkDeleteLabels = (count: number, t: TFunction) => {
-  const entityLabel = (
-    count === 1 ? t('label.document') : t('label.document-plural')
-  ).toLowerCase();
-
-  return {
-    entityTitle: `${count} ${entityLabel}`,
-    message: t('message.soft-delete-message-for-n-entities', {
-      count,
-      entity: entityLabel,
-    }),
-  };
-};
-
 const getFolderUploadHandler = (
   hasCreatePermission: boolean,
   handleUploadToFolder: (folderId: string) => void
@@ -159,64 +129,6 @@ const getDocumentsViewUploadHandler = (
   hasCreatePermission
     ? () => selectedFolderId && handleUploadToFolder(selectedFolderId)
     : undefined;
-
-interface ContextCenterDocumentsEmptyStateProps {
-  hasCreatePermission: boolean;
-  onUploadFile: () => void;
-}
-
-const ContextCenterDocumentsEmptyState: FC<
-  ContextCenterDocumentsEmptyStateProps
-> = ({ hasCreatePermission, onUploadFile }) => {
-  const { t } = useTranslation();
-
-  return (
-    <div className="tw:relative tw:flex-1 tw:min-h-0 tw:overflow-hidden tw:rounded-xl">
-      <FeaturesPlaceholder
-        actions={
-          hasCreatePermission
-            ? [
-                {
-                  color: 'primary',
-                  key: 'upload-file',
-                  label: t('label.upload-file'),
-                  onClick: onUploadFile,
-                },
-              ]
-            : []
-        }
-        description={t('message.context-center-documents-empty-subtitle')}
-        features={[
-          {
-            key: 'upload',
-            icon: <UploadCloud01 className="tw:text-fg-brand-primary" />,
-            title: t('label.upload-files'),
-            description: t(
-              'message.context-center-documents-empty-feature-upload'
-            ),
-          },
-          {
-            key: 'organize',
-            icon: <Documents className="tw:text-fg-warning-primary" />,
-            title: t('label.organize-with-folders'),
-            description: t(
-              'message.context-center-documents-empty-feature-organize'
-            ),
-          },
-          {
-            key: 'retrieve',
-            icon: <Stars01 className="tw:text-fg-success-primary" />,
-            title: t('label.ai-retrieves-the-rest'),
-            description: t(
-              'message.context-center-documents-empty-feature-retrieve'
-            ),
-          },
-        ]}
-        title={t('label.your-files-ready-for-ai-retrieval')}
-      />
-    </div>
-  );
-};
 
 interface ContextCenterDocumentPreviewProps {
   previewFile?: ContextFile;
@@ -1168,7 +1080,7 @@ const ContextCenterDocumentsPage: FC = () => {
             pageLayoutClassNames.content
           )}>
           {showDocumentsEmptyState ? (
-            <ContextCenterDocumentsEmptyState
+            <DocumentsEmptyState
               hasCreatePermission={hasCreatePermission}
               onUploadFile={() => setIsUploadModalOpen(true)}
             />

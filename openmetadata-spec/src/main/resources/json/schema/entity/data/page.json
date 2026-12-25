@@ -10,9 +10,9 @@
   "definitions": {
     "pageType": {
       "javaType": "org.openmetadata.schema.entity.data.PageType",
-      "description": "Type of the Knowledge Page.",
+      "description": "Type of the Knowledge Page. A Folder only holds other pages: it has no body, is never extracted into memories and is not read by agents. Its `page` payload is an empty object.",
       "type": "string",
-      "enum": ["Article", "QuickLink"]
+      "enum": ["Article", "QuickLink", "Folder"]
     },
     "pageProcessingStatus": {
       "javaType": "org.openmetadata.schema.entity.data.PageProcessingStatus",

@@ -75,6 +75,7 @@ import org.openmetadata.service.apps.bundles.searchIndex.BulkConnectionBudget;
 import org.openmetadata.service.jdbi3.KnowledgePageRepository;
 import org.openmetadata.service.search.EntityManagementClient.ChildUpdateStatus;
 import org.openmetadata.service.search.IoThreadWatcher;
+import org.openmetadata.service.search.PageHierarchyLevel;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchEngine;
 import org.openmetadata.service.search.SearchHealthStatus;
@@ -1226,6 +1227,9 @@ public class ElasticSearchClient implements SearchClient {
 
   // ===================== Knowledge Center page hierarchy =====================
 
+  private static final String PAGE_DOMAIN_FQN_FIELD = "domains.fullyQualifiedName";
+  private static final String PAGE_DOMAIN_ID_FIELD = "domains.id";
+
   @Override
   @lombok.SneakyThrows
   public ResultList<PageHierarchy> listPageHierarchy(
@@ -1235,11 +1239,23 @@ public class ElasticSearchClient implements SearchClient {
       int offset,
       int limit,
       AccessScope scope) {
+    return listPageHierarchy(
+        PageHierarchyLevel.under(parentFqn, pageType), sortFilter, offset, limit, scope);
+  }
+
+  @Override
+  @lombok.SneakyThrows
+  public ResultList<PageHierarchy> listPageHierarchy(
+      PageHierarchyLevel level,
+      SearchSortFilter sortFilter,
+      int offset,
+      int limit,
+      AccessScope scope) {
     SubjectContext caller = scope.subjectOrNull();
     Query pages =
         ElasticRbacQueries.withAccessPolicies(
-            buildPageHierarchyBoolQuery(parentFqn, pageType), caller, rbacConditionEvaluator);
-    return getPageHierarchyFromSearch(pages, sortFilter, offset, limit);
+            buildPageHierarchyBoolQuery(level), caller, rbacConditionEvaluator);
+    return getPageHierarchyFromSearch(pages, caller, sortFilter, offset, limit);
   }
 
   @Override
@@ -1257,7 +1273,7 @@ public class ElasticSearchClient implements SearchClient {
             buildPageHierarchyBoolQueryForActivePage(activeFqn, pageType),
             caller,
             rbacConditionEvaluator);
-    return getPageHierarchyFromSearchForActivePage(pages, sortFilter, offset, limit);
+    return getPageHierarchyFromSearchForActivePage(pages, caller, sortFilter, offset, limit);
   }
 
   private List<SortOptions> buildPageHierarchySortOptions(SearchSortFilter sortFilter) {
@@ -1283,7 +1299,8 @@ public class ElasticSearchClient implements SearchClient {
   }
 
   private ResultList<PageHierarchy> getPageHierarchyFromSearch(
-      Query boolQuery, SearchSortFilter sortFilter, int offset, int limit) throws IOException {
+      Query boolQuery, SubjectContext caller, SearchSortFilter sortFilter, int offset, int limit)
+      throws IOException {
     List<SortOptions> sortOptions = buildPageHierarchySortOptions(sortFilter);
 
     es.co.elastic.clients.elasticsearch.core.SearchRequest searchRequest =
@@ -1299,7 +1316,7 @@ public class ElasticSearchClient implements SearchClient {
                     .size(limit));
 
     SearchResponse<JsonData> searchResponse = newClient.search(searchRequest, JsonData.class);
-    List<PageHierarchy> pageHierarchies = processPageHierarchyHits(searchResponse);
+    List<PageHierarchy> pageHierarchies = processPageHierarchyHits(searchResponse, caller);
     int total = 0;
     if (searchResponse != null
         && searchResponse.hits() != null
@@ -1310,7 +1327,8 @@ public class ElasticSearchClient implements SearchClient {
   }
 
   private ResultList<PageHierarchy> getPageHierarchyFromSearchForActivePage(
-      Query boolQuery, SearchSortFilter sortFilter, int offset, int limit) throws IOException {
+      Query boolQuery, SubjectContext caller, SearchSortFilter sortFilter, int offset, int limit)
+      throws IOException {
     List<SortOptions> sortOptions = buildPageHierarchySortOptions(sortFilter);
 
     es.co.elastic.clients.elasticsearch.core.SearchRequest searchRequest =
@@ -1326,7 +1344,7 @@ public class ElasticSearchClient implements SearchClient {
                     .size(limit));
 
     SearchResponse<JsonData> searchResponse = newClient.search(searchRequest, JsonData.class);
-    List<PageHierarchy> pageHierarchies = processPageHierarchyHits(searchResponse);
+    List<PageHierarchy> pageHierarchies = processPageHierarchyHits(searchResponse, caller);
     pageHierarchies = buildPageNestedSearchHierarchy(pageHierarchies);
     int total = 0;
     if (searchResponse != null
@@ -1337,8 +1355,11 @@ public class ElasticSearchClient implements SearchClient {
     return new ResultList<>(pageHierarchies, offset, pageHierarchies.size(), total);
   }
 
-  private Query buildPageHierarchyBoolQuery(String parentFqn, String pageType) {
+  private Query buildPageHierarchyBoolQuery(PageHierarchyLevel level) {
     BoolQuery.Builder boolQueryBuilder = new BoolQuery.Builder();
+    String parentFqn = level.parentFqn();
+    String pageType = level.pageType();
+    addPageDomainClause(boolQueryBuilder, level);
 
     if (CommonUtil.nullOrEmpty(parentFqn)) {
       boolQueryBuilder.must(
@@ -1359,6 +1380,19 @@ public class ElasticSearchClient implements SearchClient {
     return Query.of(q -> q.bool(boolQueryBuilder.build()));
   }
 
+  private void addPageDomainClause(BoolQuery.Builder boolQueryBuilder, PageHierarchyLevel level) {
+    if (!CommonUtil.nullOrEmpty(level.domainFqn())) {
+      boolQueryBuilder.must(
+          Query.of(
+              q ->
+                  q.term(
+                      t ->
+                          t.field(PAGE_DOMAIN_FQN_FIELD).value(FieldValue.of(level.domainFqn())))));
+    } else if (level.withoutDomain()) {
+      boolQueryBuilder.mustNot(Query.of(q -> q.exists(e -> e.field(PAGE_DOMAIN_ID_FIELD))));
+    }
+  }
+
   private Query buildPageHierarchyBoolQueryForActivePage(String activeFqn, String pageType) {
     BoolQuery.Builder boolQueryBuilder = new BoolQuery.Builder();
 
@@ -1377,8 +1411,8 @@ public class ElasticSearchClient implements SearchClient {
     return Query.of(q -> q.bool(boolQueryBuilder.build()));
   }
 
-  private List<PageHierarchy> processPageHierarchyHits(SearchResponse<JsonData> searchResponse)
-      throws IOException {
+  private List<PageHierarchy> processPageHierarchyHits(
+      SearchResponse<JsonData> searchResponse, SubjectContext caller) throws IOException {
     List<PageHierarchy> pageHierarchies = new ArrayList<>();
 
     if (searchResponse != null && searchResponse.hits() != null) {
@@ -1391,16 +1425,19 @@ public class ElasticSearchClient implements SearchClient {
       }
     }
 
-    populateChildrenCounts(pageHierarchies);
+    populateChildrenCounts(pageHierarchies, caller);
     return pageHierarchies;
   }
 
   /**
    * Populate {@code childrenCount} on each page using a single aggregation round-trip
    * instead of one search per page (N+1). Uses a filters aggregation keyed by page id,
-   * where each bucket matches descendants via the page's fullyQualifiedName prefix.
+   * where each bucket matches descendants via the page's fullyQualifiedName prefix. The
+   * aggregation runs under the caller's access policies, so a count never includes a child the
+   * caller cannot read.
    */
-  private void populateChildrenCounts(List<PageHierarchy> pageHierarchies) throws IOException {
+  private void populateChildrenCounts(List<PageHierarchy> pageHierarchies, SubjectContext caller)
+      throws IOException {
     if (pageHierarchies.isEmpty()) {
       return;
     }
@@ -1441,17 +1478,24 @@ public class ElasticSearchClient implements SearchClient {
       return;
     }
 
+    Query readableChildren =
+        ElasticRbacQueries.withAccessPolicies(null, caller, rbacConditionEvaluator);
     es.co.elastic.clients.elasticsearch.core.SearchRequest aggregationRequest =
         es.co.elastic.clients.elasticsearch.core.SearchRequest.of(
-            s ->
-                s.index(
-                        Entity.getSearchRepository()
-                            .getIndexOrAliasName(
-                                KnowledgePageRepository.KNOWLEDGE_PAGE_TERM_SEARCH_INDEX))
-                    .size(0)
-                    .aggregations(
-                        "children_by_parent",
-                        a -> a.filters(f -> f.filters(fs -> fs.keyed(filters)))));
+            s -> {
+              s.index(
+                      Entity.getSearchRepository()
+                          .getIndexOrAliasName(
+                              KnowledgePageRepository.KNOWLEDGE_PAGE_TERM_SEARCH_INDEX))
+                  .size(0)
+                  .aggregations(
+                      "children_by_parent",
+                      a -> a.filters(f -> f.filters(fs -> fs.keyed(filters))));
+              if (readableChildren != null) {
+                s.query(readableChildren);
+              }
+              return s;
+            });
 
     SearchResponse<JsonData> aggregationResponse =
         newClient.search(aggregationRequest, JsonData.class);

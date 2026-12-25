@@ -80,6 +80,12 @@ public final class ContextFilePassageService {
     return response(file, chunks, List.of(passage(chunks, index)));
   }
 
+  /** The text agents read from a file; empty until its content has been processed. */
+  public String readText(ContextFile file, SecurityContext securityContext) {
+    ContextFileVisibility.enforceVisibility(file, securityContext);
+    return repository.getCanonicalText(file);
+  }
+
   private VectorIndexService requireVectorIndex() {
     final SearchRepository search = searchRepository.get();
     final VectorIndexService vectors =

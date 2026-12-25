@@ -126,7 +126,7 @@ public final class AttachedKnowledgeBatch {
     return new Lookups(
         pageIdsByAsset,
         metricIdsByAsset,
-        PersonaContextBuilder.entitiesById(Entity.PAGE, flattenIds(pageIdsByAsset), Page.class),
+        PersonaContextBuilder.knowledgePagesById(flattenIds(pageIdsByAsset)),
         PersonaContextBuilder.entitiesById(
             Entity.METRIC, flattenIds(metricIdsByAsset), Metric.class),
         loadGlossaryTerms(loaded));

@@ -16,6 +16,7 @@ import cryptoRandomString from 'crypto-random-string-with-promisify-polyfill';
 import { Operation } from 'fast-json-patch';
 import { isNull, isUndefined } from 'lodash';
 import { MemorySortBy } from '../components/ContextCenter/MemoriesView/MemoriesView.interface';
+import type { QuickLinkFormModalFormData } from '../components/KnowledgeCenter/QuickLinkFormModal/QuickLinkFormModal';
 import { CREATE_PAGE_HASH } from '../constants/constants';
 import { EntityType } from '../enums/entity.enum';
 import type { Asset } from '../generated/attachments/asset';
@@ -25,9 +26,12 @@ import type {
   ContextMemoryStatus,
 } from '../generated/entity/context/contextMemory';
 import type { ContextFile } from '../generated/entity/data/contextFile';
+import { useContextCenterMenuStore } from '../hooks/useContextCenterMenuStore';
 import { ListParams } from '../interface/API.interface';
 import type {
   CreateKnowledgePage,
+  KnowledgePage,
+  PagePlacement,
   QuickLink,
 } from '../interface/knowledge-center.interface';
 import { PageType } from '../interface/knowledge-center.interface';
@@ -35,7 +39,10 @@ import { queryClient } from '../queryClient';
 import { downloadDriveFile, listAssetsByFqn } from '../rest/assetAPI';
 import { postKnowledgePage } from '../rest/knowledgeCenterAPI';
 import contextCenterClassBase from './ContextCenterClassBase';
-import { CONTEXT_CENTER_ARTICLES_COUNT_QUERY_KEY } from './ContextCenterQueryKeys';
+import {
+  CONTEXT_CENTER_ARTICLES_COUNT_QUERY_KEY,
+  CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY,
+} from './ContextCenterQueryKeys';
 import EntityLink from './EntityLink';
 import { getEntityName } from './EntityNameUtils';
 import { showErrorToast } from './ToastUtils';
@@ -120,10 +127,27 @@ export const fetchContextCenterDocuments = async (
   );
 };
 
+const getPlacementFields = (
+  placement: PagePlacement
+): Pick<CreateKnowledgePage, 'parent' | 'domains'> => ({
+  ...(placement.parent ? { parent: placement.parent } : {}),
+  ...(placement.domainFqn ? { domains: [placement.domainFqn] } : {}),
+});
+
+export const refreshArticleCountAndMenu = () => {
+  queryClient.invalidateQueries({
+    queryKey: CONTEXT_CENTER_ARTICLES_COUNT_QUERY_KEY,
+  });
+  queryClient.invalidateQueries({
+    queryKey: CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY,
+  });
+};
+
 export const createArticleKnowledgePage = async (
   userId: string,
   navigate: (to: { hash: string; pathname: string }) => void,
-  onResourceLimit?: () => void
+  onResourceLimit?: () => void,
+  placement: PagePlacement = {}
 ): Promise<void> => {
   try {
     const data: CreateKnowledgePage = {
@@ -136,11 +160,14 @@ export const createArticleKnowledgePage = async (
       owners: [{ id: userId, type: 'user' }],
       page: { publicationDate: new Date(), relatedArticles: [] },
       pageType: PageType.ARTICLE,
+      ...getPlacementFields(placement),
     };
     const response = await postKnowledgePage(data);
-    queryClient.invalidateQueries({
-      queryKey: CONTEXT_CENTER_ARTICLES_COUNT_QUERY_KEY,
+    useContextCenterMenuStore.getState().setNewArticle({
+      id: response.id,
+      fqn: response.fullyQualifiedName,
     });
+    refreshArticleCountAndMenu();
     onResourceLimit?.();
     navigate({
       hash: CREATE_PAGE_HASH,
@@ -151,6 +178,50 @@ export const createArticleKnowledgePage = async (
   } catch (error) {
     showErrorToast(error as AxiosError);
   }
+};
+
+/** Creates a folder page: it only holds other pages, so it has no body. Throws on failure. */
+export const createFolderKnowledgePage = async (
+  name: string,
+  userId: string,
+  placement: PagePlacement = {}
+): Promise<KnowledgePage> => {
+  const folder = await postKnowledgePage({
+    name,
+    displayName: name,
+    owners: [{ id: userId, type: 'user' }],
+    page: {},
+    pageType: PageType.FOLDER,
+    ...getPlacementFields(placement),
+  });
+  refreshArticleCountAndMenu();
+
+  return folder;
+};
+
+/** Creates a quick link from its form. Throws on failure. */
+export const createQuickLinkKnowledgePage = async (
+  formData: QuickLinkFormModalFormData,
+  userId?: string,
+  placement: PagePlacement = {}
+): Promise<KnowledgePage> => {
+  const quickLink = await postKnowledgePage({
+    name: `${PageType.QUICK_LINK}_${cryptoRandomString({
+      length: 8,
+      type: 'alphanumeric',
+    })}`,
+    displayName: formData.displayName ?? '',
+    description: formData.description,
+    owners: userId ? [{ id: userId, type: 'user' }] : [],
+    page: { url: formData.url },
+    pageType: PageType.QUICK_LINK,
+    relatedEntities: formData.relatedEntities,
+    tags: [...(formData.tags ?? []), ...(formData.glossaryTerms ?? [])],
+    ...getPlacementFields(placement),
+  });
+  refreshArticleCountAndMenu();
+
+  return quickLink;
 };
 
 const DOWNLOAD_URL_REVOKE_DELAY_MS = 1000;

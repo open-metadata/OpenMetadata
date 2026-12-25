@@ -29,7 +29,14 @@ import {
 } from '../../../constants/KnowledgeCenter.constant';
 import { OwnerType } from '../../../enums/user.enum';
 
-import { FC, useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  FC,
+  ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import { Link } from 'react-router-dom';
 import { ResourceEntity } from '../../../enums/permissions.enum';
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
@@ -74,18 +81,24 @@ export interface KnowledgeCardProps {
   onDelete?: (id: string) => void;
   onRefreshTagsCategory?: (value: boolean) => void;
   readonly?: boolean;
+  /** Follows the title, e.g. the page's approval status. */
+  badge?: ReactNode;
+  /** Follows the domain, e.g. the folder the page is in. */
+  folder?: ReactNode;
 }
 
 interface KnowledgeCardFooterProps {
   owners: KnowledgePage['owners'];
   firstDomain?: NonNullable<KnowledgePage['domains']>[number];
   tags: KnowledgePage['tags'];
+  folder?: ReactNode;
 }
 
 const KnowledgeCardFooter: FC<KnowledgeCardFooterProps> = ({
   owners,
   firstDomain,
   tags,
+  folder,
 }) => {
   const tagList = tags ?? [];
 
@@ -129,6 +142,7 @@ const KnowledgeCardFooter: FC<KnowledgeCardFooterProps> = ({
             t('label.no-entity', { entity: t('label.domain') })}
         </Typography>
       </div>
+      {folder}
 
       <span className="tw:flex-1" />
       <Box align="center" className="tw:relative tw:gap-1.5">
@@ -164,6 +178,8 @@ const KnowledgeCard: FC<KnowledgeCardProps> = ({
   onDelete,
   onRefreshTagsCategory,
   readonly = false,
+  badge,
+  folder,
 }) => {
   const [knowledgePage, setKnowledgePage] = useState(knowledgeItem);
 
@@ -363,6 +379,7 @@ const KnowledgeCard: FC<KnowledgeCardProps> = ({
                 {getKnowledgePageName(knowledgePage, t)}
               </Typography>
             </Link>
+            {badge}
             {isQuickLink && !readonly && quickLinkActions}
           </Box>
           <Typography
@@ -395,6 +412,7 @@ const KnowledgeCard: FC<KnowledgeCardProps> = ({
         {/* Row 4: owner · dot · domain · spacer → tags */}
         <KnowledgeCardFooter
           firstDomain={firstDomain}
+          folder={folder}
           owners={owners}
           tags={knowledgePage.tags}
         />

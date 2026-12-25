@@ -11,28 +11,17 @@
  *  limitations under the License.
  */
 import {
-  Box,
   Button as CoreButton,
   Dropdown,
   Grid,
-  Skeleton,
-  SkeletonParagraph,
 } from '@openmetadata/ui-core-components';
-import {
-  File06,
-  Lock01,
-  NoSearch,
-  Plus,
-} from '@openmetadata/ui-core-components/icons';
+import { File06, Plus } from '@openmetadata/ui-core-components/icons';
 import { getLayoutGutter } from '../../../utils/common/layout.utils';
 import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
-import NoSearchResultsPlaceholder from '../../common/EmptyPlaceholder/NoSearchResultsPlaceholder';
-import PermissionPlaceholder from '../../common/EmptyPlaceholder/PermissionPlaceholder';
-import SomethingWentWrongPlaceholder from '../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 
 import { AxiosError } from 'axios';
 import cryptoRandomString from 'crypto-random-string-with-promisify-polyfill';
-import { isEmpty, map, uniqBy, uniqueId } from 'lodash';
+import { isEmpty, map, uniqBy } from 'lodash';
 import React, {
   forwardRef,
   ReactNode,
@@ -87,6 +76,12 @@ import {
   QuickLinkFormModal,
   QuickLinkFormModalFormData,
 } from '../QuickLinkFormModal/QuickLinkFormModal';
+import {
+  KnowledgePageAccessDenied,
+  KnowledgePageListErrorState,
+  KnowledgePageListSkeleton,
+  KnowledgePageNoSearchResults,
+} from './KnowledgePageListStates';
 
 interface KnowledgePageListComponentProps {
   onPageChange: (page: Partial<KnowledgeCenterPageProps>) => void;
@@ -101,98 +96,6 @@ interface KnowledgePageListComponentProps {
   onEmptyStateChange?: (isEmpty: boolean) => void;
   isPermissionsLoading?: boolean;
 }
-
-/** The listing's loading placeholder — four skeleton knowledge cards. */
-const KnowledgePageListSkeleton = () => (
-  <Grid
-    className="layout-row layout-grid"
-    data-testid="knowledge-page-skeleton"
-    style={{ ...getLayoutGutter(0, 56) }}>
-    {Array.from({ length: 4 }).map(() => (
-      <Grid.Item
-        className="layout-column knowledge-card-col"
-        key={uniqueId()}
-        span={24}>
-        <Grid
-          className="layout-row layout-grid"
-          style={{ ...getLayoutGutter(16, 16) }}>
-          <Grid.Item className="layout-column" span={24}>
-            <Box
-              inline
-              align="center"
-              className="layout-space layout-space-horizontal"
-              gap={2}
-              itemClassName="layout-space-item">
-              <div className="tw:flex tw:items-center tw:gap-4">
-                <Skeleton animation={false} variant="circular" width={40} />
-                <Skeleton animation={false} height={16} width={100} />
-              </div>
-              <Skeleton animation={false} height={16} width={150} />
-            </Box>
-          </Grid.Item>
-          <Grid.Item className="layout-column" span={24}>
-            <SkeletonParagraph className="m-b-sm" rows={1} title={false} />
-            <SkeletonParagraph rows={2} title={false} />
-          </Grid.Item>
-          <Grid.Item className="layout-column" span={24}>
-            <Box
-              inline
-              align="center"
-              className="layout-space layout-space-horizontal"
-              gap={2}
-              itemClassName="layout-space-item">
-              <Skeleton height={16} width={100} />
-              <Skeleton height={16} width={100} />
-              <Skeleton height={16} width={100} />
-            </Box>
-          </Grid.Item>
-        </Grid>
-      </Grid.Item>
-    ))}
-  </Grid>
-);
-
-const KnowledgePageAccessDenied = () => {
-  const { t } = useTranslation();
-
-  return (
-    <div className="tw:relative tw:flex-1 tw:min-h-0">
-      <PermissionPlaceholder
-        description={t('message.no-access-placeholder', {
-          entity: t('label.view-entity', {
-            entity: t('label.article-plural'),
-          }),
-        })}
-        icon={<Lock01 />}
-        title={t('label.access-denied')}
-      />
-    </div>
-  );
-};
-
-const KnowledgePageNoSearchResults = () => {
-  const { t } = useTranslation();
-
-  return (
-    <div className="tw:relative tw:min-h-[320px] tw:py-12">
-      <NoSearchResultsPlaceholder
-        description={t('message.check-spelling-or-try-different-term')}
-        icon={<NoSearch />}
-        title={t('label.no-matching-results')}
-      />
-    </div>
-  );
-};
-
-const KnowledgePageListErrorState = ({
-  onReload,
-}: {
-  onReload: () => void;
-}) => (
-  <div className="tw:relative tw:flex-1 tw:min-h-[320px]">
-    <SomethingWentWrongPlaceholder onReload={onReload} />
-  </div>
-);
 
 interface KnowledgePageAddItem {
   key: string;

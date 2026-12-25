@@ -14,10 +14,9 @@
 import { Badge, ButtonUtility } from '@openmetadata/ui-core-components';
 import { CollapsePanel } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
-import { isNumber } from 'lodash';
 import React, { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { usePermissionProvider } from '../../../../context/PermissionProvider/PermissionProvider';
 import { emitIntent } from '../useIntent';
 import {
@@ -25,7 +24,9 @@ import {
   resolveSubNavHref,
   SubNavConfig,
   SubNavItem,
+  SubNavItemTree,
 } from './navConfig';
+import SubPanelItem from './SubPanelItem';
 
 export interface SubPanelProps {
   config: SubNavConfig;
@@ -37,6 +38,8 @@ export interface SubPanelProps {
   badges?: Record<string, number | undefined>;
   /** Extra sections rendered below the static config sections. */
   dynamicSections?: React.ReactNode;
+  /** Trees keyed by `SubNavItem.key`: such an item gets an arrow that opens its tree in place. */
+  itemTrees?: Record<string, SubNavItemTree>;
 }
 
 const SubPanel: React.FC<SubPanelProps> = ({
@@ -44,6 +47,7 @@ const SubPanel: React.FC<SubPanelProps> = ({
   onCollapse,
   badges,
   dynamicSections,
+  itemTrees,
 }) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -140,68 +144,20 @@ const SubPanel: React.FC<SubPanelProps> = ({
           ) : null}
 
           <ul className="ask-sub-panel__list">
-            {section.items.map((item) => {
-              const label = t(item.labelKey);
-              const isActive = activeKey === item.key;
-              const Icon =
-                isActive && item.activeIcon ? item.activeIcon : item.icon;
-              const count = badges?.[item.key] ?? item.badgeCount;
-              const itemClassName = classNames(
-                'ask-sub-panel__item tw:max-md:h-auto! tw:max-md:min-h-8!',
-                {
-                  'ask-sub-panel__item--active': activeKey === item.key,
-                  'ask-sub-panel__item--emphasized': item.emphasized,
+            {section.items.map((item) => (
+              <SubPanelItem
+                count={badges?.[item.key] ?? item.badgeCount}
+                href={
+                  item.path &&
+                  resolveSubNavHref(config, item.path, pathname, search)
                 }
-              );
-              const inner = (
-                <>
-                  {Icon ? (
-                    <span className="ask-sub-panel__item-icon">
-                      <Icon height={20} width={20} />
-                    </span>
-                  ) : null}
-                  <span className="ask-sub-panel__item-label tw:max-md:wrap-anywhere tw:max-md:whitespace-normal!">
-                    {label}
-                  </span>
-                  {isNumber(count) ? (
-                    <Badge color={item.badgeColor ?? 'gray'} size="sm">
-                      {count}
-                    </Badge>
-                  ) : null}
-                </>
-              );
-
-              // Intent items fire an action (no route); path items render
-              // as anchors so cmd/ctrl-click, middle-click and the
-              // right-click "open in new tab" menu work.
-              return (
-                <li key={item.key}>
-                  {item.path && !item.intent ? (
-                    <Link
-                      aria-label={label}
-                      className={itemClassName}
-                      data-testid={`ask-sub-panel-item-${item.key}`}
-                      to={resolveSubNavHref(
-                        config,
-                        item.path,
-                        pathname,
-                        search
-                      )}>
-                      {inner}
-                    </Link>
-                  ) : (
-                    <button
-                      aria-label={label}
-                      className={itemClassName}
-                      data-testid={`ask-sub-panel-item-${item.key}`}
-                      type="button"
-                      onClick={() => handleItemClick(item)}>
-                      {inner}
-                    </button>
-                  )}
-                </li>
-              );
-            })}
+                isActive={activeKey === item.key}
+                item={item}
+                key={item.key}
+                tree={itemTrees?.[item.key]}
+                onAction={handleItemClick}
+              />
+            ))}
           </ul>
         </section>
       ))}

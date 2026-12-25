@@ -410,6 +410,18 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
   }
 
   @GET
+  @Path("/{id}/text")
+  @Produces(MediaType.TEXT_PLAIN)
+  @Operation(operationId = "readDriveFileText", summary = "Read the text agents use from a file")
+  public String readText(
+      @Context UriInfo uriInfo,
+      @Context SecurityContext securityContext,
+      @PathParam("id") UUID id) {
+    final ContextFile file = visibleFile(uriInfo, securityContext, id, Include.NON_DELETED);
+    return passageService.readText(file, securityContext);
+  }
+
+  @GET
   @Path("/{id}/passages")
   @Operation(operationId = "searchDriveFilePassages", summary = "Search a file's extracted text")
   public ContextFilePassages searchPassages(

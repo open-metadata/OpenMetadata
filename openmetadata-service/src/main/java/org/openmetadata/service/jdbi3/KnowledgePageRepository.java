@@ -57,6 +57,7 @@ import org.openmetadata.service.context.center.PageContextProcessingEngineHolder
 import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.llm.LLMClientHolder;
 import org.openmetadata.service.resources.knowledge.KnowledgePageResource;
+import org.openmetadata.service.search.PageHierarchyLevel;
 import org.openmetadata.service.search.PropagationDescriptor;
 import org.openmetadata.service.search.SearchSortFilter;
 import org.openmetadata.service.search.vector.PageBodyTextContributor;
@@ -447,12 +448,8 @@ public class KnowledgePageRepository extends EntityRepository<Page> {
 
   @Override
   public void prepare(Page knowledgePage, boolean update) {
-    // storeRelationships reads parent.getId() directly, so a parent given by name alone has to be
-    // resolved here or the CONTAINS row is written with a null id and the page loses its parent.
-    EntityReference parent = knowledgePage.getParent();
-    if (parent != null && parent.getId() == null) {
-      knowledgePage.withParent(Entity.getEntityReference(parent, Include.NON_DELETED));
-    }
+    resolveParent(knowledgePage);
+    prepareFolder(knowledgePage);
 
     // Validate Related Entities
     List<EntityReference> relatedEntities = knowledgePage.getRelatedEntities();
@@ -482,6 +479,42 @@ public class KnowledgePageRepository extends EntityRepository<Page> {
     }
   }
 
+  /**
+   * storeRelationships reads parent.getId() directly, so a parent given by name alone would write a
+   * CONTAINS row with a null id and the page would lose its parent. One given by id alone would be
+   * indexed as it is, and lists would have no name to show for it.
+   */
+  private void resolveParent(Page knowledgePage) {
+    EntityReference parent = knowledgePage.getParent();
+    if (parent != null && (parent.getId() == null || parent.getFullyQualifiedName() == null)) {
+      Include include = parent.getId() == null ? Include.NON_DELETED : Include.ALL;
+      knowledgePage.withParent(Entity.getEntityReference(parent, include));
+    }
+  }
+
+  /**
+   * A folder only holds pages: it carries an empty payload and sits at the top level or inside
+   * another folder, never under an article or a quick link.
+   */
+  private void prepareFolder(Page knowledgePage) {
+    if (PageType.FOLDER.equals(knowledgePage.getPageType())) {
+      if (knowledgePage.getPage() == null) {
+        knowledgePage.setPage(new HashMap<String, Object>());
+      }
+      EntityReference parent = knowledgePage.getParent();
+      if (parent != null && !isFolder(parent)) {
+        throw new IllegalArgumentException(
+            String.format(
+                "Folder '%s' can only be placed at the top level or inside another folder, not under page '%s'.",
+                knowledgePage.getName(), parent.getFullyQualifiedName()));
+      }
+    }
+  }
+
+  private boolean isFolder(EntityReference pageReference) {
+    return PageType.FOLDER.equals(find(pageReference.getId(), Include.NON_DELETED).getPageType());
+  }
+
   public ResultList<PageHierarchy> getHierarchyWithSearch(
       String parent,
       PageType pageType,
@@ -490,10 +523,19 @@ public class KnowledgePageRepository extends EntityRepository<Page> {
       int limit,
       SubjectContext caller) {
     String pageTypeValue = pageType != null ? pageType.value() : null;
+    return getHierarchyLevelWithSearch(
+        PageHierarchyLevel.under(parent, pageTypeValue), sortFilter, offset, limit, caller);
+  }
+
+  public ResultList<PageHierarchy> getHierarchyLevelWithSearch(
+      PageHierarchyLevel level,
+      SearchSortFilter sortFilter,
+      int offset,
+      int limit,
+      SubjectContext caller) {
     return searchRepository
         .getSearchClient()
-        .listPageHierarchy(
-            parent, pageTypeValue, sortFilter, offset, limit, AccessScope.forUser(caller));
+        .listPageHierarchy(level, sortFilter, offset, limit, AccessScope.forUser(caller));
   }
 
   public ResultList<PageHierarchy> getHierarchyWithSearchForActivePage(

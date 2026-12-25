@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { applyPatch, deepClone, Operation } from 'fast-json-patch';
+import { countBy } from 'lodash';
 import { http, HttpResponse } from 'msw';
 import { KNOWLEDGE_CENTER_CLASSIFICATION } from '../../../constants/constants';
 import {
@@ -21,7 +22,7 @@ import {
 } from '../../../interface/knowledge-center.interface';
 import { EMPTY_LIST, worker } from '../msw';
 import { uid } from './entities';
-import { matchesQueryFilter } from './search';
+import { matchesQueryFilter, valuesAt } from './search';
 
 export const PAGES_API = '/api/v1/contextCenter/pages';
 
@@ -62,6 +63,22 @@ export const makeArticle = (
   page: { publicationDate: new Date(), relatedArticles: [] },
   ...overrides,
 });
+
+/** A folder page: it only holds other pages. */
+export const makeFolderPage = (
+  index: number,
+  overrides: Partial<KnowledgePage> = {}
+): KnowledgePage =>
+  makeArticle(index, {
+    id: uid('a771cf01', index),
+    name: `pw_folder_${index}`,
+    fullyQualifiedName: `pw_folder_${index}`,
+    displayName: `PW Folder ${index}`,
+    description: '',
+    pageType: PageType.FOLDER,
+    page: {},
+    ...overrides,
+  });
 
 export const makeQuickLink = (
   index: number,
@@ -193,11 +210,12 @@ export const servePages = (
       const offset = Number(url.searchParams.get('offset') ?? 0);
       const limit = Number(url.searchParams.get('limit') ?? 10);
       const tagFQN = url.searchParams.get('tagFQN');
-      const listed = tagFQN
-        ? pages.filter((page) =>
-            page.tags?.some((tag) => tag.tagFQN === tagFQN)
-          )
-        : pages;
+      // The list answers with articles and quick links; folders only show in the hierarchy.
+      const listed = pages
+        .filter((page) => page.pageType !== PageType.FOLDER)
+        .filter(
+          (page) => !tagFQN || page.tags?.some((tag) => tag.tagFQN === tagFQN)
+        );
 
       return HttpResponse.json({
         data: listed.slice(offset, offset + limit),
@@ -210,11 +228,21 @@ export const servePages = (
       const parent = url.searchParams.get('parent');
       const offset = Number(url.searchParams.get('offset') ?? 0);
       const limit = Number(url.searchParams.get('limit') ?? 100);
-      const level = pages.filter((page) =>
-        parent
-          ? page.parent?.fullyQualifiedName === parent
-          : !page.parent?.fullyQualifiedName
-      );
+      const domain = url.searchParams.get('domain');
+      const pageType = url.searchParams.get('pageType');
+      const isInDomain = (page: KnowledgePage) =>
+        domain
+          ? page.domains?.some((ref) => ref.fullyQualifiedName === domain)
+          : url.searchParams.get('withoutDomain') !== 'true' ||
+            !page.domains?.length;
+      const level = pages
+        .filter((page) =>
+          parent
+            ? page.parent?.fullyQualifiedName === parent
+            : !page.parent?.fullyQualifiedName
+        )
+        .filter((page) => !pageType || page.pageType === pageType)
+        .filter(isInDomain);
 
       return HttpResponse.json({
         data: level
@@ -311,6 +339,60 @@ export const servePages = (
           })),
         },
         aggregations: {},
+      });
+    }),
+    // Filter options: the values the matching pages hold for the field. Status is indexed in
+    // lower case.
+    http.get('/api/v1/search/aggregate', ({ request }) => {
+      const { searchParams } = new URL(request.url);
+      const field = searchParams.get('field') ?? '';
+      if (searchParams.get('index') !== 'page') {
+        return undefined;
+      }
+      const counts = countBy(
+        pages
+          .filter((page) => matchesQueryFilter(page, searchParams.get('q')))
+          .flatMap((page) => valuesAt(page, field)),
+        (value) => (field === 'entityStatus' ? value.toLowerCase() : value)
+      );
+
+      return HttpResponse.json({
+        hits: { total: { value: 0 }, hits: [] },
+        aggregations: {
+          [`sterms#${field}`]: {
+            buckets: Object.entries(counts).map(([key, doc_count]) => ({
+              key,
+              doc_count,
+            })),
+          },
+        },
+      });
+    }),
+    // The menu's Articles tree reads which domains hold pages.
+    http.post('/api/v1/search/aggregate', async ({ request }) => {
+      const body = (await request.clone().json()) as {
+        index?: string;
+        fieldName?: string;
+      };
+      if (
+        body.index !== 'page' ||
+        body.fieldName !== 'domains.fullyQualifiedName'
+      ) {
+        return undefined;
+      }
+      const fqns = new Set(
+        pages.flatMap((page) =>
+          (page.domains ?? []).map((ref) => ref.fullyQualifiedName)
+        )
+      );
+
+      return HttpResponse.json({
+        hits: { total: { value: pages.length }, hits: [] },
+        aggregations: {
+          'sterms#domains.fullyQualifiedName': {
+            buckets: [...fqns].map((key) => ({ key, doc_count: 1 })),
+          },
+        },
       });
     }),
     http.get('/api/v1/attachments/fqn/:fqn/:type', () => HttpResponse.json([])),

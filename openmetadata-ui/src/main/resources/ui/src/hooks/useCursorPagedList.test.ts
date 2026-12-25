@@ -38,6 +38,19 @@ describe('useCursorPagedList', () => {
     expect(result.current.showPagination).toBe(true);
   });
 
+  it('says a page failed to load, until one loads again', async () => {
+    fetchPage.mockRejectedValueOnce(new Error('500'));
+    const { result } = renderHook(() => useCursorPagedList(fetchPage));
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    expect(result.current.hasFailed).toBe(true);
+
+    await act(async () => result.current.onPageChange(1));
+
+    expect(result.current.hasFailed).toBe(false);
+    expect(result.current.items).toEqual(['a']);
+  });
+
   it('starts at the first step of the scale its caller passes', async () => {
     const { result } = renderHook(() =>
       useCursorPagedList(fetchPage, [12, 24, 48])

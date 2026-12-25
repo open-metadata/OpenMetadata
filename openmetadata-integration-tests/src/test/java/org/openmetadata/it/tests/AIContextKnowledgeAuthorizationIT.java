@@ -51,6 +51,7 @@ import org.openmetadata.schema.entity.context.MemoryVisibility;
 import org.openmetadata.schema.entity.data.ContextFile;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Metric;
+import org.openmetadata.schema.entity.data.PageType;
 import org.openmetadata.schema.entity.data.ProcessingStatus;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.domains.Domain;
@@ -112,6 +113,24 @@ public class AIContextKnowledgeAuthorizationIT {
           new TreeSet<>(Set.of(ownArticle, otherArticle, otherMetric.getFullyQualifiedName())),
           attachedKnowledgeFqns(admin, table));
       assertEquals(new TreeSet<>(Set.of(ownArticle)), attachedKnowledgeFqns(user, table));
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  /** A folder only holds pages and has no body, so an agent is never handed one as knowledge. */
+  @Test
+  void attachedKnowledge_leavesOutFolders(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<CleanupStep> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      Domain own = createDomain(admin, p + "_own", cleanup);
+      Table table = createTable(admin, p + "_t", createSchema(ns, cleanup), own);
+      String article = createArticle(admin, p + "_article", table, own, cleanup);
+      createPage(admin, new PageSeed(p + "_folder", PageType.FOLDER, table, own), cleanup);
+
+      assertEquals(new TreeSet<>(Set.of(article)), attachedKnowledgeFqns(admin, table));
     } finally {
       drain(cleanup);
     }
@@ -390,14 +409,24 @@ public class AIContextKnowledgeAuthorizationIT {
   private String createArticle(
       OpenMetadataClient admin, String name, Table table, Domain domain, Deque<CleanupStep> cleanup)
       throws Exception {
+    return createPage(admin, new PageSeed(name, PageType.ARTICLE, table, domain), cleanup);
+  }
+
+  private record PageSeed(String name, PageType pageType, Table table, Domain domain) {}
+
+  private String createPage(OpenMetadataClient admin, PageSeed seed, Deque<CleanupStep> cleanup)
+      throws Exception {
+    String name = seed.name();
+    Table table = seed.table();
+    Domain domain = seed.domain();
     Map<String, Object> create =
         Map.of(
             "name",
             name,
             "description",
-            "Article for domain " + domain.getName(),
+            "Page for domain " + domain.getName(),
             "pageType",
-            "Article",
+            seed.pageType().value(),
             "page",
             Map.of(),
             "domains",
