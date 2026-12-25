@@ -18,11 +18,13 @@ import threading
 import traceback
 from collections import OrderedDict
 from collections.abc import Iterable
+from datetime import timedelta
 from typing import Any, Literal, Protocol, cast
 
 from google import auth
 from google.cloud import bigquery
 from google.cloud.bigquery.schema import SchemaField
+from isodate import duration_isoformat
 from sqlalchemy import text
 from sqlalchemy.engine.reflection import Inspector
 from sqlalchemy.sql.sqltypes import JSON, NUMERIC, Interval
@@ -36,6 +38,7 @@ from metadata.generated.schema.api.data.createDatabaseSchema import (
 from metadata.generated.schema.api.data.createStoredProcedure import (
     CreateStoredProcedureRequest,
 )
+from metadata.generated.schema.api.data.createTable import CreateTableRequest
 from metadata.generated.schema.entity.data.database import Database
 from metadata.generated.schema.entity.data.databaseSchema import DatabaseSchema
 from metadata.generated.schema.entity.data.storedProcedure import StoredProcedureCode
@@ -64,6 +67,7 @@ from metadata.generated.schema.security.credentials.gcpValues import (
     GcpCredentialsValues,
 )
 from metadata.generated.schema.type.basic import (
+    Duration,
     EntityName,
     FullyQualifiedEntityName,
     SourceUrl,
@@ -76,6 +80,7 @@ from metadata.ingestion.api.steps import InvalidSourceException
 from metadata.ingestion.models.life_cycle import OMetaLifeCycleData
 from metadata.ingestion.models.ometa_classification import OMetaTagAndClassification
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
+from metadata.ingestion.ometa.utils import model_str
 from metadata.ingestion.progress.modes import TotalsDeclarer
 from metadata.ingestion.source.connections import get_test_connection_fn
 from metadata.ingestion.source.database.bigquery.helper import (
@@ -640,7 +645,19 @@ class BigquerySource(LifeCycleQueryMixin, CommonDbSourceService, MultiDBSource):
                 StackTraceError(name=self._sharding_scope(), error=str(exc), stackTrace=traceback.format_exc())
             )
 
-    def prepare_table_request(self, request):
+    def _partition_retention(self, table_name: str) -> Duration | None:
+        try:
+            partitioning = self.get_table_obj(table_name).time_partitioning
+            expiration_ms = partitioning.expiration_ms if partitioning else None
+            if expiration_ms is not None and expiration_ms > 0:
+                return Duration(duration_isoformat(timedelta(milliseconds=expiration_ms)))
+        except Exception as exc:
+            logger.warning("Could not read partition expiration for %s: %s", table_name, exc)
+        return None
+
+    def prepare_table_request(self, request: CreateTableRequest) -> CreateTableRequest:
+        if request.tablePartition and (retention := self._partition_retention(model_str(request.name))):
+            request.retentionPeriod = retention
         if self.sharding_enabled and (descriptor := self._shard_context().shard_family):
             request.name = EntityName(logical_shard_name(descriptor.prefix))
             request.tableSharding = descriptor
