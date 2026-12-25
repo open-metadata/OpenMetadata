@@ -245,9 +245,9 @@ export const serveDataContracts = (
       return HttpResponse.json(stored);
     }),
     // Over an existing contract the contract keeps its id and name
-    // (DataContractResourceIT#testODCSYamlMergeMode): merge also keeps what
-    // the document leaves out, replace drops it
-    // (#testODCSYamlReplaceModeDropsTheSla).
+    // (DataContractOdcsImportIT#testODCSYamlMergeKeepsWhatTheUpdateOmits):
+    // merge also keeps what the document leaves out, replace drops it
+    // (#testODCSReplaceModeClearsPassthrough).
     http.put('/api/v1/dataContracts/odcs/yaml', async ({ request }) => {
       const body = await recordImport(request);
       const mode = new URL(request.url).searchParams.get('mode');

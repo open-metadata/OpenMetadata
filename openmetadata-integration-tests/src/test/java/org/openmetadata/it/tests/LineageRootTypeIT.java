@@ -262,9 +262,9 @@ public class LineageRootTypeIT {
             root.getId().toString(), nodes.path(fqn).at("/entity/id").asText(), "" + query);
         assertTrue(nodes.has(downstream.getFullyQualifiedName()), "" + query);
         assertEquals(
-            1,
+            2,
             lineage(admin(), "getPaginationInfo", query).path("totalDownstreamEntities").asInt(),
-            "" + query);
+            "the root and its one child, " + query);
         assertTrue(
             exportCsv(query).contains(downstream.getFullyQualifiedName()), "export " + query);
       }
@@ -369,9 +369,10 @@ public class LineageRootTypeIT {
       assertTrue(page.has(own.getFullyQualifiedName()), direction);
       assertFalse(page.has(others.getFullyQualifiedName()), direction);
     }
+    // Each total counts the root and its one neighbour that way.
     JsonNode counts = lineage(admin(), "getPaginationInfo", typed(root, "type", bothWays));
-    assertEquals(1, counts.path("totalUpstreamEntities").asInt());
-    assertEquals(1, counts.path("totalDownstreamEntities").asInt());
+    assertEquals(2, counts.path("totalUpstreamEntities").asInt());
+    assertEquals(2, counts.path("totalDownstreamEntities").asInt());
   }
 
   private static void assertBranch(JsonNode nodes, Root root, Root other) {

@@ -349,7 +349,7 @@ jobs:
         uses: actions/setup-java@v6
         with:
           java-version: '21'
-          distribution: 'temurin'
+          distribution: 'corretto'
 
       - name: Restore Maven Dependencies
         id: maven-cache
@@ -475,7 +475,7 @@ jobs:
         uses: actions/setup-java@v6
         with:
           java-version: '21'
-          distribution: 'temurin'
+          distribution: 'corretto'
 
       - name: Use the CI Maven settings
         if: ${{ env.SKIP_UI_BUILD != 'true' }}

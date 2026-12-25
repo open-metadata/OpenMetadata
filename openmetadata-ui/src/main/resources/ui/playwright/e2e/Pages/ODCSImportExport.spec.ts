@@ -413,7 +413,7 @@ test.describe('ODCS Import/Export', { tag: '@import-export' }, () => {
     'Import ODCS with wrong apiVersion shows error',
     migratedTo.split(
       BROWSER_TEST,
-      'DataContractResourceIT#testValidateODCSYamlBlocksAnUnsupportedVersion'
+      'DataContractOdcsImportIT#testImportODCSRejectsUnregisteredPublishedProfiles'
     ),
     async ({ page }) => {
       const table = new TableClass();
@@ -453,7 +453,7 @@ test.describe('ODCS Import/Export', { tag: '@import-export' }, () => {
     'Import ODCS with wrong kind shows error',
     migratedTo.split(
       BROWSER_TEST,
-      'DataContractResourceIT#testImportODCSWithInvalidKind'
+      'ODCSLenientReaderTest#rejectingReaderExplainsWhatBlocks'
     ),
     async ({ page }) => {
       const table = new TableClass();
@@ -1404,7 +1404,7 @@ version: "1.0.0"`;
     'Schema validation shows warning when fields do not exist in entity',
     migratedTo.split(
       BROWSER_TEST,
-      'DataContractResourceIT#testValidateODCSYamlBlocksColumnsTheTableDoesNotHave'
+      'DataContractOdcsImportIT#testValidateODCSYamlPartiallyValidSchema'
     ),
     async ({ page }) => {
       const table = new TableClass();
@@ -1451,7 +1451,7 @@ version: "1.0.0"`;
     'Import button disabled when schema validation fails',
     migratedTo.split(
       BROWSER_TEST,
-      'DataContractResourceIT#testValidateODCSYamlBlocksColumnsTheTableDoesNotHave'
+      'DataContractOdcsImportIT#testValidateODCSYamlPartiallyValidSchema'
     ),
     async ({ page }) => {
       const table = new TableClass();
