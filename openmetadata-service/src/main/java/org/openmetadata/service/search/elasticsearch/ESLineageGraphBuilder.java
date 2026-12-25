@@ -17,6 +17,7 @@ import com.nimbusds.jose.util.Pair;
 import es.co.elastic.clients.elasticsearch.ElasticsearchClient;
 import es.co.elastic.clients.elasticsearch._types.aggregations.StringTermsAggregate;
 import es.co.elastic.clients.elasticsearch._types.aggregations.StringTermsBucket;
+import es.co.elastic.clients.elasticsearch._types.aggregations.TopHitsAggregation;
 import es.co.elastic.clients.elasticsearch.core.SearchRequest;
 import es.co.elastic.clients.elasticsearch.core.SearchResponse;
 import es.co.elastic.clients.elasticsearch.core.search.Hit;
@@ -58,6 +59,7 @@ import org.openmetadata.service.search.lineage.LineageGraphCache;
 import org.openmetadata.service.search.lineage.LineageGraphConfiguration;
 import org.openmetadata.service.search.lineage.LineageVisibility;
 import org.openmetadata.service.search.lineage.MissingLineageEntityException;
+import org.openmetadata.service.search.lineage.StoredSpelling;
 import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.LineageUtil;
 
@@ -68,6 +70,7 @@ public class ESLineageGraphBuilder
 
   private static final String ID_FIELD = "id";
   private static final String VALUES = "values";
+  private static final String ONE_OF_THEM = "one";
   private static final String WITHOUT = "without";
   private static final List<String> COLUMN_METADATA_SOURCE_FIELDS =
       List.of(
@@ -1711,17 +1714,34 @@ public class ESLineageGraphBuilder
   public ValueCounts countValues(final Collection<UUID> ids, final String field, final int size)
       throws IOException {
     final Map<String, Integer> counts = new HashMap<>();
+    final Map<String, String> spelled = new HashMap<>();
     int without = 0;
     for (final Set<String> batch : batches(ids.stream().map(UUID::toString).toList())) {
       final SearchResponse<JsonData> response =
           esClient.search(valuesOf(batch, field, size), JsonData.class);
       response.aggregations().get(VALUES).sterms().buckets().array().stream()
           .forEach(
-              bucket ->
-                  counts.merge(bucket.key().stringValue(), (int) bucket.docCount(), Integer::sum));
+              bucket -> {
+                final String value = bucket.key().stringValue();
+                counts.merge(value, (int) bucket.docCount(), Integer::sum);
+                bucket.aggregations().get(ONE_OF_THEM).topHits().hits().hits().stream()
+                    .map(hit -> EsUtils.jsonDataToMap(hit.source()))
+                    .forEach(
+                        document ->
+                            spelled.putIfAbsent(value, StoredSpelling.of(document, field, value)));
+              });
       without += (int) response.aggregations().get(WITHOUT).missing().docCount();
     }
-    return new ValueCounts(counts, without);
+    return new ValueCounts(counts, spelled, without);
+  }
+
+  /** One document with only this field, for how it is written. */
+  private static TopHitsAggregation oneHolding(final String field) {
+    return TopHitsAggregation.of(
+        hits ->
+            hits.size(1)
+                .source(
+                    source -> source.filter(only -> only.includes(StoredSpelling.pathOf(field)))));
   }
 
   private static SearchRequest valuesOf(final Set<String> ids, final String field, final int size) {
@@ -1732,7 +1752,11 @@ public class ESLineageGraphBuilder
                 .size(0)
                 .query(query -> query.ids(wanted -> wanted.values(List.copyOf(ids))))
                 .aggregations(
-                    VALUES, values -> values.terms(terms -> terms.field(field).size(size)))
+                    VALUES,
+                    values ->
+                        values
+                            .terms(terms -> terms.field(field).size(size))
+                            .aggregations(ONE_OF_THEM, one -> one.topHits(oneHolding(field))))
                 .aggregations(
                     WITHOUT, without -> without.missing(missing -> missing.field(field))));
   }

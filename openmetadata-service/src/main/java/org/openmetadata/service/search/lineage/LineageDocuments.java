@@ -37,8 +37,11 @@ public interface LineageDocuments {
    */
   Map<UUID, String> withValue(String field, String value, String queryFilter) throws IOException;
 
-  /** How many of some assets have each value of a field, and how many have none. */
-  record ValueCounts(Map<String, Integer> byValue, int without) {}
+  /**
+   * How many of some assets have each value of a field, and how many have none. {@code spelled} has
+   * each value as an asset writes it.
+   */
+  record ValueCounts(Map<String, Integer> byValue, Map<String, String> spelled, int without) {}
 
   /** Counts these assets by the values of {@code field}, the {@code size} most common ones. */
   ValueCounts countValues(Collection<UUID> ids, String field, int size) throws IOException;

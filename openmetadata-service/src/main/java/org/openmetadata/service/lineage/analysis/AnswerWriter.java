@@ -120,13 +120,13 @@ final class AnswerWriter {
       final Impact impact, final ImpactGroup group, final String field) throws IOException {
     final ValueCounts counts =
         impact.reached().isEmpty()
-            ? new ValueCounts(Map.of(), 0)
+            ? new ValueCounts(Map.of(), Map.of(), 0)
             : documents.countValues(
                 ImpactMatcher.byId(impact).keySet(), field, MAX_VALUES_IN_A_GROUP);
     return new ImpactGroupCounts()
         .withBy(group)
         .withField(field)
-        .withValues(largestFirst(counts.byValue()))
+        .withValues(largestFirst(counts.byValue(), counts.spelled()))
         .withWithout(counts.without());
   }
 
@@ -143,10 +143,11 @@ final class AnswerWriter {
                         : asset.result().value(),
                     1,
                     Integer::sum));
-    return new ImpactGroupCounts().withValues(largestFirst(counts)).withWithout(0);
+    return new ImpactGroupCounts().withValues(largestFirst(counts, Map.of())).withWithout(0);
   }
 
-  private static List<ImpactGroupCount> largestFirst(final Map<String, Integer> counts) {
+  private static List<ImpactGroupCount> largestFirst(
+      final Map<String, Integer> counts, final Map<String, String> labels) {
     return counts.entrySet().stream()
         .sorted(
             Map.Entry.<String, Integer>comparingByValue()
@@ -156,7 +157,7 @@ final class AnswerWriter {
             value ->
                 new ImpactGroupCount()
                     .withValue(value.getKey())
-                    .withLabel(value.getKey())
+                    .withLabel(labels.getOrDefault(value.getKey(), value.getKey()))
                     .withAssets(value.getValue()))
         .toList();
   }

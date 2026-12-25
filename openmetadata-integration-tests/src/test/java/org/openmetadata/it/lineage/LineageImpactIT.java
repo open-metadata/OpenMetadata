@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.stream.Collectors;
 import org.awaitility.Awaitility;
@@ -21,6 +22,8 @@ import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.lineage.AddLineage;
 import org.openmetadata.schema.api.lineage.ImpactDifferenceKind;
+import org.openmetadata.schema.api.lineage.ImpactGroup;
+import org.openmetadata.schema.api.lineage.ImpactGroupCount;
 import org.openmetadata.schema.api.lineage.ImpactResult;
 import org.openmetadata.schema.api.lineage.LineageAnswer;
 import org.openmetadata.schema.api.lineage.LineageAssetCounts;
@@ -339,6 +342,35 @@ class LineageImpactIT {
         .atMost(Duration.ofSeconds(60))
         .untilAsserted(
             () -> assertEquals(List.of(unread.getFullyQualifiedName()), unusedIn(schema)));
+  }
+
+  @Test
+  void aGroup_isNamedAsItsAssetsWriteIt(final TestNamespace ns) {
+    final String schema = schema(ns);
+    final Table root = table(ns, schema, "root");
+    final Table child = table(ns, schema, "child");
+    link(root, child);
+
+    final LineageAnswer answer =
+        ask(
+            new LineageQuery()
+                .withRoots(List.of(root(root)))
+                .withGroupBy(List.of(ImpactGroup.DATABASE)));
+
+    final ImpactGroupCount database = answer.getGroups().getFirst().getValues().getFirst();
+    assertEquals(child.getDatabase().getName(), database.getLabel());
+    assertEquals(child.getDatabase().getName().toLowerCase(Locale.ROOT), database.getValue());
+  }
+
+  @Test
+  void aTableThatNeverHadLineage_isListedAsUnused(final TestNamespace ns) {
+    final String schema = schema(ns);
+    final Table alone = table(ns, schema, "alone");
+
+    Awaitility.await("the table is listed")
+        .atMost(Duration.ofSeconds(60))
+        .untilAsserted(
+            () -> assertEquals(List.of(alone.getFullyQualifiedName()), unusedIn(schema)));
   }
 
   private static List<Object> unusedIn(final String schema) {

@@ -139,6 +139,7 @@ public final class DirectLineageCounts {
         .collect(toMap(Map.Entry::getKey, node -> node.getValue().size()));
   }
 
+  /** Without empty chunks: assets that never had lineage have no node, and a query needs one. */
   private static List<List<LineageNode>> nodesOf(final Collection<UUID> assetIds) {
     final List<String> ids = assetIds.stream().distinct().map(UUID::toString).toList();
     final List<List<LineageNode>> nodes = new ArrayList<>();
@@ -148,6 +149,7 @@ public final class DirectLineageCounts {
               .lineageNodeDAO()
               .readAssets(ids.subList(start, Math.min(start + CHUNK, ids.size()))));
     }
+    nodes.removeIf(List::isEmpty);
     return nodes;
   }
 
