@@ -87,7 +87,10 @@ class AccessFilterExactnessTest {
         AccessFilterExactness.observe(
             FILTERED,
             () -> {
-              CompletableFuture.runAsync(() -> AccessFilterExactness.report(true)).join();
+              // On the common pool, join() from a parallel JUnit worker may run the task itself.
+              CompletableFuture.runAsync(
+                      () -> AccessFilterExactness.report(true), Thread::startVirtualThread)
+                  .join();
               return BODY;
             });
 
