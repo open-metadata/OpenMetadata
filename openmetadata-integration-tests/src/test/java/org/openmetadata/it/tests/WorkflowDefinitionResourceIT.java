@@ -64,6 +64,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.MlModelServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
@@ -5307,6 +5308,26 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
     assertEquals("First vote", intermediateTask.getReviewVotes().getFirst().getComment());
     assertEquals(
         candidate1.getId(), intermediateTask.getReviewVotes().getFirst().getVoter().getId());
+    // The API assignees can be correct while Flowable still lists the first voter.
+    List<String> remainingCandidates =
+        TestSuiteBootstrap.getJdbi()
+            .withHandle(
+                handle ->
+                    handle
+                        .createQuery(
+                            """
+                            SELECT link.USER_ID_
+                            FROM ACT_RU_IDENTITYLINK link
+                            JOIN ACT_RU_TASK t ON t.ID_ = link.TASK_ID_
+                            JOIN ACT_RU_VARIABLE v ON v.PROC_INST_ID_ = t.PROC_INST_ID_
+                            WHERE v.NAME_ = 'customTaskId' AND v.TEXT_ = :taskId
+                              AND link.TYPE_ = 'candidate'
+                            """)
+                        .bind("taskId", approvalTask.getId().toString())
+                        .mapTo(String.class)
+                        .list());
+    assertEquals(
+        List.of("<#E::user::" + candidate2.getFullyQualifiedName() + ">"), remainingCandidates);
     assertNotNull(intermediateTask.getAssignees(), "Intermediate task should retain assignees");
     assertEquals(
         1,
