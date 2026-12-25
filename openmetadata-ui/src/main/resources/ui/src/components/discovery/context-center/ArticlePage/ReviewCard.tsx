@@ -17,7 +17,7 @@ import {
   ArticleEvidence,
 } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
-import { FC, useState } from 'react';
+import { FC, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   InlineReview,
@@ -43,6 +43,8 @@ export interface ReviewActions {
   /** Resolves to whether the reply was stored. */
   onReply: (id: string, message: string) => Promise<boolean>;
   onUndo: (reviews: InlineReview[]) => void;
+  /** Takes away the card of something decided, once its undo button was there long enough. */
+  onHideDecided: (id: string) => void;
 }
 
 interface ReviewCardProps extends ReviewActions {
@@ -55,16 +57,27 @@ interface ReviewCardProps extends ReviewActions {
 }
 
 const DECIDED_LABEL_KEYS: Record<Exclude<Status, Status.Open>, string> = {
-  [Status.Accepted]: 'message.accepted-by-you',
-  [Status.Rejected]: 'message.rejected-by-you',
-  [Status.Resolved]: 'message.resolved-by-you',
+  [Status.Accepted]: 'label.accepted',
+  [Status.Rejected]: 'label.rejected',
+  [Status.Resolved]: 'label.resolved',
 };
 
-const DecidedReview: FC<Pick<ReviewCardProps, 'onUndo' | 'review'>> = ({
-  review,
-  onUndo,
-}) => {
+const UNDO_SHOWN_FOR_MS = 10_000;
+
+const DecidedReview: FC<
+  Pick<ReviewCardProps, 'onHideDecided' | 'onUndo' | 'review'>
+> = ({ review, onHideDecided, onUndo }) => {
   const { t } = useTranslation();
+  /** The button does not go away under the pointer or the keyboard focus. */
+  const [isReached, setIsReached] = useState(false);
+
+  useEffect(() => {
+    const timer = isReached
+      ? undefined
+      : setTimeout(() => onHideDecided(review.id), UNDO_SHOWN_FOR_MS);
+
+    return () => clearTimeout(timer);
+  }, [isReached, onHideDecided, review.id]);
 
   return (
     <div
@@ -81,7 +94,11 @@ const DecidedReview: FC<Pick<ReviewCardProps, 'onUndo' | 'review'>> = ({
       <button
         className={classNames(ARTICLE_STYLES.textButton, REVIEW_STYLES.undo)}
         type="button"
-        onClick={() => onUndo([review])}>
+        onBlur={() => setIsReached(false)}
+        onClick={() => onUndo([review])}
+        onFocus={() => setIsReached(true)}
+        onMouseEnter={() => setIsReached(true)}
+        onMouseLeave={() => setIsReached(false)}>
         {t('label.undo')}
       </button>
     </div>
@@ -139,9 +156,9 @@ const ReviewReply: FC<
   );
 };
 
-/** What a selected card adds: the reason, the replies, and what can be done. */
+/** What a selected card adds: the reason and the decision, then the discussion under them. */
 const ReviewThread: FC<
-  Omit<ReviewCardProps, 'isSelected' | 'onSelect' | 'onUndo'>
+  Omit<ReviewCardProps, 'isSelected' | 'onHideDecided' | 'onSelect' | 'onUndo'>
 > = ({
   review,
   canDecide,
@@ -167,16 +184,6 @@ const ReviewThread: FC<
           <span className="tw:wrap-anywhere">{review.evidence}</span>
         </div>
       )}
-      {review.replies?.map((reply) => (
-        <div className={REVIEW_STYLES.reply} key={reply.id}>
-          <ReviewAuthor
-            author={reply.author}
-            createdAt={reply.createdAt}
-            isAgent={false}
-          />
-          <p className={ARTICLE_STYLES.paragraph}>{reply.message}</p>
-        </div>
-      ))}
       {isSuggestion && canDecide && (
         <div className="tw:mt-[11px] tw:flex tw:items-center tw:gap-2">
           <button
@@ -195,6 +202,16 @@ const ReviewThread: FC<
           </button>
         </div>
       )}
+      {review.replies?.map((reply) => (
+        <div className={REVIEW_STYLES.reply} key={reply.id}>
+          <ReviewAuthor
+            author={reply.author}
+            createdAt={reply.createdAt}
+            isAgent={false}
+          />
+          <p className={ARTICLE_STYLES.paragraph}>{reply.message}</p>
+        </div>
+      ))}
       {/* The server takes replies once it has the suggestion. */}
       {review.id !== TYPING_ID && (
         <ReviewReply
@@ -232,6 +249,7 @@ const SuggestedChange: FC<Pick<ReviewCardProps, 'review'>> = ({ review }) => {
 const ReviewCard: FC<ReviewCardProps> = ({
   review,
   isSelected,
+  onHideDecided,
   onSelect,
   onUndo,
   ...thread
@@ -240,7 +258,13 @@ const ReviewCard: FC<ReviewCardProps> = ({
   const replyCount = review.replies?.length ?? 0;
 
   if (review.status !== Status.Open) {
-    return <DecidedReview review={review} onUndo={onUndo} />;
+    return (
+      <DecidedReview
+        review={review}
+        onHideDecided={onHideDecided}
+        onUndo={onUndo}
+      />
+    );
   }
 
   return (

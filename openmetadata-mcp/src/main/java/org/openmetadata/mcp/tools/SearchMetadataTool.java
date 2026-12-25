@@ -36,6 +36,7 @@ import org.openmetadata.service.jdbi3.AISkillRepository;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.search.SearchAccessDecision;
 import org.openmetadata.service.search.lineage.SearchHitLineageFilter;
+import org.openmetadata.service.search.security.ContainerSearchNames;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.mask.TestCaseSearchMasker;
@@ -343,6 +344,7 @@ public class SearchMetadataTool implements McpTool {
     response =
         TestCaseSearchMasker.maskSearch(
             response, authorizer, securityContext, Entity.getSearchRepository(), searchRequest);
+    response = new ContainerSearchNames(authorizer).redact(response, securityContext);
     // Only requested lineage reaches the caller, so only then is it worth deciding.
     if (requestedFields.stream().anyMatch(LINEAGE_FIELDS::contains)) {
       response =

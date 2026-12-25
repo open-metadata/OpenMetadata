@@ -1250,6 +1250,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
             queryString,
             securityContext);
     retainReadableRows(securityContext, fields, resultList);
+    retainViewableReferences(securityContext, fields, resultList.getData());
     removeDeniedCustomProperties(securityContext, resultList.getData());
     return addPermissions(uriInfo, securityContext, resultList);
   }

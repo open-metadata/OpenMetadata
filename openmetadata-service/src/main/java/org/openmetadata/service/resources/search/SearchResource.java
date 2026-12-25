@@ -92,6 +92,7 @@ import org.openmetadata.service.search.SearchResultCsvExporter;
 import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.indexes.SearchIndex;
 import org.openmetadata.service.search.lineage.SearchHitLineageFilter;
+import org.openmetadata.service.search.security.ContainerSearchNames;
 import org.openmetadata.service.search.security.ContextMemorySearchEvidence;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.listaccess.AccessScope;
@@ -119,11 +120,13 @@ public class SearchResource {
   private final SearchRepository searchRepository;
   private final Authorizer authorizer;
   private final ContextMemorySearchEvidence memoryEvidence;
+  private final ContainerSearchNames containerNames;
 
   public SearchResource(Authorizer authorizer) {
     this.searchRepository = Entity.getSearchRepository();
     this.authorizer = authorizer;
     this.memoryEvidence = new ContextMemorySearchEvidence(Entity::getAuthorizer);
+    this.containerNames = new ContainerSearchNames(authorizer);
   }
 
   @GET
@@ -370,7 +373,8 @@ public class SearchResource {
       throws IOException {
     final var filtered =
         SearchHitLineageFilter.filter(
-            filterTestCaseResponses(response, securityContext, request),
+            containerNames.redact(
+                filterTestCaseResponses(response, securityContext, request), securityContext),
             authorizer,
             securityContext,
             subject,

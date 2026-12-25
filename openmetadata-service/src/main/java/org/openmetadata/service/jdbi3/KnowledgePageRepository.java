@@ -476,6 +476,7 @@ public class KnowledgePageRepository extends EntityRepository<Page> {
   public void prepare(Page knowledgePage, boolean update) {
     resolveParent(knowledgePage);
     if (!update) {
+      requireLive(knowledgePage.getParent());
       ContainerDomains.assign(knowledgePage, knowledgePage.getParent());
     }
     prepareFolder(knowledgePage);
@@ -539,6 +540,68 @@ public class KnowledgePageRepository extends EntityRepository<Page> {
       Include include = parent.getId() == null ? Include.NON_DELETED : Include.ALL;
       knowledgePage.withParent(Entity.getEntityReference(parent, include));
     }
+  }
+
+  /**
+   * Checked before anything is moved. A page placed under itself or under a page it holds would be
+   * cut off from the tree, and archiving or deleting it would never end.
+   */
+  private void requirePossibleMove(Page original, Page updated) {
+    EntityReference parent = updated.getParent();
+    if (parent != null && hasMoved(original, updated)) {
+      requireLive(parent);
+      if (isSameOrUnder(parent.getId(), original.getId())) {
+        throw new IllegalArgumentException(
+            String.format(
+                "Page '%s' cannot be moved under itself or a page inside it.",
+                original.getFullyQualifiedName()));
+      }
+    }
+  }
+
+  private boolean isSameOrUnder(UUID pageId, UUID containerId) {
+    Set<UUID> seen = new HashSet<>();
+    UUID current = pageId;
+    while (current != null && !current.equals(containerId) && seen.add(current)) {
+      current = parentIdOf(current);
+    }
+    return containerId.equals(current);
+  }
+
+  private UUID parentIdOf(UUID pageId) {
+    return daoCollection
+        .relationshipDAO()
+        .findFrom(
+            pageId, KNOWLEDGE_PAGE_ENTITY, Relationship.CONTAINS.ordinal(), KNOWLEDGE_PAGE_ENTITY)
+        .stream()
+        .map(CollectionDAO.EntityRelationshipRecord::getId)
+        .findFirst()
+        .orElse(null);
+  }
+
+  /** What an archived page holds is archived with it, so nothing live may be put there. */
+  private void requireLive(EntityReference parent) {
+    if (parent != null && isArchived(parent)) {
+      throw new IllegalArgumentException(
+          "The parent page is archived. Restore it before putting pages in it.");
+    }
+  }
+
+  /** A page restored on its own under an archived one would be live but missing from the tree. */
+  @Override
+  public void validateRestore(UUID pageId) {
+    super.validateRestore(pageId);
+    UUID parentId = parentIdOf(pageId);
+    if (parentId != null
+        && isArchived(new EntityReference().withId(parentId).withType(KNOWLEDGE_PAGE_ENTITY))) {
+      throw new IllegalArgumentException(
+          "The page this one is in is archived. Restore that page first.");
+    }
+  }
+
+  private static boolean isArchived(EntityReference page) {
+    Page stored = Entity.getEntity(page, "", Include.ALL);
+    return Boolean.TRUE.equals(stored.getDeleted());
   }
 
   /**
@@ -866,6 +929,7 @@ public class KnowledgePageRepository extends EntityRepository<Page> {
 
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
+      requirePossibleMove(original, updated);
       moveContents();
       // Update Related Terms
       updateRelatedEntities(original, updated);

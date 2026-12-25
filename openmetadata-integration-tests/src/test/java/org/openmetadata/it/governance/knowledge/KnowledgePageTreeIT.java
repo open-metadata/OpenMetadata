@@ -15,6 +15,7 @@ package org.openmetadata.it.governance.knowledge;
 
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -161,6 +162,36 @@ class KnowledgePageTreeIT {
             () -> admin.patch(PAGES, folder.getId(), original, moved, Page.class));
 
     assertEquals(BAD_REQUEST, refused.getStatusCode(), refused.getMessage());
+  }
+
+  @Test
+  void aPageCannotBeMovedUnderItselfOrWhatItHolds(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    Page guide = admin.create(PAGES, article(ns.prefix("guide")), Page.class);
+    Page chapter =
+        admin.create(
+            PAGES,
+            article(ns.prefix("chapter")).withParent(guide.getEntityReference()),
+            Page.class);
+    Page section =
+        admin.create(
+            PAGES,
+            article(ns.prefix("section")).withParent(chapter.getEntityReference()),
+            Page.class);
+    String original =
+        JsonUtils.pojoToJson(admin.getById(PAGES, guide.getId(), PARENT_FIELD, Page.class));
+
+    for (Page target : List.of(guide, chapter, section)) {
+      Page moved =
+          JsonUtils.readValue(original, Page.class).withParent(target.getEntityReference());
+      HttpResponseException refused =
+          assertThrows(
+              HttpResponseException.class,
+              () -> admin.patch(PAGES, guide.getId(), original, moved, Page.class));
+      assertEquals(BAD_REQUEST, refused.getStatusCode(), refused.getMessage());
+    }
+
+    assertNull(admin.getById(PAGES, guide.getId(), PARENT_FIELD, Page.class).getParent());
   }
 
   @Test

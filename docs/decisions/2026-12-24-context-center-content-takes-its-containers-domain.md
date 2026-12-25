@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-24 (initial)
 - **Deciders:** Sriharsha Chintalapani
-- **Guard:** `KnowledgePageDomainIT`, `ContextFileDomainIT`
+- **Guard:** `KnowledgePageDomainIT`, `ContextFileDomainIT`, `ContainerSearchNamesTest`
 - **Related:** ADR:2026-10-21-domain-moves-are-authorized-in-the-write-pipeline,
   ADR:2026-11-03-a-create-is-authorized-against-its-stored-container,
   ADR:2026-11-03-a-reference-list-names-only-entities-the-caller-may-view,
@@ -32,6 +32,9 @@ name articles of domains the reader is not in.
 - **The menu and lists do not show domains.** They list what the reader may open; an item's domain is
   in its details.
 - **A container the reader may not view is not named** as the `parent` or `folder` of an item they may.
+  Search hits and the agents' search carry a copy of that name, which `ContainerSearchNames` removes.
+- **The menu does not show such an item.** Its levels follow the containers, and finding the items below
+  hidden ones would check every article on each load. The Articles list and search show it.
 
 ## Consequences
 Giving a domain to a folder that had none does not restrict what is already inside it. A fully

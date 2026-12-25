@@ -1,7 +1,7 @@
 # The article pages match their approved design to the pixel
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-24 (initial); v2 2026-12-25 (the New article page follows its design too); v3 2026-12-25 (so does the Articles list in AI mode); v4 2026-12-25 (where the product owner chose otherwise); v5 2026-12-25 (properties card, table block, mode menu and contents)
+- **Revisions:** v1 2026-12-24 (initial); v2 2026-12-25 (the New article page follows its design too); v3 2026-12-25 (so does the Articles list in AI mode); v4 2026-12-25 (where the product owner chose otherwise); v5 2026-12-25 (properties card, table block, mode menu and contents); v6 2026-12-25 (names, decisions and undo in the comments)
 - **Deciders:** Sriharsha Chintalapani
 - **Guard:** `ArticlePage.browser.test.tsx`, `ArticleProperties.browser.test.tsx`, `ArticleTable.browser.test.tsx`, `ArticleHistory.browser.test.tsx`, `ContextCenterNewArticlePage.browser.test.tsx`, `ContextCenterArticlesListPage.browser.test.tsx`
 - **Related:** ADR:2026-10-11-migrated-antd-components-adopt-core-styling, ADR:2026-12-24-article-text-is-drafted-and-reviewed-beside-the-article
@@ -25,7 +25,10 @@ where the design has 13px and 16px, and the design uses 13px, 17px, 21px and 36p
   ADR:2026-10-13-ui-page-sizes-lists-15-25-50-grids-12-24-48. 100 is not saved as the person's page size.
 - **Its icons are the `Article*` glyphs** in the core icon library, generated from the design's paths.
   Votes use the thumbs every other asset uses.
-- **Three things differ from the design on purpose.** Only Maximize fills the screen; the history and
+- **Comments name the person and show their picture**, also the reader's own, instead of "You". Accept and
+  Reject belong to the suggestion and come before its replies. The card of a decision goes away after ten
+  seconds; the undo shortcut takes the decision back until something is typed.
+- **Three other things differ from the design on purpose.** Only Maximize fills the screen; the history and
   the Markdown open beside the article. The history is one list, with changes of the details between the
   versions, instead of two tabs that often showed the same. Each detail opens its picker for whoever
   has the permission to set it, in every mode; an older version is read only.

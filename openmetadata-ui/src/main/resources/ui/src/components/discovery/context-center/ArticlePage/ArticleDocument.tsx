@@ -187,6 +187,7 @@ const ArticleDocument: FC<ArticleDocumentProps> = ({
               selectedId={reviewing.selectedId}
               onAccept={reviewing.accept}
               onCancelNew={composer.cancel}
+              onHideDecided={reviewing.hideDecided}
               onReject={reviewing.reject}
               onReply={reviewing.reply}
               onResolve={reviewing.resolve}

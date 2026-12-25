@@ -13,36 +13,33 @@
 import { ArticleAgent } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { FC } from 'react';
-import { getRandomColor } from '../../../../utils/ColorUtils';
+import { EntityReference } from '../../../../generated/entity/type';
+import ProfilePicture from '../../../common/ProfilePicture/ProfilePicture';
 import { REVIEW_STYLES } from './ArticlePage.styles';
-import { getInitials } from './ArticlePage.utils';
 
 interface ReviewAvatarProps {
-  /** The name shown beside it. */
-  name: string;
+  person?: Pick<EntityReference, 'displayName' | 'name'>;
   isAgent?: boolean;
-  /** Whether it stands for the person who is looking at the page. */
-  isOwn?: boolean;
 }
 
-const ReviewAvatar: FC<ReviewAvatarProps> = ({
-  name,
-  isAgent = false,
-  isOwn = false,
-}) => (
-  <span
-    aria-hidden="true"
-    className={classNames(
-      REVIEW_STYLES.avatar,
-      isAgent ? REVIEW_STYLES.agentAvatar : 'tw:rounded-full',
-      { [REVIEW_STYLES.ownAvatar]: isOwn }
+/** A person's profile picture, or the agent's mark. The name beside it says who it is. */
+const ReviewAvatar: FC<ReviewAvatarProps> = ({ person, isAgent = false }) => (
+  <span aria-hidden="true" className="tw:flex tw:flex-none">
+    {isAgent ? (
+      <span
+        className={classNames(REVIEW_STYLES.avatar, REVIEW_STYLES.agentAvatar)}>
+        <ArticleAgent size={15} />
+      </span>
+    ) : (
+      <ProfilePicture
+        borderless
+        avatarType="solid"
+        className="tw:size-[26px]"
+        displayName={person?.displayName}
+        name={person?.name ?? ''}
+        size="xs"
+      />
     )}
-    style={
-      isAgent || isOwn
-        ? undefined
-        : { backgroundColor: getRandomColor(name).color }
-    }>
-    {isAgent ? <ArticleAgent size={15} /> : getInitials(name)}
   </span>
 );
 

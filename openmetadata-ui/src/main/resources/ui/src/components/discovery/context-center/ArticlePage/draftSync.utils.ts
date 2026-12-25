@@ -26,6 +26,12 @@ const SAVE_AT_LEAST_EVERY_MS = 3000;
 const isRefusedAsOutdated = (error: unknown) =>
   (error as AxiosError).response?.status === HttpStatusCode.PreconditionFailed;
 
+/** The article is archived, deleted, or no longer theirs to edit; trying again does not help. */
+const isRefused = (error: unknown) =>
+  [HttpStatusCode.Forbidden, HttpStatusCode.NotFound].includes(
+    (error as AxiosError).response?.status ?? 0
+  );
+
 interface SendOptions {
   /** Sends the text even when the server has it, because something else goes with it. */
   isForced?: boolean;
@@ -247,7 +253,8 @@ export class DraftSync {
       this.keepOnDevice();
     }
     if (!isRefusedAsOutdated(error)) {
-      this.update({ saveState: isSent ? 'saved' : 'offline' });
+      const unsentState = isRefused(error) ? 'refused' : 'offline';
+      this.update({ saveState: isSent ? 'saved' : unsentState });
     } else if (isSent) {
       this.replaceText(await this.server.load());
     } else {

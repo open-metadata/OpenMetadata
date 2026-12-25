@@ -15,7 +15,6 @@ import classNames from 'classnames';
 import { FC } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EntityReference } from '../../../../generated/entity/type';
-import { useApplicationStore } from '../../../../hooks/useApplicationStore';
 import { getShortRelativeTime } from '../../../../utils/date-time/DateTimeUtils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import {
@@ -37,15 +36,11 @@ const ReviewAuthor: FC<ReviewAuthorProps> = ({
   createdAt,
 }) => {
   const { t } = useTranslation();
-  const isOwn = useApplicationStore(
-    ({ currentUser }) => !isAgent && currentUser?.id === author.id
-  );
-  const name = isOwn ? t('label.you') : getEntityName(author);
 
   return (
     <div className="tw:mb-[7px] tw:flex tw:items-center tw:gap-2">
-      <ReviewAvatar isAgent={isAgent} isOwn={isOwn} name={name} />
-      <span className={REVIEW_STYLES.name}>{name}</span>
+      <ReviewAvatar isAgent={isAgent} person={author} />
+      <span className={REVIEW_STYLES.name}>{getEntityName(author)}</span>
       {isAgent && <span className={ARTICLE_TAG.agent}>{t('label.agent')}</span>}
       <span
         className={classNames(

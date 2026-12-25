@@ -132,6 +132,7 @@ export const useArticleReviewing = (
     resolve,
     reply: reviews.reply,
     select: reviews.select,
+    hideDecided: reviews.hideDecided,
     undo: reviews.undo,
     undoLast,
   };
