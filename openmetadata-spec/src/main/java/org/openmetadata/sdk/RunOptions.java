@@ -35,9 +35,7 @@ import org.openmetadata.schema.utils.JsonUtils;
  *     per id however often it is asked, so a caller that lost the answer can ask again
  */
 public record RunOptions(
-    Map<String, Object> sourceConfigOverride,
-    Map<String, Object> appConfigOverride,
-    String runId) {
+    Map<String, Object> sourceConfigOverride, Map<String, Object> appConfigOverride, String runId) {
 
   public static final RunOptions NONE = new RunOptions(Map.of(), null, null);
 
