@@ -23,6 +23,7 @@ import static org.openmetadata.service.Entity.FIELD_DESCRIPTION;
 import static org.openmetadata.service.Entity.FIELD_DISPLAY_NAME;
 import static org.openmetadata.service.Entity.FIELD_OWNERS;
 import static org.openmetadata.service.Entity.FIELD_TAGS;
+import static org.openmetadata.service.Entity.populateEntityFieldTags;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.addDerivedTags;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.addDerivedTagsGracefully;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.checkMutuallyExclusiveForUserAppliedTags;
@@ -137,8 +138,13 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
   @Override
   public void setFields(Pipeline pipeline, Fields fields, RelationIncludes relationIncludes) {
     pipeline.setService(getContainer(pipeline.getId()));
-    getTaskTags(fields.contains(FIELD_TAGS), pipeline.getTasks());
-    getTaskOwners(fields.contains(FIELD_OWNERS), pipeline.getTasks());
+    if (pipeline.getTasks() != null) {
+      if (fields.contains(FIELD_TAGS)) {
+        populateEntityFieldTags(
+            entityType, pipeline.getTasks(), pipeline.getFullyQualifiedName(), true);
+      }
+      getTaskOwners(fields.contains(FIELD_OWNERS), pipeline.getTasks());
+    }
     pipeline.withPipelineStatus(
         fields.contains("pipelineStatus")
             ? getPipelineStatus(pipeline)
@@ -188,10 +194,11 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
       return;
     }
 
+    Map<String, List<TagLabel>> tagsMap = Collections.emptyMap();
     // First, if tags are requested, fetch pipeline-level tags (important for search indexing)
     if (fields.contains(FIELD_TAGS)) {
       List<String> entityFQNs = pipelines.stream().map(Pipeline::getFullyQualifiedName).toList();
-      Map<String, List<TagLabel>> tagsMap = batchFetchTags(entityFQNs);
+      tagsMap = batchFetchTags(entityFQNs);
       for (Pipeline pipeline : pipelines) {
         pipeline.setTags(
             addDerivedTagsGracefully(
@@ -200,13 +207,17 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
     }
 
     // Then, if tasks field is requested, also handle task-level tags and owners
-    if (fields.contains("tasks")) {
-      // Use bulk tag and owner fetching for all pipeline tasks
+    if (fields.contains(TASKS_FIELD)) {
+      if (fields.contains(FIELD_TAGS)) {
+        List<Pipeline> pipelinesWithTasks =
+            pipelines.stream().filter(p -> !nullOrEmpty(p.getTasks())).toList();
+        if (!pipelinesWithTasks.isEmpty()) {
+          bulkPopulateEntityFieldTags(pipelinesWithTasks, Pipeline::getTasks);
+          inheritEntityTermsOnFields(pipelinesWithTasks, Pipeline::getTasks, tagsMap);
+        }
+      }
       for (Pipeline pipeline : pipelines) {
         if (pipeline.getTasks() != null) {
-          // Still need individual calls here as tasks don't have bulk fetching pattern
-          // This is better than the original N+N pattern we had
-          getTaskTags(fields.contains(FIELD_TAGS), pipeline.getTasks());
           getTaskOwners(fields.contains(FIELD_OWNERS), pipeline.getTasks());
         }
       }
@@ -830,14 +841,6 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
   private void applyTaskTags(List<Task> tasks) {
     for (Task task : listOrEmpty(tasks)) {
       applyTags(task.getTags(), task.getFullyQualifiedName());
-    }
-  }
-
-  private void getTaskTags(boolean setTags, List<Task> tasks) {
-    for (Task t : listOrEmpty(tasks)) {
-      if (t.getTags() == null || t.getTags().isEmpty()) {
-        t.setTags(setTags ? getTags(t.getFullyQualifiedName()) : t.getTags());
-      }
     }
   }
 
