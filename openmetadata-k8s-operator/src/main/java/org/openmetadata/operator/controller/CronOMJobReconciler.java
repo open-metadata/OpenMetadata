@@ -193,6 +193,9 @@ public class CronOMJobReconciler implements Reconciler<CronOMJobResource> {
 
     // Deep copy the spec and update pipelineRunId
     OMJobSpec spec = deepCopyOMJobSpec(cronOMJob.getSpec().getOmJobSpec(), runId, name);
+    if (spec != null) {
+      spec.setStartingDeadlineSeconds(scheduledStartingDeadline(cronOMJob.getSpec()));
+    }
 
     // Log env vars for debugging
     if (spec != null && spec.getMainPodSpec() != null && spec.getMainPodSpec().getEnv() != null) {
@@ -258,7 +261,19 @@ public class CronOMJobReconciler implements Reconciler<CronOMJobResource> {
     copy.setMainPodSpec(deepCopyPodSpec(source.getMainPodSpec(), runId, jobName));
     copy.setExitHandlerSpec(deepCopyPodSpec(source.getExitHandlerSpec(), runId, jobName));
     copy.setTtlSecondsAfterFinished(source.getTtlSecondsAfterFinished());
+    copy.setStartingDeadlineSeconds(source.getStartingDeadlineSeconds());
     return copy;
+  }
+
+  /**
+   * A scheduled OMJob keeps its template's start deadline, or takes the CronOMJob's, so a run
+   * that starts late counts as missed whichever controller was late.
+   */
+  static Integer scheduledStartingDeadline(final CronOMJobSpec cronSpec) {
+    final OMJobSpec template = cronSpec.getOmJobSpec();
+    final Integer templateDeadline =
+        template == null ? null : template.getStartingDeadlineSeconds();
+    return templateDeadline != null ? templateDeadline : cronSpec.getStartingDeadlineSeconds();
   }
 
   private OMJobSpec.OMJobPodSpec deepCopyPodSpec(

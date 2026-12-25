@@ -41,6 +41,9 @@ public class OMJobSpec {
   @JsonProperty("ttlSecondsAfterFinished")
   private Integer ttlSecondsAfterFinished;
 
+  @JsonProperty("startingDeadlineSeconds")
+  private Integer startingDeadlineSeconds;
+
   // Constructors
   public OMJobSpec() {}
 
@@ -74,6 +77,14 @@ public class OMJobSpec {
 
   public void setTtlSecondsAfterFinished(Integer ttlSecondsAfterFinished) {
     this.ttlSecondsAfterFinished = ttlSecondsAfterFinished;
+  }
+
+  public Integer getStartingDeadlineSeconds() {
+    return startingDeadlineSeconds;
+  }
+
+  public void setStartingDeadlineSeconds(final Integer startingDeadlineSeconds) {
+    this.startingDeadlineSeconds = startingDeadlineSeconds;
   }
 
   /**
