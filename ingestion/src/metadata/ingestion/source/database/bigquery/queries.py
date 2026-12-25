@@ -194,6 +194,13 @@ and table_catalog = '{database_name}'
 """
 )
 
+BIGQUERY_LAST_MODIFIED_QUERY = textwrap.dedent(
+    """
+    SELECT table_id AS table_name, TIMESTAMP_MILLIS(last_modified_time) AS updated_at
+    FROM `{database_name}`.`{schema_name}`.__TABLES__
+    """
+)
+
 BIGQUERY_GET_CHANGED_TABLES_FROM_CLOUD_LOGGING = """
 protoPayload.metadata.@type="type.googleapis.com/google.cloud.audit.BigQueryAuditMetadata"
 AND (
