@@ -122,7 +122,11 @@ class SQAValidatorMixin:
         """
         column = get_decoded_column(entity_link)
         column_obj = next(
-            (col for col in columns if original_column_name(col) == column),
+            (
+                col
+                for col in columns
+                if "om_nested_path" not in getattr(col, "info", {}) and original_column_name(col) == column
+            ),
             None,
         )
         if column_obj is None:

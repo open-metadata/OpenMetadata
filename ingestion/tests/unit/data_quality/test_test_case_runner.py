@@ -255,3 +255,34 @@ def test_filter_rejects_nested_paths_without_projection(column):
     kept, _, status = _filter(_make_test_definition(None), table=table, column=column)
     assert kept == []
     assert "nested column" in status.failed.call_args[0][0].error
+
+
+def test_filter_handles_unrepresentable_newline_nested_field_locally():
+    table = Table(
+        id=uuid.uuid4(),
+        name="users",
+        fullyQualifiedName=TABLE_FQN,
+        serviceType=DatabaseServiceType.BigQuery,
+        columns=[
+            Column(
+                name="address",
+                dataType=DataType.STRUCT,
+                children=[Column(name="postal\ncode", dataType=DataType.VARCHAR)],
+            ),
+            Column(name="age", dataType=DataType.INT),
+        ],
+    )
+    definition = _make_test_definition(None)
+    newline_case = _make_test_case(definition, column="address.postal__reserved__newline__code")
+    valid_case = _make_test_case(definition, column="age")
+
+    runner = TestCaseRunner.__new__(TestCaseRunner)
+    runner.metadata = MagicMock()
+    runner.metadata.get_by_id.return_value = definition
+    runner.status = MagicMock()
+
+    kept = runner.filter_incompatible_test_cases(table, [newline_case, valid_case])
+
+    assert kept == [valid_case]
+    assert runner.status.failed.call_count == 1
+    assert "nested column" in runner.status.failed.call_args[0][0].error

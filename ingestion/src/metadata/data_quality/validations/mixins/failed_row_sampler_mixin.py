@@ -21,6 +21,7 @@ from typing import Any, cast
 from sqlalchemy import inspect
 
 from metadata.profiler.processor.runner import QueryRunner
+from metadata.sampler.sqlalchemy.sampler import match_physical_columns
 
 FAILED_ROW_SAMPLE_SIZE = 50
 
@@ -82,16 +83,15 @@ class SQARowSamplerMixin:
         return self._query_failed_rows()
 
     def _query_failed_rows(self) -> tuple[list[str], list[list[Any]]]:
+        dataset_columns = [
+            col
+            for col in inspect(self.runner.dataset, raiseerr=True).c
+            if "om_nested_path" not in getattr(col, "info", {})
+        ]
         physical_columns = inspect(self.runner.raw_dataset, raiseerr=True).c
-        cols = []
-        names = []
-        for col in inspect(self.runner.dataset, raiseerr=True).c:
-            if "om_nested_path" in getattr(col, "info", {}):
-                continue
-            physical = next((source for source in physical_columns if col.shares_lineage(source)), None)
-            if physical is not None:
-                cols.append(col)
-                names.append(physical.name)
+        matched = match_physical_columns(dataset_columns, physical_columns)
+        cols = [col for col, _ in matched]
+        names = [physical.name for _, physical in matched]
         _filter = self.filter()
         if isinstance(_filter, dict):
             query = self.runner._select_from_sample(*cols, query_filter_=_filter)
@@ -99,11 +99,11 @@ class SQARowSamplerMixin:
             query = self.runner._select_from_sample(*cols)
             query = query.filter(_filter)
 
-        connection = self.runner.session.connection()
+        bind = self.runner.session.get_bind()
         self._inspection_query = str(
             query.statement.compile(
-                dialect=connection.dialect,
-                schema_translate_map=connection.get_execution_options().get("schema_translate_map") or {},
+                dialect=bind.dialect,
+                schema_translate_map=bind.get_execution_options().get("schema_translate_map") or {},
                 render_schema_translate=True,
                 compile_kwargs={"literal_binds": True},
             )

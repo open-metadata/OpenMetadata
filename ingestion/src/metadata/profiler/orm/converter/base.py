@@ -149,9 +149,12 @@ def resolve_om_column(table: Table, column_path: str | None) -> ResolvedColumnPa
         projection = None
         if path and struct_ancestors and walked.dataType != DataType.STRUCT:
             names = [*path, model_str(walked.name)]
-            # Literal quotes cannot be represented by quote_name in a SQL projection path.
+            # Literal quotes or newlines cannot be represented by quote_name in a SQL projection path.
             if not any('"' in name for name in names):
-                projection = ".".join(quote_name(name) for name in names)
+                try:
+                    projection = ".".join(quote_name(name) for name in names)
+                except ValueError:
+                    projection = None
         return ResolvedColumnPath(walked, len(path), projection)
 
     # Legacy links can carry whole dotted column names without quoting.

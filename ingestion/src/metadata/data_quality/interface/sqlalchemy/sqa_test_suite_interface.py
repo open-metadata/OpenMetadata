@@ -148,10 +148,11 @@ class SQATestSuiteInterface(SQAInterfaceMixin, TestSuiteInterface):
         runner.test_column_name = column_name
         runner.test_column_path = column_path
         if test_case.dimensionColumns:
+            decoded_dimensions = {get_decoded_column(name) for name in test_case.dimensionColumns}
             runner.dimension_names = {
                 col.name: original_column_name(col)
                 for col in inspect(dataset, raiseerr=True).c
-                if original_column_name(col) in test_case.dimensionColumns
+                if "om_nested_path" not in getattr(col, "info", {}) and original_column_name(col) in decoded_dimensions
             }
         return runner
 

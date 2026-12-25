@@ -48,6 +48,7 @@ from metadata.data_quality.validations.mixins.pandas_validator_mixin import Pand
 from metadata.data_quality.validations.mixins.sqa_validator_mixin import SQAValidatorMixin
 from metadata.generated.schema.entity.data.table import (
     Column,
+    ColumnName,
     DataType,
     PartitionIntervalTypes,
     PartitionProfilerConfig,
@@ -65,7 +66,7 @@ from metadata.profiler.orm.converter.base import find_om_column, flatten_om_colu
 from metadata.profiler.processor.runner import PandasRunner, QueryRunner
 from metadata.sampler.sqlalchemy.bigquery.sampler import BigQuerySampler
 from metadata.sampler.sqlalchemy.databricks.sampler import DatabricksSamplerInterface
-from metadata.sampler.sqlalchemy.sampler import ORIGINAL_COLUMN_NAME
+from metadata.sampler.sqlalchemy.sampler import ORIGINAL_COLUMN_NAME, SQASampler, match_physical_columns
 
 
 @pytest.fixture
@@ -568,15 +569,20 @@ def test_bigquery_inspection_uses_execution_project_and_nested_path(catalog, mon
     instance = BigQueryTestSuiteInterface.__new__(BigQueryTestSuiteInterface)
     leaf = flatten_om_columns(catalog.columns[0].children, "address")[0]
     dataset, alias = instance._with_nested_column(physical, leaf)
-    connection = MagicMock(dialect=BigQueryDialect())
-    connection.get_execution_options.return_value = {"schema_translate_map": {"sales": "target.sales"}}
+    bind = MagicMock(dialect=BigQueryDialect())
+    bind.get_execution_options.return_value = {"schema_translate_map": {"sales": "target.sales"}}
 
     class Validator(SQARowSamplerMixin):
         def filter(self):
             return self.runner.dataset.c[alias].is_(None)
 
     with Session() as session:
-        monkeypatch.setattr(session, "connection", lambda: connection)
+        monkeypatch.setattr(session, "get_bind", lambda: bind)
+        monkeypatch.setattr(
+            session,
+            "connection",
+            MagicMock(side_effect=AssertionError("inspection compilation must not check out a connection")),
+        )
         monkeypatch.setattr(Query, "all", lambda _: [("bad",)])
         validator = Validator()
         validator.runner = QueryRunner(session=session, dataset=dataset, raw_dataset=physical)
@@ -654,3 +660,161 @@ def test_failed_row_sample_uses_physical_lineage(catalog, monkeypatch, real_rand
         assert validator.runner.dataset is dataset
         assert columns == list(values)
         assert rows == [list(values.values())]
+
+
+def test_missing_dimension_does_not_match_synthetic_nested_alias(catalog):
+    catalog.columns[0].children = [Column(name="city", dataType=DataType.STRING)]
+    physical = SATable("users", MetaData(), SAColumn("address", String))
+    definition = TestDefinition(
+        id=uuid.uuid4(),
+        name="columnValuesToBeNotNull",
+        fullyQualifiedName="columnValuesToBeNotNull",
+        validatorClass="ColumnValuesToBeNotNullValidator",
+        entityType=EntityType.COLUMN,
+        testPlatforms=[TestPlatform.OpenMetadata],
+    )
+    test_case = TestCase(
+        name="notNull",
+        dimensionColumns=["_om_nested_0"],
+        fullyQualifiedName="svc.db.schema.users.notNull",
+        entityLink="<#E::table::svc.db.schema.users::columns::address.city>",
+        testDefinition=EntityReference(
+            id=definition.id.root, type="testDefinition", fullyQualifiedName=definition.name.root
+        ),
+        testSuite=EntityReference(id=uuid.uuid4(), type="testSuite"),
+    )
+    metadata = MagicMock()
+    metadata.get_by_name.return_value = definition
+    interface = _interface(catalog, physical, metadata, MagicMock())
+    validator = interface._get_validator_builder(test_case, "COLUMN").validator
+
+    assert validator.get_column().name == "_om_nested_0"
+    assert validator.get_column().info["om_nested_path"] == "address.city"
+    assert validator.runner.dimension_names == {}
+    with pytest.raises(ValueError, match="Cannot find column _om_nested_0"):
+        validator.get_column("_om_nested_0")
+    assert validator.are_dimension_columns_valid() is False
+
+
+def test_real_source_column_named_om_nested_0_works_as_dimension(catalog, monkeypatch):
+    catalog.columns[0].children = [Column(name="city", dataType=DataType.STRING)]
+    physical = SATable("users", MetaData(), SAColumn("address.city", String), SAColumn("_om_nested_0", String))
+    definition = TestDefinition(
+        id=uuid.uuid4(),
+        name="columnValuesToBeNotNull",
+        fullyQualifiedName="columnValuesToBeNotNull",
+        validatorClass="ColumnValuesToBeNotNullValidator",
+        entityType=EntityType.COLUMN,
+        testPlatforms=[TestPlatform.OpenMetadata],
+    )
+    test_case = TestCase(
+        name="notNull",
+        dimensionColumns=["_om_nested_0"],
+        fullyQualifiedName="svc.db.schema.users.notNull",
+        entityLink="<#E::table::svc.db.schema.users::columns::address.city>",
+        testDefinition=EntityReference(
+            id=definition.id.root, type="testDefinition", fullyQualifiedName=definition.name.root
+        ),
+        testSuite=EntityReference(id=uuid.uuid4(), type="testSuite"),
+    )
+    metadata = MagicMock()
+    metadata.get_by_name.return_value = definition
+    engine = create_engine("sqlite://")
+    physical.metadata.create_all(engine)
+    with Session(engine) as session:
+        session.execute(
+            physical.insert(),
+            [{"address.city": None, "_om_nested_0": "EU"}, {"address.city": "Paris", "_om_nested_0": "US"}],
+        )
+        interface = _interface(catalog, physical, metadata, session)
+        monkeypatch.setattr(interface, "_nested_column", lambda leaf: SAColumn(leaf.name.root, String, quote=True))
+        validator = interface._get_validator_builder(test_case, "COLUMN").validator
+
+        assert validator.get_column().name == "_om_nested_0_"
+        assert validator.get_column("_om_nested_0").name == "_om_nested_0"
+        assert "om_nested_path" not in validator.get_column("_om_nested_0").info
+        assert validator.are_dimension_columns_valid() is True
+        results = validator._run_dimensional_validation()
+        assert {r.dimensionValues[0].value: r.failedRows for r in results} == {"EU": 1, "US": 0}
+        assert all(r.dimensionValues[0].name == "_om_nested_0" for r in results)
+
+
+def test_encoded_aliased_dimension_reports_decoded_catalog_name(catalog, monkeypatch):
+    leaf_name = "address.details.select"
+    physical = SATable("users", MetaData(), SAColumn(leaf_name, String), SAColumn("1region::eu", String))
+    definition = TestDefinition(
+        id=uuid.uuid4(),
+        name="columnValuesToBeNotNull",
+        fullyQualifiedName="columnValuesToBeNotNull",
+        validatorClass="ColumnValuesToBeNotNullValidator",
+        entityType=EntityType.COLUMN,
+        testPlatforms=[TestPlatform.OpenMetadata],
+    )
+    test_case = TestCase(
+        name="notNull",
+        dimensionColumns=["1region__reserved__colon__eu"],
+        fullyQualifiedName="svc.db.schema.users.notNull",
+        entityLink=f"<#E::table::svc.db.schema.users::columns::{leaf_name}>",
+        testDefinition=EntityReference(
+            id=definition.id.root, type="testDefinition", fullyQualifiedName=definition.name.root
+        ),
+        testSuite=EntityReference(id=uuid.uuid4(), type="testSuite"),
+    )
+    metadata = MagicMock()
+    metadata.get_by_name.return_value = definition
+    engine = create_engine("sqlite://")
+    physical.metadata.create_all(engine)
+    with Session(engine) as session:
+        session.execute(
+            physical.insert(),
+            [{leaf_name: None, "1region::eu": "north"}, {leaf_name: "Paris", "1region::eu": "north"}],
+        )
+        sample = select(physical.c[leaf_name], physical.c["1region::eu"].label("_1region_eu")).cte("sample")
+        sample.c._1region_eu.info[ORIGINAL_COLUMN_NAME] = "1region::eu"
+        interface = _interface(catalog, sample, metadata, session)
+        monkeypatch.setattr(interface, "_nested_column", lambda leaf: SAColumn(leaf.name.root, String, quote=True))
+        validator = interface._get_validator_builder(test_case, "COLUMN").validator
+
+        assert validator.runner.dimension_names == {"_1region_eu": "1region::eu"}
+        results = validator._run_dimensional_validation()
+        assert len(results) == 1
+        assert results[0].dimensionValues[0].name == "1region::eu"
+
+
+def test_sqa_sampler_uses_linear_proxy_lookup_and_wraps_column_names():
+    physical = SATable(
+        "users",
+        MetaData(),
+        SAColumn("1region", String),
+        SAColumn("random", Integer),
+        *[SAColumn(f"c{i}", Integer) for i in range(20)],
+    )
+    engine = create_engine("sqlite://")
+    physical.metadata.create_all(engine)
+    with Session(engine) as session:
+        row = {"1region": "EU", "random": 7, **{f"c{i}": i for i in range(20)}}
+        session.execute(physical.insert(), [row])
+        sampled = select(
+            physical.c["1region"].label("_1region"),
+            physical.c["random"],
+            *[physical.c[f"c{i}"] for i in range(20)],
+            select(physical.c["random"]).scalar_subquery().label("random_"),
+        ).cte("sampled")
+        sampled.c._1region.info[ORIGINAL_COLUMN_NAME] = "1region"
+
+        matched = match_physical_columns(sampled.c, physical.c)
+        assert [phys.name for _, phys in matched] == ["1region", "random", *(f"c{i}" for i in range(20))]
+
+        sampler = SQASampler.__new__(SQASampler)
+        sampler._table = physical
+        sampler.sample_query = None
+        sampler.partition_details = None
+        sampler.sample_limit = 5
+        sampler.sample_config = SimpleNamespace(maxArrayElements=10)
+        sampler.session_factory = lambda: nullcontext(session)
+        sampler.get_dataset = lambda column=None, **__: sampled
+
+        table_data = sampler.fetch_sample_data([physical.c["1region"], physical.c["random"]])
+        assert all(isinstance(col, ColumnName) for col in table_data.columns)
+        assert [col.root for col in table_data.columns] == ["1region", "random"]
+        assert table_data.rows == [["EU", 7]]
