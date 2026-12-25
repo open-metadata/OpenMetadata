@@ -70,9 +70,6 @@ const getTableFqn = (table: TableClass): string => {
   return fqn;
 };
 
-export const getTableLeafName = (table: TableClass) =>
-  getTableFqn(table).split('.').pop() ?? getTableFqn(table);
-
 const getTableEntityLink = (table: TableClass) =>
   `<#E::table::${getTableFqn(table)}>`;
 

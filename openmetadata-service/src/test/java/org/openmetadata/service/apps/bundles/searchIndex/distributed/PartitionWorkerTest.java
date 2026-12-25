@@ -60,6 +60,7 @@ import org.mockito.quality.Strictness;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.EntityTimeSeriesInterface;
 import org.openmetadata.schema.system.EntityError;
+import org.openmetadata.schema.system.IndexingError;
 import org.openmetadata.schema.type.Paging;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
@@ -839,6 +840,49 @@ class PartitionWorkerTest {
     }
 
     verify(coordinator).completePartition(partition.getId(), 0L, 2L, 0L);
+  }
+
+  /**
+   * A partition whose writes the cluster refused is not completed, which could let its entity be
+   * promoted from an incomplete staged index before the sink's listener has failed the job. The
+   * worker fails the job itself first.
+   */
+  @Test
+  void aPartitionWhoseWritesWereRefusedFailsTheJobInsteadOfCompleting() {
+    PartitionWorker partitionWorker =
+        new PartitionWorker(coordinator, bulkSink, BATCH_SIZE, stagedIndexContext);
+    SearchIndexPartition partition = buildPartition("table", 0, 2);
+    SearchIndexException readerFailure =
+        new SearchIndexException(
+            new IndexingError()
+                .withErrorSource(IndexingError.ErrorSource.READER)
+                .withFailedCount(2)
+                .withMessage("reader failed"));
+    when(coordinator.getCollectionDAO()).thenReturn(collectionDAO);
+    when(collectionDAO.searchIndexServerStatsDAO()).thenReturn(searchIndexServerStatsDAO);
+    when(bulkSink.flushAndAwait(30)).thenReturn(true);
+    when(bulkSink.writeBlockReason())
+        .thenReturn("index [t] blocked by: [TOO_MANY_REQUESTS/12/disk usage exceeded]");
+    ServerIdentityResolver resolver = mock(ServerIdentityResolver.class);
+    when(resolver.getServerId()).thenReturn("server-a");
+
+    try (MockedStatic<ServerIdentityResolver> resolverMock =
+            mockStatic(ServerIdentityResolver.class);
+        MockedConstruction<PaginatedEntitiesSource> ignored =
+            mockConstruction(
+                PaginatedEntitiesSource.class,
+                (mock, context) -> doThrow(readerFailure).when(mock).readNextKeyset(null))) {
+      resolverMock.when(ServerIdentityResolver::getInstance).thenReturn(resolver);
+
+      partitionWorker.processPartition(partition);
+    }
+
+    verify(coordinator, never()).completePartition(any(), anyLong(), anyLong(), anyLong());
+    verify(coordinator)
+        .failJob(
+            partition.getJobId(),
+            ReindexWriteBlock.jobError(
+                "server-a", "index [t] blocked by: [TOO_MANY_REQUESTS/12/disk usage exceeded]"));
   }
 
   @Test

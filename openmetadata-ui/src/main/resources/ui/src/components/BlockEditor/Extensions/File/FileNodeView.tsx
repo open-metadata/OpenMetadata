@@ -112,10 +112,12 @@ const AttachmentButton: FC<
 );
 
 const PopoverContent: FC<ImagePopoverContentProps> = (props) => {
-  const { allowFileUpload } = useEntityAttachment();
+  const { allowFileUpload, allowImageUpload } = useEntityAttachment();
+  const canUpload =
+    props.fileType === FileType.IMAGE ? allowImageUpload : allowFileUpload;
   const tabs = useMemo(() => {
     return imageClassBase
-      .getImageComponentPopoverTab({ allowFileUpload })
+      .getImageComponentPopoverTab({ allowFileUpload: canUpload })
       .map((tab) => {
         const TabComponent = tab.children;
 
@@ -124,7 +126,7 @@ const PopoverContent: FC<ImagePopoverContentProps> = (props) => {
           children: <TabComponent {...props} />,
         };
       });
-  }, [allowFileUpload, props]);
+  }, [canUpload, props]);
 
   return (
     <Tabs defaultSelectedKey="embed">

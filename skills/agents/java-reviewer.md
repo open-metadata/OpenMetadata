@@ -302,18 +302,19 @@ Flag these patterns — they represent the highest-signal warnings from IntelliJ
 - **Entity changes** require corresponding Flyway migrations in `bootstrap/sql/migrations/`
 - **Locale-sensitive operations**: always pass explicit `Locale` — `toLowerCase(Locale.ROOT)`, never `toLowerCase()`
 
-### 11. Testing (90% Coverage Target)
+### 11. Testing
 
-- New API endpoints must have integration tests in `openmetadata-integration-tests/`
-- Integration tests extend `BaseEntityIT` with `TestNamespace` for isolation
-- Tests use `OpenMetadataClient` SDK for API calls
-- **Avoid excessive mocking** — mock boundaries (HTTP clients), not internal classes
-- **Assert on outcomes** (API responses, DB state), not internal method calls
-- **Never use `Thread.sleep()` in tests** (Kafka's #1 rule) — use condition-based waiting, `Awaitility`, or polling
-- **Bug fixes must include a test** that fails without the fix and passes with it
-- **Test names describe expected behavior**: `testCreateEntityReturnsConflictWhenDuplicate`
+Rules by id from `.claude/rules/java-tests.md` and `.claude/rules/java-it.md`:
+
+- Each changed behaviour has a test at the lowest kind that can see it (E11, E2, R1)
+- An IT acts and asserts through the API and owns its data (R2, R3, I1)
+- Real, then fake, then mock; assert on results, not calls (U1, E4)
+- No `Thread.sleep()` and no private polling (R7, I7)
+- A bug fix adds one regression test that fails on `main` without the fix (E6)
+- Test names state the behaviour (E1)
+- Each changed line or branch no test runs gets a test or a reason in the plan; the JaCoCo report
+  shows which (E9)
 - Use `try-with-resources` in tests for any test drivers or clients
-- **90% line coverage** on changed classes (measured by JaCoCo)
 
 ### 12. Database
 
@@ -341,7 +342,7 @@ Review in this order — stop at the first category that has issues:
 6. **Readability**: Can an engineer understand this in one pass without scrolling? Are names self-documenting?
 7. **Error handling**: Are exceptions specific, logged, and contextual? Any swallowed exceptions?
 8. **Immutability**: Are fields and locals `final` where they should be? Collections returned safely?
-9. **Testing**: 90% coverage? Integration tests for APIs? No `Thread.sleep()`?
+9. **Testing**: Lowest kind that can see it (E2)? Untested changed lines and branches explained (E9)? No `Thread.sleep()` (R7)?
 10. **Architecture**: Right layer? Right patterns? Migrations present? Class under 500 lines?
 11. **Performance**: Any obvious inefficiencies? String concat in loops? Double lookups?
 

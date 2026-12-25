@@ -451,7 +451,8 @@ class PostgresTableMetricComputer(BaseTableMetricComputer):
         res = self.runner._session.execute(query).first()
         if not res:
             return None
-        if res.rowCount is None or (res.rowCount == 0 and self._entity.tableType == TableType.View):
+        # reltuples is -1 until the table is first analyzed, and always for a view on PostgreSQL 14+.
+        if res.rowCount is None or res.rowCount < 0 or (res.rowCount == 0 and self._entity.tableType == TableType.View):
             return super().compute()
         return res
 
@@ -483,7 +484,10 @@ class TimescaleTableMetricComputer(PostgresTableMetricComputer):
         if not self._is_hypertable():
             return super().compute()
         try:
-            fqn = f'"{self.schema_name}"."{self.table_name}"'
+            # regclass parses the bound value as an identifier, so embedded quotes must be doubled.
+            schema_name = str(self.schema_name).replace('"', '""')
+            table_name = str(self.table_name).replace('"', '""')
+            fqn = f'"{schema_name}"."{table_name}"'
             result = self.runner._session.execute(
                 sa_text(TIMESCALE_GET_APPROXIMATE_METRICS),
                 {"fqn": fqn},
@@ -546,6 +550,9 @@ class MSSQLTableMetricComputer(BaseTableMetricComputer):
 
     def compute(self):
         """compute table metrics for MSSQL using sys DMVs"""
+        if self._entity.tableType == TableType.View:
+            # sys.tables and the partition DMVs hold no views, so a view is always counted directly.
+            return super().compute()
         table_meta = cte(
             self._build_query(
                 [
@@ -859,11 +866,10 @@ class InformixTableMetricComputer(BaseTableMetricComputer):
         return None
 
     def _get_col_names_and_count(self):
-        """Route literals through ColumnCountFn/ColunNameFn to avoid ? bind params.
+        """Route literals through the Informix-specific metric compilers.
 
-        Informix JDBC 4.50 rejects ? in SELECT projections via prepareStatement().
-        These FunctionElement subclasses have @compiles(Dialects.Informix) overrides
-        that set literal_binds=True, inlining values directly into SQL.
+        Informix JDBC rejects untyped parameters in SELECT projections. Column
+        names use a typed bind parameter and the numeric count is rendered inline.
         """
         from metadata.profiler.metrics.static.column_count import ColumnCountFn
         from metadata.profiler.metrics.static.column_names import ColunNameFn

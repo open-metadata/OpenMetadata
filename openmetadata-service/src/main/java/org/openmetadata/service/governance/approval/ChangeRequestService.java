@@ -56,8 +56,10 @@ import org.openmetadata.schema.governance.changeRequest.ReviewPolicy;
 import org.openmetadata.schema.governance.workflows.WorkflowInstance;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.workflows.RegistryReviewNotes;
 import org.openmetadata.service.governance.workflows.elements.nodes.userTask.impl.ApprovalOutcomeRecorder;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
@@ -300,6 +302,43 @@ public final class ChangeRequestService {
     return reviewable;
   }
 
+  /**
+   * Sets the thresholds of the review task {@code taskId}'s policy after the task's assignees were
+   * derived again, recomputed by the caller from the node's configured ones. Read and written under
+   * the entity and request locks, and only while the request is still reviewing that revision with
+   * that task, as {@link #attachTask} links it.
+   * ADR:2026-12-09-derived-task-assignees-follow-the-entity
+   */
+  public static void followReviewThresholds(
+      UUID changeRequestId,
+      int revisionNumber,
+      UUID taskId,
+      int approvalThreshold,
+      int rejectionThreshold) {
+    ChangeRequest snapshot = dao().changeRequestDAO().findById(changeRequestId);
+    if (snapshot != null) {
+      EntityRepository<?> repository = Entity.getEntityRepository(snapshot.getEntityType());
+      repository.executeInTransaction(
+          () -> {
+            ChangeRequest locked = lockForUpdate(repository, snapshot);
+            if (reviewsActiveRevision(locked, revisionNumber)
+                && taskId.equals(locked.getTaskId())
+                && locked.getReviewPolicy() != null) {
+              dao()
+                  .changeRequestDAO()
+                  .update(
+                      locked.withReviewPolicy(
+                          new ReviewPolicy()
+                              .withApprovalThreshold(approvalThreshold)
+                              .withRejectionThreshold(rejectionThreshold)
+                              .withPartialDecisions(
+                                  locked.getReviewPolicy().getPartialDecisions())));
+            }
+            return locked;
+          });
+    }
+  }
+
   /** Whether {@code revisionNumber} is still the active revision of an open request. */
   public static boolean isActiveRevision(UUID changeRequestId, int revisionNumber) {
     ChangeRequest request = dao().changeRequestDAO().findById(changeRequestId);
@@ -343,6 +382,44 @@ public final class ChangeRequestService {
           requeued,
           workflowDefinitionId);
     }
+  }
+
+  /**
+   * Hands back to the workflow the pending requests whose review task a redeploy just ended, so a
+   * new run reviews them; otherwise the request stays Pending and Delivered with no open task, and
+   * the recovery scan never picks it up. A review the reviewer decided meanwhile is left alone.
+   */
+  public static void redeliverReviewsEnded(List<UUID> endedTaskIds) {
+    if (!nullOrEmpty(endedTaskIds)) {
+      TaskRepository tasks = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
+      long now = System.currentTimeMillis();
+      List<UUID> due =
+          dao()
+              .changeRequestDAO()
+              .listByTaskIds(endedTaskIds.stream().map(UUID::toString).toList())
+              .stream()
+              .filter(request -> request.getStatus() == ChangeRequestStatus.PENDING)
+              .filter(request -> isEndedReview(tasks.findCommittedTask(request.getTaskId())))
+              .map(ChangeRequest::getId)
+              .toList();
+      // Every request is marked due first, so the recovery scan delivers any this call does not.
+      due.forEach(id -> dao().changeRequestDAO().markDeliveryDue(id, now));
+      due.forEach(ChangeRequestService::deliverNow);
+    }
+  }
+
+  // Delivered now rather than on the next recovery scan; the claim is compare-and-set, so a scan
+  // running at the same time cannot deliver it twice. A failure leaves it to the scan.
+  private static void deliverNow(UUID changeRequestId) {
+    try {
+      ChangeRequestDelivery.deliver(changeRequestId);
+    } catch (RuntimeException e) {
+      LOG.warn("[ChangeRequest] Redelivery of {} after a redeploy failed", changeRequestId, e);
+    }
+  }
+
+  private static boolean isEndedReview(Task task) {
+    return task == null || task.getStatus() == TaskEntityStatus.Cancelled;
   }
 
   /** Closes a review task whose revision can no longer be decided, off the calling thread. */
@@ -748,6 +825,9 @@ public final class ChangeRequestService {
       dao().changeRequestDAO().update(locked.withStatus(status).withStatusReason(reason));
       ChangeRequestLifecycle.record(
           locked, ChangeRequestLifecycle.endedAs(status), from, actor, reason);
+      if (!isOpen(locked)) {
+        RegistryReviewNotes.clearHeld(locked);
+      }
       closeTaskAfterCommit(locked, status, reason);
     }
     return locked;

@@ -49,6 +49,14 @@ const client = {
   activeRefreshTokens: 2,
 };
 const list = jest.mocked(getMcpClients);
+const pageOf = (
+  data: (typeof client)[],
+  after?: string,
+  total = data.length
+) => ({
+  data,
+  paging: { after, total },
+});
 const revoke = jest.mocked(revokeMcpClient);
 const renderTable = () =>
   render(
@@ -79,9 +87,9 @@ describe('McpClientsTable', () => {
       within(dialog).getByText('message.mcp-revoke-tokens-confirm')
     ).toBeVisible();
 
-    list.mockResolvedValue([
-      { ...client, activeAccessTokens: 0, activeRefreshTokens: 0 },
-    ]);
+    list.mockResolvedValue(
+      pageOf([{ ...client, activeAccessTokens: 0, activeRefreshTokens: 0 }])
+    );
     fireEvent.click(
       within(dialog).getByRole('button', { name: 'label.revoke' })
     );
@@ -97,7 +105,7 @@ describe('McpClientsTable', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    list.mockResolvedValue([client]);
+    list.mockResolvedValue(pageOf([client]));
     revoke.mockResolvedValue(undefined);
   });
 
@@ -135,7 +143,7 @@ describe('McpClientsTable', () => {
     fireEvent.click(
       await screen.findByRole('button', { name: 'label.mcp-remove-client' })
     );
-    list.mockResolvedValue([]);
+    list.mockResolvedValue(pageOf([]));
     fireEvent.click(
       within(await screen.findByRole('dialog')).getByRole('button', {
         name: 'label.revoke',
@@ -181,22 +189,56 @@ describe('McpClientsTable', () => {
     expect(await screen.findByText(client.clientName)).toBeVisible();
   });
 
-  it('uses the last client ID as the next-page cursor and supports going back', async () => {
+  it('shows the page count and pages with the cursor the server returns', async () => {
     const page = Array.from({ length: 25 }, (_, index) => ({
       ...client,
       clientId: `id-${index}`,
       clientName: `Assistant ${index}`,
     }));
-    list.mockImplementation(async (after) => (after ? [client] : page));
+    list.mockImplementation(async (after) =>
+      after ? pageOf([client], undefined, 26) : pageOf(page, 'id-24', 26)
+    );
     renderTable();
     await screen.findByText('Assistant 24');
-    fireEvent.click(screen.getByRole('button', { name: 'label.next' }));
+
+    expect(screen.getByTestId('page-indicator')).toHaveTextContent(
+      'label.page 1 label.of 2'
+    );
+    expect(screen.getByTestId('previous')).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId('next'));
 
     expect(await screen.findByText(client.clientName)).toBeVisible();
-    expect(list).toHaveBeenCalledWith('id-24');
+    expect(list).toHaveBeenCalledWith('id-24', 25);
+    expect(screen.getByTestId('page-indicator')).toHaveTextContent(
+      'label.page 2 label.of 2'
+    );
+    expect(screen.getByTestId('next')).toBeDisabled();
 
-    fireEvent.click(screen.getByRole('button', { name: 'label.previous' }));
+    fireEvent.click(screen.getByTestId('previous'));
 
     expect(await screen.findByText('Assistant 0')).toBeVisible();
+  });
+
+  it('keeps Previous after a later page fails to load', async () => {
+    list.mockImplementation(async (after) => {
+      if (after) {
+        throw new Error('unavailable');
+      }
+
+      return pageOf([client], client.clientId, 2);
+    });
+    renderTable();
+    await screen.findByText(client.clientName);
+    fireEvent.click(screen.getByTestId('next'));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'message.mcp-clients-load-error'
+    );
+    expect(screen.getByTestId('previous')).toBeEnabled();
+
+    fireEvent.click(screen.getByTestId('previous'));
+
+    expect(await screen.findByText(client.clientName)).toBeVisible();
   });
 });

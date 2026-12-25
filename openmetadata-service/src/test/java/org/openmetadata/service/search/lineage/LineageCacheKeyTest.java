@@ -16,9 +16,11 @@ package org.openmetadata.service.search.lineage;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.Set;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.api.lineage.LineageDirection;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
+import org.openmetadata.schema.utils.JsonUtils;
 
 public class LineageCacheKeyTest {
 
@@ -139,6 +141,19 @@ public class LineageCacheKeyTest {
   }
 
   @Test
+  public void testCacheKeyEquality_DifferentRootEntity() {
+    SearchLineageRequest chart =
+        new SearchLineageRequest().withFqn("metabase.1").withEntityType("chart");
+    SearchLineageRequest dashboard =
+        new SearchLineageRequest().withFqn("metabase.1").withEntityType("dashboard");
+    SearchLineageRequest otherChart =
+        JsonUtils.deepCopy(chart, SearchLineageRequest.class).withRootId(UUID.randomUUID());
+
+    assertNotEquals(LineageCacheKey.fromRequest(chart), LineageCacheKey.fromRequest(dashboard));
+    assertNotEquals(LineageCacheKey.fromRequest(chart), LineageCacheKey.fromRequest(otherChart));
+  }
+
+  @Test
   public void testNullRequestThrowsException() {
     assertThrows(IllegalArgumentException.class, () -> LineageCacheKey.fromRequest(null));
   }
@@ -148,6 +163,8 @@ public class LineageCacheKeyTest {
     LineageCacheKey key1 =
         new LineageCacheKey(
             "table1",
+            null,
+            null,
             0,
             3,
             "",
@@ -170,6 +187,8 @@ public class LineageCacheKeyTest {
     LineageCacheKey key2 =
         new LineageCacheKey(
             "table1",
+            null,
+            null,
             0,
             3,
             "",
@@ -198,6 +217,8 @@ public class LineageCacheKeyTest {
     LineageCacheKey key1 =
         new LineageCacheKey(
             "table1",
+            null,
+            null,
             0,
             3,
             "",
@@ -220,6 +241,8 @@ public class LineageCacheKeyTest {
     LineageCacheKey key2 =
         new LineageCacheKey(
             "table1",
+            null,
+            null,
             0,
             3,
             "",
@@ -248,6 +271,8 @@ public class LineageCacheKeyTest {
     LineageCacheKey key1 =
         new LineageCacheKey(
             "table1",
+            null,
+            null,
             0,
             3,
             "",
@@ -270,6 +295,8 @@ public class LineageCacheKeyTest {
     LineageCacheKey key2 =
         new LineageCacheKey(
             "table1",
+            null,
+            null,
             0,
             3,
             "",
@@ -299,6 +326,8 @@ public class LineageCacheKeyTest {
     LineageCacheKey key1 =
         new LineageCacheKey(
             "table1",
+            null,
+            null,
             0,
             3,
             "",
@@ -321,6 +350,8 @@ public class LineageCacheKeyTest {
     LineageCacheKey key2 =
         new LineageCacheKey(
             "table1",
+            null,
+            null,
             0,
             3,
             "",

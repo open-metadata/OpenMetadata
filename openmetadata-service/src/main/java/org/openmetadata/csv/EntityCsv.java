@@ -188,6 +188,8 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
   private final List<String> expectedHeaders;
   protected final CsvImportResult importResult = new CsvImportResult();
   protected boolean processRecord; // When set to false record processing is discontinued
+  // Each row's entity by FQN, for later rows to look up. Once indexed it also carries the fields
+  // loaded for search (e.g. inherited owners), so never write one back.
   protected final Map<String, T> dryRunCreatedEntities = new HashMap<>();
   protected final String importedBy;
   // Whether a hook workflow gates each entity type, resolved once per import rather than per row.
@@ -287,11 +289,12 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
   }
 
   private CsvImportResult importCsvRecords(
-      final List<CSVRecord> rawRecords,
+      final List<CSVRecord> parsedRecords,
       final boolean dryRun,
       final CsvImportProgressCallback callback)
       throws IOException {
     importResult.withDryRun(dryRun);
+    final List<CSVRecord> rawRecords = padFilesWithoutTrailingColumns(parsedRecords);
     final StringWriter writer = new StringWriter();
     final CSVPrinter resultsPrinter = getResultsCsv(csvHeaders, writer);
     if (resultsPrinter != null
@@ -428,6 +431,46 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       }
       orderedResultRows.clear();
     }
+  }
+
+  /**
+   * How many of the last columns a file written before they existed may leave out, header and
+   * rows alike. Such a file is read as if it carried them empty.
+   */
+  protected int optionalTrailingColumns() {
+    return 0;
+  }
+
+  private List<CSVRecord> padFilesWithoutTrailingColumns(List<CSVRecord> records)
+      throws IOException {
+    int missing = nullOrEmpty(records) ? 0 : missingTrailingColumns(records.getFirst());
+    return missing == 0 ? records : padRows(records, missing);
+  }
+
+  private int missingTrailingColumns(CSVRecord header) {
+    int missing = 0;
+    for (int count = 1; count <= optionalTrailingColumns(); count++) {
+      if (header.toList().equals(expectedHeaders.subList(0, expectedHeaders.size() - count))) {
+        missing = count;
+      }
+    }
+    return missing;
+  }
+
+  private List<CSVRecord> padRows(List<CSVRecord> records, int missing) throws IOException {
+    int shortWidth = expectedHeaders.size() - missing;
+    StringWriter padded = new StringWriter();
+    try (CSVPrinter printer = new CSVPrinter(padded, CSVFormat.DEFAULT)) {
+      printer.printRecord(expectedHeaders);
+      for (CSVRecord csvRecord : records.subList(1, records.size())) {
+        List<String> row = new ArrayList<>(csvRecord.toList());
+        if (row.size() == shortWidth) {
+          row.addAll(Collections.nCopies(missing, ""));
+        }
+        printer.printRecord(row);
+      }
+    }
+    return CSVFormat.DEFAULT.parse(new StringReader(padded.toString())).getRecords();
   }
 
   /** Implement this method to a CSV record and turn it into an entity */
@@ -1442,6 +1485,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       // Set FQN first so findMatchForImport can search by FQN
       repository.setFullyQualifiedName(entity);
       // In case of updating entity, prepareInternal as update=True
+      flushQueuedRowOf(entity);
       T original = repository.findMatchForImport(entity);
       authorizeRow(original, entity);
       boolean isUpdate = original != null;
@@ -1547,7 +1591,8 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       return;
     }
 
-    if (unchanged && !checksRowWrites()) {
+    final boolean repeatsQueuedRow = pendingEntityFQNs.contains(entity.getFullyQualifiedName());
+    if (unchanged && !repeatsQueuedRow && !checksRowWrites()) {
       pendingCsvResults.put(csvRecord, ENTITY_UPDATED);
       importResult.withNumberOfRowsPassed(importResult.getNumberOfRowsPassed() + 1);
       return;
@@ -1559,6 +1604,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       // Set FQN first so findMatchForImport can search by FQN
       repository.setFullyQualifiedName(entity);
       // In case of updating entity, prepareInternal as update=True
+      flushQueuedRowOf(entity);
       T original = (T) repository.findMatchForImport(entity);
       authorizeRow(original, (T) entity);
       boolean isUpdate = original != null;
@@ -1573,7 +1619,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       }
       dropInheritedDomains(entity);
 
-      if (unchanged && isUpdate) {
+      if (unchanged && !repeatsQueuedRow && isUpdate) {
         skippedUnchanged = true;
         responseStatus = Response.Status.OK;
       } else if (Boolean.FALSE.equals(importResult.getDryRun())) {
@@ -1631,6 +1677,16 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       if (Boolean.TRUE.equals(importResult.getDryRun()) || skippedUnchanged) {
         importResult.withNumberOfRowsPassed(importResult.getNumberOfRowsPassed() + 1);
       }
+    }
+  }
+
+  /**
+   * Writes the queue when it already holds an earlier row of {@code entity}, so a repeated row is
+   * compared with what that earlier row stored and the last row in the file wins.
+   */
+  private void flushQueuedRowOf(EntityInterface<?> entity) {
+    if (pendingEntityFQNs.contains(entity.getFullyQualifiedName())) {
+      flushPendingEntityOperations();
     }
   }
 
@@ -2103,11 +2159,10 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       } catch (Exception e) {
         LOG.error("Error in batch DB operation for {}, falling back to individual ops", type, e);
         // Fallback to individual operations
+        List<EntityInterface<?>> written = new ArrayList<>();
         for (PendingEntityOperation op : ops) {
           try {
-            PutResponse<EntityInterface<?>> response =
-                repository.createOrUpdate(null, op.entity, importedBy);
-            pendingSearchIndexUpdates.add(response.getEntity());
+            written.add(writeAlone(repository, op.entity));
             // Count successful individual operations as passed
             importResult.withNumberOfRowsPassed(importResult.getNumberOfRowsPassed() + 1);
           } catch (Exception ex) {
@@ -2118,6 +2173,8 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
             importResult.withNumberOfRowsFailed(importResult.getNumberOfRowsFailed() + 1);
           }
         }
+        afterWritingAlone(written);
+        pendingSearchIndexUpdates.addAll(written);
       }
     }
 
@@ -2146,6 +2203,15 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
         .<EntityInterface<?>>map(op -> op.entity)
         .toList();
   }
+
+  /** Writes one row of a batch that failed. */
+  protected EntityInterface<?> writeAlone(
+      EntityRepository<EntityInterface<?>> repository, EntityInterface<?> entity) {
+    return repository.createOrUpdate(null, entity, importedBy).getEntity();
+  }
+
+  /** Called once the rows of a batch that failed are written one by one, with the stored ones. */
+  protected void afterWritingAlone(List<EntityInterface<?>> written) {}
 
   protected boolean hasPendingEntity(String entityType, String fqn) {
     return pendingEntityOperations.stream()

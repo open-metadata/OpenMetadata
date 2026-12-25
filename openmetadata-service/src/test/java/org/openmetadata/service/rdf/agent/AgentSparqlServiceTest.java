@@ -14,6 +14,7 @@
 package org.openmetadata.service.rdf.agent;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -45,11 +46,14 @@ import org.apache.jena.query.QueryFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.mockito.stubbing.Answer;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.schema.api.rdf.AgentSparqlBinding;
+import org.openmetadata.schema.api.rdf.AgentSparqlCompleteness;
 import org.openmetadata.schema.api.rdf.AgentSparqlCompletenessReason;
 import org.openmetadata.schema.api.rdf.AgentSparqlCompletenessStatus;
 import org.openmetadata.schema.api.rdf.AgentSparqlErrorCode;
@@ -70,6 +74,7 @@ import org.openmetadata.service.rdf.RdfSparqlService;
 import org.openmetadata.service.rdf.SparqlQueryExecutionGuard;
 import org.openmetadata.service.rdf.SparqlQueryLimits;
 import org.openmetadata.service.rdf.federation.SparqlFederationGuard;
+import org.openmetadata.service.rdf.storage.AccessFilterExactness;
 import org.openmetadata.service.rdf.storage.RdfStorageCircuitOpenException;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.listaccess.AccessScope;
@@ -177,6 +182,47 @@ class AgentSparqlServiceTest {
 
     assertEquals(AgentSparqlCompletenessStatus.TRUNCATED, result.completeness().getStatus());
     assertEquals(AgentSparqlCompletenessReason.SERVER_ROW_LIMIT, result.completeness().getReason());
+  }
+
+  @Test
+  void anUncutReadUnderAnInexactAccessFilterHasUnknownCompleteness() {
+    returnRows(2, false);
+
+    AgentSparqlResult result = readyService().execute("user", SELECT_ALL, SYSTEM_SCOPE);
+    AgentSparqlResponse response =
+        JsonUtils.readValue(new String(result.body()), AgentSparqlResponse.class);
+
+    assertEquals(2, response.getResults().getBindings().size());
+    assertEquals(AgentSparqlCompletenessStatus.UNKNOWN, result.completeness().getStatus());
+    assertNull(result.completeness().getReason());
+    assertEquals(Boolean.FALSE, result.completeness().getAccessFilterExact());
+    assertEquals(result.completeness(), response.getMetadata().getCompleteness());
+  }
+
+  /** Paging recovers the rows the server limit cut, whatever the access filter left out. */
+  @Test
+  void anInexactReadCutByTheServerLimitReportsBoth() {
+    returnRows(1_001, false);
+
+    AgentSparqlResponse response = execute(SELECT_ALL);
+
+    assertEquals(1_000, response.getResults().getBindings().size());
+    AgentSparqlCompleteness completeness = response.getMetadata().getCompleteness();
+    assertEquals(AgentSparqlCompletenessStatus.TRUNCATED, completeness.getStatus());
+    assertEquals(AgentSparqlCompletenessReason.SERVER_ROW_LIMIT, completeness.getReason());
+    assertEquals(Boolean.FALSE, completeness.getAccessFilterExact());
+  }
+
+  /** A client built with the older schema reads an exact answer unchanged. */
+  @ParameterizedTest
+  @ValueSource(ints = {2, 1_001})
+  void anExactAnswerDoesNotCarryTheAccessFilterField(int rows) {
+    returnRows(rows);
+
+    AgentSparqlResult result = readyService().execute("user", SELECT_ALL, SYSTEM_SCOPE);
+
+    assertFalse(new String(result.body()).contains("accessFilterExact"));
+    assertNull(result.completeness().getAccessFilterExact());
   }
 
   @Test
@@ -576,13 +622,23 @@ class AgentSparqlServiceTest {
   }
 
   private void returnRows(int rows) {
+    returnRows(rows, true);
+  }
+
+  /** Answers like the store does: the rows, and a report of how exact their access filter was. */
+  private void returnRows(int rows, boolean accessExact) {
     String bindings =
         IntStream.range(0, rows)
             .mapToObj(index -> "{\"s\":{\"type\":\"uri\",\"value\":\"urn:row:" + index + "\"}}")
             .collect(Collectors.joining(","));
+    String body = "{\"head\":{\"vars\":[\"s\"]},\"results\":{\"bindings\":[" + bindings + "]}}";
     when(repository.executeAssertedSparqlQuery(
             anyString(), eq(SPARQL_JSON), any(AccessScope.class)))
-        .thenReturn("{\"head\":{\"vars\":[\"s\"]},\"results\":{\"bindings\":[" + bindings + "]}}");
+        .thenAnswer(
+            read -> {
+              AccessFilterExactness.report(accessExact);
+              return body;
+            });
   }
 
   private AgentSparqlService readyService() {

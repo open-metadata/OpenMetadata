@@ -105,7 +105,8 @@ const RequestTag = () => {
       query,
       setOptions,
     };
-    fetchOptions(data);
+
+    return fetchOptions(data);
   };
 
   const getFieldPath = () => {

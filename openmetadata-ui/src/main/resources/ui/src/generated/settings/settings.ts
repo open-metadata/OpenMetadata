@@ -33,6 +33,7 @@ export enum SettingType {
     AssetCertificationSettings = "assetCertificationSettings",
     AuthenticationConfiguration = "authenticationConfiguration",
     AuthorizerConfiguration = "authorizerConfiguration",
+    ContextHealthSettings = "contextHealthSettings",
     CustomUIThemePreference = "customUiThemePreference",
     Elasticsearch = "elasticsearch",
     EmailConfiguration = "emailConfiguration",
@@ -127,6 +128,10 @@ export enum SettingType {
  *
  * Where roles and policies are enforced when metadata is returned, so users and bots
  * receive only the assets they can view.
+ *
+ * Context Health settings (a Collate feature), read and written by admins through
+ * `/v1/system/settings` with config type `contextHealthSettings`. Rules have their own
+ * endpoints and are not part of the settings.
  */
 export interface PipelineServiceClientConfiguration {
     /**
@@ -489,11 +494,21 @@ export interface PipelineServiceClientConfiguration {
      */
     keyId?: string;
     /**
-     * RSA Private Key File Path
+     * Algorithm-neutral alias for Private Key File Path (PKCS#8 DER; supports RSA and ML-DSA
+     * keys). Takes precedence over rsaprivateKeyFilePath when set.
+     */
+    privateKeyFilePath?: string;
+    /**
+     * Algorithm-neutral alias for Public Key File Path (X.509 DER; supports RSA and ML-DSA
+     * keys). Takes precedence over rsapublicKeyFilePath when set.
+     */
+    publicKeyFilePath?: string;
+    /**
+     * Private Key File Path (PKCS#8 DER; supports RSA and ML-DSA keys)
      */
     rsaprivateKeyFilePath?: string;
     /**
-     * RSA Public Key File Path
+     * Public Key File Path (X.509 DER; supports RSA and ML-DSA keys)
      */
     rsapublicKeyFilePath?: string;
     /**
@@ -688,8 +703,11 @@ export interface PipelineServiceClientConfiguration {
      */
     ownershipUpdateMode?: OwnershipUpdateMode;
     /**
-     * List of allowed origins for CORS on OAuth endpoints. Use specific origins for production
-     * security. Wildcard (*) is NOT recommended.
+     * Browser origins allowed to call the MCP server, matched exactly (for example
+     * https://app.example.com). They get CORS headers, and a request to /mcp from any other
+     * origin is refused with 403. The server's own origin is always allowed, and an entry of *
+     * lets any origin through that check. Requests without an Origin header, from desktop and
+     * server-side clients, are not affected.
      */
     allowedOrigins?: string[];
     /**
@@ -714,8 +732,8 @@ export interface PipelineServiceClientConfiguration {
      */
     baseUrl?: string;
     /**
-     * HTTP connection timeout in milliseconds for SSO provider metadata fetching. Default:
-     * 30000ms (30 seconds)
+     * [DEPRECATED: ignored, to be removed in a later release] Calls to the SSO identity
+     * provider use fixed timeouts: 5000 ms to connect and 5000 ms to read.
      */
     connectTimeout?: number;
     /**
@@ -756,11 +774,12 @@ export interface PipelineServiceClientConfiguration {
      */
     offeredTools?: string[];
     /**
-     * Expected origin header URI for validation
+     * Deprecated and ignored. Add the origin to allowedOrigins instead.
      */
     originHeaderUri?: string;
     /**
-     * Enable or disable origin validation for requests
+     * Deprecated and ignored. Every MCP request that carries an Origin header is checked
+     * against allowedOrigins and the server's own origin.
      */
     originValidationEnabled?: boolean;
     /**
@@ -775,10 +794,16 @@ export interface PipelineServiceClientConfiguration {
      */
     readOnly?: boolean;
     /**
-     * HTTP read timeout in milliseconds for SSO provider metadata fetching. Default: 30000ms
-     * (30 seconds)
+     * [DEPRECATED: ignored, to be removed in a later release] Calls to the SSO identity
+     * provider use fixed timeouts: 5000 ms to connect and 5000 ms to read.
      */
     readTimeout?: number;
+    /**
+     * Most MCP tool calls one user can make in a minute on one server. A call over the limit
+     * gets a tool error that says when to retry. Set 0 for no limit. Each server counts its own
+     * calls. A change applies right away, on each server as it reloads the setting.
+     */
+    toolCallsPerMinute?: number;
     /**
      * List of configured glossary term relation types.
      */
@@ -809,6 +834,10 @@ export interface PipelineServiceClientConfiguration {
      */
     defaultTimeFormat?: DefaultTimeFormat;
     /**
+     * Reusable units and initial selections for the metric creation form.
+     */
+    metricSettings?: MetricSettings;
+    /**
      * Timestamp when the fingerprints were last persisted.
      */
     appliedAt?: number;
@@ -828,6 +857,34 @@ export interface PipelineServiceClientConfiguration {
      * One toggle per surface that returns metadata. A surface left out is not enforced.
      */
     policyEnforcement?: PolicyEnforcement;
+    /**
+     * Settings for finding and judging conflicting definitions.
+     */
+    conflicts?: Conflicts;
+    /**
+     * Minimum evidence before a fix is proposed.
+     */
+    fixThresholds?: FixThresholds;
+    /**
+     * Who sees sample questions.
+     */
+    privacy?: Privacy;
+    /**
+     * Cron schedule of the analysis run.
+     */
+    schedule?: string;
+    /**
+     * Toggleable signals and their thresholds; see `GET /v1/contextHealth/signals` for limits.
+     */
+    signals?: SignalSetting[];
+    /**
+     * Surfaces left out of the analysis.
+     */
+    surfaces?: Surfaces;
+    /**
+     * Ranking weights.
+     */
+    weights?: Weights;
 }
 
 export interface AllowedFieldValueBoostFields {
@@ -2080,6 +2137,22 @@ export interface Aws {
 }
 
 /**
+ * Settings for finding and judging conflicting definitions.
+ */
+export interface Conflicts {
+    /**
+     * Maximum new definition pairs the conflict judge assesses per analysis run. Pairs over the
+     * cap wait for later runs, and 0 turns judging off.
+     */
+    maxJudgedPerRun?: number;
+    /**
+     * Maximum changed definitions the look-alike search reads per analysis run. Remaining
+     * definitions are searched in later runs, and 0 turns look-alike search off.
+     */
+    maxSearchedPerRun?: number;
+}
+
+/**
  * Connection mode for receiving Slack events. Webhook (recommended, and Slack's guidance
  * for production) receives events on a public HTTP endpoint and scales horizontally behind
  * a load balancer. SocketMode uses an outbound WebSocket connection for single-instance
@@ -2206,6 +2279,20 @@ export interface ExecutorConfiguration {
      * from quick pickup.
      */
     timerJobAcquisitionInterval?: number;
+}
+
+/**
+ * Minimum evidence before a fix is proposed.
+ */
+export interface FixThresholds {
+    /**
+     * Conversations.
+     */
+    minConversations?: number;
+    /**
+     * Distinct users.
+     */
+    minUsers?: number;
 }
 
 export interface GlobalSettings {
@@ -2649,6 +2736,58 @@ export enum MetricType {
 }
 
 /**
+ * Reusable units and initial selections for the metric creation form.
+ */
+export interface MetricSettings {
+    /**
+     * Additional measurement units stored on metrics as OTHER with a custom unit.
+     */
+    customUnits?:        string[];
+    defaultGranularity?: MetricGranularity;
+    defaultType?:        DefaultTypeEnum;
+    /**
+     * A built-in measurement unit code or a reusable unit name.
+     */
+    defaultUnit?: string;
+}
+
+/**
+ * This schema defines the type of Metric's granularity.
+ */
+export enum MetricGranularity {
+    Day = "DAY",
+    Hour = "HOUR",
+    Minute = "MINUTE",
+    Month = "MONTH",
+    Quarter = "QUARTER",
+    Second = "SECOND",
+    Week = "WEEK",
+    Year = "YEAR",
+}
+
+/**
+ * This schema defines the type of Metric.
+ */
+export enum DefaultTypeEnum {
+    Average = "AVERAGE",
+    Conversion = "CONVERSION",
+    Count = "COUNT",
+    Cumulative = "CUMULATIVE",
+    Derived = "DERIVED",
+    Max = "MAX",
+    Median = "MEDIAN",
+    Min = "MIN",
+    Mode = "MODE",
+    Other = "OTHER",
+    Percentage = "PERCENTAGE",
+    Ratio = "RATIO",
+    Simple = "SIMPLE",
+    StandardDeviation = "STANDARD_DEVIATION",
+    Sum = "SUM",
+    Variance = "VARIANCE",
+}
+
+/**
  * Configuration for natural language search capabilities
  */
 export interface NaturalLanguageSearch {
@@ -2978,6 +3117,24 @@ export interface PolicyEnforcementToggle {
 }
 
 /**
+ * Who sees sample questions.
+ */
+export interface Privacy {
+    /**
+     * Who sees sample questions.
+     */
+    sampleVisibility?: SampleVisibility;
+}
+
+/**
+ * Who sees sample questions.
+ */
+export enum SampleVisibility {
+    Admins = "ADMINS",
+    Nobody = "NOBODY",
+}
+
+/**
  * A SPARQL query saved by a user or curated as an installation query template.
  */
 export interface SavedSparqlQuery {
@@ -3257,6 +3414,24 @@ export enum SecretsManagerClientLoader {
 }
 
 /**
+ * One toggleable signal.
+ */
+export interface SignalSetting {
+    /**
+     * The signal code. Collate defines the codes and the server rejects unknown ones.
+     */
+    code: string;
+    /**
+     * Whether it is on.
+     */
+    enabled: boolean;
+    /**
+     * The threshold, for signals that have one.
+     */
+    threshold?: number | null;
+}
+
+/**
  * OpenMetadata Client SSL configuration. This SSL information is about the OpenMetadata
  * server. It will be picked up from the pipelineServiceClient to use/ignore SSL when
  * connecting to the OpenMetadata server.
@@ -3280,6 +3455,16 @@ export interface Config {
     sslKey?: string;
 }
 
+/**
+ * Surfaces left out of the analysis.
+ */
+export interface Surfaces {
+    /**
+     * Excluded surfaces.
+     */
+    excluded?: string[];
+}
+
 export enum Templates {
     Collate = "collate",
     Openmetadata = "openmetadata",
@@ -3301,4 +3486,37 @@ export enum VerifySSL {
     Ignore = "ignore",
     NoSSL = "no-ssl",
     Validate = "validate",
+}
+
+/**
+ * Ranking weights.
+ *
+ * Ranking weights. The ranking uses users, accuracy, readiness and effort; tokens and speed
+ * stay 0 and hidden until those figures exist.
+ */
+export interface Weights {
+    /**
+     * Weight of accuracy gain.
+     */
+    accuracy?: number;
+    /**
+     * Weight of effort.
+     */
+    effort?: number;
+    /**
+     * Weight of readiness gain.
+     */
+    readiness?: number;
+    /**
+     * Weight of speed. Not used in v1.
+     */
+    speed?: number;
+    /**
+     * Weight of token savings. Not used in v1.
+     */
+    tokens?: number;
+    /**
+     * Weight of users helped.
+     */
+    users?: number;
 }

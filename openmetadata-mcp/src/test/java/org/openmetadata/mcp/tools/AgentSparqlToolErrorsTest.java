@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.api.rdf.AgentSparqlErrorCode;
 import org.openmetadata.schema.api.rdf.RdfProjectionState;
 import org.openmetadata.service.rdf.agent.AgentSparqlException;
+import org.openmetadata.service.rdf.storage.RdfPolicyFilterUnavailableException;
 import org.openmetadata.service.security.AuthorizationException;
 
 class AgentSparqlToolErrorsTest {
@@ -99,11 +100,22 @@ class AgentSparqlToolErrorsTest {
   }
 
   @Test
+  void aMissingPolicyFilterIsADeploymentConfigurationError() {
+    final RuntimeException mapped = map(AgentSparqlErrorCode.POLICY_FILTER_UNAVAILABLE);
+
+    assertThat(mapped)
+        .isInstanceOf(RdfPolicyFilterUnavailableException.class)
+        .hasMessage("POLICY_FILTER_UNAVAILABLE: detail");
+    assertThat(DefaultToolContext.resolveStatusCode(mapped)).isEqualTo(400);
+  }
+
+  @Test
   void everyOtherCodeIsAServerFaultWithTheOriginalAsCause() {
     for (AgentSparqlErrorCode code : AgentSparqlErrorCode.values()) {
       if (!CLIENT_ERRORS.contains(code)
           && !RETRYABLE.contains(code)
           && code != AgentSparqlErrorCode.PROJECTION_NOT_READY
+          && code != AgentSparqlErrorCode.POLICY_FILTER_UNAVAILABLE
           && code != AgentSparqlErrorCode.FEDERATION_NOT_ALLOWED
           && code != AgentSparqlErrorCode.EXECUTION_TIMEOUT) {
         final RuntimeException mapped = map(code);

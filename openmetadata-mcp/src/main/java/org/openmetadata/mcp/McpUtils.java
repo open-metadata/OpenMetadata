@@ -92,8 +92,14 @@ public class McpUtils {
     if (examples != null) {
       schema.put("examples", examples);
     }
+    // The SDK checks every successful result against outputSchema and replaces one that does not
+    // match with an error.
+    // ADR:2026-12-15-mcp-tool-output-schemas-name-fields-without-requiring-them
     McpSchema.Tool.Builder builder =
-        McpSchema.Tool.builder(name, schema).title(title).description(description);
+        McpSchema.Tool.builder(name, schema)
+            .title(title)
+            .description(description)
+            .outputSchema(JsonUtils.getMap(toolDef.get("outputSchema")));
     McpSchema.ToolAnnotations annotations = buildToolAnnotations(toolDef, title);
     if (annotations != null) {
       builder.annotations(annotations);

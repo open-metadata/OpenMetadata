@@ -1,7 +1,7 @@
 # Native ontology imports use working drafts
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-19 (initial) · v2 2026-10-19 (native library preview) · v3 2026-10-19 (library installation and retry identity) · v4 2026-10-22 (durable library installation) · v5 2026-10-23 (complete visible catalogue) · v6 2026-10-22 (format detection, native CSV, dry-run counts, target-free preview, import into a new ontology) · v7 2026-10-23 (validate bundled installation plans) · v8 2026-11-03 (a new target takes a readable name and an `onto/` IRI) · v9 2026-11-06 (RDF import skips and reports what the native model cannot hold) · v10 2026-11-06 (library installation is a resumable background job) · v11 2026-11-06 (bounded preview listing, installs up to 50,000 members) · v12 2026-11-07 (`rdfs:subPropertyOf` imports as `superProperties`) · v13 2026-11-07 (a description that is a resource or markup is skipped) · v14 2026-11-10 (a deadlocked install slice is retried) · v15 2026-11-16 (a rule the file repeats is a duplicate, not a second rule)
+- **Revisions:** v1 2026-10-19 (initial) · v2 2026-10-19 (native library preview) · v3 2026-10-19 (library installation and retry identity) · v4 2026-10-22 (durable library installation) · v5 2026-10-23 (complete visible catalogue) · v6 2026-10-22 (format detection, native CSV, dry-run counts, target-free preview, import into a new ontology) · v7 2026-10-23 (validate bundled installation plans) · v8 2026-11-03 (a new target takes a readable name and an `onto/` IRI) · v9 2026-11-06 (RDF import skips and reports what the native model cannot hold) · v10 2026-11-06 (library installation is a resumable background job) · v11 2026-11-06 (bounded preview listing, installs up to 50,000 members) · v12 2026-11-07 (`rdfs:subPropertyOf` imports as `superProperties`) · v13 2026-11-07 (a description that is a resource or markup is skipped) · v14 2026-11-10 (a deadlocked install slice is retried) · v15 2026-11-16 (a rule the file repeats is a duplicate, not a second rule) · v16 2026-12-13 (a 120-second working-snapshot budget)
 - **Deciders:** OpenMetadata maintainers
 - **Guard:** NativeOntologyImportPreviewIT, NativeOntologyImportIntoNewOntologyIT, IndependentOntologyWorkingDiffIT, OntologyReleaseProjectionTest, OntologyFormatDetectorTest, NativeOntologyCsvCodecTest, OntologyPackInstallationsTest, NativeOntologyPackInstallStateIT, NativeOntologyPackInstallJobIT, OntologyPackSlicePlanTest, OntologyPackModelsTest, NativeOntologyRdfImporterTest, UpstreamOntologyImportTest, NativeOntologyImportItemsTest
 - **Related:** Ontology Studio publication and release contracts
@@ -175,3 +175,15 @@ whose signature the file already stated is a `DUPLICATE` item and plans no opera
 signature a stored rule already has is `ALREADY_EXISTS`. Applying refuses a second live rule with
 the same subject, type and signature (ADR:2026-11-16-a-live-rule-is-stated-once), so planning one
 would pass preview and then fail at apply. `NativeOntologyImportItemsTest` guards this behavior.
+
+## Amendment
+
+v16, 2026-12-13: `OntologyWorkingSnapshot` gives a read 120 seconds instead of 30. The budget
+covers the paging and the callback, and the callbacks for the library preview, the library summary
+and the install job's reconcile work on the whole pack. Since axioms are kept
+(ADR:2026-12-11-native-ontology-revisions-preserve-editable-owl-axioms), packs plan 4 to 10 times more
+members: FIBO 97,412, GS1 6,524, IOF 10,515. On an idle machine FIBO reconciles in 15.8 s, and on
+loaded integration-test lanes GS1, the every-pack preview and the FIBO job went past 30 s.
+Those paths use the unlocked read, so the longer budget does not lengthen how long the
+`ontology_state` row lock is held. Locked callers keep the same cooperative check, now at 120
+seconds. Release capture keeps its own 30-second budget.

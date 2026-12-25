@@ -10,11 +10,12 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { expect } from '@playwright/test';
+import { expect, mergeTests } from '@playwright/test';
 import { SERVICE_TYPE } from '../../constant/service';
 import { Domain } from '../../support/domain/Domain';
 import { DatabaseServiceClass } from '../../support/entity/service/DatabaseServiceClass';
 import { TableClass } from '../../support/entity/TableClass';
+import { test as isolatedUserTest } from '../../support/fixtures/isolatedUser';
 import { Glossary } from '../../support/glossary/Glossary';
 import { GlossaryTerm } from '../../support/glossary/GlossaryTerm';
 import { TeamClass } from '../../support/team/TeamClass';
@@ -35,7 +36,14 @@ import {
   validateImportStatus,
 } from '../../utils/importUtils';
 import { visitServiceDetailsPage } from '../../utils/service';
-import { test } from '../fixtures/pages';
+import { test as base } from '../fixtures/pages';
+
+// An admin of its own per worker: the server caps each user at 5 queued or
+// running import/export jobs, and the shared admin's slots are taken by every
+// other import/export spec running in parallel.
+const test = mergeTests(base, isolatedUserTest);
+
+test.use({ isolatedUserOptions: { isAdmin: true } });
 
 const user = new UserClass();
 const user2 = new UserClass();
@@ -98,11 +106,11 @@ test.describe(
       glossary: glossaryDetails,
     };
 
-    test.beforeEach(async ({ page }) => {
+    test.beforeEach(async ({ isolatedUserPage: page }) => {
       await redirectToHomePage(page);
     });
 
-    test('Database service', async ({ page, browser }) => {
+    test('Database service', async ({ isolatedUserPage: page, browser }) => {
       test.slow(true);
 
       // Bulk-edit-import runs at the service level with recursive=false and
@@ -192,7 +200,7 @@ test.describe(
 
         // Verify Details updated
         await expect(page.getByTestId('column-name')).toHaveText(
-          `${table.database.name}${databaseDetails.displayName}`
+          databaseDetails.displayName
         );
 
         await expect(
@@ -243,7 +251,7 @@ test.describe(
       await afterAction();
     });
 
-    test('Database', async ({ page, browser }) => {
+    test('Database', async ({ isolatedUserPage: page, browser }) => {
       test.slow(true);
 
       // Navigates the service page and picks the database row by name — a
@@ -339,7 +347,7 @@ test.describe(
 
         // Verify Details updated
         await expect(page.getByTestId('column-name')).toHaveText(
-          `${table.schema.name}${databaseSchemaDetails1.displayName}`
+          databaseSchemaDetails1.displayName
         );
 
         await expect(
@@ -395,7 +403,7 @@ test.describe(
       await afterAction();
     });
 
-    test('Database Schema', async ({ page, browser }) => {
+    test('Database Schema', async ({ isolatedUserPage: page, browser }) => {
       test.slow(true);
 
       // Navigates service → database → schema; the shared listing pollutes
@@ -480,7 +488,7 @@ test.describe(
 
         // Verify Details updated
         await expect(page.getByTestId('column-name')).toHaveText(
-          `${table.entity.name}${tableDetails1.displayName}`
+          tableDetails1.displayName
         );
 
         await expect(

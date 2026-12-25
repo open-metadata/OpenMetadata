@@ -18,27 +18,41 @@ import {
   Card,
 } from '@openmetadata/ui-core-components';
 import { Check, Edit01, XClose } from '@openmetadata/ui-core-components/icons';
-import { isArray, toLower } from 'lodash';
+import { isArray, toLower, uniqBy } from 'lodash';
 import { Key, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { TERM_ADMIN } from '../../../constants/constants';
+import { EntityReference } from '../../../generated/entity/type';
 import { useAuth } from '../../../hooks/authHooks';
+import { useRoleSearch } from '../../../hooks/useRoleSearch';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import RolesElement from '../RolesElement/RolesElement.component';
 import { RolesComponentProps } from './RolesCard.interfaces';
 
 const RolesCard = ({
-  roles,
   userData,
   updateUserDetails,
   selectedRoles,
   setSelectedRoles,
-  searchRolesOptions,
 }: RolesComponentProps) => {
   const [isRolesEdit, setIsRolesEdit] = useState(false);
+  // The roles behind the draft selection, so chips and the save payload keep
+  // their names after a search replaces the options.
+  const [pickedRoles, setPickedRoles] = useState<EntityReference[]>([]);
+  const rolePicker = useRoleSearch();
 
   const { t } = useTranslation();
   const { isAdminUser } = useAuth();
+
+  const findRole = (roleId: string) =>
+    pickedRoles.find((r) => r.id === roleId) ??
+    userData.roles?.find((r) => r.id === roleId);
+
+  const startRolesEdit = () => {
+    setPickedRoles(userData.roles ?? []);
+    rolePicker.onFocus();
+    setIsRolesEdit(true);
+  };
 
   const handleRolesChange = () => {
     // filter out the roles , and exclude the admin one
@@ -52,9 +66,7 @@ const RolesCard = ({
 
     updateUserDetails({
       roles: updatedRoles.map((roleId) => {
-        const role = roles.find((r) => r.id === roleId);
-
-        return { id: roleId, type: 'role', name: role?.name ?? '' };
+        return { id: roleId, type: 'role', name: findRole(roleId)?.name ?? '' };
       }),
       isAdmin: Boolean(isAdmin),
     });
@@ -62,12 +74,10 @@ const RolesCard = ({
     setIsRolesEdit(false);
   };
 
-  const userRolesOption = isArray(roles)
-    ? roles.map((role) => ({
-        id: role.id,
-        label: getEntityName(role),
-      }))
-    : [];
+  const userRolesOption = rolePicker.options.map((role) => ({
+    id: role.id,
+    label: getEntityName(role),
+  }));
 
   if (!userData.isAdmin) {
     userRolesOption.push({
@@ -77,17 +87,33 @@ const RolesCard = ({
   }
 
   const selectedRoleItems = selectedRoles.map((roleId) => {
-    const role =
-      roles.find((r) => r.id === roleId) ??
-      userData.roles?.find((r) => r.id === roleId);
+    const role = findRole(roleId);
     const fallbackLabel =
       roleId === toLower(TERM_ADMIN) ? t('label.admin-superuser') : roleId;
 
     return { id: roleId, label: role ? getEntityName(role) : fallbackLabel };
   });
 
-  const handleRoleInserted = (key: Key) =>
+  const handleRoleInserted = (key: Key) => {
+    const role = rolePicker.options.find((r) => r.id === key);
+    if (role) {
+      setPickedRoles((prev) =>
+        uniqBy(
+          [
+            ...prev,
+            {
+              id: role.id,
+              type: 'role',
+              name: role.name,
+              displayName: role.displayName,
+            },
+          ],
+          'id'
+        )
+      );
+    }
     setSelectedRoles([...selectedRoles, String(key)]);
+  };
 
   const handleRoleCleared = (key: Key) =>
     setSelectedRoles(selectedRoles.filter((roleId) => roleId !== key));
@@ -104,7 +130,7 @@ const RolesCard = ({
                 tooltip={t('label.edit-entity', {
                   entity: t('label.role-plural'),
                 })}
-                onClick={() => setIsRolesEdit(true)}
+                onClick={startRolesEdit}
               />
             )
           }
@@ -122,14 +148,17 @@ const RolesCard = ({
                 itemClassName="layout-space-item">
                 <Autocomplete
                   aria-label={t('label.role-plural')}
+                  entityLabel={t('label.role-plural')}
                   filterOption={() => true}
                   id="select-role"
+                  isLoading={rolePicker.isFetching}
                   items={userRolesOption}
                   placeholder={`${t('label.role-plural')}...`}
                   selectedItems={selectedRoleItems}
+                  onFocus={rolePicker.onFocus}
                   onItemCleared={handleRoleCleared}
                   onItemInserted={handleRoleInserted}
-                  onSearchChange={searchRolesOptions}>
+                  onSearchChange={rolePicker.onSearchChange}>
                   {(item) => (
                     <Autocomplete.Item id={item.id} label={item.label} />
                   )}

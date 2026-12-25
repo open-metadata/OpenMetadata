@@ -71,6 +71,8 @@ export const useTestSuiteFilters = ({ tab }: UseTestSuiteFiltersProps) => {
       : undefined;
   }, [selectedOwner]);
 
+  const hasActiveFilters = Boolean(searchValue || ownerFilterValue?.key);
+
   const handleSearchParam = (
     value: string,
     key: keyof TestSuiteSearchParams
@@ -110,6 +112,7 @@ export const useTestSuiteFilters = ({ tab }: UseTestSuiteFiltersProps) => {
 
   return {
     params,
+    hasActiveFilters,
     searchValue,
     owner,
     selectedOwner,

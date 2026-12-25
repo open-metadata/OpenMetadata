@@ -11,5 +11,5 @@
  *  limitations under the License.
  */
 
-// Width of EntityVersionTimeLine (`.versions-list-container`).
+// Width of EntityVersionTimeLine (`VERSION_PANEL_CLASS` in constants/entity.constants.ts).
 export const VERSION_TIMELINE_WIDTH = 330;

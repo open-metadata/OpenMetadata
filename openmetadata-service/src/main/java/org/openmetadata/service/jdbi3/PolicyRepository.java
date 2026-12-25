@@ -15,6 +15,8 @@ package org.openmetadata.service.jdbi3;
 
 import static java.lang.Boolean.FALSE;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+import static org.openmetadata.schema.type.Include.ALL;
+import static org.openmetadata.schema.type.Include.NON_DELETED;
 import static org.openmetadata.schema.type.MetadataOperation.EDIT_ALL;
 import static org.openmetadata.schema.type.MetadataOperation.VIEW_ALL;
 import static org.openmetadata.service.Entity.ALL_RESOURCES;
@@ -28,7 +30,6 @@ import static org.openmetadata.service.util.EntityUtil.ruleMatch;
 import jakarta.ws.rs.BadRequestException;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -39,7 +40,6 @@ import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.type.EntityReference;
-import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.change.ChangeSource;
@@ -89,56 +89,18 @@ public class PolicyRepository extends EntityRepository<Policy> {
   }
 
   private void fetchAndSetTeams(List<Policy> policies) {
-    List<String> policyIds =
-        policies.stream().map(Policy::getId).map(UUID::toString).distinct().toList();
-
-    // Bulk fetch teams - relationship is Team HAS Policy (Team=from, Policy=to)
-    List<CollectionDAO.EntityRelationshipObject> teamRecords =
-        daoCollection
-            .relationshipDAO()
-            .findFromBatch(policyIds, Relationship.HAS.ordinal(), Entity.TEAM, POLICY);
-
-    // Create a map of policy ID to team references
-    Map<UUID, List<EntityReference>> policyToTeams = new HashMap<>();
-    for (CollectionDAO.EntityRelationshipObject record : teamRecords) {
-      UUID policyId = UUID.fromString(record.getToId());
-      EntityReference teamRef =
-          Entity.getEntityReferenceById(
-              Entity.TEAM, UUID.fromString(record.getFromId()), Include.ALL);
-      policyToTeams.computeIfAbsent(policyId, k -> new ArrayList<>()).add(teamRef);
-    }
-
-    // Set teams on policies
+    Map<UUID, List<EntityReference>> teams =
+        batchFetchToIdsOneToMany(policies, Relationship.HAS, Entity.TEAM, NON_DELETED, ALL);
     for (Policy policy : policies) {
-      List<EntityReference> teams = policyToTeams.get(policy.getId());
-      policy.setTeams(teams != null ? teams : new ArrayList<>());
+      policy.setTeams(teams.getOrDefault(policy.getId(), new ArrayList<>()));
     }
   }
 
   private void fetchAndSetRoles(List<Policy> policies) {
-    List<String> policyIds =
-        policies.stream().map(Policy::getId).map(UUID::toString).distinct().toList();
-
-    // Bulk fetch roles - relationship is Role HAS Policy (Role=from, Policy=to)
-    List<CollectionDAO.EntityRelationshipObject> roleRecords =
-        daoCollection
-            .relationshipDAO()
-            .findFromBatch(policyIds, Relationship.HAS.ordinal(), Entity.ROLE, POLICY);
-
-    // Create a map of policy ID to role references
-    Map<UUID, List<EntityReference>> policyToRoles = new HashMap<>();
-    for (CollectionDAO.EntityRelationshipObject record : roleRecords) {
-      UUID policyId = UUID.fromString(record.getToId());
-      EntityReference roleRef =
-          Entity.getEntityReferenceById(
-              Entity.ROLE, UUID.fromString(record.getFromId()), Include.ALL);
-      policyToRoles.computeIfAbsent(policyId, k -> new ArrayList<>()).add(roleRef);
-    }
-
-    // Set roles on policies
+    Map<UUID, List<EntityReference>> roles =
+        batchFetchToIdsOneToMany(policies, Relationship.HAS, Entity.ROLE, NON_DELETED, ALL);
     for (Policy policy : policies) {
-      List<EntityReference> roles = policyToRoles.get(policy.getId());
-      policy.setRoles(roles != null ? roles : new ArrayList<>());
+      policy.setRoles(roles.getOrDefault(policy.getId(), new ArrayList<>()));
     }
   }
 
@@ -180,7 +142,7 @@ public class PolicyRepository extends EntityRepository<Policy> {
   }
 
   @Override
-  protected void preDelete(Policy entity, String updateBy) {
+  protected void preDelete(Policy entity, String updateBy, boolean hardDelete) {
     if (FALSE.equals(entity.getAllowDelete())) {
       throw new IllegalArgumentException(
           CatalogExceptionMessage.systemEntityDeleteNotAllowed(entity.getName(), Entity.POLICY));

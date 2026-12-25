@@ -54,6 +54,8 @@ import org.openmetadata.service.util.RestUtil;
 
 @Slf4j
 public class ChangeEvents {
+  private static final Set<String> OPAQUE_KEY_FIELDS =
+      Set.of(FIELD_EXTENSION, "propertyValues", "propertyDefinitions");
 
   ////// used in alerts rule evaluator///
   public static Set<String> getUpdatedField(ChangeEvent event) {
@@ -69,9 +71,11 @@ public class ChangeEvents {
             String fieldName = field.getName();
             if (fieldName.contains(".")) {
               String[] tokens = fieldName.split("\\.");
-              // Extension Parsing is different from entity fields
-              if (tokens[0].equals(FIELD_EXTENSION)) {
-                fields.add(FIELD_EXTENSION);
+              // The key after these prefixes is a user-chosen name that can collide with an entity
+              // field (description, owners) or contain dots, so only the prefix identifies the
+              // field.
+              if (OPAQUE_KEY_FIELDS.contains(tokens[0])) {
+                fields.add(tokens[0]);
               } else {
                 fields.add(tokens[tokens.length - 1]);
               }
@@ -95,29 +99,34 @@ public class ChangeEvents {
 
   private static ChangeEvent extractChangeEvent(
       ContainerResponseContext responseContext, String updateBy, EventType eventType) {
-    Object body = responseContext.getEntity();
-    Object entity = body instanceof RestUtil.MaskedEntity<?> masked ? masked.original() : body;
+    // The event records what the write stored, which a response can show its caller a copy of.
+    final Object body = responseContext.getEntity();
+    final Object written =
+        body instanceof RestUtil.MaskedEntity<?> masked
+            ? masked.original()
+            : RecordedEntity.of(body);
+
     // If the response entity is a ChangeEvent, then return it as is , example in case of
     // ENTITY_FIELDS_CHANGED
-    if (entity instanceof ChangeEvent fieldChangedChangeEvent) {
+    if (written instanceof ChangeEvent fieldChangedChangeEvent) {
       return fieldChangedChangeEvent;
     }
 
     // If the response entity is an EntityInterface, then create a ChangeEvent from it
-    if (entity instanceof EntityInterface<?> entityInterface) {
+    if (written instanceof EntityInterface<?> entityInterface) {
       return createChangeEventForEntity(updateBy, eventType, entityInterface);
     }
 
-    if (entity instanceof Conversation conversation) {
+    if (written instanceof Conversation conversation) {
       return Entity.getConversationRepository().buildChangeEvent(updateBy, eventType, conversation);
     }
 
-    if (entity instanceof ConversationReply reply) {
+    if (written instanceof ConversationReply reply) {
       return Entity.getConversationRepository().buildChangeEvent(updateBy, eventType, reply);
     }
 
     // if the response entity is an EntityTimeseriesInterface, then create a ChangeEvent from it
-    if (entity instanceof EntityTimeSeriesInterface entityTimeSeries) {
+    if (written instanceof EntityTimeSeriesInterface entityTimeSeries) {
       return createChangeEventForEntity(updateBy, eventType, entityTimeSeries);
     }
 

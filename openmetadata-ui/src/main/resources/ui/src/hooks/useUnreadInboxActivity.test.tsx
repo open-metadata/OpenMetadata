@@ -12,7 +12,7 @@
  */
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { ReactNode } from 'react';
 
 const mockListConversations = jest.fn();
@@ -40,13 +40,18 @@ import { ConversationFilterType } from '../generated/type/conversationFilterType
 import { useUnreadInboxActivity } from './useUnreadInboxActivity';
 
 const renderUnreadCount = () => {
-  const client = new QueryClient();
-
-  return renderHook(() => useUnreadInboxActivity(), {
-    wrapper: ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={client}>{children}</QueryClientProvider>
-    ),
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
   });
+
+  return {
+    client,
+    ...renderHook(() => useUnreadInboxActivity(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    }),
+  };
 };
 
 describe('useUnreadInboxActivity', () => {
@@ -135,5 +140,20 @@ describe('useUnreadInboxActivity', () => {
     expect(mockListConversations).not.toHaveBeenCalled();
     expect(mockListTasks).not.toHaveBeenCalled();
     expect(result.current).toBe(0);
+  });
+
+  it('keeps the last count when a refetch fails', async () => {
+    const { client, result } = renderUnreadCount();
+
+    await waitFor(() => expect(result.current).toBe(7));
+
+    mockListConversations.mockRejectedValueOnce(new Error('503'));
+    await act(() => client.refetchQueries());
+
+    await waitFor(() =>
+      expect(client.getQueryCache().getAll()[0].state.status).toBe('error')
+    );
+
+    expect(result.current).toBe(7);
   });
 });

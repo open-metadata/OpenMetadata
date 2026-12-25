@@ -280,6 +280,9 @@ export const Badge = <T extends BadgeTypes>(props: BadgeProps<T>) => {
         // and the color root's text class sets its color. `tw:text-inherit` here
         // would win the tailwind-merge conflict and drop that color.
         href && 'tw:no-underline',
+        // As a link it is a Tab stop, so keyboard focus must show.
+        href &&
+          'tw:focus-visible:outline-2 tw:focus-visible:outline-offset-2 tw:focus-visible:outline-focus-ring',
         className
       )}
       data-testid={dataTestId}

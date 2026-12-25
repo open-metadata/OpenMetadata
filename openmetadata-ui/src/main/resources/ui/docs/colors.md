@@ -78,7 +78,7 @@ Use background tokens for surfaces, containers, cards, modals, and page-level ba
 | `tw:bg-active` | `--color-bg-active` | `#fafafa` | White at 10% | Selected or active row/nav item |
 | `tw:bg-disabled` | `--color-bg-disabled` | `#f5f5f5` | `#222222` | Disabled input or button surface |
 | `tw:bg-disabled_subtle` | `--color-bg-disabled_subtle` | `#fafafa` | `#191919` | Subtler disabled surface |
-| `tw:bg-overlay` | `--color-bg-overlay` | `#0a0d12` | `#222222` | Modal backdrops, drawer overlays |
+| `tw:bg-overlay` | `--color-bg-overlay` | `text-primary` (`gray-900`) | `gray-950` | Modal backdrops, drawer overlays; always at `/50` |
 | `tw:bg-primary-solid` | `--color-bg-primary-solid` | `#0a0d12` | `#191919` | High-contrast solid surface (rare) |
 | `tw:bg-secondary-solid` | `--color-bg-secondary-solid` | `#535862` | `#666666` | Solid secondary (e.g. dark tooltips) |
 

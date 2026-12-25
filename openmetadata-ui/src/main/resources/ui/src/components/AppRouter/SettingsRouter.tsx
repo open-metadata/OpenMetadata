@@ -67,13 +67,6 @@ const BotsPageV1 = withPageSuspenseFallback(
   React.lazy(() => import('../../pages/BotsPageV1/BotsPageV1.component'))
 );
 
-const ColumnBulkOperations = withPageSuspenseFallback(
-  React.lazy(
-    () =>
-      import('../../pages/ColumnBulkOperations/ColumnBulkOperations.component')
-  )
-);
-
 const DataAssetRulesPage = withPageSuspenseFallback(
   React.lazy(
     () => import('../../pages/Configuration/DataAssetRules/DataAssetRulesPage')
@@ -88,6 +81,12 @@ const DefaultAppModePage = withPageSuspenseFallback(
 
 const GlossarySettings = withPageSuspenseFallback(
   React.lazy(() => import('../governance/glossary/GlossarySettings'))
+);
+
+const MetricSettingsPage = withPageSuspenseFallback(
+  React.lazy(
+    () => import('../../pages/Settings/MetricSettingsPage/MetricSettingsPage')
+  )
 );
 
 const DefaultTimeFormatPage = withPageSuspenseFallback(
@@ -1015,14 +1014,6 @@ const SettingsRouter = () => {
       <Route
         element={
           <AdminProtectedRoute hasPermission={false}>
-            <ColumnBulkOperations />
-          </AdminProtectedRoute>
-        }
-        path={ROUTES.COLUMN_BULK_OPERATIONS.replace(ROUTES.SETTINGS, '')}
-      />
-      <Route
-        element={
-          <AdminProtectedRoute hasPermission={false}>
             <OmHealthPage />
           </AdminProtectedRoute>
         }
@@ -1062,6 +1053,17 @@ const SettingsRouter = () => {
         path={getSettingPathRelative(
           GlobalSettingsMenuCategory.PREFERENCES,
           GlobalSettingOptions.GLOSSARY
+        )}
+      />
+      <Route
+        element={
+          <AdminProtectedRoute>
+            <MetricSettingsPage />
+          </AdminProtectedRoute>
+        }
+        path={getSettingPathRelative(
+          GlobalSettingsMenuCategory.PREFERENCES,
+          GlobalSettingOptions.METRICS
         )}
       />
       <Route

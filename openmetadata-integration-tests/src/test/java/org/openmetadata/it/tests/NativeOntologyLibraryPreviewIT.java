@@ -20,9 +20,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.util.OntologyChangeSetTestSupport;
 import org.openmetadata.it.util.RdfAccessFixtures;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateOntologyChangeSet;
@@ -43,7 +45,8 @@ import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
 
-@Execution(ExecutionMode.CONCURRENT)
+@Execution(ExecutionMode.SAME_THREAD)
+@ResourceLock(SharedResourceLocks.NATIVE_ONTOLOGY_IMPORTS)
 @ExtendWith(TestNamespaceExtension.class)
 public class NativeOntologyLibraryPreviewIT extends BaseOntologyApprovalIT {
   @Test
@@ -56,13 +59,13 @@ public class NativeOntologyLibraryPreviewIT extends BaseOntologyApprovalIT {
             .getHttpClient()
             .execute(
                 HttpMethod.POST,
-                "/v1/ontologies/" + ontology.getId() + "/library/fibo/summary",
-                new PreviewNativeOntologyPack().withModuleIds(Set.of("fibo-quickstart")),
+                "/v1/ontologies/" + ontology.getId() + "/library/brick/summary",
+                new PreviewNativeOntologyPack().withModuleIds(Set.of("brick")),
                 JsonNode.class);
 
     assertFalse(summary.has("changeSet"));
     assertFalse(summary.has("operations"));
-    assertEquals(2413, summary.path("counts").path("newConcepts").asInt());
+    assertEquals(1794, summary.path("counts").path("newConcepts").asInt());
     assertEquals(5000, summary.path("items").size());
     assertTrue(summary.path("omittedItems").asInt() > 0);
     assertEquals(revision, client.ontologies().state(ontology.getId()).getWorkingRevision());
@@ -150,24 +153,24 @@ public class NativeOntologyLibraryPreviewIT extends BaseOntologyApprovalIT {
     }
   }
 
+  /** Every bundled pack but FIBO, whose 97,000-member preview is too large for this lane. */
   private static final Map<String, Integer> PACK_OPERATIONS =
       Map.ofEntries(
-          Map.entry("brick", 11810),
-          Map.entry("dcat", 48),
-          Map.entry("dpv", 3688),
-          Map.entry("epcis", 199),
-          Map.entry("fhir", 15673),
-          Map.entry("fibo", 9901),
-          Map.entry("foaf", 100),
-          Map.entry("gs1", 1071),
+          Map.entry("brick", 12614),
+          Map.entry("dcat", 105),
+          Map.entry("dpv", 5044),
+          Map.entry("epcis", 729),
+          Map.entry("fhir", 17420),
+          Map.entry("foaf", 250),
+          Map.entry("gs1", 6524),
           Map.entry("hr-open", 14),
-          Map.entry("iof", 2642),
+          Map.entry("iof", 10515),
           Map.entry("isa-95", 16),
-          Map.entry("odrl", 756),
-          Map.entry("org", 50),
-          Map.entry("owl-time", 208),
-          Map.entry("prov-o", 130),
-          Map.entry("sosa-ssn", 144));
+          Map.entry("odrl", 1284),
+          Map.entry("org", 100),
+          Map.entry("owl-time", 237),
+          Map.entry("prov-o", 654),
+          Map.entry("sosa-ssn", 325));
 
   @Test
   void everyPackPreviewsWithoutChangingTheTarget(TestNamespace ns) {
@@ -179,6 +182,9 @@ public class NativeOntologyLibraryPreviewIT extends BaseOntologyApprovalIT {
     final Set<String> previewed = new HashSet<>();
     final Map<String, Integer> actual = new TreeMap<>();
     for (final var pack : packs.getPacks()) {
+      if (!PACK_OPERATIONS.containsKey(pack.getId())) {
+        continue;
+      }
       final var ontology = createOntology(ns, "library_" + pack.getId());
       final long before = client.ontologies().state(ontology.getId()).getWorkingRevision();
       final Set<String> modules =
@@ -200,10 +206,10 @@ public class NativeOntologyLibraryPreviewIT extends BaseOntologyApprovalIT {
     final var plan = preview(ontology, "sosa-ssn", Set.of("ssn"));
     assertEquals("sosa-ssn", plan.getSourcePack().getPackId());
     assertEquals(List.of("sosa", "ssn"), new ArrayList<>(plan.getSourcePack().getModuleIds()));
-    assertEquals(144, plan.getOperations().size());
+    assertEquals(325, plan.getOperations().size());
     assertEquals(22, countOf(plan, OntologyChangeOperationType.UPSERT_CONCEPT));
     assertEquals(49, countOf(plan, OntologyChangeOperationType.UPSERT_PROPERTY));
-    assertEquals(73, countOf(plan, OntologyChangeOperationType.UPSERT_AXIOM));
+    assertEquals(254, countOf(plan, OntologyChangeOperationType.UPSERT_AXIOM));
     assertEquals(
         Set.of(
             "http://purl.org/vocommons/voaf#Vocabulary",
@@ -224,7 +230,7 @@ public class NativeOntologyLibraryPreviewIT extends BaseOntologyApprovalIT {
     final var applied =
         OntologyChangeSetTestSupport.applyOntologyChangeSet(client, draft, ns, "libraryEditor");
     assertEquals(OntologyChangeSetState.APPLIED, applied.getState());
-    assertEquals(144, applied.getApplicationResult().getOperationsApplied());
+    assertEquals(325, applied.getApplicationResult().getOperationsApplied());
     assertEquals(0, preview(ontology, "sosa-ssn", Set.of("ssn")).getOperations().size());
   }
 

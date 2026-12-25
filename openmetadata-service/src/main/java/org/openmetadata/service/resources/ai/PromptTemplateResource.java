@@ -29,13 +29,18 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
+import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.function.UnaryOperator;
+import org.openmetadata.schema.api.VoteRequest;
 import org.openmetadata.schema.api.ai.CreatePromptTemplate;
 import org.openmetadata.schema.api.data.RestoreEntity;
 import org.openmetadata.schema.entity.ai.PromptTemplate;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.ListFilter;
@@ -55,9 +60,23 @@ import org.openmetadata.service.security.Authorizer;
 @Collection(name = "promptTemplates")
 public class PromptTemplateResource
     extends EntityResource<PromptTemplate, PromptTemplateRepository> {
+  public static final ReferenceListField<PromptTemplate> CONSUMERS =
+      new ReferenceListField<>(
+          "usedByAgents", PromptTemplate::getUsedByAgents, PromptTemplate::setUsedByAgents);
+
+  @Override
+  protected List<ReferenceListField<PromptTemplate>> viewFilteredReferenceFields() {
+    return List.of(CONSUMERS);
+  }
+
   public static final String COLLECTION_PATH = "/v1/promptTemplates/";
   private final PromptTemplateMapper mapper = new PromptTemplateMapper();
-  static final String FIELDS = "owners,followers,tags,extension,domains";
+  static final String FIELDS = "owners,followers,tags,extension,domains,usedByAgents";
+
+  @Override
+  protected Optional<UnaryOperator<PromptTemplate>> snapshotRedaction(SecurityContext caller) {
+    return Optional.of(repository::clearLegacyConsumerChanges);
+  }
 
   @Override
   public PromptTemplate addHref(UriInfo uriInfo, PromptTemplate promptTemplate) {
@@ -67,6 +86,12 @@ public class PromptTemplateResource
 
   public PromptTemplateResource(Authorizer authorizer, Limits limits) {
     super(Entity.PROMPT_TEMPLATE, authorizer, limits);
+  }
+
+  @Override
+  protected List<MetadataOperation> getEntitySpecificOperations() {
+    addViewOperation(CONSUMERS.name(), MetadataOperation.VIEW_BASIC);
+    return super.getEntitySpecificOperations();
   }
 
   public static class PromptTemplateList extends ResultList<PromptTemplate> {
@@ -381,6 +406,33 @@ public class PromptTemplateResource
           @PathParam("userId")
           UUID userId) {
     return deleteFollowerInternal(securityContext, id, userId);
+  }
+
+  @PUT
+  @Path("/{id}/vote")
+  @Operation(
+      operationId = "updateVoteForPromptTemplate",
+      summary = "Update the caller's vote on this prompt template",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content =
+                @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = ChangeEvent.class))),
+        @ApiResponse(
+            responseCode = "404",
+            description = "prompt template for instance {id} is not found")
+      })
+  public Response updateVote(
+      @Context UriInfo uriInfo,
+      @Context SecurityContext securityContext,
+      @Parameter(description = "Id of the prompt template", schema = @Schema(type = "UUID"))
+          @PathParam("id")
+          UUID id,
+      @Valid VoteRequest request) {
+    return updateVoteInternal(securityContext, id, request);
   }
 
   @GET

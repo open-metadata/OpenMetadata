@@ -40,7 +40,7 @@ jobs:
         uses: actions/setup-java@v6
         with:
           java-version: 21
-          distribution: 'temurin'
+          distribution: 'corretto'
 
       - name: Use the CI Maven settings
         uses: ./.github/actions/maven-ci-settings

@@ -35,6 +35,9 @@ import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.util.CustomPropertyTestSupport;
 import org.openmetadata.it.util.GovernanceWorkflowActions;
@@ -65,10 +68,13 @@ import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.csv.CsvImportResult;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.resources.glossary.GlossaryResource;
+import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
  * Integration tests for Glossary entity operations.
@@ -1655,6 +1661,88 @@ public class GlossaryResourceIT extends BaseEntityIT<Glossary, CreateGlossary> {
     assertNotNull(client.glossaryTerms().getByName(g + ".validParent.validChild"));
   }
 
+  /** A name reused under another parent fails that row, in a dry run as in a real import. */
+  @ParameterizedTest
+  @CsvSource({"true, false", "false, true"})
+  void importCsv_rejectsSameNameUnderAnotherParent(
+      final boolean dryRun, final boolean firstRateStored, final TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final String glossaryName = createEntity(createMinimalRequest(ns)).getName();
+    final String header =
+        client.glossaries().exportCsv(glossaryName).lines().findFirst().orElse("");
+    final String csv =
+        header
+            + "\n"
+            + csvRow(header, Map.of("name", "Rate"))
+            + csvRow(header, Map.of("name", "Loan"))
+            + csvRow(header, Map.of("parent", glossaryName + ".Loan", "name", "Rate"));
+
+    final CsvImportResult result =
+        JsonUtils.readValue(
+            client.glossaries().importCsv(glossaryName, csv, dryRun), CsvImportResult.class);
+
+    assertEquals(1, result.getNumberOfRowsFailed(), result.getImportResultsCsv());
+    assertTrue(
+        result
+            .getImportResultsCsv()
+            .contains(CatalogExceptionMessage.duplicateGlossaryTerm("Rate", glossaryName)),
+        result.getImportResultsCsv());
+    assertEquals(firstRateStored, termExists(glossaryName + ".Rate"));
+    assertFalse(termExists(glossaryName + ".Loan.Rate"));
+  }
+
+  /** A new term is refused a stored term's name even when its row comes before the stored one. */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void importCsv_rejectsNewTermNamedLikeALaterStoredTerm(
+      final boolean dryRun, final TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final String glossaryName = createEntity(createMinimalRequest(ns)).getName();
+    final GlossaryTerm loan =
+        client
+            .glossaryTerms()
+            .create(
+                new CreateGlossaryTerm()
+                    .withName("Loan")
+                    .withGlossary(glossaryName)
+                    .withDescription("Loan"));
+    client
+        .glossaryTerms()
+        .create(
+            new CreateGlossaryTerm()
+                .withName("Rate")
+                .withGlossary(glossaryName)
+                .withParent(loan.getFullyQualifiedName())
+                .withDescription("Rate"));
+    final String header =
+        client.glossaries().exportCsv(glossaryName).lines().findFirst().orElse("");
+    final String csv =
+        header
+            + "\n"
+            + csvRow(header, Map.of("name", "Rate", "description", "Rate"))
+            + csvRow(header, Map.of("name", "Loan", "description", "Loan"))
+            + csvRow(
+                header,
+                Map.of("parent", glossaryName + ".Loan", "name", "Rate", "description", "Rate"));
+
+    final CsvImportResult result =
+        JsonUtils.readValue(
+            client.glossaries().importCsv(glossaryName, csv, dryRun), CsvImportResult.class);
+
+    assertEquals(1, result.getNumberOfRowsFailed(), result.getImportResultsCsv());
+    assertNotNull(client.glossaryTerms().getByName(glossaryName + ".Loan.Rate"));
+    assertFalse(termExists(glossaryName + ".Rate"));
+  }
+
+  private static boolean termExists(final String fqn) {
+    try {
+      return SdkClients.adminClient().glossaryTerms().getByName(fqn) != null;
+    } catch (final OpenMetadataException e) {
+      assertEquals(404, e.getStatusCode(), e.getMessage());
+      return false;
+    }
+  }
+
   /** A glossary's CSV export lists every term, each nested one with its parent's FQN. */
   @Test
   void exportCsv_listsEveryTermWithItsParent(TestNamespace ns) {
@@ -1721,6 +1809,55 @@ public class GlossaryResourceIT extends BaseEntityIT<Glossary, CreateGlossary> {
       row[i] = value == null ? "" : "\"" + value + "\"";
     }
     return String.join(",", row) + "\n";
+  }
+
+  /**
+   * Values holding commas and double quotes survive import, export and re-import: the export
+   * doubles each quote inside a quoted field, and importing that export into another glossary
+   * recreates the same terms.
+   */
+  @Test
+  void importExportCsv_roundTripsQuotesAndCommas(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Glossary source = createEntity(createMinimalRequest(ns));
+    Glossary target = createEntity(createRequest(ns.prefix("quotesTarget"), ns));
+    String header = client.glossaries().exportCsv(source.getName()).lines().findFirst().orElse("");
+    String csv =
+        header
+            + "\n"
+            + csvRow(
+                header,
+                Map.of(
+                    "name", "TermWithComma,AndQuote",
+                    "displayName", "Display name with \"\"quoted\"\" text, and comma",
+                    "description", "<p>Description with \"\"quotes\"\" and, commas</p>",
+                    "glossaryStatus", "Approved"))
+            + csvRow(
+                header,
+                Map.of(
+                    "name", "Term1",
+                    "description", "<p>Most recent \"\"login\"\" of this user, for PINs.</p>",
+                    "glossaryStatus", "Approved"));
+
+    assertImportedRows(client.glossaries().importCsv(source.getName(), csv, false), 2);
+    String exported = client.glossaries().exportCsv(source.getName());
+    assertTrue(exported.contains("\"TermWithComma,AndQuote\""), exported);
+    assertTrue(exported.contains("\"\"quoted\"\""), exported);
+    assertTrue(exported.contains("\"\"login\"\""), exported);
+
+    assertImportedRows(client.glossaries().importCsv(target.getName(), exported, false), 2);
+    GlossaryTerm reimported =
+        client
+            .glossaryTerms()
+            .getByName(FullyQualifiedName.add(target.getName(), "TermWithComma,AndQuote"));
+    assertEquals("Display name with \"quoted\" text, and comma", reimported.getDisplayName());
+    assertEquals("<p>Description with \"quotes\" and, commas</p>", reimported.getDescription());
+  }
+
+  private static void assertImportedRows(String resultJson, int rows) {
+    CsvImportResult result = JsonUtils.readValue(resultJson, CsvImportResult.class);
+    assertEquals(ApiStatus.SUCCESS, result.getStatus(), result.getImportResultsCsv());
+    assertEquals(rows, result.getNumberOfRowsPassed(), result.getImportResultsCsv());
   }
 
   /** Invalid glossaryStatus values must still surface as a clear validation failure. */

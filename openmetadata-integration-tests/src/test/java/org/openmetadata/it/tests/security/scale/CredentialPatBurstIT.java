@@ -37,12 +37,12 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bench.BenchmarkMetrics;
 import org.openmetadata.it.bootstrap.ForkedServerNode;
 import org.openmetadata.it.bootstrap.ForkedServerNode.Settings;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.tests.CredentialFixtures;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.auth.PersonalAccessToken;
@@ -64,8 +64,7 @@ import org.openmetadata.service.security.credentials.CredentialSourceTestSupport
  * it unless A saturates. The busiest of A with the load generator (one JVM), B, and the database
  * container is reported with its cores. Three repetitions give the spread.
  */
-@Tag("scale")
-@Isolated
+@Tag(TestLane.SCALE)
 @ExtendWith(TestNamespaceExtension.class)
 class CredentialPatBurstIT {
   private static final int OWNERS = 100;

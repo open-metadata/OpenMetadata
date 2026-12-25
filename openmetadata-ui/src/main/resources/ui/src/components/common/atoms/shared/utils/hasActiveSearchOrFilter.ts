@@ -14,12 +14,16 @@
 import { UrlState } from '../types';
 
 export const hasActiveSearchOrFilter = (urlState: UrlState): boolean => {
-  const { searchQuery, filters } = urlState;
+  const { searchQuery, filters, customPropertyFilter } = urlState;
   const hasActiveFilters =
     filters &&
     Object.values(filters).some(
       (values) => Array.isArray(values) && values.length > 0
     );
 
-  return Boolean(searchQuery?.trim()) || Boolean(hasActiveFilters);
+  return (
+    Boolean(searchQuery?.trim()) ||
+    Boolean(hasActiveFilters) ||
+    Boolean(customPropertyFilter)
+  );
 };

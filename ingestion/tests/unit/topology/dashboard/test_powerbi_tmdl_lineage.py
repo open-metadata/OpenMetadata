@@ -213,7 +213,7 @@ class TestTmdlEndToEndLineage:
 
         captured_queries: list[str] = []
 
-        def _fake_search(entity_type, fqn_search_string):
+        def _fake_search(entity_type, fqn_search_string, fetch_multiple_entities: bool = False):
             captured_queries.append(fqn_search_string)
             if (
                 "PROD_DW" in fqn_search_string
@@ -352,8 +352,8 @@ class TestTmdlEndToEndLineage:
             "test_db.gcp-prod.marketing.events": bq_table,
             "test_db.LAKEHOUSE_PROD.gold.daily_metrics": dbx_table,
         }
-        mock_metadata.search_in_any_service.side_effect = lambda entity_type, fqn_search_string: tables_by_fqn.get(
-            fqn_search_string
+        mock_metadata.search_in_any_service.side_effect = (
+            lambda entity_type, fqn_search_string, fetch_multiple_entities=False: tables_by_fqn.get(fqn_search_string)
         )
 
         results = list(
@@ -566,7 +566,7 @@ class TestSchemaMatchingPrecedence:
 
         captured_queries: list[str] = []
 
-        def _fake_search(entity_type, fqn_search_string):
+        def _fake_search(entity_type, fqn_search_string, fetch_multiple_entities: bool = False):
             captured_queries.append(fqn_search_string)
             return db_table if fqn_search_string == "test_db.PROD_DW.ANALYTICS.FACT_NATIVE" else None
 

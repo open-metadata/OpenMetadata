@@ -208,6 +208,7 @@ export const ConnectionConditionModal: React.FC<
         <div className="tw:h-4 tw:w-px tw:bg-border-secondary tw:ml-3 tw:mb-0.5" />
 
         <Select
+          aria-label={t('label.condition')}
           data-testid="condition-select-dropdown"
           value={conditions[0]?.value || defaultValue}
           onChange={(key) => {

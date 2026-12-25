@@ -148,20 +148,6 @@ jest.mock('@openmetadata/ui-core-components', () => {
 
   return {
     ...jest.requireActual('@openmetadata/ui-core-components'),
-    EmptyPlaceholder: ({
-      title,
-      description,
-      'data-testid': testId = 'empty-placeholder',
-    }: {
-      'data-testid'?: string;
-      title?: React.ReactNode;
-      description?: React.ReactNode;
-    }) => (
-      <div data-testid={testId}>
-        <span>{title}</span>
-        <span>{description}</span>
-      </div>
-    ),
     Skeleton: jest
       .fn()
       .mockImplementation(() => <div data-testid="skeleton" />),
@@ -452,6 +438,7 @@ describe('IncidentManagerPage', () => {
       offset: 0,
       latest: true,
       include: 'non-deleted',
+      includePermissions: true,
       originEntityFQN: undefined,
       domain: undefined,
     });
@@ -494,6 +481,49 @@ describe('IncidentManagerPage', () => {
     expect(require('react-router-dom').useNavigate()).toHaveBeenCalledWith(
       { search: 'testCaseFQN=test_case_1&currentPage=1' },
       { replace: true }
+    );
+  });
+
+  it('should show loading instead of the previous test cases while a search is pending', async () => {
+    const mockSearchQuery = require('../../rest/searchAPI').searchQuery;
+    mockSearchQuery.mockResolvedValue({
+      hits: {
+        hits: [
+          {
+            _source: {
+              fullyQualifiedName: 'test_case_1',
+              name: 'test_case_1',
+              entityType: 'testCase',
+            },
+          },
+        ],
+      },
+    });
+
+    await act(async () => {
+      render(<IncidentManager />);
+    });
+
+    await act(async () => {
+      fireEvent.click(await screen.findByTestId('test-case-select'));
+    });
+
+    expect(await screen.findByTestId('test_case_1')).toBeInTheDocument();
+
+    const callsBeforeSearch = mockSearchQuery.mock.calls.length;
+    fireEvent.change(screen.getByTestId('search-input'), {
+      target: { value: 'orders' },
+    });
+
+    // Before the debounce fires, so a stale test case cannot be picked.
+    expect(mockSearchQuery).toHaveBeenCalledTimes(callsBeforeSearch);
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(screen.queryByTestId('test_case_1')).not.toBeInTheDocument();
+
+    expect(await screen.findByTestId('test_case_1')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(mockSearchQuery).toHaveBeenLastCalledWith(
+      expect.objectContaining({ query: 'orders' })
     );
   });
 
@@ -719,6 +749,7 @@ describe('IncidentManagerPage', () => {
       offset: 0,
       startTs: 1709556624254,
       include: 'non-deleted',
+      includePermissions: true,
       domain: undefined,
       originEntityFQN: undefined,
     });
@@ -746,6 +777,7 @@ describe('IncidentManagerPage', () => {
       offset: 0,
       startTs: 1709556624254,
       include: 'deleted',
+      includePermissions: true,
       domain: undefined,
       originEntityFQN: undefined,
     });
@@ -889,6 +921,77 @@ describe('IncidentManagerPage', () => {
     );
   });
 
+  describe('empty list', () => {
+    beforeEach(() => {
+      (getListTestCaseIncidentStatusFromSearch as jest.Mock).mockResolvedValue({
+        data: [],
+        paging: { total: 0 },
+      });
+    });
+
+    const renderEmptyListAt = async (params: Record<string, unknown>) => {
+      const navigate = jest.fn();
+      require('react-router-dom').useNavigate.mockReturnValue(navigate);
+      require('../../hooks/useCustomLocation/useCustomLocation').mockReturnValue(
+        { search: QueryString.stringify(params) }
+      );
+      await act(async () => {
+        render(<IncidentManager />);
+      });
+
+      return {
+        navigate,
+        placeholder: within(await screen.findByTestId('empty-placeholder')),
+      };
+    };
+
+    it.each([
+      ['status', { testCaseResolutionStatusType: 'Resolved' }],
+      ['assignee', { assignee: 'user1' }],
+      ['test case', { testCaseFQN: 'test_case_1' }],
+      ['date range', { startTs: 1709510400000, endTs: 1710115199999 }],
+    ])(
+      'says the %s filter matched nothing and offers to clear it',
+      async (_, params) => {
+        const { navigate, placeholder } = await renderEmptyListAt(params);
+
+        expect(
+          placeholder.getByText('label.no-result-for-these-filter-plural')
+        ).toBeInTheDocument();
+        expect(
+          placeholder.queryByText('message.no-active-incidents')
+        ).not.toBeInTheDocument();
+
+        await act(async () => {
+          fireEvent.click(
+            placeholder.getByRole('button', {
+              name: 'label.clear-filter-plural',
+            })
+          );
+        });
+
+        expect(navigate).toHaveBeenCalledWith(
+          { search: '' },
+          { replace: true }
+        );
+      }
+    );
+
+    // The date field only picks the timestamp a range applies to, so without a
+    // range the list is still unfiltered.
+    it.each([
+      ['no filter is set', {}],
+      ['only the date field is changed', { dateField: 'updatedAt' }],
+    ])('says there are no active incidents when %s', async (_, params) => {
+      const { placeholder } = await renderEmptyListAt(params);
+
+      expect(
+        placeholder.getByText('message.no-active-incidents')
+      ).toBeInTheDocument();
+      expect(placeholder.queryByRole('button')).not.toBeInTheDocument();
+    });
+  });
+
   it('should fetch incidents with dateField from URL params', async () => {
     const mockUseCustomLocation = require('../../hooks/useCustomLocation/useCustomLocation');
     mockUseCustomLocation.mockImplementation(() => ({
@@ -913,6 +1016,7 @@ describe('IncidentManagerPage', () => {
       startTs: 1709556624254,
       dateField: 'updatedAt',
       include: 'non-deleted',
+      includePermissions: true,
       domain: undefined,
       originEntityFQN: undefined,
     });

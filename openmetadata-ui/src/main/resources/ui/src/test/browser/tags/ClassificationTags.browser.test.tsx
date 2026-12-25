@@ -13,13 +13,17 @@
 
 /**
  * A classification's tags table: each tag's enable/disable switch, which a
- * role without EditAll, or a disabled classification, cannot use; and the Add
+ * role without EditAll, or a disabled classification, cannot use, and which
+ * leaves the table on the page it was used on; and the Add
  * Tag form, whose domain lands in the create request. That the server keeps
  * the domain and the disabled flag is TagResourceIT's job.
  */
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { PAGE_SIZE_BASE } from '../../../constants/constants';
 import { DOMAINS } from '../fixtures/domains';
+import { many } from '../fixtures/entities';
+import { encodeCursor } from '../fixtures/paging';
 import { ADMIN, DATA_CONSUMER, Persona } from '../fixtures/personas';
 import { networkIdle } from '../network';
 import { renderApp } from '../renderWithApp';
@@ -61,6 +65,53 @@ describe('Classification tags', suiteTimeout(150_000), () => {
         [{ op: 'replace', path: '/disabled', value: true }],
         [{ op: 'replace', path: '/disabled', value: false }],
       ]);
+  });
+
+  test('a tag switched on page 2 keeps the table on page 2', async () => {
+    const tags = many(PAGE_SIZE_BASE + 1, (i) =>
+      tagOf(CLASSIFICATION, `PwPagedTag${i}`, i)
+    );
+    const pageTwoTag = tags[PAGE_SIZE_BASE];
+    const { patches, tagLists } = serveClassificationPage(
+      ADMIN,
+      CLASSIFICATION,
+      tags
+    );
+    await renderApp(`/tags/${CLASSIFICATION.name}`, ADMIN.user);
+
+    await expect
+      .element(page.getByTestId(`tag-disable-toggle-${tags[0].name}`), {
+        timeout: scaled(60_000),
+      })
+      .toBeVisible();
+
+    await userEvent.click(page.getByTestId('next'));
+    const toggle = page
+      .getByTestId(`tag-disable-toggle-${pageTwoTag.name}`)
+      .getByRole('switch');
+
+    await expect.element(toggle).toBeChecked();
+    await expect
+      .element(page.getByTestId('page-indicator'))
+      .toHaveTextContent('Page 2 of 2');
+
+    const listedBefore = tagLists.length;
+    await userEvent.click(
+      page.getByTestId(`tag-disable-toggle-${pageTwoTag.name}`)
+    );
+
+    await expect.poll(() => patches).toHaveLength(1);
+    // The refresh after the PATCH asks for page 2 again, not page 1
+    await expect
+      .poll(() => tagLists.slice(listedBefore).map((q) => q.get('after')))
+      .toEqual([encodeCursor(PAGE_SIZE_BASE)]);
+    await expect.element(toggle).not.toBeChecked();
+    await expect
+      .element(page.getByTestId('page-indicator'))
+      .toHaveTextContent('Page 2 of 2');
+    await expect
+      .element(page.getByTestId(`tag-disable-toggle-${tags[0].name}`))
+      .not.toBeInTheDocument();
   });
 
   test('a disabled classification disables its tags’ switches', async () => {
@@ -121,7 +172,7 @@ describe('Classification tags', suiteTimeout(150_000), () => {
       page.getByRole('option', { name: domain.displayName ?? domain.name })
     );
     // The autocomplete keeps its listbox open on a pick; close it first.
-    await userEvent.click(page.getByTestId('drawer-heading'));
+    await userEvent.click(page.getByTestId('form-heading'));
 
     await expect.element(page.getByRole('listbox')).not.toBeInTheDocument();
 

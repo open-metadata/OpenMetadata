@@ -23,6 +23,7 @@ from sqlalchemy import Column
 
 from metadata.generated.schema.entity.data.table import TableData
 from metadata.generated.schema.tests.customMetric import CustomMetric
+from metadata.ingestion.ometa.utils import model_str
 from metadata.profiler.adaptors.factory import factory
 from metadata.profiler.adaptors.nosql_adaptor import NoSQLAdaptor
 from metadata.profiler.api.models import ThreadPoolMetrics
@@ -94,7 +95,7 @@ class NoSQLProfilerInterface(ProfilerInterface):
         *args,
         **kwargs,
     ):
-        return None
+        logger.debug("Query metrics are not supported for NoSQL tables")
 
     def _compute_window_metrics(
         self,
@@ -103,7 +104,7 @@ class NoSQLProfilerInterface(ProfilerInterface):
         *args,
         **kwargs,
     ):
-        return None
+        logger.debug("Window metrics are not supported for NoSQL tables")
 
     def _compute_system_metrics(
         self,
@@ -112,10 +113,15 @@ class NoSQLProfilerInterface(ProfilerInterface):
         *args,
         **kwargs,
     ):
-        return None
+        logger.debug("System metrics are not supported for NoSQL tables")
 
     def _compute_custom_metrics(self, metrics: list[CustomMetric], runner, *args, **kwargs):
-        return None
+        for metric in metrics:
+            logger.warning(
+                "Custom metric %s is not supported for NoSQL table %s",
+                model_str(metric.name),
+                model_str(self.table.fullyQualifiedName or self.table.name),
+            )
 
     def compute_metrics(
         self,
@@ -171,11 +177,7 @@ class NoSQLProfilerInterface(ProfilerInterface):
             if profile:
                 if metric_type == MetricTypes.Table.value:
                     profile_results["table"].update(profile)
-                if metric_type == MetricTypes.System.value:
-                    profile_results["system"] = profile
-                elif metric_type == MetricTypes.Custom.value and column is None:
-                    profile_results["table"].update(profile)
-                else:
+                elif column is not None:
                     profile_results["columns"][column].update(
                         {
                             "name": column,

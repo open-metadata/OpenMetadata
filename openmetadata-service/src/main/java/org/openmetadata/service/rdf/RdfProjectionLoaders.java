@@ -26,7 +26,9 @@ import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.cache.EntityCacheBypass;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipObject;
+import org.openmetadata.service.util.FreshReadScope;
 import org.openmetadata.service.util.LikeEscape;
 
 /**
@@ -121,24 +123,35 @@ record RdfProjectionLoaders(
     RdfUpdater.refreshEntities(testCases);
   }
 
-  /** Reads entities with {@code loader} and loads their latest quality evidence onto them. */
+  /**
+   * Reads entities with {@code loader} and loads their latest quality evidence onto them, all from
+   * the database. A delete of a team or a user is applied ahead of older refreshes of the assets
+   * they own and leaves those assets' read bundles in Redis, so a cached read would put the deleted
+   * owner's edge back (ADR:2026-12-22-team-membership-graph-writes-have-their-own-lane).
+   */
   static BiFunction<String, UUID, EntityInterface<?>> withQualityEvidence(
       final BiFunction<String, UUID, EntityInterface<?>> loader,
       final RdfQualityEvidence evidence) {
     return (entityType, entityId) -> {
-      final EntityInterface<?> entity = loader.apply(entityType, entityId);
-      evidence.attach(entityType, List.of(entity));
-      return entity;
+      try (FreshReadScope.Handle freshRead = FreshReadScope.enter();
+          EntityCacheBypass.Handle cacheBypass = EntityCacheBypass.skip()) {
+        final EntityInterface<?> entity = loader.apply(entityType, entityId);
+        evidence.attach(entityType, List.of(entity));
+        return entity;
+      }
     };
   }
 
   private static EntityInterface<?> loadEntity(final String entityType, final UUID entityId) {
-    return Entity.getEntity(
-        entityType,
-        entityId,
-        String.join(",", RdfIndexingFields.forEntityType(entityType)),
-        Include.NON_DELETED,
-        false);
+    // A replay can run before the write that queued it has evicted the shared cache.
+    try (EntityCacheBypass.Handle ignored = EntityCacheBypass.skip()) {
+      return Entity.getEntity(
+          entityType,
+          entityId,
+          String.join(",", RdfIndexingFields.forEntityType(entityType)),
+          Include.NON_DELETED,
+          false);
+    }
   }
 
   private static Optional<StoredLineageEdge> loadLineageDetails(

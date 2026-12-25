@@ -98,7 +98,7 @@ const KeyColumnsField = ({
   const { contains } = useFilter({ sensitivity: 'base' });
 
   return (
-    <div className="table-constraint-form-container tw:relative tw:mb-5 tw:rounded-[10px] tw:border tw:border-secondary tw:bg-secondary tw:p-5 tw:last:mb-0">
+    <div className="tw:relative tw:mb-5 tw:rounded-xl tw:border tw:border-secondary tw:bg-secondary tw:p-5 tw:last:mb-0">
       <FormField control={form.control} name={name}>
         {({ field }) => {
           const values = field.value ?? [];
@@ -138,6 +138,7 @@ interface ForeignKeyRowProps {
   columnItems: SelectItem[];
   relationshipItems: SelectItem[];
   relatedColumns: SelectItem[];
+  isSearching: boolean;
   onSearch: (text: string) => void;
   onRemove: (index: number) => void;
 }
@@ -148,6 +149,7 @@ const ForeignKeyRow = ({
   columnItems,
   relationshipItems,
   relatedColumns,
+  isSearching,
   onSearch,
   onRemove,
 }: ForeignKeyRowProps) => {
@@ -167,7 +169,7 @@ const ForeignKeyRow = ({
   });
 
   return (
-    <div className="table-constraint-form-container tw:relative tw:mb-5 tw:rounded-[10px] tw:border tw:border-secondary tw:bg-secondary tw:p-5 tw:last:mb-0 tw:flex tw:flex-col tw:gap-4">
+    <div className="tw:relative tw:mb-5 tw:rounded-xl tw:border tw:border-secondary tw:bg-secondary tw:p-5 tw:last:mb-0 tw:flex tw:flex-col tw:gap-4">
       <FormField
         control={form.control}
         name={`foreignConstraints.${index}.columns`}
@@ -223,8 +225,10 @@ const ForeignKeyRow = ({
             // Results arrive after typing; keep the popup open meanwhile.
             allowsEmptyCollection
             data-testid={`${index}-related-column-select`}
+            entityLabel={t('label.column-plural')}
             hint={fieldState.error?.message}
             isInvalid={fieldState.invalid}
+            isLoading={isSearching}
             items={
               field.value &&
               !relatedColumns.some((column) => column.id === field.value)
@@ -285,6 +289,7 @@ const TableConstraintsModal = ({
   });
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [relatedColumns, setRelatedColumns] = useState<SelectItem[]>([]);
+  const [isSearchingColumns, setIsSearchingColumns] = useState(false);
   const constraintType = form.watch('constraintType');
 
   const columnItems = useMemo(
@@ -345,6 +350,8 @@ const TableConstraintsModal = ({
             entity: t('label.suggestion-lowercase-plural'),
           })
         );
+      } finally {
+        setIsSearchingColumns(false);
       }
     },
     [tableDetails?.service?.name, t]
@@ -356,6 +363,11 @@ const TableConstraintsModal = ({
   );
 
   useEffect(() => () => debounceFetcher.cancel(), [debounceFetcher]);
+
+  const handleRelatedColumnSearch = (text: string) => {
+    setIsSearchingColumns(true);
+    debounceFetcher(text);
+  };
 
   useEffect(() => {
     form.reset(toConstraintFormValues(constraint));
@@ -423,11 +435,12 @@ const TableConstraintsModal = ({
           columnItems={columnItems}
           form={form}
           index={index}
+          isSearching={isSearchingColumns}
           key={item.id}
           relatedColumns={relatedColumns}
           relationshipItems={relationshipItems}
           onRemove={remove}
-          onSearch={debounceFetcher}
+          onSearch={handleRelatedColumnSearch}
         />
       ))}
       <Button
@@ -469,7 +482,7 @@ const TableConstraintsModal = ({
       })}
       onCancel={onClose}>
       <HookForm
-        className="table-constraint-form tw:flex tw:flex-col tw:gap-4"
+        className="tw:flex tw:flex-col tw:gap-4"
         form={form}
         onSubmit={form.handleSubmit(handleSubmit)}>
         <FormField control={form.control} name="constraintType">

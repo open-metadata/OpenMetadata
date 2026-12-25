@@ -23,6 +23,7 @@ import { Paging } from '../generated/type/paging';
 import { ListParams } from '../interface/API.interface';
 import { QueryVote } from '../interface/entity/vote.interface';
 import { ServicePageData } from '../interface/platform/service.interface';
+import type { NameSortParams } from '../utils/EntitySortUtils';
 import { getEncodedFqn } from '../utils/StringUtils';
 import APIClient from './axiosClient';
 
@@ -63,7 +64,7 @@ export const getMlModelByFQN = async (fqn: string, params?: ListParams) => {
 export const getMlModels = async (
   service: string,
   fields: string,
-  paging?: PagingWithoutTotal,
+  paging?: PagingWithoutTotal & NameSortParams,
   include: Include = Include.NonDeleted
 ) => {
   const response = await APIClient.get<{

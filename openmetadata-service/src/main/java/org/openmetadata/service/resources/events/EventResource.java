@@ -33,11 +33,13 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
 import java.util.List;
+import java.util.function.UnaryOperator;
 import lombok.Getter;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.Entity.EntityList;
+import org.openmetadata.service.glossary.GlossaryTermPropertyVisibility;
 import org.openmetadata.service.jdbi3.ChangeEventRepository;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.security.Authorizer;
@@ -54,6 +56,7 @@ import org.openmetadata.service.util.RestUtil;
 public class EventResource {
   @Getter private final ChangeEventRepository repository;
   private final Authorizer authorizer;
+  private final ChangeEventVisibility visibility;
 
   public static class EventList extends ResultList<ChangeEvent> {
 
@@ -66,8 +69,14 @@ public class EventResource {
   }
 
   public EventResource(Authorizer authorizer) {
-    this.repository = Entity.getChangeEventRepository();
+    this(authorizer, Entity.getChangeEventRepository(), new ChangeEventVisibility(authorizer));
+  }
+
+  EventResource(
+      Authorizer authorizer, ChangeEventRepository repository, ChangeEventVisibility visibility) {
     this.authorizer = authorizer;
+    this.repository = repository;
+    this.visibility = visibility;
   }
 
   @GET
@@ -77,7 +86,9 @@ public class EventResource {
       summary = "Get change events",
       description =
           "Get change events within a time range, one page at a time. Use `limit` to set the page "
-              + "size and `after` to fetch the next page.",
+              + "size and `after` to fetch the next page. A caller whose view is restricted gets "
+              + "only the events it may view, so a page can be short or empty while "
+              + "`paging.after` is set: keep paging with `after` until it is empty.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -152,23 +163,32 @@ public class EventResource {
               schema = @Schema(type = "string"))
           @QueryParam("after")
           String after) {
-    // Events carry the full before and after body of every changed entity, across all entities.
+    // Admins read the stream as stored; any other bot gets the events of entities it may view,
+    // checked only for types one of its rules could refuse (e.g. a domain-only role).
     authorizer.authorizeAdminOrBot(securityContext);
-    List<String> entityCreatedList = EntityList.getEntityList("entityCreated", entityCreated);
-    List<String> entityUpdatedList = EntityList.getEntityList("entityUpdated", entityUpdated);
-    List<String> entityRestoredList = EntityList.getEntityList("entityRestored", entityRestored);
-    List<String> entityDeletedList = EntityList.getEntityList("entityDeleted", entityDeleted);
+    ChangeEventRepository.Query query =
+        new ChangeEventRepository.Query(
+            timestamp,
+            endTs <= 0 ? Long.MAX_VALUE : endTs,
+            EntityList.getEntityList("entityCreated", entityCreated),
+            EntityList.getEntityList("entityUpdated", entityUpdated),
+            EntityList.getEntityList("entityRestored", entityRestored),
+            EntityList.getEntityList("entityDeleted", entityDeleted),
+            decodeAfterOffset(after),
+            limitParam);
+    UnaryOperator<List<ChangeEvent>> filter =
+        visibility.isAdmin(securityContext)
+            ? null
+            : batch -> visibility.filter(securityContext, batch);
+    ResultList<ChangeEvent> events = repository.list(query, filter);
+    // An event records what its write stored; a bot reads it as it would read the entity.
+    GlossaryTermPropertyVisibility.eventRedaction(authorizer, securityContext)
+        .ifPresent(redaction -> events.setData(events.getData().stream().map(redaction).toList()));
+    return events;
+  }
+
+  private static long decodeAfterOffset(String after) {
     String decodedCursor = RestUtil.decodeCursor(after);
-    long afterOffset = decodedCursor == null ? 0 : Long.parseLong(decodedCursor);
-    long upperBound = endTs <= 0 ? Long.MAX_VALUE : endTs;
-    return repository.list(
-        timestamp,
-        upperBound,
-        entityCreatedList,
-        entityUpdatedList,
-        entityRestoredList,
-        entityDeletedList,
-        afterOffset,
-        limitParam);
+    return decodedCursor == null ? 0 : Long.parseLong(decodedCursor);
   }
 }

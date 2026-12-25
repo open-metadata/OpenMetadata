@@ -371,6 +371,24 @@ describe('Knowledge Card', () => {
     expect(screen.getByTestId('delete-quick-link-btn')).toBeInTheDocument();
   });
 
+  it('keeps the owner and quick link actions outside the card link', async () => {
+    render(
+      <KnowledgeCard {...mockProps} knowledgeItem={QUICK_LINK_MOCK_DATA} />,
+      { wrapper: MemoryRouter }
+    );
+
+    const link = screen.getByTestId('knowledge-link');
+
+    expect(link).not.toContainElement(
+      await screen.findByTestId('edit-quick-link-btn')
+    );
+    expect(link).not.toContainElement(
+      screen.getByTestId('delete-quick-link-btn')
+    );
+    expect(link).not.toContainElement(screen.getByTestId('owner-name'));
+    expect(link).toHaveTextContent(QUICK_LINK_MOCK_DATA.displayName ?? '');
+  });
+
   it('should open the quick link form modal on edit click', async () => {
     render(
       <KnowledgeCard {...mockProps} knowledgeItem={QUICK_LINK_MOCK_DATA} />,
@@ -393,16 +411,16 @@ describe('Knowledge Card', () => {
     expect(screen.getByTestId('delete-widget-modal')).toBeInTheDocument();
   });
 
-  it('should render the link with target _blank for quick links', () => {
+  it('should open quick links in a new tab without an opener', () => {
     render(
       <KnowledgeCard {...mockProps} knowledgeItem={QUICK_LINK_MOCK_DATA} />,
       { wrapper: MemoryRouter }
     );
 
-    expect(screen.getByTestId('knowledge-link')).toHaveAttribute(
-      'target',
-      '_blank'
-    );
+    const link = screen.getByTestId('knowledge-link');
+
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
   });
 
   it('should neutralise a javascript: quick link url (XSS guard)', () => {

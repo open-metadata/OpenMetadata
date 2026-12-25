@@ -12,7 +12,8 @@
  */
 
 import { AxiosError } from 'axios';
-import { get, isString } from 'lodash';
+import { get, isNil, isString } from 'lodash';
+import { NO_DATA_PLACEHOLDER } from '../constants/constants';
 import { VALIDATE_ESCAPE_START_END_REGEX } from '../constants/regex.constants';
 import { ClientErrors } from '../enums/Axios.enum';
 import i18n from './i18next/LocalUtil';
@@ -197,9 +198,11 @@ export const isValidJSONString = (data?: string): boolean => {
   return false;
 };
 
-export const bytesToSize = (bytes: number) => {
+export const bytesToSize = (bytes?: number | null) => {
   const sizes = ['Bytes', 'KB', 'MB', 'GB', 'TB'];
-  if (bytes === 0) {
+  if (isNil(bytes)) {
+    return NO_DATA_PLACEHOLDER;
+  } else if (bytes === 0) {
     return `${bytes} ${sizes[0]}`;
   } else if (bytes < 0) {
     return `N/A`;
@@ -481,3 +484,18 @@ export function removeAttachmentsWithoutUrl(htmlString: string): string {
 
   return doc.body.innerHTML;
 }
+
+/**
+ * React keys for a list whose values can repeat and carry no id: a repeated
+ * value gets its occurrence number, so the key still comes from the data.
+ */
+export const toUniqueKeys = (values: string[]): string[] => {
+  const occurrences = new Map<string, number>();
+
+  return values.map((value) => {
+    const occurrence = (occurrences.get(value) ?? 0) + 1;
+    occurrences.set(value, occurrence);
+
+    return occurrence === 1 ? value : `${value}\u0000${occurrence}`;
+  });
+};

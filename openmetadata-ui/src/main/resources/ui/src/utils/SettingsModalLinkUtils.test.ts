@@ -175,6 +175,12 @@ describe('settingsPathToHash', () => {
     ],
     ['/settings/preferences', 'platform-settings'],
     ['/settings/preferences/appearance', 'platform-settings/theme'],
+    ['/settings/preferences/metrics', 'platform-settings/metrics'],
+    [
+      '/settings/preferences/search-settings/metrics',
+      'platform-settings/search/metrics',
+    ],
+    ['/settings/customProperties/metrics', 'custom-properties/metric'],
     ['/settings/preferences/search-settings', 'platform-settings/search'],
     [
       '/settings/preferences/search-settings/tables',
@@ -682,6 +688,16 @@ describe('user page links', () => {
     globalThis.history.replaceState(null, '', '/x?a=1');
 
     expect(getSettingsLink(getUserPath('alice', tab))).toBe(`?a=1#${hash}`);
+  });
+
+  it('opens a task-about-user link (activity feed › tasks) on the Tasks tab', () => {
+    useAppModeStore.getState().setMode(AI_APP_MODE);
+
+    expect(
+      getSettingsLink(
+        getUserPath('alice', EntityTabs.ACTIVITY_FEED, EntityTabs.TASKS)
+      )
+    ).toBe('#members/user/alice/tasks');
   });
 
   it.each(['john.doe', 'a b', '100%', 'x/y', 'why?', 'u#1'])(

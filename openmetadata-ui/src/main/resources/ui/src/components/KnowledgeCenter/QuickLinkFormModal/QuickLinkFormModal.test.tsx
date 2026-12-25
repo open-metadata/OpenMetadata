@@ -162,7 +162,13 @@ jest.mock('@openmetadata/ui-core-components', () => {
         return <RegisteredInput />;
       }
 
-      return <div data-testid={testId ?? name} />;
+      return (
+        <div
+          data-entity-label={fieldProps.entityLabel as string | undefined}
+          data-loading={String(Boolean(fieldProps.isLoading))}
+          data-testid={testId ?? name}
+        />
+      );
     },
     Modal: ({ children }: { children: ReactNode }) => (
       <div data-testid="modal">{children}</div>
@@ -246,6 +252,17 @@ jest.mock('rest/searchAPI', () => ({
     .mockResolvedValue({ hits: { hits: [], total: { value: 0 } } }),
 }));
 
+let mockAssetPickerFetching = false;
+
+jest.mock('../../../hooks/useSearchPicker', () => ({
+  useSearchPicker: () => ({
+    isFetching: mockAssetPickerFetching,
+    onFocus: jest.fn(),
+    onSearchChange: jest.fn(),
+    options: [],
+  }),
+}));
+
 jest.mock('rest/knowledgeCenterAPI', () => ({
   getKnowledgePageByFqn: jest.fn(),
   patchKnowledgePage: jest.fn(),
@@ -273,6 +290,23 @@ const mockProps: QuickLinkFormModalProps = {
 describe('QuickLinkFormModal', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockAssetPickerFetching = false;
+  });
+
+  it('shows loading in the data asset picker while its search runs', async () => {
+    mockAssetPickerFetching = true;
+
+    await act(async () => {
+      render(<QuickLinkFormModal {...mockProps} />);
+    });
+
+    const field = screen.getByTestId('related-entities-container');
+
+    expect(field).toHaveAttribute('data-loading', 'true');
+    expect(field).toHaveAttribute(
+      'data-entity-label',
+      'label.data-asset-plural'
+    );
   });
 
   // Task 8 Batch 2 review, Finding 2: explicit-deny-wins wiring coverage — verifies

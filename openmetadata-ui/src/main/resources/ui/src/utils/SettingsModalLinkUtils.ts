@@ -26,6 +26,7 @@ import {
   GlobalSettingOptions,
   GlobalSettingsMenuCategory,
 } from '../constants/GlobalSettings.constants';
+import { EntityTabs } from '../enums/entity.enum';
 import { useAppModeStore } from '../hooks/useAppMode';
 import { isAppModeSessionActive } from './appModeSession';
 import { isDev } from './EnvironmentUtils';
@@ -91,6 +92,7 @@ const PREFERENCE_PAGES: Record<string, string> = {
   [GlobalSettingOptions.OM_URL_CONFIG]: 'brand-url',
   [GlobalSettingOptions.DATA_ASSET_RULES]: 'data-asset-rules',
   [GlobalSettingOptions.LEARNING_RESOURCES]: 'learning-resources',
+  [GlobalSettingOptions.METRICS]: 'metrics',
   [GlobalSettingOptions.APP_MODE]: 'app-mode',
   [GlobalSettingOptions.TIME_FORMAT]: 'time-format',
 };
@@ -121,12 +123,16 @@ const USER_PAGE_TABS: Record<string, UserDetailTab> = {
 // `/users/password/reset` and `/users/registrationConfirmation` are auth pages.
 const AUTH_USER_PATHS = new Set(['password', 'registrationConfirmation']);
 
-const mapUser: HashMapper = ([name, tab]) =>
+// `/users/<name>/activity_feed/tasks` (a task about a user) opens the Tasks tab.
+const mapUser: HashMapper = ([name, tab, subTab]) =>
   name && !AUTH_USER_PATHS.has(name)
     ? `members/${membersViewToSubPath({
         type: 'user-detail',
         name: decode(name),
-        tab: (tab && lookup(USER_PAGE_TABS, tab)) || 'overview',
+        tab:
+          subTab === EntityTabs.TASKS
+            ? 'tasks'
+            : (tab && lookup(USER_PAGE_TABS, tab)) || 'overview',
       })}`
     : undefined;
 

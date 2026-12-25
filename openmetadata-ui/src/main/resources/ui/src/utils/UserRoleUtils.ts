@@ -34,3 +34,19 @@ export const getUserRoleRefs = (
     : []),
   ...(user.roles ?? []),
 ];
+
+// What a read-only list shows: every role the user holds, the roles inherited
+// from their teams after their own, each role once. Editors and exports keep
+// getUserRoleRefs, since inherited roles are not the user's to change.
+export const getUserEffectiveRoleRefs = (
+  user: Pick<User, 'roles' | 'isAdmin' | 'inheritedRoles'>,
+  adminLabel: string
+): EntityReference[] => {
+  const own = getUserRoleRefs(user, adminLabel);
+  const ownIds = new Set(own.map((role) => role.id));
+
+  return [
+    ...own,
+    ...(user.inheritedRoles ?? []).filter((role) => !ownIds.has(role.id)),
+  ];
+};

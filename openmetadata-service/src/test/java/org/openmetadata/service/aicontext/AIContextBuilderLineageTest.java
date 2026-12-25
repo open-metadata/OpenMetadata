@@ -43,7 +43,6 @@ import org.openmetadata.schema.type.aicontext.LineageEdgeContext;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.LineageRepository;
 import org.openmetadata.service.jdbi3.TableRepository;
-import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
@@ -68,8 +67,6 @@ class AIContextBuilderLineageTest {
   void setup() {
     entityMock = mockStatic(Entity.class);
     defaultAuthorizerMock = mockStatic(DefaultAuthorizer.class);
-    // LineageRepository reads Entity.getSearchRepository() when the class initializes.
-    entityMock.when(Entity::getSearchRepository).thenReturn(mock(SearchRepository.class));
     TableRepository tableRepository = tableRepository();
     entityMock.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(tableRepository);
     authorizer = mock(Authorizer.class);

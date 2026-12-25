@@ -49,10 +49,6 @@ import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.openmetadata.schema.api.configuration.rdf.CustomOntology;
 import org.openmetadata.schema.api.configuration.rdf.CustomOntologyClass;
-import org.openmetadata.schema.api.configuration.rdf.InferenceMaterializationResult;
-import org.openmetadata.schema.api.configuration.rdf.InferenceRule;
-import org.openmetadata.schema.api.configuration.rdf.InferenceRuleList;
-import org.openmetadata.schema.api.configuration.rdf.InferenceRuleStatus;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.schema.api.data.RdfEntityDiff;
 import org.openmetadata.schema.api.rdf.AgentSparqlCompletenessStatus;
@@ -77,7 +73,7 @@ import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.agent.AgentSparqlAudit;
 import org.openmetadata.service.rdf.agent.AgentSparqlException;
 import org.openmetadata.service.rdf.extension.CustomOntologyRepository;
-import org.openmetadata.service.rdf.inference.InferenceRuleService;
+import org.openmetadata.service.rdf.storage.AccessFilterExactness;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
@@ -223,7 +219,11 @@ class RdfResourceTest {
     ArgumentCaptor<AccessScope> scope = ArgumentCaptor.forClass(AccessScope.class);
     when(repository.executeAssertedSparqlQuery(
             any(), eq("application/sparql-results+json"), scope.capture()))
-        .thenReturn("{\"head\":{\"vars\":[\"s\"]},\"results\":{\"bindings\":[]}}");
+        .thenAnswer(
+            read -> {
+              AccessFilterExactness.report(true);
+              return "{\"head\":{\"vars\":[\"s\"]},\"results\":{\"bindings\":[]}}";
+            });
 
     Response response;
     try (MockedStatic<DefaultAuthorizer> subjects = callerIs(securityContext, "alice")) {
@@ -480,33 +480,6 @@ class RdfResourceTest {
   }
 
   @Test
-  void inferenceRuleEndpointsUseTheSharedTypedService() {
-    final InferenceRuleService service = Mockito.mock(InferenceRuleService.class);
-    final InferenceRule rule = new InferenceRule().withName("custom-rule");
-    final InferenceRuleStatus status = new InferenceRuleStatus().withRule(rule);
-    final InferenceMaterializationResult materialization =
-        new InferenceMaterializationResult().withSuccessfulRules(1);
-    when(service.list()).thenReturn(List.of(status));
-    when(service.upsert("custom-rule", rule)).thenReturn(status);
-    when(service.materialize(true, "custom-rule")).thenReturn(materialization);
-    rdfResource = new RdfResource(authorizer, () -> null, null, service);
-
-    final InferenceRuleList listed =
-        (InferenceRuleList) rdfResource.listInferenceRules(securityContext).getEntity();
-    final Response saved = rdfResource.upsertInferenceRule(securityContext, "custom-rule", rule);
-    final Response materialized =
-        rdfResource.materializeInferenceRules(securityContext, true, "custom-rule");
-    final Response deleted = rdfResource.deleteInferenceRule(securityContext, "custom-rule");
-
-    assertEquals(List.of(status), listed.getRules());
-    assertEquals(status, saved.getEntity());
-    assertEquals(materialization, materialized.getEntity());
-    assertEquals(Response.Status.NO_CONTENT.getStatusCode(), deleted.getStatus());
-    verify(service).delete("custom-rule");
-    verify(authorizer, Mockito.times(4)).authorizeAdmin(securityContext);
-  }
-
-  @Test
   void customOntologyEndpointsPersistAndDeleteExtensions() {
     CustomOntologyRepository ontologyRepository = Mockito.mock(CustomOntologyRepository.class);
     String suffix = UUID.randomUUID().toString();
@@ -522,7 +495,7 @@ class RdfResourceTest {
     when(ontologyRepository.upsert(extension)).thenReturn(true);
     when(ontologyRepository.get(name)).thenReturn(Optional.of(extension), Optional.empty());
     when(ontologyRepository.delete(name)).thenReturn(true);
-    rdfResource = new RdfResource(authorizer, () -> null, null, null, ontologyRepository);
+    rdfResource = new RdfResource(authorizer, () -> null, null, ontologyRepository);
 
     Response created = rdfResource.upsertCustomOntologyExtension(securityContext, name, extension);
     Response fetched = rdfResource.getCustomOntologyExtension(securityContext, name);
