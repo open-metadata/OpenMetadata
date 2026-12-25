@@ -131,6 +131,19 @@ def test_databricks_history_bounds(runner: QueryRunner, window: SystemMetricsWin
         assert f"timestamp < timestamp_seconds({int(window.end.timestamp())})" in sql
 
 
+def test_databricks_names_cannot_break_out_of_the_history_query(runner: QueryRunner):
+    runner.schema_name = "it's"
+    runner.table_name = "orders`) WHERE 1=1 --\\"
+    DatabricksSystemMetricsComputer(runner.session, runner, "ware`house", WINDOWS[0]).get_system_metrics()
+    statements = [str(call.args[0]) for call in executed_commands(runner)]
+    assert len(statements) == 3
+    for sql in statements:
+        assert "FROM (DESCRIBE HISTORY `ware``house`.`it's`.`orders``) WHERE 1=1 --\\`)\n" in sql
+        assert "'ware`house' AS database,\n" in sql
+        assert "'it\\'s' AS schema,\n" in sql
+        assert "'orders`) WHERE 1=1 --\\\\' AS table\n" in sql
+
+
 @pytest.mark.parametrize("window", WINDOWS)
 def test_exasol_audit_bounds(runner: QueryRunner, window: SystemMetricsWindow):
     ExasolSystemMetricsComputer(runner.session, runner, window).get_system_metrics()
