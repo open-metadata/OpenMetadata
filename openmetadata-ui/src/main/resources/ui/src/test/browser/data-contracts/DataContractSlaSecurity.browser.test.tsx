@@ -17,7 +17,7 @@
  * the interval's validation, and a security policy with row filters plus the
  * SLA, added, shown, updated and removed. Real page, real editor; only the
  * network is mocked. What the server accepts and stores is
- * DataContractResourceIT#testMinuteRefreshFrequencyCreateReadAndPatch and
+ * DataContractWritesIT#testMinuteRefreshFrequencyCreateReadAndPatch and
  * #testInvalidRefreshIntervalIsRejectedByNativeRequests.
  */
 import { beforeEach, describe, expect, test } from 'vitest';

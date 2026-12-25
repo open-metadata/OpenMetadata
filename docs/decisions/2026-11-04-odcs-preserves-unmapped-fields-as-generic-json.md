@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-04 (initial), v2 2026-11-06 (quality-rule baselines), v3 2026-12-07 (root `domain` and `dataProduct` are export-owned)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** `ODCSGenericPreservationTest`, `DataContractResourceIT`
+- **Guard:** `ODCSGenericPreservationTest`, `DataContractOdcsImportIT`, `DataContractOdcsExportIT`
 - **Related:** [#33493](https://github.com/open-metadata/OpenMetadata/issues/33493), ADR:2026-11-03-odcs-io-follows-the-published-v3-1-0-schema
 
 ## Context
