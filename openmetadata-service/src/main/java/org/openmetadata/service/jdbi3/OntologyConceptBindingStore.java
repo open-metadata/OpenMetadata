@@ -152,6 +152,30 @@ public final class OntologyConceptBindingStore {
     return declared(dao.ontologyPropertyDAO(), ontologyId, iris);
   }
 
+  /** All live object properties of one ontology, in name then id order. */
+  public List<OntologyProperty> listObjectProperties(final UUID ontologyId) {
+    final int pageSize = 200;
+    final List<OntologyProperty> properties = new ArrayList<>();
+    OntologyProperty last = null;
+    List<OntologyProperty> page;
+    do {
+      page =
+          dao
+              .ontologyPropertyDAO()
+              .listObjectProperties(
+                  ontologyId,
+                  last == null ? "" : last.getName(),
+                  last == null ? "" : last.getId().toString(),
+                  pageSize)
+              .stream()
+              .map(json -> JsonUtils.readValue(json, OntologyProperty.class))
+              .toList();
+      properties.addAll(page);
+      last = page.isEmpty() ? null : page.getLast();
+    } while (page.size() == pageSize);
+    return properties;
+  }
+
   /** The live concepts of one ontology declared with these IRIs, in one statement. */
   public List<OntologyConcept> liveConcepts(final UUID ontologyId, final Collection<URI> iris) {
     return declared(dao.ontologyConceptDAO(), ontologyId, iris);

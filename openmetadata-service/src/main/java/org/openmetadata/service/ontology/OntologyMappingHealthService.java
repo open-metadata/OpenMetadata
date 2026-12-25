@@ -2,8 +2,12 @@ package org.openmetadata.service.ontology;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
+import java.net.URI;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -14,6 +18,7 @@ import java.util.stream.Stream;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.data.OntologyMappingHealth;
 import org.openmetadata.schema.entity.data.Ontology;
+import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.EntityReference;
@@ -28,6 +33,7 @@ import org.openmetadata.service.ontology.OntologyConceptBindingService.Access;
 import org.openmetadata.service.ontology.OntologyMappingHealthRules.BoundTable;
 import org.openmetadata.service.ontology.OntologyMappingHealthRules.Context;
 import org.openmetadata.service.ontology.OntologyMappingHealthRules.Identity;
+import org.openmetadata.service.ontology.OntologyMappingHealthRules.MappedRelation;
 import org.openmetadata.service.ontology.OntologyMappingHealthRules.Progress;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.util.FreshReadScope;
@@ -78,10 +84,13 @@ public final class OntologyMappingHealthService {
           store.tableRows(ontology.getId(), cursor.position(), limit + 1);
       final List<BindingRow> rows = scanned.subList(0, Math.min(limit, scanned.size()));
       final Loaded loaded = load(access, rows);
-      final List<BoundTable> tables = boundTables(access, rows, loaded);
+      final Map<UUID, OntologyConcept> concepts = viewableConcepts(access, rows, loaded.tables());
+      final List<BoundTable> tables = boundTables(rows, loaded.tables(), concepts);
       final var page =
           OntologyMappingHealthRules.check(
-              tables, context(access, ontology, tables, loaded), progress(access, cursor));
+              tables,
+              context(access, ontology, tables, loaded, concepts),
+              progress(access, cursor));
       return new OntologyMappingHealth()
           .withMappingSource(withViewableMappingSource(access, copyOf(ontology)).getMappingSource())
           .withEntries(page.entries())
@@ -93,18 +102,24 @@ public final class OntologyMappingHealthService {
     return new Ontology().withMappingSource(ontology.getMappingSource());
   }
 
-  /** The rows whose table and class are both live and viewable. Every other row says nothing. */
-  private List<BoundTable> boundTables(
-      final Access access, final List<BindingRow> rows, final Loaded loaded) {
-    final Map<UUID, Table> tables = loaded.tables();
-    final var concepts =
+  private Map<UUID, OntologyConcept> viewableConcepts(
+      final Access access, final List<BindingRow> rows, final Map<UUID, Table> tables) {
+    return typed(
         targets.viewable(
             access,
             Entity.ONTOLOGY_CONCEPT,
             rows.stream()
                 .filter(row -> tables.containsKey(row.assetId()))
                 .map(BindingRow::conceptId)
-                .toList());
+                .toList()),
+        OntologyConcept.class);
+  }
+
+  /** The rows whose table and class are both live and viewable. Every other row says nothing. */
+  private static List<BoundTable> boundTables(
+      final List<BindingRow> rows,
+      final Map<UUID, Table> tables,
+      final Map<UUID, OntologyConcept> concepts) {
     return rows.stream()
         .filter(row -> tables.containsKey(row.assetId()) && concepts.containsKey(row.conceptId()))
         .map(
@@ -120,12 +135,14 @@ public final class OntologyMappingHealthService {
       final Access access,
       final Ontology ontology,
       final List<BoundTable> tables,
-      final Loaded loaded) {
+      final Loaded loaded,
+      final Map<UUID, OntologyConcept> concepts) {
+    final Map<UUID, Identity> identities = identities(loaded);
     final List<OntologyColumnBinding> columns =
         tables.stream().flatMap(bound -> listOrEmpty(bound.row().columns()).stream()).toList();
     return new Context(
         ontology.getMappingSource(),
-        identities(loaded),
+        identities,
         typed(
             targets.viewable(
                 access,
@@ -141,7 +158,135 @@ public final class OntologyMappingHealthService {
                     .filter(Objects::nonNull)
                     .map(join -> join.getTargetAssetId())
                     .toList()),
-            Table.class));
+            Table.class),
+        mappedRelations(access, ontology.getId(), identities, concepts));
+  }
+
+  /**
+   * Object properties whose domain is a mapped class on this page and whose range is also a class
+   * with an identity table. Only properties viewable by the caller are included, and hidden target
+   * identity tables stay null so nothing about them leaks.
+   */
+  private List<MappedRelation> mappedRelations(
+      final Access access,
+      final UUID ontologyId,
+      final Map<UUID, Identity> identities,
+      final Map<UUID, OntologyConcept> concepts) {
+    final Map<URI, OntologyConcept> mappedByIri = new LinkedHashMap<>();
+    for (final OntologyConcept concept : concepts.values()) {
+      if (identities.containsKey(concept.getId()) && concept.getIri() != null) {
+        mappedByIri.putIfAbsent(concept.getIri(), concept);
+      }
+    }
+    if (mappedByIri.isEmpty()) {
+      return List.of();
+    }
+    final List<OntologyProperty> candidates =
+        store.listObjectProperties(ontologyId).stream()
+            .filter(
+                property ->
+                    listOrEmpty(property.getDomain()).stream().anyMatch(mappedByIri::containsKey)
+                        && !listOrEmpty(property.getRange()).isEmpty())
+            .toList();
+    if (candidates.isEmpty()) {
+      return List.of();
+    }
+    final Map<UUID, OntologyProperty> viewableProperties =
+        typed(
+            targets.viewable(
+                access,
+                Entity.ONTOLOGY_PROPERTY,
+                candidates.stream().map(OntologyProperty::getId).toList()),
+            OntologyProperty.class);
+    final Set<URI> rangeIris = new LinkedHashSet<>();
+    for (final OntologyProperty property : candidates) {
+      if (viewableProperties.containsKey(property.getId())) {
+        rangeIris.addAll(listOrEmpty(property.getRange()));
+      }
+    }
+    if (rangeIris.isEmpty()) {
+      return List.of();
+    }
+    final Map<URI, OntologyConcept> rangeByIri = new HashMap<>();
+    for (final OntologyConcept target : store.liveConcepts(ontologyId, rangeIris)) {
+      if (target.getIri() != null) {
+        rangeByIri.putIfAbsent(target.getIri(), target);
+      }
+    }
+    final List<UUID> rangeConceptIds =
+        rangeByIri.values().stream().map(OntologyConcept::getId).distinct().toList();
+    final List<BindingRow> rangeIdentityRows = store.identityRows(rangeConceptIds);
+    final Set<UUID> liveRangeAssets = store.liveAssets(rangeIdentityRows).keySet();
+    final Map<UUID, Table> viewableRangeTables =
+        typed(
+            targets.viewable(
+                access,
+                Entity.TABLE,
+                rangeIdentityRows.stream()
+                    .map(BindingRow::assetId)
+                    .filter(liveRangeAssets::contains)
+                    .toList()),
+            Table.class);
+    final Map<UUID, Identity> rangeIdentities = new HashMap<>();
+    rangeIdentityRows.stream()
+        .filter(row -> liveRangeAssets.contains(row.assetId()))
+        .forEach(
+            row ->
+                rangeIdentities.putIfAbsent(
+                    row.conceptId(), new Identity(row, viewableRangeTables.get(row.assetId()))));
+    if (rangeIdentities.isEmpty()) {
+      return List.of();
+    }
+    final List<UUID> mappedConceptIds =
+        mappedByIri.values().stream().map(OntologyConcept::getId).toList();
+    final Map<UUID, List<BindingRow>> allRowsByConcept = new HashMap<>();
+    for (final BindingRow row : store.allTableRows(mappedConceptIds)) {
+      allRowsByConcept.computeIfAbsent(row.conceptId(), ignored -> new ArrayList<>()).add(row);
+    }
+    final List<MappedRelation> relations = new ArrayList<>();
+    for (final OntologyProperty property : candidates) {
+      final OntologyProperty viewable = viewableProperties.get(property.getId());
+      if (viewable == null) {
+        continue;
+      }
+      for (final URI domainIri : listOrEmpty(viewable.getDomain())) {
+        final OntologyConcept source = mappedByIri.get(domainIri);
+        if (source == null) {
+          continue;
+        }
+        for (final URI rangeIri : listOrEmpty(viewable.getRange())) {
+          final OntologyConcept target = rangeByIri.get(rangeIri);
+          final Identity targetIdentity =
+              target == null ? null : rangeIdentities.get(target.getId());
+          if (targetIdentity == null) {
+            continue;
+          }
+          final boolean hasBindingOrJoin =
+              hasRelationBindingOrJoin(
+                  allRowsByConcept.getOrDefault(source.getId(), List.of()),
+                  viewable.getId(),
+                  targetIdentity.row().assetId());
+          relations.add(
+              new MappedRelation(source.getId(), viewable, targetIdentity, hasBindingOrJoin));
+        }
+      }
+    }
+    return relations;
+  }
+
+  private static boolean hasRelationBindingOrJoin(
+      final List<BindingRow> rows, final UUID propertyId, final UUID targetAssetId) {
+    for (final BindingRow row : rows) {
+      for (final OntologyColumnBinding column : listOrEmpty(row.columns())) {
+        if (!propertyId.equals(column.getPropertyId())) {
+          continue;
+        }
+        if (column.getJoin() == null || targetAssetId.equals(column.getJoin().getTargetAssetId())) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   /**

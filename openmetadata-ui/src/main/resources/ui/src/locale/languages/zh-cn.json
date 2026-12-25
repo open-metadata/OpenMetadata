@@ -6632,7 +6632,7 @@
     "ontology-iri-chain-per-line": "One IRI per line; the order is the property chain order.",
     "ontology-iri-per-line": "每行一个 IRI；属性链的顺序将被保留。",
     "ontology-iri-picker-hint": "Search by name, or paste a full IRI and choose Add.",
-    "ontology-layer-tooltip": "L1：跨领域共享的基础概念。L2：某个业务领域，例如药房。L3：特定于某个应用或团队。",
+    "ontology-layer-tooltip": "用于组织本体的分类标签（L1：上层/基础，L2：行业，L3：企业/领域；默认为 L3）。不会改变建模行为、权限、数据模式或实时数据查询。",
     "ontology-library-customize-help": "在左侧选择或取消选择模块，以自定义要安装的内容。",
     "ontology-library-description": "预构建、符合标准的本体。可直接安装，或先选择模块。",
     "ontology-library-install-cancelled": "安装已取消。再次安装即可从中断处继续。",

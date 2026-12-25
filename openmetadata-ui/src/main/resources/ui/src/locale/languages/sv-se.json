@@ -6632,7 +6632,7 @@
     "ontology-iri-chain-per-line": "En IRI per rad; ordningen anger egenskapskedjans ordning.",
     "ontology-iri-per-line": "En IRI per rad.",
     "ontology-iri-picker-hint": "Sök efter namn, eller klistra in en fullständig IRI och välj Lägg till.",
-    "ontology-layer-tooltip": "L1: grundläggande begrepp som delas mellan domäner. L2: en affärsdomän, till exempel apotek. L3: specifikt för en applikation eller ett team.",
+    "ontology-layer-tooltip": "Klassificeringsetikett för att organisera ontologier (L1: Grund/Övre, L2: Bransch, L3: Företag/Domän; standard L3). Ändrar inte modelleringsbeteende, behörigheter, dataläge eller direktdatafrågor.",
     "ontology-library-customize-help": "Välj moduler till vänster för att anpassa innehållet före installationen.",
     "ontology-library-description": "Färdiga, standardanpassade ontologier. Installera som de är, eller välj moduler först.",
     "ontology-library-install-cancelled": "Installationen avbröts. Installera igen för att fortsätta där den slutade.",
