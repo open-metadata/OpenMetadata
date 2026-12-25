@@ -20,6 +20,7 @@ import {
 } from '@testing-library/react';
 import { PagingResponse } from 'Models';
 import { MemoryRouter } from 'react-router-dom';
+import { RouteVisibilityProvider } from '../../../context/RouteVisibilityProvider/RouteVisibilityProvider';
 import { Domain } from '../../../generated/entity/domains/domain';
 import { DOMAINS_LIST } from '../../../mocks/Domains.mock';
 import { ENTITY_PERMISSIONS } from '../../../mocks/Permissions.mock';
@@ -479,6 +480,35 @@ describe('DomainTreeView', () => {
           15
         );
       });
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  describe('kept mounted in the background', () => {
+    it("ignores another page's filter, and does not reload on return", async () => {
+      const tree = (isVisible: boolean, customPropertyFilter?: string) => (
+        <MemoryRouter>
+          <RouteVisibilityProvider isVisible={isVisible}>
+            <DomainTreeView
+              {...defaultProps}
+              customPropertyFilter={customPropertyFilter}
+            />
+          </RouteVisibilityProvider>
+        </MemoryRouter>
+      );
+      const { rerender } = renderWithQueryClient(tree(true));
+      await waitFor(() =>
+        expect(mockGetDomainChildrenPaginated).toHaveBeenCalled()
+      );
+      const loads = mockGetDomainChildrenPaginated.mock.calls.length;
+
+      await act(async () =>
+        rerender(tree(false, '{"query":{"term":{"name":"x"}}}'))
+      );
+      await act(async () => rerender(tree(true)));
+
+      expect(mockSearchDomains).not.toHaveBeenCalled();
+      expect(mockGetDomainChildrenPaginated).toHaveBeenCalledTimes(loads);
     });
   });
 });

@@ -10,13 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { AuthProvider } from '../../../../../../generated/settings/settings';
 import { fetchMarkdownFile } from '../../../../../../rest/miscAPI';
@@ -26,6 +20,7 @@ import {
   SecurityConfiguration,
   validateSecurityConfiguration,
 } from '../../../../../../rest/securityConfigAPI';
+import { renderWithQueryClient } from '../../../../../../test/unit/test-utils';
 import SsoConfigureForm from './SsoConfigureForm';
 
 jest.mock('../../../../../../rest/securityConfigAPI', () => ({
@@ -101,7 +96,7 @@ const renderForm = (
   props: Partial<React.ComponentProps<typeof SsoConfigureForm>> = {}
 ) => {
   const onChangeProvider = jest.fn();
-  render(
+  renderWithQueryClient(
     <MemoryRouter>
       <SsoConfigureForm
         showHint={false}

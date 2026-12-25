@@ -636,6 +636,27 @@ public class PolicyResourceIT extends BaseEntityIT<Policy, CreatePolicy> {
   }
 
   @Test
+  void listingPoliciesLeavesOutLinkedEntitiesThatAreGone(TestNamespace ns) {
+    Policy policy =
+        createEntity(
+            new CreatePolicy()
+                .withName(ns.prefix("goneLinks"))
+                .withRules(List.of(createBasicRule("testRule"))));
+    String policyId = policy.getId().toString();
+    RoleResourceIT.linkToMissing("role", UUID.randomUUID().toString(), "policy", policyId);
+    RoleResourceIT.linkToMissing("team", UUID.randomUUID().toString(), "policy", policyId);
+
+    Policy listed =
+        listEntities(new ListParams().setLimit(1000000).setFields("roles,teams")).getData().stream()
+            .filter(candidate -> candidate.getId().equals(policy.getId()))
+            .findFirst()
+            .orElseThrow();
+
+    assertEquals(List.of(), listed.getRoles());
+    assertEquals(List.of(), listed.getTeams());
+  }
+
+  @Test
   void test_createPolicyWithSpecificResource(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
 

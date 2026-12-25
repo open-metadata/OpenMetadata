@@ -107,6 +107,7 @@ final class RdfTestDatabase implements AutoCloseable {
   void applyReleaseMigration() {
     jdbi.useHandle(handle -> migrationStatements("2.0.2").forEach(handle::execute));
     applyConsumerProtocolMigration();
+    applyTableChanges("2.2.0", "rdf_live_write_queue");
   }
 
   void applyConsumerProtocolMigration() {

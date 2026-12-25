@@ -496,8 +496,8 @@ abstract class BaseWorkflowDefinitionIT {
 
   /**
    * Waits for the one instance the workflow started for {@code entityFqn} to leave RUNNING and
-   * returns it. A trigger filter fails open when its evaluation errors, so another test's entity
-   * can start an extra instance of the same workflow; this ignores those.
+   * returns it. An event-based workflow stores an instance for every event on its entity types: one
+   * its filter rejects ends at once. This ignores the instances other tests' entities start.
    */
   JsonNode awaitInstanceEndedFor(OpenMetadataClient client, String workflowName, String entityFqn) {
     String ownEntity = "::" + entityFqn + ">";
@@ -527,7 +527,10 @@ abstract class BaseWorkflowDefinitionIT {
         .get(0);
   }
 
-  /** Waits for the workflow's one instance to leave RUNNING and returns it. */
+  /**
+   * Waits for the workflow's one instance to leave RUNNING and returns it. Only for a workflow no
+   * event starts; an event-based one takes {@link #awaitInstanceEndedFor}.
+   */
   JsonNode awaitOnlyInstanceEnded(OpenMetadataClient client, String workflowName) {
     return await("the only instance of %s to end".formatted(workflowName))
         .atMost(Duration.ofMinutes(3))

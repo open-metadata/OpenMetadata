@@ -31,6 +31,7 @@ import {
   LearningResources,
   Lock01,
   Mail,
+  Metric,
   OnlineUsers,
   PermissionDebugger,
   Persona,
@@ -716,6 +717,13 @@ class GlobalSettingsClassBase {
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.GLOSSARY}`,
             icon: GlossaryTerm,
+          },
+          {
+            label: t('label.metric-plural'),
+            description: t('message.metric-settings-description'),
+            isProtected: Boolean(isAdminUser),
+            key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.METRICS}`,
+            icon: Metric,
           },
           {
             label: t('label.default-time-format'),

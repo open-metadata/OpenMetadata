@@ -227,8 +227,6 @@ const AiArgumentMultiSelect = ({
   );
 };
 
-const NO_RESULTS_ID = '__no_results__';
-
 /** Renders a searchable Core UI autocomplete for rule arguments backed by OSS search utilities. */
 const AiArgumentAutocomplete = ({
   argument,
@@ -245,7 +243,6 @@ const AiArgumentAutocomplete = ({
   validationErrors,
   value,
 }: AiArgumentAutocompleteProps) => {
-  const { t } = useTranslation();
   const inputValue = value.input?.[field]?.[name]?.arguments?.[index]?.input;
   const error =
     validationErrors?.[
@@ -256,6 +253,8 @@ const AiArgumentAutocomplete = ({
     getSelectedValueItems(selectedValues)
   );
   const [hasNoResults, setHasNoResults] = useState(false);
+  const [isSearching, setIsSearching] = useState(false);
+  const latestSearch = useRef(0);
   const [resetKey, setResetKey] = useState(0);
   // Read through a ref so a changing selection does not recreate (and cancel) a pending search.
   const selectedValuesRef = useRef(selectedValues);
@@ -330,20 +329,6 @@ const AiArgumentAutocomplete = ({
     [items, selectedValues]
   );
 
-  const displayItems = useMemo(
-    () =>
-      hasNoResults
-        ? [
-            {
-              id: NO_RESULTS_ID,
-              isDisabled: true,
-              label: t('label.no-data-found'),
-            },
-          ]
-        : items,
-    [hasNoResults, items, t]
-  );
-
   // Read through a ref so a new source search (the server re-answers capabilities whenever the
   // filters change) does not recreate, and so cancel, a search the user is still typing.
   const searchParamsRef = useRef({ argument, sourceSearch });
@@ -354,12 +339,16 @@ const AiArgumentAutocomplete = ({
 
   const debouncedSearch = useMemo(
     () =>
-      debounce(async (searchText: string) => {
+      debounce(async (searchText: string, request: number) => {
         const nextItems = await searchAlertAiArgumentOptions({
           ...searchParamsRef.current,
           searchText,
         });
+        if (request !== latestSearch.current) {
+          return;
+        }
 
+        setIsSearching(false);
         setHasNoResults(searchText.trim() !== '' && nextItems.length === 0);
         setItems((currentItems) =>
           getSearchResultItems(
@@ -375,6 +364,14 @@ const AiArgumentAutocomplete = ({
   useEffect(
     () => () => {
       debouncedSearch.cancel();
+    },
+    [debouncedSearch]
+  );
+
+  const handleSearchChange = useCallback(
+    (searchText: string) => {
+      setIsSearching(true);
+      void debouncedSearch(searchText, ++latestSearch.current);
     },
     [debouncedSearch]
   );
@@ -409,7 +406,8 @@ const AiArgumentAutocomplete = ({
         hint={error}
         isDisabled={isViewOnly}
         isInvalid={Boolean(error)}
-        items={displayItems}
+        isLoading={isSearching}
+        items={items}
         key={resetKey}
         label={isLabelHidden ? undefined : label}
         placeholder={placeholder}
@@ -422,19 +420,16 @@ const AiArgumentAutocomplete = ({
             )
           )
         }
-        onItemInserted={(key) => {
-          if (String(key) === NO_RESULTS_ID) {
-            return;
-          }
+        onItemInserted={(key) =>
           updateArgumentInput(
             { field, index, name, onChange, value },
             selectedValues.includes(String(key))
               ? selectedValues
               : [...selectedValues, String(key)]
-          );
-        }}
+          )
+        }
         onOpenChange={handleOpenChange}
-        onSearchChange={debouncedSearch}>
+        onSearchChange={handleSearchChange}>
         {(item) => (
           <Autocomplete.Item
             id={String(item.id)}

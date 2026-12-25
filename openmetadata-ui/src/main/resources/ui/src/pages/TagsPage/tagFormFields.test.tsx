@@ -158,48 +158,49 @@ describe('tagFormFields', () => {
     });
   });
 
+  const makePickerProps = (entityLabel: string) => ({
+    entityLabel,
+    isLoading: true,
+    onFocus: noopFn,
+    onSearchChange: noopFn,
+    options: [],
+  });
+
   describe('getOwnerField', () => {
-    it('should return USER_TEAM_SELECT_INPUT with provided options and callbacks', () => {
-      const options = [{ id: '1', label: 'Alice', value: 'ref1' }];
+    it('should return USER_TEAM_SELECT_INPUT wired to the picker', () => {
+      const pickerProps = makePickerProps('Owners');
       const result = getOwnerField({
         canAddMultipleUserOwners: true,
-        options,
-        onFocus: noopFn,
-        onSearchChange: noopFn,
+        pickerProps,
       });
 
       expect(result.type).toBe(FieldTypes.USER_TEAM_SELECT_INPUT);
       expect(result.name).toBe('owners');
-      expect(result.props?.multiple).toBe(true);
-      expect(result.props?.options).toBe(options);
-      expect(result.props?.onFocus).toBe(noopFn);
-      expect(result.props?.onSearchChange).toBe(noopFn);
-      expect(result.props?.filterOption?.(options[0], '')).toBe(true);
+      expect(result.props).toEqual({ multiple: true, ...pickerProps });
     });
   });
 
   describe('getDomainField', () => {
-    it('should return DOMAIN_SELECT with multiple flag from canAddMultipleDomains', () => {
-      const options = [{ id: 'd1', label: 'Engineering', value: 'eng' }];
+    it('should return DOMAIN_SELECT wired to the picker', () => {
+      const pickerProps = makePickerProps('Domains');
       const result = getDomainField({
         canAddMultipleDomains: true,
-        options,
-        onFocus: noopFn,
-        onSearchChange: noopFn,
+        pickerProps,
       });
 
       expect(result.type).toBe(FieldTypes.DOMAIN_SELECT);
       expect(result.name).toBe('domains');
-      expect(result.props?.multiple).toBe(true);
-      expect(result.props?.filterOption?.(options[0], '')).toBe(true);
+      expect(result.props).toEqual({
+        'data-testid': 'domain-select',
+        multiple: true,
+        ...pickerProps,
+      });
     });
 
     it('should set multiple to false when canAddMultipleDomains is false', () => {
       const result = getDomainField({
         canAddMultipleDomains: false,
-        options: [],
-        onFocus: noopFn,
-        onSearchChange: noopFn,
+        pickerProps: makePickerProps('Domains'),
       });
 
       expect(result.props?.multiple).toBe(false);
