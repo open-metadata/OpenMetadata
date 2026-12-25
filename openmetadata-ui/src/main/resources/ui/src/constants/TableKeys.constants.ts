@@ -39,6 +39,10 @@ export const CUSTOM_PROPERTY_COLUMN_KEY_PREFIX = 'columnCustomProperty.';
 
 export const COMMON_STATIC_TABLE_VISIBLE_COLUMNS = [TABLE_COLUMNS_KEYS.NAME];
 
+// Keys of saved column choices: renaming one resets every user's columns on that page.
+export const DOMAIN_LIST_COLUMNS_PREFERENCE_KEY = 'domainList';
+export const DATA_PRODUCT_LIST_COLUMNS_PREFERENCE_KEY = 'dataProductList';
+
 export const DEFAULT_SCHEMA_TABLE_VISIBLE_COLUMNS = [
   TABLE_COLUMNS_KEYS.DESCRIPTION,
   TABLE_COLUMNS_KEYS.DATA_TYPE_DISPLAY,

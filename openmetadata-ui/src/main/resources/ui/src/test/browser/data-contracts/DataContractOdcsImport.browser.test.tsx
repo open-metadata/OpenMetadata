@@ -16,8 +16,9 @@
  * playwright/e2e/Pages/DataContracts.spec.ts: the modal warns that a contract
  * exists, defaults to merge, and sends the mode the user picks. Real page,
  * real modal; only the network is mocked. What merge and replace keep is the
- * server's concern: DataContractResourceIT#testODCSYamlMergeMode and
- * #testODCSYamlReplaceModeDropsTheSla.
+ * server's concern:
+ * DataContractOdcsImportIT#testODCSYamlMergeKeepsWhatTheUpdateOmits and
+ * #testODCSReplaceModeClearsPassthrough.
  */
 import { beforeEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';

@@ -18,7 +18,11 @@ import static org.openmetadata.service.migration.utils.DataMigrationStep.runOnce
 
 import org.openmetadata.service.migration.api.MigrationProcessImpl;
 import org.openmetadata.service.migration.utils.MigrationFile;
+import org.openmetadata.service.migration.utils.v220.AIApplicationUsesBackfill;
+import org.openmetadata.service.migration.utils.v220.DisplayNameSortKeys;
 import org.openmetadata.service.migration.utils.v220.FileColumnSearchSettingsMigration;
+import org.openmetadata.service.migration.utils.v220.LLMModelTypeBackfill;
+import org.openmetadata.service.migration.utils.v220.MigratedIncidentStateIdMerge;
 import org.openmetadata.service.migration.utils.v220.OntologyShapePolicyRules;
 import org.openmetadata.service.migration.utils.v220.PersonalDateRecognizerMigration;
 import org.openmetadata.service.migration.utils.v220.RbacPreferencesMigration;
@@ -51,7 +55,37 @@ public class Migration extends MigrationProcessImpl {
     runOnce(
         migrationDAO,
         getVersion(),
+        LLMModelTypeBackfill.STEP_NAME,
+        () -> LLMModelTypeBackfill.migrate(handle, POSTGRES));
+    runOnce(
+        migrationDAO,
+        getVersion(),
         RbacPreferencesMigration.STEP_NAME,
         () -> RbacPreferencesMigration.migrate(handle, POSTGRES));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        AIApplicationUsesBackfill.STEP_NAME,
+        () -> AIApplicationUsesBackfill.migrate(handle, POSTGRES));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        AIApplicationUsesBackfill.DIRECT_CONSUMERS_STEP,
+        () -> AIApplicationUsesBackfill.migrateDirectConsumers(handle, POSTGRES));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        DisplayNameSortKeys.STEP_NAME,
+        () -> DisplayNameSortKeys.addOnPostgres(handle));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        PersonalDateRecognizerMigration.EMPTY_ENTITIES_STEP_NAME,
+        () -> PersonalDateRecognizerMigration.migrateEmptyEntities(handle, POSTGRES));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        MigratedIncidentStateIdMerge.STEP_NAME,
+        () -> MigratedIncidentStateIdMerge.migrate(handle, POSTGRES));
   }
 }

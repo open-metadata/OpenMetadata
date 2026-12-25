@@ -62,8 +62,6 @@ import { test } from '../fixtures/pages';
 
 const BROWSER_TEST =
   'src/test/browser/data-contracts/DataContractOdcsImportExport.browser.test.tsx';
-const EXISTING_CONTRACT_TEST =
-  'src/test/browser/data-contracts/DataContractOdcsImport.browser.test.tsx';
 
 test.describe('ODCS Import/Export', { tag: '@import-export' }, () => {
   test.beforeEach(async ({ page }) => {
@@ -72,135 +70,108 @@ test.describe('ODCS Import/Export', { tag: '@import-export' }, () => {
 
   // Tests using actual test-data files from test-data/odcs-examples/
 
-  test(
-    'Import basic ODCS contract from test-data file',
-    migratedTo.split(
-      BROWSER_TEST,
-      'DataContractResourceIT#testImportDataContractFromODCSYaml'
-    ),
-    async ({ page }) => {
-      const table = new TableClass();
-      const { apiContext } = await getApiContext(page);
-      await table.create(apiContext);
+  test('Import basic ODCS contract from test-data file', async ({ page }) => {
+    const table = new TableClass();
+    const { apiContext } = await getApiContext(page);
+    await table.create(apiContext);
 
-      try {
-        await navigateToContractTab(page, table);
-        await openODCSImportDropdown(page);
-        await importODCSYaml(page, ODCS_VALID_BASIC_YAML, 'valid-basic.yaml');
+    try {
+      await navigateToContractTab(page, table);
+      await openODCSImportDropdown(page);
+      await importODCSYaml(page, ODCS_VALID_BASIC_YAML, 'valid-basic.yaml');
 
-        await expect(page.getByTestId('contract-title')).toBeVisible();
-      } finally {
-        await table.delete(apiContext);
-      }
+      await expect(page.getByTestId('contract-title')).toBeVisible();
+    } finally {
+      await table.delete(apiContext);
     }
-  );
+  });
 
-  test(
-    'Import full ODCS contract with all sections from test-data file',
-    migratedTo.split(
-      BROWSER_TEST,
-      'DataContractResourceIT#testImportODCSYamlWithFullFieldsAndRetrieveAsOpenMetadataFormat'
-    ),
-    async ({ page }) => {
-      const table = new TableClass();
-      const { apiContext } = await getApiContext(page);
-      await table.create(apiContext);
+  test('Import full ODCS contract with all sections from test-data file', async ({
+    page,
+  }) => {
+    const table = new TableClass();
+    const { apiContext } = await getApiContext(page);
+    await table.create(apiContext);
 
-      try {
-        await navigateToContractTab(page, table);
-        await openODCSImportDropdown(page);
-        await importODCSYaml(page, ODCS_VALID_FULL_YAML, 'valid-full.yaml');
+    try {
+      await navigateToContractTab(page, table);
+      await openODCSImportDropdown(page);
+      await importODCSYaml(page, ODCS_VALID_FULL_YAML, 'valid-full.yaml');
 
-        await expect(page.getByTestId('contract-title')).toBeVisible();
-        await expect(page.getByTestId('contract-sla-card')).toBeVisible();
-      } finally {
-        await table.delete(apiContext);
-      }
+      await expect(page.getByTestId('contract-title')).toBeVisible();
+      await expect(page.getByTestId('contract-sla-card')).toBeVisible();
+    } finally {
+      await table.delete(apiContext);
     }
-  );
+  });
 
-  test(
-    'Import ODCS contract with draft status from test-data file',
-    migratedTo.split(
-      BROWSER_TEST,
-      'DataContractResourceIT#testImportODCSWithDraftStatusAndRetrieveAsOpenMetadataFormat'
-    ),
-    async ({ page }) => {
-      const table = new TableClass();
-      const { apiContext } = await getApiContext(page);
-      await table.create(apiContext);
+  test('Import ODCS contract with draft status from test-data file', async ({
+    page,
+  }) => {
+    const table = new TableClass();
+    const { apiContext } = await getApiContext(page);
+    await table.create(apiContext);
 
-      try {
-        await navigateToContractTab(page, table);
-        await openODCSImportDropdown(page);
-        await importODCSYaml(
-          page,
-          ODCS_VALID_DRAFT_STATUS_YAML,
-          'valid-draft-status.yaml'
-        );
+    try {
+      await navigateToContractTab(page, table);
+      await openODCSImportDropdown(page);
+      await importODCSYaml(
+        page,
+        ODCS_VALID_DRAFT_STATUS_YAML,
+        'valid-draft-status.yaml'
+      );
 
-        await expect(page.getByTestId('contract-title')).toBeVisible();
-      } finally {
-        await table.delete(apiContext);
-      }
+      await expect(page.getByTestId('contract-title')).toBeVisible();
+    } finally {
+      await table.delete(apiContext);
     }
-  );
+  });
 
-  test(
-    'Import ODCS contract with v3.1.0 timestamp types from test-data file',
-    migratedTo.split(
-      BROWSER_TEST,
-      'DataContractResourceIT#testImportODCSWithTimezoneAndRetrieveAsOpenMetadataFormat'
-    ),
-    async ({ page }) => {
-      const table = new TableClass();
-      const { apiContext } = await getApiContext(page);
-      await table.create(apiContext);
+  test('Import ODCS contract with v3.1.0 timestamp types from test-data file', async ({
+    page,
+  }) => {
+    const table = new TableClass();
+    const { apiContext } = await getApiContext(page);
+    await table.create(apiContext);
 
-      try {
-        await navigateToContractTab(page, table);
-        await openODCSImportDropdown(page);
-        await importODCSYaml(
-          page,
-          ODCS_VALID_WITH_TIMESTAMPS_YAML,
-          'valid-with-timestamps.yaml'
-        );
+    try {
+      await navigateToContractTab(page, table);
+      await openODCSImportDropdown(page);
+      await importODCSYaml(
+        page,
+        ODCS_VALID_WITH_TIMESTAMPS_YAML,
+        'valid-with-timestamps.yaml'
+      );
 
-        await expect(page.getByTestId('contract-title')).toBeVisible();
-        await expect(page.getByTestId('contract-sla-card')).toBeVisible();
-      } finally {
-        await table.delete(apiContext);
-      }
+      await expect(page.getByTestId('contract-title')).toBeVisible();
+      await expect(page.getByTestId('contract-sla-card')).toBeVisible();
+    } finally {
+      await table.delete(apiContext);
     }
-  );
+  });
 
-  test(
-    'Import ODCS contract with SLA properties from test-data file',
-    migratedTo.split(
-      BROWSER_TEST,
-      'DataContractResourceIT#testImportODCSWithSLAAndRetrieveAsOpenMetadataFormat'
-    ),
-    async ({ page }) => {
-      const table = new TableClass();
-      const { apiContext } = await getApiContext(page);
-      await table.create(apiContext);
+  test('Import ODCS contract with SLA properties from test-data file', async ({
+    page,
+  }) => {
+    const table = new TableClass();
+    const { apiContext } = await getApiContext(page);
+    await table.create(apiContext);
 
-      try {
-        await navigateToContractTab(page, table);
-        await openODCSImportDropdown(page);
-        await importODCSYaml(
-          page,
-          ODCS_WITH_SLA_YAML,
-          'valid-quality-rules.yaml'
-        );
+    try {
+      await navigateToContractTab(page, table);
+      await openODCSImportDropdown(page);
+      await importODCSYaml(
+        page,
+        ODCS_WITH_SLA_YAML,
+        'valid-quality-rules.yaml'
+      );
 
-        await expect(page.getByTestId('contract-title')).toBeVisible();
-        await expect(page.getByTestId('contract-sla-card')).toBeVisible();
-      } finally {
-        await table.delete(apiContext);
-      }
+      await expect(page.getByTestId('contract-title')).toBeVisible();
+      await expect(page.getByTestId('contract-sla-card')).toBeVisible();
+    } finally {
+      await table.delete(apiContext);
     }
-  );
+  });
 
   // Invalid file tests using test-data files
 
@@ -442,7 +413,7 @@ test.describe('ODCS Import/Export', { tag: '@import-export' }, () => {
     'Import ODCS with wrong apiVersion shows error',
     migratedTo.split(
       BROWSER_TEST,
-      'DataContractResourceIT#testValidateODCSYamlBlocksAnUnsupportedVersion'
+      'DataContractOdcsImportIT#testImportODCSRejectsUnregisteredPublishedProfiles'
     ),
     async ({ page }) => {
       const table = new TableClass();
@@ -482,7 +453,7 @@ test.describe('ODCS Import/Export', { tag: '@import-export' }, () => {
     'Import ODCS with wrong kind shows error',
     migratedTo.split(
       BROWSER_TEST,
-      'DataContractResourceIT#testImportODCSWithInvalidKind'
+      'ODCSLenientReaderTest#rejectingReaderExplainsWhatBlocks'
     ),
     async ({ page }) => {
       const table = new TableClass();
@@ -520,32 +491,25 @@ test.describe('ODCS Import/Export', { tag: '@import-export' }, () => {
 
   // Legacy tests using inline constants (kept for backwards compatibility)
 
-  test(
-    'Import minimal ODCS contract (inline)',
-    migratedTo.split(
-      BROWSER_TEST,
-      'DataContractResourceIT#testImportDataContractFromODCSYaml'
-    ),
-    async ({ page }) => {
-      const table = new TableClass();
-      const { apiContext } = await getApiContext(page);
-      await table.create(apiContext);
+  test('Import minimal ODCS contract (inline)', async ({ page }) => {
+    const table = new TableClass();
+    const { apiContext } = await getApiContext(page);
+    await table.create(apiContext);
 
-      try {
-        await navigateToContractTab(page, table);
-        await openODCSImportDropdown(page);
-        await importODCSYaml(
-          page,
-          generateODCSContract('Minimal Contract'),
-          'minimal.yaml'
-        );
+    try {
+      await navigateToContractTab(page, table);
+      await openODCSImportDropdown(page);
+      await importODCSYaml(
+        page,
+        generateODCSContract('Minimal Contract'),
+        'minimal.yaml'
+      );
 
-        await expect(page.getByTestId('contract-title')).toBeVisible();
-      } finally {
-        await table.delete(apiContext);
-      }
+      await expect(page.getByTestId('contract-title')).toBeVisible();
+    } finally {
+      await table.delete(apiContext);
     }
-  );
+  });
 
   test(
     'Import malformed ODCS YAML shows error (inline)',
@@ -579,258 +543,235 @@ test.describe('ODCS Import/Export', { tag: '@import-export' }, () => {
     }
   );
 
-  test(
-    'Export ODCS YAML and verify download',
-    migratedTo.browser(BROWSER_TEST),
-    async ({ page }) => {
-      const table = new TableClass();
-      const { apiContext } = await getApiContext(page);
-      await table.create(apiContext);
+  test('Export ODCS YAML and verify download', async ({ page }) => {
+    const table = new TableClass();
+    const { apiContext } = await getApiContext(page);
+    await table.create(apiContext);
 
-      try {
-        // First import a contract
-        await navigateToContractTab(page, table);
-        await openODCSImportDropdown(page);
-        await importODCSYaml(page, ODCS_VALID_BASIC_YAML, 'export-test.yaml');
+    try {
+      // First import a contract
+      await navigateToContractTab(page, table);
+      await openODCSImportDropdown(page);
+      await importODCSYaml(page, ODCS_VALID_BASIC_YAML, 'export-test.yaml');
 
-        // Set up download listener before clicking export
-        const downloadPromise = page.waitForEvent('download');
+      // Set up download listener before clicking export
+      const downloadPromise = page.waitForEvent('download');
 
-        await page.getByTestId('manage-contract-actions').click();
-        await page.getByTestId('export-odcs-contract-button').click();
-        await confirmODCSExport(page);
+      await page.getByTestId('manage-contract-actions').click();
+      await page.getByTestId('export-odcs-contract-button').click();
+      await confirmODCSExport(page);
 
-        const download = await downloadPromise;
-        const filename = download.suggestedFilename();
+      const download = await downloadPromise;
+      const filename = download.suggestedFilename();
 
-        expect(filename).toContain('.yaml');
-        await toastNotification(page, 'ODCS Contract exported successfully');
-      } finally {
-        await table.delete(apiContext);
-      }
+      expect(filename).toContain('.yaml');
+      await toastNotification(page, 'ODCS Contract exported successfully');
+    } finally {
+      await table.delete(apiContext);
     }
-  );
+  });
 
-  test(
-    'Import and Export round trip preserves data',
-    migratedTo.split(BROWSER_TEST, 'DataContractResourceIT#testODCSRoundTrip'),
-    async ({ page }) => {
-      const table = new TableClass();
-      const { apiContext } = await getApiContext(page);
-      await table.create(apiContext);
-      const contractName = `Round Trip Contract ${Date.now()}`;
+  test('Import and Export round trip preserves data', async ({ page }) => {
+    const table = new TableClass();
+    const { apiContext } = await getApiContext(page);
+    await table.create(apiContext);
+    const contractName = `Round Trip Contract ${Date.now()}`;
 
-      try {
-        // Import a contract with SLA
-        await navigateToContractTab(page, table);
-        await openODCSImportDropdown(page);
+    try {
+      // Import a contract with SLA
+      await navigateToContractTab(page, table);
+      await openODCSImportDropdown(page);
 
-        const odcsYaml = generateODCSContract(contractName, {
-          withSla: true,
-          status: 'active',
-        });
-        await importODCSYaml(page, odcsYaml, 'roundtrip.yaml');
+      const odcsYaml = generateODCSContract(contractName, {
+        withSla: true,
+        status: 'active',
+      });
+      await importODCSYaml(page, odcsYaml, 'roundtrip.yaml');
 
-        // Verify contract was created
-        await expect(page.getByTestId('contract-title')).toBeVisible();
-        // SLA card should be visible after import with SLA data
-        await expect(page.getByTestId('contract-sla-card')).toBeVisible({
-          timeout: 10000,
-        });
+      // Verify contract was created
+      await expect(page.getByTestId('contract-title')).toBeVisible();
+      // SLA card should be visible after import with SLA data
+      await expect(page.getByTestId('contract-sla-card')).toBeVisible({
+        timeout: 10000,
+      });
 
-        // Export the contract
-        const downloadPromise = page.waitForEvent('download');
+      // Export the contract
+      const downloadPromise = page.waitForEvent('download');
 
-        await page.getByTestId('manage-contract-actions').click();
-        await page.getByTestId('export-odcs-contract-button').click();
-        await confirmODCSExport(page);
+      await page.getByTestId('manage-contract-actions').click();
+      await page.getByTestId('export-odcs-contract-button').click();
+      await confirmODCSExport(page);
 
-        const download = await downloadPromise;
+      const download = await downloadPromise;
 
-        // Verify the exported file
-        const tempPath = `/tmp/odcs-export-${Date.now()}.yaml`;
-        await download.saveAs(tempPath);
+      // Verify the exported file
+      const tempPath = `/tmp/odcs-export-${Date.now()}.yaml`;
+      await download.saveAs(tempPath);
 
-        const fsModule = await import('fs');
-        const exportedYaml = fsModule.readFileSync(tempPath, 'utf-8');
+      const fsModule = await import('fs');
+      const exportedYaml = fsModule.readFileSync(tempPath, 'utf-8');
 
-        expect(exportedYaml).toContain('apiVersion');
-        expect(exportedYaml).toContain('v3.1.0');
+      expect(exportedYaml).toContain('apiVersion');
+      expect(exportedYaml).toContain('v3.1.0');
 
-        // Cleanup
-        fsModule.unlinkSync(tempPath);
+      // Cleanup
+      fsModule.unlinkSync(tempPath);
 
-        await toastNotification(page, 'ODCS Contract exported successfully');
-      } finally {
-        await table.delete(apiContext);
-      }
+      await toastNotification(page, 'ODCS Contract exported successfully');
+    } finally {
+      await table.delete(apiContext);
     }
-  );
+  });
 
-  test(
-    'Merge mode - adds SLA to existing contract and verifies export',
-    migratedTo.split(
-      EXISTING_CONTRACT_TEST,
-      'DataContractResourceIT#testODCSYamlMergeMode'
-    ),
-    async ({ page }) => {
-      const table = new TableClass();
-      const { apiContext } = await getApiContext(page);
-      await table.create(apiContext);
+  test('Merge mode - adds SLA to existing contract and verifies export', async ({
+    page,
+  }) => {
+    const table = new TableClass();
+    const { apiContext } = await getApiContext(page);
+    await table.create(apiContext);
 
-      try {
-        // First import a basic contract (no SLA, name: "Orders Basic Contract")
-        await navigateToContractTab(page, table);
-        await openODCSImportDropdown(page);
-        await importODCSYaml(page, ODCS_VALID_BASIC_YAML, 'initial.yaml');
+    try {
+      // First import a basic contract (no SLA, name: "Orders Basic Contract")
+      await navigateToContractTab(page, table);
+      await openODCSImportDropdown(page);
+      await importODCSYaml(page, ODCS_VALID_BASIC_YAML, 'initial.yaml');
 
-        // Verify basic contract was created with correct name
-        await expect(page.getByTestId('contract-title')).toBeVisible();
-        await expect(page.getByTestId('contract-title')).toContainText(
-          'Orders Basic Contract'
-        );
+      // Verify basic contract was created with correct name
+      await expect(page.getByTestId('contract-title')).toBeVisible();
+      await expect(page.getByTestId('contract-title')).toContainText(
+        'Orders Basic Contract'
+      );
 
-        // Verify NO SLA card initially (basic contract has no SLA)
-        await expect(page.getByTestId('contract-sla-card')).not.toBeVisible();
+      // Verify NO SLA card initially (basic contract has no SLA)
+      await expect(page.getByTestId('contract-sla-card')).not.toBeVisible();
 
-        // Now merge with full contract (has SLA and roles)
-        await openODCSImportDropdown(page);
-        await importODCSYaml(
-          page,
-          ODCS_VALID_FULL_YAML,
-          'merge-with-sla.yaml',
-          {
-            hasExistingContract: true,
-            mode: 'merge',
-          }
-        );
+      // Now merge with full contract (has SLA and roles)
+      await openODCSImportDropdown(page);
+      await importODCSYaml(page, ODCS_VALID_FULL_YAML, 'merge-with-sla.yaml', {
+        hasExistingContract: true,
+        mode: 'merge',
+      });
 
-        // Verify contract was updated with SLA from merged contract
-        await expect(page.getByTestId('contract-sla-card')).toBeVisible({
-          timeout: 10000,
-        });
+      // Verify contract was updated with SLA from merged contract
+      await expect(page.getByTestId('contract-sla-card')).toBeVisible({
+        timeout: 10000,
+      });
 
-        // Merge preserves the original contract name (this is expected behavior)
-        await expect(page.getByTestId('contract-title')).toContainText(
-          'Orders Basic Contract'
-        );
+      // Merge preserves the original contract name (this is expected behavior)
+      await expect(page.getByTestId('contract-title')).toContainText(
+        'Orders Basic Contract'
+      );
 
-        // Export as ODCS and verify merged content
-        const downloadPromise = page.waitForEvent('download');
-        await page.getByTestId('manage-contract-actions').click();
-        await page.getByTestId('export-odcs-contract-button').click();
-        await confirmODCSExport(page);
+      // Export as ODCS and verify merged content
+      const downloadPromise = page.waitForEvent('download');
+      await page.getByTestId('manage-contract-actions').click();
+      await page.getByTestId('export-odcs-contract-button').click();
+      await confirmODCSExport(page);
 
-        const download = await downloadPromise;
-        const tempPath = `/tmp/merge-verify-${Date.now()}.yaml`;
-        await download.saveAs(tempPath);
+      const download = await downloadPromise;
+      const tempPath = `/tmp/merge-verify-${Date.now()}.yaml`;
+      await download.saveAs(tempPath);
 
-        const fsModule = await import('fs');
-        const exportedYaml = fsModule.readFileSync(tempPath, 'utf-8');
+      const fsModule = await import('fs');
+      const exportedYaml = fsModule.readFileSync(tempPath, 'utf-8');
 
-        // Verify merged contract has SLA properties added from full contract
-        expect(exportedYaml).toContain('slaProperties');
-        expect(exportedYaml).toContain('freshness');
+      // Verify merged contract has SLA properties added from full contract
+      expect(exportedYaml).toContain('slaProperties');
+      expect(exportedYaml).toContain('freshness');
 
-        // Verify roles were merged from full contract
-        // ODCS_VALID_FULL_YAML contains roles: data_admin and analyst
-        expect(exportedYaml).toContain('roles');
-        expect(exportedYaml).toContain('analyst');
+      // Verify roles were merged from full contract
+      // ODCS_VALID_FULL_YAML contains roles: data_admin and analyst
+      expect(exportedYaml).toContain('roles');
+      expect(exportedYaml).toContain('analyst');
 
-        // Verify original contract name is preserved (merge behavior)
-        expect(exportedYaml).toContain('Orders Basic Contract');
+      // Verify original contract name is preserved (merge behavior)
+      expect(exportedYaml).toContain('Orders Basic Contract');
 
-        // Cleanup
-        fsModule.unlinkSync(tempPath);
-      } finally {
-        await table.delete(apiContext);
-      }
+      // Cleanup
+      fsModule.unlinkSync(tempPath);
+    } finally {
+      await table.delete(apiContext);
     }
-  );
+  });
 
-  test(
-    'Replace mode - replaces existing contract completely and verifies export',
-    migratedTo.split(
-      EXISTING_CONTRACT_TEST,
-      'DataContractResourceIT#testODCSYamlReplaceModeDropsTheSla'
-    ),
-    async ({ page }) => {
-      const table = new TableClass();
-      const { apiContext } = await getApiContext(page);
-      await table.create(apiContext);
+  test('Replace mode - replaces existing contract completely and verifies export', async ({
+    page,
+  }) => {
+    const table = new TableClass();
+    const { apiContext } = await getApiContext(page);
+    await table.create(apiContext);
 
-      try {
-        // First import a full contract (with SLA, name: "Customer Analytics Full Contract")
-        await navigateToContractTab(page, table);
-        await openODCSImportDropdown(page);
-        await importODCSYaml(page, ODCS_VALID_FULL_YAML, 'full-contract.yaml');
+    try {
+      // First import a full contract (with SLA, name: "Customer Analytics Full Contract")
+      await navigateToContractTab(page, table);
+      await openODCSImportDropdown(page);
+      await importODCSYaml(page, ODCS_VALID_FULL_YAML, 'full-contract.yaml');
 
-        // Verify full contract was created with SLA
-        await expect(page.getByTestId('contract-title')).toBeVisible();
-        await expect(page.getByTestId('contract-title')).toContainText(
-          'Customer Analytics Full Contract'
-        );
-        await expect(page.getByTestId('contract-sla-card')).toBeVisible({
-          timeout: 10000,
-        });
+      // Verify full contract was created with SLA
+      await expect(page.getByTestId('contract-title')).toBeVisible();
+      await expect(page.getByTestId('contract-title')).toContainText(
+        'Customer Analytics Full Contract'
+      );
+      await expect(page.getByTestId('contract-sla-card')).toBeVisible({
+        timeout: 10000,
+      });
 
-        // Now REPLACE with basic contract (no SLA, name: "Orders Basic Contract")
-        await openODCSImportDropdown(page);
-        await importODCSYaml(
-          page,
-          ODCS_VALID_BASIC_YAML,
-          'replace-with-basic.yaml',
-          {
-            hasExistingContract: true,
-            mode: 'replace',
-          }
-        );
+      // Now REPLACE with basic contract (no SLA, name: "Orders Basic Contract")
+      await openODCSImportDropdown(page);
+      await importODCSYaml(
+        page,
+        ODCS_VALID_BASIC_YAML,
+        'replace-with-basic.yaml',
+        {
+          hasExistingContract: true,
+          mode: 'replace',
+        }
+      );
 
-        // Replace mode preserves identity fields (ID, name, FQN) but replaces content
-        // So the name should stay as "Customer Analytics Full Contract" but content changes
-        await expect(page.getByTestId('contract-title')).toBeVisible({
-          timeout: 15000,
-        });
-        // Name is preserved from original contract (identity field)
-        await expect(page.getByTestId('contract-title')).toContainText(
-          'Customer Analytics Full Contract'
-        );
+      // Replace mode preserves identity fields (ID, name, FQN) but replaces content
+      // So the name should stay as "Customer Analytics Full Contract" but content changes
+      await expect(page.getByTestId('contract-title')).toBeVisible({
+        timeout: 15000,
+      });
+      // Name is preserved from original contract (identity field)
+      await expect(page.getByTestId('contract-title')).toContainText(
+        'Customer Analytics Full Contract'
+      );
 
-        // Verify SLA card is NOT visible (replaced with basic contract that has no SLA)
-        await expect(page.getByTestId('contract-sla-card')).not.toBeVisible();
+      // Verify SLA card is NOT visible (replaced with basic contract that has no SLA)
+      await expect(page.getByTestId('contract-sla-card')).not.toBeVisible();
 
-        // Export as ODCS and verify replaced content
-        const downloadPromise = page.waitForEvent('download');
-        await page.getByTestId('manage-contract-actions').click();
-        await page.getByTestId('export-odcs-contract-button').click();
-        await confirmODCSExport(page);
+      // Export as ODCS and verify replaced content
+      const downloadPromise = page.waitForEvent('download');
+      await page.getByTestId('manage-contract-actions').click();
+      await page.getByTestId('export-odcs-contract-button').click();
+      await confirmODCSExport(page);
 
-        const download = await downloadPromise;
-        const tempPath = `/tmp/replace-verify-${Date.now()}.yaml`;
-        await download.saveAs(tempPath);
+      const download = await downloadPromise;
+      const tempPath = `/tmp/replace-verify-${Date.now()}.yaml`;
+      await download.saveAs(tempPath);
 
-        const fsModule = await import('fs');
-        const replacedYaml = fsModule.readFileSync(tempPath, 'utf-8');
+      const fsModule = await import('fs');
+      const replacedYaml = fsModule.readFileSync(tempPath, 'utf-8');
 
-        // Name is preserved (identity field preserved in replace mode)
-        expect(replacedYaml).toContain('Customer Analytics Full Contract');
+      // Name is preserved (identity field preserved in replace mode)
+      expect(replacedYaml).toContain('Customer Analytics Full Contract');
 
-        // Replace dropped the SLA and roles; the v3.1.0 export omits empty sections
-        const replaced = load(replacedYaml) as {
-          slaProperties?: unknown[];
-          roles?: unknown[];
-        };
+      // Replace dropped the SLA and roles; the v3.1.0 export omits empty sections
+      const replaced = load(replacedYaml) as {
+        slaProperties?: unknown[];
+        roles?: unknown[];
+      };
 
-        expect(replaced.slaProperties ?? []).toHaveLength(0);
-        expect(replaced.roles ?? []).toHaveLength(0);
+      expect(replaced.slaProperties ?? []).toHaveLength(0);
+      expect(replaced.roles ?? []).toHaveLength(0);
 
-        // Cleanup
-        fsModule.unlinkSync(tempPath);
-      } finally {
-        await table.delete(apiContext);
-      }
+      // Cleanup
+      fsModule.unlinkSync(tempPath);
+    } finally {
+      await table.delete(apiContext);
     }
-  );
+  });
 
   test(
     'Import modal shows merge/replace options for existing contract',
@@ -939,218 +880,196 @@ test.describe('ODCS Import/Export', { tag: '@import-export' }, () => {
 
   // ODCS Import -> OpenMetadata Export Tests
 
-  test(
-    'Import ODCS and export as OpenMetadata YAML',
-    migratedTo.split(
-      BROWSER_TEST,
-      'DataContractResourceIT#testImportODCSWithSLAAndRetrieveAsOpenMetadataFormat'
-    ),
-    async ({ page }) => {
-      const table = new TableClass();
-      const { apiContext } = await getApiContext(page);
-      await table.create(apiContext);
+  test('Import ODCS and export as OpenMetadata YAML', async ({ page }) => {
+    const table = new TableClass();
+    const { apiContext } = await getApiContext(page);
+    await table.create(apiContext);
 
-      try {
-        // Import an ODCS contract with SLA
-        await navigateToContractTab(page, table);
-        await openODCSImportDropdown(page);
-        await importODCSYaml(page, ODCS_VALID_FULL_YAML, 'odcs-to-om.yaml');
+    try {
+      // Import an ODCS contract with SLA
+      await navigateToContractTab(page, table);
+      await openODCSImportDropdown(page);
+      await importODCSYaml(page, ODCS_VALID_FULL_YAML, 'odcs-to-om.yaml');
 
-        // Verify contract was created
-        await expect(page.getByTestId('contract-title')).toBeVisible();
-        await expect(page.getByTestId('contract-sla-card')).toBeVisible();
+      // Verify contract was created
+      await expect(page.getByTestId('contract-title')).toBeVisible();
+      await expect(page.getByTestId('contract-sla-card')).toBeVisible();
 
-        // Export as OpenMetadata format (native export)
-        const downloadPromise = page.waitForEvent('download');
+      // Export as OpenMetadata format (native export)
+      const downloadPromise = page.waitForEvent('download');
 
-        await page.getByTestId('manage-contract-actions').click();
-        await page.getByTestId('export-contract-button').click();
+      await page.getByTestId('manage-contract-actions').click();
+      await page.getByTestId('export-contract-button').click();
 
-        const download = await downloadPromise;
-        const filename = download.suggestedFilename();
+      const download = await downloadPromise;
+      const filename = download.suggestedFilename();
 
-        // Verify it's a YAML file (OpenMetadata format)
-        expect(filename).toContain('.yaml');
+      // Verify it's a YAML file (OpenMetadata format)
+      expect(filename).toContain('.yaml');
 
-        // Save and verify content structure
-        const tempPath = `/tmp/om-export-${Date.now()}.yaml`;
-        await download.saveAs(tempPath);
+      // Save and verify content structure
+      const tempPath = `/tmp/om-export-${Date.now()}.yaml`;
+      await download.saveAs(tempPath);
 
-        const fsModule = await import('fs');
-        const exportedYaml = fsModule.readFileSync(tempPath, 'utf-8');
+      const fsModule = await import('fs');
+      const exportedYaml = fsModule.readFileSync(tempPath, 'utf-8');
 
-        // OpenMetadata format should NOT contain ODCS-specific fields
-        expect(exportedYaml).not.toContain('apiVersion: v3.1.0');
-        expect(exportedYaml).not.toContain('kind: DataContract');
+      // OpenMetadata format should NOT contain ODCS-specific fields
+      expect(exportedYaml).not.toContain('apiVersion: v3.1.0');
+      expect(exportedYaml).not.toContain('kind: DataContract');
 
-        // Should contain OpenMetadata format fields
-        expect(exportedYaml).toContain('name:');
-        expect(exportedYaml).toContain('sla:');
+      // Should contain OpenMetadata format fields
+      expect(exportedYaml).toContain('name:');
+      expect(exportedYaml).toContain('sla:');
 
-        // Cleanup
-        fsModule.unlinkSync(tempPath);
-      } finally {
-        await table.delete(apiContext);
-      }
+      // Cleanup
+      fsModule.unlinkSync(tempPath);
+    } finally {
+      await table.delete(apiContext);
     }
-  );
+  });
 
-  test(
-    'Import ODCS with description and verify OpenMetadata export',
-    migratedTo.split(
-      BROWSER_TEST,
-      'DataContractResourceIT#testImportODCSYamlWithFullFieldsAndRetrieveAsOpenMetadataFormat'
-    ),
-    async ({ page }) => {
-      const table = new TableClass();
-      const { apiContext } = await getApiContext(page);
-      await table.create(apiContext);
+  test('Import ODCS with description and verify OpenMetadata export', async ({
+    page,
+  }) => {
+    const table = new TableClass();
+    const { apiContext } = await getApiContext(page);
+    await table.create(apiContext);
 
-      try {
-        // Import an ODCS contract with description (schema removed due to dynamic test table columns)
-        await navigateToContractTab(page, table);
-        await openODCSImportDropdown(page);
-        await importODCSYaml(page, ODCS_VALID_FULL_YAML, 'odcs-schema.yaml');
+    try {
+      // Import an ODCS contract with description (schema removed due to dynamic test table columns)
+      await navigateToContractTab(page, table);
+      await openODCSImportDropdown(page);
+      await importODCSYaml(page, ODCS_VALID_FULL_YAML, 'odcs-schema.yaml');
 
-        // Verify contract was created
-        await expect(page.getByTestId('contract-title')).toBeVisible();
+      // Verify contract was created
+      await expect(page.getByTestId('contract-title')).toBeVisible();
 
-        // Export as OpenMetadata format
-        const downloadPromise = page.waitForEvent('download');
+      // Export as OpenMetadata format
+      const downloadPromise = page.waitForEvent('download');
 
-        await page.getByTestId('manage-contract-actions').click();
-        await page.getByTestId('export-contract-button').click();
+      await page.getByTestId('manage-contract-actions').click();
+      await page.getByTestId('export-contract-button').click();
 
-        const download = await downloadPromise;
+      const download = await downloadPromise;
 
-        // Save and verify content
-        const tempPath = `/tmp/om-schema-export-${Date.now()}.yaml`;
-        await download.saveAs(tempPath);
+      // Save and verify content
+      const tempPath = `/tmp/om-schema-export-${Date.now()}.yaml`;
+      await download.saveAs(tempPath);
 
-        const fsModule = await import('fs');
-        const exportedYaml = fsModule.readFileSync(tempPath, 'utf-8');
+      const fsModule = await import('fs');
+      const exportedYaml = fsModule.readFileSync(tempPath, 'utf-8');
 
-        // Should contain name and description
-        expect(exportedYaml).toContain('name:');
-        expect(exportedYaml).toContain('description:');
+      // Should contain name and description
+      expect(exportedYaml).toContain('name:');
+      expect(exportedYaml).toContain('description:');
 
-        // Cleanup
-        fsModule.unlinkSync(tempPath);
-      } finally {
-        await table.delete(apiContext);
-      }
+      // Cleanup
+      fsModule.unlinkSync(tempPath);
+    } finally {
+      await table.delete(apiContext);
     }
-  );
+  });
 
-  test(
-    'Import ODCS full contract and export both formats',
-    migratedTo.split(
-      BROWSER_TEST,
-      'DataContractResourceIT#testExportDataContractToODCSYaml'
-    ),
-    async ({ page }) => {
-      const table = new TableClass();
-      const { apiContext } = await getApiContext(page);
-      await table.create(apiContext);
+  test('Import ODCS full contract and export both formats', async ({
+    page,
+  }) => {
+    const table = new TableClass();
+    const { apiContext } = await getApiContext(page);
+    await table.create(apiContext);
 
-      try {
-        // Import a full ODCS contract
-        await navigateToContractTab(page, table);
-        await openODCSImportDropdown(page);
-        await importODCSYaml(page, ODCS_VALID_FULL_YAML, 'full-odcs.yaml');
+    try {
+      // Import a full ODCS contract
+      await navigateToContractTab(page, table);
+      await openODCSImportDropdown(page);
+      await importODCSYaml(page, ODCS_VALID_FULL_YAML, 'full-odcs.yaml');
 
-        // Verify contract was created
-        await expect(page.getByTestId('contract-title')).toBeVisible();
-        await expect(page.getByTestId('contract-sla-card')).toBeVisible();
+      // Verify contract was created
+      await expect(page.getByTestId('contract-title')).toBeVisible();
+      await expect(page.getByTestId('contract-sla-card')).toBeVisible();
 
-        // Export as ODCS format first
-        const odcsDownloadPromise = page.waitForEvent('download');
-        await page.getByTestId('manage-contract-actions').click();
-        await page.getByTestId('export-odcs-contract-button').click();
-        await confirmODCSExport(page);
+      // Export as ODCS format first
+      const odcsDownloadPromise = page.waitForEvent('download');
+      await page.getByTestId('manage-contract-actions').click();
+      await page.getByTestId('export-odcs-contract-button').click();
+      await confirmODCSExport(page);
 
-        const odcsDownload = await odcsDownloadPromise;
-        const odcsTempPath = `/tmp/odcs-roundtrip-${Date.now()}.yaml`;
-        await odcsDownload.saveAs(odcsTempPath);
+      const odcsDownload = await odcsDownloadPromise;
+      const odcsTempPath = `/tmp/odcs-roundtrip-${Date.now()}.yaml`;
+      await odcsDownload.saveAs(odcsTempPath);
 
-        await toastNotification(page, 'ODCS Contract exported successfully');
+      await toastNotification(page, 'ODCS Contract exported successfully');
 
-        // Export as OpenMetadata format
-        const omDownloadPromise = page.waitForEvent('download');
-        await page.getByTestId('manage-contract-actions').click();
-        await page.getByTestId('export-contract-button').click();
+      // Export as OpenMetadata format
+      const omDownloadPromise = page.waitForEvent('download');
+      await page.getByTestId('manage-contract-actions').click();
+      await page.getByTestId('export-contract-button').click();
 
-        const omDownload = await omDownloadPromise;
-        const omTempPath = `/tmp/om-roundtrip-${Date.now()}.yaml`;
-        await omDownload.saveAs(omTempPath);
+      const omDownload = await omDownloadPromise;
+      const omTempPath = `/tmp/om-roundtrip-${Date.now()}.yaml`;
+      await omDownload.saveAs(omTempPath);
 
-        // Verify both exports
-        const fsModule = await import('fs');
+      // Verify both exports
+      const fsModule = await import('fs');
 
-        const odcsYaml = fsModule.readFileSync(odcsTempPath, 'utf-8');
-        expect(odcsYaml).toContain('apiVersion');
-        expect(odcsYaml).toContain('v3.1.0');
-        expect(odcsYaml).toMatch(/kind:\s*"?DataContract"?/);
+      const odcsYaml = fsModule.readFileSync(odcsTempPath, 'utf-8');
+      expect(odcsYaml).toContain('apiVersion');
+      expect(odcsYaml).toContain('v3.1.0');
+      expect(odcsYaml).toMatch(/kind:\s*"?DataContract"?/);
 
-        const omYaml = fsModule.readFileSync(omTempPath, 'utf-8');
-        expect(omYaml).not.toContain('apiVersion: v3.1.0');
-        expect(omYaml).toContain('name:');
+      const omYaml = fsModule.readFileSync(omTempPath, 'utf-8');
+      expect(omYaml).not.toContain('apiVersion: v3.1.0');
+      expect(omYaml).toContain('name:');
 
-        // Cleanup
-        fsModule.unlinkSync(odcsTempPath);
-        fsModule.unlinkSync(omTempPath);
-      } finally {
-        await table.delete(apiContext);
-      }
+      // Cleanup
+      fsModule.unlinkSync(odcsTempPath);
+      fsModule.unlinkSync(omTempPath);
+    } finally {
+      await table.delete(apiContext);
     }
-  );
+  });
 
-  test(
-    'Verify SLA mapping from ODCS to OpenMetadata format',
-    migratedTo.split(
-      BROWSER_TEST,
-      'DataContractResourceIT#testImportODCSWithSLAAndRetrieveAsOpenMetadataFormat'
-    ),
-    async ({ page }) => {
-      const table = new TableClass();
-      const { apiContext } = await getApiContext(page);
-      await table.create(apiContext);
+  test('Verify SLA mapping from ODCS to OpenMetadata format', async ({
+    page,
+  }) => {
+    const table = new TableClass();
+    const { apiContext } = await getApiContext(page);
+    await table.create(apiContext);
 
-      try {
-        // Import ODCS with SLA properties
-        await navigateToContractTab(page, table);
-        await openODCSImportDropdown(page);
-        await importODCSYaml(page, ODCS_VALID_FULL_YAML, 'sla-mapping.yaml');
+    try {
+      // Import ODCS with SLA properties
+      await navigateToContractTab(page, table);
+      await openODCSImportDropdown(page);
+      await importODCSYaml(page, ODCS_VALID_FULL_YAML, 'sla-mapping.yaml');
 
-        // Verify SLA card is visible (with extended timeout for rendering)
-        await expect(page.getByTestId('contract-sla-card')).toBeVisible({
-          timeout: 10000,
-        });
+      // Verify SLA card is visible (with extended timeout for rendering)
+      await expect(page.getByTestId('contract-sla-card')).toBeVisible({
+        timeout: 10000,
+      });
 
-        // Export as OpenMetadata format
-        const downloadPromise = page.waitForEvent('download');
-        await page.getByTestId('manage-contract-actions').click();
-        await page.getByTestId('export-contract-button').click();
+      // Export as OpenMetadata format
+      const downloadPromise = page.waitForEvent('download');
+      await page.getByTestId('manage-contract-actions').click();
+      await page.getByTestId('export-contract-button').click();
 
-        const download = await downloadPromise;
-        const tempPath = `/tmp/sla-mapping-${Date.now()}.yaml`;
-        await download.saveAs(tempPath);
+      const download = await downloadPromise;
+      const tempPath = `/tmp/sla-mapping-${Date.now()}.yaml`;
+      await download.saveAs(tempPath);
 
-        const fsModule = await import('fs');
-        const exportedYaml = fsModule.readFileSync(tempPath, 'utf-8');
+      const fsModule = await import('fs');
+      const exportedYaml = fsModule.readFileSync(tempPath, 'utf-8');
 
-        // ODCS uses slaProperties, OpenMetadata uses sla
-        expect(exportedYaml).toContain('sla:');
-        // OpenMetadata uses refreshFrequency instead of freshness
-        expect(exportedYaml).toContain('refreshFrequency:');
+      // ODCS uses slaProperties, OpenMetadata uses sla
+      expect(exportedYaml).toContain('sla:');
+      // OpenMetadata uses refreshFrequency instead of freshness
+      expect(exportedYaml).toContain('refreshFrequency:');
 
-        // Cleanup
-        fsModule.unlinkSync(tempPath);
-      } finally {
-        await table.delete(apiContext);
-      }
+      // Cleanup
+      fsModule.unlinkSync(tempPath);
+    } finally {
+      await table.delete(apiContext);
     }
-  );
+  });
 
   // v3.1.0 Features Tests
 
@@ -1200,241 +1119,200 @@ test.describe('ODCS Import/Export', { tag: '@import-export' }, () => {
     }
   });
 
-  test(
-    'Import ODCS with security/roles',
-    migratedTo.split(
-      BROWSER_TEST,
-      'DataContractResourceIT#testODCSRoundTripWithAllFields'
-    ),
-    async ({ page }) => {
-      const table = new TableClass();
-      const { apiContext } = await getApiContext(page);
-      await table.create(apiContext);
+  test('Import ODCS with security/roles', async ({ page }) => {
+    const table = new TableClass();
+    const { apiContext } = await getApiContext(page);
+    await table.create(apiContext);
 
-      try {
-        await navigateToContractTab(page, table);
-        await openODCSImportDropdown(page);
-        await importODCSYaml(
-          page,
-          ODCS_VALID_FULL_YAML,
-          'security-contract.yaml'
-        );
+    try {
+      await navigateToContractTab(page, table);
+      await openODCSImportDropdown(page);
+      await importODCSYaml(
+        page,
+        ODCS_VALID_FULL_YAML,
+        'security-contract.yaml'
+      );
 
-        // Verify contract was created
-        await expect(page.getByTestId('contract-title')).toBeVisible();
+      // Verify contract was created
+      await expect(page.getByTestId('contract-title')).toBeVisible();
 
-        // Export as ODCS to verify roles are preserved
-        const downloadPromise = page.waitForEvent('download');
-        await page.getByTestId('manage-contract-actions').click();
-        await page.getByTestId('export-odcs-contract-button').click();
-        await confirmODCSExport(page);
+      // Export as ODCS to verify roles are preserved
+      const downloadPromise = page.waitForEvent('download');
+      await page.getByTestId('manage-contract-actions').click();
+      await page.getByTestId('export-odcs-contract-button').click();
+      await confirmODCSExport(page);
 
-        const download = await downloadPromise;
-        const tempPath = `/tmp/security-export-${Date.now()}.yaml`;
-        await download.saveAs(tempPath);
+      const download = await downloadPromise;
+      const tempPath = `/tmp/security-export-${Date.now()}.yaml`;
+      await download.saveAs(tempPath);
 
-        const fsModule = await import('fs');
-        const exportedYaml = fsModule.readFileSync(tempPath, 'utf-8');
+      const fsModule = await import('fs');
+      const exportedYaml = fsModule.readFileSync(tempPath, 'utf-8');
 
-        // Verify roles are in the export
-        expect(exportedYaml).toContain('roles');
-        expect(exportedYaml).toContain('data_admin');
+      // Verify roles are in the export
+      expect(exportedYaml).toContain('roles');
+      expect(exportedYaml).toContain('data_admin');
 
-        // Cleanup
-        fsModule.unlinkSync(tempPath);
-      } finally {
-        await table.delete(apiContext);
-      }
+      // Cleanup
+      fsModule.unlinkSync(tempPath);
+    } finally {
+      await table.delete(apiContext);
     }
-  );
+  });
 
   // Quality Rules Tests
   // Quality rules are stored in the dedicated odcsQualityRules field for round-trip compatibility
 
-  test(
-    'Import ODCS with quality rules',
-    migratedTo.split(
-      BROWSER_TEST,
-      'DataContractResourceIT#testExportODCSWithQualityRules'
-    ),
-    async ({ page }) => {
-      const table = new TableClass();
-      const { apiContext } = await getApiContext(page);
-      await table.create(apiContext);
+  test('Import ODCS with quality rules', async ({ page }) => {
+    const table = new TableClass();
+    const { apiContext } = await getApiContext(page);
+    await table.create(apiContext);
 
-      try {
-        await navigateToContractTab(page, table);
-        await openODCSImportDropdown(page);
-        await importODCSYaml(
-          page,
-          ODCS_WITH_QUALITY_RULES_YAML,
-          'quality-contract.yaml'
-        );
+    try {
+      await navigateToContractTab(page, table);
+      await openODCSImportDropdown(page);
+      await importODCSYaml(
+        page,
+        ODCS_WITH_QUALITY_RULES_YAML,
+        'quality-contract.yaml'
+      );
 
-        // Verify contract was created
-        await expect(page.getByTestId('contract-title')).toBeVisible();
+      // Verify contract was created
+      await expect(page.getByTestId('contract-title')).toBeVisible();
 
-        // Export as ODCS to verify quality rules are preserved
-        const downloadPromise = page.waitForEvent('download');
-        await page.getByTestId('manage-contract-actions').click();
-        await page.getByTestId('export-odcs-contract-button').click();
-        await confirmODCSExport(page);
+      // Export as ODCS to verify quality rules are preserved
+      const downloadPromise = page.waitForEvent('download');
+      await page.getByTestId('manage-contract-actions').click();
+      await page.getByTestId('export-odcs-contract-button').click();
+      await confirmODCSExport(page);
 
-        const download = await downloadPromise;
-        const tempPath = `/tmp/quality-export-${Date.now()}.yaml`;
-        await download.saveAs(tempPath);
+      const download = await downloadPromise;
+      const tempPath = `/tmp/quality-export-${Date.now()}.yaml`;
+      await download.saveAs(tempPath);
 
-        const fsModule = await import('fs');
-        const exportedYaml = fsModule.readFileSync(tempPath, 'utf-8');
+      const fsModule = await import('fs');
+      const exportedYaml = fsModule.readFileSync(tempPath, 'utf-8');
 
-        // Verify quality rules are in the export (stored in extension)
-        expect(exportedYaml).toContain('quality');
+      // Verify quality rules are in the export (stored in extension)
+      expect(exportedYaml).toContain('quality');
 
-        // Cleanup
-        fsModule.unlinkSync(tempPath);
-      } finally {
-        await table.delete(apiContext);
-      }
+      // Cleanup
+      fsModule.unlinkSync(tempPath);
+    } finally {
+      await table.delete(apiContext);
     }
-  );
+  });
 
-  test(
-    'Import ODCS with mustBeBetween quality rules',
-    migratedTo.split(
-      BROWSER_TEST,
-      'DataContractResourceIT#testQualityRulesWithMustBeBetweenYaml'
-    ),
-    async ({ page }) => {
-      const table = new TableClass();
-      const { apiContext } = await getApiContext(page);
-      await table.create(apiContext);
+  test('Import ODCS with mustBeBetween quality rules', async ({ page }) => {
+    const table = new TableClass();
+    const { apiContext } = await getApiContext(page);
+    await table.create(apiContext);
 
-      try {
-        await navigateToContractTab(page, table);
-        await openODCSImportDropdown(page);
-        await importODCSYaml(
-          page,
-          ODCS_VALID_QUALITY_RULES_BETWEEN_YAML,
-          'quality-between.yaml'
-        );
+    try {
+      await navigateToContractTab(page, table);
+      await openODCSImportDropdown(page);
+      await importODCSYaml(
+        page,
+        ODCS_VALID_QUALITY_RULES_BETWEEN_YAML,
+        'quality-between.yaml'
+      );
 
-        // Verify contract was created
-        await expect(page.getByTestId('contract-title')).toBeVisible();
+      // Verify contract was created
+      await expect(page.getByTestId('contract-title')).toBeVisible();
 
-        // Export as ODCS to verify mustBeBetween quality rules are preserved
-        const downloadPromise = page.waitForEvent('download');
-        await page.getByTestId('manage-contract-actions').click();
-        await page.getByTestId('export-odcs-contract-button').click();
-        await confirmODCSExport(page);
+      // Export as ODCS to verify mustBeBetween quality rules are preserved
+      const downloadPromise = page.waitForEvent('download');
+      await page.getByTestId('manage-contract-actions').click();
+      await page.getByTestId('export-odcs-contract-button').click();
+      await confirmODCSExport(page);
 
-        const download = await downloadPromise;
-        const tempPath = `/tmp/quality-between-export-${Date.now()}.yaml`;
-        await download.saveAs(tempPath);
+      const download = await downloadPromise;
+      const tempPath = `/tmp/quality-between-export-${Date.now()}.yaml`;
+      await download.saveAs(tempPath);
 
-        const fsModule = await import('fs');
-        const exportedYaml = fsModule.readFileSync(tempPath, 'utf-8');
+      const fsModule = await import('fs');
+      const exportedYaml = fsModule.readFileSync(tempPath, 'utf-8');
 
-        // Verify mustBeBetween quality rules are in the export
-        expect(exportedYaml).toContain('quality');
-        expect(exportedYaml).toContain('mustBeBetween');
-        expect(exportedYaml).toContain('mustNotBeBetween');
-        expect(exportedYaml).toContain('100');
-        expect(exportedYaml).toContain('10000');
+      // Verify mustBeBetween quality rules are in the export
+      expect(exportedYaml).toContain('quality');
+      expect(exportedYaml).toContain('mustBeBetween');
+      expect(exportedYaml).toContain('mustNotBeBetween');
+      expect(exportedYaml).toContain('100');
+      expect(exportedYaml).toContain('10000');
 
-        // Cleanup
-        fsModule.unlinkSync(tempPath);
-      } finally {
-        await table.delete(apiContext);
-      }
+      // Cleanup
+      fsModule.unlinkSync(tempPath);
+    } finally {
+      await table.delete(apiContext);
     }
-  );
+  });
 
   // Team/Owner Resolution Tests
 
-  test(
-    'Import ODCS with team owner',
-    migratedTo.split(
-      BROWSER_TEST,
-      'DataContractResourceIT#testExportODCSWithOwners'
-    ),
-    async ({ page }) => {
-      const table = new TableClass();
-      const { apiContext } = await getApiContext(page);
-      await table.create(apiContext);
+  test('Import ODCS with team owner', async ({ page }) => {
+    const table = new TableClass();
+    const { apiContext } = await getApiContext(page);
+    await table.create(apiContext);
 
-      try {
-        await navigateToContractTab(page, table);
-        await openODCSImportDropdown(page);
-        await importODCSYaml(
-          page,
-          ODCS_VALID_WITH_TEAM_YAML,
-          'team-owner.yaml'
-        );
+    try {
+      await navigateToContractTab(page, table);
+      await openODCSImportDropdown(page);
+      await importODCSYaml(page, ODCS_VALID_WITH_TEAM_YAML, 'team-owner.yaml');
 
-        // Verify contract was created successfully
-        await expect(page.getByTestId('contract-title')).toBeVisible();
-        await expect(page.getByTestId('contract-title')).toContainText(
-          'Team Owner Contract'
-        );
+      // Verify contract was created successfully
+      await expect(page.getByTestId('contract-title')).toBeVisible();
+      await expect(page.getByTestId('contract-title')).toContainText(
+        'Team Owner Contract'
+      );
 
-        // Export as ODCS to verify basic structure
-        const downloadPromise = page.waitForEvent('download');
-        await page.getByTestId('manage-contract-actions').click();
-        await page.getByTestId('export-odcs-contract-button').click();
-        await confirmODCSExport(page);
+      // Export as ODCS to verify basic structure
+      const downloadPromise = page.waitForEvent('download');
+      await page.getByTestId('manage-contract-actions').click();
+      await page.getByTestId('export-odcs-contract-button').click();
+      await confirmODCSExport(page);
 
-        const download = await downloadPromise;
-        const tempPath = `/tmp/team-export-${Date.now()}.yaml`;
-        await download.saveAs(tempPath);
+      const download = await downloadPromise;
+      const tempPath = `/tmp/team-export-${Date.now()}.yaml`;
+      await download.saveAs(tempPath);
 
-        const fsModule = await import('fs');
-        const exportedYaml = fsModule.readFileSync(tempPath, 'utf-8');
+      const fsModule = await import('fs');
+      const exportedYaml = fsModule.readFileSync(tempPath, 'utf-8');
 
-        // Verify basic ODCS structure
-        expect(exportedYaml).toContain('apiVersion');
-        expect(exportedYaml).toContain('v3.1.0');
-        expect(exportedYaml).toContain('Team Owner Contract');
-        // Team field is present in export (may be empty if owners field not populated on fetch)
-        expect(exportedYaml).toContain('team');
+      // Verify basic ODCS structure
+      expect(exportedYaml).toContain('apiVersion');
+      expect(exportedYaml).toContain('v3.1.0');
+      expect(exportedYaml).toContain('Team Owner Contract');
+      // Team field is present in export (may be empty if owners field not populated on fetch)
+      expect(exportedYaml).toContain('team');
 
-        // Cleanup
-        fsModule.unlinkSync(tempPath);
-      } finally {
-        await table.delete(apiContext);
-      }
+      // Cleanup
+      fsModule.unlinkSync(tempPath);
+    } finally {
+      await table.delete(apiContext);
     }
-  );
+  });
 
-  test(
-    'Import ODCS with team - contract created successfully',
-    migratedTo.split(
-      BROWSER_TEST,
-      'DataContractResourceIT#testImportODCSYamlWithTeam'
-    ),
-    async ({ page }) => {
-      const table = new TableClass();
-      const { apiContext } = await getApiContext(page);
-      await table.create(apiContext);
+  test('Import ODCS with team - contract created successfully', async ({
+    page,
+  }) => {
+    const table = new TableClass();
+    const { apiContext } = await getApiContext(page);
+    await table.create(apiContext);
 
-      try {
-        await navigateToContractTab(page, table);
-        await openODCSImportDropdown(page);
-        await importODCSYaml(
-          page,
-          ODCS_VALID_WITH_TEAM_YAML,
-          'team-roles.yaml'
-        );
+    try {
+      await navigateToContractTab(page, table);
+      await openODCSImportDropdown(page);
+      await importODCSYaml(page, ODCS_VALID_WITH_TEAM_YAML, 'team-roles.yaml');
 
-        // Verify contract was created successfully
-        await expect(page.getByTestId('contract-title')).toBeVisible();
-        await expect(page.getByTestId('contract-title')).toContainText(
-          'Team Owner Contract'
-        );
-      } finally {
-        await table.delete(apiContext);
-      }
+      // Verify contract was created successfully
+      await expect(page.getByTestId('contract-title')).toBeVisible();
+      await expect(page.getByTestId('contract-title')).toContainText(
+        'Team Owner Contract'
+      );
+    } finally {
+      await table.delete(apiContext);
     }
-  );
+  });
 
   // Error Handling Tests
 
@@ -1526,7 +1404,7 @@ version: "1.0.0"`;
     'Schema validation shows warning when fields do not exist in entity',
     migratedTo.split(
       BROWSER_TEST,
-      'DataContractResourceIT#testValidateODCSYamlBlocksColumnsTheTableDoesNotHave'
+      'DataContractOdcsImportIT#testValidateODCSYamlPartiallyValidSchema'
     ),
     async ({ page }) => {
       const table = new TableClass();
@@ -1573,7 +1451,7 @@ version: "1.0.0"`;
     'Import button disabled when schema validation fails',
     migratedTo.split(
       BROWSER_TEST,
-      'DataContractResourceIT#testValidateODCSYamlBlocksColumnsTheTableDoesNotHave'
+      'DataContractOdcsImportIT#testValidateODCSYamlPartiallyValidSchema'
     ),
     async ({ page }) => {
       const table = new TableClass();
@@ -2131,79 +2009,77 @@ version: "1.0.0"`;
     }
   });
 
-  test(
-    'Import ODCS with markdown description and verify proper rendering',
-    migratedTo.browser(BROWSER_TEST),
-    async ({ page }) => {
-      const table = new TableClass();
-      const { apiContext } = await getApiContext(page);
-      await table.create(apiContext);
+  test('Import ODCS with markdown description and verify proper rendering', async ({
+    page,
+  }) => {
+    const table = new TableClass();
+    const { apiContext } = await getApiContext(page);
+    await table.create(apiContext);
 
-      try {
-        // Import an ODCS contract with markdown content in description
-        await navigateToContractTab(page, table);
-        await openODCSImportDropdown(page);
-        await importODCSYaml(
-          page,
-          ODCS_VALID_WITH_MARKDOWN_DESCRIPTION_YAML,
-          'markdown-description.yaml'
-        );
+    try {
+      // Import an ODCS contract with markdown content in description
+      await navigateToContractTab(page, table);
+      await openODCSImportDropdown(page);
+      await importODCSYaml(
+        page,
+        ODCS_VALID_WITH_MARKDOWN_DESCRIPTION_YAML,
+        'markdown-description.yaml'
+      );
 
-        // Verify contract was created
-        await expect(page.getByTestId('contract-title')).toBeVisible();
-        await expect(page.getByTestId('contract-title')).toContainText(
-          'Markdown Description Contract'
-        );
+      // Verify contract was created
+      await expect(page.getByTestId('contract-title')).toBeVisible();
+      await expect(page.getByTestId('contract-title')).toContainText(
+        'Markdown Description Contract'
+      );
 
-        // Verify description section is visible and contains markdown content
-        const descriptionSection = page.locator('.contract-card-items').first();
-        await expect(descriptionSection).toBeVisible();
+      // Verify description section is visible and contains markdown content
+      const descriptionSection = page.locator('.contract-card-items').first();
+      await expect(descriptionSection).toBeVisible();
 
-        // Get the markdown parser element where description is rendered
-        const markdownParser = page.getByTestId('markdown-parser').first();
-        await expect(markdownParser).toBeVisible();
+      // Get the markdown parser element where description is rendered
+      const markdownParser = page.getByTestId('markdown-parser').first();
+      await expect(markdownParser).toBeVisible();
 
-        // Click "more" button to expand the full description if it exists
-        const moreButton = page.getByTestId('read-more-button');
-        if (await moreButton.isVisible()) {
-          await moreButton.click();
-        }
-
-        // Verify markdown content is rendered (text content check)
-        // Headers
-        await expect(markdownParser).toContainText('Data Contract Overview');
-        await expect(markdownParser).toContainText('Key Features');
-        await expect(markdownParser).toContainText('Data Sources');
-
-        // Bold text content
-        await expect(markdownParser).toContainText('quality standards');
-        await expect(markdownParser).toContainText('Real-time updates');
-
-        // Italic text content
-        await expect(markdownParser).toContainText('customer analytics');
-        await expect(markdownParser).toContainText('Historical data');
-
-        // Code text content
-        await expect(markdownParser).toContainText('SQL');
-        await expect(markdownParser).toContainText('Python');
-
-        // List items content
-        await expect(markdownParser).toContainText('Customer transactions');
-        await expect(markdownParser).toContainText('User behavior logs');
-        await expect(markdownParser).toContainText('Product catalog');
-
-        // Blockquote content
-        await expect(markdownParser).toContainText(
-          'Note: This data is subject to GDPR'
-        );
-
-        // Link text
-        await expect(markdownParser).toContainText('documentation');
-      } finally {
-        await table.delete(apiContext);
+      // Click "more" button to expand the full description if it exists
+      const moreButton = page.getByTestId('read-more-button');
+      if (await moreButton.isVisible()) {
+        await moreButton.click();
       }
+
+      // Verify markdown content is rendered (text content check)
+      // Headers
+      await expect(markdownParser).toContainText('Data Contract Overview');
+      await expect(markdownParser).toContainText('Key Features');
+      await expect(markdownParser).toContainText('Data Sources');
+
+      // Bold text content
+      await expect(markdownParser).toContainText('quality standards');
+      await expect(markdownParser).toContainText('Real-time updates');
+
+      // Italic text content
+      await expect(markdownParser).toContainText('customer analytics');
+      await expect(markdownParser).toContainText('Historical data');
+
+      // Code text content
+      await expect(markdownParser).toContainText('SQL');
+      await expect(markdownParser).toContainText('Python');
+
+      // List items content
+      await expect(markdownParser).toContainText('Customer transactions');
+      await expect(markdownParser).toContainText('User behavior logs');
+      await expect(markdownParser).toContainText('Product catalog');
+
+      // Blockquote content
+      await expect(markdownParser).toContainText(
+        'Note: This data is subject to GDPR'
+      );
+
+      // Link text
+      await expect(markdownParser).toContainText('documentation');
+    } finally {
+      await table.delete(apiContext);
     }
-  );
+  });
 
   // OpenMetadata (OM) Format Export/Import Round Trip Tests
 
@@ -2469,127 +2345,117 @@ version: "1.0.0"`;
     }
   });
 
-  test(
-    'Import report shows what quality rules become and imports them as test cases',
-    migratedTo.split(
-      BROWSER_TEST,
-      'DataContractResourceIT#testODCSImportTurnsQualityRulesIntoTestCases'
-    ),
-    async ({ page }) => {
-      const table = new TableClass();
-      const { apiContext } = await getApiContext(page);
-      await table.create(apiContext);
-      const column = table.columnsName[1];
+  test('Import report shows what quality rules become and imports them as test cases', async ({
+    page,
+  }) => {
+    const table = new TableClass();
+    const { apiContext } = await getApiContext(page);
+    await table.create(apiContext);
+    const column = table.columnsName[1];
 
-      try {
-        await navigateToContractTab(page, table);
-        await openODCSImportDropdown(page);
-        await clickImportODCSButton(page);
-        await page.getByTestId('import-contract-modal').waitFor();
+    try {
+      await navigateToContractTab(page, table);
+      await openODCSImportDropdown(page);
+      await clickImportODCSButton(page);
+      await page.getByTestId('import-contract-modal').waitFor();
 
-        await page.getByTestId('file-upload-input').setInputFiles({
-          name: 'quality-report.yaml',
-          mimeType: 'application/yaml',
-          buffer: Buffer.from(getODCSWithRunnableQualityRules(column)),
-        });
+      await page.getByTestId('file-upload-input').setInputFiles({
+        name: 'quality-report.yaml',
+        mimeType: 'application/yaml',
+        buffer: Buffer.from(getODCSWithRunnableQualityRules(column)),
+      });
 
-        await expect(page.getByTestId('odcs-import-summary')).toContainText(
-          'Ready with Warnings',
-          { timeout: 15000 }
-        );
+      await expect(page.getByTestId('odcs-import-summary')).toContainText(
+        'Ready with Warnings',
+        { timeout: 15000 }
+      );
 
-        const rules = page.getByTestId('odcs-report-quality-rules');
+      const rules = page.getByTestId('odcs-report-quality-rules');
 
-        await expect(rules).toContainText('columnValuesToBeNotNull');
-        await expect(rules).toContainText('tableRowCountToBeBetween');
-        await expect(rules).toContainText('Not Run');
-        // Fields without an OpenMetadata equivalent are kept for export, not dropped
-        await expect(page.getByTestId('odcs-report-info')).toContainText(
-          'businessName'
-        );
-        await expect(
-          page.getByRole('checkbox', {
-            name: 'Create Test Cases from Quality Rules',
-          })
-        ).toBeChecked();
-
-        await clickAndWaitFor(
-          page,
-          page.getByRole('button', { name: 'Import with Warnings' }),
-          /\/api\/v1\/dataContracts\/odcs\/yaml/,
-          201
-        );
-
-        const contract = await getContractForTable(apiContext, table);
-
-        expect(
-          contract.qualityExpectations.map(
-            (testCase: { name: string }) => testCase.name
-          )
-        ).toEqual(
-          expect.arrayContaining(['odcs_id_is_set', 'odcs_table_is_not_empty'])
-        );
-      } finally {
-        await table.delete(apiContext);
-      }
-    }
-  );
-
-  test(
-    'Import without test cases keeps quality rules but creates no test cases',
-    migratedTo.split(
-      BROWSER_TEST,
-      'DataContractResourceIT#testODCSImportNeedsPermissionToCreateTestCases'
-    ),
-    async ({ page }) => {
-      const table = new TableClass();
-      const { apiContext } = await getApiContext(page);
-      await table.create(apiContext);
-
-      try {
-        await navigateToContractTab(page, table);
-        await openODCSImportDropdown(page);
-        await clickImportODCSButton(page);
-        await page.getByTestId('import-contract-modal').waitFor();
-
-        await page.getByTestId('file-upload-input').setInputFiles({
-          name: 'quality-report.yaml',
-          mimeType: 'application/yaml',
-          buffer: Buffer.from(
-            getODCSWithRunnableQualityRules(table.columnsName[1])
-          ),
-        });
-
-        const checkbox = page.getByRole('checkbox', {
+      await expect(rules).toContainText('columnValuesToBeNotNull');
+      await expect(rules).toContainText('tableRowCountToBeBetween');
+      await expect(rules).toContainText('Not Run');
+      // Fields without an OpenMetadata equivalent are kept for export, not dropped
+      await expect(page.getByTestId('odcs-report-info')).toContainText(
+        'businessName'
+      );
+      await expect(
+        page.getByRole('checkbox', {
           name: 'Create Test Cases from Quality Rules',
-        });
+        })
+      ).toBeChecked();
 
-        await expect(checkbox).toBeChecked({ timeout: 15000 });
-        await clickAndWaitFor(
-          page,
-          page.getByTestId('create-test-cases-checkbox'),
-          /\/api\/v1\/dataContracts\/odcs\/validate\/yaml.*createTestCases=false/
-        );
-        await expect(checkbox).not.toBeChecked();
+      await clickAndWaitFor(
+        page,
+        page.getByRole('button', { name: 'Import with Warnings' }),
+        /\/api\/v1\/dataContracts\/odcs\/yaml/,
+        201
+      );
 
-        await expect(
-          page.getByTestId('odcs-report-quality-rules')
-        ).not.toContainText('columnValuesToBeNotNull');
+      const contract = await getContractForTable(apiContext, table);
 
-        await clickAndWaitFor(
-          page,
-          page.getByRole('button', { name: 'Import with Warnings' }),
-          /\/api\/v1\/dataContracts\/odcs\/yaml/,
-          201
-        );
-
-        const contract = await getContractForTable(apiContext, table);
-
-        expect(contract.qualityExpectations ?? []).toHaveLength(0);
-        expect(contract.odcsQualityRules).toHaveLength(3);
-      } finally {
-        await table.delete(apiContext);
-      }
+      expect(
+        contract.qualityExpectations.map(
+          (testCase: { name: string }) => testCase.name
+        )
+      ).toEqual(
+        expect.arrayContaining(['odcs_id_is_set', 'odcs_table_is_not_empty'])
+      );
+    } finally {
+      await table.delete(apiContext);
     }
-  );
+  });
+
+  test('Import without test cases keeps quality rules but creates no test cases', async ({
+    page,
+  }) => {
+    const table = new TableClass();
+    const { apiContext } = await getApiContext(page);
+    await table.create(apiContext);
+
+    try {
+      await navigateToContractTab(page, table);
+      await openODCSImportDropdown(page);
+      await clickImportODCSButton(page);
+      await page.getByTestId('import-contract-modal').waitFor();
+
+      await page.getByTestId('file-upload-input').setInputFiles({
+        name: 'quality-report.yaml',
+        mimeType: 'application/yaml',
+        buffer: Buffer.from(
+          getODCSWithRunnableQualityRules(table.columnsName[1])
+        ),
+      });
+
+      const checkbox = page.getByRole('checkbox', {
+        name: 'Create Test Cases from Quality Rules',
+      });
+
+      await expect(checkbox).toBeChecked({ timeout: 15000 });
+      await clickAndWaitFor(
+        page,
+        page.getByTestId('create-test-cases-checkbox'),
+        /\/api\/v1\/dataContracts\/odcs\/validate\/yaml.*createTestCases=false/
+      );
+      await expect(checkbox).not.toBeChecked();
+
+      await expect(
+        page.getByTestId('odcs-report-quality-rules')
+      ).not.toContainText('columnValuesToBeNotNull');
+
+      await clickAndWaitFor(
+        page,
+        page.getByRole('button', { name: 'Import with Warnings' }),
+        /\/api\/v1\/dataContracts\/odcs\/yaml/,
+        201
+      );
+
+      const contract = await getContractForTable(apiContext, table);
+
+      expect(contract.qualityExpectations ?? []).toHaveLength(0);
+      expect(contract.odcsQualityRules).toHaveLength(3);
+    } finally {
+      await table.delete(apiContext);
+    }
+  });
 });

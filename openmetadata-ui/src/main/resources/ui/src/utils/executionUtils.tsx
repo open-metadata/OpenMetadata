@@ -127,7 +127,8 @@ export const getTableViewData = (
       viewData.push({
         name: execute.name,
         status: execute.executionStatus,
-        timestamp: formatDateTime(execution.timestamp),
+        // `timestamp` is the run's key (Airflow's logical date), not when it ran.
+        timestamp: formatDateTime(execution.startTime ?? execution.timestamp),
         executionStatus: execute.executionStatus,
         type: '--',
         key: execution.timestamp,
@@ -235,7 +236,7 @@ export const getTreeData = (
                 <Tooltip
                   arrow
                   excludeTriggerFromTabOrder
-                  key={`${status.timestamp}-${status.executionStatus}`}
+                  key={`${status.key}-${status.executionStatus}`}
                   placement="top"
                   title={
                     <Box

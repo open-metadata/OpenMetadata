@@ -590,6 +590,8 @@ public class VectorSearchQueryBuilder {
 
   private static void appendFilterMustClauses(
       StringBuilder sb, Map<String, List<String>> filters, String queryFilter) {
+    // Keep Context Memory request filters in sync with
+    // VectorSearchMemoryAccess.matchesMemoryFilters.
     sb.append("{\"term\":{\"deleted\":false}}");
     Map<String, List<String>> safeFilters = filters == null ? Map.of() : filters;
     for (var e : safeFilters.entrySet()) {
@@ -644,6 +646,12 @@ public class VectorSearchQueryBuilder {
           case "databaseSchema" -> {
             sb.append(',');
             appendFlat(sb, "databaseSchema.name", values);
+          }
+            // Existence filter on top-level description; relies on VectorDocBuilder omitting blank
+            // descriptions (ADR:2026-12-24-vector-search-description-existence-filter).
+          case Entity.FIELD_DESCRIPTION -> {
+            sb.append(',');
+            appendFlat(sb, Entity.FIELD_DESCRIPTION, values);
           }
           case ContextMemoryAnchorPins.PINNED_ANCHOR_FILTER -> {
             sb.append(',');
@@ -758,6 +766,13 @@ public class VectorSearchQueryBuilder {
           .append(escape(val))
           .append("\"}}");
     }
+  }
+
+  static boolean matchesFlatFilter(List<String> requested, String currentValue) {
+    return nullOrEmpty(requested)
+        || (currentValue == null
+            ? requested.contains(NONE)
+            : requested.contains(ANY) || requested.contains(currentValue));
   }
 
   private static void appendFlatOr(

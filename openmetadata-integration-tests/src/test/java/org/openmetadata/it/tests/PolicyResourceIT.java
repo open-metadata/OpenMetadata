@@ -58,11 +58,13 @@ import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.ProviderType;
+import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.resources.policies.PolicyResource;
 
 /**
@@ -631,6 +633,27 @@ public class PolicyResourceIT extends BaseEntityIT<Policy, CreatePolicy> {
       apiClient.roles().delete(roleUuid.toString());
       apiClient.policies().delete(policyUuid.toString(), java.util.Map.of("hardDelete", "true"));
     }
+  }
+
+  @Test
+  void listingPoliciesLeavesOutLinkedEntitiesThatAreGone(TestNamespace ns) {
+    Policy policy =
+        createEntity(
+            new CreatePolicy()
+                .withName(ns.prefix("goneLinks"))
+                .withRules(List.of(createBasicRule("testRule"))));
+    String policyId = policy.getId().toString();
+    RoleResourceIT.linkToMissing("role", UUID.randomUUID().toString(), "policy", policyId);
+    RoleResourceIT.linkToMissing("team", UUID.randomUUID().toString(), "policy", policyId);
+
+    Policy listed =
+        listEntities(new ListParams().setLimit(1000000).setFields("roles,teams")).getData().stream()
+            .filter(candidate -> candidate.getId().equals(policy.getId()))
+            .findFirst()
+            .orElseThrow();
+
+    assertEquals(List.of(), listed.getRoles());
+    assertEquals(List.of(), listed.getTeams());
   }
 
   @Test
@@ -1576,4 +1599,40 @@ public class PolicyResourceIT extends BaseEntityIT<Policy, CreatePolicy> {
   protected Policy getVersion(UUID id, Double version) {
     return SdkClients.adminClient().policies().getVersion(id.toString(), version);
   }
+
+  @Test
+  void test_searchPoliciesEndpoint(TestNamespace ns) {
+    String token = ns.prefix("srch");
+    Policy byName = createEntity(createRequest(token + "ByName", ns));
+    Policy byDisplayName =
+        createEntity(
+            createRequest(ns.prefix("hidden"), ns).withDisplayName(token + " Visible Display"));
+    createEntity(createRequest(token + "Paged", ns));
+
+    ResultList<Policy> matches = searchPolicies(token, 50, 0);
+    assertEquals(3, matches.getData().size());
+    assertTrue(matches.getData().stream().anyMatch(p -> p.getId().equals(byName.getId())));
+    assertTrue(matches.getData().stream().anyMatch(p -> p.getId().equals(byDisplayName.getId())));
+    assertEquals(3, searchPolicies(token.toUpperCase(), 50, 0).getData().size());
+    assertEquals(0, searchPolicies("noSuchPolicy" + System.nanoTime(), 50, 0).getData().size());
+
+    ResultList<Policy> page2 = searchPolicies(token, 2, 2);
+    assertEquals(1, page2.getData().size());
+    assertEquals(3, page2.getPaging().getTotal());
+    assertEquals(2, page2.getPaging().getOffset());
+  }
+
+  private ResultList<Policy> searchPolicies(String query, int limit, int offset) {
+    RequestOptions options =
+        RequestOptions.builder()
+            .queryParam("q", query)
+            .queryParam("limit", String.valueOf(limit))
+            .queryParam("offset", String.valueOf(offset))
+            .build();
+    return SdkClients.adminClient()
+        .getHttpClient()
+        .execute(HttpMethod.GET, "/v1/policies/search", null, PolicyResultList.class, options);
+  }
+
+  private static class PolicyResultList extends ResultList<Policy> {}
 }

@@ -80,7 +80,8 @@ public class SparqlQueryTool extends RdfMcpTool<SparqlQueryTool.Result> {
   /**
    * {@code warning} carries {@link RdfSparqlService.QueryResult#warning()}, which the REST endpoint
    * surfaces as the {@code X-OpenMetadata-Inference-Warning} header, so a qualified answer is never
-   * presented as authoritative. Null when the query ran as asked.
+   * presented as authoritative. For a non-administrator it says when the answer may be incomplete
+   * because the access filter was not exact. Null when the query ran as asked.
    *
    * <p>{@code completeness} is set only for non-administrators, whose body is the agent JSON. It is
    * repeated here because that JSON carries it at the end, where a bounded body cuts first.
@@ -106,14 +107,23 @@ public class SparqlQueryTool extends RdfMcpTool<SparqlQueryTool.Result> {
     }
   }
 
-  /** Whether the rows are every row the submitted query selects, and why not when they are not. */
+  /**
+   * Whether the rows are every row the submitted query selects, and why not when they are not.
+   * {@code accessFilterExact} is false when the access filter may have left rows out, and null when
+   * it was exact.
+   */
   @JsonInclude(JsonInclude.Include.NON_NULL)
-  public record Completeness(String status, String reason) {
+  public record Completeness(String status, String reason, Boolean accessFilterExact) {
+
+    public Completeness(final String status, final String reason) {
+      this(status, reason, null);
+    }
 
     static Completeness of(final AgentSparqlCompleteness completeness) {
       return new Completeness(
           completeness.getStatus().value(),
-          completeness.getReason() == null ? null : completeness.getReason().value());
+          completeness.getReason() == null ? null : completeness.getReason().value(),
+          completeness.getAccessFilterExact());
     }
   }
 
@@ -179,8 +189,12 @@ public class SparqlQueryTool extends RdfMcpTool<SparqlQueryTool.Result> {
         body.value(),
         body.truncated(),
         body.byteCount(),
-        null,
+        accessWarning(hasExactAccess(result.completeness())),
         Completeness.of(result.completeness()));
+  }
+
+  private static boolean hasExactAccess(final AgentSparqlCompleteness completeness) {
+    return !Boolean.FALSE.equals(completeness.getAccessFilterExact());
   }
 
   /**

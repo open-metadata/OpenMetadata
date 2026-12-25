@@ -41,7 +41,6 @@ import {
   SelectOption,
 } from './AsyncSelectList.interface';
 
-const EMPTY_OPTION_ID = '__async-select-list-empty__';
 const CONTENT_LOADING_OPTION_ID = '__async-select-list-loading__';
 
 const AsyncSelectList: FC<AsyncSelectListProps> = ({
@@ -137,6 +136,13 @@ const AsyncSelectList: FC<AsyncSelectListProps> = ({
 
   useEffect(() => () => debounceFetcher.cancel(), [debounceFetcher]);
 
+  // Hide the current options from the keystroke, not when the debounce fires,
+  // so an option of the previous search cannot be picked meanwhile.
+  const handleSearchChange = (search: string) => {
+    setIsLoading(true);
+    debounceFetcher(search);
+  };
+
   const tagOptions = useMemo(() => {
     const newTags = options.map((tag) => {
       const displayName = tag.data?.displayName;
@@ -167,10 +173,6 @@ const AsyncSelectList: FC<AsyncSelectListProps> = ({
   }, [options]);
 
   const items = useMemo(() => {
-    if (isEmpty(tagOptions)) {
-      return [{ id: EMPTY_OPTION_ID }];
-    }
-
     const optionItems = tagOptions.map((option) => ({
       id: option.value,
       label: option.label,
@@ -316,12 +318,15 @@ const AsyncSelectList: FC<AsyncSelectListProps> = ({
       })}
       ref={containerRef}>
       <Autocomplete
+        aria-label={placeholder ?? t('label.tag-plural')}
         // eslint-disable-next-line jsx-a11y/no-autofocus -- callers opt in, e.g. the bulk-edit cell editor
         autoFocus={autoFocus || open}
         data-testid="tag-selector"
+        entityLabel={t('label.tag-plural')}
         filterOption={() => true}
         icon={null}
         id={id}
+        isLoading={isLoading}
         items={items}
         multiple={mode === 'multiple'}
         placeholder={placeholder}
@@ -349,27 +354,14 @@ const AsyncSelectList: FC<AsyncSelectListProps> = ({
         }}
         onOpenChange={handleOpenChange}
         onPopoverScroll={onScroll}
-        onSearchChange={debounceFetcher}>
+        onSearchChange={handleSearchChange}>
         {(item) => {
-          if (item.id === EMPTY_OPTION_ID) {
-            return (
-              <Autocomplete.Item isDisabled id={EMPTY_OPTION_ID}>
-                {isLoading ? (
-                  <Loader size="small" />
-                ) : (
-                  <Typography as="p" className="tw:w-full tw:text-center">
-                    {t('label.no-entity-available', {
-                      entity: t('label.tag-plural'),
-                    })}
-                  </Typography>
-                )}
-              </Autocomplete.Item>
-            );
-          }
-
           if (item.id === CONTENT_LOADING_OPTION_ID) {
             return (
-              <Autocomplete.Item isDisabled id={CONTENT_LOADING_OPTION_ID}>
+              <Autocomplete.Item
+                isDisabled
+                id={CONTENT_LOADING_OPTION_ID}
+                textValue={t('label.loading')}>
                 <Loader size="small" />
               </Autocomplete.Item>
             );

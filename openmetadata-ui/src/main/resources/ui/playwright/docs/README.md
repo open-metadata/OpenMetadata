@@ -8,8 +8,8 @@
 |--------|-------|
 | **Components** | 32 |
 | **Test Files** | 204 |
-| **Test Cases** | 3468 |
-| **Total Scenarios** | 5129 🚀 |
+| **Test Cases** | 3467 |
+| **Total Scenarios** | 5126 🚀 |
 
 ---
 
@@ -28,11 +28,11 @@
 
 ## Platform
 
-> **12 Components** | **1609 Tests** | **2314 Scenarios**
+> **12 Components** | **1608 Tests** | **2311 Scenarios**
 
 | Component | Files | Tests | Total Scenarios | Skipped |
 |-----------|-------|-------|-----------------|---------|
-| [Entities](./Platform.md#entities) | 17 | 978 | 1265 | 0 |
+| [Entities](./Platform.md#entities) | 17 | 977 | 1262 | 0 |
 | [Other](./Platform.md#other) | 29 | 264 | 429 | 0 |
 | [Users & Teams](./Platform.md#users-teams) | 11 | 101 | 149 | 0 |
 | [Navigation](./Platform.md#navigation) | 4 | 59 | 59 | 0 |

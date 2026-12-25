@@ -32,7 +32,12 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.BiFunction;
+import java.util.function.Function;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.NullSource;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.openmetadata.schema.api.data.ContractSLA;
@@ -68,6 +73,7 @@ import org.openmetadata.schema.type.SemanticsRule;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.datacontract.odcs.ODCSImportIssues;
+import org.openmetadata.service.exception.EntityNotFoundException;
 
 class ODCSConverterTest {
 
@@ -528,15 +534,20 @@ class ODCSConverterTest {
     entityRef.setId(UUID.randomUUID());
     entityRef.setType("table");
 
-    DataContract contract = ODCSConverter.fromODCS(odcs, entityRef);
+    try (MockedStatic<Entity> mockedEntity = Mockito.mockStatic(Entity.class)) {
+      for (ODCSTeamMember owner : List.of(owner1, owner2)) {
+        stubMissingEntity(mockedEntity, Entity.USER, owner.getUsername());
+        stubMissingEntity(mockedEntity, Entity.USER, owner.getName());
+        stubMissingEntity(mockedEntity, Entity.TEAM, owner.getName());
+      }
 
-    assertNotNull(contract);
-    // Note: In unit tests without database context, team member resolution won't find users/teams
-    // The converter gracefully handles this by returning empty owners list
-    // In integration tests with database, this would return actual owner references
-    assertNotNull(contract.getOwners());
-    // Database lookups won't work in unit tests, so we expect empty list
-    assertTrue(contract.getOwners().isEmpty());
+      DataContract contract = ODCSConverter.fromODCS(odcs, entityRef);
+
+      assertNotNull(contract);
+      assertNotNull(contract.getOwners());
+      // Stub missing owners so the result is independent of the shared repository registry.
+      assertTrue(contract.getOwners().isEmpty());
+    }
   }
 
   @Test
@@ -1228,6 +1239,33 @@ class ODCSConverterTest {
   }
 
   @Test
+  void testSmartMerge_SlaKeepsExistingRetentionAndAddsImportedMaxLatency() {
+    DataContract existing =
+        new DataContract()
+            .withSla(
+                new ContractSLA()
+                    .withRetention(new Retention().withPeriod(90).withUnit(Retention.Unit.DAY))
+                    .withTimezone(ContractSLA.Timezone.GMT_08_00_AMERICA_LOS_ANGELES)
+                    .withColumnName("created_at"));
+    // ODCSSlaMapper clears the generated UTC default, so an import that names no timezone has none.
+    DataContract imported =
+        new DataContract()
+            .withSla(
+                new ContractSLA()
+                    .withTimezone(null)
+                    .withMaxLatency(new MaxLatency().withValue(2).withUnit(MaxLatency.Unit.HOUR)));
+
+    ContractSLA merged = ODCSConverter.smartMerge(existing, imported).getSla();
+
+    assertEquals(
+        new Retention().withPeriod(90).withUnit(Retention.Unit.DAY), merged.getRetention());
+    assertEquals(ContractSLA.Timezone.GMT_08_00_AMERICA_LOS_ANGELES, merged.getTimezone());
+    assertEquals("created_at", merged.getColumnName());
+    assertEquals(
+        new MaxLatency().withValue(2).withUnit(MaxLatency.Unit.HOUR), merged.getMaxLatency());
+  }
+
+  @Test
   void testSmartMerge_OverridesWithImportedFields() {
     DataContract existing = new DataContract();
     existing.setId(UUID.randomUUID());
@@ -1240,6 +1278,8 @@ class ODCSConverterTest {
     rf.setInterval(1);
     rf.setUnit(RefreshFrequency.Unit.DAY);
     existingSla.setRefreshFrequency(rf);
+    existingSla.setTimezone(ContractSLA.Timezone.GMT_08_00_AMERICA_LOS_ANGELES);
+    existingSla.setColumnName("created_at");
     existing.setSla(existingSla);
 
     DataContract imported = new DataContract();
@@ -1251,6 +1291,8 @@ class ODCSConverterTest {
     newRf.setInterval(6);
     newRf.setUnit(RefreshFrequency.Unit.HOUR);
     importedSla.setRefreshFrequency(newRf);
+    importedSla.setTimezone(ContractSLA.Timezone.GMT_06_00_AMERICA_CHICAGO);
+    importedSla.setColumnName("updated_at");
     imported.setSla(importedSla);
 
     List<Column> newSchema = new ArrayList<>();
@@ -1267,6 +1309,22 @@ class ODCSConverterTest {
     assertEquals("new_col", merged.getSchema().get(0).getName());
     assertEquals(6, merged.getSla().getRefreshFrequency().getInterval());
     assertEquals(RefreshFrequency.Unit.HOUR, merged.getSla().getRefreshFrequency().getUnit());
+    assertEquals(ContractSLA.Timezone.GMT_06_00_AMERICA_CHICAGO, merged.getSla().getTimezone());
+    assertEquals("updated_at", merged.getSla().getColumnName());
+  }
+
+  @Test
+  void testSmartMerge_ImportedSlaOnAContractWithoutOneIsTakenWhole() {
+    ContractSLA importedSla =
+        new ContractSLA()
+            .withMaxLatency(new MaxLatency().withValue(2).withUnit(MaxLatency.Unit.HOUR))
+            .withColumnName("updated_at");
+
+    ContractSLA merged =
+        ODCSConverter.smartMerge(new DataContract(), new DataContract().withSla(importedSla))
+            .getSla();
+
+    assertEquals(importedSla, merged);
   }
 
   @Test
@@ -1413,13 +1471,27 @@ class ODCSConverterTest {
     assertNotNull(contract.getSecurity().getPolicies());
     assertEquals(1, contract.getSecurity().getPolicies().size());
     assertEquals("data-consumer", contract.getSecurity().getPolicies().get(0).getAccessPolicy());
-    assertTrue(
-        contract
-            .getSecurity()
-            .getPolicies()
-            .get(0)
-            .getIdentities()
-            .contains("approver1@example.com"));
+    assertEquals(
+        List.of("approver1@example.com", "approver2@example.com"),
+        contract.getSecurity().getPolicies().get(0).getIdentities());
+  }
+
+  @Test
+  void testClassificationOnlySecurity_RoundTripsWithoutPolicies() {
+    EntityReference table = new EntityReference().withId(UUID.randomUUID()).withType("table");
+    DataContract contract =
+        new DataContract()
+            .withId(UUID.randomUUID())
+            .withName("classification_only")
+            .withEntityStatus(EntityStatus.APPROVED)
+            .withEntity(table)
+            .withSecurity(new ContractSecurity().withDataClassification("internal"));
+
+    DataContract reimported = ODCSConverter.fromODCS(ODCSConverter.toODCS(contract), table);
+
+    assertEquals(
+        new ContractSecurity().withDataClassification("internal").withPolicies(List.of()),
+        reimported.getSecurity());
   }
 
   @Test
@@ -1770,6 +1842,7 @@ class ODCSConverterTest {
     rule3.setType(ODCSQualityRule.Type.SQL);
     rule3.setQuery("SELECT COUNT(*) FROM table WHERE status = 'active'");
     rule3.setName("active_records_check");
+    rule3.setDimension(ODCSQualityRule.Dimension.ACCURACY);
     qualityRules.add(rule3);
 
     odcs.setQuality(qualityRules);
@@ -1788,6 +1861,9 @@ class ODCSConverterTest {
         ODCSQualityRule.OdcsQualityMetric.NULL_VALUES,
         contract.getOdcsQualityRules().get(0).getMetric());
     assertEquals("email", contract.getOdcsQualityRules().get(0).getColumn());
+    ODCSQualityRule sqlRule = contract.getOdcsQualityRules().get(2);
+    assertEquals("SELECT COUNT(*) FROM table WHERE status = 'active'", sqlRule.getQuery());
+    assertEquals(ODCSQualityRule.Dimension.ACCURACY, sqlRule.getDimension());
   }
 
   @Test
@@ -1858,6 +1934,13 @@ class ODCSConverterTest {
     rule.setSchedule("0 0 * * *");
     qualityRules.add(rule);
 
+    ODCSQualityRule sqlRule = new ODCSQualityRule();
+    sqlRule.setType(ODCSQualityRule.Type.SQL);
+    sqlRule.setName("recent_rows");
+    sqlRule.setQuery("SELECT COUNT(*) FROM orders WHERE created_at > now() - interval '1 day'");
+    sqlRule.setDimension(ODCSQualityRule.Dimension.TIMELINESS);
+    qualityRules.add(sqlRule);
+
     original.setQuality(qualityRules);
 
     EntityReference entityRef = new EntityReference();
@@ -1879,6 +1962,12 @@ class ODCSConverterTest {
     assertEquals(ODCSQualityRule.Dimension.UNIQUENESS, exportedRule.getDimension());
     assertEquals("cron", exportedRule.getScheduler());
     assertEquals("0 0 * * *", exportedRule.getSchedule());
+
+    ODCSQualityRule exportedSqlRule = exported.getSchema().getFirst().getQuality().getFirst();
+    assertEquals(
+        "SELECT COUNT(*) FROM orders WHERE created_at > now() - interval '1 day'",
+        exportedSqlRule.getQuery());
+    assertEquals(ODCSQualityRule.Dimension.TIMELINESS, exportedSqlRule.getDimension());
   }
 
   @Test
@@ -1900,6 +1989,26 @@ class ODCSConverterTest {
     @SuppressWarnings("unchecked")
     Map<String, Object> mergedExtension = (Map<String, Object>) merged.getExtension();
     assertTrue(mergedExtension.containsKey("odcsQualityRules"));
+  }
+
+  @Test
+  void smartMergeKeepsTheExistingOdcsQualityRules() {
+    ODCSQualityRule existingRule =
+        new ODCSQualityRule()
+            .withName("id_not_null")
+            .withType(ODCSQualityRule.Type.LIBRARY)
+            .withMetric(ODCSQualityRule.OdcsQualityMetric.NULL_VALUES)
+            .withColumn("id");
+    DataContract existing =
+        new DataContract()
+            .withId(UUID.randomUUID())
+            .withName("existing_contract")
+            .withOdcsQualityRules(List.of(existingRule));
+
+    DataContract merged =
+        ODCSConverter.smartMerge(existing, new DataContract().withName("imported_contract"));
+
+    assertEquals(List.of(existingRule), merged.getOdcsQualityRules());
   }
 
   @Test
@@ -2305,8 +2414,11 @@ class ODCSConverterTest {
         contract.getOdcsQualityRules().get(0).getMetric());
   }
 
-  @Test
-  void testFromODCS_WithPropertyLevelQuality() {
+  /** An element with properties is the table object whether or not it says logicalType object. */
+  @ParameterizedTest(name = "logicalType {0}")
+  @NullSource
+  @EnumSource(value = ODCSSchemaElement.LogicalType.class, names = "OBJECT")
+  void testFromODCS_WithPropertyLevelQuality(ODCSSchemaElement.LogicalType objectType) {
     ODCSDataContract odcs = new ODCSDataContract();
     odcs.setApiVersion(ODCSDataContract.OdcsApiVersion.V_3_1_0);
     odcs.setKind(ODCSDataContract.OdcsKind.DATA_CONTRACT);
@@ -2316,7 +2428,7 @@ class ODCSConverterTest {
 
     ODCSSchemaElement tableObject = new ODCSSchemaElement();
     tableObject.setName("orders");
-    tableObject.setLogicalType(ODCSSchemaElement.LogicalType.OBJECT);
+    tableObject.setLogicalType(objectType);
 
     ODCSSchemaElement emailProperty = new ODCSSchemaElement();
     emailProperty.setName("email");
@@ -2342,6 +2454,7 @@ class ODCSConverterTest {
     assertEquals(1, contract.getOdcsQualityRules().size());
     assertEquals("email", contract.getOdcsQualityRules().get(0).getColumn());
     assertEquals(ODCSQualityRule.Type.SQL, contract.getOdcsQualityRules().get(0).getType());
+    assertEquals(List.of("email"), contract.getSchema().stream().map(Column::getName).toList());
   }
 
   @Test
@@ -3041,25 +3154,47 @@ class ODCSConverterTest {
     assertEquals("reviewer", exported.getTeam().getMembers().get(1).getRole());
   }
 
-  @Test
-  void testSmartMerge_PreservesOrUpdatesReviewers() {
-    EntityReference existingReviewer =
+  /** Owners and reviewers follow one rule: an import that names people replaces the stored ones. */
+  enum MergedPeople {
+    OWNERS(DataContract::getOwners, DataContract::withOwners),
+    REVIEWERS(DataContract::getReviewers, DataContract::withReviewers);
+
+    final Function<DataContract, List<EntityReference>> read;
+    final BiFunction<DataContract, List<EntityReference>, DataContract> write;
+
+    MergedPeople(
+        Function<DataContract, List<EntityReference>> read,
+        BiFunction<DataContract, List<EntityReference>, DataContract> write) {
+      this.read = read;
+      this.write = write;
+    }
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(MergedPeople.class)
+  void testSmartMerge_PreservesOrUpdatesPeople(MergedPeople people) {
+    EntityReference stored =
         new EntityReference().withId(UUID.randomUUID()).withType(Entity.USER).withName("bob");
-    EntityReference newReviewer =
+    EntityReference named =
         new EntityReference().withId(UUID.randomUUID()).withType(Entity.USER).withName("carol");
     DataContract existing =
-        new DataContract()
-            .withId(UUID.randomUUID())
-            .withName("orders_contract")
-            .withReviewers(List.of(existingReviewer));
+        people.write.apply(
+            new DataContract().withId(UUID.randomUUID()).withName("orders_contract"),
+            List.of(stored));
 
-    DataContract mergedWithoutReviewers =
+    DataContract mergedWithoutPeople =
         ODCSConverter.smartMerge(existing, new DataContract().withDescription("updated"));
-    assertEquals(List.of(existingReviewer), mergedWithoutReviewers.getReviewers());
+    assertEquals(List.of(stored), people.read.apply(mergedWithoutPeople));
 
-    DataContract mergedWithNewReviewers =
-        ODCSConverter.smartMerge(existing, new DataContract().withReviewers(List.of(newReviewer)));
-    assertEquals(List.of(newReviewer), mergedWithNewReviewers.getReviewers());
+    DataContract mergedWithPeople =
+        ODCSConverter.smartMerge(existing, people.write.apply(new DataContract(), List.of(named)));
+    assertEquals(List.of(named), people.read.apply(mergedWithPeople));
+  }
+
+  private static void stubMissingEntity(MockedStatic<Entity> entity, String type, String name) {
+    entity
+        .when(() -> Entity.getEntityByName(type, name, "", Include.NON_DELETED))
+        .thenThrow(EntityNotFoundException.byName(name));
   }
 
   private static EntityReference testCaseRef(String name) {

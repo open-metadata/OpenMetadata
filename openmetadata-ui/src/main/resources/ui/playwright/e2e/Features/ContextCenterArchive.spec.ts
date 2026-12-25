@@ -12,6 +12,7 @@
  */
 
 import { expect } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import {
   createNewPage,
   getDefaultAdminAPIContext,
@@ -497,59 +498,63 @@ test.describe('Context Center - Archive Page Lazy Loading', () => {
     await redirectToHomePage(page);
   });
 
-  test('archive page lazy-loads more rows on scroll within its own scroll container', async ({
-    page,
-  }) => {
-    test.slow();
+  test(
+    'archive page lazy-loads more rows on scroll within its own scroll container',
+    migratedTo.browser(
+      'src/pages/ContextCenterPage/ContextCenterArchivePage/ContextCenterArchivePage.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      test.slow();
 
-    const archiveView = page.getByTestId('archive-view');
+      const archiveView = page.getByTestId('archive-view');
 
-    await test.step('navigate to archive and wait for the initial page of results', async () => {
-      const listResPromise = page.waitForResponse(
-        (res) =>
-          res.url().includes('/api/v1/contextCenter/drive/files') &&
-          res.url().includes('include=deleted') &&
-          res.request().method() === 'GET'
-      );
-      await navigateToArchive(page);
-      const listRes = await listResPromise;
-      expect(listRes.status()).toBe(200);
+      await test.step('navigate to archive and wait for the initial page of results', async () => {
+        const listResPromise = page.waitForResponse(
+          (res) =>
+            res.url().includes('/api/v1/contextCenter/drive/files') &&
+            res.url().includes('include=deleted') &&
+            res.request().method() === 'GET'
+        );
+        await navigateToArchive(page);
+        const listRes = await listResPromise;
+        expect(listRes.status()).toBe(200);
 
-      const body = await listRes.json();
-      expect(body.data.length).toBeLessThanOrEqual(ARCHIVE_PAGE_SIZE);
-      expect(body.paging.after).toBeTruthy();
-    });
-
-    await expect(archiveView).toBeVisible();
-
-    const getRowCount = () =>
-      archiveView.locator('[data-testid^="archive-row-"]').count();
-
-    const initialRowCount = await getRowCount();
-    expect(initialRowCount).toBeLessThanOrEqual(ARCHIVE_PAGE_SIZE);
-
-    await test.step('scrolling to the bottom of the archive list fetches more rows (after= request) and appends them', async () => {
-      const moreResPromise = page.waitForResponse(
-        (res) =>
-          res.url().includes('/api/v1/contextCenter/drive/files') &&
-          res.url().includes('after=') &&
-          res.request().method() === 'GET'
-      );
-
-      await archiveView.evaluate((element) => {
-        element.scrollTop = element.scrollHeight;
-        element.dispatchEvent(new Event('scroll', { bubbles: true }));
+        const body = await listRes.json();
+        expect(body.data.length).toBeLessThanOrEqual(ARCHIVE_PAGE_SIZE);
+        expect(body.paging.after).toBeTruthy();
       });
 
-      const moreRes = await moreResPromise;
-      expect(moreRes.status()).toBe(200);
+      await expect(archiveView).toBeVisible();
 
-      await expect
-        .poll(() => getRowCount(), {
-          message: 'row count did not grow after scrolling to load more',
-          timeout: 15000,
-        })
-        .toBeGreaterThan(initialRowCount);
-    });
-  });
+      const getRowCount = () =>
+        archiveView.locator('[data-testid^="archive-row-"]').count();
+
+      const initialRowCount = await getRowCount();
+      expect(initialRowCount).toBeLessThanOrEqual(ARCHIVE_PAGE_SIZE);
+
+      await test.step('scrolling to the bottom of the archive list fetches more rows (after= request) and appends them', async () => {
+        const moreResPromise = page.waitForResponse(
+          (res) =>
+            res.url().includes('/api/v1/contextCenter/drive/files') &&
+            res.url().includes('after=') &&
+            res.request().method() === 'GET'
+        );
+
+        await archiveView.evaluate((element) => {
+          element.scrollTop = element.scrollHeight;
+          element.dispatchEvent(new Event('scroll', { bubbles: true }));
+        });
+
+        const moreRes = await moreResPromise;
+        expect(moreRes.status()).toBe(200);
+
+        await expect
+          .poll(() => getRowCount(), {
+            message: 'row count did not grow after scrolling to load more',
+            timeout: 15000,
+          })
+          .toBeGreaterThan(initialRowCount);
+      });
+    }
+  );
 });

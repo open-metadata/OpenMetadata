@@ -22,6 +22,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useForm, UseFormReturn } from 'react-hook-form';
 import { Table } from '../../../../generated/entity/data/table';
 import { TestDefinition } from '../../../../generated/tests/testDefinition';
@@ -182,6 +183,7 @@ const ROW_LEVEL_DEFINITION = {
 } as unknown as TestDefinition;
 
 const TABLE_FQN = 'service.db.schema.customers';
+const TABLE_ITEM = { id: TABLE_FQN, label: TABLE_FQN };
 
 const SEARCH_RESPONSE = {
   hits: {
@@ -325,7 +327,7 @@ describe('TestCaseFormBody', () => {
     expect(screen.queryByText('label.selected-entity')).not.toBeInTheDocument();
 
     await act(async () => {
-      formRef?.setValue('selectedTable', TABLE_FQN);
+      formRef?.setValue('selectedTable', TABLE_ITEM);
     });
 
     expect(
@@ -367,7 +369,7 @@ describe('TestCaseFormBody', () => {
       } as FormValues);
     });
     await act(async () => {
-      formRef?.setValue('selectedTable', TABLE_FQN);
+      formRef?.setValue('selectedTable', TABLE_ITEM);
     });
     await act(async () => {
       formRef?.setValue('selectedColumn', 'email' as never);
@@ -396,6 +398,59 @@ describe('TestCaseFormBody', () => {
     expect(mockGetListTestDefinitions).toHaveBeenLastCalledWith(
       expect.objectContaining({ supportedDataType: 'VARCHAR' })
     );
+  });
+
+  it('shows loading instead of the previous tables from the keystroke until the search answers', async () => {
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    await act(async () => {
+      renderBody();
+    });
+    const input = document.getElementById('root/table') as HTMLInputElement;
+    await user.type(input, 'cust');
+    await act(async () => {
+      jest.advanceTimersByTime(500);
+    });
+
+    expect(
+      await screen.findByRole('option', { name: TABLE_FQN })
+    ).toBeInTheDocument();
+
+    let answerSearch: () => void = () => undefined;
+    mockSearchQuery.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answerSearch = () =>
+          resolve({
+            hits: {
+              total: { value: 1 },
+              hits: [
+                {
+                  _source: {
+                    name: 'orders',
+                    fullyQualifiedName: 'svc.db.sc.orders',
+                  },
+                },
+              ],
+            },
+          } as never);
+      }) as never
+    );
+    await user.clear(input);
+    await user.type(input, 'ord');
+
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('option', { name: TABLE_FQN })
+    ).not.toBeInTheDocument();
+
+    await act(async () => {
+      jest.advanceTimersByTime(500);
+    });
+    await act(async () => answerSearch());
+
+    expect(
+      await screen.findByRole('option', { name: 'svc.db.sc.orders' })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
   it('disables column select and dimension columns select when no table is selected', async () => {
@@ -523,7 +578,7 @@ describe('TestCaseFormBody', () => {
     });
 
     await act(async () => {
-      formRef?.setValue('selectedTable', TABLE_FQN);
+      formRef?.setValue('selectedTable', TABLE_ITEM);
     });
     await act(async () => {
       formRef?.setValue('testTypeId', {
@@ -1151,7 +1206,7 @@ describe('TestCaseFormBody', () => {
           { table: SELECTED_TABLE, isEditMode: true },
           {
             testLevel: TestLevel.COLUMN,
-            selectedTable: TABLE_FQN,
+            selectedTable: TABLE_ITEM,
             selectedColumn: 'email',
             testTypeId: {
               id: TEST_DEFINITION_FQN,
@@ -1178,9 +1233,9 @@ describe('TestCaseFormBody', () => {
           { table: SELECTED_TABLE, isEditMode: true },
           {
             testLevel: TestLevel.COLUMN_DIMENSION,
-            selectedTable: TABLE_FQN,
+            selectedTable: TABLE_ITEM,
             selectedColumn: 'email',
-            dimensionColumns: ['id'],
+            dimensionColumns: [{ id: 'id', label: 'id' }],
             topDimensions: 5,
           }
         );
@@ -1191,7 +1246,9 @@ describe('TestCaseFormBody', () => {
       });
 
       expect(formRef?.getValues('selectedColumn')).toBe('email');
-      expect(formRef?.getValues('dimensionColumns')).toEqual(['id']);
+      expect(formRef?.getValues('dimensionColumns')).toEqual([
+        { id: 'id', label: 'id' },
+      ]);
       expect(formRef?.getValues('topDimensions')).toBe(5);
     });
 
@@ -1206,7 +1263,7 @@ describe('TestCaseFormBody', () => {
           { table: SELECTED_TABLE, isEditMode: true },
           {
             testLevel: TestLevel.TABLE,
-            selectedTable: TABLE_FQN,
+            selectedTable: TABLE_ITEM,
             dataQualityDimension: { id: 'Timeliness', label: 'Timeliness' },
           }
         );

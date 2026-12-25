@@ -26,6 +26,7 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URI;
 import java.net.URLEncoder;
+import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
@@ -37,9 +38,9 @@ import java.util.Set;
 import java.util.TreeSet;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
@@ -47,6 +48,7 @@ import org.openmetadata.it.tests.mcp.McpTestBase;
 import org.openmetadata.it.tests.mcp.McpTestUtils;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.data.CreateGlossary;
@@ -81,7 +83,8 @@ import org.openmetadata.service.search.vector.utils.DTOs.VectorSearchResponse;
  * also holds the organization's unconditional ViewAll through their team, a bot only its own roles.
  * A user narrowed by a deny on what they do not own is the same caller written as a deny.
  */
-@Isolated("Temporarily wraps the shared search repository with a fixed vector index")
+// Serial: temporarily wraps the shared search repository with a fixed vector index.
+@Tag(TestLane.SERIAL)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class AIContextFindOwnershipIT extends McpTestBase {
   private static final String FIND = "/api/v1/ai/context/find";
@@ -432,8 +435,19 @@ class AIContextFindOwnershipIT extends McpTestBase {
     return request;
   }
 
+  // The server can answer 401 before it reads the body and then drops the connection unannounced,
+  // so
+  // a request without a token does not leave a connection for the next one to reuse.
   private static HttpResponse<String> send(HttpRequest request) throws Exception {
-    return HTTP_CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
+    HttpResponse<String> response;
+    if (request.headers().firstValue("Authorization").isPresent()) {
+      response = HTTP_CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
+    } else {
+      try (HttpClient client = HttpClient.newHttpClient()) {
+        response = client.send(request, HttpResponse.BodyHandlers.ofString());
+      }
+    }
+    return response;
   }
 
   private interface Check {

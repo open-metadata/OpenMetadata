@@ -13,10 +13,12 @@ Airflow metadata utils
 """
 
 import traceback
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
+from metadata.generated.schema.type.basic import Timestamp
 from metadata.utils.constants import TIMEDELTA
+from metadata.utils.helpers import datetime_to_ts
 from metadata.utils.importer import import_from_module
 from metadata.utils.logger import ingestion_logger
 
@@ -54,18 +56,31 @@ def get_schedule_interval(pipeline_data: dict[str, Any]) -> str | None:  # noqa:
                             return timetable_class().summary
                         except (TypeError, AttributeError):
                             return "Cron Based"
-                    else:
-                        # Try to instantiate with no arguments
+                    if expression_class == "airflow.timetables.simple.NullTimetable":
+                        # Airflow 3.x serializes `schedule=None` DAGs as a
+                        # NullTimetable. Its `.summary` is the literal string
+                        # "None", so return Python None instead of that string.
+                        # Match the exact serialized type so a custom timetable
+                        # whose name contains "NullTimetable" (e.g.
+                        # `demo_timetables.NonNullTimetable`) is not caught here.
+                        return None
+                    # Try to instantiate with no arguments
+                    try:
+                        summary = timetable_class().summary
+                    except (TypeError, AttributeError):
+                        # If summary attribute doesn't exist, try to get a string representation
                         try:
-                            return timetable_class().summary
-                        except (TypeError, AttributeError):
-                            # If summary attribute doesn't exist, try to get a string representation
-                            try:
-                                instance = timetable_class()
-                                return str(instance)
-                            except TypeError:
-                                # If instantiation fails, return the class name
-                                return f"Custom Timetable ({expression_class.split('.')[-1]})"
+                            instance = timetable_class()
+                            return str(instance)
+                        except TypeError:
+                            # If instantiation fails, return the class name
+                            return f"Custom Timetable ({expression_class.split('.')[-1]})"
+                    else:
+                        # Defense in depth: some timetables report the literal
+                        # string "None" as their summary. Treat that as no schedule.
+                        if summary == "None":
+                            return None
+                        return summary
                 except ImportError as import_error:
                     logger.debug(f"Could not import timetable class {expression_class}: {import_error}")
                     return f"Custom Timetable ({expression_class.split('.')[-1]})"
@@ -95,3 +110,18 @@ def get_schedule_interval(pipeline_data: dict[str, Any]) -> str | None:  # noqa:
         dag_id = pipeline_data.get("_dag_id", "unknown")
         logger.warning(f"Couldn't fetch schedule interval for dag {dag_id}: {exc}")
     return None
+
+
+def run_time(moment: datetime | None) -> Timestamp | None:
+    """An Airflow time as a run status time, or None when Airflow has not set it."""
+    millis = datetime_to_ts(moment)
+    return Timestamp(millis) if millis is not None else None
+
+
+def run_start_time(start_date: datetime | None, queued_at: datetime | None) -> Timestamp | None:
+    """
+    When a DAG run started. The run's key is its logical date, an interval before it runs, so the
+    server ranks runs by this time instead. A run still queued has no start date and carries the
+    time it was queued, so it ranks as the newest run and shows as Pending.
+    """
+    return run_time(start_date or queued_at)

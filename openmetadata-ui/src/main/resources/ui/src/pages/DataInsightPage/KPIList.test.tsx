@@ -15,16 +15,39 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { act } from 'react-test-renderer';
-import { mockUserData } from '../../components/Settings/Users/mocks/User.mocks';
+import { OperationPermission } from '../../context/PermissionProvider/PermissionProvider.interface';
+import { Operation } from '../../generated/entity/policies/policy';
+import { useBulkEntityPermissions } from '../../hooks/useEntityPermissions/useBulkEntityPermissions';
 import { getListKPIs } from '../../rest/KpiAPI';
+import { getDerivedPermissionFlags } from '../../utils/PermissionDerivation';
 import KPIList from './KPIList';
 import { KPI_DATA } from './mocks/KPIList';
 
 const mockNavigate = jest.fn();
-jest.mock('../../hooks/useApplicationStore', () => ({
-  useApplicationStore: jest.fn(() => ({
-    currentUser: { ...mockUserData, isAdmin: true },
-  })),
+const EDIT_AND_DELETE = {
+  [Operation.EditAll]: true,
+  [Operation.Delete]: true,
+} as OperationPermission;
+
+const mockRowPermissions = (byFqn: Record<string, OperationPermission>) =>
+  (useBulkEntityPermissions as jest.Mock).mockImplementation(
+    (_resource, fqns: string[]) => ({
+      permissionsByFqn: {},
+      flagsByFqn: Object.fromEntries(
+        fqns.map((fqn) => [
+          fqn,
+          getDerivedPermissionFlags(
+            byFqn[fqn] ?? ({} as OperationPermission),
+            false
+          ),
+        ])
+      ),
+      isLoading: false,
+    })
+  );
+
+jest.mock('../../hooks/useEntityPermissions/useBulkEntityPermissions', () => ({
+  useBulkEntityPermissions: jest.fn(),
 }));
 jest.mock('react-router-dom', () => ({
   useNavigate: jest.fn().mockImplementation(() => mockNavigate),
@@ -51,10 +74,6 @@ jest.mock(
       )
 );
 
-jest.mock('../../hooks/authHooks', () => ({
-  useAuth: jest.fn().mockReturnValue({ isAdminUser: true }),
-}));
-
 jest.mock('../../rest/KpiAPI', () => ({
   getListKPIs: jest.fn().mockImplementation(() =>
     Promise.resolve({
@@ -71,6 +90,7 @@ jest.mock('../../components/DataInsight/EmptyGraphPlaceholder', () => ({
 }));
 
 jest.mock('../../utils/PermissionsUtils', () => ({
+  ...jest.requireActual('../../utils/PermissionsUtils'),
   checkPermission: jest.fn(),
 }));
 
@@ -85,6 +105,14 @@ jest.mock('../../context/PermissionProvider/PermissionProvider', () => ({
 }));
 
 describe('KPI list component', () => {
+  beforeEach(() => {
+    mockRowPermissions(
+      Object.fromEntries(
+        KPI_DATA.map((kpi) => [kpi.fullyQualifiedName ?? '', EDIT_AND_DELETE])
+      )
+    );
+  });
+
   it('asks for the saved page size and shows the pager when the server has more KPIs', async () => {
     (getListKPIs as jest.Mock).mockResolvedValueOnce({
       data: KPI_DATA,
@@ -167,5 +195,50 @@ describe('KPI list component', () => {
     });
 
     expect(await screen.findByTestId('delete-modal')).toBeInTheDocument();
+  });
+
+  it('enables edit and delete per KPI from the user KPI permissions, not admin status', async () => {
+    const [editable, readOnly] = KPI_DATA;
+    mockRowPermissions({
+      [editable.fullyQualifiedName ?? '']: EDIT_AND_DELETE,
+    });
+
+    render(<KPIList />, { wrapper: MemoryRouter });
+
+    expect(
+      await screen.findByTestId(`edit-action-${editable.displayName}`)
+    ).toBeEnabled();
+    expect(
+      screen.getByTestId(`delete-action-${editable.displayName}`)
+    ).toBeEnabled();
+    expect(
+      screen.getByTestId(`edit-action-${readOnly.displayName}`)
+    ).toBeDisabled();
+    expect(
+      screen.getByTestId(`delete-action-${readOnly.displayName}`)
+    ).toBeDisabled();
+    expect(useBulkEntityPermissions).toHaveBeenCalledWith('kpi', [
+      editable.fullyQualifiedName,
+      readOnly.fullyQualifiedName,
+    ]);
+  });
+
+  it('gates edit and delete separately', async () => {
+    const [kpi] = KPI_DATA;
+    mockRowPermissions({
+      [kpi.fullyQualifiedName ?? '']: {
+        [Operation.EditAll]: false,
+        [Operation.Delete]: true,
+      } as OperationPermission,
+    });
+
+    render(<KPIList />, { wrapper: MemoryRouter });
+
+    expect(
+      await screen.findByTestId(`edit-action-${kpi.displayName}`)
+    ).toBeDisabled();
+    expect(
+      screen.getByTestId(`delete-action-${kpi.displayName}`)
+    ).toBeEnabled();
   });
 });

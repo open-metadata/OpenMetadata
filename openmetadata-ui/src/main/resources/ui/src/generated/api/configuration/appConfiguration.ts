@@ -33,6 +33,10 @@ export interface AppConfiguration {
      * Tenant-wide default time format for UI display.
      */
     defaultTimeFormat?: DefaultTimeFormat;
+    /**
+     * Reusable units and initial selections for the metric creation form.
+     */
+    metricSettings?: MetricSettings;
 }
 
 export enum DefaultAppMode {
@@ -51,4 +55,56 @@ export enum DefaultColumnOrder {
 export enum DefaultTimeFormat {
     The12H = "12h",
     The24H = "24h",
+}
+
+/**
+ * Reusable units and initial selections for the metric creation form.
+ */
+export interface MetricSettings {
+    /**
+     * Additional measurement units stored on metrics as OTHER with a custom unit.
+     */
+    customUnits?:        string[];
+    defaultGranularity?: MetricGranularity;
+    defaultType?:        MetricType;
+    /**
+     * A built-in measurement unit code or a reusable unit name.
+     */
+    defaultUnit?: string;
+}
+
+/**
+ * This schema defines the type of Metric's granularity.
+ */
+export enum MetricGranularity {
+    Day = "DAY",
+    Hour = "HOUR",
+    Minute = "MINUTE",
+    Month = "MONTH",
+    Quarter = "QUARTER",
+    Second = "SECOND",
+    Week = "WEEK",
+    Year = "YEAR",
+}
+
+/**
+ * This schema defines the type of Metric.
+ */
+export enum MetricType {
+    Average = "AVERAGE",
+    Conversion = "CONVERSION",
+    Count = "COUNT",
+    Cumulative = "CUMULATIVE",
+    Derived = "DERIVED",
+    Max = "MAX",
+    Median = "MEDIAN",
+    Min = "MIN",
+    Mode = "MODE",
+    Other = "OTHER",
+    Percentage = "PERCENTAGE",
+    Ratio = "RATIO",
+    Simple = "SIMPLE",
+    StandardDeviation = "STANDARD_DEVIATION",
+    Sum = "SUM",
+    Variance = "VARIANCE",
 }

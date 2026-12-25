@@ -68,7 +68,15 @@ const SALES = indexed(
   lineageTable(1, 'sales_mart', { tier: { tagFQN: 'Tier.Tier1' } })
 );
 const EVENTS = asset(2, 'topic', 'order_events', 'Kafka', {
-  domains: [{ name: 'Sales', displayName: 'Sales', type: 'domain' }],
+  domains: [
+    {
+      id: '00000000-0000-4000-8000-0000000000d3',
+      name: 'Sales',
+      fullyQualifiedName: 'Sales',
+      displayName: 'Sales',
+      type: 'domain',
+    },
+  ],
 });
 const MODEL = asset(3, 'dashboardDataModel', 'orders_model', 'Looker');
 const FLOW = asset(4, 'pipeline', 'orders_etl', 'Airflow', {
@@ -373,6 +381,73 @@ describe('Impact analysis on a table’s Lineage tab', () => {
   );
 
   test(
+    'Tab from an asset in the grid enters its hover card, past the grid’s own Tab handling',
+    async () => {
+      serveDownstream();
+      const sales = {
+        ...LINEAGE_ROOT,
+        id: SALES.id,
+        name: SALES.name,
+        fullyQualifiedName: SALES.fullyQualifiedName,
+      };
+      worker.use(
+        http.get('/api/v1/tables/:fqn/tableProfile/latest', () =>
+          HttpResponse.json(sales)
+        ),
+        http.get('/api/v1/tables/name/:fqn', ({ params }) =>
+          params.fqn === SALES.fullyQualifiedName
+            ? HttpResponse.json({
+                ...sales,
+                tags: [
+                  {
+                    tagFQN: 'PII.Sensitive',
+                    name: 'Sensitive',
+                    source: 'Classification',
+                    labelType: 'Manual',
+                    state: 'Confirmed',
+                  },
+                ],
+              })
+            : undefined
+        )
+      );
+      await open();
+      const asset = page
+        .getByTestId('lineage-card-table')
+        .getByRole('link', { name: SALES.name, exact: true });
+
+      await expect.element(asset).toBeVisible();
+
+      // The grid has one Tab stop, a row or the cell last focused; the arrows
+      // move from there to the asset's link.
+      asset.element().focus();
+      await userEvent.tab({ shift: true });
+      await userEvent.tab();
+      for (
+        let step = 0;
+        step < 3 && document.activeElement !== asset.element();
+        step++
+      ) {
+        await userEvent.keyboard('{ArrowRight}');
+      }
+
+      await expect.element(asset).toHaveFocus();
+      await expect
+        .element(page.getByRole('link', { name: 'PII.Sensitive' }), {
+          timeout: scaled(5_000),
+        })
+        .toBeVisible();
+
+      await userEvent.tab();
+
+      await expect
+        .element(page.getByRole('link', { name: 'PII.Sensitive' }))
+        .toHaveFocus();
+    },
+    scaled(90_000)
+  );
+
+  test(
     'switching direction and back keeps the rows of the direction',
     async () => {
       serveDownstream();
@@ -468,10 +543,12 @@ describe('Impact analysis on a table’s Lineage tab', () => {
 
       await expect.poll(rowKeys).toHaveLength(COLUMN_PAIRS.length);
 
+      const requestsBeforeAssetLevel = entityCount.length;
       await toLevel('Asset Level');
 
       await expect.poll(rowKeys).toHaveLength(6);
-      expect(last(entityCount).searchParams.get('query_filter')).toBeNull();
+      // The unfiltered rows loaded on open come back from the lineage cache.
+      expect(entityCount).toHaveLength(requestsBeforeAssetLevel);
     },
     scaled(90_000)
   );

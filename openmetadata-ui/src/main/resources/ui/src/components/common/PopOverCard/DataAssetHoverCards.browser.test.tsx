@@ -30,6 +30,7 @@ const ref = (index: number, type = 'entity', displayName?: string) => ({
   id: `7b2f0c2e-4b0e-4c55-9a51-${String(index).padStart(12, '0')}`,
   type,
   name: `ref_${index}`,
+  fullyQualifiedName: `ref_${index}`,
   displayName,
 });
 const refs = (count: number) =>
@@ -49,6 +50,8 @@ interface Case {
   entity: Record<string, unknown>;
   /** Text each slot should contain, by `context-card-*` test id. */
   shows: Record<string, string[]>;
+  /** Where each linked chip leads, by its name. */
+  links?: Record<string, string>;
 }
 
 const FULL: Case[] = [
@@ -200,6 +203,7 @@ const FULL: Case[] = [
       pills: ['Unit:Dollars', 'Granularity:Month', 'Expression:SQL'],
       'row-related-metrics': ['Revenue'],
     },
+    links: { Revenue: '/metric/ref_40' },
   },
   {
     type: EntityType.QUERY,
@@ -302,7 +306,7 @@ const nameOf = (fqn: string) => fqn.split('.').pop() ?? fqn;
 describe('data asset hover cards', () => {
   test.each(FULL)(
     '$type: a full entity shows its facts and rows, and asks for $fields',
-    async ({ type, route, fqn, fields, entity, shows }) => {
+    async ({ type, route, fqn, fields, entity, shows, links = {} }) => {
       const requested = serve(route, {
         id: '7b2f0c2e-4b0e-4c55-9a51-1f0a8c2f0000',
         name: nameOf(fqn),
@@ -322,6 +326,12 @@ describe('data asset hover cards', () => {
             .element(page.getByTestId(`context-card-${slot}`))
             .toHaveTextContent(text);
         }
+      }
+
+      for (const [name, href] of Object.entries(links)) {
+        await expect
+          .element(page.getByRole('link', { name }))
+          .toHaveAttribute('href', href);
       }
 
       expect(requested).toEqual([fields]);

@@ -51,7 +51,8 @@ public class WorkflowFailureListener implements FlowableEventListener {
           "Entity deleted",
           Workflow.SUPERSEDED_BY_NEWER_RUN,
           Workflow.TERMINATED_BY_ADMIN,
-          Workflow.TASK_CLOSED_BY_USER);
+          Workflow.TASK_CLOSED_BY_USER,
+          Workflow.YIELDED_TO_REVIEW_DECISION);
 
   private static final String DRAFT_TASK_CANCEL_CAUSE_PREFIX = "Workflow-managed draft task ";
 

@@ -22,7 +22,10 @@ import {
 import userEvent from '@testing-library/user-event';
 import { EntityFields } from '../../enums/AdvancedSearch.enum';
 import { SearchIndex } from '../../enums/search.enum';
-import { getAggregationOptions } from '../../utils/ExploreUtils';
+import {
+  getAggregationOptions,
+  getAggregationOptionsWith,
+} from '../../utils/ExploreUtils';
 import { ExploreQuickFilterField } from './ExplorePage.interface';
 import ExploreQuickFilters from './ExploreQuickFilters';
 import {
@@ -36,15 +39,24 @@ const mockUseAdvanceSearch = jest.fn();
 const mockUseSearchStore = jest.fn();
 
 const mockDebounceCancel = jest.fn();
+const mockDebounce: { held?: () => void; hold: boolean } = { hold: false };
 
 jest.mock('lodash', () => ({
   ...jest.requireActual('lodash'),
-  // The component debounces search; tests drive it synchronously and only
-  // assert that closing a dropdown cancels a pending keystroke.
+  // The component debounces search; tests drive it synchronously, unless one
+  // holds the call to observe the wait, and assert that closing a dropdown
+  // cancels a pending keystroke.
   debounce: (fn: (...args: unknown[]) => unknown) =>
-    Object.assign((...args: unknown[]) => fn(...args), {
-      cancel: mockDebounceCancel,
-    }),
+    Object.assign(
+      (...args: unknown[]) => {
+        if (mockDebounce.hold) {
+          mockDebounce.held = () => fn(...args);
+        } else {
+          fn(...args);
+        }
+      },
+      { cancel: mockDebounceCancel }
+    ),
 }));
 
 jest.mock('../../hooks/useCustomLocation/useCustomLocation', () => ({
@@ -70,6 +82,7 @@ const mockOnFieldValueSelect = jest.fn();
 const mockGetAggregationOptions = jest.fn();
 
 jest.mock('@openmetadata/ui-core-components', () => ({
+  ...jest.requireActual('@openmetadata/ui-core-components'),
   FilterSelect: ({
     'data-testid': testId,
     options,
@@ -78,6 +91,7 @@ jest.mock('@openmetadata/ui-core-components', () => ({
     nullOption,
     hideCounts,
     isLoading,
+    isOpen,
     onChange,
     onSearch,
     onOpenChange,
@@ -85,7 +99,7 @@ jest.mock('@openmetadata/ui-core-components', () => ({
     const searchKey = (testId ?? '').replace('search-dropdown-', '');
 
     return (
-      <div data-testid={testId}>
+      <div data-testid={testId} tabIndex={-1}>
         <span data-testid={`label-${searchKey}`}>{searchKey}</span>
         <span data-testid={`single-select-${searchKey}`}>
           {selectionMode === 'single' ? 'true' : 'false'}
@@ -99,6 +113,7 @@ jest.mock('@openmetadata/ui-core-components', () => ({
         <span data-testid={`selected-count-${searchKey}`}>
           {selectedValues?.length ?? 0}
         </span>
+        <span data-testid={`is-open-${searchKey}`}>{String(isOpen)}</span>
         <span data-testid={`suggestions-loading-${searchKey}`}>
           {isLoading ? 'true' : 'false'}
         </span>
@@ -140,6 +155,7 @@ jest.mock('@openmetadata/ui-core-components', () => ({
 jest.mock('../../utils/ExploreUtils', () => ({
   ...jest.requireActual('../../utils/ExplorePureUtils'),
   getAggregationOptions: jest.fn(),
+  getAggregationOptionsWith: jest.fn(),
 }));
 
 jest.mock('../../utils/ToastUtils', () => ({
@@ -190,6 +206,8 @@ const mockProps = {
 describe('ExploreQuickFilters component', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockDebounce.hold = false;
+    mockDebounce.held = undefined;
     mockUseCustomLocation.mockReturnValue({ search: '' });
     mockUseAdvanceSearch.mockReturnValue({ queryFilter: mockQueryFilter });
     mockUseSearchStore.mockReturnValue({ isNLPActive: false });
@@ -391,6 +409,47 @@ describe('ExploreQuickFilters component', () => {
       });
     });
 
+    it('fetches options through postAggregation when the host passes one', async () => {
+      const postAggregation = jest.fn();
+      const scopedOptions = jest
+        .fn()
+        .mockResolvedValue(mockAdvancedFieldDefaultOptions);
+      (getAggregationOptionsWith as jest.Mock).mockReturnValue(scopedOptions);
+
+      render(
+        <ExploreQuickFilters
+          {...mockProps}
+          independent
+          aggregations={undefined}
+          postAggregation={postAggregation}
+        />
+      );
+
+      await act(async () => {
+        userEvent.click(
+          screen.getByTestId('onGetInitialOptions-database.name')
+        );
+      });
+
+      await waitFor(() => {
+        expect(getAggregationOptionsWith).toHaveBeenCalledWith(postAggregation);
+        expect(scopedOptions).toHaveBeenCalledWith(
+          SearchIndex.TABLE,
+          'database.name',
+          '',
+          expect.any(String),
+          true,
+          false,
+          undefined,
+          false,
+          '',
+          undefined
+        );
+      });
+
+      expect(getAggregationOptions).not.toHaveBeenCalled();
+    });
+
     it('should pass optionPageSize to getAggregationOptions', async () => {
       mockGetAggregationOptions.mockResolvedValue(
         mockAdvancedFieldDefaultOptions
@@ -430,6 +489,48 @@ describe('ExploreQuickFilters component', () => {
   });
 
   describe('Search functionality', () => {
+    it('should report loading from the keystroke until the searched options arrive', async () => {
+      mockGetAggregationOptions.mockResolvedValue(
+        mockAdvancedFieldDefaultOptions
+      );
+      render(<ExploreQuickFilters {...mockProps} />);
+
+      expect(
+        screen.getByTestId('suggestions-loading-database.name')
+      ).toHaveTextContent('false');
+
+      mockDebounce.hold = true;
+      fireEvent.click(screen.getByTestId('onSearch-database.name'));
+
+      // Before the debounce fires, so the previous options are not offered.
+      expect(getAggregationOptions).not.toHaveBeenCalled();
+      expect(
+        screen.getByTestId('suggestions-loading-database.name')
+      ).toHaveTextContent('true');
+
+      await act(async () => {
+        mockDebounce.held?.();
+      });
+
+      expect(getAggregationOptions).toHaveBeenCalled();
+      expect(
+        screen.getByTestId('suggestions-loading-database.name')
+      ).toHaveTextContent('false');
+    });
+
+    it('should stop loading when the dropdown closes before the search fires', () => {
+      render(<ExploreQuickFilters {...mockProps} />);
+
+      mockDebounce.hold = true;
+      fireEvent.click(screen.getByTestId('onSearch-database.name'));
+      fireEvent.click(screen.getByTestId('onClose-database.name'));
+
+      expect(mockDebounceCancel).toHaveBeenCalled();
+      expect(
+        screen.getByTestId('suggestions-loading-database.name')
+      ).toHaveTextContent('false');
+    });
+
     it('should call getAggregationOptions on search with value', async () => {
       mockGetAggregationOptions.mockResolvedValue(
         mockAdvancedFieldDefaultOptions
@@ -1642,6 +1743,122 @@ describe('ExploreQuickFilters component', () => {
       render(<ExploreQuickFilters {...mockProps} />);
 
       expect(mockGetAggregationOptions).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('More filters', () => {
+    const cappedProps = { ...mockProps, maxVisibleFields: 4 };
+
+    it('shows only the capped filters and lists the rest under More filters', async () => {
+      render(<ExploreQuickFilters {...cappedProps} />);
+
+      expect(
+        screen.getByTestId('search-dropdown-owner.displayName')
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByTestId('search-dropdown-tags.tagFQN')
+      ).not.toBeInTheDocument();
+      expect(screen.getByTestId('explore-more-filters')).toHaveTextContent('2');
+
+      fireEvent.click(screen.getByTestId('explore-more-filters'));
+
+      expect(
+        await screen.findByTestId('more-filters-item-tags.tagFQN')
+      ).toHaveTextContent('Tag');
+      expect(
+        screen.getByTestId('more-filters-item-service.name')
+      ).toBeInTheDocument();
+    });
+
+    it('opens a filter picked from the menu on the bar and fetches its options', async () => {
+      render(<ExploreQuickFilters {...cappedProps} />);
+
+      fireEvent.click(screen.getByTestId('explore-more-filters'));
+      fireEvent.click(
+        await screen.findByTestId('more-filters-item-tags.tagFQN')
+      );
+
+      expect(screen.getByTestId('is-open-tags.tagFQN')).toHaveTextContent(
+        'true'
+      );
+      expect(screen.getByTestId('is-open-owner.displayName')).toHaveTextContent(
+        'undefined'
+      );
+      expect(screen.getByTestId('explore-more-filters')).toHaveTextContent('1');
+
+      await waitFor(() => expect(getAggregationOptions).toHaveBeenCalled());
+    });
+
+    it('moves focus to a filter picked from the menu', async () => {
+      render(<ExploreQuickFilters {...cappedProps} />);
+
+      fireEvent.click(screen.getByTestId('explore-more-filters'));
+      fireEvent.click(
+        await screen.findByTestId('more-filters-item-tags.tagFQN')
+      );
+
+      await waitFor(() =>
+        expect(screen.getByTestId('search-dropdown-tags.tagFQN')).toHaveFocus()
+      );
+    });
+
+    it('returns a filter closed without a value to the menu', async () => {
+      render(<ExploreQuickFilters {...cappedProps} />);
+
+      fireEvent.click(screen.getByTestId('explore-more-filters'));
+      fireEvent.click(
+        await screen.findByTestId('more-filters-item-tags.tagFQN')
+      );
+      fireEvent.click(screen.getByTestId('onClose-tags.tagFQN'));
+
+      expect(
+        screen.queryByTestId('search-dropdown-tags.tagFQN')
+      ).not.toBeInTheDocument();
+      expect(screen.getByTestId('explore-more-filters')).toHaveTextContent('2');
+    });
+
+    it('keeps a filter past the cap on the bar while it has a value', () => {
+      render(
+        <ExploreQuickFilters
+          {...cappedProps}
+          fields={mockFields.map((field) =>
+            field.key === 'tags.tagFQN'
+              ? { ...field, value: [{ key: 'PII.Sensitive', label: 'PII' }] }
+              : field
+          )}
+        />
+      );
+
+      expect(
+        screen.getByTestId('search-dropdown-tags.tagFQN')
+      ).toBeInTheDocument();
+      expect(screen.getByTestId('explore-more-filters')).toHaveTextContent('1');
+    });
+
+    it('lists extra menu items and runs their action', async () => {
+      const onSelect = jest.fn();
+
+      render(
+        <ExploreQuickFilters
+          {...mockProps}
+          moreFilterItems={[
+            { key: 'extension', label: 'Custom Properties', onSelect },
+          ]}
+        />
+      );
+
+      fireEvent.click(screen.getByTestId('explore-more-filters'));
+      fireEvent.click(await screen.findByTestId('more-filters-item-extension'));
+
+      expect(onSelect).toHaveBeenCalledTimes(1);
+    });
+
+    it('renders no More filters menu without a cap or extra items', () => {
+      render(<ExploreQuickFilters {...mockProps} />);
+
+      expect(
+        screen.queryByTestId('explore-more-filters')
+      ).not.toBeInTheDocument();
     });
   });
 });

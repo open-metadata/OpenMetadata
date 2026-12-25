@@ -267,6 +267,17 @@ class Dataset(BaseModel):
     upstreamDataflows: list[UpstreaDataflow] | None = []  # noqa: N815
     upstreamDatasets: list[UpstreaDataset] | None = []  # noqa: N815
     relations: list[ArtifactRelation] | None = []
+    isRefreshable: bool | None = None  # noqa: N815
+    contentProviderType: str | None = None  # noqa: N815
+
+    @property
+    def keeps_refresh_history(self) -> bool:
+        """Power BI answers 415 for the refresh history of a model that queries its source directly.
+
+        The workspace listing flags such a model with isRefreshable=false. The admin scan
+        omits that flag but names the mode in contentProviderType.
+        """
+        return self.isRefreshable is not False and not (self.contentProviderType or "").endswith("DirectQueryMode")
 
 
 class DatasetResponse(BaseModel):

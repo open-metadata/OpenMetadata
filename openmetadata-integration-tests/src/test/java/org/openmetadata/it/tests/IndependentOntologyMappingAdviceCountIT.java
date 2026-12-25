@@ -29,7 +29,6 @@ import java.util.List;
 import java.util.Locale;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.SqlQueryCounter;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -44,7 +43,6 @@ import org.openmetadata.service.Entity;
  * one hundred bindings, each with a sensitive key and a column type finding, runs the same
  * statements as a page of five, whether or not the identity table of the class is on the page.
  */
-@Isolated("Counts SQL statements while serving the mapping health read over HTTP")
 @ExtendWith(TestNamespaceExtension.class)
 class IndependentOntologyMappingAdviceCountIT extends BaseOntologyApprovalIT {
   private static final int FULL_PAGE = 100;
@@ -144,7 +142,10 @@ class IndependentOntologyMappingAdviceCountIT extends BaseOntologyApprovalIT {
         SqlQueryCounter.forRequests(
             Entity.getJdbi(),
             "select",
-            statement -> statement.getRenderedSql().toLowerCase(Locale.ROOT).contains("select"))) {
+            SqlQueryCounter.excludingCacheReloads()
+                .and(
+                    statement ->
+                        statement.getRenderedSql().toLowerCase(Locale.ROOT).contains("select")))) {
       health(admin(), ontology, "?limit=" + limit);
       return queries.count();
     }

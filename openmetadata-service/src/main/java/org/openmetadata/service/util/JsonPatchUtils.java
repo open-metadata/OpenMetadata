@@ -21,10 +21,12 @@ import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import jakarta.json.Json;
 import jakarta.json.JsonArrayBuilder;
+import jakarta.json.JsonException;
 import jakarta.json.JsonObject;
 import jakarta.json.JsonPatch;
 import jakarta.json.JsonString;
 import jakarta.json.JsonValue;
+import jakarta.ws.rs.core.SecurityContext;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -40,6 +42,9 @@ import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.ResourceRegistry;
+import org.openmetadata.service.resources.ai.AISkillVisibility;
+import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 
 /**
@@ -72,11 +77,34 @@ public class JsonPatchUtils {
           MetadataOperation.EDIT_CERTIFICATION,
           MetadataOperation.EDIT_GLOSSARY_TERMS);
 
+  // Every operation a label of a known source maps to. EditAll stays out: the roles that edit
+  // labels without it (Data Consumer, Data Steward) must still reach the error of a stale patch.
+  private static final Set<MetadataOperation> EVERY_LABEL_EDIT =
+      Set.of(
+          MetadataOperation.EDIT_TAGS,
+          MetadataOperation.EDIT_TIER,
+          MetadataOperation.EDIT_CERTIFICATION,
+          MetadataOperation.EDIT_GLOSSARY_TERMS);
+
   // JSON field name -> declared type, per bean class; entity types and their nested types only.
   private static final Cache<Class<?>, Map<String, JavaType>> BEAN_FIELDS =
       Caffeine.newBuilder().maximumSize(MAX_INTROSPECTED_TYPES).build();
 
   private JsonPatchUtils() {}
+
+  /** Check source visibility before resolving edit operations, which may apply the patch to compare tags. */
+  public static void authorize(
+      final Authorizer authorizer,
+      final SecurityContext caller,
+      final ResourceContextInterface resource,
+      final JsonPatch patch) {
+    final String type = resource.getResource();
+    if (Entity.AI_SKILL.equals(type) && AISkillVisibility.requiresPackageRead(patch)) {
+      authorizer.authorize(
+          caller, new OperationContext(type, MetadataOperation.VIEW_ALL), resource);
+    }
+    authorizer.authorize(caller, new OperationContext(type, patch), resource);
+  }
 
   public static Set<MetadataOperation> getMetadataOperations(
       ResourceContextInterface resourceContextInterface, JsonPatch jsonPatch) {
@@ -318,12 +346,54 @@ public class JsonPatchUtils {
    * from one place and adding it to another. The patched entity is built with the call {@code
    * EntityRepository} stores through, so the labels compared are the labels written.
    */
-  @SuppressWarnings("unchecked")
   private static Set<MetadataOperation> tagOperations(
       EntityInterface<?> originalEntity, JsonPatch jsonPatch) {
-    EntityInterface<?> patchedEntity =
-        JsonUtils.applyPatch(
-            originalEntity, jsonPatch, (Class<EntityInterface<?>>) originalEntity.getClass());
+    EntityInterface<?> patchedEntity = patchedOrNull(originalEntity, jsonPatch);
+    return patchedEntity == null
+        ? EVERY_LABEL_EDIT
+        : changedLabelOperations(originalEntity, patchedEntity);
+  }
+
+  /**
+   * The patch applied before any permission is decided, without its {@code test} operations: they
+   * change no label, and whether a guessed value matched must not decide what a caller is asked
+   * for. A patch that does not apply gets null, so that it needs the edit of every label and the
+   * apply after authorization reports the failure. Whether a path exists can still show, through
+   * the operations a refusal lists. ADR:2026-12-15-a-failed-patch-does-not-answer-with-the-entity
+   */
+  @SuppressWarnings("unchecked")
+  private static EntityInterface<?> patchedOrNull(
+      EntityInterface<?> originalEntity, JsonPatch jsonPatch) {
+    EntityInterface<?> patchedEntity;
+    try {
+      patchedEntity =
+          JsonUtils.applyPatch(
+              originalEntity,
+              withoutTests(jsonPatch),
+              (Class<EntityInterface<?>>) originalEntity.getClass());
+    } catch (JsonException | IllegalArgumentException e) {
+      LOG.debug("Patch does not apply before authorization: {}", e.getMessage());
+      patchedEntity = null;
+    }
+    return patchedEntity;
+  }
+
+  private static JsonPatch withoutTests(JsonPatch jsonPatch) {
+    JsonArrayBuilder kept = Json.createArrayBuilder();
+    jsonPatch.toJsonArray().stream()
+        .filter(operation -> !isTestOperation(operation))
+        .forEach(kept::add);
+    return Json.createPatch(kept.build());
+  }
+
+  private static boolean isTestOperation(JsonValue operation) {
+    // JSON-P reads op names in any case, so "TEST" is a test too.
+    return operation instanceof JsonObject object
+        && TEST_OPERATION.equalsIgnoreCase(object.getString(OP_MEMBER, null));
+  }
+
+  private static Set<MetadataOperation> changedLabelOperations(
+      EntityInterface<?> originalEntity, EntityInterface<?> patchedEntity) {
     Set<LocatedTag> originalTags = locatedTags(JsonUtils.pojoToJsonNode(originalEntity));
     Set<LocatedTag> patchedTags = locatedTags(JsonUtils.pojoToJsonNode(patchedEntity));
     Set<MetadataOperation> operations = new HashSet<>();

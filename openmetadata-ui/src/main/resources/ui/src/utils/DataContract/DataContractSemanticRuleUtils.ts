@@ -16,6 +16,10 @@ import { EntityReferenceFields } from '../../enums/AdvancedSearch.enum';
 import { SearchIndex } from '../../enums/search.enum';
 import { t } from '../i18next/LocalUtil';
 import jsonLogicSearchClassBase from '../JSONLogicSearchClassBase';
+import {
+  HAS_PARENT_OPERATOR,
+  withParentFetch,
+} from '../queryBuilder/hasParent';
 import { withGlossaryTermField } from '../queryBuilderWidgets/glossaryTermQueryField';
 import { getTermQuery } from '../SearchPureUtils';
 
@@ -29,6 +33,9 @@ export const getSematicRuleFields = () => {
     label: t('label.tag-plural'),
     type: '!group',
     mode: 'some',
+    // Registered before the Glossary Term and Tier aliases, so a rule loaded from JSON Logic alone
+    // (no stored tree) opens `{"var":"tags"}` in Tags, the only field with Has parent.
+    fieldName: 'tags',
     defaultField: 'tagFQN',
     subfields: {
       tagFQN: {
@@ -36,18 +43,19 @@ export const getSematicRuleFields = () => {
         type: 'multiselect',
         defaultOperator: 'array_contains',
         mainWidgetProps: jsonLogicSearchClassBase.mainWidgetProps,
-        operators: SEMANTIC_TAG_OPERATORS,
+        operators: [...SEMANTIC_TAG_OPERATORS, HAS_PARENT_OPERATOR],
         fieldSettings: {
           asyncFetch: jsonLogicSearchClassBase.searchAutocomplete({
             searchIndex: SearchIndex.TAG,
             fieldName: 'fullyQualifiedName',
-            fieldLabel: 'name',
+            fieldLabel: 'fullyQualifiedName',
             queryFilter: getTermQuery({}, 'must_not', undefined, {
               wildcardMustNotQueries: {
                 fullyQualifiedName: ['Certification.*', 'Tier.*'],
               },
             }),
           }),
+          ...withParentFetch(jsonLogicSearchClassBase.autoCompleteTagParent),
           useAsyncSearch: true,
         },
       },

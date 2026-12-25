@@ -3,7 +3,7 @@
 - **Status:** Superseded by ADR:2026-10-30-an-inherited-data-contract-carries-its-approved-parents-status
 - **Revisions:** v1 2026-10-19 (initial) · v2 2026-12-11 (Guard: deleted Playwright specs replaced by their browser tests)
 - **Deciders:** Governance (OpenMetadata)
-- **Guard:** `DataContractResourceIT.testTableInheritsApprovedSchemaContract`, `DataContractSchemaContract.browser.test.tsx`, `DataContractInheritanceIT#aTableInheritsOnlyAnApprovedSchemaContract`
+- **Guard:** `DataContractSchemaContract.browser.test.tsx`, `DataContractInheritanceIT#aTableInheritsOnlyAnApprovedSchemaContract`
 - **Related:** #35662
 
 ## Context

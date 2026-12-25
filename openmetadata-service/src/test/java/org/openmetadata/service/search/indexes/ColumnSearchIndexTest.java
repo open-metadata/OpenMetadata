@@ -13,6 +13,7 @@
 package org.openmetadata.service.search.indexes;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -22,9 +23,11 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.Column;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.TagLabel.LabelType;
 import org.openmetadata.schema.type.TagLabel.TagSource;
+import org.openmetadata.service.Entity;
 
 /** A column document carries the glossary terms the column inherits from its table. */
 class ColumnSearchIndexTest {
@@ -59,6 +62,17 @@ class ColumnSearchIndexTest {
         buildDoc(column, table(tag(REVENUE, TagSource.GLOSSARY, LabelType.MANUAL)));
 
     assertEquals(Map.of(REVENUE, LabelType.MANUAL), labels(doc));
+  }
+
+  /** A column cannot be followed: its doc does not copy the table's followers. */
+  @Test
+  void columnDocCarriesNoFollowersOfItsTable() {
+    Table table =
+        table()
+            .withFollowers(
+                List.of(new EntityReference().withId(UUID.randomUUID()).withType(Entity.USER)));
+
+    assertFalse(buildDoc(column(), table).containsKey("followers"));
   }
 
   private static Map<String, Object> buildDoc(Column column, Table table) {

@@ -12,14 +12,9 @@
  */
 
 import { Registry, WidgetProps } from '@rjsf/utils';
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { searchRoles } from '../../../../../../rest/rolesAPIV1';
+import { renderWithQueryClient } from '../../../../../../test/unit/test-utils';
 import LdapRoleMappingWidget from './LdapRoleMappingWidget';
 
 jest.mock('../../../../../../rest/rolesAPIV1', () => ({
@@ -68,7 +63,7 @@ describe('LdapRoleMappingWidget', () => {
   describe('Rendering Tests', () => {
     it('should render empty state with add button', async () => {
       await act(async () => {
-        render(<LdapRoleMappingWidget {...baseProps} />);
+        renderWithQueryClient(<LdapRoleMappingWidget {...baseProps} />);
       });
 
       await waitFor(() => {
@@ -76,7 +71,8 @@ describe('LdapRoleMappingWidget', () => {
       });
 
       expect(screen.queryByText(/label.ldap-group-dn/)).not.toBeInTheDocument();
-      expect(mockSearchRoles).toHaveBeenCalledWith('');
+      // Roles load with the first mapping row, not before.
+      expect(mockSearchRoles).not.toHaveBeenCalled();
     });
 
     it('should render with existing mappings', async () => {
@@ -86,7 +82,7 @@ describe('LdapRoleMappingWidget', () => {
       });
 
       await act(async () => {
-        render(
+        renderWithQueryClient(
           <LdapRoleMappingWidget {...baseProps} value={existingMappings} />
         );
       });
@@ -109,7 +105,7 @@ describe('LdapRoleMappingWidget', () => {
       });
 
       await act(async () => {
-        render(
+        renderWithQueryClient(
           <LdapRoleMappingWidget {...baseProps} value={existingMappings} />
         );
       });
@@ -125,7 +121,9 @@ describe('LdapRoleMappingWidget', () => {
 
     it('should render in readonly mode', async () => {
       await act(async () => {
-        render(<LdapRoleMappingWidget {...baseProps} readonly />);
+        renderWithQueryClient(
+          <LdapRoleMappingWidget {...baseProps} readonly />
+        );
       });
 
       await waitFor(() => {
@@ -141,7 +139,7 @@ describe('LdapRoleMappingWidget', () => {
   describe('User Interaction Tests', () => {
     it('should add new mapping when add button is clicked', async () => {
       await act(async () => {
-        render(<LdapRoleMappingWidget {...baseProps} />);
+        renderWithQueryClient(<LdapRoleMappingWidget {...baseProps} />);
       });
 
       await waitFor(() => {
@@ -163,7 +161,7 @@ describe('LdapRoleMappingWidget', () => {
       });
 
       await act(async () => {
-        render(
+        renderWithQueryClient(
           <LdapRoleMappingWidget {...baseProps} value={existingMappings} />
         );
       });
@@ -185,7 +183,7 @@ describe('LdapRoleMappingWidget', () => {
 
     it('should update LDAP group input', async () => {
       await act(async () => {
-        render(<LdapRoleMappingWidget {...baseProps} />);
+        renderWithQueryClient(<LdapRoleMappingWidget {...baseProps} />);
       });
 
       await waitFor(() => {
@@ -213,7 +211,7 @@ describe('LdapRoleMappingWidget', () => {
       });
 
       await act(async () => {
-        render(
+        renderWithQueryClient(
           <LdapRoleMappingWidget {...baseProps} value={existingMappings} />
         );
       });
@@ -233,7 +231,9 @@ describe('LdapRoleMappingWidget', () => {
       });
 
       await act(async () => {
-        render(<LdapRoleMappingWidget {...baseProps} value={validJson} />);
+        renderWithQueryClient(
+          <LdapRoleMappingWidget {...baseProps} value={validJson} />
+        );
       });
 
       await waitFor(() => {
@@ -247,7 +247,9 @@ describe('LdapRoleMappingWidget', () => {
       const invalidJson = 'not a valid json';
 
       await act(async () => {
-        render(<LdapRoleMappingWidget {...baseProps} value={invalidJson} />);
+        renderWithQueryClient(
+          <LdapRoleMappingWidget {...baseProps} value={invalidJson} />
+        );
       });
 
       await waitFor(() => {
@@ -259,7 +261,7 @@ describe('LdapRoleMappingWidget', () => {
 
     it('should keep mappings with ldapGroup but no roles', async () => {
       await act(async () => {
-        render(<LdapRoleMappingWidget {...baseProps} />);
+        renderWithQueryClient(<LdapRoleMappingWidget {...baseProps} />);
       });
 
       await waitFor(() => {
@@ -287,7 +289,7 @@ describe('LdapRoleMappingWidget', () => {
 
     it('should not remove mapping when ldapGroup is cleared', async () => {
       await act(async () => {
-        render(<LdapRoleMappingWidget {...baseProps} />);
+        renderWithQueryClient(<LdapRoleMappingWidget {...baseProps} />);
       });
 
       await waitFor(() => {
@@ -325,7 +327,7 @@ describe('LdapRoleMappingWidget', () => {
 
     it('should convert mappings to JSON string on change', async () => {
       await act(async () => {
-        render(<LdapRoleMappingWidget {...baseProps} />);
+        renderWithQueryClient(<LdapRoleMappingWidget {...baseProps} />);
       });
 
       await waitFor(() => {
@@ -353,7 +355,7 @@ describe('LdapRoleMappingWidget', () => {
   describe('Duplicate Validation Tests', () => {
     it('should prevent duplicate LDAP group names', async () => {
       await act(async () => {
-        render(<LdapRoleMappingWidget {...baseProps} />);
+        renderWithQueryClient(<LdapRoleMappingWidget {...baseProps} />);
       });
 
       await waitFor(() => {
@@ -393,7 +395,7 @@ describe('LdapRoleMappingWidget', () => {
 
     it('should show error for duplicate entries', async () => {
       await act(async () => {
-        render(<LdapRoleMappingWidget {...baseProps} />);
+        renderWithQueryClient(<LdapRoleMappingWidget {...baseProps} />);
       });
 
       await waitFor(() => {
@@ -435,7 +437,7 @@ describe('LdapRoleMappingWidget', () => {
 
     it('should clear error when duplicate is removed', async () => {
       await act(async () => {
-        render(<LdapRoleMappingWidget {...baseProps} />);
+        renderWithQueryClient(<LdapRoleMappingWidget {...baseProps} />);
       });
 
       await waitFor(() => {
@@ -489,7 +491,7 @@ describe('LdapRoleMappingWidget', () => {
   describe('Duplicate detection of LDAP group DNs', () => {
     const fillMappings = async (groups: string[]) => {
       await act(async () => {
-        render(<LdapRoleMappingWidget {...baseProps} />);
+        renderWithQueryClient(<LdapRoleMappingWidget {...baseProps} />);
       });
 
       for (const _group of groups) {
@@ -546,7 +548,7 @@ describe('LdapRoleMappingWidget', () => {
       });
 
       await act(async () => {
-        render(
+        renderWithQueryClient(
           <LdapRoleMappingWidget {...baseProps} value={existingMappings} />
         );
       });
@@ -559,7 +561,7 @@ describe('LdapRoleMappingWidget', () => {
 
     it('should not remount component when typing in ldapGroup input', async () => {
       await act(async () => {
-        render(<LdapRoleMappingWidget {...baseProps} />);
+        renderWithQueryClient(<LdapRoleMappingWidget {...baseProps} />);
       });
 
       await waitFor(() => {
@@ -597,21 +599,71 @@ describe('LdapRoleMappingWidget', () => {
       setTimeout(() => resolve(mockRoles), 100);
     });
 
-    it('should fetch roles from API on mount', async () => {
+    it('should fetch the roles once for all mapping rows', async () => {
+      const mappings = JSON.stringify({
+        'cn=admins,dc=company,dc=com': ['Admin'],
+        'cn=stewards,dc=company,dc=com': ['DataSteward'],
+      });
+
       await act(async () => {
-        render(<LdapRoleMappingWidget {...baseProps} />);
+        renderWithQueryClient(
+          <LdapRoleMappingWidget {...baseProps} value={mappings} />
+        );
       });
 
       await waitFor(() => {
-        expect(mockSearchRoles).toHaveBeenCalledWith('');
+        expect(mockSearchRoles).toHaveBeenCalledWith('', 50);
       });
+
+      expect(mockSearchRoles).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows loading in a row instead of the previous roles until its search answers', async () => {
+      let answerSearch: () => void = () => undefined;
+      mockSearchRoles.mockImplementation((text: string) =>
+        text === 'Data'
+          ? new Promise((resolve) => {
+              answerSearch = () => resolve([mockRoles[1]]);
+            })
+          : Promise.resolve(mockRoles)
+      );
+      await act(async () => {
+        renderWithQueryClient(<LdapRoleMappingWidget {...baseProps} />);
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('add-mapping-btn'));
+      });
+      const input = screen.getByRole('combobox');
+      act(() => input.focus());
+      fireEvent.change(input, { target: { value: 'Adm' } });
+
+      expect(
+        await screen.findByRole('option', { name: 'Administrator' })
+      ).toBeInTheDocument();
+
+      fireEvent.change(input, { target: { value: 'Data' } });
+
+      expect(screen.getByRole('status')).toBeInTheDocument();
+      expect(
+        screen.queryByRole('option', { name: 'Administrator' })
+      ).not.toBeInTheDocument();
+
+      await waitFor(() =>
+        expect(mockSearchRoles).toHaveBeenCalledWith('Data', 50)
+      );
+      act(() => answerSearch());
+
+      expect(
+        await screen.findByRole('option', { name: 'Data Steward' })
+      ).toBeInTheDocument();
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
     });
 
     it('should handle API errors', async () => {
       mockSearchRoles.mockRejectedValueOnce(new Error('API Error'));
 
       await act(async () => {
-        render(<LdapRoleMappingWidget {...baseProps} />);
+        renderWithQueryClient(<LdapRoleMappingWidget {...baseProps} />);
       });
 
       await waitFor(() => {
@@ -623,7 +675,7 @@ describe('LdapRoleMappingWidget', () => {
       mockSearchRoles.mockImplementationOnce(() => newPromise);
 
       await act(async () => {
-        render(<LdapRoleMappingWidget {...baseProps} />);
+        renderWithQueryClient(<LdapRoleMappingWidget {...baseProps} />);
       });
 
       await act(async () => {
@@ -643,7 +695,7 @@ describe('LdapRoleMappingWidget', () => {
       });
 
       await act(async () => {
-        render(
+        renderWithQueryClient(
           <LdapRoleMappingWidget {...baseProps} value={existingMappings} />
         );
       });
@@ -672,7 +724,9 @@ describe('LdapRoleMappingWidget', () => {
   describe('Edge Cases', () => {
     it('should handle empty value prop', async () => {
       await act(async () => {
-        render(<LdapRoleMappingWidget {...baseProps} value="" />);
+        renderWithQueryClient(
+          <LdapRoleMappingWidget {...baseProps} value="" />
+        );
       });
 
       await waitFor(() => {
@@ -684,7 +738,9 @@ describe('LdapRoleMappingWidget', () => {
 
     it('should handle null value prop', async () => {
       await act(async () => {
-        render(<LdapRoleMappingWidget {...baseProps} value={undefined} />);
+        renderWithQueryClient(
+          <LdapRoleMappingWidget {...baseProps} value={undefined} />
+        );
       });
 
       await waitFor(() => {
@@ -698,7 +754,7 @@ describe('LdapRoleMappingWidget', () => {
       });
 
       await act(async () => {
-        render(
+        renderWithQueryClient(
           <LdapRoleMappingWidget
             {...baseProps}
             disabled
@@ -718,7 +774,9 @@ describe('LdapRoleMappingWidget', () => {
 
     it('should hide add button in readonly mode', async () => {
       await act(async () => {
-        render(<LdapRoleMappingWidget {...baseProps} readonly />);
+        renderWithQueryClient(
+          <LdapRoleMappingWidget {...baseProps} readonly />
+        );
       });
 
       await waitFor(() => {
@@ -734,7 +792,7 @@ describe('LdapRoleMappingWidget', () => {
       }
 
       await act(async () => {
-        render(
+        renderWithQueryClient(
           <LdapRoleMappingWidget
             {...baseProps}
             value={JSON.stringify(largeMappings)}

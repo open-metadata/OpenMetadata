@@ -108,6 +108,7 @@ const MoreNavPopover: React.FC<MoreNavPopoverProps> = ({ items, variant }) => {
           onClick={() => setOpen((prev) => !prev)}
         />
         <Popover
+          aria-label={t('label.more')}
           className="tw:overflow-hidden"
           containerClassName={POPOVER_CONTAINER_CLASS}
           isOpen={open}

@@ -255,14 +255,14 @@ export const Owner = ({
             ownerDisplayName={ownerDisplayName}
           />
         ))}
-        {overflowOwners.length > 0 && !interactive && (
+        {overflowOwners.length > 0 && interactive !== true && (
           <span
             className="tw:text-xs tw:font-medium tw:text-secondary tw:tabular-nums"
             data-testid="owner-overflow-count">
             +{overflowOwners.length}
           </span>
         )}
-        {overflowOwners.length > 0 && interactive && (
+        {overflowOwners.length > 0 && interactive === true && (
           <PopoverTrigger>
             <button
               className="tw:text-xs tw:font-medium tw:text-secondary tw:hover:text-primary tw:tabular-nums"

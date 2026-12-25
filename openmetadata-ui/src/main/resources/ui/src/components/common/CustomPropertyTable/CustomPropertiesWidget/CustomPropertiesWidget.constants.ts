@@ -31,7 +31,11 @@ export const DEFAULT_CUSTOM_PROPERTIES_WIDGET_SETTINGS: CustomPropertiesWidgetSe
     showHeader: true,
     size: CUSTOM_PROPERTIES_WIDGET_DEFAULT_SIZE,
     propertyLayout: [],
+    title: '',
   };
+
+/** Editor-only cap; ADR:2026-12-15-a-custom-properties-widget-heading-is-its-config-title */
+export const CUSTOM_PROPERTIES_WIDGET_TITLE_MAX_LENGTH = 64;
 
 export const CUSTOM_PROPERTIES_DISPLAY_MODES: CustomPropertiesDisplayMode[] = [
   'default',
@@ -63,6 +67,6 @@ export const CUSTOM_PROPERTIES_WIDGET_STYLE_LABEL: Record<
   CustomPropertiesWidgetStyle,
   string
 > = {
-  preview: 'label.preview',
-  fullWidth: 'label.full-width',
+  preview: 'label.summary',
+  fullWidth: 'label.full-property',
 };

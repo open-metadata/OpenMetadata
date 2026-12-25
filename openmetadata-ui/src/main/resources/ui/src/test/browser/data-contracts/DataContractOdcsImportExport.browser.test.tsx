@@ -20,9 +20,10 @@
  * document with what was chosen. The tab then shows the contract the server
  * stored. Real page, real modal; only the network is mocked.
  *
- * What the server maps, reports and exports is DataContractResourceIT's: each
- * served report below is shaped like the one ODCSImportReportBuilder writes for
- * that document, with the IT that pins it named beside it.
+ * What the server maps, reports and exports is DataContractOdcsImportIT's and
+ * DataContractOdcsExportIT's: each served report below is shaped like the one
+ * ODCSImportReportBuilder writes for that document, with the test that pins it
+ * named beside it.
  */
 import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -319,7 +320,7 @@ const blocking = (
   message,
 });
 
-/** ODCSLenientReader.checkApiVersion (#testValidateODCSYamlBlocksAnUnsupportedVersion). */
+/** ODCSLenientReader.checkApiVersion (ODCSImportAnalyzerTest#documentThatCannotBeReadIsBlockedWithoutConversion). */
 const UNSUPPORTED_VERSION = report({
   odcsVersion: 'v1.0.0',
   canImport: false,
@@ -346,7 +347,7 @@ const WRONG_KIND = report({
   ],
 });
 
-/** ODCSImportReportBuilder.addSchemaIssues (#testValidateODCSYamlBlocksColumnsTheTableDoesNotHave). */
+/** ODCSImportReportBuilder.addSchemaIssues (DataContractOdcsImportIT#testValidateODCSYamlPartiallyValidSchema). */
 const MISSING_COLUMNS = report({
   canImport: false,
   issues: ['customers', 'orders'].map((column) =>
@@ -359,7 +360,7 @@ const MISSING_COLUMNS = report({
   ),
 });
 
-/** #testValidateODCSYamlReportsWhatTheImportLeavesOut for QUALITY_YAML. */
+/** ODCSImportAnalyzerTest#reportSaysWhatEachRuleBecomesAndWhatIsLeftOut for QUALITY_YAML. */
 const QUALITY_REPORT = (createTestCases: boolean) =>
   report({
     issues: [
@@ -418,7 +419,7 @@ const TABLE = {
   fullyQualifiedName: TABLE_FQN,
 };
 
-/** What the server stores for FULL_YAML (#testImportODCSYamlWithFullFieldsAndRetrieveAsOpenMetadataFormat). */
+/** What the server stores for FULL_YAML (DataContractOdcsImportIT#testImportModifyExportRoundTrip). */
 const IMPORTED_FULL: DataContract = {
   id: CONTRACT_ID,
   name: 'Customer Analytics Full Contract',
@@ -941,6 +942,109 @@ describe('ODCS import and export', suiteTimeout(120_000), () => {
       expect(yaml).not.toContain('createdBy');
       // The ODCS export goes to the server; this one is built in the page.
       expect(server.exports).toEqual([]);
+    });
+
+    // The page side of playwright/e2e/Pages/ODCSExportVersions.spec.ts; that
+    // the server writes each version is DataContractOdcsExportIT's
+    // testODCSExportHonoursTheVersionAndFieldsParameters.
+    describe('the ODCS export version', () => {
+      // Written out, as the spec does, so a version dropped from the picker
+      // fails here rather than leaving the list with it.
+      const VERSIONS = [
+        'v3.1.0',
+        'v3.0.2',
+        'v3.0.1',
+        'v3.0.0',
+        'v2.2.2',
+        'v2.2.1',
+      ];
+      const exportModal = () => page.getByTestId('odcs-export-modal');
+      const versionPicker = () =>
+        exportModal().getByRole('button', { name: /Version/ });
+
+      const openExport = async () => {
+        await openActions();
+        await userEvent.click(page.getByTestId('export-odcs-contract-button'));
+
+        await expect.element(versionPicker()).toHaveTextContent('v3.1.0');
+      };
+
+      const pickVersion = async (version: string) => {
+        await userEvent.click(versionPicker());
+        await userEvent.click(
+          page.getByRole('option', { name: version, exact: true })
+        );
+
+        await expect.element(versionPicker()).toHaveTextContent(version);
+      };
+
+      beforeEach(() => {
+        // Answers with the version asked for, so the download shows the page
+        // saved what the server sent.
+        worker.use(
+          http.get('/api/v1/dataContracts/:id/odcs/yaml', ({ request }) => {
+            const url = new URL(request.url);
+            server.exports.push({
+              path: url.pathname,
+              params: url.searchParams,
+            });
+
+            return HttpResponse.text(
+              `apiVersion: ${url.searchParams.get('odcsVersion')}\n`
+            );
+          })
+        );
+      });
+
+      test('v3.1.0 is exported by default', async () => {
+        await openExport();
+        await userEvent.click(exportModal().getByTestId('confirm-odcs-export'));
+
+        await expect.poll(() => downloads.files).toHaveLength(1);
+
+        expect(server.exports.map((e) => e.params.get('odcsVersion'))).toEqual([
+          'v3.1.0',
+        ]);
+        expect(downloads.files[0]).toMatch(/\.odcs\.yaml$/);
+        expect(await exported[0].text()).toBe('apiVersion: v3.1.0\n');
+      });
+
+      // v3.1.0 is the default, which openExport already checks is selected.
+      test.each(VERSIONS.slice(1))(
+        '%s can be picked, and Cancel closes without exporting',
+        async (version) => {
+          await openExport();
+          await pickVersion(version);
+          await userEvent.click(
+            exportModal().getByRole('button', { name: 'Cancel', exact: true })
+          );
+
+          await expect.element(exportModal()).not.toBeInTheDocument();
+
+          await networkIdle();
+
+          expect(server.exports).toEqual([]);
+        }
+      );
+
+      test.each(VERSIONS)(
+        '%s is asked for and downloaded when picked',
+        async (version) => {
+          await openExport();
+          await pickVersion(version);
+          await userEvent.click(
+            exportModal().getByTestId('confirm-odcs-export')
+          );
+
+          await expect.poll(() => downloads.files).toHaveLength(1);
+
+          expect(
+            server.exports.map((e) => e.params.get('odcsVersion'))
+          ).toEqual([version]);
+          expect(downloads.files[0]).toMatch(/\.odcs\.yaml$/);
+          expect(await exported[0].text()).toBe(`apiVersion: ${version}\n`);
+        }
+      );
     });
   });
 });

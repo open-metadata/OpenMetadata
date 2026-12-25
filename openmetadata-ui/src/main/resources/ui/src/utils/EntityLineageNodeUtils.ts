@@ -42,7 +42,6 @@ import type {
   LineageNodeType,
   LineagePagingInfo,
 } from '../interface/lineage.interface';
-import { getEntityName } from './EntityNameUtils';
 import { isDeleted } from './EntityStatusUtils';
 import { t } from './i18next/LocalUtil';
 
@@ -539,6 +538,30 @@ export const getNodeLineageData = (node: EntityReference) => {
   };
 };
 
+// Binary comparison, like the server's keyword sort; localeCompare orders
+// accented and other non-ASCII names differently.
+const compareCodePoints = (a: string, b: string) =>
+  a < b ? -1 : Number(a > b);
+
+const isLoadMoreNode = (node: LineageNodeType) =>
+  node.type === EntityLineageNodeType.LOAD_MORE;
+
+/**
+ * The drawn order of a parent's children: "Load more" last, the rest in the
+ * order the server pages them (lower-cased name), so a next page lands below
+ * the children already shown. `getELKLayoutedElements` breaks rank ties by
+ * this order and passes it to ELK as `elk.position`, which semiInteractive
+ * crossing minimisation keeps
+ * (ADR:2026-12-15-lineage-children-page-and-draw-in-name-then-fqnhash-order).
+ */
+const compareByServerPageOrder = (a: LineageNodeType, b: LineageNodeType) =>
+  Number(isLoadMoreNode(a)) - Number(isLoadMoreNode(b)) ||
+  compareCodePoints(
+    (a.name ?? '').toLowerCase(),
+    (b.name ?? '').toLowerCase()
+  ) ||
+  compareCodePoints(a.fullyQualifiedName ?? '', b.fullyQualifiedName ?? '');
+
 export const createNodes = (
   nodesData: LineageNodeType[],
   edgesData: EdgeDetails[],
@@ -555,8 +578,8 @@ export const createNodes = (
     }
   });
 
-  const uniqueNodesData = Array.from(uniqueNodesMap.values()).sort((a, b) =>
-    getEntityName(a).localeCompare(getEntityName(b))
+  const uniqueNodesData = Array.from(uniqueNodesMap.values()).sort(
+    compareByServerPageOrder
   );
 
   const { upstreamNodes, downstreamNodes } = getUpstreamDownstreamNodesEdges(

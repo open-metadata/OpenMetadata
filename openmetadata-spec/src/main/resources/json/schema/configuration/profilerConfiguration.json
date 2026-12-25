@@ -7,6 +7,7 @@
   "javaType": "org.openmetadata.schema.api.configuration.profiler.ProfilerConfiguration",
   "definitions": {
     "metricType": {
+      "title": "MetricType",
       "javaType": "org.openmetadata.schema.profiler.MetricType",
       "description": "This schema defines all possible metric types in OpenMetadata.",
       "type": "string",

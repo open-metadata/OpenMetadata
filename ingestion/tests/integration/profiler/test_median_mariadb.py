@@ -153,7 +153,7 @@ class TestMariaDBMedianFn:
     def test_compiled_sql_contains_partition_by(self, session):
         """Verify the compiled SQL includes PARTITION BY when dimension_col is set"""
         compiled = str(_compile_median_fn(session, "value", "test_data", 0.50, "category"))
-        assert "PARTITION BY category" in compiled
+        assert "PARTITION BY `category`" in compiled
 
     def test_compiled_sql_no_partition_without_dimension(self, session):
         """Verify the compiled SQL uses plain OVER() without dimension_col"""
