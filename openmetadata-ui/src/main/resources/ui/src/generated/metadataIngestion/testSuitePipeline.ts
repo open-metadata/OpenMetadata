@@ -798,6 +798,9 @@ export interface AirflowConnectionObject {
     hostPort?: string;
     /**
      * Regex to exclude or include projects that matches the pattern.
+     *
+     * Regex to only include/exclude the SageMaker Unified Studio projects, by name, whose
+     * assets and data products are read. Domains and glossaries are always read.
      */
     projectFilterPattern?: FilterPattern;
     /**
@@ -2522,6 +2525,11 @@ export interface AirflowConnectionObject {
      */
     domainIdentifier?: string;
     /**
+     * Only enrich from assets published to the SageMaker Unified Studio catalog. Assets that
+     * exist only in a project's inventory are skipped.
+     */
+    publishedOnly?: boolean;
+    /**
      * Pipeline Service Number Of Status
      *
      * Number of past flow run statuses to ingest per flow.
@@ -2956,6 +2964,9 @@ export interface UsernamePasswordAuthentication {
  * Regex to only include/exclude domains that match the pattern.
  *
  * Regex to only include/exclude glossaries that match the pattern.
+ *
+ * Regex to only include/exclude the SageMaker Unified Studio projects, by name, whose
+ * assets and data products are read. Domains and glossaries are always read.
  *
  * Regex exclude pipelines.
  *

@@ -38,7 +38,17 @@ export interface SmusConnection {
      * the entity is owned by a team, tags are always added, and custom property values from
      * SageMaker Unified Studio are always written.
      */
-    overwriteMetadata?:          boolean;
+    overwriteMetadata?: boolean;
+    /**
+     * Regex to only include/exclude the SageMaker Unified Studio projects, by name, whose
+     * assets and data products are read. Domains and glossaries are always read.
+     */
+    projectFilterPattern?: FilterPattern;
+    /**
+     * Only enrich from assets published to the SageMaker Unified Studio catalog. Assets that
+     * exist only in a project's inventory are skipped.
+     */
+    publishedOnly?:              boolean;
     supportsMetadataExtraction?: boolean;
     /**
      * Optional. Names of the OpenMetadata services that hold the assets this domain describes,
@@ -103,6 +113,23 @@ export interface AWSCredentials {
      * The name of a profile to use with the boto session.
      */
     profileName?: string;
+}
+
+/**
+ * Regex to only include/exclude the SageMaker Unified Studio projects, by name, whose
+ * assets and data products are read. Domains and glossaries are always read.
+ *
+ * Regex to only fetch entities that matches the pattern.
+ */
+export interface FilterPattern {
+    /**
+     * List of strings/regex patterns to match and exclude only database entities that match.
+     */
+    excludes?: string[];
+    /**
+     * List of strings/regex patterns to match and include only database entities that match.
+     */
+    includes?: string[];
 }
 
 /**

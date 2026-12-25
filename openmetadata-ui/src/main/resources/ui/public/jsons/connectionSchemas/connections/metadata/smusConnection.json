@@ -105,6 +105,35 @@
       },
       "default": []
     },
+    "projectFilterPattern": {
+      "title": "Project Filter Pattern",
+      "description": "Regex to only include/exclude the SageMaker Unified Studio projects, by name, whose assets and data products are read. Domains and glossaries are always read.",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.metadataIngestion.FilterPattern",
+      "properties": {
+        "includes": {
+          "description": "List of strings/regex patterns to match and include only database entities that match.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "excludes": {
+          "description": "List of strings/regex patterns to match and exclude only database entities that match.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "publishedOnly": {
+      "title": "Published Assets Only",
+      "description": "Only enrich from assets published to the SageMaker Unified Studio catalog. Assets that exist only in a project's inventory are skipped.",
+      "type": "boolean",
+      "default": false
+    },
     "overwriteMetadata": {
       "title": "Overwrite Metadata",
       "description": "Replace existing descriptions and display names with the ones from SageMaker Unified Studio, and replace an entity's domain with its SageMaker Unified Studio domain. Without it, existing descriptions, display names and domains are kept. Owners are added unless the entity is owned by a team, tags are always added, and custom property values from SageMaker Unified Studio are always written.",

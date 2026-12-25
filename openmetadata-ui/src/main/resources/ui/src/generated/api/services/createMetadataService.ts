@@ -443,6 +443,16 @@ export interface Connection {
      * shown on the domain's details page in the AWS console.
      */
     domainIdentifier?: string;
+    /**
+     * Regex to only include/exclude the SageMaker Unified Studio projects, by name, whose
+     * assets and data products are read. Domains and glossaries are always read.
+     */
+    projectFilterPattern?: FilterPattern;
+    /**
+     * Only enrich from assets published to the SageMaker Unified Studio catalog. Assets that
+     * exist only in a project's inventory are skipped.
+     */
+    publishedOnly?: boolean;
 }
 
 /**
@@ -922,6 +932,9 @@ export interface GCPImpersonateServiceAccountValues {
  * Regex to only include/exclude domains that match the pattern.
  *
  * Regex to only include/exclude glossaries that match the pattern.
+ *
+ * Regex to only include/exclude the SageMaker Unified Studio projects, by name, whose
+ * assets and data products are read. Domains and glossaries are always read.
  */
 export interface FilterPattern {
     /**

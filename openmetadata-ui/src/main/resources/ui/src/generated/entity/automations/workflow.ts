@@ -475,6 +475,9 @@ export enum AuthProvider {
  *
  * Regex to only include/exclude glossaries that match the pattern.
  *
+ * Regex to only include/exclude the SageMaker Unified Studio projects, by name, whose
+ * assets and data products are read. Domains and glossaries are always read.
+ *
  * Regex to only fetch search indexes that matches the pattern.
  *
  * Regex to only include/exclude directories that matches the pattern.
@@ -2628,6 +2631,9 @@ export interface AirflowConnectionObject {
     gitCredentials?: Credentials | string;
     /**
      * Regex to exclude or include projects that matches the pattern.
+     *
+     * Regex to only include/exclude the SageMaker Unified Studio projects, by name, whose
+     * assets and data products are read. Domains and glossaries are always read.
      */
     projectFilterPattern?: FilterPattern;
     /**
@@ -3399,6 +3405,11 @@ export interface AirflowConnectionObject {
      * shown on the domain's details page in the AWS console.
      */
     domainIdentifier?: string;
+    /**
+     * Only enrich from assets published to the SageMaker Unified Studio catalog. Assets that
+     * exist only in a project's inventory are skipped.
+     */
+    publishedOnly?: boolean;
     /**
      * Bucket Names of the data source.
      */
