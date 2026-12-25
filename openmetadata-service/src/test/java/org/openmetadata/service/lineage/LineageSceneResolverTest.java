@@ -18,9 +18,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import jakarta.ws.rs.BadRequestException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
@@ -31,6 +33,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.api.lineage.ArchitectureLayer;
 import org.openmetadata.schema.api.lineage.EsLineageData;
 import org.openmetadata.schema.api.lineage.LineageBand;
 import org.openmetadata.schema.api.lineage.LineageLens;
@@ -113,6 +116,155 @@ class LineageSceneResolverTest {
     assertEquals(LineageLevelKind.SERVICE, scene.getNodes().get(0).getLevelKind());
     assertEquals(SNOWFLAKE_SERVICE, scene.getNodes().get(0).getFullyQualifiedName());
     assertTrue(scene.getEdges().isEmpty());
+  }
+
+  private static final String RAW_ORDERS = "snowflake.shop.public.raw_orders";
+  private static final String STG_ORDERS = "snowflake.shop.public.stg_orders";
+  private static final String MART_SALES = "snowflake.shop.public.mart_sales";
+  private static final List<ArchitectureLayer> MEDALLION_LAYERS =
+      List.of(
+          new ArchitectureLayer().withName("bronze").withFqnPatterns(List.of("*.raw_*")),
+          new ArchitectureLayer().withName("silver").withTags(List.of("dbtTags.layer_stg")),
+          new ArchitectureLayer().withName("gold").withFqnPatterns(List.of("*.mart_*")));
+
+  private static String layerFqn(String name) {
+    return LineageSceneLayers.LAYER_FQN_PREFIX + name;
+  }
+
+  private static SearchLineageResult medallionLineage() {
+    Map<String, Object> stgOrders = table(STG_ORDERS, SNOWFLAKE_SERVICE, List.of("id"));
+    stgOrders.put("tags", List.of(Map.of("tagFQN", "DBTTAGS.Layer_Stg")));
+    return result(
+        List.of(
+            table(RAW_ORDERS, SNOWFLAKE_SERVICE, List.of("id")),
+            stgOrders,
+            table(MART_SALES, SNOWFLAKE_SERVICE, List.of("id")),
+            dashboard(SALES_DASHBOARD)),
+        List.of(
+            edge("raw-stg", RAW_ORDERS, Entity.TABLE, STG_ORDERS, Entity.TABLE),
+            edge("stg-mart", STG_ORDERS, Entity.TABLE, MART_SALES, Entity.TABLE),
+            edge("raw-mart", RAW_ORDERS, Entity.TABLE, MART_SALES, Entity.TABLE),
+            edge("mart-sales", MART_SALES, Entity.TABLE, SALES_DASHBOARD, Entity.DASHBOARD)));
+  }
+
+  @Test
+  void focusedLayerSceneRollsUpLineageByArchitectureLayer() {
+    LineageScene scene =
+        RESOLVER.resolveScene(
+            STG_ORDERS,
+            Entity.TABLE,
+            LineageLens.ARCHITECTURE_LAYER,
+            LineageBand.LAYER,
+            medallionLineage(),
+            200,
+            MEDALLION_LAYERS);
+
+    // One card per layer, matched by FQN pattern or, for silver, by tag ignoring case.
+    for (String layer : List.of("bronze", "silver", "gold")) {
+      LineageSceneNode card = nodeByFqn(scene, layerFqn(layer));
+      assertEquals(LineageLevelKind.ARCHITECTURE_LAYER, card.getLevelKind());
+      assertEquals(layer, card.getLabel());
+      // A layer is not an entity, so no scene can focus on its card.
+      assertFalse(isExpandable(scene, layerFqn(layer)));
+    }
+    // An asset that matches no layer still shows in a focused scene, as itself.
+    assertEquals(LineageLevelKind.DASHBOARD, nodeByFqn(scene, SALES_DASHBOARD).getLevelKind());
+    assertEquals(4, scene.getNodes().size());
+
+    // Asset edges roll up between layer cards, a skipped layer included.
+    Map<String, String> ids = nodeIdsByFqn(scene);
+    Set<String> rollups =
+        scene.getEdges().stream()
+            .peek(edge -> assertTrue(Boolean.TRUE.equals(edge.getIsRollup())))
+            .map(edge -> edge.getFrom() + "->" + edge.getTo())
+            .collect(Collectors.toSet());
+    assertEquals(
+        Set.of(
+            ids.get(layerFqn("bronze")) + "->" + ids.get(layerFqn("silver")),
+            ids.get(layerFqn("silver")) + "->" + ids.get(layerFqn("gold")),
+            ids.get(layerFqn("bronze")) + "->" + ids.get(layerFqn("gold")),
+            ids.get(layerFqn("gold")) + "->" + ids.get(SALES_DASHBOARD)),
+        rollups);
+
+    // The breadcrumb skips the layer: no scene can focus on it.
+    assertEquals(
+        List.of("lens:architectureLayer", STG_ORDERS),
+        scene.getBreadcrumb().stream()
+            .map(
+                crumb ->
+                    crumb.getFullyQualifiedName() == null
+                        ? crumb.getId()
+                        : crumb.getFullyQualifiedName())
+            .toList());
+  }
+
+  @Test
+  void focusedLayerSceneCountsEveryAssetEdgeBetweenTwoLayers() {
+    String rawCustomers = "snowflake.shop.public.raw_customers";
+    SearchLineageResult lineage =
+        result(
+            List.of(
+                table(RAW_ORDERS, SNOWFLAKE_SERVICE, List.of("id")),
+                table(rawCustomers, SNOWFLAKE_SERVICE, List.of("id")),
+                table(MART_SALES, SNOWFLAKE_SERVICE, List.of("id"))),
+            List.of(
+                edge("orders-mart", RAW_ORDERS, Entity.TABLE, MART_SALES, Entity.TABLE),
+                edge("customers-mart", rawCustomers, Entity.TABLE, MART_SALES, Entity.TABLE)));
+
+    LineageScene scene =
+        RESOLVER.resolveScene(
+            MART_SALES,
+            Entity.TABLE,
+            LineageLens.ARCHITECTURE_LAYER,
+            LineageBand.LAYER,
+            lineage,
+            200,
+            MEDALLION_LAYERS);
+
+    assertEquals(2, scene.getNodes().size());
+    assertEquals(1, scene.getEdges().size());
+    assertEquals(2, scene.getEdges().get(0).getWeight());
+  }
+
+  @Test
+  void focusedLayerSceneWithNoLayersShowsAssetsAsThemselves() {
+    LineageScene scene =
+        RESOLVER.resolveScene(
+            STG_ORDERS,
+            Entity.TABLE,
+            LineageLens.ARCHITECTURE_LAYER,
+            LineageBand.LAYER,
+            medallionLineage(),
+            200,
+            List.of());
+
+    assertEquals(4, scene.getNodes().size());
+    assertTrue(
+        scene.getNodes().stream()
+            .noneMatch(node -> node.getLevelKind() == LineageLevelKind.ARCHITECTURE_LAYER));
+  }
+
+  @Test
+  void rootSceneRejectsTheArchitectureLayerLens() {
+    BadRequestException error =
+        assertThrows(
+            BadRequestException.class,
+            () ->
+                new LineageSceneRequest(
+                    null,
+                    null,
+                    null,
+                    LineageLens.ARCHITECTURE_LAYER,
+                    LineageBand.LAYER,
+                    1,
+                    1,
+                    200,
+                    null,
+                    false,
+                    null,
+                    null));
+
+    assertEquals(LineageSceneRequest.ARCHITECTURE_LAYER_NEEDS_FOCUS, error.getMessage());
   }
 
   @Test

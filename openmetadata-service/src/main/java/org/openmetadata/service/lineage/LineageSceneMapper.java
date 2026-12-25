@@ -129,7 +129,21 @@ final class LineageSceneMapper {
         dataProduct,
         new LineageSceneFieldIndex(fields(entity, self), band == LineageBand.FIELD),
         count(entity),
-        syntheticCount(entity));
+        syntheticCount(entity),
+        tagFqns(entity),
+        null);
+  }
+
+  private static List<String> tagFqns(Map<String, Object> entity) {
+    List<String> tagFqns = new ArrayList<>();
+    if (entity.get("tags") instanceof List<?> tags) {
+      for (Object tag : tags) {
+        if (tag instanceof Map<?, ?> tagMap && tagMap.get("tagFQN") instanceof String tagFqn) {
+          tagFqns.add(tagFqn);
+        }
+      }
+    }
+    return List.copyOf(tagFqns);
   }
 
   private static Ref serviceRef(
@@ -451,6 +465,10 @@ final class LineageSceneMapper {
     }
   }
 
+  /**
+   * An asset of the scene. {@code tagFqns} feed the architecture layer matcher; {@code layer} is
+   * the matched layer, set only for the architectureLayer lens ({@link #withLayer}).
+   */
   record SceneAsset(
       Ref self,
       Ref service,
@@ -460,7 +478,24 @@ final class LineageSceneMapper {
       Ref dataProduct,
       LineageSceneFieldIndex fieldIndex,
       int count,
-      boolean syntheticCount) {
+      boolean syntheticCount,
+      List<String> tagFqns,
+      Ref layer) {
+    SceneAsset withLayer(Ref nextLayer) {
+      return new SceneAsset(
+          self,
+          service,
+          database,
+          schema,
+          domain,
+          dataProduct,
+          fieldIndex,
+          count,
+          syntheticCount,
+          tagFqns,
+          nextLayer);
+    }
+
     List<LineageSceneField> fields() {
       return fieldIndex.fields();
     }
