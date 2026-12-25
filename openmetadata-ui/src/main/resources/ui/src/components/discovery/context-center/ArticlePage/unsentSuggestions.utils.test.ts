@@ -12,12 +12,25 @@
  */
 
 import { Kind } from '../../../../generated/entity/feed/inlineReview';
-import { createUnsentSuggestions } from './unsentSuggestions.utils';
+import {
+  createUnsentSuggestions,
+  isRefusedForGood,
+} from './unsentSuggestions.utils';
 
 const suggest = (quote: string) => ({
   kind: Kind.Suggestion,
   anchor: { quote },
   replacement: `${quote}!`,
+});
+
+describe('isRefusedForGood', () => {
+  it.each([400, 403, 404, 413])('is so for %s', (status) =>
+    expect(isRefusedForGood(status)).toBe(true)
+  );
+
+  it.each([undefined, 401, 408, 429, 500, 503])('is not so for %s', (status) =>
+    expect(isRefusedForGood(status)).toBe(false)
+  );
 });
 
 describe('createUnsentSuggestions', () => {

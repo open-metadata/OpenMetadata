@@ -10,11 +10,12 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { EntityStatus } from '../../../../generated/entity/data/page';
+import { EntityStatus, PageType } from '../../../../generated/entity/data/page';
 import { KnowledgePage } from '../../../../interface/knowledge-center.interface';
 import { hasWrittenText } from '../ArticlePage/ArticlePage.utils';
 
 const IS_UNPROCESSED = { term: { entityStatus: EntityStatus.Unprocessed } };
+const IS_QUICK_LINK = { term: { pageType: PageType.QuickLink } };
 // `exists` also finds an empty text; this asks for at least one word.
 const HAS_TEXT = { wildcard: { description: { value: '?*' } } };
 
@@ -45,13 +46,14 @@ const getStatusClauses = (status: EntityStatus): object[] => {
   return [own, unprocessed[status] ?? []].flat();
 };
 
-/** Finds the articles that show one of the statuses; nothing to narrow without any. */
+/** Finds the articles that show one of the statuses, which a quick link never does. */
 export const getArticleStatusFilter = (statuses: EntityStatus[]) =>
   statuses.length > 0
     ? {
         query: {
           bool: {
             must: [{ bool: { should: statuses.flatMap(getStatusClauses) } }],
+            must_not: [IS_QUICK_LINK],
           },
         },
       }

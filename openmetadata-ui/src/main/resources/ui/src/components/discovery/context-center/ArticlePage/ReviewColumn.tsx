@@ -16,6 +16,7 @@ import type { Editor } from '@tiptap/core';
 import classNames from 'classnames';
 import { FC, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ComposeOnArticle } from './useArticleComment';
 import { CreateInlineReview } from '../../../../generated/api/feed/createInlineReview';
 import {
   Anchor,
@@ -23,12 +24,9 @@ import {
   Kind,
   Status,
 } from '../../../../generated/entity/feed/inlineReview';
-import {
-  ARTICLE_BUTTON,
-  ARTICLE_STYLES,
-  REVIEW_STYLES,
-} from './ArticlePage.styles';
+import { ARTICLE_BUTTON, REVIEW_STYLES } from './ArticlePage.styles';
 import { ComposeKind } from './ArticlePage.types';
+import NoReviews from './NoReviews';
 import ReviewCard, { ReviewActions } from './ReviewCard';
 import ReviewComposer from './ReviewComposer';
 import { scrollToReview } from './scrollToReview.utils';
@@ -43,6 +41,8 @@ interface ReviewColumnProps extends ReviewActions {
   /** The words and kind of the comment or suggestion being written. */
   composing?: { kind: ComposeKind; anchor: Anchor };
   onCancelNew: () => void;
+  /** Unset for someone who only reads. */
+  onComposeOnArticle?: ComposeOnArticle;
   onSubmitNew: (request: CreateInlineReview) => Promise<void>;
 }
 
@@ -55,6 +55,7 @@ const ReviewColumn: FC<ReviewColumnProps> = ({
   isEditor,
   composing,
   onCancelNew,
+  onComposeOnArticle,
   onSubmitNew,
   ...actions
 }) => {
@@ -134,6 +135,7 @@ const ReviewColumn: FC<ReviewColumnProps> = ({
         <div {...cardProps(NEW_CARD_ID)}>
           <ReviewComposer
             {...composing}
+            key={`${composing.kind}-${Boolean(composing.anchor.quote)}`}
             onCancel={onCancelNew}
             onSubmit={onSubmitNew}
           />
@@ -151,9 +153,7 @@ const ReviewColumn: FC<ReviewColumnProps> = ({
         </article>
       ))}
       {reviews.length === 0 && !composing && (
-        <p className={classNames(ARTICLE_STYLES.meta, 'tw:pt-4')}>
-          {t('message.no-comments-or-changes-yet')}
-        </p>
+        <NoReviews onCompose={onComposeOnArticle} />
       )}
     </aside>
   );

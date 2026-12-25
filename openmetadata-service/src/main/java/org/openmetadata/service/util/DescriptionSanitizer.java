@@ -27,6 +27,9 @@ import org.owasp.html.PolicyFactory;
  */
 public final class DescriptionSanitizer {
 
+  private static final Pattern COLUMN_WIDTH =
+      Pattern.compile("(min-)?width: ?\\d{1,4}(\\.\\d{1,4})?px;?");
+
   private static final PolicyFactory MARKDOWN_POLICY =
       new HtmlPolicyBuilder()
           // Protocols must be explicitly allowed for URL attributes to work
@@ -44,6 +47,10 @@ public final class DescriptionSanitizer {
           // Tables
           .allowElements(
               "table", "thead", "tbody", "tfoot", "tr", "th", "td", "caption", "colgroup", "col")
+          // How wide someone made a column, and nothing else a style can say
+          .allowAttributes("style")
+          .matching(COLUMN_WIDTH)
+          .onElements("col")
           // Links
           .allowElements("a")
           .allowAttributes("href")

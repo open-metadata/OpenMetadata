@@ -15,7 +15,7 @@ import { Paging } from '../generated/type/paging';
 import type { CursorPageParams } from '../hooks/useCursorPagedList';
 import { searchQuery } from '../rest/searchAPI';
 
-interface SearchPageRequest {
+export interface SearchPageRequest {
   query: string;
   queryFilter?: Record<string, unknown>;
   searchIndex: SearchIndex;
@@ -61,4 +61,18 @@ export const fetchSearchPage = async <T>(
       hits.total?.value ?? hits.hits.length
     ),
   };
+};
+
+/** How many things a search finds, without reading any of them. */
+export const countSearchMatches = async (
+  request: SearchPageRequest
+): Promise<number> => {
+  const { hits } = await searchQuery({
+    ...request,
+    pageNumber: 1,
+    pageSize: 0,
+    trackTotalHits: true,
+  });
+
+  return hits.total?.value ?? 0;
 };

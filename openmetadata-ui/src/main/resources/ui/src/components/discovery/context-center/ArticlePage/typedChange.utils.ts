@@ -106,6 +106,20 @@ export const keepToOneBlock = (
   { from, to }: TextRange
 ): TextRange => ({ from, to: Math.min(to, doc.resolve(from).end()) });
 
+/** The selected words of the first block, if a suggestion can replace them: they are only text. */
+export const getReplaceable = (
+  doc: DocumentNode,
+  selection: TextRange
+): TextRange | undefined => {
+  const range = keepToOneBlock(doc, selection);
+  const isInText = doc.resolve(range.from).parent.isTextblock;
+  const words = isInText
+    ? doc.textBetween(range.from, range.to, '', NO_TEXT)
+    : '';
+
+  return words.trim() && !words.includes(NO_TEXT) ? range : undefined;
+};
+
 export const hasCursorLeft = (
   change: TypedChange,
   selection: TextRange

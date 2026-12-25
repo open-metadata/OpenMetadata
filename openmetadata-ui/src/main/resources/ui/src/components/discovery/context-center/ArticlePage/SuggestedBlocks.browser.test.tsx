@@ -22,6 +22,7 @@ import {
 } from '../../../../generated/entity/feed/inlineReview';
 import {
   articleBody,
+  moveCursor,
   openArticle,
   pickMode,
 } from '../../../../test/browser/app-mode/articlePage';
@@ -63,7 +64,8 @@ const suggest = () =>
 /** Starts a new block under a line, the way a person does it. */
 const addUnder = async (line: string) => {
   await userEvent.click(text().getByText(line));
-  await userEvent.keyboard('{End}{Enter}');
+  await moveCursor('{End}');
+  await userEvent.keyboard('{Enter}');
 
   await expect.element(newText()).toHaveFocus();
 };
@@ -112,7 +114,8 @@ describe('New blocks in Suggesting mode', suiteTimeout(120_000), () => {
     const { reviewed } = await openArticle(ADMIN, ARTICLE);
     await pickMode('Suggesting');
     await userEvent.click(text().getByText('Mask dob.'));
-    await userEvent.keyboard('{End}{Enter}Phone too.');
+    await moveCursor('{End}');
+    await userEvent.keyboard('{Enter}Phone too.');
 
     await expect.element(newText()).toHaveTextContent('Phone too.');
 

@@ -270,3 +270,6 @@ export const MEMORY_STATUS_LABEL_KEYS: Record<string, string> = {
 // black hole on a gray-800 card, so dark swaps to the translucent active fill.
 export const PANEL_ICON_BOX_CLASS =
   'tw:rounded-lg tw:leading-0 tw:bg-utility-gray-blue-50 tw:dark:bg-active';
+
+/** The longest reason the server takes with a request for access to an article. */
+export const MAX_ACCESS_REASON_LENGTH = 5000;

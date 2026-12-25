@@ -150,6 +150,11 @@ export interface InlineReview {
      */
     decidedBy?: EntityReference;
     /**
+     * Where the words are in the unpublished draft, once an edit moved them. Only stored: an
+     * answer gives the anchor of the text its reader sees.
+     */
+    draftAnchor?: Anchor;
+    /**
      * Entity whose text this is about.
      */
     entityId: string;
@@ -167,6 +172,11 @@ export interface InlineReview {
      */
     message?: string;
     /**
+     * Whether this is about words that only the unpublished draft has. Only people who can edit
+     * the text get it.
+     */
+    onDraft?: boolean;
+    /**
      * What a suggestion puts in place of the quoted words. Empty when it removes them. Absent
      * on a comment.
      */
@@ -182,6 +192,9 @@ export interface InlineReview {
 /**
  * The words a comment or suggestion is about, with the text around them to find them again
  * after an edit.
+ *
+ * Where the words are in the unpublished draft, once an edit moved them. Only stored: an
+ * answer gives the anchor of the text its reader sees.
  */
 export interface Anchor {
     /**
@@ -189,7 +202,9 @@ export interface Anchor {
      */
     prefix?: string;
     /**
-     * The words themselves. Empty for a suggestion that only adds text.
+     * The words themselves. Empty for a suggestion that only adds text. A comment with no
+     * words, and no text before or after them, is about the whole text: everyone who can read
+     * the text gets it, and a draft never moves it.
      */
     quote: string;
     /**

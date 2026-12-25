@@ -27,6 +27,7 @@ import {
   createAnchor,
   getReplacementMarks,
   locateAnchor,
+  mapRange,
   TextRange,
 } from './reviewAnchor.utils';
 import {
@@ -35,11 +36,14 @@ import {
   NEW_BLOCK_ID,
 } from './suggestedBlocks.utils';
 import { TypedChange } from './typedChange.utils';
+import { isUnsent } from './unsentSuggestions.utils';
 
 export interface ReviewMarksInput {
   /** The open comments and suggestions to show in the text. */
   reviews: InlineReview[];
   selectedId?: string;
+  /** Leaves the text without marks, while every one keeps its place. */
+  isHidden: boolean;
   /** Whether accept and reject appear beside each change. */
   canDecide: boolean;
   /** The words a new comment or suggestion is being written about. */
@@ -71,18 +75,18 @@ const CROSS_PATH = 'M18 6 6 18M6 6l12 12';
 
 export const reviewMarksKey = new PluginKey<ReviewMarksState>('articleReviews');
 
-const mapRange = (
-  { from, to }: TextRange,
-  transaction: Transaction
-): TextRange | undefined => {
-  const isGap = from === to;
-  const next = {
-    from: transaction.mapping.map(from, isGap ? -1 : 1),
-    to: transaction.mapping.map(to, -1),
-  };
+const mapTyping = (
+  typing: TypedChange,
+  { mapping }: Transaction
+): TypedChange | undefined => {
+  const range = mapRange(typing, mapping);
 
-  return isGap || next.to > next.from ? next : undefined;
+  return range && { ...range, replacement: typing.replacement };
 };
+
+/** Whether an edit is a change of what is being typed, and not one it only has to move with. */
+export const isTypedInput = (transaction: Transaction): boolean =>
+  'typing' in (transaction.getMeta(reviewMarksKey) ?? {});
 
 /** Moves every place along with an edit, and looks for the words of those that have none. */
 const placeReviews = (
@@ -97,7 +101,7 @@ const placeReviews = (
   reviews.forEach(({ id, anchor }) => {
     const known = ranges.get(id);
     const range =
-      (known && mapRange(known, transaction)) ??
+      (known && mapRange(known, transaction.mapping)) ??
       locateAnchor(transaction.doc, anchor);
     if (range) {
       placed.set(id, range);
@@ -114,7 +118,9 @@ const placeReviews = (
 export const getMovedReviews = (state: EditorState): MovedReview[] => {
   const marks = reviewMarksKey.getState(state);
 
-  const stored = (marks?.reviews ?? []).filter(({ id }) => id !== NEW_BLOCK_ID);
+  const stored = (marks?.reviews ?? []).filter(
+    ({ id }) => id !== NEW_BLOCK_ID && !isUnsent(id)
+  );
 
   return stored.flatMap(({ id, anchor }) => {
     const range = marks?.ranges.get(id);
@@ -187,7 +193,7 @@ const decorateSuggestion = (
   doc: DocumentNode,
   review: ShownSuggestion,
   { from, to }: TextRange,
-  { selectedId, canDecide }: ReviewMarksState,
+  { selectedId, canDecide }: Pick<ReviewMarksState, 'canDecide' | 'selectedId'>,
   options: ReviewMarksOptions
 ): Decoration[] => {
   const isSelected = review.id === selectedId;
@@ -249,7 +255,7 @@ const decorateBlocks = (
 
 const decorate = (
   doc: DocumentNode,
-  state: ReviewMarksState,
+  { reviews, typing, ...state }: ReviewMarksState,
   options: ReviewMarksOptions
 ): DecorationSet =>
   DecorationSet.create(doc, [
@@ -260,16 +266,16 @@ const decorate = (
           }),
         ]
       : []),
-    ...(state.typing
+    ...(typing && !state.isHidden
       ? decorateSuggestion(
           doc,
-          { id: TYPING_ID, replacement: state.typing.replacement },
-          state.typing,
+          { id: TYPING_ID, replacement: typing.replacement },
+          typing,
           { ...state, selectedId: TYPING_ID },
           options
         )
       : []),
-    ...state.reviews.flatMap((review) => {
+    ...(state.isHidden ? [] : reviews).flatMap((review) => {
       const range = state.ranges.get(review.id);
       if (!range) {
         return [];
@@ -314,6 +320,7 @@ export const ReviewMarks = Extension.create<ReviewMarksOptions>({
         state: {
           init: () => ({
             reviews: [],
+            isHidden: false,
             canDecide: false,
             hosts: new Map(),
             ranges: new Map(),
@@ -328,7 +335,10 @@ export const ReviewMarks = Extension.create<ReviewMarksOptions>({
             const moved = {
               ...previous,
               composing:
-                previous.composing && mapRange(previous.composing, transaction),
+                previous.composing &&
+                mapRange(previous.composing, transaction.mapping),
+              typing:
+                previous.typing && mapTyping(previous.typing, transaction),
             };
             const next = { ...moved, ...input };
 

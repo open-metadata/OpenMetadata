@@ -1,9 +1,9 @@
 # Article text is drafted and reviewed beside the article, not inside it
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-24 (initial) · v2 2026-12-25 (publishing needs Create; status is not set by publishing; whole blocks are suggested)
+- **Revisions:** v1 2026-12-24 (initial) · v2 2026-12-25 (publishing needs Create; status is not set by publishing; whole blocks are suggested) · v3 2026-12-25 (readers are not told what the draft says; publishing answers with the draft; 409 for a decided item; comments on the whole text)
 - **Deciders:** Sriharsha Chintalapani
-- **Guard:** `KnowledgePageDraftIT`, `KnowledgePageReviewIT`, `ArticleStatus.browser.test.tsx`, `SuggestedBlocks.browser.test.tsx`
+- **Guard:** `KnowledgePageDraftIT`, `KnowledgePageReviewIT`, `KnowledgePageAgentIT`, `ContentDraftServiceTest`, `AgentEditorTest`, `ArticleStatus.browser.test.tsx`, `SuggestedBlocks.browser.test.tsx`
 - **Related:** ADR:2026-12-24-context-center-content-takes-its-containers-domain
 
 ## Context
@@ -47,3 +47,31 @@ merging edits as they are typed.
 - **A suggestion can add whole blocks.** `replacementType` is `Words` or `Blocks`; with `Blocks` the
   `replacement` is HTML and the quoted words are empty, because blocks only go between two others.
   In the Markdown they stand between `{++` and `++}` on lines of their own.
+
+## Amendment (v3, 2026-12-25)
+The quoted words of a comment, and the text around them, repeat what the text says, so they follow the
+same rule as the draft: only a person who can edit the text gets them.
+- **A place in the draft is stored apart**, in `draftAnchor`. A save that moves a comment never touches
+  `anchor`, its place in the published text. The server answers with the one of the text its reader sees
+  and never sends `draftAnchor`.
+- **A comment or suggestion about words that only the draft has is `onDraft`.** Someone who cannot edit
+  the text does not get it, and a reply to it answers as if it were not there. It is `onDraft` when its
+  author can edit, a draft exists, and its words with the text around them are not in the published text
+  (white space aside). When in doubt it is hidden. What an agent suggests after reading the draft always is.
+- **Publishing** makes every `draftAnchor` the `anchor`, and shows readers what is in the new text.
+  **Discarding** the draft drops every `draftAnchor`.
+- **The open count includes hidden ones**, so a reader can see a higher count than the list explains.
+- **Publishing answers with the state of the draft**, not with the entity, which can name things the
+  publisher may not view. The change event still records the entity.
+- **409 means the item was already decided; 412 means the text was changed by someone else.** The client
+  reloads the comments for the first and compares texts for the second.
+- **A comment with an empty `quote`, `prefix` and `suffix` is about the whole text.** Every reader gets it
+  and a draft never moves it. Given to the agent, it is answered with up to 10 comments and suggestions,
+  stored together. The server places each by the words the agent quotes; one whose words are missing or
+  repeated becomes a comment on the whole text, so that no remark is put in the wrong place or lost. If the
+  agent read a draft, its answers are `onDraft`, those on the whole text too.
+- **Two edits are compared once more if the other one changes meanwhile.** Choosing a version saves it over
+  the one that was shown. When someone saved again since, the page shows that newer text and asks again.
+- **A suggestion the server does not have yet waits on the device with its own card.** It is sent when the
+  connection is back, on the next visit, or before it is accepted. One the server refuses for good stays on
+  the page until it is left, so its words can be copied, and is not sent again by itself.

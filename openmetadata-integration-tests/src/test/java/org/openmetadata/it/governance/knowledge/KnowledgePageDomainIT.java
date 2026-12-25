@@ -282,14 +282,7 @@ class KnowledgePageDomainIT {
     RestClient admin = RestClient.admin();
     Domain finance = createDomain(ns, "finance");
     Domain retail = createDomain(ns, "retail");
-    DataProduct ledger =
-        SdkClients.adminClient()
-            .dataProducts()
-            .create(
-                new CreateDataProduct()
-                    .withName(ns.prefix("ledger"))
-                    .withDescription("Knowledge page domain test")
-                    .withDomains(List.of(finance.getFullyQualifiedName())));
+    DataProduct ledger = createDataProduct(ns, "ledger", finance);
     Page from = admin.create(PAGES, folder(ns.prefix("from"), finance), Page.class);
     Page to = admin.create(PAGES, folder(ns.prefix("to"), retail), Page.class);
     Page article = admin.create(PAGES, article(ns.prefix("refunds"), from), Page.class);
@@ -299,6 +292,35 @@ class KnowledgePageDomainIT {
     move(admin, article, to);
 
     assertEquals(Set.of(), dataProductIds(admin, article));
+  }
+
+  @Test
+  void aDataProductTakesWhatItsFolderHoldsToItsNewDomain(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    Domain finance = createDomain(ns, "finance");
+    Domain retail = createDomain(ns, "retail");
+    DataProduct ledger = createDataProduct(ns, "ledger", finance);
+    Page folder = admin.create(PAGES, folder(ns.prefix("policies"), finance), Page.class);
+    Page article = admin.create(PAGES, article(ns.prefix("refunds"), folder), Page.class);
+    addDataProduct(admin, folder, ledger);
+
+    SdkClients.adminClient()
+        .dataProducts()
+        .update(
+            ledger.getId().toString(), ledger.withDomains(List.of(retail.getEntityReference())));
+
+    assertEquals(Set.of(retail.getId()), domainIds(admin, folder));
+    assertEquals(Set.of(retail.getId()), domainIds(admin, article));
+  }
+
+  private static DataProduct createDataProduct(TestNamespace ns, String name, Domain domain) {
+    return SdkClients.adminClient()
+        .dataProducts()
+        .create(
+            new CreateDataProduct()
+                .withName(ns.prefix(name))
+                .withDescription("Knowledge page domain test")
+                .withDomains(List.of(domain.getFullyQualifiedName())));
   }
 
   private static Domain createDomain(TestNamespace ns, String name) {

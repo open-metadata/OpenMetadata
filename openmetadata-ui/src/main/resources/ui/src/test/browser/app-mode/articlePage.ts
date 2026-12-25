@@ -39,8 +39,8 @@ const getWords = (html: string) =>
   new DOMParser().parseFromString(html, 'text/html').body.firstElementChild
     ?.textContent ?? '';
 
-/** Opens an article in AI mode for a person, with its drafts, comments and suggestions served. */
-export const openArticle = async (
+/** Goes to an article in AI mode, with its drafts, comments and suggestions served. */
+export const goToArticle = async (
   persona: Persona,
   article: KnowledgePage,
   reviews: InlineReview[] = [],
@@ -68,6 +68,14 @@ export const openArticle = async (
     withToasts()
   );
 
+  return { pages, drafts, reviewed };
+};
+
+/** Opens an article for a person and waits until its text is there. */
+export const openArticle = async (...input: Parameters<typeof goToArticle>) => {
+  const servers = await goToArticle(...input);
+  const [, article] = input;
+
   await expect
     .element(page.getByTestId('article-title'), { timeout: scaled(60_000) })
     .toHaveValue(article.displayName ?? '');
@@ -77,10 +85,9 @@ export const openArticle = async (
 
   await networkIdle();
 
-  return { pages, drafts, reviewed };
+  return servers;
 };
 
-/** Types at the end of the line that was clicked. */
 /** The button that says what someone does with the text, and opens the menu to change it. */
 export const articleMode = () => page.getByRole('button', { name: /^Mode: / });
 
@@ -91,7 +98,36 @@ export const pickMode = async (name: 'Editing' | 'Suggesting' | 'Viewing') => {
   );
 };
 
+const getCaret = () => {
+  const selection = document.getSelection();
+
+  return { node: selection?.focusNode, offset: selection?.focusOffset };
+};
+
+/**
+ * Moves the cursor with a key and waits until the editor knows. The browser tells it with an event
+ * after the key, so the next key would otherwise still act where the cursor was.
+ */
+export const moveCursor = async (key: '{Home}' | '{End}') => {
+  let known = getCaret();
+  const learn = () => {
+    known = getCaret();
+  };
+  document.addEventListener('selectionchange', learn);
+  await userEvent.keyboard(key);
+  await expect
+    .poll(() => {
+      const caret = getCaret();
+
+      return caret.node === known.node && caret.offset === known.offset;
+    })
+    .toBe(true);
+  document.removeEventListener('selectionchange', learn);
+};
+
+/** Types at the end of the line that was clicked. */
 export const typeInArticle = async (text: string) => {
   await userEvent.click(articleBody());
-  await userEvent.keyboard(`{End}${text}`);
+  await moveCursor('{End}');
+  await userEvent.keyboard(text);
 };

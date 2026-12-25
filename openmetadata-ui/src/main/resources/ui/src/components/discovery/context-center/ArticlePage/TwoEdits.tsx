@@ -25,6 +25,8 @@ interface ChoiceProps {
   name: string;
   action: string;
   comparison: DocumentComparison;
+  /** The other person's text, which can change while both are shown. */
+  otherText: string;
   'data-testid': string;
   onChoose: () => Promise<void>;
 }
@@ -33,6 +35,7 @@ const Choice: FC<ChoiceProps> = ({
   name,
   action,
   comparison,
+  otherText,
   'data-testid': testId,
   onChoose,
 }) => {
@@ -55,7 +58,12 @@ const Choice: FC<ChoiceProps> = ({
           {action}
         </button>
       </div>
-      <ComparedText comparison={comparison} data-testid={testId} label={name} />
+      <ComparedText
+        comparison={comparison}
+        data-testid={testId}
+        key={otherText}
+        label={name}
+      />
     </section>
   );
 };
@@ -64,9 +72,15 @@ interface ChoicesProps {
   editor: Editor;
   sync: DraftSync;
   otherText: string;
+  hasOtherChanged?: boolean;
 }
 
-const Choices: FC<ChoicesProps> = ({ editor, sync, otherText }) => {
+const Choices: FC<ChoicesProps> = ({
+  editor,
+  sync,
+  otherText,
+  hasOtherChanged,
+}) => {
   const { t } = useTranslation();
   const { schema } = editor;
   const comparisons = useMemo(() => {
@@ -81,11 +95,17 @@ const Choices: FC<ChoicesProps> = ({ editor, sync, otherText }) => {
 
   return (
     <div className={CONFLICT_STYLES.choices}>
+      {hasOtherChanged && (
+        <output className="tw:col-span-full">
+          {t('message.text-changed-again')}
+        </output>
+      )}
       <Choice
         action={t('label.keep-mine')}
         comparison={comparisons.mine}
         data-testid="my-text"
         name={t('label.your-text')}
+        otherText={otherText}
         onChoose={() => sync.keepMine()}
       />
       <Choice
@@ -93,6 +113,7 @@ const Choices: FC<ChoicesProps> = ({ editor, sync, otherText }) => {
         comparison={comparisons.other}
         data-testid="other-text"
         name={t('label.saved-by-someone-else')}
+        otherText={otherText}
         onChoose={() => sync.takeOther()}
       />
     </div>
@@ -104,12 +125,24 @@ interface TwoEditsProps {
   sync?: DraftSync;
   /** Set while the person has to choose between two versions. */
   otherText?: string;
+  /** The other version changed after the person was asked. */
+  hasOtherChanged?: boolean;
 }
 
 /** Two people changed the same text: both versions side by side, each marked against the other. */
-const TwoEdits: FC<TwoEditsProps> = ({ editor, sync, otherText }) =>
+const TwoEdits: FC<TwoEditsProps> = ({
+  editor,
+  sync,
+  otherText,
+  hasOtherChanged,
+}) =>
   editor && sync && otherText !== undefined ? (
-    <Choices editor={editor} otherText={otherText} sync={sync} />
+    <Choices
+      editor={editor}
+      hasOtherChanged={hasOtherChanged}
+      otherText={otherText}
+      sync={sync}
+    />
   ) : null;
 
 export default TwoEdits;

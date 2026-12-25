@@ -24,12 +24,16 @@ import {
 } from './ArticlePage.styles';
 import { ComposeKind } from './ArticlePage.types';
 import ReviewAvatar from './ReviewAvatar';
+import { isOnWholeArticle } from './reviewAnchor.utils';
 import { useReviewAgent } from './useReviewAgent';
 
-const WORDS: Record<
-  ComposeKind,
-  { titleKey: string; hintKey: string; actionKey: string }
-> = {
+interface ComposerWords {
+  titleKey: string;
+  hintKey: string;
+  actionKey: string;
+}
+
+const WORDS: Record<ComposeKind, ComposerWords> = {
   comment: {
     titleKey: 'label.add-a-comment',
     hintKey: 'label.comment',
@@ -47,6 +51,11 @@ const WORDS: Record<
   },
 };
 
+const ON_ARTICLE_TITLES: Partial<Record<ComposeKind, string>> = {
+  comment: 'label.comment-on-whole-article',
+  ask: 'label.ask-agent-to-review',
+};
+
 interface ReviewComposerProps {
   kind: ComposeKind;
   anchor: Anchor;
@@ -54,7 +63,13 @@ interface ReviewComposerProps {
   onSubmit: (request: CreateInlineReview) => Promise<void>;
 }
 
-/** Writes a new comment on, or suggested change to, the selected words. */
+const getKind = (kind: ComposeKind) =>
+  kind === 'suggestion' ? Kind.Suggestion : Kind.Comment;
+
+const getFirstText = (kind: ComposeKind, { quote }: Anchor) =>
+  kind === 'suggestion' ? quote : '';
+
+/** Writes a new comment on, or suggested change to, the selected words or the whole article. */
 const ReviewComposer: FC<ReviewComposerProps> = ({
   kind,
   anchor,
@@ -65,11 +80,16 @@ const ReviewComposer: FC<ReviewComposerProps> = ({
   const currentUser = useApplicationStore((state) => state.currentUser);
   const agent = useReviewAgent();
   const isSuggestion = kind === 'suggestion';
+  const isOnArticle = isOnWholeArticle({ anchor, kind: getKind(kind) });
   const { titleKey, hintKey, actionKey } = WORDS[kind];
-  const [text, setText] = useState(isSuggestion ? anchor.quote : '');
+  const [text, setText] = useState(() =>
+    kind === 'ask' && isOnArticle
+      ? t('message.review-article-request')
+      : getFirstText(kind, anchor)
+  );
   const [reason, setReason] = useState('');
   const [isSending, setIsSending] = useState(false);
-  const title = t(titleKey);
+  const title = t((isOnArticle && ON_ARTICLE_TITLES[kind]) || titleKey);
   const isUnchanged = isSuggestion ? text === anchor.quote : !text.trim();
 
   const submit = async () => {
@@ -120,6 +140,9 @@ const ReviewComposer: FC<ReviewComposerProps> = ({
         rows={3}
         value={text}
         onChange={(event) => setText(event.target.value)}
+        onFocus={({ target }) =>
+          target.setSelectionRange(target.value.length, target.value.length)
+        }
       />
       {isSuggestion && (
         <>

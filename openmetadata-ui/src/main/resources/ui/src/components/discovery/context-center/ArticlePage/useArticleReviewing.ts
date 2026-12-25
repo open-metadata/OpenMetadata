@@ -12,17 +12,21 @@
  */
 
 import type { Editor } from '@tiptap/core';
+import { partition } from 'lodash';
 import { useCallback, useEffect, useMemo } from 'react';
 import { Kind, Status } from '../../../../generated/entity/feed/inlineReview';
 import { ArticleMode } from './ArticlePage.types';
 import { DraftSync } from './draftSync.utils';
-import { getMovedReviews, TYPING_ID } from './reviewMarks';
+import { followRange } from './reviewAnchor.utils';
+import { getMovedReviews, reviewMarksKey, TYPING_ID } from './reviewMarks';
 import { addsBlocks } from './suggestedBlocks.utils';
-import { useArticleReviews } from './useArticleReviews';
+import { isUnsent } from './unsentSuggestions.utils';
+import { PlacedReview, useArticleReviews } from './useArticleReviews';
 import { useBlockHosts } from './useBlockHosts';
 import { useNewBlock } from './useNewBlock';
 import { useReviewComposer } from './useReviewComposer';
 import { useTypedSuggestion } from './useTypedSuggestion';
+import { useUnsentSuggestions } from './useUnsentSuggestions';
 
 /** The comments and suggestions of an article, as its text and its margin show them. */
 export const useArticleReviewing = (
@@ -32,23 +36,19 @@ export const useArticleReviewing = (
   sync?: DraftSync
 ) => {
   const reviews = useArticleReviews(articleId, editor, sync);
-  const {
-    accept,
-    acceptAt,
-    add,
-    close,
-    openReviews,
-    shownReviews,
-    undoLastDecision,
-  } = reviews;
+  const { accept, add, close, openReviews, shownReviews, undoLastDecision } =
+    reviews;
   const composer = useReviewComposer(editor, add, reviews.askAgent);
+  const unsent = useUnsentSuggestions(articleId, editor, add);
+  const { reviews: waiting, send, drop } = unsent;
   const typed = useTypedSuggestion(
     articleId,
     editor,
     mode === 'suggesting',
-    add
+    add,
+    unsent
   );
-  const { change, discard, finish, review: typedReview } = typed;
+  const { discard, finish, review: typedReview } = typed;
   const newBlock = useNewBlock(articleId, editor, mode === 'suggesting', add);
   const selectedId = typedReview ? TYPING_ID : reviews.selectedId;
   const composing = composer.composing?.range;
@@ -56,47 +56,66 @@ export const useArticleReviewing = (
   const canDecide = Boolean(sync) && mode === 'editing';
 
   const inText = useMemo(
-    () => (isViewing ? [] : [...openReviews, newBlock.review ?? []].flat()),
-    [isViewing, newBlock.review, openReviews]
+    () => [...openReviews, ...waiting, newBlock.review ?? []].flat(),
+    [newBlock.review, openReviews, waiting]
   );
   const hosts = useBlockHosts(inText.filter(addsBlocks).map(({ id }) => id));
   const marks = useMemo(
-    () => ({ reviews: inText, hosts, selectedId, canDecide, composing }),
-    [canDecide, composing, hosts, inText, selectedId]
+    () => ({
+      reviews: inText,
+      isHidden: isViewing,
+      hosts,
+      selectedId,
+      canDecide,
+      composing,
+    }),
+    [canDecide, composing, hosts, inText, isViewing, selectedId]
   );
 
   useEffect(() => {
     sync?.trackReviews(() => (editor ? getMovedReviews(editor.state) : []));
   }, [editor, sync]);
 
-  /** The server decides on suggestions it has, so the one being typed is sent first. */
+  /** Sends one the server does not have, and follows its words until it does. */
+  const sendInPlace = useCallback(
+    async (id: string): Promise<PlacedReview[]> => {
+      const range =
+        editor && reviewMarksKey.getState(editor.state)?.ranges.get(id);
+      const getRange = range && followRange(editor, range);
+      const review = await (id === TYPING_ID ? finish() : send(id));
+      const place = getRange?.();
+
+      return review && place ? [{ review, range: place }] : [];
+    },
+    [editor, finish, send]
+  );
+
+  /** The server decides on suggestions it has, so those that wait are sent first. */
   const acceptAny = useCallback(
     async (ids: string[]) => {
-      if (change && ids.includes(TYPING_ID)) {
-        const created = await finish();
-        if (created) {
-          await acceptAt([
-            {
-              id: created.id,
-              from: change.from,
-              to: change.to,
-              text: change.replacement,
-            },
-          ]);
-        }
-      }
-      const known = ids.filter((id) => id !== TYPING_ID);
-      if (known.length > 0) {
-        await accept(known);
+      const [unknown, known] = partition(
+        ids,
+        (id) => id === TYPING_ID || isUnsent(id)
+      );
+      const sent = (await Promise.all(unknown.map(sendInPlace))).flat();
+      if (known.length + sent.length > 0) {
+        await accept(known, sent);
       }
     },
-    [accept, acceptAt, change, finish]
+    [accept, sendInPlace]
   );
 
   const reject = useCallback(
-    (id: string) =>
-      id === TYPING_ID ? discard() : void close(id, Status.Rejected),
-    [close, discard]
+    (id: string) => {
+      if (id === TYPING_ID) {
+        discard();
+      } else if (isUnsent(id)) {
+        drop(id);
+      } else {
+        void close(id, Status.Rejected);
+      }
+    },
+    [close, discard, drop]
   );
 
   const resolve = useCallback(
@@ -110,14 +129,14 @@ export const useArticleReviewing = (
   );
 
   const shown = useMemo(() => {
-    const all = typedReview ? [...shownReviews, typedReview] : shownReviews;
+    const all = [...shownReviews, ...waiting, typedReview ?? []].flat();
 
     // Without the changes in the text, their cards would have nothing to stand beside.
     return isViewing ? all.filter(({ kind }) => kind === Kind.Comment) : all;
-  }, [isViewing, shownReviews, typedReview]);
+  }, [isViewing, shownReviews, typedReview, waiting]);
 
   return {
-    openCount: openReviews.length + (typedReview ? 1 : 0),
+    openCount: openReviews.length + waiting.length + (typedReview ? 1 : 0),
     all: reviews.all,
     openReviews,
     add,

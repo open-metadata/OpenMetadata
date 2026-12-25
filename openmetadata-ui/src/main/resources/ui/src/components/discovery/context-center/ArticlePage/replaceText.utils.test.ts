@@ -13,7 +13,7 @@
 
 import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
-import { replaceText } from './replaceText.utils';
+import { leaveOutOverlapping, replaceText } from './replaceText.utils';
 
 const openEditor = () =>
   new Editor({
@@ -24,6 +24,33 @@ const openEditor = () =>
 // "Withhold address" takes positions 1 to 17, "dob" 24 to 27.
 const ADDRESS = { from: 1, to: 17, text: 'Hide address' };
 const DOB = { from: 24, to: 27, text: 'dob, phone' };
+
+describe('leaveOutOverlapping', () => {
+  const change = (from: number, to: number) => ({ from, to, text: 'x' });
+
+  it('keeps the first in the text of those for the same words', () => {
+    expect(
+      leaveOutOverlapping([change(8, 14), change(1, 10), change(10, 12)])
+    ).toEqual([change(1, 10), change(10, 12)]);
+  });
+
+  it('keeps words added right beside the replaced ones, and not between them', () => {
+    expect(
+      leaveOutOverlapping([
+        change(5, 9),
+        change(5, 5),
+        change(7, 7),
+        change(9, 9),
+      ])
+    ).toEqual([change(5, 5), change(5, 9), change(9, 9)]);
+  });
+
+  it('keeps blocks, which go beside the words', () => {
+    const block = { ...change(0, 10), blocks: [] };
+
+    expect(leaveOutOverlapping([change(1, 5), block])).toHaveLength(2);
+  });
+});
 
 describe('replaceText', () => {
   it('replaces every range and keeps the format of the words it replaces', () => {
@@ -45,6 +72,17 @@ describe('replaceText', () => {
     expect(editor.getHTML()).toBe(
       '<p>Always: Withhold address. Mask <code>dob</code>. Ok</p>'
     );
+  });
+
+  it('puts words added in front of replaced ones there in order', () => {
+    const editor = openEditor();
+    replaceText(editor, [
+      { from: 1, to: 1, text: 'Always ' },
+      { from: 1, to: 1, text: 'and only ' },
+      ADDRESS,
+    ]).keep();
+
+    expect(editor.getHTML()).toContain('<p>Always and only Hide address.');
   });
 
   it('puts blocks for one place there in order, after the words of the same step', () => {

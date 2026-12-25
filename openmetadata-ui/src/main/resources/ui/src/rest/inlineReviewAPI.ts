@@ -81,13 +81,13 @@ export const getReviewAgent = async () => {
   return response.data;
 };
 
-/** Gives the caller's own comment to the agent, which answers it with a suggestion. */
-export const askAgentForSuggestion = async (
+/** Gives the caller's own comment to the agent, which answers with suggestions and comments. */
+export const askAgent = async (
   entityType: EntityType,
   entityId: string,
   commentId: string
 ) => {
-  const response = await APIClient.post<InlineReview>(
+  const response = await APIClient.post<InlineReview[]>(
     `${getReviewsPath(entityType, entityId)}/${commentId}/agentSuggestion`
   );
 

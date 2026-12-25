@@ -20,7 +20,6 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import {
-  Archive,
   Restore,
   Search,
   Trash01,
@@ -32,12 +31,12 @@ import { DEFAULT_ARTICLE_SORT_OPTION } from '../../../../constants/ContextCenter
 import { useDebouncedValue } from '../../../../hooks/common/useDebouncedValue';
 import { KnowledgePage } from '../../../../interface/knowledge-center.interface';
 import DeleteModal from '../../../common/DeleteModal/DeleteModal';
-import NoDataPlaceholder from '../../../common/EmptyPlaceholder/NoDataPlaceholder';
 import {
   KnowledgePageListErrorState,
   KnowledgePageListSkeleton,
-  KnowledgePageNoSearchResults,
 } from '../../../KnowledgeCenter/KnowledgePageListComponent/KnowledgePageListStates';
+import { useGlobalSearchStore } from '../../../platform/ai-shell/GlobalSearch/useGlobalSearchStore';
+import EmptyList from '../EmptyList/EmptyList';
 import ArchivedArticleRow from './ArchivedArticleRow';
 import { useArticleArchive } from './useArticleArchive';
 import { useArticleSelection } from './useArticleSelection';
@@ -58,9 +57,14 @@ const ArchivedArticles: FC<ArchivedArticlesProps> = ({
   const { t } = useTranslation();
   const [searchText, setSearchText] = useState('');
   const [toDelete, setToDelete] = useState<KnowledgePage[]>([]);
+  const debouncedSearchText = useDebouncedValue(
+    searchText.trim(),
+    SEARCH_DEBOUNCE_MS
+  );
+  const openSearch = useGlobalSearchStore((state) => state.openSearch);
   const list = useArticlesList({
     isArchived: true,
-    searchText: useDebouncedValue(searchText, SEARCH_DEBOUNCE_MS),
+    searchText: debouncedSearchText,
     sort: DEFAULT_ARTICLE_SORT_OPTION,
   });
   const { articles, page, total } = list;
@@ -73,15 +77,7 @@ const ArchivedArticles: FC<ArchivedArticlesProps> = ({
   });
 
   if (list.isEmpty) {
-    return (
-      <div className="tw:relative tw:min-h-0 tw:flex-1">
-        <NoDataPlaceholder
-          description={t('message.archived-articles-appear-here')}
-          icon={<Archive />}
-          title={t('label.no-archived-item-plural-yet')}
-        />
-      </div>
-    );
+    return <EmptyList kind="archive" />;
   }
 
   const renderRows = () => {
@@ -111,7 +107,16 @@ const ArchivedArticles: FC<ArchivedArticlesProps> = ({
         />
       );
     } else if (articles.length === 0) {
-      rows = <KnowledgePageNoSearchResults />;
+      rows = (
+        <EmptyList
+          actions={{
+            clearSearch: () => setSearchText(''),
+            searchEverything: () => openSearch('all', debouncedSearchText),
+          }}
+          kind="archive"
+          searchText={debouncedSearchText}
+        />
+      );
     }
 
     return rows;

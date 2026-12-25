@@ -20,6 +20,7 @@ import { Locator, page, userEvent } from 'vitest/browser';
 import {
   articleBody,
   AUTOSAVE_WAIT,
+  moveCursor,
   openArticle,
   pickMode,
 } from '../../../../test/browser/app-mode/articlePage';
@@ -92,7 +93,8 @@ const images = () => text().getByTestId('image-container');
 
 const addImageBlock = async () => {
   await userEvent.click(text().getByText('Before.'));
-  await userEvent.keyboard('{End}{Enter}/image');
+  await moveCursor('{End}');
+  await userEvent.keyboard('{Enter}/image');
 
   await expect
     .element(page.getByRole('menuitem', { name: 'Image' }))

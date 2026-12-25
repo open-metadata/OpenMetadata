@@ -44,8 +44,26 @@ const joinBlocks = (changes: TextReplacement[]): TextReplacement[] =>
     blocks: group.flatMap(({ blocks = [] }) => blocks),
   }));
 
+/** Words added where others are replaced go in after those, so they stay in front of them. */
 const byPlaceFromLast = (left: TextReplacement, right: TextReplacement) =>
-  right.from - left.from;
+  right.from - left.from || right.to - left.to;
+
+const isOverlapping = (left: TextReplacement, right: TextReplacement) =>
+  !left.blocks && !right.blocks && left.from < right.to && right.from < left.to;
+
+/** Two suggestions for the same words cannot both be taken: the first in the text is kept. */
+export const leaveOutOverlapping = <T extends TextReplacement>(
+  changes: T[]
+): T[] =>
+  [...changes]
+    .sort((left, right) => left.from - right.from || left.to - right.to)
+    .reduce<T[]>(
+      (kept, change) =>
+        kept.some((other) => isOverlapping(other, change))
+          ? kept
+          : [...kept, change],
+      []
+    );
 
 const replaceBlocks = (
   transaction: Transaction,
@@ -74,6 +92,8 @@ export const replaceText = (
   // Last first, so that no change moves the place of the next one.
   changes
     .filter(({ blocks }) => !blocks)
+    // Of words added in the same place, the last go in first and end up behind the others.
+    .reverse()
     .sort(byPlaceFromLast)
     .forEach(({ from, to, text }) => {
       const marks = getReplacementMarks(applied.doc, { from, to });

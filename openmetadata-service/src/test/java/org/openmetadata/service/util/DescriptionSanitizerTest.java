@@ -38,6 +38,27 @@ class DescriptionSanitizerTest {
     assertTrue(result.contains("<em>italic</em>"));
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"width: 240px;", "width: 80.5px", "min-width: 25px;"})
+  void aTableColumnKeepsItsWidth(String width) {
+    String column = DescriptionSanitizer.sanitize("<table><col style=\"" + width + "\"></table>");
+
+    assertTrue(column.contains("style=\"" + width + "\""), column);
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "<col style=\"width: 9px; background: url(https://example.com)\">",
+        "<col style=\"width: 99999px\">",
+        "<p style=\"width: 9px\">x</p>"
+      })
+  void noOtherStyleIsKept(String html) {
+    String result = DescriptionSanitizer.sanitize("<table>" + html + "</table>");
+
+    assertFalse(result.contains("style"), result);
+  }
+
   @Test
   void scriptTagIsStripped() {
     String result = DescriptionSanitizer.sanitize("<script>alert(1)</script><p>safe</p>");

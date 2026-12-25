@@ -61,6 +61,8 @@ export interface DraftSnapshot {
   recoveredFrom?: number;
   /** The other version of the text, while the person has to choose between two. */
   otherText?: string;
+  /** Whether the other version changed again after the person was asked to choose. */
+  hasOtherChanged?: boolean;
   /** Changes when the text was replaced from outside the editor, which then has to show it. */
   textVersion: number;
 }

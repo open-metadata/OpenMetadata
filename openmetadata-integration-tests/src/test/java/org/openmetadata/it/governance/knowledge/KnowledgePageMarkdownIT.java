@@ -18,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.util.List;
 import java.util.UUID;
 import org.apache.http.client.HttpResponseException;
 import org.junit.jupiter.api.Test;
@@ -41,6 +42,7 @@ import org.openmetadata.schema.entity.data.PageType;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.ContentDraft;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.test.util.RestClient;
 
 /** What an agent reads of an article: its published text, naming only what the agent may see. */
@@ -113,16 +115,26 @@ class KnowledgePageMarkdownIT {
     admin.create(
         "v1/contentDrafts/page/" + article.getId() + "/publish",
         new PublishContentDraft().withRevision(draft.getRevision()),
+        ContentDraft.class);
+
+    assertEquals(List.of(article.getId().toString()), articlesShowing(admin, metric));
+  }
+
+  @Test
+  void whatAPatchedTextShowsBecomesOneOfItsDataAssets(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    Metric metric = createMetric(admin, ns);
+    Page article = createArticle(admin, ns, "<p>Before</p>");
+    String original = JsonUtils.pojoToJson(article);
+
+    admin.patch(
+        PAGES,
+        article.getId(),
+        original,
+        article.withDescription(showing(metric.getId())),
         Page.class);
 
-    JsonNode showingMetric =
-        admin
-            .get(
-                PAGES + "?entityType=metric&entityId=" + metric.getId() + "&pageType=Article",
-                JsonNode.class)
-            .at("/data");
-    assertEquals(1, showingMetric.size());
-    assertEquals(article.getId().toString(), showingMetric.at("/0/id").asText());
+    assertEquals(List.of(article.getId().toString()), articlesShowing(admin, metric));
   }
 
   @Test
@@ -151,6 +163,15 @@ class KnowledgePageMarkdownIT {
         markdown);
     assertTrue(
         stored.getRelatedEntities().stream().anyMatch(item -> prompt.getId().equals(item.getId())));
+  }
+
+  private static List<String> articlesShowing(RestClient rest, Metric metric)
+      throws HttpResponseException {
+    return rest.get(
+            PAGES + "?entityType=metric&entityId=" + metric.getId() + "&pageType=Article",
+            JsonNode.class)
+        .at("/data")
+        .findValuesAsText("id");
   }
 
   private static String showing(UUID metric) {

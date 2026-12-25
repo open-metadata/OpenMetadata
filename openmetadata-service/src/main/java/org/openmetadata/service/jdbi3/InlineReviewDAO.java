@@ -23,6 +23,7 @@ import org.jdbi.v3.sqlobject.customizer.BindList;
 import org.jdbi.v3.sqlobject.customizer.BindMethods;
 import org.jdbi.v3.sqlobject.statement.SqlQuery;
 import org.jdbi.v3.sqlobject.statement.SqlUpdate;
+import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlQuery;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlUpdate;
 
 /** Comments on, and suggested changes to, the text of an entity. */
@@ -37,6 +38,34 @@ public interface InlineReviewDAO {
       "SELECT json FROM inline_review WHERE entityId = :entityId "
           + "ORDER BY CASE WHEN status = 'Open' THEN 0 ELSE 1 END, createdAt DESC, id LIMIT :limit")
   List<String> list(@Bind("entityId") String entityId, @Bind("limit") int limit);
+
+  /** As {@link #list}, without the threads about words that only the draft has. */
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT json FROM inline_review WHERE entityId = :entityId "
+              + "AND COALESCE(json ->> '$.onDraft', 'false') != 'true' "
+              + "ORDER BY CASE WHEN status = 'Open' THEN 0 ELSE 1 END, createdAt DESC, id LIMIT :limit",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT json FROM inline_review WHERE entityId = :entityId "
+              + "AND COALESCE(json ->> 'onDraft', 'false') != 'true' "
+              + "ORDER BY CASE WHEN status = 'Open' THEN 0 ELSE 1 END, createdAt DESC, id LIMIT :limit",
+      connectionType = POSTGRES)
+  List<String> listPublished(@Bind("entityId") String entityId, @Bind("limit") int limit);
+
+  /** The threads whose place in the draft differs from their place in the published text. */
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT json FROM inline_review WHERE entityId = :entityId "
+              + "AND (json ->> '$.onDraft' = 'true' OR json -> '$.draftAnchor' IS NOT NULL)",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT json FROM inline_review WHERE entityId = :entityId "
+              + "AND (json ->> 'onDraft' = 'true' OR json -> 'draftAnchor' IS NOT NULL)",
+      connectionType = POSTGRES)
+  List<String> findOnDraft(@Bind("entityId") String entityId);
 
   @SqlQuery("SELECT json FROM inline_review WHERE entityId = :entityId AND id IN (<ids>)")
   List<String> findByIds(@Bind("entityId") String entityId, @BindList("ids") List<String> ids);

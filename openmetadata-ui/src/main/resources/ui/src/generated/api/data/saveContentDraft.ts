@@ -53,7 +53,9 @@ export interface Anchor {
      */
     prefix?: string;
     /**
-     * The words themselves. Empty for a suggestion that only adds text.
+     * The words themselves. Empty for a suggestion that only adds text. A comment with no
+     * words, and no text before or after them, is about the whole text: everyone who can read
+     * the text gets it, and a draft never moves it.
      */
     quote: string;
     /**

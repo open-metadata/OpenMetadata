@@ -79,6 +79,7 @@ const shownTitles = () =>
     .getByTestId('article-name')
     .elements()
     .map((title) => title.textContent);
+const emptyList = () => page.getByTestId('empty-list');
 const path = () => decodeURIComponent(currentUrl());
 
 const openList = async (
@@ -385,19 +386,102 @@ describe(
         .toHaveTextContent('Approved');
     });
 
-    test('a list that nothing matches can be cleared of its filters', async () => {
+    test('a search without results says so and can be cleared', async () => {
       await openList([makeArticle(1)]);
       await userEvent.fill(page.getByTestId('articles-search'), 'nowhere');
 
-      await expect.element(page.getByTestId('no-articles-found')).toBeVisible();
+      await expect
+        .element(emptyList())
+        .toHaveTextContent(
+          'No articles match “nowhere”Check the spelling or try fewer words.'
+        );
 
       await userEvent.click(
-        page
-          .getByTestId('no-articles-found')
-          .getByRole('button', { name: 'Clear Filters' })
+        emptyList().getByRole('button', { name: 'Clear search' })
       );
 
       await expect.poll(shownTitles).toEqual(['PW Article 1']);
+      await expect.element(page.getByTestId('articles-search')).toHaveValue('');
+    });
+
+    test('a search without results goes on in the search window', async () => {
+      await openList([makeArticle(1)]);
+      await userEvent.fill(page.getByTestId('articles-search'), 'nowhere');
+      await userEvent.click(
+        emptyList().getByRole('button', { name: 'Search everything' })
+      );
+
+      await expect
+        .element(page.getByTestId('global-search-modal').getByRole('combobox'))
+        .toHaveValue('nowhere');
+
+      await networkIdle();
+    });
+
+    test('a search that a filter and the folder hide offers to remove either, with what would show', async () => {
+      const inside = makeInside(policies, 1, {
+        displayName: 'Masking rules',
+        entityStatus: EntityStatus.Approved,
+      });
+      const outside = many(2, (i) =>
+        makeArticle(i + 1, {
+          displayName: `Masking guide ${i}`,
+          entityStatus: EntityStatus.Draft,
+        })
+      );
+      await openList([policies, inside, ...outside], {
+        url: `${LIST_URL}?folder=${policies.fullyQualifiedName}`,
+      });
+      await pickFilter('Status', /draft/i);
+      await userEvent.fill(page.getByTestId('articles-search'), 'masking');
+
+      await expect
+        .element(emptyList())
+        .toHaveTextContent('Your filters may be hiding what you need.');
+      await expect
+        .element(
+          emptyList().getByRole('button', { name: 'Remove folder: Policies' })
+        )
+        .toHaveTextContent('2 articles');
+
+      await userEvent.click(
+        emptyList().getByRole('button', { name: 'Remove status: Draft' })
+      );
+
+      await expect.poll(shownTitles).toEqual(['Masking rules']);
+    });
+
+    test('a view with nothing in it leads back to all articles', async () => {
+      await openList([makeArticle(1, { entityStatus: EntityStatus.Approved })]);
+      await userEvent.click(page.getByRole('button', { name: 'Needs review' }));
+
+      await expect
+        .element(emptyList())
+        .toHaveTextContent('Nothing needs review');
+
+      await userEvent.click(
+        emptyList().getByRole('button', { name: 'View all articles' })
+      );
+
+      await expect.poll(shownTitles).toEqual(['PW Article 1']);
+    });
+
+    test('an empty folder offers to write its first article', async () => {
+      const server = await openList([policies, makeArticle(1)], {
+        url: `${LIST_URL}?folder=${policies.fullyQualifiedName}`,
+      });
+
+      await expect.element(emptyList()).toHaveTextContent('Policies is empty');
+
+      await userEvent.click(
+        emptyList().getByRole('button', { name: 'New article' })
+      );
+      await userEvent.click(page.getByTestId('article-template-blank'));
+
+      await expect.poll(() => server.creates.length).toBe(1);
+      expect(server.creates[0]).toMatchObject({ parent: { id: policies.id } });
+
+      await networkIdle();
     });
 
     test('filters by data product', async () => {
@@ -515,7 +599,7 @@ describe(
         .element(
           page
             .getByTestId('articles-introduction')
-            .getByRole('button', { name: 'New Article' })
+            .getByRole('button', { name: 'New article' })
         )
         .toBeVisible();
       expect(page.getByTestId('articles-toolbar').elements()).toHaveLength(0);

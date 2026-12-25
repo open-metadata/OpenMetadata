@@ -13,7 +13,11 @@
 
 import { SearchIndex } from '../enums/search.enum';
 import { searchQuery } from '../rest/searchAPI';
-import { fetchSearchPage, getOffsetPaging } from './SearchPagedList.utils';
+import {
+  countSearchMatches,
+  fetchSearchPage,
+  getOffsetPaging,
+} from './SearchPagedList.utils';
 
 jest.mock('../rest/searchAPI', () => ({ searchQuery: jest.fn() }));
 
@@ -52,6 +56,20 @@ describe('SearchPagedList.utils', () => {
     expect(page).toEqual({
       data: [{ id: 'a' }],
       paging: { total: 40, before: '15', after: undefined },
+    });
+  });
+
+  it('counts every match without reading one', async () => {
+    (searchQuery as jest.Mock).mockResolvedValue({
+      hits: { total: { value: 12000 }, hits: [] },
+    });
+
+    await expect(countSearchMatches(REQUEST)).resolves.toBe(12000);
+    expect(searchQuery).toHaveBeenLastCalledWith({
+      ...REQUEST,
+      pageNumber: 1,
+      pageSize: 0,
+      trackTotalHits: true,
     });
   });
 });

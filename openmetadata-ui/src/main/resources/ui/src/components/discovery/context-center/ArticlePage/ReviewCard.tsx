@@ -32,8 +32,10 @@ import {
   REVIEW_STYLES,
 } from './ArticlePage.styles';
 import ReviewAuthor from './ReviewAuthor';
+import { isOnWholeArticle } from './reviewAnchor.utils';
 import { TYPING_ID } from './reviewMarks';
 import { addsBlocks, getBlocksText } from './suggestedBlocks.utils';
+import { isUnsent } from './unsentSuggestions.utils';
 
 export interface ReviewActions {
   onSelect: (id: string) => void;
@@ -213,7 +215,12 @@ const ReviewThread: FC<
         </div>
       ))}
       {/* The server takes replies once it has the suggestion. */}
-      {review.id !== TYPING_ID && (
+      {isUnsent(review.id) && (
+        <p className={classNames(ARTICLE_STYLES.meta, 'tw:mt-[7px]')}>
+          {t('label.not-sent-yet')}
+        </p>
+      )}
+      {review.id !== TYPING_ID && !isUnsent(review.id) && (
         <ReviewReply
           isEditor={isEditor}
           review={review}
@@ -273,6 +280,7 @@ const ReviewCard: FC<ReviewCardProps> = ({
         author={review.author}
         createdAt={review.createdAt}
         isAgent={Boolean(review.byAgent)}
+        isOnArticle={isOnWholeArticle(review)}
       />
       <button
         aria-expanded={isSelected}

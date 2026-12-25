@@ -296,7 +296,11 @@ describe('Choosing what a catalog block shows', suiteTimeout(120_000), () => {
       .element(page.getByTestId('catalog-picker'))
       .toHaveTextContent('Nothing in the catalog matches “nowhere”.');
 
-    await userEvent.keyboard('{Escape}Instead');
+    await userEvent.keyboard('{Escape}');
+
+    await expect.element(articleBody()).toHaveFocus();
+
+    await userEvent.keyboard('Instead');
 
     await expect
       .poll(() => drafts.saves.at(-1)?.content, AUTOSAVE_WAIT)

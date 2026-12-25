@@ -85,7 +85,9 @@ public class InlineReviewResource {
   @Operation(
       operationId = "listInlineReviews",
       summary = "List comments and suggestions",
-      description = "Open ones first, then the latest decided ones.")
+      description =
+          "Open ones first, then the latest decided ones. One about words that only the draft has"
+              + " is left out for a caller who cannot edit the text.")
   public List<InlineReview> list(
       @Context SecurityContext securityContext,
       @PathParam("entityType") String entityType,
@@ -96,8 +98,8 @@ public class InlineReviewResource {
           @Min(1)
           @Max(MAX_LISTED)
           int limit) {
-    access.requireReviewer(securityContext, entityType, entityId);
-    return reviews.list(entityType, entityId, limit);
+    var reader = access.requireReviewer(securityContext, entityType, entityId);
+    return reviews.list(entityType, entityId, limit, reader);
   }
 
   @POST
@@ -166,17 +168,18 @@ public class InlineReviewResource {
       operationId = "askAgentForSuggestion",
       summary = "Give your comment to the agent",
       description =
-          "The agent reads the comment as a request and suggests a change to the same words. It"
-              + " never changes the text.")
+          "The agent reads the comment as a request. It answers a comment on words with a suggested"
+              + " change to them, and one on the whole text with up to 10 comments and suggestions."
+              + " It never changes the text.")
   public Response askAgent(
       @Context SecurityContext securityContext,
       @PathParam("entityType") String entityType,
       @PathParam("entityId") UUID entityId,
       @PathParam("reviewId") UUID reviewId) {
     var asker = access.requireReviewer(securityContext, entityType, entityId);
-    InlineReview suggestion =
-        reviews.suggestAsAgent(entityType, entityId, reviewId, asker, AgentEditor.configured());
-    return Response.status(Response.Status.CREATED).entity(suggestion).build();
+    List<InlineReview> answers =
+        reviews.answerAsAgent(entityType, entityId, reviewId, asker, AgentEditor.configured());
+    return Response.status(Response.Status.CREATED).entity(answers).build();
   }
 
   @PUT
@@ -186,8 +189,8 @@ public class InlineReviewResource {
       summary = "Resolve, accept, reject or reopen",
       description =
           "Suggestions are decided by people who can edit the text, never by an agent. A comment"
-              + " can also be resolved by its author. Refused with 412 when one was decided"
-              + " already.")
+              + " can also be resolved by its author. Refused with 409 when one was decided"
+              + " already, and with 412 when the text to save was changed by someone else.")
   public InlineReviewDecision decide(
       @Context SecurityContext securityContext,
       @PathParam("entityType") String entityType,

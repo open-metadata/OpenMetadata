@@ -28,8 +28,8 @@ import {
 } from './articleChanges.utils';
 
 interface ArticleBulkActionsOptions {
-  /** The folder the list shows; an article moved elsewhere leaves the list. */
-  folderId?: string;
+  /** The full name of the folder the list shows, together with everything under it. */
+  folderFqn?: string;
   selected: KnowledgePage[];
   /** Reads the list again; the given articles are no longer part of it. */
   onChanged: (removedIds: string[]) => void;
@@ -37,7 +37,7 @@ interface ArticleBulkActionsOptions {
 
 /** Moves the selected articles, or sets their domain or tags. One that fails does not stop the others. */
 export const useArticleBulkActions = ({
-  folderId,
+  folderFqn,
   selected,
   onChanged,
 }: ArticleBulkActionsOptions) => {
@@ -64,7 +64,7 @@ export const useArticleBulkActions = ({
         (failure as PromiseRejectedResult).reason as AxiosError,
         t(errorKey, { entity })
       );
-    } else {
+    } else if (changes.length > 0) {
       showSuccessToast(t(successKey, { entity }));
     }
     void queryClient.invalidateQueries({
@@ -83,7 +83,11 @@ export const useArticleBulkActions = ({
       'message.entity-moved-successfully',
       'server.move-entity-error'
     );
-    onChanged(folderId && folderId !== folder?.id ? moved : []);
+    const isStillInside =
+      !folderFqn ||
+      folder?.fullyQualifiedName === folderFqn ||
+      folder?.fullyQualifiedName.startsWith(`${folderFqn}.`);
+    onChanged(isStillInside ? [] : moved);
   };
 
   const addTags = async (tags: TagLabel[]) => {

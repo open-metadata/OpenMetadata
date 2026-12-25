@@ -18,11 +18,13 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import org.apache.http.client.HttpResponseException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.util.ChangeEventLog;
 import org.openmetadata.it.util.DenyPolicyPrincipals;
 import org.openmetadata.it.util.RestrictedCallers;
 import org.openmetadata.it.util.TestNamespace;
@@ -85,11 +87,27 @@ class KnowledgePageDraftIT {
     Page renamed = rename(admin, article, "Refund rules");
     ContentDraft draft = save(admin, article, read(admin, article), DRAFTED);
 
-    Page published = publish(admin, article, draft);
+    ContentDraft left = publish(admin, article, draft);
 
+    Page published = stored(admin, article);
     assertEquals(DRAFTED, published.getDescription());
     assertTrue(published.getVersion() > renamed.getVersion(), "a published draft is a new version");
-    assertNull(read(admin, article).getRevision(), "nothing is left to publish");
+    assertEquals(DRAFTED, left.getContent());
+    assertNull(left.getRevision(), "nothing is left to publish");
+  }
+
+  @Test
+  void theEventOfAPublishedDraftNamesTheArticle(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    Page article = createArticle(admin, ns);
+    ContentDraft draft = save(admin, article, read(admin, article), DRAFTED);
+    long since = System.currentTimeMillis();
+
+    publish(admin, article, draft);
+
+    JsonNode event =
+        ChangeEventLog.awaitUpdates("page", article.getId(), "description", since, 1).getLast();
+    assertEquals(article.getFullyQualifiedName(), event.path("entityFullyQualifiedName").asText());
   }
 
   @Test
@@ -237,12 +255,12 @@ class KnowledgePageDraftIT {
         ContentDraft.class);
   }
 
-  private static Page publish(RestClient rest, Page article, ContentDraft draft)
+  private static ContentDraft publish(RestClient rest, Page article, ContentDraft draft)
       throws HttpResponseException {
     return rest.create(
         path(article) + "/publish",
         new PublishContentDraft().withRevision(draft.getRevision()),
-        Page.class);
+        ContentDraft.class);
   }
 
   private static Page rename(RestClient rest, Page article, String displayName)

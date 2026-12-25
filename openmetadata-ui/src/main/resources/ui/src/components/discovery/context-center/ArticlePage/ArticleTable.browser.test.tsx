@@ -16,6 +16,7 @@ import { page, userEvent } from 'vitest/browser';
 import {
   articleBody,
   AUTOSAVE_WAIT,
+  moveCursor,
   openArticle,
   pickMode,
 } from '../../../../test/browser/app-mode/articlePage';
@@ -59,7 +60,8 @@ describe('a table in an article', suiteTimeout(120_000), () => {
   test('a new one has three columns that say their number, and the cursor in the first', async () => {
     await open('<p>Before</p>');
     await userEvent.click(articleBody().getByText('Before'));
-    await userEvent.keyboard('{End}{Enter}/table{Enter}Name');
+    await moveCursor('{End}');
+    await userEvent.keyboard('{Enter}/table{Enter}Name');
 
     // What an empty column says is drawn by CSS, so it never counts as the article's text.
     await expect

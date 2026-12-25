@@ -14,6 +14,7 @@
 import type { Editor } from '@tiptap/core';
 import { Fragment, Node } from '@tiptap/pm/model';
 import { AxiosError } from 'axios';
+import { differenceWith, isEqual } from 'lodash';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CreateInlineReview } from '../../../../generated/api/feed/createInlineReview';
 import { InlineReview } from '../../../../generated/entity/feed/inlineReview';
@@ -98,6 +99,8 @@ export const useMarkdownSource = ({
   /** What the person typed, kept as typed until they leave the box. */
   const [typed, setTyped] = useState<string>();
   const writtenRef = useRef('');
+  /** What was stored of an attempt that failed in part, so that it is not stored twice. */
+  const storedRef = useRef<CreateInlineReview[]>([]);
   // Suggested blocks show items too, whose names the Markdown needs as well.
   const docWithSuggested = useMemo(() => {
     const suggested = reviews
@@ -159,11 +162,18 @@ export const useMarkdownSource = ({
       writtenRef.current,
       (text) => read(text).doc
     );
-    try {
-      await Promise.all(added.map(onAddReview));
+    const results = await Promise.allSettled(
+      differenceWith(added, storedRef.current, isEqual).map(async (request) => {
+        await onAddReview(request);
+        storedRef.current.push(request);
+      })
+    );
+    const failed = results.find(({ status }) => status === 'rejected');
+    if (failed) {
+      showErrorToast((failed as PromiseRejectedResult).reason as AxiosError);
+    } else {
+      storedRef.current = [];
       setTyped(undefined);
-    } catch (error) {
-      showErrorToast(error as AxiosError);
     }
   };
 

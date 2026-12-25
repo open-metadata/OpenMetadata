@@ -202,7 +202,7 @@ const ExtractedMemoriesCard: FC<ExtractedMemoriesCardProps> = ({
     (memory?.owners?.some((o) => o.name === currentUser?.name) ?? false) ||
     Boolean(currentUser?.isAdmin);
 
-  const memoryCount = memories.length - forgottenIds.size;
+  const memoryCount = memories.filter(({ id }) => !forgottenIds.has(id)).length;
   const memoriesTitle = `${t('label.memory-plural')}${
     !isLoading && memoryCount > 0 ? ` (${memoryCount})` : ''
   }`;

@@ -31,6 +31,16 @@ record InlineReviewRows(CollectionDAO dao, String entityType) {
         dao.inlineReviewDAO().list(entityId.toString(), limit), InlineReview.class);
   }
 
+  List<InlineReview> listPublished(UUID entityId, int limit) {
+    return JsonUtils.readObjects(
+        dao.inlineReviewDAO().listPublished(entityId.toString(), limit), InlineReview.class);
+  }
+
+  List<InlineReview> findOnDraft(UUID entityId) {
+    return JsonUtils.readObjects(
+        dao.inlineReviewDAO().findOnDraft(entityId.toString()), InlineReview.class);
+  }
+
   List<InlineReview> find(UUID entityId, List<UUID> ids) {
     return nullOrEmpty(ids)
         ? List.of()

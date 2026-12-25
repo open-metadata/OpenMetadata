@@ -40,6 +40,7 @@ import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreatePage;
 import org.openmetadata.schema.api.data.MovedInlineReview;
+import org.openmetadata.schema.api.data.PublishContentDraft;
 import org.openmetadata.schema.api.data.SaveContentDraft;
 import org.openmetadata.schema.api.feed.CreateInlineReview;
 import org.openmetadata.schema.api.feed.CreateInlineReviewReply;
@@ -72,7 +73,10 @@ class KnowledgePageReviewIT {
   private static final int BAD_REQUEST = 400;
   private static final int FORBIDDEN = 403;
   private static final int NOT_FOUND = 404;
+  private static final int CONFLICT = 409;
   private static final int PRECONDITION_FAILED = 412;
+  private static final String DRAFTED = "Refunds take three working days.";
+  private static final String DRAFT_WORDS = "three working days";
 
   @Test
   void aReaderSuggestsButDoesNotDecide(TestNamespace ns) throws Exception {
@@ -165,7 +169,7 @@ class KnowledgePageReviewIT {
             () -> decide(admin, article, suggestion, InlineReviewStatus.REJECTED, null));
     InlineReviewDecision undone = decide(admin, article, suggestion, InlineReviewStatus.OPEN, null);
 
-    assertEquals(PRECONDITION_FAILED, refused.getStatusCode(), refused.getMessage());
+    assertEquals(CONFLICT, refused.getStatusCode(), refused.getMessage());
     assertEquals(InlineReviewStatus.OPEN, undone.getReviews().getFirst().getStatus());
     assertNull(undone.getReviews().getFirst().getDecidedBy());
   }
@@ -242,6 +246,74 @@ class KnowledgePageReviewIT {
   }
 
   @Test
+  void aReaderIsNotToldWhatTheDraftSays(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    RestClient reader = reader(ns);
+    Page article = createArticle(admin, ns);
+    InlineReview asked = create(reader, article, comment("Is this still true?"));
+    draftWithMoved(admin, article, asked);
+    InlineReview onDraft =
+        create(admin, article, comment("Since when?").withAnchor(anchor(DRAFT_WORDS)));
+    create(admin, article, comment("All of them?").withAnchor(anchor("Refunds")));
+
+    HttpResponseException refused =
+        assertThrows(
+            HttpResponseException.class, () -> reply(reader, article, onDraft, "Since May"));
+
+    assertEquals(List.of("Refunds", "five days"), quotes(reader, article));
+    assertEquals(List.of("Refunds", DRAFT_WORDS, DRAFT_WORDS), quotes(admin, article));
+    assertEquals(NOT_FOUND, refused.getStatusCode(), refused.getMessage());
+  }
+
+  @Test
+  void publishingShowsReadersTheCommentsOnTheNewWords(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    RestClient reader = reader(ns);
+    Page article = createArticle(admin, ns);
+    InlineReview asked = create(reader, article, comment("Is this still true?"));
+    ContentDraft draft = draftWithMoved(admin, article, asked);
+    create(admin, article, comment("Since when?").withAnchor(anchor(DRAFT_WORDS)));
+
+    admin.create(
+        draftPath(article) + "/publish",
+        new PublishContentDraft().withRevision(draft.getRevision()),
+        ContentDraft.class);
+
+    assertEquals(List.of(DRAFT_WORDS, DRAFT_WORDS), quotes(reader, article));
+  }
+
+  @Test
+  void aCommentOnTheWholeArticleIsForEveryReaderAndStaysWhereItIs(TestNamespace ns)
+      throws Exception {
+    RestClient admin = RestClient.admin();
+    RestClient reader = reader(ns);
+    Page article = createArticle(admin, ns);
+    draftWithMoved(admin, article, create(admin, article, comment("Is this still true?")));
+    InlineReview whole = create(admin, article, comment("Who is this for?").withAnchor(anchor("")));
+
+    ContentDraft draft = draftWithMoved(admin, article, whole);
+    List<String> shownBeforePublishing = quotes(reader, article);
+    admin.create(
+        draftPath(article) + "/publish",
+        new PublishContentDraft().withRevision(draft.getRevision()),
+        ContentDraft.class);
+
+    assertEquals(List.of("", "five days"), shownBeforePublishing);
+    assertEquals(List.of("", DRAFT_WORDS), quotes(reader, article));
+  }
+
+  @Test
+  void aDiscardedDraftLeavesACommentOnThePublishedWords(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    Page article = createArticle(admin, ns);
+    draftWithMoved(admin, article, create(admin, article, comment("Is this still true?")));
+
+    admin.rawDelete(draftPath(article)).close();
+
+    assertEquals(List.of("five days"), quotes(admin, article));
+  }
+
+  @Test
   void anotherDomainsReaderSeesNoComments(TestNamespace ns) throws Exception {
     RestClient admin = RestClient.admin();
     Domain finance = RestrictedCallers.domain(ns, "finance");
@@ -306,7 +378,10 @@ class KnowledgePageReviewIT {
   static Stream<IncompleteRequest> incompleteRequests() {
     return Stream.of(
         new IncompleteRequest("a comment's message", comment(" ")),
-        new IncompleteRequest("the words of a comment", comment("Why?").withAnchor(anchor(""))),
+        new IncompleteRequest(
+            "the words of a comment", comment("Why?").withAnchor(anchor("").withPrefix("take "))),
+        new IncompleteRequest(
+            "anything to change", suggestThreeDays().withAnchor(anchor("")).withReplacement("")),
         new IncompleteRequest("the suggested text", suggestThreeDays().withReplacement(null)),
         new IncompleteRequest(
             "a place between blocks", suggestHeading().withAnchor(anchor("five"))));
@@ -432,6 +507,27 @@ class KnowledgePageReviewIT {
   private static List<InlineReview> list(RestClient rest, Page article)
       throws HttpResponseException {
     return JsonUtils.readValue(rest.get(path(article), String.class), new TypeReference<>() {});
+  }
+
+  /** Saves a draft with other words, which the comment moves along to. */
+  private static ContentDraft draftWithMoved(RestClient rest, Page article, InlineReview comment)
+      throws HttpResponseException {
+    return rest.update(
+        draftPath(article),
+        edit(draft(rest, article), DRAFTED)
+            .withMovedReviews(
+                List.of(
+                    new MovedInlineReview()
+                        .withId(comment.getId())
+                        .withAnchor(anchor(DRAFT_WORDS)))),
+        ContentDraft.class);
+  }
+
+  private static List<String> quotes(RestClient rest, Page article) throws HttpResponseException {
+    return list(rest, article).stream()
+        .map(review -> review.getAnchor().getQuote())
+        .sorted()
+        .toList();
   }
 
   private static List<InlineReviewStatus> statuses(RestClient rest, Page article)

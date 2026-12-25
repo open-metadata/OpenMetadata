@@ -37,8 +37,11 @@ public record Reviewer(EntityReference reference, boolean isAgent, boolean canEd
         Entity.USER, WorkflowEventConsumer.GOVERNANCE_BOT, Include.NON_DELETED);
   }
 
-  /** An agent proposes and a person decides, whatever the agent's own rights are. */
-  boolean mayDecideSuggestions() {
+  /**
+   * A person who can edit works on the draft and decides suggestions. An agent reads what is
+   * published and proposes, whatever its own rights are.
+   */
+  boolean isEditor() {
     return canEdit && !isAgent;
   }
 

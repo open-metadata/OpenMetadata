@@ -22,12 +22,13 @@ import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import DocumentTitle from '../../../components/common/DocumentTitle/DocumentTitle';
 import ArticlesListToolbar from '../../../components/ContextCenter/ArticlesListToolbar/ArticlesListToolbar';
 import { useContextCenterPageLayout } from '../../../components/ContextCenter/ContextCenterLayout/useContextCenterPageLayout';
-import DocumentsEmptyState from '../../../components/ContextCenter/DocumentsView/DocumentsEmptyState';
 import DocumentsView from '../../../components/ContextCenter/DocumentsView/DocumentsView.component';
 import UploadDocumentModal from '../../../components/ContextCenter/UploadDocumentModal/UploadDocumentModal.component';
 import DocumentDeleteModals from '../../../components/discovery/context-center/DocumentsList/DocumentDeleteModals';
 import DocumentsListHeader from '../../../components/discovery/context-center/DocumentsList/DocumentsListHeader';
 import DocumentQuickPreview from '../../../components/discovery/context-center/DocumentsList/DocumentQuickPreview';
+import { useDocumentsWaysOut } from '../../../components/discovery/context-center/DocumentsList/useDocumentsWaysOut';
+import EmptyList from '../../../components/discovery/context-center/EmptyList/EmptyList';
 import { useDocumentActions } from '../../../components/discovery/context-center/DocumentsList/useDocumentActions';
 import {
   useMoveTargets,
@@ -37,6 +38,8 @@ import {
   getFolderQueryFilter,
   useDocumentsList,
 } from '../../../components/discovery/context-center/DocumentsList/useDocumentsList';
+import { KnowledgePageListErrorState } from '../../../components/KnowledgeCenter/KnowledgePageListComponent/KnowledgePageListStates';
+import { useGlobalSearchStore } from '../../../components/platform/ai-shell/GlobalSearch/useGlobalSearchStore';
 import ExploreQuickFilters from '../../../components/Explore/ExploreQuickFilters';
 import { LIST_PAGE_SIZE_OPTIONS } from '../../../constants/constants';
 import { DOCUMENTS_LIST_QUICK_FILTER_FIELDS } from '../../../constants/ContextCenter.constants';
@@ -83,7 +86,10 @@ const DocumentsList: FC = () => {
   const { folder } = useSelectedFolder(folderId);
   const moveTargets = useMoveTargets();
   const [searchText, setSearchText] = useState('');
-  const debouncedSearchText = useDebouncedValue(searchText, SEARCH_DEBOUNCE_MS);
+  const debouncedSearchText = useDebouncedValue(
+    searchText.trim(),
+    SEARCH_DEBOUNCE_MS
+  );
   const [quickFilters, setQuickFilters] = useState(getDefaultQuickFilters);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [previewId, setPreviewId] = useState<string>();
@@ -132,6 +138,87 @@ const DocumentsList: FC = () => {
   const openFile = (file?: ContextFile) =>
     file && navigate(contextCenterClassBase.getDocumentPagePath(file.id));
   const openUpload = () => setIsUploadOpen(true);
+  const openSearch = useGlobalSearchStore((state) => state.openSearch);
+  const { candidates, folderRequest } = useDocumentsWaysOut({
+    folder: folder && title,
+    folderId,
+    quickFilters,
+    searchText: debouncedSearchText,
+    onLeaveFolder: () =>
+      navigate(contextCenterClassBase.getDocumentsListPath()),
+    onQuickFiltersChange: setQuickFilters,
+    onSearchChange: setSearchText,
+  });
+
+  const renderNoneFound = () => (
+    <EmptyList
+      actions={{
+        clearFilters: () => setQuickFilters(getDefaultQuickFilters()),
+        clearSearch: () => setSearchText(''),
+        create: canCreate ? openUpload : undefined,
+        searchEverything: () => openSearch('all', debouncedSearchText),
+      }}
+      candidates={candidates}
+      folder={folder && title}
+      folderRequest={folderRequest}
+      hasFilters={list.hasActiveFilters}
+      kind="documents"
+      searchText={debouncedSearchText}
+    />
+  );
+
+  const renderDocuments = () => {
+    if (list.hasFailed) {
+      return (
+        <div className="tw:relative tw:min-h-0 tw:flex-1">
+          <KnowledgePageListErrorState
+            onReload={() => void list.onPageChange(page)}
+          />
+        </div>
+      );
+    }
+
+    return !isLoading && documents.length === 0 ? (
+      renderNoneFound()
+    ) : (
+      <Box className="tw:min-h-0 tw:flex-1" gap={4}>
+        <DocumentsView
+          canDelete={canDelete}
+          canEdit={canEdit}
+          data={documents}
+          folders={moveTargets.folders}
+          hasMoreFolders={moveTargets.hasMoreFolders}
+          isLoading={isLoading}
+          isLoadingMoreFolders={moveTargets.isLoadingMoreFolders}
+          selectedIds={selectedIds}
+          totalFileCount={total}
+          onBulkDelete={() => actions.setIsBulkDeleteOpen(true)}
+          onBulkDownload={actions.bulkDownload}
+          onBulkMove={actions.bulkMove}
+          onClearSelection={clearSelection}
+          onDeleteFile={actions.setFileToDelete}
+          onDownload={handleAssetDownload}
+          onFileMoved={actions.handleMoved}
+          onFileRefreshed={() => list.reload()}
+          onFileUpdated={() => list.reload()}
+          onLoadMoreFolders={moveTargets.loadMoreFolders}
+          onOpenPreview={({ id }) => setPreviewId(id)}
+          onPreview={openFile}
+          onSelectFile={toggleSelected}
+          onUploadFile={canCreate ? openUpload : undefined}
+        />
+        {previewFile ? (
+          <DocumentQuickPreview
+            documents={documents}
+            file={previewFile}
+            onClose={() => setPreviewId(undefined)}
+            onOpen={openFile}
+            onShow={({ id }) => setPreviewId(id)}
+          />
+        ) : null}
+      </Box>
+    );
+  };
 
   return (
     <Box
@@ -158,10 +245,7 @@ const DocumentsList: FC = () => {
             pageLayoutClassNames.content
           )}>
           {list.isEmpty ? (
-            <DocumentsEmptyState
-              hasCreatePermission={canCreate}
-              onUploadFile={openUpload}
-            />
+            renderNoneFound()
           ) : (
             <>
               <ArticlesListToolbar
@@ -186,47 +270,7 @@ const DocumentsList: FC = () => {
                 }
                 onClearFilters={() => setQuickFilters(getDefaultQuickFilters())}
               />
-              <Box className="tw:min-h-0 tw:flex-1" gap={4}>
-                <DocumentsView
-                  canDelete={canDelete}
-                  canEdit={canEdit}
-                  data={documents}
-                  folders={moveTargets.folders}
-                  hasMoreFolders={moveTargets.hasMoreFolders}
-                  isLoading={isLoading}
-                  isLoadingMoreFolders={moveTargets.isLoadingMoreFolders}
-                  selectedFolderName={
-                    folder && !debouncedSearchText && !list.hasActiveFilters
-                      ? title
-                      : undefined
-                  }
-                  selectedIds={selectedIds}
-                  totalFileCount={total}
-                  onBulkDelete={() => actions.setIsBulkDeleteOpen(true)}
-                  onBulkDownload={actions.bulkDownload}
-                  onBulkMove={actions.bulkMove}
-                  onClearSelection={clearSelection}
-                  onDeleteFile={actions.setFileToDelete}
-                  onDownload={handleAssetDownload}
-                  onFileMoved={actions.handleMoved}
-                  onFileRefreshed={() => list.reload()}
-                  onFileUpdated={() => list.reload()}
-                  onLoadMoreFolders={moveTargets.loadMoreFolders}
-                  onOpenPreview={({ id }) => setPreviewId(id)}
-                  onPreview={openFile}
-                  onSelectFile={toggleSelected}
-                  onUploadFile={canCreate ? openUpload : undefined}
-                />
-                {previewFile ? (
-                  <DocumentQuickPreview
-                    documents={documents}
-                    file={previewFile}
-                    onClose={() => setPreviewId(undefined)}
-                    onOpen={openFile}
-                    onShow={({ id }) => setPreviewId(id)}
-                  />
-                ) : null}
-              </Box>
+              {renderDocuments()}
               {total > 0 ? (
                 <div className="tw:shrink-0 tw:pt-3">
                   <PaginationCardWithControls

@@ -15,6 +15,21 @@ import { CreateInlineReview } from '../../../../generated/api/feed/createInlineR
 import { storeLocally } from './localTextStore.utils';
 
 const STORAGE_KEY_PREFIX = 'om-article-suggestions-';
+const UNSENT_ID_PREFIX = 'unsent-';
+/** Refusals that say nothing about the suggestion itself: signed out, too slow or too many. */
+const PASSING_REFUSALS = new Set([401, 408, 429]);
+
+/** The id of a suggestion that waits to be sent, which the server does not know. */
+export const createUnsentId = (index: number) => `${UNSENT_ID_PREFIX}${index}`;
+
+export const isUnsent = (id: string) => id.startsWith(UNSENT_ID_PREFIX);
+
+/** Whether the server answered in a way that sending the same again would not change. */
+export const isRefusedForGood = (status?: number): boolean =>
+  status !== undefined &&
+  status >= 400 &&
+  status < 500 &&
+  !PASSING_REFUSALS.has(status);
 
 interface UnsentSuggestions {
   /** The one being typed. */

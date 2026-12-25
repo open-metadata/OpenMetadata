@@ -30,6 +30,11 @@ import org.openmetadata.service.util.LineageDomainRollups.DomainMove;
  */
 final class ContainerDomains {
   private static final int WRITE_BATCH_SIZE = 500;
+  private static final Set<String> CONTAINER_TYPES =
+      Set.of(
+          KnowledgePageRepository.KNOWLEDGE_PAGE_ENTITY,
+          FolderRepository.FOLDER_ENTITY,
+          ContextFileRepository.CONTEXT_FILE_ENTITY);
   private static final List<ContainedType> CONTAINED_TYPES =
       List.of(
           new ContainedType(KnowledgePageRepository.KNOWLEDGE_PAGE_ENTITY, Relationship.CONTAINS),
@@ -66,20 +71,42 @@ final class ContainerDomains {
    */
   void moveContents(EntityInterface<?> original, EntityInterface<?> updated, ChangeActor actor) {
     EntityReference container = original.getEntityReference();
-    List<EntityReference> before = original.getDomains();
-    List<EntityReference> after = updated.getDomains();
-    Set<UUID> held = idsOf(before);
-    if (!held.isEmpty() && !listOrEmpty(after).isEmpty() && !held.equals(idsOf(after))) {
-      List<EntityReference> following = contentsHolding(container, held);
-      if (!following.isEmpty()) {
-        storeMove(following, before, after);
-        indexMove(following, before, after);
-      }
-      List<EntityReference> moved = new ArrayList<>(following);
+    DomainMove move =
+        new DomainMove(
+            container, listOrEmpty(original.getDomains()), listOrEmpty(updated.getDomains()));
+    if (takesContentsAlong(move)) {
+      List<EntityReference> moved = new ArrayList<>(moveContents(move));
       moved.add(container);
       dataProducts().detachDataProductsOutsideDomains(moved, actor);
       keepStoredDataProducts(updated);
     }
+  }
+
+  /** As above, for containers a data product took to its new domains, which are stored already. */
+  void moveContents(List<DomainMove> moves, ChangeActor actor) {
+    List<EntityReference> moved =
+        moves.stream()
+            .filter(move -> CONTAINER_TYPES.contains(move.entity().getType()))
+            .filter(ContainerDomains::takesContentsAlong)
+            .flatMap(move -> moveContents(move).stream())
+            .toList();
+    if (!moved.isEmpty()) {
+      dataProducts().detachDataProductsOutsideDomains(moved, actor);
+    }
+  }
+
+  private static boolean takesContentsAlong(DomainMove move) {
+    Set<UUID> held = idsOf(move.before());
+    return !held.isEmpty() && !move.after().isEmpty() && !held.equals(idsOf(move.after()));
+  }
+
+  private List<EntityReference> moveContents(DomainMove move) {
+    List<EntityReference> following = contentsHolding(move.entity(), idsOf(move.before()));
+    if (!following.isEmpty()) {
+      storeMove(following, move.before(), move.after());
+      indexMove(following, move.before(), move.after());
+    }
+    return following;
   }
 
   // The write caches and returns updated, which still names the data products just detached.

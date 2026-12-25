@@ -11,8 +11,15 @@
  *  limitations under the License.
  */
 
+import type { Editor } from '@tiptap/core';
 import type { Mark, Node as DocumentNode } from '@tiptap/pm/model';
-import { Anchor } from '../../../../generated/entity/feed/inlineReview';
+import type { Transaction } from '@tiptap/pm/state';
+import { Mapping } from '@tiptap/pm/transform';
+import {
+  Anchor,
+  InlineReview,
+  Kind,
+} from '../../../../generated/entity/feed/inlineReview';
 
 /** How much text around the words is kept to tell two equal quotes apart. */
 const CONTEXT_LENGTH = 40;
@@ -109,14 +116,49 @@ const toRange = (
   return { from: place, to: place };
 };
 
+/** Moves a place along with an edit; nothing is left of one whose words were deleted. */
+export const mapRange = (
+  { from, to }: TextRange,
+  mapping: Mapping
+): TextRange | undefined => {
+  const isGap = from === to;
+  const next = {
+    from: mapping.map(from, isGap ? -1 : 1),
+    to: mapping.map(to, -1),
+  };
+
+  return isGap || next.to > next.from ? next : undefined;
+};
+
+/** Follows a place through edits; the result ends that and gives the place it has then. */
+export const followRange = (editor: Editor, range: TextRange) => {
+  const mapping = new Mapping();
+  const follow = ({ transaction }: { transaction: Transaction }) =>
+    mapping.appendMapping(transaction.mapping);
+  editor.on('transaction', follow);
+
+  return (): TextRange | undefined => {
+    editor.off('transaction', follow);
+
+    return mapRange(range, mapping);
+  };
+};
+
+interface LocateOptions {
+  /** Also finds words whose surroundings changed, such as those of a change to take back. */
+  isAnyContext?: boolean;
+}
+
 /**
- * Finds the words of a comment or suggestion. Where they appear more than once, the text around
- * them decides; if that does not tell two places apart, none is returned, because a change
- * accepted in the wrong place is worse than one shown without its place.
+ * Finds the words of a comment or suggestion. The text around them decides between equal ones and
+ * has to be at least half of what it was: the same words elsewhere are not the ones that were
+ * meant. If that does not tell two places apart, none is returned, because a change accepted in
+ * the wrong place is worse than one shown without its place.
  */
 export const locateAnchor = (
   doc: DocumentNode,
-  { quote, prefix = '', suffix = '' }: Anchor
+  { quote, prefix = '', suffix = '' }: Anchor,
+  { isAnyContext = false }: LocateOptions = {}
 ): TextRange | undefined => {
   const content = readText(doc);
   const starts = quote
@@ -131,7 +173,9 @@ export const locateAnchor = (
     }))
     .sort((left, right) => right.score - left.score);
   const [best, next] = scored;
-  const isCertain = Boolean(best) && best.score !== next?.score;
+  const isSamePlace =
+    isAnyContext || best?.score * 2 >= prefix.length + suffix.length;
+  const isCertain = Boolean(best) && isSamePlace && best.score !== next?.score;
 
   return isCertain ? toRange(content, best.start, quote.length) : undefined;
 };
@@ -172,3 +216,10 @@ export const getReplacementMarks = (
     ? (start.nodeBefore?.marks ?? []).filter((mark) => mark.isInSet(after))
     : after;
 };
+
+/** A comment without words of the text is about all of it. */
+export const isOnWholeArticle = ({
+  anchor,
+  kind,
+}: Pick<InlineReview, 'anchor' | 'kind'>) =>
+  kind === Kind.Comment && !anchor.quote;

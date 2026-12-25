@@ -21,6 +21,7 @@ import { page, userEvent } from 'vitest/browser';
 import {
   articleBody,
   AUTOSAVE_WAIT,
+  moveCursor,
   openArticle,
   typeInArticle,
 } from '../../../../test/browser/app-mode/articlePage';
@@ -108,12 +109,13 @@ describe('Blocks of an article', suiteTimeout(120_000), () => {
 
   test('Markdown typed at the start of a line becomes a block, and Backspace takes it back', async () => {
     const { drafts } = await open('<p>Before.</p>');
-    await typeInArticle('{Enter}## Scope{Home}');
+    await typeInArticle('{Enter}## Scope');
 
     await expect
       .poll(() => drafts.saves.at(-1)?.content, AUTOSAVE_WAIT)
       .toBe('<p>Before.</p><h2>Scope</h2>');
 
+    await moveCursor('{Home}');
     await userEvent.keyboard('{Backspace}');
 
     await expect
@@ -242,7 +244,8 @@ describe('Blocks of an article', suiteTimeout(120_000), () => {
         clipboardData.setData(type, text)
       );
       await userEvent.click(articleBody());
-      await userEvent.keyboard('{End}{Enter}');
+      await moveCursor('{End}');
+      await userEvent.keyboard('{Enter}');
       articleBody()
         .element()
         .dispatchEvent(

@@ -68,6 +68,7 @@ const openList = async (drive: ServeDriveOptions, url = LIST_URL) => {
 };
 
 const header = () => page.getByTestId('context-center-header');
+const emptyList = () => page.getByTestId('empty-list');
 const preview = () => page.getByTestId('document-quick-preview');
 
 describe('Context Center documents list', suiteTimeout(90_000), () => {
@@ -126,7 +127,46 @@ describe('Context Center documents list', suiteTimeout(90_000), () => {
       `${LIST_URL}?folder=${reports.id}`
     );
 
-    await expect.element(page.getByText('reports is empty')).toBeVisible();
+    await expect.element(emptyList()).toHaveTextContent('reports is empty');
+
+    await userEvent.click(
+      emptyList().getByRole('button', { name: 'Upload File' })
+    );
+
+    await expect.element(page.getByRole('dialog')).toBeVisible();
+  });
+
+  test('a search the open folder hides offers to leave the folder', async () => {
+    const inside = makeContextFile(1, { name: 'sales.txt' }, reports);
+    const wanted = makeContextFile(2, { name: 'churn.txt' });
+    await openList(
+      { files: [inside, wanted], folders: [reports] },
+      `${LIST_URL}?folder=${reports.id}`
+    );
+    await userEvent.fill(
+      page.getByTestId('search-input').getByRole('textbox'),
+      'churn'
+    );
+
+    await expect
+      .element(emptyList())
+      .toHaveTextContent('No documents match “churn”');
+
+    await userEvent.click(
+      emptyList().getByRole('button', { name: /Remove folder: reports/ })
+    );
+
+    await expect.poll(shownRowIds).toEqual([rowId(wanted)]);
+    expect(currentUrl()).toBe(LIST_URL);
+  });
+
+  test('no documents at all offers an upload', async () => {
+    await openList({ files: [] });
+
+    await expect.element(emptyList()).toHaveTextContent('No documents yet');
+    await expect
+      .element(emptyList().getByRole('button', { name: 'Upload File' }))
+      .toBeVisible();
   });
 
   test('searching keeps the folder and matches by name', async () => {

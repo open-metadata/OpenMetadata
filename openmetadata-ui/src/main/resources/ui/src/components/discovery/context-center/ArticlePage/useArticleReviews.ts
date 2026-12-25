@@ -23,7 +23,7 @@ import {
   Status,
 } from '../../../../generated/entity/feed/inlineReview';
 import {
-  askAgentForSuggestion,
+  askAgent,
   decideInlineReviews,
   getInlineReviews,
   postInlineReview,
@@ -31,9 +31,18 @@ import {
 } from '../../../../rest/inlineReviewAPI';
 import { formatServerContent } from '../../../../utils/BlockEditorUtils';
 import { showErrorToast, showSuccessToast } from '../../../../utils/ToastUtils';
-import { DraftSync } from './draftSync.utils';
-import { replaceText, TextReplacement } from './replaceText.utils';
-import { BLOCK_BREAK, locateAnchor, TextRange } from './reviewAnchor.utils';
+import { DraftSync, isAlreadyDecided } from './draftSync.utils';
+import {
+  leaveOutOverlapping,
+  replaceText,
+  TextReplacement,
+} from './replaceText.utils';
+import {
+  BLOCK_BREAK,
+  isOnWholeArticle,
+  locateAnchor,
+  TextRange,
+} from './reviewAnchor.utils';
 import { reviewMarksKey } from './reviewMarks';
 import { getNextSuggestion, getSuggestionsInOrder } from './reviewOrder.utils';
 import {
@@ -49,6 +58,18 @@ const TYPE = EntityType.KNOWLEDGE_PAGE;
 const isOpen = ({ status }: InlineReview) => status === Status.Open;
 
 type ReviewChange = TextReplacement & { id: string };
+
+/** Adds a comment or suggestion; its card opens, unless it was sent again in the background. */
+export type AddReview = (
+  request: CreateInlineReview,
+  options?: { isBackground?: boolean }
+) => Promise<InlineReview>;
+
+/** A suggestion and where its words are now. */
+export interface PlacedReview {
+  review: InlineReview;
+  range: TextRange;
+}
 
 /** What accepting a suggestion does to the text. */
 const toChange = (
@@ -71,7 +92,11 @@ const toUndo = (
   { id, anchor, replacement = '', replacementType }: InlineReview
 ): ReviewChange | undefined => {
   if (!addsBlocks({ replacementType })) {
-    const range = locateAnchor(state.doc, { ...anchor, quote: replacement });
+    const range = locateAnchor(
+      state.doc,
+      { ...anchor, quote: replacement },
+      { isAnyContext: true }
+    );
 
     return range && { id, ...range, text: anchor.quote };
   }
@@ -120,6 +145,23 @@ export const useArticleReviews = (
 
   const decisions = useDecisionHistory(editor);
 
+  /** Says why a decision was refused. One that came too late also shows what was decided. */
+  const showRefusal = useCallback(
+    async (error: unknown) => {
+      showErrorToast(error as AxiosError);
+      if (isAlreadyDecided(error)) {
+        const [loaded] = await Promise.all([
+          getInlineReviews(TYPE, articleId),
+          sync?.refresh(),
+        ]).catch(() => []);
+        if (loaded) {
+          setReviews(loaded);
+        }
+      }
+    },
+    [articleId, sync]
+  );
+
   const openReviews = useMemo(() => reviews.filter(isOpen), [reviews]);
   const shownReviews = useMemo(
     () =>
@@ -136,24 +178,32 @@ export const useArticleReviews = (
     );
   }, []);
 
-  const add = useCallback(
-    async (request: CreateInlineReview) => {
+  const add = useCallback<AddReview>(
+    async (request, { isBackground = false } = {}) => {
       const created = await postInlineReview(TYPE, articleId, request);
       setReviews((previous) => [...previous, created]);
-      setSelectedId(created.id);
+      if (!isBackground) {
+        setSelectedId(created.id);
+      }
 
       return created;
     },
     [articleId]
   );
 
-  /** Has the agent answer a comment; its suggestion shows once it is there. */
-  const askAgent = useCallback(
-    async ({ id }: InlineReview) => {
-      showSuccessToast(t('message.sent-to-agent'));
+  /** Has the agent answer a comment; what it suggests and says shows once it is there. */
+  const giveToAgent = useCallback(
+    async (comment: InlineReview) => {
+      showSuccessToast(
+        t(
+          isOnWholeArticle(comment)
+            ? 'message.agent-replies-here'
+            : 'message.sent-to-agent'
+        )
+      );
       try {
-        const suggestion = await askAgentForSuggestion(TYPE, articleId, id);
-        setReviews((previous) => [...previous, suggestion]);
+        const answers = await askAgent(TYPE, articleId, comment.id);
+        setReviews((previous) => [...previous, ...answers]);
       } catch (error) {
         showErrorToast(error as AxiosError);
       }
@@ -256,22 +306,26 @@ export const useArticleReviews = (
         await decideWithText(ids, Status.Accepted, placed);
         showDecided(ids, nextId);
       } catch (error) {
-        showErrorToast(error as AxiosError);
+        void showRefusal(error);
       }
     },
-    [decideWithText, getCardAfter, showDecided]
+    [decideWithText, getCardAfter, showDecided, showRefusal]
   );
 
+  /** Accepts suggestions by their marks, together with some that were only just sent. */
   const accept = useCallback(
-    async (ids: string[]) => {
+    async (ids: string[], sent: PlacedReview[] = []) => {
       const ranges = editor && reviewMarksKey.getState(editor.state)?.ranges;
-      const placed = openReviews.flatMap((review) => {
+      const marked = openReviews.flatMap((review) => {
         const range = ids.includes(review.id) && ranges?.get(review.id);
 
-        return editor && range ? [toChange(editor, review, range)] : [];
+        return range ? [{ review, range }] : [];
       });
+      const placed = [...marked, ...sent].flatMap(({ review, range }) =>
+        editor ? [toChange(editor, review, range)] : []
+      );
       if (placed.length > 0) {
-        await acceptAt(placed);
+        await acceptAt(leaveOutOverlapping(placed));
       } else {
         showErrorToast(t('message.suggested-words-not-found'));
       }
@@ -286,10 +340,10 @@ export const useArticleReviews = (
         await decide([id], status);
         showDecided([id], nextId);
       } catch (error) {
-        showErrorToast(error as AxiosError);
+        void showRefusal(error);
       }
     },
-    [decide, getCardAfter, showDecided]
+    [decide, getCardAfter, showDecided, showRefusal]
   );
 
   /** Puts the old words back; returns the reviews whose new words are still there to be replaced. */
@@ -328,10 +382,10 @@ export const useArticleReviews = (
         setSelectedId(undefined);
         decisions.remove(undone);
       } catch (error) {
-        showErrorToast(error as AxiosError);
+        void showRefusal(error);
       }
     },
-    [decide, decisions, undoAccepted]
+    [decide, decisions, showRefusal, undoAccepted]
   );
 
   /** Takes back the last decision; false when typing came after it, which is then undone instead. */
@@ -351,10 +405,9 @@ export const useArticleReviews = (
     selectedId,
     select: setSelectedId,
     add,
-    askAgent,
+    askAgent: giveToAgent,
     reply,
     accept,
-    acceptAt,
     close,
     undo,
     undoLastDecision,

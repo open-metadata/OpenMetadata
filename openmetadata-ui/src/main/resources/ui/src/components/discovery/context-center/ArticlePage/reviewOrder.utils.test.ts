@@ -26,6 +26,7 @@ describe('getSuggestionsInOrder', () => {
   it('follows the text, not the age, and leaves out comments', () => {
     jest.spyOn(reviewMarksKey, 'getState').mockReturnValue({
       reviews: [],
+      isHidden: false,
       canDecide: true,
       hosts: new Map(),
       ranges: new Map([

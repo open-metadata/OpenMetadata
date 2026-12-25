@@ -26,8 +26,11 @@ import { createAnchor, TextRange } from './reviewAnchor.utils';
 interface Composing {
   kind: ComposeKind;
   anchor: Anchor;
-  range: TextRange;
+  /** Unset for a comment on the whole article. */
+  range?: TextRange;
 }
+
+const WHOLE_ARTICLE: Anchor = { quote: '' };
 
 /** The comment or suggestion being written, and the words it is about. */
 export const useReviewComposer = (
@@ -50,6 +53,11 @@ export const useReviewComposer = (
     [editor]
   );
 
+  const startOnArticle = useCallback(
+    (kind: 'ask' | 'comment') => setComposing({ kind, anchor: WHOLE_ARTICLE }),
+    []
+  );
+
   const cancel = useCallback(() => setComposing(undefined), []);
 
   const submit = useCallback(
@@ -67,5 +75,5 @@ export const useReviewComposer = (
     [add, askAgent, composing?.kind]
   );
 
-  return { composing, start, cancel, submit };
+  return { composing, start, startOnArticle, cancel, submit };
 };

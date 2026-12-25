@@ -37,6 +37,7 @@ import org.openmetadata.schema.type.ContentDraft;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.authoring.AuthoringAccess;
 import org.openmetadata.service.authoring.ContentDraftService;
+import org.openmetadata.service.events.RecordedEntity;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.security.Authorizer;
 
@@ -94,8 +95,9 @@ public class ContentDraftResource {
       operationId = "publishContentDraft",
       summary = "Publish the draft of an entity",
       description =
-          "Makes the draft the entity's text, as its next version. Needs permission to create "
-              + "entities of this type. The entity's status stays as it is.")
+          "Makes the draft the entity's text, as its next version, and answers with the state of "
+              + "the draft after it. Needs permission to create entities of this type. The entity's "
+              + "status stays as it is.")
   public Response publish(
       @Context UriInfo uriInfo,
       @Context SecurityContext securityContext,
@@ -103,14 +105,20 @@ public class ContentDraftResource {
       @PathParam("entityId") UUID entityId,
       @Valid PublishContentDraft request) {
     access.requirePublisher(securityContext, entityType, entityId);
-    return drafts
-        .publish(
-            uriInfo,
-            entityType,
-            entityId,
-            request.getRevision(),
-            securityContext.getUserPrincipal().getName())
-        .toResponse();
+    Response published =
+        drafts
+            .publish(
+                uriInfo,
+                entityType,
+                entityId,
+                request.getRevision(),
+                securityContext.getUserPrincipal().getName())
+            .toResponse();
+    // The stored entity names things the publisher may not view, so only its event carries it.
+    ContentDraft left = drafts.get(entityType, entityId);
+    return Response.fromResponse(published)
+        .entity(RecordedEntity.shownAs(left, published.getEntity()))
+        .build();
   }
 
   @DELETE

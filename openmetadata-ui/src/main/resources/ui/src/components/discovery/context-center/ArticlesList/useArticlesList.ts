@@ -13,7 +13,6 @@
 import { useCallback } from 'react';
 import { ArticleSortOption } from '../../../../constants/ContextCenter.constants';
 import { getKnowledgePageFields } from '../../../../constants/KnowledgeCenter.constant';
-import { SearchIndex } from '../../../../enums/search.enum';
 import { EntityStatus } from '../../../../generated/entity/data/page';
 import { Include } from '../../../../generated/type/include';
 import { useApplicationStore } from '../../../../hooks/useApplicationStore';
@@ -28,7 +27,7 @@ import {
   getCursorOffset,
   getOffsetPaging,
 } from '../../../../utils/SearchPagedList.utils';
-import { getArticlesFilter } from './articlesFilter.utils';
+import { getArticlesSearch } from './articlesFilter.utils';
 import { ArticlesView } from './articlesView.utils';
 
 export interface ArticlesListFilters {
@@ -92,20 +91,16 @@ export const useArticlesList = ({
     (params: CursorPageParams) =>
       isSearch
         ? fetchSearchPage<KnowledgePage>(
-            {
-              includeDeleted: isArchived,
-              query: searchText,
-              queryFilter: getArticlesFilter({
-                quickFilters,
-                scope,
-                statuses,
-                userId,
-                view,
-              }),
-              searchIndex: SearchIndex.KNOWLEDGE_PAGE_INDEX,
-              sortField: sort.esSortField,
-              sortOrder: sort.sortOrder,
-            },
+            getArticlesSearch({
+              isArchived,
+              quickFilters,
+              scope,
+              searchText,
+              sort,
+              statuses,
+              userId,
+              view,
+            }),
             params
           )
         : readPageFromDatabase(params, sort, isArchived),

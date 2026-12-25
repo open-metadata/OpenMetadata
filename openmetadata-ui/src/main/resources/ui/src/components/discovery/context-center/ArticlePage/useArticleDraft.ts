@@ -57,6 +57,7 @@ export const useArticleDraft = (
   canEdit: boolean
 ) => {
   const [sync, setSync] = useState<DraftSync>();
+  const [hasFailed, setHasFailed] = useState(false);
   const articleId = article?.id;
 
   useEffect(() => {
@@ -76,7 +77,10 @@ export const useArticleDraft = (
           setSync(opened);
         }
       } catch (error) {
-        showErrorToast(error as AxiosError);
+        if (isCurrent) {
+          setHasFailed(true);
+          showErrorToast(error as AxiosError);
+        }
       }
     };
     if (article && canEdit) {
@@ -87,6 +91,7 @@ export const useArticleDraft = (
       isCurrent = false;
       opened?.dispose();
       setSync(undefined);
+      setHasFailed(false);
     };
     // The article object changes with every saved field; only another article has another draft.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -106,5 +111,5 @@ export const useArticleDraft = (
 
   useBackOnlineMessage(snapshot.saveState);
 
-  return { sync, snapshot };
+  return { sync, snapshot, hasFailed };
 };

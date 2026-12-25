@@ -18,6 +18,7 @@ import { AxiosError } from 'axios';
 import { FC, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
+import { MAX_ACCESS_REASON_LENGTH } from '../../../../constants/ContextCenter.constants';
 import { requestArticleAccess } from '../../../../rest/knowledgeCenterAPI';
 import contextCenterClassBase from '../../../../utils/ContextCenterClassBase';
 import { showErrorToast } from '../../../../utils/ToastUtils';
@@ -65,6 +66,7 @@ const AccessRequest: FC<{ fqn: string }> = ({ fqn }) => {
             <textarea
               aria-label={t('label.why-you-need-access')}
               className={ACCESS_REQUEST_STYLES.reason}
+              maxLength={MAX_ACCESS_REASON_LENGTH}
               placeholder={t('message.why-do-you-need-it')}
               rows={3}
               value={reason}

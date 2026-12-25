@@ -920,11 +920,24 @@ public class KnowledgePageRepository extends EntityRepository<Page> {
       }
     }
 
-    /** A patch that moves the page names only its parent, and its domain follows. */
+    /**
+     * A patch that moves the page names only its parent, and its domain follows. One that changes
+     * the text names only that, and the catalog items the text shows become data assets.
+     */
     @Override
     protected boolean shouldCompare(String fieldName) {
       return super.shouldCompare(fieldName)
-          || (FIELD_DOMAINS.equals(fieldName) && hasMoved(original, updated));
+          || (FIELD_DOMAINS.equals(fieldName) && hasMoved(original, updated))
+          || (RELATED_ENTITIES.equals(fieldName) && hasNewAssets());
+    }
+
+    private boolean hasNewAssets() {
+      Set<UUID> before =
+          listOrEmpty(original.getRelatedEntities()).stream()
+              .map(EntityReference::getId)
+              .collect(Collectors.toSet());
+      return listOrEmpty(updated.getRelatedEntities()).stream()
+          .anyMatch(asset -> !before.contains(asset.getId()));
     }
 
     @Override
