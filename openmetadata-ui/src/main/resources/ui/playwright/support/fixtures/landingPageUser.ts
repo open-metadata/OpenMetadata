@@ -14,6 +14,7 @@ import { APIRequestContext, BrowserContext, Page } from '@playwright/test';
 import { okJson } from '../../utils/apiResponse';
 import {
   disableEtagConditionalReads,
+  disableRoutePrefetch,
   getWorkerAdminAPIContext,
 } from '../../utils/common';
 import { captureRecoverableStorageState } from '../../utils/storageStateRecovery';
@@ -93,6 +94,7 @@ const deleteLandingPageAccount = async (
 const preparePage = async (page: Page) => {
   await installServerLoadReducers(page.context());
   await disableEtagConditionalReads(page);
+  await disableRoutePrefetch(page);
 
   return page;
 };

@@ -257,6 +257,35 @@ export const disableEtagConditionalReads = async (page: Page) => {
   }
 };
 
+const DISABLE_ROUTE_PREFETCH_KEY = 'OM_DISABLE_ROUTE_PREFETCH';
+const routePrefetchOptOutInstalled = new WeakSet<Page>();
+
+/**
+ * Disable idle route-chunk prefetching without modifying production code.
+ *
+ * After authentication the app warms the Explore and EntityRouter lazy chunks
+ * during browser idle time so the user's first click into Explore or an entity
+ * page is a cache hit. E2E runs don't need that warmth — the chunks are local
+ * and the extra authenticated bundle requests inflate shard runtime — so
+ * sessions set this localStorage opt-out, which the app reads and honors, in
+ * the same storageState-persisted way as the ETag kill-switch above.
+ */
+export const disableRoutePrefetch = async (page: Page) => {
+  if (routePrefetchOptOutInstalled.has(page)) {
+    return;
+  }
+  routePrefetchOptOutInstalled.add(page);
+  await page.addInitScript((key) => {
+    localStorage.setItem(key, 'true');
+  }, DISABLE_ROUTE_PREFETCH_KEY);
+
+  if (/^https?:/.test(page.url())) {
+    await page.evaluate((key) => {
+      localStorage.setItem(key, 'true');
+    }, DISABLE_ROUTE_PREFETCH_KEY);
+  }
+};
+
 const LOGGED_IN_USERS_KEY = 'loggedInUsers';
 
 /**
@@ -339,6 +368,7 @@ export const redirectToHomePage = async (
   // is the only hook that reaches all of them; the call is idempotent.
   await installServerLoadReducers(page.context());
   await disableEtagConditionalReads(page);
+  await disableRoutePrefetch(page);
   // Claimed before goto so it cannot miss the boot's auth decision. The
   // waitForURL below resolves before a signed-out boot redirects to /signin,
   // and the loader check passes on the login page too, so without this a lost
