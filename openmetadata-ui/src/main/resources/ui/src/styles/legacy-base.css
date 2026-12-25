@@ -163,7 +163,8 @@ a {
   transition: color 0.3s;
   -webkit-text-decoration-skip: objects;
 }
-a:hover {
+/* Core Buttons rendered as links (`data-button`) keep their own hover colour. */
+a:not([data-button]):hover {
   color: var(--theme-primary-color-hover);
 }
 a:active {
