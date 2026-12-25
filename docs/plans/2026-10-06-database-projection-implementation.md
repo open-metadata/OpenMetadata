@@ -1,12 +1,27 @@
 # Database projection implementation
 
 Status: **partial implementation, shipping in 2.2 as the stacked PRs #35570–#35577 (merged in
-order); production capture remains disabled.** Shared search document preparation and RDF
-translation are in use, but the durable capture/expansion/delivery service is not yet implemented
-end to end. The indexing apps stay for manual and emergency rebuilds; their weekly schedules are
-retired (steps 3 and 4). The original checkpoints below describe foundation coverage, not
-completion of the transparent-indexing goal.
+order); production capture remains disabled and its tables do not ship in 2.2.0.** Shared search
+document preparation and RDF translation are in use, but the durable capture/expansion/delivery
+service is not yet implemented end to end. The indexing apps keep their weekly schedules as the
+backstop for drift the scheduled repairs cannot see; steps 3 and 4 below first retired them, and
+that was reversed on 2026-12-22 (see
+[What 2.2 ships](2026-10-06-database-search-indexing-design.md#what-22-ships)). The original
+checkpoints below describe foundation coverage, not completion of the transparent-indexing goal.
 Tracks the approved [search/RDF design](2026-10-06-database-search-indexing-design.md).
+
+Where each part lands:
+
+| PR | Issue | Sections of this plan |
+|---|---|---|
+| #35570 | #35559 | Repository transactions (ordered work) |
+| #35571 | #35560 | Capture checkpoints (journal; stays off) |
+| #35572 | #35562 | In-place steps 1–2 (read-time ordering, rebuilt document fields) and the shared document builder |
+| #35573 | #35563 | In-place steps 0 and 3–5 (in-place runs, the sweep, partition start keys) |
+| #35574 | #35564 | Reliability step 1 for search, step 2, and writes by query from step 3 |
+| #35575 | #35565 | Reliability step 3: the scheduled search repair and index check |
+| #35576 | #35566 | Reliability step 1 for RDF (outages, dead-letter replay) |
+| #35577 | #35567 | Reliability step 4: the scheduled RDF repair |
 
 ## Reliability, API latency and recovery — 2026-10-10
 
@@ -28,6 +43,7 @@ Order of work: (1) recovery that survives outages, (2) asynchronous writes, (3) 
 propagation, a scheduled repair, recovery when the cluster comes back empty, writes to both
 indexes during a rebuild, no forced refresh and retiring the weekly reindex. The intent row first
 planned for step 2 was dropped on 2026-10-11; the scheduled repair covers what it would have.
+Retiring the weekly reindex was reversed on 2026-12-22: the repair checks only rows that changed.
 
 ### Step 1: recovery that survives outages
 
@@ -36,7 +52,7 @@ planned for step 2 was dropped on 2026-10-11; the scheduled repair covers what i
 | Search retries | A transient failure is retried with a doubling wait up to an hour, for about a day, before it is marked `FAILED`; before, it was three attempts in 30 seconds. A missing index (404), a timeout (408) and a conflict (409) are retried. The next attempt time is stored in `search_index_retry_queue.nextAttemptAt`. Queue depth per status is published as `search.retry.queue.depth`. | `SearchIndexRetryWorker`, `SearchIndexRetryQueue` |
 | Retry writes | Every retry goes through the bulk path with the time it read its rows, as version-guarded writes, so a retry never replaces a document a later write read more recently. A row deleted between the retry's read and its write loses the document. A single-table retry now rewrites its column documents too. | `SearchIndexRetryWorker` |
 | Promotion | A failed new-index run no longer replaces a serving index that has documents; it promotes only when nothing is served. A type with failed records waits for the end-of-job ratio check instead of being promoted early. | `DefaultRecreateHandler`, `DistributedSearchIndexExecutor` |
-| Reindex during an outage | A bulk batch that fails because the cluster cannot take writes, or meets an open breaker, keeps retrying for about ten minutes instead of failing its documents; it keeps its request slot, so readers wait. | `BulkOutageRetry`, both bulk sinks |
+| Reindex during an outage | Dropped in the merge with `main` on 2026-12-19. `main` (#40635) stops a run at the first write a blocked cluster refuses, keeps its live indexes and reports why (ADR:2026-12-16-a-reindex-stops-on-a-cluster-write-block-and-keeps-its-live-indexes). | both bulk sinks |
 | RDF outages | A live write that fails while Fuseki does not answer waits for it without spending an attempt, so an outage cannot dead-letter the queue; the projection reports `DEGRADED` as soon as the oldest write has failed, not after 30 seconds. A write that fails while Fuseki answers still counts. | `RdfStoreUnavailableException`, `RdfLiveWriteStore`, `RdfLiveWriter` |
 | RDF dead letters | While the live queue is idle, dead letters are replayed every five minutes. Entity writes reload the row; an edge change is applied only if the database still agrees with it, so a late replay cannot restore a removed edge or remove a re-added one. Health clears only when every failure since the last repair was a replayed dead letter; a failure outside the queue still needs a rebuild. | `RdfLiveWrite`, `RdfLiveWriteStore` |
 
@@ -146,8 +162,8 @@ Decisions (2026-10-11):
 - **A crash between commit and the queued search write is accepted**, like any write that dies with
   its process. No intent row. The scheduled repair rebuilds such a document on its next pass; a
   lost delete is swept away overnight.
-- **The weekly full reindex is retired.** Live writes and the scheduled repair keep search
-  current; a reindex is for upgrades and emergencies.
+- ~~**The weekly full reindex is retired.**~~ Reversed on 2026-12-22: the weekly reindex stays as
+  the backstop for rows the repair cannot see, and runs in place.
 - **During a new-index rebuild, live writes go to both the serving and the staged index.**
 - **Live writes do not force a refresh.**
 
@@ -157,10 +173,10 @@ Decisions (2026-10-11):
 | Retry cascades | A cascade that passes 5,000 descendants records the rest as a repair scope instead of dropping them. | `SearchIndexRetryWorker` |
 | Refresh | Document writes no longer force a refresh. Writes by query refresh their targets first. A table's column documents are rewritten by id rather than updated by query. The test barrier refreshes after draining. | entity managers, `SearchRepository`, `QueuedSearchWrites` |
 | Bulk writes | A bulk create waits for its response and throws the ids it rejected; a rejected column document retries its table (it used to retry the column id, which the worker deleted from every index). Documents a bulk rejects with 429 are retried with the outage backoff instead of counted failed. | entity managers, both bulk sinks |
-| Rebuilds | While a rebuild stages an index, live writes reach both indexes. A recreate or run that fails discards what it staged; its route used to be renewed until the server restarted. The orphan cleaner skips a staged index a run still writes to. Before a new index is promoted, rows the partitions did not reach are written to it. | `RebuildAwareEntityManagement`, `DefaultRecreateHandler`, `DistributedIndexingStrategy`, `OrphanedIndexCleaner`, `StagedIndexCompleteness` |
-| Scheduled repair | Every 15 minutes one server runs a pass (lock `SEARCH_REPAIR_LOCK` in `search_reindex_lock`, progress in `projection_repair_state`). It rebuilds documents missing or read before their row last changed, and the children of a changed parent read in the 10 minutes before it changed. Once a day it deletes documents whose rows are gone. A document that fails to rebuild goes to the retry queue, and inheriting documents that fail are recorded as a repair scope, so one bad row cannot stall every later pass; within a scope, a batch that fails is rebuilt one document at a time and only the documents that still fail are queued, so the scope settles; a sweep or index check that fails is tried again next time. Only a database or search outage leaves the window for the next pass. | `SearchRepairJob`, `ChangedDocumentsRepair`, `OrphanedDocumentsSweep` |
+| Rebuilds | While a rebuild stages an index, live writes reach both indexes; since the merge with `main` on 2026-12-19 every server learns the staged indexes from the running job (`main`'s `StagedIndexRoutingRefresher`) instead of this stack's route table. The orphan cleaner skips a staged index a run still writes to. Before a new index is promoted, rows the partitions did not reach are written to it. | `DefaultRecreateHandler`, `DistributedIndexingStrategy`, `OrphanedIndexCleaner`, `StagedIndexCompleteness` |
+| Scheduled repair | Every 15 minutes one server runs a pass (lock `SEARCH_REPAIR_LOCK` in `search_reindex_lock`, progress in `projection_repair_state`). It rebuilds documents missing or read before their row last changed, and the children of a changed parent read in the 10 minutes before it changed. Once a day it deletes documents whose rows are gone. A document that fails to rebuild goes to the retry queue, and inheriting documents that fail are recorded as a repair scope, so one bad row cannot stall every later pass; within a scope, a batch that fails is rebuilt one document at a time and only the documents that still fail are queued, so the scope settles; a sweep or index check that fails is tried again next time. A database or search outage leaves the window for the next pass, and so does a type whose page keeps failing, because the window is shared by every type. | `SearchRepairJob`, `ChangedDocumentsRepair`, `OrphanedDocumentsSweep` |
 | Lost indexes | Each pass checks every type's index exists and carries its alias. The alias reads name the serving indexes, 20 per request: a read that names no index resolves against the whole cluster, which a search role limited to OpenMetadata's indexes may not do, and a failed read is an error rather than "missing". A type still broken a minute later gets its templates rewritten, a forced reindex of just those types, and the missing index created. | `SearchIndexCheck` |
-| Weekly reindex | The seed has no schedule; the 2.2.0 migration moves installs on the shipped Sunday 00:30 schedule to on-demand runs and keeps any other. Moving an app to no schedule now removes its recurring job (it threw). Bulk writes use their own search connection pool. | `SearchIndexingScheduleMigration`, `AppScheduler`, both search clients |
+| Weekly reindex | First: the seed had no schedule and the 2.2.0 migration moved installs on the shipped Sunday 00:30 schedule to on-demand runs. Reversed on 2026-12-22: the schedule stays. Kept from this row: moving an app to no schedule removes its recurring job (it threw). The separate bulk connection pool was dropped in the merge with `main` on 2026-12-19. | `AppScheduler` |
 | Orphan sweep | The in-place sweep never removed a real orphan: indexes map `updatedAt` as epoch seconds while it holds milliseconds, so its "changed since the run" clause matched every document. The clause is gone; writes happen after commit and stamp `sourceReadAt`. | `InPlaceIndexSweep` |
 | Time series | Live time-series writes carry their queue time and are guarded like entity writes; the bulk reference reindex is guarded too. Search listings of time-series records drop `sourceReadAt` before reading a record, as they already dropped the legacy `deleted` field; without that every incident listing answered 400 once a record was stamped. | `LiveSearchWrites`, `SearchRepository`, `SearchVersionGuard`, `EntityTimeSeriesRepository` |
 | Rebuilt test cases | A rebuild from the database fences a test case's or logical suite's relationship field at the revision it read, whatever the entity's last change was. It used the live partial-update path, which accepts only a change to that field alone, so the retry worker could never rebuild a test case last changed in any other field, and the repair failed on them. | `SearchDocumentRebuilder`, `BulkWriteOptions`, `SearchDocumentUpdates` |
@@ -244,21 +260,22 @@ re-reading until the count changes, would hide that; neither is done.
 ### Step 4: RDF repair, and no weekly schedule for either projection — 2026-10-11
 
 Decided 2026-10-11: RDF gets a scheduled repair like search's, and neither reindex application ships
-a schedule.
+a schedule. The second half was reversed on 2026-12-22: both keep their shipped weekly schedules.
 
 | Area | Change | Main classes |
 |---|---|---|
 | Shared pass | The lock, window, state row and daily sweep timing moved out of the search repair into a base both repairs extend. The state table is now `projection_repair_state`, one row per repair. A type whose table has no `updatedAt` column (an undefined-column error on PostgreSQL or MySQL) is set aside for the server's life with one warning instead of failing every pass; the RDF repair met one, `event_subscription_entity`. | `ScheduledRepairJob`, `RepairByEntityType` |
-| RDF projection check | A full RdfIndexApp rebuild starts when no run is on record, when the store has no ontology graph, or when the last full build failed at least a day ago. A stopped build stays stopped; the reason must hold for a minute; nothing starts while an RDF rebuild or a search reindex runs. Without this, a fresh install, or one upgraded to 2.1.0 (which clears the run records), would stay REBUILDING and refuse agent SPARQL until someone ran the app. | `RdfProjectionCheck`, `RdfRepairJob` |
+| RDF projection check | A full RdfIndexApp rebuild starts when no run is on record, when the store has no ontology graph, or when the last full build failed at least a day ago. A stopped build stays stopped; the reason must hold for a minute; nothing starts while an RDF rebuild or a search reindex runs. `main` already queues the first build when no run is on record (`RdfInitialIndexRun`, #36868), so on a fresh install this check is a backstop; it matters when the store loses its data or a build fails. | `RdfProjectionCheck`, `RdfRepairJob` |
 | RDF changed rows | Rows changed since the last pass are compared with their projection's `dct:modified`, which only the entity's own projection writes. A missing or different one is queued as a refresh on the live write queue, which re-reads the row, so the cluster's one RDF writer applies fixes in turn with live writes. | `ChangedEntitiesRdfRepair`, `RdfProjectedEntities`, `RdfUpdater.refreshEntity` |
 | RDF sweep | Once a day, one grouped query counts every type's projections; a type whose store holds more projections than its table has rows (deleted rows stay in the table) is listed by the first hex digit of its ids, and the entities whose rows are gone are queued for removal. | `RdfOrphanSweep` |
 | Waiting | A pass waits while an RDF rebuild holds its lock, while the store does not answer, and while the live queue's oldest write is more than a minute old. | `RdfRepairJob` |
-| Schedules | The RdfIndexApp seed has no schedule. The 2.2.0 migration retires the shipped crons of both applications (`30 0 * * 0` for search, `0 0 * * 6` for RDF) and keeps any other. | `ReindexScheduleMigration` |
+| Schedules | First: the RdfIndexApp seed had no schedule and the 2.2.0 migration retired the shipped crons of both applications (`30 0 * * 0` for search, `0 0 * * 6` for RDF). Reversed on 2026-12-22: both seeds and installs keep their schedules. | — |
 | Tests | `POST /v1/test-support/rdf/repair` runs a pass. The IT bootstrap builds the RDF projection before the rdf lane's tests: on a fresh database the repair would otherwise start that build a few minutes in and clear the graph under them. | `TestSupportRdfResource`, `TestSuiteBootstrap` |
 
 Not covered by the RDF pass: a lost relationship write (an edge between entities, lineage), since a
-refresh rewrites only an entity's own triples; it waits for a full rebuild. A crash-lost write is
-caught only if its row's `updatedAt` moved, as for search.
+refresh rewrites only an entity's own triples, and a projection wrong for a row whose `updatedAt`
+did not move. The weekly RDF rebuild fixes both. A crash-lost write is caught because its row's
+`updatedAt` moved, as for search.
 
 Tests: `RdfRepairIT` (a projection the store lost, a stale one, an entity whose row is gone, a pass
 another server holds, a projection never built), unit tests for the projection check, the
@@ -283,11 +300,12 @@ projection before the tests, and the only rebuild was the one `RdfRepairIT` asks
 
 ### Migrations target 2.2 — 2026-10-11
 
-This work ships in 2.2, so its schema changes live in `bootstrap/sql/migrations/native/2.2.0` (the
-projection journal tables, `search_index_job.inPlaceIndexMapping`, `search_index_partition.startCursor`,
-`search_index_retry_queue.nextAttemptAt`, `rdf_live_write_dead_letter.replayedAt`,
-`search_index_write_route` and `projection_repair_state`), and the weekly-schedule retirement runs
-from the `v220` migration classes. The 2.1.0 migration is unchanged from `main`.
+This work ships in 2.2, so its schema changes live in `bootstrap/sql/migrations/native/2.2.0`
+(`search_index_job.inPlaceIndexMapping`, `search_index_partition.startCursor`,
+`search_index_retry_queue.nextAttemptAt`, `rdf_live_write_dead_letter.replayedAt` and
+`projection_repair_state`). The 2.1.0 migration is unchanged from `main`. Since 2026-12-22 the
+projection journal tables stay out of 2.2.0 with the journal, and no migration changes the indexing
+apps' schedules; `search_index_write_route` was dropped in the merge with `main` on 2026-12-19.
 
 Verified on fresh databases migrated through 2.1.0 and then 2.2.0: the capture ITs, which build their
 tables from the 2.2.0 statements (193, 0 failures); the search ITs that use the new tables and
@@ -310,12 +328,11 @@ The design is in [Rebuilds today](2026-10-06-database-search-indexing-design.md#
 | 1 | Writes are ordered by when their content was read (`sourceReadAt`), including soft delete and restore. | `SearchVersionGuard`, `SoftDeleteScript` |
 | 2 | Rebuilt documents keep the fields only live writes used to set: pipeline status, usage, upstream lineage, service style. | index classes, `RebuiltDocumentFieldsTest` |
 | 3 | Each type is rewritten in place, rebuilt into a new index, or skipped. In-place writes are guarded upserts; a sweep removes documents of deleted rows. The mapping hash covers only the configured language, and every index declares `sourceReadAt`. `force` requests new indexes. | `ReindexModePlanner`, `LiveSearchIndexState`, `ReindexTargets`, `BulkWriteOptions`, `InPlaceIndexSweep`, `RawIndexOperations` |
-| 4 | New-index runs share their write routes through `search_index_write_route`, wait for them to propagate before reading, and unregister a discarded index before deleting it. Lineage, embedding, child-propagation and untargeted bulk writes follow the routes. | `StagedIndexRoutes`, `DefaultRecreateHandler` |
+| 4 | New-index runs share their write routes through `search_index_write_route`, wait for them to propagate before reading, and unregister a discarded index before deleting it. Lineage, embedding, child-propagation and untargeted bulk writes follow the routes. Replaced in the merge with `main` on 2026-12-19 by `main`'s `StagedIndexRoutingRefresher`. | `DefaultRecreateHandler` |
 | 5 | Each partition stores the start key the coordinator found when it created the job, so a server that did not create the job starts the partition at the same row. That server used to find the start with `OFFSET` when it claimed the partition, which skipped rows once earlier rows were deleted, and cost O(rangeStart) per claim. | `DistributedSearchIndexCoordinator`, `PartitionWorker`, `SearchIndexPartitionStartIT` |
 
 The 2.2.0 migration adds `search_index_job.inPlaceIndexMapping` (participants read it to find their
-in-place targets), the `search_index_write_route` table and `search_index_partition.startCursor`,
-on MySQL and PostgreSQL.
+in-place targets) and `search_index_partition.startCursor`, on MySQL and PostgreSQL.
 
 `force` is the existing `EventPublisherJob` option that the CLI `--force` already sets. No schema or
 generated code changed; the UI has no toggle for it.
@@ -1098,9 +1115,11 @@ Verification:
 
 - Keep domain, glossary, lineage, tag and time-series rules with their owning repositories or
   focused collaborators. Do not add orchestration to `EntityRepository`.
-- Preserve synchronous search visibility and the current RDF contract during migration.
+- Preserve the current RDF contract during migration. Synchronous search visibility was a
+  constraint until 2026-10-10, when search became eventually consistent (step 2 of the
+  reliability work above).
 - Keep both indexing apps working. Disable recurring rebuilds only after durable capture,
-  dependency coverage and recovery pass their release gates.
+  dependency coverage and recovery pass their release gates; 2.2 keeps them (decided 2026-12-22).
 - Reuse real integration fixtures and consolidate duplicate helpers/tests. Mock external
   boundaries only. Run the Java formatting and coverage checks.
 
@@ -1163,8 +1182,8 @@ Failsafe, while the direct test bootstrap defaults to PostgreSQL/Elasticsearch. 
 - [x] Capture current `EntityExtensionDAO` writes and cross-entity removal, preserving owning
   UUIDs without copying payloads. Verify buffering, rollback, concurrent insertion and retention.
 - [x] Capture inherited entity FQN prefix rewrites through a typed request, including the
-  container specialization, retained identities/locators and atomic bulk pages. Measured rename
-  overhead remains an activation blocker.
+  container specialization, as one bound statement that buffers one prefix fact. Rename
+  overhead now matches the uncaptured rewrite.
 - [ ] Cover time-series mutations,
   inherited/overridden DAO writes, raw SQL and migration/retention paths.
   Retain affected membership before destructive operations. An entity's old FQN alone does not
@@ -1849,7 +1868,7 @@ mvn -B -pl openmetadata-integration-tests -Ddw.objectStorage.enabled=false -Dena
   -Djunit.jupiter.execution.parallel.config.strategy=fixed \
   -Djunit.jupiter.execution.parallel.config.fixed.parallelism=4 \
   -Djunit.jupiter.execution.parallel.config.fixed.max-pool-size=4 \
-  "-Dtest=$field_api_tests,FieldRelationshipCapturePerformanceIT,RdfTagsTierCertificationIT,RdfLiveProjectionIT" test
+  "-Dtest=$field_api_tests,RdfTagsTierCertificationIT,RdfLiveProjectionIT" test
 ```
 
 `skip.embedded.bootstrap=true` is used only for the SQL fixtures, which start their own databases.

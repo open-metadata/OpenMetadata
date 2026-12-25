@@ -1,10 +1,46 @@
 # Reliable database-to-search and RDF projection
 
-Status: accepted direction; implemented for 2.2 by the stacked PRs #35570–#35577, merged in
-order. Baseline code examined at `9d5f2d3f77c`.
+Status: accepted direction; 2.2 ships the part listed in [What 2.2 ships](#what-22-ships) through
+the stacked PRs #35570–#35577, merged in order. Baseline code examined at `9d5f2d3f77c`.
 Implementation steps and measured verification are tracked in the
 [implementation plan](2026-10-06-database-projection-implementation.md). The end-to-end durability
 and performance guarantees below remain release gates, not claims about the current implementation.
+
+## What 2.2 ships
+
+Most of this document describes the projection manager: durable capture in the writing
+transaction, consumed by search and RDF projectors. 2.2 ships an interim subset that keeps the
+existing writers. Where a later section states a rule this table supersedes, the table holds for
+2.2.
+
+| Area | 2.2 | Rule it supersedes for 2.2 |
+|---|---|---|
+| Waiting for search | Search writes are queued after the commit; the API never waits for them, and single-document writes no longer force a refresh (decided 2026-10-10 and 2026-10-11). | "Retain the existing synchronous wait policy first" (recommendation, latency section, decisions for design review). |
+| Durable capture | Not in 2.2. The capture journal stays off and its tables do not ship in 2.2.0 (decided 2026-12-22). | "Persist mutation facts in the same database transaction" as a 2.2 deliverable. |
+| Crash after commit | A search write still queued in memory dies with its process (accepted 2026-10-11). The scheduled repair rebuilds the document, because its row's `updatedAt` moved. | "The obligation … survives a process crash." |
+| Failed writes | Search: retried from the database with a doubling wait for about a day, then `FAILED`. RDF: a store that does not answer spends no attempt; dead letters are replayed. | — |
+| Rebuilds | The Search Indexing app rewrites indexes in place unless the mapping changed or a run is forced; run history indexes are never rebuilt. Live writes reach a staged index on every server (`StagedIndexRoutingRefresher`, ADR:2026-12-16-live-writes-reach-both-the-live-and-the-staged-index-on-every-server). | Generations owned by the manager. |
+| Scheduled repair | Every 15 minutes, one server repairs search and one repairs RDF: documents of rows whose `updatedAt` moved since the last pass, missing indexes, and (daily) documents whose rows are gone. | "Continuous reconciliation" of content and coverage. |
+| Weekly reindex | Kept. Both apps keep their shipped weekly schedules; the search run is now in place. It is the backstop for what the repair cannot see (below). Retiring it waits for a repair that checks rows that did not change (decided 2026-12-22, reversing 2026-10-11). | "The weekly full reindexes are retired." |
+
+What the 2.2 repair cannot see, so the weekly reindex still fixes it: a document wrong or missing
+for a row whose `updatedAt` did not move (a lost write by query, a rename's fan-out, a restore from
+backup, a write that never updated the row); column, time-series and report documents; and lost RDF
+edges between entities (relationships, lineage).
+
+### Operating 2.2
+
+- **Upgrade.** The mapping hash now covers only the configured search language and every index
+  declares `sourceReadAt`, so the first reindex after the upgrade builds new indexes. Run the Search
+  Indexing app once after upgrading instead of waiting for the weekly run.
+- **Rolling upgrade.** A 2.1 server's retry worker does not understand the repair scopes 2.2 records
+  in `search_index_retry_queue`; it completes them without rewriting their documents. Keep the
+  mixed-version window short; the reindex above covers what it drops.
+- **Rollback to 2.1.** 2.2 stamps time-series documents with `sourceReadAt`, which 2.1's strict
+  time-series listing rejects (see the time-series row of step 3 in the implementation plan). After
+  a rollback, run a forced reindex of the time-series types.
+- **Database restore.** Restored rows keep their old `updatedAt`, so the repair does not revisit
+  them. Run the Search Indexing app and the RDF index app after a restore.
 
 ## Recommendation and compatibility boundary
 
@@ -24,7 +60,8 @@ manual run, configuration, status, history and cancellation experience. `RdfInde
 the same manager for RDF maintenance. Neither app owns a second indexing implementation.
 
 Remove routine recurring indexing schedules after the reliability gates pass; normal mutations
-and recovery run continuously through the manager. Manual maintenance remains available through
+and recovery run continuously through the manager. 2.2 does not pass those gates and keeps the
+schedules (see [What 2.2 ships](#what-22-ships)). Manual maintenance remains available through
 the apps. App/UI removal and endpoint deprecation are later work, not prerequisites for this
 change. Existing API/SDK callers do not acquire indexing responsibilities.
 
@@ -37,6 +74,8 @@ search document and RDF projection unit survives a process crash.** Search or Fu
 creates an independently recoverable backlog. Success in one target cannot acknowledge the other.
 This is eventual convergence of enabled projections, not an atomic transaction across SQL, search
 and Jena. Callers keep using the existing catalog API; RDF remains optional by deployment config.
+This guarantee needs durable capture, which 2.2 does not ship; 2.2 relies on the scheduled repair
+and the weekly reindex instead.
 
 There is one compatibility decision that cannot be hidden behind unchanged REST schemas. The
 live lifecycle handler is synchronous and some primary-document operations wait for search
@@ -47,12 +86,14 @@ We cannot promise immediate search visibility, no search-dependent request laten
 writes during a search outage at the same time. Current error handling also weakens visibility
 during failures.
 
-Adopt the durability and unified projection design while retaining the existing synchronous wait
-policy first. The recommended eventual destination is asynchronous writes with a measured search
-freshness SLO, provisionally p99 within two seconds for ordinary changes under healthy, provisioned
-load. That number is a benchmark target, not a hard guarantee or an approved contract change.
-Keep the asynchronous cutover conditional on accepting that consistency behavior. Entity reads
-from the authoritative database remain immediate; search-backed endpoints require their own audit.
+The original recommendation was to adopt the durability and unified projection design while
+retaining the existing synchronous wait policy first, with asynchronous writes as the eventual
+destination under a measured search freshness SLO (provisionally p99 within two seconds for ordinary
+changes under healthy, provisioned load). That ordering is superseded: on 2026-10-10 search became
+eventually consistent ahead of durable capture (see
+[Latency, freshness and API behavior](#latency-freshness-and-api-behavior)). The SLO remains a
+benchmark target, not a hard guarantee. Entity reads from the authoritative database remain
+immediate; search-backed endpoints require their own audit.
 
 ## What the current code establishes
 
@@ -1076,12 +1117,13 @@ re-reads can still show the previous state until the page is reloaded.
 [Elasticsearch refresh behavior](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/refresh-parameter).
 Track indexed and searchable progress separately where a request or promotion requires visibility.
 
-Preserve existing synchronous behavior through the same pipeline until the freshness decision is
-settled. Do not quietly implement a bounded timeout that returns stale results while claiming the
-old guarantee. If immediate visibility remains mandatory, retain the wait and benchmark batching
-and hydration improvements; the complete latency-isolation objective then remains unattainable.
-Apply this gate per operation: the existing asynchronous child-update tasks are evidence that a
-successful primary-document write does not currently imply immediate cascade-wide visibility.
+Before 2026-10-10 this section required preserving the synchronous behavior until the freshness
+decision was settled. It was settled that day in favor of eventual consistency, so that requirement
+no longer applies. What still holds: do not implement a bounded timeout that returns stale results
+while claiming the old guarantee, and judge visibility per operation; the existing asynchronous
+child-update tasks already showed that a successful primary-document write did not imply immediate
+cascade-wide visibility. The decision and its limits are recorded in the decision record "The API
+never waits for search", which #35574 adds with the code it governs.
 
 Audit server post-create hooks, ingestion flows, search-backed list/lineage endpoints, and
 authorization-related filtering before enabling asynchronous mode. Operations requiring authoritative
@@ -1177,13 +1219,12 @@ see actionable lag or data errors rather than receive a general instruction to r
 
 ### Scheduled repair (implemented 2026-10-11)
 
-The weekly full reindexes are retired, for search and RDF alike: new installs ship the Search
-Indexing and RDF Knowledge Graph Indexing applications with no schedule, and the 2.2.0 migration
-moves installs still on a shipped cron (search Sunday 00:30, RDF Saturday 00:00) to on-demand runs,
-keeping a schedule an operator chose. A full reindex is for upgrades and emergencies; a search
-reindex writes through its own connection pool so it does not queue behind API writes. Live writes
-keep both projections current, and a repair pass per projection catches what they missed. Both
-passes share `ScheduledRepairJob`:
+Live writes keep both projections current, and a repair pass per projection catches what they
+missed among rows that changed. The weekly full reindexes stay, for search and RDF alike (decided
+2026-12-22): both applications keep their shipped schedules (search Sunday 00:30, RDF Saturday
+00:00), because the passes below cannot see drift in rows that did not change. The 2026-10-11 plan
+to ship both applications unscheduled waits for a repair that checks unchanged rows. Both passes
+share `ScheduledRepairJob`:
 one server runs each pass under a lock row, the window and last sweep live in
 `projection_repair_state`, and a type whose table has no `updatedAt` column is set aside instead
 of failing every pass.
@@ -1192,7 +1233,8 @@ Search:
 
 - **Single runner.** `SearchRepairJob`
   runs every 15 minutes on every server, but a pass needs the `SEARCH_REPAIR_LOCK` row in
-  `search_reindex_lock`, so one server runs it at a time. A pass is skipped while a reindex runs.
+  `search_reindex_lock`, so one server runs it at a time. While a reindex runs, the pass still
+  repairs documents but does not rebuild missing indexes.
 - **Changed rows.** `ChangedDocumentsRepair`
   pages each type's rows changed since the last pass by `(updatedAt, id)`, reads their documents'
   `sourceReadAt`, and rebuilds the documents that are missing or older than the row. A changed
@@ -1200,7 +1242,8 @@ Search:
   window. The cursor lives in `projection_repair_state`, with a one-minute settle and five-minute
   overlap for late commits. A daily pass also removes documents whose rows are gone. A document
   that fails to rebuild goes to the retry queue instead of failing the pass, so one bad row cannot
-  hold the cursor back; only a database or search outage does.
+  hold the cursor back. A database or search outage holds it, and so does a type whose page keeps
+  failing: the window is shared by every type.
 - **Recorded scopes.** A child update or delete by query that ends incomplete (conflicts left after
   three attempts, failures, timeout) records its target indexes and query; the retry worker
   rewrites the matching documents not rewritten since. A cascade that reaches the 5,000-document
@@ -1215,10 +1258,11 @@ RDF (`RdfRepairJob`,
 lock `RDF_REPAIR_LOCK` in `rdf_reindex_lock`):
 
 - **Projection check.** A full RdfIndexApp rebuild starts when the projection was never built (no
-  run on record, as on a fresh install or after the 2.1.0 upgrade cleared the records), when the
-  store came back without its ontology graph, or when the last full build failed at least a day
-  ago. A stopped build stays stopped. The reason must hold for a minute, and nothing starts while an
-  RDF rebuild or a search reindex runs.
+  run on record), when the store came back without its ontology graph, or when the last full build
+  failed at least a day ago. On a fresh install `main` already queues the first build at startup
+  (`RdfInitialIndexRun`, #36868), so the check matters for a store that lost its data or a build
+  that failed. A stopped build stays stopped. The reason must hold for a minute, and nothing starts
+  while an RDF rebuild or a search reindex runs.
 - **Changed rows.** For each projected type, the rows changed since the last pass are compared
   with their projection's `dct:modified`, which only the entity's own projection writes; a missing
   or different one is queued as a refresh on the live write queue, so the cluster's one RDF writer
@@ -1229,10 +1273,14 @@ lock `RDF_REPAIR_LOCK` in `rdf_reindex_lock`):
 - A pass waits while an RDF rebuild runs, while the store does not answer, and while live writes
   are more than a minute behind.
 
-Not covered: a write that commits and is lost before it is queued (accepted, like a transaction that
-dies mid-flight) is rebuilt only if its row's `updatedAt` moved. The RDF pass refreshes an entity's
-own triples; a lost relationship write (an edge between entities, lineage) waits for a full
-rebuild.
+Not covered, so left to the weekly reindex: a document or projection wrong or missing for a row
+whose `updatedAt` did not move (a lost write by query or fan-out, a rename's descendants, a restore
+from backup); children of a changed parent read more than ten minutes before it changed, and
+documents that inherit through tags or owners rather than containment; column, time-series and
+report documents, which the daily sweep does not visit; and lost RDF edges between entities
+(relationships, lineage), since the RDF pass refreshes only an entity's own triples. A write lost
+after its commit (accepted, like a transaction that dies mid-flight) is rebuilt because its row's
+`updatedAt` moved.
 
 Operational health includes oldest pending mutation age, oldest unfinished fan-out, searchable lag,
 retry/quarantine counts, convergence rate, queue bytes, scan coverage age and generation state.
@@ -1280,14 +1328,13 @@ since; looks their ids up in the entity table 1,000 at a time; and deletes the m
 their vector chunks. Report-data indexes have no id column and are not swept. Configured live index
 settings are reapplied. A failed cleanup reports the run as completed with errors.
 
-New-index runs keep the staged flow, but its write routing is now shared
-(`StagedIndexRoutes`).
-The coordinator records each staged index in `search_index_write_route` with a 30-second lease that
-it renews every second. Every server reads the table every second and sends its live writes, child
-propagation, lineage, embedding and untargeted bulk writes to the serving index and there (both
-since 2026-10-11). The run waits three refresh intervals before reading its first row. A staged
-index that will not be promoted is unregistered, given the same interval, then deleted, so a late
-write cannot recreate it as a bare index; a run that fails midway does the same.
+New-index runs keep the staged flow, and every server routes its live writes to the staged index
+as well as the serving one. Since the merge with `main` on 2026-12-19 this uses `main`'s mechanism
+(`StagedIndexRoutingRefresher`,
+ADR:2026-12-16-live-writes-reach-both-the-live-and-the-staged-index-on-every-server) instead of
+this stack's earlier route table: each server reads the running job every five seconds, and the
+routing it learned expires after 30 seconds when the job cannot be read. A server that misses the
+job for longer than that writes only to the serving index until it reads it again.
 
 Known limits of this interim scheme:
 
@@ -1331,6 +1378,10 @@ This is a staged design rollout, not the detailed per-file implementation plan.
 | Centralize execution and retain apps | Move authoritative job state, startup recovery and maintenance into the manager. Keep Search Indexing and RDF apps as working request/status adapters over that execution path. | Manual run, configuration, progress, history and cancellation remain compatible. Normal projection works independently of app installation or Quartz. No duplicate coordinators, capture gaps, stale RDF readiness or lost history. |
 | Enable background delivery | Switch the wait policy only after freshness semantics are accepted and internal immediate-read dependencies are resolved. | API compatibility, freshness, revocation behavior, outage recovery and load tests pass on both DBs and both search engines. |
 | Retire routine full rebuilds | Enable automatic targeted document/graph repair and mapping/ontology/generation management; disable recurring indexing triggers while retaining manual app runs. Remove superseded propagation/retry implementations. | Both projections converge during a sustained representative workload and injected-failure soak without full reindexing. Schedule removal preserves running/on-demand jobs. Preserve storage compaction and other legitimate maintenance separately. |
+
+2.2 departs from this sequence in two places: it enables background delivery (decided 2026-10-10)
+without durable capture, and it ships the targeted repair while keeping the recurring full rebuilds,
+because their gate has not passed.
 
 Do not run fenced new writers and unversioned legacy writers against the same physical index or dataset:
 the legacy writes can defeat the ordering guarantee. Bootstrap a fresh generation and enforce a
@@ -1396,15 +1447,14 @@ single catalog commit creates both obligations.
 
 ## Decisions for design review
 
-The material product decision is whether a short measured search delay is acceptable. Preserve
-the current wait policy until it is. Exact resource budgets, quarantine recovery cadence, retained
-history size, and physical table layout follow from benchmark and capacity results rather than
-being hard-coded assumptions in this proposal.
+The material product decision was whether a short measured search delay is acceptable. It was
+accepted on 2026-10-10: search is eventually consistent, with no synchronous mode. Exact resource
+budgets, quarantine recovery cadence, retained history size, and physical table layout follow from
+benchmark and capacity results rather than being hard-coded assumptions in this proposal.
 
 Centralizing execution while retaining the indexing apps is the selected product direction.
-Disable routine recurring schedules after validation; deprecate the apps later. This does not
-require accepting asynchronous visibility: the manager can initially preserve the synchronous
-wait policy through the same durable pipeline. Search-engine replacement is outside this change.
+Disable routine recurring schedules after validation, which 2.2 does not reach; deprecate the apps
+later. Search-engine replacement is outside this change.
 
 Redis remains optional. The catalog database is the only durable store for capture and delivery
 state; a configured Redis may only accelerate worker wake-up (see Approaches considered).
@@ -1440,9 +1490,9 @@ request-side costs to measure before activation. No new transaction state is hel
 cache or ThreadLocal.
 
 A repository boundary that finds the caller already in a transaction joins it and leaves deadlock
-retry to that caller. Its side effects still publish when the boundary returns, before the caller
-commits. Commits that bypass `Connection.commit`, such as MySQL DDL or a raw `COMMIT`, skip the
-pre-commit flush, so captured paths must not issue them.
+retry to that caller. Its side effects wait for that transaction: its commit publishes them and a
+rollback drops them (since 2026-10-15). Commits that bypass `Connection.commit`, such as MySQL DDL
+or a raw `COMMIT`, skip the pre-commit flush, so captured paths must not issue them.
 
 Retention must distinguish expansion completion from target delivery and historical owner lookup.
 Purging a completed entity fact solely by its age could destroy the old FQN needed by an unfinished
