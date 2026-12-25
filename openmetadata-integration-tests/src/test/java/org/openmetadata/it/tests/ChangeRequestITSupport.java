@@ -458,8 +458,6 @@ final class ChangeRequestITSupport {
     return task.getPayload() == null ? "" : JsonUtils.pojoToJson(task.getPayload());
   }
 
-  // The task row commits before the workflow run behind it, so a resolution sent in between gets a
-  // 409 that asks to retry. Any other conflict is the caller's to see.
   static void resolve(
       OpenMetadataClient reviewer,
       UUID taskId,

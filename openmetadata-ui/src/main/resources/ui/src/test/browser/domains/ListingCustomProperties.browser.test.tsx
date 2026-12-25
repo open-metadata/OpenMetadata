@@ -258,6 +258,7 @@ describe.each(LISTINGS)(
       url.searchParams.set('q', withValues.name);
       url.searchParams.set(EntityFields.OWNERS, 'nobody');
       await app.unmount();
+      const start = searches.length;
       await renderApp(`${url.pathname}${url.search}`);
 
       await expect
@@ -266,11 +267,22 @@ describe.each(LISTINGS)(
         })
         .toBeVisible();
 
-      const sent = searches.at(-1) as URLSearchParams;
+      // The owner filter empties every response, so the empty state can come
+      // from a search sent before q is read from the URL: wait for one search
+      // that carries all three.
+      await expect
+        .poll(() =>
+          searches.slice(start).some((sent) => {
+            const filter = sent.get('query_filter') ?? '';
 
-      expect(sent.get('q')).toContain(withValues.name);
-      expect(sent.get('query_filter')).toContain(EntityFields.OWNERS);
-      expect(sent.get('query_filter')).toContain('customPropertiesTyped');
+            return (
+              (sent.get('q') ?? '').includes(withValues.name) &&
+              filter.includes(EntityFields.OWNERS) &&
+              filter.includes('customPropertiesTyped')
+            );
+          })
+        )
+        .toBe(true);
 
       await userEvent.click(page.getByTestId('custom-property-filter-btn'));
 

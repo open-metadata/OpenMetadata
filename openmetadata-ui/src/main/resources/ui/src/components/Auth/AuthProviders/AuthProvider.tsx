@@ -256,6 +256,7 @@ const hydrateAndResolveAppMode = async (user: User): Promise<void> => {
   const appDefault = translateWireMode(appConfig?.defaultAppMode ?? null);
   setAppDefaultMode(appDefault);
   useApplicationStore.getState().setAppPreferences({
+    metricSettings: appConfig?.metricSettings,
     defaultColumnOrder: appConfig?.defaultColumnOrder ?? undefined,
   });
 

@@ -72,6 +72,62 @@ test.describe(
   'First-login welcome screen',
   { tag: ['@Features', DOMAIN_TAGS.PLATFORM] },
   () => {
+    test('shows once on the classic home and closes to the landing page', async ({
+      browser,
+      firstLoginPage: page,
+      firstLoginUser,
+    }) => {
+      // The home records the welcome screen on the user in the background; the
+      // later steps read it back from the server, so they wait for that write.
+      const welcomeRecorded = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'PATCH' &&
+          response
+            .url()
+            .includes(`/api/v1/users/${firstLoginUser.responseData.id}`)
+      );
+      await openHome(page, '/my-data');
+
+      await test.step('the first visit shows the welcome screen', async () => {
+        await expect(page.getByTestId('welcome-screen')).toBeVisible();
+        await expect(page.getByTestId('welcome-screen-img')).toBeVisible();
+        expect((await welcomeRecorded).status()).toBe(200);
+      });
+
+      await test.step('closing it shows the landing page', async () => {
+        await clickIgnoringToasts(page.getByTestId('welcome-screen-close-btn'));
+
+        await expect(page.getByTestId('home-page-surface')).toBeVisible();
+        await expect(page.getByTestId('welcome-screen')).toBeHidden();
+      });
+
+      await test.step('it does not come back on the next visit', async () => {
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await waitForAllLoadersToDisappear(page);
+
+        await expect(page.getByTestId('home-page-surface')).toBeVisible();
+        await expect(page.getByTestId('welcome-screen')).toBeHidden();
+      });
+
+      await test.step('it does not come back in another browser', async () => {
+        const otherBrowserPage = await browser.newPage();
+
+        try {
+          await signInAsFirstLogin(otherBrowserPage, firstLoginUser);
+          await openHome(otherBrowserPage, '/my-data');
+
+          await expect(
+            otherBrowserPage.getByTestId('home-page-surface')
+          ).toBeVisible();
+          await expect(
+            otherBrowserPage.getByTestId('welcome-screen')
+          ).toBeHidden();
+        } finally {
+          await otherBrowserPage.close();
+        }
+      });
+    });
+
     test('classic: take a product tour opens the tour', async ({
       firstLoginPage: page,
     }) => {

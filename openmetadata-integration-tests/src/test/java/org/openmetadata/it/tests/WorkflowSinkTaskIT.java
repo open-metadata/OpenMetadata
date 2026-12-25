@@ -1113,7 +1113,10 @@ public class WorkflowSinkTaskIT extends BaseWorkflowDefinitionIT {
     JsonNode created = createEventWorkflow(client, tag, workflowName, nodesAndEdges);
     try {
       describe(client, tag, "updated to start the workflow");
-      return awaitRunGone(client, workflowName, awaitOnlyInstanceEnded(client, workflowName));
+      return awaitRunGone(
+          client,
+          workflowName,
+          awaitInstanceEndedFor(client, workflowName, tag.getFullyQualifiedName()));
     } finally {
       hardDeleteWorkflow(client, created.get("id").asText());
     }

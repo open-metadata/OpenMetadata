@@ -8919,7 +8919,8 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
     switch (strategy) {
       case NONE -> {
         // Nobody else can approve, so the node approves instead of asking the steward.
-        JsonNode instance = awaitOnlyInstanceEnded(admin, workflowName);
+        JsonNode instance =
+            awaitInstanceEndedFor(admin, workflowName, contract.getFullyQualifiedName());
         assertEquals(
             WorkflowInstance.WorkflowStatus.FINISHED.value(),
             instance.path("status").asText(),

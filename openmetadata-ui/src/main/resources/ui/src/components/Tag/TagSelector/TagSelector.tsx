@@ -177,6 +177,15 @@ const TagSelector: FC<TagSelectorProps> = ({
     [debouncedSearch, fetchTags, onOpenChange]
   );
 
+  // Loading from the keystroke, so a tag of the previous search cannot be picked during the debounce.
+  const handleSearch = useCallback(
+    (text: string) => {
+      setIsLoading(true);
+      debouncedSearch(text);
+    },
+    [debouncedSearch]
+  );
+
   const handleResolveMissingLabel = useCallback(
     (fqn: string) => {
       const fromValue = value.find((tag) => tag.tagFQN === fqn);
@@ -222,7 +231,7 @@ const TagSelector: FC<TagSelectorProps> = ({
         triggerVariant={triggerVariant}
         onChange={handleChange}
         onOpenChange={handleOpenChange}
-        onSearch={debouncedSearch}
+        onSearch={handleSearch}
       />
     </div>
   );

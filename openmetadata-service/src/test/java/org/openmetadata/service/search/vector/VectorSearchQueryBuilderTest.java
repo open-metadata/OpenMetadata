@@ -1747,4 +1747,83 @@ class VectorSearchQueryBuilderTest {
 
     assertEquals(100, knn.path("num_candidates").asInt());
   }
+
+  @Test
+  void testBuildsQueryWithDescriptionFilter__NONE__() throws Exception {
+    Map<String, List<String>> filters = Map.of("description", List.of("__NONE__"));
+
+    JsonNode mustFilters =
+        MAPPER
+            .readTree(VectorSearchQueryBuilder.build(new float[] {0.1f}, 10, 0, 100, filters, 0.0))
+            .path("query")
+            .path("knn")
+            .path("embedding")
+            .path("filter")
+            .path("bool")
+            .path("must");
+
+    assertEquals(2, mustFilters.size());
+    assertEquals(
+        MAPPER.readTree("{\"bool\":{\"must_not\":{\"exists\":{\"field\":\"description\"}}}}"),
+        mustFilters.get(1));
+  }
+
+  @Test
+  void testBuildsQueryWithDescriptionFilter__ANY__() throws Exception {
+    Map<String, List<String>> filters = Map.of("description", List.of("__ANY__"));
+
+    JsonNode mustFilters =
+        MAPPER
+            .readTree(VectorSearchQueryBuilder.build(new float[] {0.1f}, 10, 0, 100, filters, 0.0))
+            .path("query")
+            .path("knn")
+            .path("embedding")
+            .path("filter")
+            .path("bool")
+            .path("must");
+
+    assertEquals(2, mustFilters.size());
+    assertEquals(MAPPER.readTree("{\"exists\":{\"field\":\"description\"}}"), mustFilters.get(1));
+  }
+
+  @Test
+  void testBuildsQueryWithCompoundNoOwnerAndNoDescriptionOnDashboards() throws Exception {
+    Map<String, List<String>> filters =
+        Map.of(
+            "entityType", List.of("dashboard"),
+            "owners", List.of("__NONE__"),
+            "description", List.of("__NONE__"));
+
+    JsonNode openSearchMust =
+        MAPPER
+            .readTree(VectorSearchQueryBuilder.build(new float[] {0.1f}, 10, 0, 100, filters, 0.0))
+            .path("query")
+            .path("knn")
+            .path("embedding")
+            .path("filter")
+            .path("bool")
+            .path("must");
+    JsonNode elasticMust =
+        MAPPER
+            .readTree(
+                VectorSearchQueryBuilder.buildNativeESQuery(
+                    new float[] {0.1f}, 10, 0, 100, filters))
+            .path("knn")
+            .path("filter")
+            .path("bool")
+            .path("must");
+
+    for (JsonNode must : List.of(openSearchMust, elasticMust)) {
+      assertEquals(4, must.size(), must.toString());
+      String json = must.toString();
+      assertTrue(json.contains("{\"term\":{\"entityType\":\"dashboard\"}}"), json);
+      assertTrue(
+          json.contains(
+              "{\"bool\":{\"must_not\":{\"nested\":{\"path\":\"owners\",\"query\":{\"exists\":{\"field\":\"owners.name\"}}}}}}"),
+          json);
+      assertTrue(
+          json.contains("{\"bool\":{\"must_not\":{\"exists\":{\"field\":\"description\"}}}}"),
+          json);
+    }
+  }
 }

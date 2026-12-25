@@ -35,7 +35,7 @@ import {
   RefreshCw01,
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
-import { compact, debounce } from 'lodash';
+import { compact } from 'lodash';
 import React, {
   useCallback,
   useEffect,
@@ -55,15 +55,17 @@ import { useLimitStore } from '../../../../../../context/LimitsProvider/useLimit
 import { EntityType } from '../../../../../../enums/entity.enum';
 import { CreatePasswordGenerator } from '../../../../../../enums/user.enum';
 import { CreatePasswordType } from '../../../../../../generated/api/teams/createUser';
+import { Role } from '../../../../../../generated/entity/teams/role';
 import { EntityReference } from '../../../../../../generated/entity/type';
-import { AuthProvider } from '../../../../../../generated/settings/settings';
 import { useUnsavedChangesPrompt } from '../../../../../../hooks/discovery/personal-space/useUnsavedChangesPrompt';
 import { useApplicationStore } from '../../../../../../hooks/useApplicationStore';
+import { useRoleSearch } from '../../../../../../hooks/useRoleSearch';
+import { SearchPicker } from '../../../../../../hooks/useSearchPicker';
 import { generateRandomPwd } from '../../../../../../rest/auth-API';
 import { getAllPersonas } from '../../../../../../rest/PersonaAPI';
-import { searchRoles } from '../../../../../../rest/rolesAPIV1';
 import { getTeamsHierarchy } from '../../../../../../rest/teamsAPI';
 import { createUser } from '../../../../../../rest/userAPI';
+import { isPasswordProvider } from '../../../../../../utils/AuthProvider.util';
 import { getEntityName } from '../../../../../../utils/EntityNameUtils';
 import {
   showErrorToast,
@@ -79,7 +81,7 @@ import UnsavedChangesPrompt from '../../components/UnsavedChangesPrompt';
 import type { MembersCreateUserFormProps, TeamNode } from './Members.types';
 import {
   flattenTeamHierarchy,
-  mergeRoleItems,
+  resolveSelectedItems,
   withoutId,
 } from './Members.utils';
 
@@ -94,6 +96,8 @@ interface FormValues {
   personas: string[];
 }
 
+type MultiSelectName = 'teams' | 'roles' | 'personas';
+
 const MembersCreateUserForm: React.FC<MembersCreateUserFormProps> = ({
   isAdmin,
   onNavigate,
@@ -105,12 +109,7 @@ const MembersCreateUserForm: React.FC<MembersCreateUserFormProps> = ({
   const { authConfig } = useApplicationStore();
   const { getResourceLimit } = useLimitStore();
 
-  const isAuthProviderBasic = useMemo(
-    () =>
-      authConfig?.provider === AuthProvider.Basic ||
-      authConfig?.provider === AuthProvider.LDAP,
-    [authConfig]
-  );
+  const isAuthProviderBasic = isPasswordProvider(authConfig?.provider);
 
   const form = useForm<FormValues>({
     defaultValues: {
@@ -141,7 +140,18 @@ const MembersCreateUserForm: React.FC<MembersCreateUserFormProps> = ({
   );
 
   const [teamItems, setTeamItems] = useState<SelectItemType[]>([]);
-  const [roleItems, setRoleItems] = useState<SelectItemType[]>([]);
+  const rolePicker = useRoleSearch(!isAdmin);
+  const roleItems = useMemo(
+    () =>
+      rolePicker.options.map((role) => ({
+        id: role.id,
+        label: getEntityName(role),
+      })),
+    [rolePicker.options]
+  );
+  const [pickedItems, setPickedItems] = useState<
+    Partial<Record<MultiSelectName, SelectItemType[]>>
+  >({});
   const [personaItems, setPersonaItems] = useState<SelectItemType[]>([]);
 
   const passwordGenerator = form.watch('passwordGenerator');
@@ -235,32 +245,6 @@ const MembersCreateUserForm: React.FC<MembersCreateUserFormProps> = ({
     }
   }, [t]);
 
-  const fetchRoleOptions = useCallback(
-    async (searchText = '') => {
-      try {
-        const roles = await searchRoles(searchText);
-        const fetched: SelectItemType[] = roles.map((role) => ({
-          id: role.id,
-          label: getEntityName(role),
-        }));
-        setRoleItems((prev) =>
-          mergeRoleItems(prev, fetched, form.getValues('roles'))
-        );
-      } catch (error) {
-        showErrorToast(
-          error as AxiosError,
-          t('server.entity-fetch-error', { entity: t('label.role-plural') })
-        );
-      }
-    },
-    [t, form]
-  );
-
-  const debouncedFetchRoleOptions = useMemo(
-    () => debounce(fetchRoleOptions, 300),
-    [fetchRoleOptions]
-  );
-
   const fetchPersonaOptions = useCallback(async () => {
     try {
       const { data } = await getAllPersonas({
@@ -287,27 +271,22 @@ const MembersCreateUserForm: React.FC<MembersCreateUserFormProps> = ({
   useEffect(() => {
     if (!isAdmin) {
       void fetchTeams();
-      void fetchRoleOptions();
       void fetchPersonaOptions();
     }
+  }, [isAdmin, fetchTeams, fetchPersonaOptions]);
 
-    return () => {
-      debouncedFetchRoleOptions.cancel();
-    };
-  }, [
-    isAdmin,
-    fetchTeams,
-    fetchRoleOptions,
-    fetchPersonaOptions,
-    debouncedFetchRoleOptions,
-  ]);
-
-  const selectedItems = (ids: string[], items: SelectItemType[]) =>
-    ids.map((id) => {
-      const match = items.find((item) => String(item.id) === id);
-
-      return { id, label: match?.label ?? id };
-    });
+  const handleSelection = (
+    name: MultiSelectName,
+    items: SelectItemType[],
+    next: string[],
+    onChange: (value: string[]) => void
+  ) => {
+    setPickedItems((prev) => ({
+      ...prev,
+      [name]: resolveSelectedItems(prev[name] ?? [], items, next),
+    }));
+    onChange(next);
+  };
 
   const onSubmit = async (data: FormValues) => {
     const description = descEditorRef.current?.getEditorContent() ?? '';
@@ -376,13 +355,14 @@ const MembersCreateUserForm: React.FC<MembersCreateUserFormProps> = ({
 
   // Teams / roles / personas are the same multi-select wired to a string[] field;
   // one renderer keeps them in sync. `filter` enables client-side contains filtering
-  // (teams/personas, which load their full list); roles fetch server-side instead.
+  // (teams/personas, which load their full list); `search` marks roles, searched
+  // server-side: no client filter, and loading while the search answers.
   const renderMultiSelect = (
-    name: 'teams' | 'roles' | 'personas',
+    name: MultiSelectName,
     label: string,
     testId: string,
     items: SelectItemType[],
-    opts?: { filter?: boolean; onSearchChange?: (value: string) => void }
+    opts: { filter?: boolean; search?: SearchPicker<Role> }
   ) => (
     <FormField control={form.control} name={name}>
       {({ field }) => (
@@ -391,21 +371,38 @@ const MembersCreateUserForm: React.FC<MembersCreateUserFormProps> = ({
           <Autocomplete
             aria-label={label}
             data-testid={testId}
+            entityLabel={label}
             filterOption={
-              opts?.filter
+              opts.filter
                 ? (item, filterText) => contains(item.label || '', filterText)
-                : undefined
+                : () => true
             }
+            isLoading={opts.search?.isFetching}
             items={items}
             placeholder={t('label.please-select-entity', { entity: label })}
-            selectedItems={selectedItems(field.value as string[], items)}
+            selectedItems={resolveSelectedItems(
+              pickedItems[name] ?? [],
+              items,
+              field.value as string[]
+            )}
+            onFocus={opts.search?.onFocus}
             onItemCleared={(key) =>
-              field.onChange(withoutId(field.value as string[], key))
+              handleSelection(
+                name,
+                items,
+                withoutId(field.value as string[], key),
+                field.onChange
+              )
             }
             onItemInserted={(key) =>
-              field.onChange([...(field.value as string[]), String(key)])
+              handleSelection(
+                name,
+                items,
+                [...(field.value as string[]), String(key)],
+                field.onChange
+              )
             }
-            onSearchChange={opts?.onSearchChange}>
+            onSearchChange={opts.search?.onSearchChange}>
             {(item) => (
               <Autocomplete.Item id={item.id} key={item.id}>
                 {item.label}
@@ -574,7 +571,7 @@ const MembersCreateUserForm: React.FC<MembersCreateUserFormProps> = ({
                   t('label.role-plural'),
                   'roles-dropdown',
                   roleItems,
-                  { onSearchChange: debouncedFetchRoleOptions }
+                  { search: rolePicker }
                 )}
                 {renderMultiSelect(
                   'personas',

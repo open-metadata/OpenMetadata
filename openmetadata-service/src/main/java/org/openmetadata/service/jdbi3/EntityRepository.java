@@ -15975,16 +15975,22 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
   protected Map<UUID, List<EntityReference>> batchFetchFromIdsManyToOne(
       List<T> entities, Relationship relationship, String toEntityType) {
+    // Use Include.ALL to get all relationships including those for soft-deleted entities
+    return batchFetchFromIdsManyToOne(entities, relationship, toEntityType, ALL);
+  }
+
+  protected Map<UUID, List<EntityReference>> batchFetchFromIdsManyToOne(
+      List<T> entities, Relationship relationship, String toEntityType, Include edgeInclude) {
     var resultMap = new HashMap<UUID, List<EntityReference>>();
     if (entities == null || entities.isEmpty()) {
       return resultMap;
     }
 
-    // Use Include.ALL to get all relationships including those for soft-deleted entities
     var records =
         daoCollection
             .relationshipDAO()
-            .findToBatch(entityListToStrings(entities), relationship.ordinal(), toEntityType, ALL);
+            .findToBatch(
+                entityListToStrings(entities), relationship.ordinal(), toEntityType, edgeInclude);
 
     var idReferenceMap =
         Entity.getEntityReferencesByIds(
