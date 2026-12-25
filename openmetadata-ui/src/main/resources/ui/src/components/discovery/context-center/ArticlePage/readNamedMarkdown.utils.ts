@@ -13,15 +13,22 @@
 
 import { Node, Schema } from '@tiptap/pm/model';
 import { getCatalogItemId } from '../../../../rest/catalogItemAPI';
+import {
+  getItemPath,
+  getItemType,
+} from '../../../BlockEditor/Extensions/ArticleBlocks/catalogItem.utils';
 import { CatalogName, CatalogReference } from './articleMarkdown.types';
-import { createMarkdownReader, toNamed } from './readMarkdown.utils';
+import { createMarkdownReader } from './readMarkdown.utils';
 
 const findNames = async (missing: CatalogReference[]) => {
   const names = await Promise.allSettled(
     missing.map(
       async (reference): Promise<CatalogName> => ({
         ...reference,
-        id: await getCatalogItemId(toNamed(reference.kind), reference.fqn),
+        id: await getCatalogItemId(
+          getItemPath(getItemType(reference)),
+          reference.fqn
+        ),
       })
     )
   );

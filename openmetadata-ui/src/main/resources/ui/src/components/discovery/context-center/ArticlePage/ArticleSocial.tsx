@@ -44,17 +44,17 @@ const VOTES: VoteKind[] = [
   {
     type: QueryVoteType.votedUp,
     labelKey: 'label.helpful',
-    icon: <ThumbsUp size={16} />,
-    pickedIcon: <ThumbsUpFilled size={16} />,
+    icon: <ThumbsUp size={20} />,
+    pickedIcon: <ThumbsUpFilled size={20} />,
     pickedClassName: ARTICLE_SOCIAL.voteOn,
     countKey: 'upVotes',
   },
   {
     type: QueryVoteType.votedDown,
     labelKey: 'label.not-helpful',
-    icon: <ThumbsDown size={16} />,
+    icon: <ThumbsDown size={20} />,
     pickedIcon: (
-      <ThumbsDownFilled className="tw:text-fg-warning-primary" size={16} />
+      <ThumbsDownFilled className="tw:text-fg-warning-primary" size={20} />
     ),
     pickedClassName: ARTICLE_SOCIAL.voteAgainst,
     countKey: 'downVotes',

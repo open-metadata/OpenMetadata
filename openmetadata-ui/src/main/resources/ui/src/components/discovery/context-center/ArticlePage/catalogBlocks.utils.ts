@@ -11,11 +11,9 @@
  *  limitations under the License.
  */
 import { Node } from '@tiptap/pm/model';
-import { CatalogKind } from '../../../BlockEditor/Extensions/ArticleBlocks/catalogItem.types';
+import { CatalogItemKey } from '../../../BlockEditor/Extensions/ArticleBlocks/catalogItem.types';
 
-export interface CatalogBlock {
-  kind: CatalogKind;
-  id: string;
+export interface CatalogBlock extends CatalogItemKey {
   /** Where the first block that shows the item stands. */
   position: number;
 }
@@ -26,7 +24,8 @@ export const findCatalogItems = (doc?: Node): CatalogBlock[] => {
   doc?.descendants(({ type, attrs }, position) => {
     const key = `${attrs.kind} ${attrs.id}`;
     if (type.name === 'catalogItem' && attrs.id && !items.has(key)) {
-      items.set(key, { kind: attrs.kind, id: attrs.id, position });
+      const { kind, id, assetType } = attrs;
+      items.set(key, { kind, id, assetType, position });
     }
   });
 

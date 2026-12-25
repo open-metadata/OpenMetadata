@@ -11,168 +11,92 @@
  *  limitations under the License.
  */
 
+import { Tooltip } from '@openmetadata/ui-core-components';
 import {
-  ArticleCheck,
-  ArticleDataAsset,
-  ArticleLineageArrow,
+  ArticleEdit,
   ArticleLock,
-  ArticleMetric,
-  ArticleQuality,
-  ArticleTerm,
-  IconProps,
+  ArticleOpenPage,
 } from '@openmetadata/ui-core-components/icons';
 import { useQuery } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
-import { FC, Fragment } from 'react';
+import { FC } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { ClientErrors } from '../../../../enums/Axios.enum';
 import {
-  ARTICLE_TAG,
+  ARTICLE_BUTTON,
   CATALOG_CARD,
 } from '../../../discovery/context-center/ArticlePage/ArticlePage.styles';
-import { CATALOG_KIND_LABELS } from './catalogItem.constants';
-import { CatalogItemFacts, CatalogKind } from './catalogItem.types';
+import {
+  CATALOG_KIND_LABELS,
+  CATALOG_KIND_WORDS,
+} from './catalogItem.constants';
+import { CatalogItemKey } from './catalogItem.types';
 import { getCatalogItemQuery } from './catalogItem.utils';
-import CatalogItemPicker from './CatalogItemPicker';
+import CatalogItemDetails from './CatalogItemDetails';
+import { KIND_ICONS } from './CatalogItemIcon';
 
 interface CatalogItemCardProps {
-  kind: CatalogKind;
-  id: string | null;
+  item: Pick<CatalogItemKey, 'assetType' | 'kind'> & { id: string | null };
   canPick: boolean;
-  onPick: (id: string) => void;
+  onChoose: () => void;
 }
-
-const ICONS: Record<CatalogKind, FC<IconProps>> = {
-  table: ArticleDataAsset,
-  metric: ArticleMetric,
-  term: ArticleTerm,
-  lineage: ArticleDataAsset,
-  quality: ArticleQuality,
-};
 
 const getStatus = (error: unknown) =>
   error instanceof AxiosError ? error.response?.status : undefined;
 
-/** Why a block has nothing to show, or nothing while it is still being read or picked. */
-const getMessageKey = (error: unknown) => {
-  const status = getStatus(error);
-  let key = '';
-  if (status === ClientErrors.FORBIDDEN) {
+const isLocked = (error: unknown) =>
+  getStatus(error) === ClientErrors.FORBIDDEN;
+
+const isGone = (error: unknown) => getStatus(error) === ClientErrors.NOT_FOUND;
+
+/** What a block says when it has nothing to show, or has not read it yet. */
+const getNoteKey = (
+  { kind, id }: CatalogItemCardProps['item'],
+  canPick: boolean,
+  error: Error | null
+): string => {
+  let key = CATALOG_KIND_LABELS[kind];
+  if (isLocked(error)) {
     key = 'message.catalog-item-locked';
-  } else if (status === ClientErrors.NOT_FOUND) {
-    key = 'message.catalog-item-gone';
+  } else if (isGone(error)) {
+    key = canPick
+      ? 'message.catalog-item-gone-choose-another'
+      : 'message.catalog-item-gone';
   } else if (error) {
     key = 'message.catalog-item-unavailable';
+  } else if (!id) {
+    key = CATALOG_KIND_WORDS[kind][canPick ? 'choose' : 'none'];
   }
 
   return key;
 };
 
-const TestResults: FC<Pick<CatalogItemFacts, 'tests'>> = ({ tests }) => {
-  const { t } = useTranslation();
-  if (!tests) {
-    return null;
-  }
-  const isPassing = tests.total > 0 && tests.passed === tests.total;
-
-  return (
-    <span className={isPassing ? ARTICLE_TAG.approved : ARTICLE_TAG.waiting}>
-      {isPassing && <ArticleCheck size={13} />}
-      {tests.total > 0
-        ? t('message.tests-passing', tests)
-        : t('message.no-tests-yet')}
-    </span>
-  );
-};
-
-const LineageRow: FC<Pick<CatalogItemFacts, 'lineage' | 'name'>> = ({
-  lineage,
-  name,
+/** A block without anything to show, which an editor presses to choose something. */
+const CatalogItemNote: FC<CatalogItemCardProps & { error: Error | null }> = ({
+  item,
+  canPick,
+  error,
+  onChoose,
 }) => {
   const { t } = useTranslation();
-  const steps = [
-    { key: 'upstream', ...lineage?.upstream },
-    { key: 'item', name, isMetric: false, others: 0 },
-    { key: 'downstream', ...lineage?.downstream },
-  ].filter((step) => step.name);
-
-  return (
-    <div className={CATALOG_CARD.lineage}>
-      {steps.map((step, index) => (
-        <Fragment key={step.key}>
-          {index > 0 && (
-            <ArticleLineageArrow
-              className={CATALOG_CARD.arrow}
-              height={12}
-              width={22}
-            />
-          )}
-          <span className={CATALOG_CARD.step}>
-            {step.isMetric ? (
-              <ArticleMetric className="tw:flex-none" size={16} />
-            ) : (
-              <ArticleDataAsset className="tw:flex-none" size={16} />
-            )}
-            <span className={CATALOG_CARD.stepName}>
-              {step.name}
-              {step.others
-                ? ` ${t('message.count-more', { count: step.others })}`
-                : ''}
-            </span>
-          </span>
-        </Fragment>
-      ))}
-    </div>
-  );
-};
-
-const ItemWords: FC<{ facts: CatalogItemFacts }> = ({ facts }) => (
-  <div className={CATALOG_CARD.words}>
-    {facts.isDeleted ? (
-      <span className={CATALOG_CARD.nameMuted}>{facts.name}</span>
-    ) : (
-      <Link className={CATALOG_CARD.name} to={facts.link}>
-        {facts.name}
-      </Link>
-    )}
-    <div className={CATALOG_CARD.summary}>{facts.summary}</div>
-  </div>
-);
-
-const ItemTags: FC<{ facts: CatalogItemFacts }> = ({ facts }) => {
-  const { t } = useTranslation();
-
-  return facts.isDeleted ? (
-    <span className={ARTICLE_TAG.failed}>{t('label.deleted')}</span>
-  ) : (
+  const Icon = isLocked(error) ? ArticleLock : KIND_ICONS[item.kind];
+  const content = (
     <>
-      {facts.tag && <span className={ARTICLE_TAG.info}>{facts.tag}</span>}
-      <TestResults tests={facts.tests} />
+      <Icon aria-hidden="true" className="tw:flex-none" size={17} />
+      <span>{t(getNoteKey(item, canPick, error))}</span>
     </>
   );
-};
 
-const ItemFacts: FC<{ facts: CatalogItemFacts }> = ({ facts }) => (
-  <>
-    <ItemWords facts={facts} />
-    <ItemTags facts={facts} />
-  </>
-);
-
-const NoFacts: FC<{ label: string; error: Error | null }> = ({
-  label,
-  error,
-}) => {
-  const { t } = useTranslation();
-
-  return (
-    <div className={CATALOG_CARD.words}>
-      <span className={CATALOG_CARD.name}>{label}</span>
-      <div className={CATALOG_CARD.summary}>
-        {error ? t(getMessageKey(error)) : ''}
-      </div>
-    </div>
+  return canPick && (isGone(error) || !item.id) ? (
+    <button
+      className={CATALOG_CARD.noteButton}
+      type="button"
+      onClick={onChoose}>
+      {content}
+    </button>
+  ) : (
+    <div className={CATALOG_CARD.note}>{content}</div>
   );
 };
 
@@ -180,42 +104,52 @@ const NoFacts: FC<{ label: string; error: Error | null }> = ({
  * Something from the catalog inside an article, as it is now and as far as the reader may see it.
  * The server decides that when the item is read, so a refusal shows no name.
  */
-const CatalogItemCard: FC<CatalogItemCardProps> = ({
-  kind,
-  id,
-  canPick,
-  onPick,
-}) => {
+const CatalogItemCard: FC<CatalogItemCardProps> = (props) => {
   const { t } = useTranslation();
+  const {
+    item: { kind, id, assetType },
+    canPick,
+    onChoose,
+  } = props;
   const { data, error } = useQuery({
-    ...getCatalogItemQuery(kind, id ?? '', t),
+    ...getCatalogItemQuery({ kind, id: id ?? '', assetType }),
     enabled: Boolean(id),
   });
-  const Icon = ICONS[kind];
-  const label = t(CATALOG_KIND_LABELS[kind]);
-  const isLocked = getStatus(error) === ClientErrors.FORBIDDEN;
 
-  if (kind === 'lineage' && data && !data.isDeleted) {
-    return (
-      <div className={CATALOG_CARD.lineageFrame} contentEditable={false}>
-        <div className={CATALOG_CARD.lineageLabel}>{label}</div>
-        <LineageRow lineage={data.lineage} name={data.name} />
-      </div>
-    );
-  }
-
-  return (
-    <div className={CATALOG_CARD.frame} contentEditable={false}>
-      <span className={error ? CATALOG_CARD.iconMuted : CATALOG_CARD.icon}>
-        {isLocked ? <ArticleLock size={18} /> : <Icon size={18} />}
-      </span>
-      {data ? (
-        <ItemFacts facts={data} />
-      ) : (
-        <NoFacts error={error} label={label} />
-      )}
-      {!id && canPick && <CatalogItemPicker kind={kind} onPick={onPick} />}
-    </div>
+  return data ? (
+    <CatalogItemDetails
+      facts={data}
+      kind={kind}
+      tools={
+        <>
+          {canPick && (
+            <Tooltip title={t('label.choose-another')}>
+              <button
+                aria-label={t('label.choose-another')}
+                className={ARTICLE_BUTTON.iconSmall}
+                type="button"
+                onClick={onChoose}>
+                <ArticleEdit size={15} />
+              </button>
+            </Tooltip>
+          )}
+          {!data.isDeleted && (
+            <Tooltip title={t('label.open-in-new-tab')}>
+              <Link
+                aria-label={t('label.open-entity', { entity: data.name })}
+                className={ARTICLE_BUTTON.iconSmall}
+                rel="noopener noreferrer"
+                target="_blank"
+                to={data.link}>
+                <ArticleOpenPage size={15} />
+              </Link>
+            </Tooltip>
+          )}
+        </>
+      }
+    />
+  ) : (
+    <CatalogItemNote {...props} error={error} />
   );
 };
 

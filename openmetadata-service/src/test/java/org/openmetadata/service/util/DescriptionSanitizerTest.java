@@ -354,7 +354,9 @@ class DescriptionSanitizerTest {
         "<div data-type=\"agents\">Cite this article</div>",
         "<div data-type=\"toggle\"><p>Title</p><p>Detail</p></div>",
         "<div data-type=\"query\" data-question=\"How many are late?\"><pre>SELECT 1</pre></div>",
-        "<div data-type=\"catalog-item\" data-kind=\"metric\" data-id=\"m1\"></div>"
+        "<div data-type=\"catalog-item\" data-kind=\"metric\" data-id=\"m1\"></div>",
+        "<div data-type=\"catalog-item\" data-kind=\"table\" data-id=\"a1\""
+            + " data-asset-type=\"aiApplication\"></div>"
       })
   void articleBlocksKeepWhatTellsThemApart(String block) {
     assertEquals(block, DescriptionSanitizer.sanitize(block));
@@ -364,6 +366,7 @@ class DescriptionSanitizerTest {
   @ValueSource(
       strings = {
         "<div data-type=\"rule\" data-level=\"javascript:alert\">Text</div>",
+        "<div data-type=\"rule\" data-asset-type=\"nonsense\">Text</div>",
         "<div data-type=\"rule\" onclick=\"alert()\">Text</div>"
       })
   void articleBlocksKeepNothingElse(String block) {

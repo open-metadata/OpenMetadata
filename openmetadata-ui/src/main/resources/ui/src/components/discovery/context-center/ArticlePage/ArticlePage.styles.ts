@@ -37,8 +37,9 @@ const REMOVE =
 const MEDIUM = 'tw:h-9 tw:px-[13px] tw:text-[14px]/[21px]';
 const SMALL = 'tw:h-8 tw:px-[11px] tw:text-[13px]/[19.5px]';
 
-const TAG =
-  'tw:inline-flex tw:h-6 tw:items-center tw:gap-[5px] tw:rounded-[7px] tw:border tw:px-[9px] tw:text-[12px]/[18px] tw:font-medium tw:whitespace-nowrap';
+const TAG_SHAPE =
+  'tw:inline-flex tw:items-center tw:gap-[5px] tw:rounded-[7px] tw:border tw:px-[9px] tw:text-[12px]/[18px] tw:font-medium tw:whitespace-nowrap';
+const TAG = `${TAG_SHAPE} tw:h-6`;
 
 // The site paints selected text white, which the pale selection colour here would hide.
 const SELECTED_TEXT =
@@ -62,13 +63,16 @@ const ARCHIVED_FRAME =
 export const DESIGN_TEXT =
   'tw:text-[14px]/[21px] tw:normal-nums tw:subpixel-antialiased';
 
+const SMALL_NOTE = 'tw:text-[12px]/[18px] tw:text-article-text-muted';
+const ICON_AND_WORDS = 'tw:flex tw:items-center tw:gap-[5px]';
+
 export const ARTICLE_STYLES = {
   archived: `${ARCHIVED_FRAME} tw:bg-article-comment tw:text-[14px]/[21px] tw:text-article-text`,
   page: `tw:relative tw:flex tw:h-full tw:min-w-0 tw:flex-1 tw:flex-col ${PAGE_FRAME} ${DESIGN_TEXT} tw:text-article-text ${SELECTED_TEXT}`,
   header:
     'tw:flex tw:h-[54px] tw:flex-none tw:items-center tw:gap-2 tw:px-4 tw:max-[1100px]:h-auto tw:max-[1100px]:flex-wrap tw:max-[1100px]:px-3.5 tw:max-[1100px]:py-2.5',
   crumb: `tw:cursor-pointer tw:rounded-md tw:px-[7px] tw:py-[5px] tw:text-[13px]/[19.5px] tw:whitespace-nowrap ${CRUMB_COLORS} ${FOCUS}`,
-  meta: 'tw:text-[12px]/[18px] tw:text-article-text-muted',
+  meta: SMALL_NOTE,
   picker:
     'tw:flex tw:min-w-[220px] tw:cursor-pointer tw:items-center tw:justify-between tw:gap-3',
   select: `tw:h-9 tw:rounded-lg tw:border tw:border-article-line tw:bg-article-page tw:px-2 tw:text-[14px] tw:font-medium tw:text-article-text ${FOCUS}`,
@@ -163,11 +167,19 @@ export const ARTICLE_DIALOG = {
   actions: 'tw:flex tw:justify-end tw:gap-2.5',
 } as const;
 
+const TAG_APPROVED =
+  'tw:border-article-added-line tw:bg-article-added tw:text-article-added-text';
+const TAG_INFO =
+  'tw:border-transparent tw:bg-article-tint tw:text-article-brand';
+const TAG_GONE =
+  'tw:border-article-line tw:bg-article-inset tw:text-article-text-muted';
+
 export const ARTICLE_TAG = {
-  approved: `${TAG} tw:border-article-added-line tw:bg-article-added tw:text-article-added-text`,
-  info: `${TAG} tw:border-transparent tw:bg-article-tint tw:text-article-brand`,
+  approved: `${TAG} ${TAG_APPROVED}`,
+  info: `${TAG} ${TAG_INFO}`,
   waiting: `${TAG} tw:border-article-comment-line/40 tw:bg-article-comment tw:text-article-text`,
-  failed: `${TAG} tw:border-article-line tw:bg-article-inset tw:text-article-text-muted`,
+  failed: `${TAG} ${TAG_GONE}`,
+  warning: `${TAG} tw:border-transparent tw:bg-article-comment tw:text-article-comment-line`,
   agent:
     'tw:inline-flex tw:h-5 tw:items-center tw:rounded-[7px] tw:bg-article-tint tw:px-[7px] tw:text-[11px]/[16.5px] tw:font-medium tw:whitespace-nowrap tw:text-article-brand',
 } as const;
@@ -245,6 +257,8 @@ export const ARTICLE_BODY = [
   // A column keeps the margins of neighbouring blocks from collapsing into one.
   'tw:flex tw:flex-col tw:text-[16px]/[1.7] tw:text-article-text-secondary tw:caret-article-selected tw:outline-none tw:wrap-anywhere',
   'tw:[&_p]:relative tw:[&_p]:min-h-[27px] tw:[&>p]:py-px',
+  // The editor's grey for a selected block would show around these. Their own border says it.
+  'tw:[&_.node-catalogItem]:bg-transparent!',
   'tw:[&_:is(h1,h2,h3,h4,h5,h6)]:relative',
   'tw:[&_:is(h1,h2)]:mt-[25px] tw:[&_:is(h1,h2)]:mb-[7px] tw:[&_:is(h1,h2)]:text-[21px]/[1.35] tw:[&_:is(h1,h2)]:font-semibold',
   'tw:[&_:is(h1,h2)]:tracking-[-0.01em] tw:[&_:is(h1,h2)]:text-article-text',
@@ -460,29 +474,100 @@ export const BLOCK_MENU_STYLES = {
 } as const;
 
 const CARD_FRAME =
-  'tw:my-2.5 tw:rounded-xl tw:border tw:border-article-line tw:bg-article-panel tw:text-[14px]/[21px] tw:text-article-text';
+  'tw:in-[.ProseMirror-selectednode]:border-article-selected tw:relative tw:rounded-xl tw:border tw:border-article-line tw:bg-article-panel ' +
+  'tw:px-4 tw:py-3.5 tw:text-[14px]/[21px] tw:text-article-text';
 
-const CARD_ICON =
-  'tw:flex tw:size-[34px] tw:flex-none tw:items-center tw:justify-center tw:rounded-lg';
+const TAG_BESIDE_NAME = `${TAG_SHAPE} tw:h-[21px]`;
+const CARD_NAME = 'tw:font-semibold tw:wrap-anywhere';
+
+const CARD_NOTE =
+  'tw:flex tw:min-h-[46px] tw:w-full tw:items-center tw:gap-[11px] tw:rounded-[10px] tw:bg-article-panel tw:px-[15px] tw:text-left tw:text-[15px]/[22.5px] tw:text-article-text-muted';
+
+const CARD_TOOLS = 'tw:flex tw:rounded-lg tw:bg-article-panel';
+const SHOWN_IN_USE =
+  'tw:opacity-0 tw:transition-opacity tw:duration-[120ms] tw:motion-reduce:transition-none tw:group-hover/item:opacity-100 tw:focus-within:opacity-100 tw:[@media(hover:none)]:opacity-100';
 
 /** Something from the catalog, inside an article. */
 export const CATALOG_CARD = {
-  frame: `${CARD_FRAME} tw:flex tw:flex-wrap tw:items-center tw:gap-[13px] tw:px-4 tw:py-[13px]`,
-  icon: `${CARD_ICON} tw:bg-article-tint tw:text-article-brand`,
-  iconMuted: `${CARD_ICON} tw:bg-article-inset tw:text-article-text-muted`,
-  words: 'tw:min-w-0 tw:flex-[1_1_200px]',
-  name: 'tw:block tw:font-semibold tw:wrap-anywhere tw:text-article-text',
-  nameMuted:
-    'tw:block tw:font-semibold tw:wrap-anywhere tw:text-article-text-muted tw:line-through',
-  summary:
-    'tw:text-[13px]/[19.5px] tw:wrap-anywhere tw:text-article-text-muted',
-  search: 'tw:w-[260px] tw:max-w-full',
-  lineageFrame: `${CARD_FRAME} tw:px-[15px] tw:py-[13px]`,
-  lineageLabel: 'tw:mb-[9px] tw:text-[12px]/[18px] tw:text-article-text-muted',
+  block: 'tw:group/item tw:relative tw:my-[9px]',
+  note: CARD_NOTE,
+  noteButton: `${CARD_NOTE} tw:cursor-pointer tw:hover:bg-article-raised tw:hover:text-article-text-secondary ${FOCUS}`,
+  frame: CARD_FRAME,
+  row: 'tw:flex tw:items-start tw:gap-[13px]',
+  icon: 'tw:flex tw:size-[34px] tw:flex-none tw:items-center tw:justify-center tw:rounded-lg tw:bg-article-tint tw:text-article-brand',
+  words: 'tw:min-w-0 tw:flex-1',
+  title: 'tw:flex tw:flex-wrap tw:items-center tw:gap-2',
+  name: `${CARD_NAME} tw:text-article-text`,
+  nameGone: `${CARD_NAME} tw:text-article-text-muted tw:line-through`,
+  approved: `${TAG_BESIDE_NAME} ${TAG_APPROVED}`,
+  info: `${TAG_BESIDE_NAME} ${TAG_INFO}`,
+  gone: `${TAG_BESIDE_NAME} ${TAG_GONE}`,
+  place: 'tw:text-[13px]/[19.5px] tw:wrap-anywhere tw:text-article-text-muted',
+  description:
+    'tw:mt-[5px] tw:line-clamp-3 tw:text-[14px]/[21px] tw:wrap-anywhere tw:text-article-text-secondary',
+  facts:
+    'tw:mt-[9px] tw:flex tw:flex-wrap tw:items-center tw:gap-x-3.5 tw:gap-y-[7px] tw:text-[13px]/[19.5px] tw:text-article-text-secondary',
+  owner: 'tw:flex tw:items-center tw:gap-1.5',
+  team: 'tw:flex tw:size-5 tw:flex-none tw:items-center tw:justify-center tw:rounded-full tw:text-[9px] tw:font-semibold tw:text-white',
+  tier: [
+    'tw:inline-flex tw:min-h-[23px] tw:items-center tw:gap-1.5 tw:rounded-[7px] tw:border',
+    'tw:border-article-line tw:bg-article-inset tw:px-[7px] tw:text-[12px]/[18px] tw:font-medium tw:text-article-text-secondary',
+  ].join(' '),
+  certified: ICON_AND_WORDS,
+  tools: `${CARD_TOOLS} ${SHOWN_IN_USE} tw:absolute tw:right-[9px] tw:bottom-2`,
+  toolsInRow: `${CARD_TOOLS} ${SHOWN_IN_USE} tw:-my-[5px] tw:ml-auto`,
+  lineageOf: 'tw:mb-2.5 tw:flex tw:items-center tw:gap-2 tw:text-[14px]/[21px]',
+  lineageLabel: SMALL_NOTE,
   lineage: 'tw:flex tw:flex-wrap tw:items-center tw:gap-[9px]',
   arrow: 'tw:flex-none',
-  step: 'tw:flex tw:min-w-0 tw:flex-[1_1_150px] tw:items-center tw:gap-2 tw:rounded-[9px] tw:border tw:border-article-line tw:bg-article-inset tw:px-[11px] tw:py-[9px]',
+  step: [
+    'tw:flex tw:min-w-0 tw:flex-[1_1_150px] tw:items-center tw:gap-2',
+    'tw:rounded-[9px] tw:border tw:border-article-line tw:bg-article-inset tw:px-[11px] tw:py-[9px]',
+  ].join(' '),
   stepName: 'tw:text-[13px]/[19.5px] tw:font-medium tw:wrap-anywhere',
+} as const;
+
+const PICKER_ROW =
+  'tw:flex tw:min-h-[50px] tw:w-full tw:cursor-pointer tw:items-center tw:gap-[11px] tw:rounded-[9px] tw:px-[11px] tw:py-1.5 tw:text-left';
+const PICKER_TAB =
+  'tw:inline-flex tw:h-8 tw:flex-none tw:cursor-pointer tw:items-center tw:rounded-[7px] tw:px-[11px] tw:text-[14px]/[21px] tw:font-medium tw:whitespace-nowrap';
+
+/** Choosing what a catalog block shows, inside the block itself. */
+export const CATALOG_PICKER = {
+  frame: 'tw:relative tw:z-45 tw:text-article-text',
+  field:
+    'tw:flex tw:h-[46px] tw:items-center tw:gap-[11px] tw:rounded-[10px] tw:border tw:border-article-selected tw:bg-article-panel tw:pr-[13px] tw:pl-[15px] tw:text-article-text-muted',
+  input: [
+    'tw:h-full tw:min-w-0 tw:flex-1 tw:border-0 tw:bg-transparent',
+    'tw:p-0 tw:text-[15px] tw:text-article-text tw:outline-none tw:placeholder:text-article-text-muted',
+  ].join(' '),
+  key: [
+    'tw:inline-flex tw:h-5 tw:min-w-[26px] tw:flex-none tw:items-center tw:justify-center',
+    'tw:rounded-md tw:border tw:border-article-line tw:px-1.5 tw:text-[11px] tw:font-medium tw:text-article-text-secondary',
+  ].join(' '),
+  menu: 'tw:absolute tw:inset-x-0 tw:top-[52px] tw:overflow-hidden tw:rounded-xl tw:border tw:border-article-line tw:bg-article-panel tw:shadow-article',
+  tabs: 'tw:flex tw:items-center tw:gap-1.5 tw:border-b tw:border-article-line tw:px-2 tw:py-[7px]',
+  tabList:
+    'tw:flex tw:min-w-0 tw:flex-1 tw:gap-1.5 tw:overflow-x-auto tw:[scrollbar-width:none]',
+  tab: `${PICKER_TAB} tw:text-article-text-secondary tw:hover:bg-article-raised`,
+  tabOn: `${PICKER_TAB} tw:bg-article-line tw:text-article-text`,
+  switch:
+    'tw:flex tw:flex-none tw:items-center tw:gap-[7px] tw:pl-2 tw:text-[13px]/[19.5px] tw:text-article-text-muted',
+  list: 'tw:max-h-[308px] tw:overflow-y-auto tw:px-1.5 tw:pb-[7px] tw:[scrollbar-width:thin]',
+  group:
+    'tw:px-2.5 tw:pt-[9px] tw:pb-1 tw:text-[13px]/[19.5px] tw:font-medium tw:text-article-text-muted',
+  row: PICKER_ROW,
+  rowOn: `${PICKER_ROW} tw:bg-article-picked`,
+  rowIcon:
+    'tw:flex tw:size-[29px] tw:flex-none tw:items-center tw:justify-center tw:rounded-md tw:bg-article-tint tw:text-article-brand',
+  rowName:
+    'tw:flex tw:min-w-0 tw:items-center tw:gap-2 tw:text-[14px]/5 tw:font-medium',
+  match: 'tw:text-article-brand',
+  chip: 'tw:flex-none tw:rounded-[5px] tw:bg-article-inset tw:px-1.5 tw:text-[12px]/[18px] tw:font-medium tw:text-article-text-secondary',
+  detail:
+    'tw:block tw:truncate tw:text-[13px]/[18px] tw:text-article-text-muted',
+  value: 'tw:flex-none tw:text-[14px]/[21px] tw:font-medium',
+  note: 'tw:px-[11px] tw:py-[18px] tw:text-[12px]/[18px] tw:text-article-text-muted',
 } as const;
 
 const IMAGE_AREA =
@@ -550,7 +635,7 @@ export const HISTORY_STYLES = {
   read: `${ARTICLE_TAG.approved} tw:h-[21px]! tw:text-[11px]!`,
   summary:
     'tw:mt-0.5 tw:block tw:text-[14px]/[21px] tw:text-article-text-secondary',
-  author: 'tw:text-[12px]/[18px] tw:text-article-text-muted',
+  author: SMALL_NOTE,
   /** A change that is not of the text. */
   details:
     'tw:px-[13px] tw:py-[7px] tw:text-[12px]/[18px] tw:text-article-text-muted',

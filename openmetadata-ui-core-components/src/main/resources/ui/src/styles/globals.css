@@ -906,6 +906,7 @@
   --color-article-page: var(--color-article-page, #ffffff);
   --color-article-panel: var(--color-article-panel, #ffffff);
   --color-article-raised: var(--color-article-raised, #fafafa);
+  --color-article-picked: var(--color-article-picked, #f0f2f5);
   --color-article-inset: var(--color-article-inset, #f5f5f5);
   --color-article-code: var(--color-article-code, #f0f1f3);
   --color-article-line: var(--color-article-line, #d5d7da);
@@ -1439,6 +1440,7 @@
     --color-article-page: #23262e;
     --color-article-panel: #2b2f39;
     --color-article-raised: #343945;
+    --color-article-picked: #343945;
     --color-article-inset: #1a1c22;
     --color-article-code: #14161b;
     --color-article-line: #414651;
@@ -1716,6 +1718,7 @@
     --tw-color-article-page: var(--color-article-page);
     --tw-color-article-panel: var(--color-article-panel);
     --tw-color-article-raised: var(--color-article-raised);
+    --tw-color-article-picked: var(--color-article-picked);
     --tw-color-article-inset: var(--color-article-inset);
     --tw-color-article-code: var(--color-article-code);
     --tw-color-article-line: var(--color-article-line);

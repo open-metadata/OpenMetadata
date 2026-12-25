@@ -58,6 +58,33 @@ describe('readMarkdownFile', () => {
 });
 
 describe('toDocumentHtml', () => {
+  it.each([
+    [
+      'a link hidden in an entity link',
+      '<a title="<#E::a" href="javascript:alert(1)" y=">">go</a>',
+    ],
+    [
+      'a form hidden in an entity link',
+      '<form title="<#E::a" action="javascript:alert(1)" y=">"><button>go</button></form>',
+    ],
+    [
+      'a form that posts elsewhere',
+      '<form action="https://example.com"><input type="password" name="p"><button>Sign in</button></form>',
+    ],
+    ['a style sheet', '<p>x</p><style>body{display:none}</style>'],
+    [
+      'an element laid over the app',
+      '<div style="position:fixed" class="tw:fixed tw:inset-0" id="root">x</div>',
+    ],
+  ])('leaves out %s', (_, html) => {
+    const file = render(toDocumentHtml(html));
+
+    expect(
+      file.querySelector('form, button, input, style, [style], [class], [id]')
+    ).toBeNull();
+    expect(file.innerHTML).not.toContain('javascript:');
+  });
+
   it('opens links in a tab of their own', () => {
     const link = render(
       toDocumentHtml('<a href="./other.md">Other</a>')

@@ -14,6 +14,7 @@
 import { mergeAttributes, Node } from '@tiptap/core';
 import { ReactNodeViewRenderer } from '@tiptap/react';
 import { CATALOG_KINDS } from './catalogItem.types';
+import { isAssetType } from './catalogItem.utils';
 import CatalogItemView from './CatalogItemView';
 
 export type RuleLevel = 'must' | 'never' | 'should';
@@ -120,14 +121,29 @@ export const VerifiedQuery = Node.create({
   },
 });
 
+export interface CatalogItemStorage {
+  /** A block is being added, whose picker opens at once. */
+  isAdding: boolean;
+}
+
+declare module '@tiptap/core' {
+  interface Storage {
+    catalogItem: CatalogItemStorage;
+  }
+}
+
 /**
- * Something from the catalog, shown as it is now. Only its kind and id are stored: a name in the
+ * Something from the catalog, shown as it is now. Only its kinds and id are stored: a name in the
  * text would reach people who may not open the item, through history, search and exports.
  */
 export const CatalogItem = Node.create({
   name: 'catalogItem',
   group: 'block',
   atom: true,
+
+  addStorage(): CatalogItemStorage {
+    return { isAdding: false };
+  },
 
   addAttributes() {
     return {
@@ -142,6 +158,14 @@ export const CatalogItem = Node.create({
         default: null,
         parseHTML: ({ dataset }) => dataset.id ?? null,
         renderHTML: ({ id }) => (id ? { 'data-id': id } : {}),
+      },
+      // Unset for a table, which was all a block could show at first.
+      assetType: {
+        default: null,
+        parseHTML: ({ dataset: { assetType } }) =>
+          isAssetType(assetType) ? assetType : null,
+        renderHTML: ({ assetType }) =>
+          assetType ? { 'data-asset-type': assetType } : {},
       },
     };
   },
@@ -158,6 +182,11 @@ export const CatalogItem = Node.create({
   },
 
   addNodeView() {
-    return ReactNodeViewRenderer(CatalogItemView);
+    return ReactNodeViewRenderer(CatalogItemView, {
+      // The search field and the buttons are used with their own keys and clicks.
+      stopEvent: ({ event: { target } }) =>
+        target instanceof Element &&
+        Boolean(target.closest('a, button, [data-catalog-picker]')),
+    });
   },
 });

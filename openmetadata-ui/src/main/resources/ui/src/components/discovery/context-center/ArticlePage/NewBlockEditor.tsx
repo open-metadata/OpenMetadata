@@ -14,6 +14,7 @@ import { EditorContent } from '@tiptap/react';
 import { FC, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EDITOR_OPTIONS } from '../../../../constants/BlockEditor.constants';
+import { CatalogPickerContext } from '../../../BlockEditor/Extensions/ArticleBlocks/catalogPicker.context';
 import { useCustomEditor } from '../../../BlockEditor/hooks/useCustomEditor';
 import { ARTICLE_INPUT_RULES, getArticleExtensions } from './articleExtensions';
 import {
@@ -32,6 +33,9 @@ interface NewBlockEditorProps {
   onChange: (written: string) => void;
   onSubmit: () => Promise<boolean>;
 }
+
+/** Whoever writes a block chooses what it shows. */
+const PICKING = { canPick: true, linkedIds: [] };
 
 /** What a key does to the whole block: Mod-Enter suggests it; Escape, or Backspace in an empty one, closes it. */
 const getKeyAction = (
@@ -125,7 +129,9 @@ const NewBlockEditor: FC<NewBlockEditorProps> = ({
       className={SUGGESTED_BLOCK.new}
       data-testid="new-block"
       ref={frameRef}>
-      <EditorContent editor={editor} />
+      <CatalogPickerContext.Provider value={PICKING}>
+        <EditorContent editor={editor} />
+      </CatalogPickerContext.Provider>
       {editor && <SlashMenu documentRef={frameRef} editor={editor} />}
       <div className={SUGGESTED_BLOCK.actions}>
         <button

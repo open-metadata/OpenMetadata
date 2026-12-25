@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.openmetadata.service.authoring.CatalogItems;
 import org.owasp.html.HtmlPolicyBuilder;
 import org.owasp.html.PolicyFactory;
 
@@ -119,6 +120,9 @@ public final class DescriptionSanitizer {
           .onElements("div")
           .allowAttributes("data-kind")
           .matching(false, "table", "metric", "term", "lineage", "quality")
+          .onElements("div")
+          .allowAttributes("data-asset-type")
+          .matching(false, CatalogItems.ASSET_TYPES)
           .onElements("div")
           // To-do lists, which are plain bullets without these
           .allowAttributes("data-type")

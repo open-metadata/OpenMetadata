@@ -15,22 +15,24 @@ import { useQueries } from '@tanstack/react-query';
 import { Node } from '@tiptap/pm/model';
 import { uniqBy } from 'lodash';
 import { useEffect, useMemo, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 import { getCatalogItemId } from '../../../../rest/catalogItemAPI';
 import { CatalogItemFacts } from '../../../BlockEditor/Extensions/ArticleBlocks/catalogItem.types';
-import { getCatalogItemQuery } from '../../../BlockEditor/Extensions/ArticleBlocks/catalogItem.utils';
+import {
+  getCatalogItemQuery,
+  getItemPath,
+  getItemType,
+} from '../../../BlockEditor/Extensions/ArticleBlocks/catalogItem.utils';
 import { CatalogName, CatalogReference } from './articleMarkdown.types';
 import { findCatalogItems } from './catalogBlocks.utils';
-import { toNamed } from './readMarkdown.utils';
 
 /** How long someone stops typing before a name is looked up. */
 const LOOKUP_DELAY = 400;
 
-const toKey = ({ kind, fqn }: CatalogReference) => `${toNamed(kind)} ${fqn}`;
+const toKey = (reference: CatalogReference) =>
+  `${getItemType(reference)} ${reference.fqn}`;
 
 /** The names of the items an article shows, and the items behind names someone typed. */
 export const useCatalogNames = (doc?: Node) => {
-  const { t } = useTranslation();
   const [wanted, setWanted] = useState<CatalogReference[]>([]);
   const [asked, setAsked] = useState<CatalogReference[]>([]);
   const items = useMemo(() => findCatalogItems(doc), [doc]);
@@ -42,7 +44,7 @@ export const useCatalogNames = (doc?: Node) => {
   }, [wanted]);
 
   const shown = useQueries({
-    queries: items.map(({ kind, id }) => getCatalogItemQuery(kind, id, t)),
+    queries: items.map(getCatalogItemQuery),
     combine: (results) => ({
       names: results.map(
         ({ data }) => (data as CatalogItemFacts | undefined)?.fqn
@@ -50,9 +52,10 @@ export const useCatalogNames = (doc?: Node) => {
     }),
   });
   const found = useQueries({
-    queries: asked.map(({ kind, fqn }) => ({
-      queryKey: ['catalogItemId', toNamed(kind), fqn],
-      queryFn: () => getCatalogItemId(toNamed(kind), fqn),
+    queries: asked.map((reference) => ({
+      queryKey: ['catalogItemId', getItemType(reference), reference.fqn],
+      queryFn: () =>
+        getCatalogItemId(getItemPath(getItemType(reference)), reference.fqn),
       retry: false,
     })),
     combine: (results) => ({

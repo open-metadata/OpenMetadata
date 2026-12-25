@@ -23,24 +23,25 @@ const schema = getSchema([
     addAttributes: () => ({
       kind: { default: 'table' },
       id: { default: null },
+      assetType: { default: null },
     }),
   }),
 ]);
-const block = (kind: string, id: string | null) =>
-  schema.node('catalogItem', { kind, id });
+const block = (kind: string, id: string | null, assetType?: string) =>
+  schema.node('catalogItem', { kind, id, assetType: assetType ?? null });
 
 describe('findCatalogItems', () => {
   it('names each item once, where it first stands', () => {
     const doc = schema.node('doc', null, [
-      block('table', 't1'),
+      block('table', 't1', 'dashboard'),
       schema.node('paragraph'),
       block('metric', 'm1'),
       block('table', 't1'),
     ]);
 
     expect(findCatalogItems(doc)).toEqual([
-      { kind: 'table', id: 't1', position: 0 },
-      { kind: 'metric', id: 'm1', position: 3 },
+      { kind: 'table', id: 't1', assetType: 'dashboard', position: 0 },
+      { kind: 'metric', id: 'm1', assetType: null, position: 3 },
     ]);
   });
 

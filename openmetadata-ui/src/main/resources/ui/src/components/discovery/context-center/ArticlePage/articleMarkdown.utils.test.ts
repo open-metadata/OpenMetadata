@@ -13,6 +13,7 @@
 
 import { getSchema } from '@tiptap/core';
 import { DOMParser as BlockParser, Node } from '@tiptap/pm/model';
+import { EntityType } from '../../../../enums/entity.enum';
 import { getArticleExtensions } from './articleExtensions';
 import { CatalogName } from './articleMarkdown.types';
 import { createMarkdownReader } from './readMarkdown.utils';
@@ -22,6 +23,13 @@ const schema = getSchema(getArticleExtensions(((key: string) => key) as never));
 const names: CatalogName[] = [
   { kind: 'metric', id: 'm1', fqn: 'late_rate' },
   { kind: 'table', id: 't1', fqn: 'svc."a.b".loans' },
+  { kind: 'table', id: 'd1', assetType: EntityType.DASHBOARD, fqn: 'bi.risk' },
+  {
+    kind: 'table',
+    id: 'a1',
+    assetType: EntityType.AI_APPLICATION,
+    fqn: 'Assistant',
+  },
 ];
 const context = { schema, names, images: new Map() };
 const read = createMarkdownReader(context);
@@ -104,6 +112,21 @@ const BLOCKS: [string, string, string][] = [
     'lineage of an item with quotes in its name',
     '<div data-type="catalog-item" data-kind="lineage" data-id="t1"></div>',
     '::lineage{fqn="svc.\\"a.b\\".loans"}',
+  ],
+  [
+    'data asset that is not a table',
+    '<div data-type="catalog-item" data-kind="table" data-asset-type="aiApplication" data-id="a1"></div>',
+    '::aiApplication{fqn="Assistant"}',
+  ],
+  [
+    'lineage of something that is not a table',
+    '<div data-type="catalog-item" data-kind="lineage" data-asset-type="dashboard" data-id="d1"></div>',
+    '::lineage{type="dashboard" fqn="bi.risk"}',
+  ],
+  [
+    'data asset the reader may not open',
+    '<div data-type="catalog-item" data-kind="table" data-asset-type="dashboard" data-id="secret"></div>',
+    '::dashboard{id="secret"}',
   ],
   [
     'item the reader may not open',
@@ -243,7 +266,7 @@ describe('Markdown that cannot be read', () => {
       'a\n\n::table{fqn="nope"}',
       { line: 3, problem: 'not-in-catalog', name: 'nope' },
     ],
-    ['::chart{fqn="a"}', { line: 1, problem: 'unknown-block', name: 'chart' }],
+    ['::graph{fqn="a"}', { line: 1, problem: 'unknown-block', name: 'graph' }],
     [
       'a\n\n:::rule{level="must"}\nText',
       { line: 3, problem: 'not-closed', name: 'rule' },

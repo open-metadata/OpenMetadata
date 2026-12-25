@@ -14,10 +14,16 @@
 import { DOMParser as BlockParser, Node, Schema } from '@tiptap/pm/model';
 import { escape } from 'lodash';
 import { Marked, RendererExtension, Token, Tokens } from 'marked';
+import { EntityType } from '../../../../enums/entity.enum';
 import {
   CATALOG_KINDS,
+  CatalogItemKey,
   CatalogKind,
 } from '../../../BlockEditor/Extensions/ArticleBlocks/catalogItem.types';
+import {
+  getItemType,
+  isAssetType,
+} from '../../../BlockEditor/Extensions/ArticleBlocks/catalogItem.utils';
 import {
   CatalogName,
   CatalogReference,
@@ -49,7 +55,8 @@ interface ContainerToken extends Tokens.Generic {
 const FRONT_MATTER = /^---\n(?:[\s\S]*?\n)?---[ \t]*(?:\n|$)/;
 const CONTAINER =
   /^(:{3,})(rule|agents|details)(?:\[(.*)\])?(?:\{level="(\w+)"\})?[ \t]*\n(?:([\s\S]*?)\n)?\1(?!:)[ \t]*(?:\n+|$)/;
-const ITEM = /^::(\w+)\{(fqn|id)="((?:[^"\\]|\\.)*)"\}[ \t]*(?:\n+|$)/;
+const ITEM =
+  /^::(\w+)\{(?:type="(\w+)" )?(fqn|id)="((?:[^"\\]|\\.)*)"\}[ \t]*(?:\n+|$)/;
 const CALLOUT = /^> ?\[!(\w+)\][ \t]*(?:\n((?:>.*(?:\n|$))*)|$)\n*/;
 // The parser has taken the backslashes out of what follows a fence, so the last quote ends it.
 const QUERY = /^sql verified(?: question="(.*)")?$/;
@@ -72,12 +79,33 @@ const findStart = (pattern: RegExp) => (source: string) => {
 const isCatalogKind = (kind: string): kind is CatalogKind =>
   CATALOG_KINDS.some((known) => known === kind);
 
-/** Lineage, quality and data asset blocks all name a table. */
-export const toNamed = (kind: CatalogKind) =>
-  kind === 'metric' || kind === 'term' ? kind : 'table';
+interface ItemLine {
+  raw: string;
+  item: Omit<CatalogItemKey, 'id'>;
+  by: string;
+  value: string;
+}
+
+/** A table is stored without its type, as every block was at first. */
+const toAssetType = (type?: string) =>
+  isAssetType(type) && type !== EntityType.TABLE ? type : undefined;
+
+/** A line such as `::dashboard{fqn="…"}`, or nothing when it names no kind of item. */
+const readItem = (line: string): ItemLine | undefined => {
+  const [raw = '', name = '', of, by = '', value] = ITEM.exec(line) ?? [];
+  const isLineage = name === 'lineage';
+  let item: ItemLine['item'] | undefined;
+  if (isCatalogKind(name) && (!of || (isLineage && isAssetType(of)))) {
+    item = { kind: name, assetType: toAssetType(of) };
+  } else if (isAssetType(name) && !of) {
+    item = { kind: 'table', assetType: toAssetType(name) };
+  }
+
+  return raw && item ? { raw, item, by, value: unquote(value) } : undefined;
+};
 
 export const isSameItem = (left: CatalogReference, right: CatalogReference) =>
-  left.fqn === right.fqn && toNamed(left.kind) === toNamed(right.kind);
+  left.fqn === right.fqn && getItemType(left) === getItemType(right);
 
 const countLines = (text: string) => text.split('\n').length - 1;
 
@@ -221,25 +249,27 @@ const createParser = ({ names, images }: MarkdownContext) =>
         level: 'block',
         start: findStart(/\n::\w/),
         tokenizer(source) {
-          const [raw, kind = '', by, value] = ITEM.exec(source) ?? [];
-          if (!raw || !isCatalogKind(kind)) {
+          const line = readItem(source);
+          if (!line) {
             return undefined;
           }
-          const fqn = unquote(value);
+          const { raw, item, by, value: fqn } = line;
           const id =
             by === 'id'
               ? fqn
-              : names.find((name) => isSameItem(name, { kind, fqn }))?.id;
+              : names.find((name) => isSameItem(name, { ...item, fqn }))?.id;
 
           // A name that is not known stays as text, so that nothing the person wrote is lost.
           return id !== undefined || !fqn
-            ? { type: 'catalogItem', raw, kind, id }
+            ? { type: 'catalogItem', raw, ...item, id }
             : undefined;
         },
-        renderer: ({ kind, id }) =>
-          `<div data-type="catalog-item" data-kind="${kind}"${
-            id ? ` data-id="${escape(id)}"` : ''
-          }></div>`,
+        renderer: ({ kind, id, assetType }) =>
+          `<div data-type="catalog-item"${toAttributes({
+            'data-kind': kind,
+            ...(id && { 'data-id': id }),
+            ...(assetType && { 'data-asset-type': assetType }),
+          })}></div>`,
       },
       {
         name: 'callout',
@@ -270,9 +300,9 @@ const createParser = ({ names, images }: MarkdownContext) =>
 const findTextErrors = (text: string, line: number): MarkdownError[] =>
   text.split('\n').flatMap((content, index) => {
     const [, colons, name] = /^(:{2,})(\w+)/.exec(content) ?? [];
-    const reference = ITEM.exec(content);
+    const item = readItem(content);
     let problem: MarkdownError['problem'] = 'unknown-block';
-    if (colons === '::' && isCatalogKind(name) && reference) {
+    if (item) {
       problem = 'not-in-catalog';
     } else if (colons?.length > 2 && KNOWN_CONTAINERS.has(name)) {
       problem = 'not-closed';
@@ -283,7 +313,7 @@ const findTextErrors = (text: string, line: number): MarkdownError[] =>
           {
             line: line + index,
             problem,
-            name: problem === 'not-in-catalog' ? unquote(reference?.[3]) : name,
+            name: item?.value ?? name,
           },
         ]
       : [];
@@ -315,10 +345,10 @@ const findErrors = (tokens: Token[], firstLine: number): MarkdownError[] => {
 };
 
 const readReference = (line: string): CatalogReference | undefined => {
-  const [, kind = '', by, value] = ITEM.exec(line) ?? [];
+  const read = readItem(line);
 
-  return by === 'fqn' && value && isCatalogKind(kind)
-    ? { kind, fqn: unquote(value) }
+  return read?.by === 'fqn' && read.value
+    ? { ...read.item, fqn: read.value }
     : undefined;
 };
 
