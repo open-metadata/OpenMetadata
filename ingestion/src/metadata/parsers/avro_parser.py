@@ -246,6 +246,7 @@ def parse_avro_schema(schema: str, cls: type[BaseModel] = FieldModel) -> list[Fi
     try:
         parsed_schema = avroschema.parse(schema)
         if not isinstance(parsed_schema, RecordSchema):
+            logger.warning("Unable to parse the avro schema: top-level schema is not a record")
             return None
         models = [
             cls(

@@ -846,5 +846,7 @@ class AvroParserTests(TestCase):
         self.assertLess(count_nodes(parsed), 10000)
 
     def test_non_record_top_level_schema_returns_none(self):
-        self.assertIsNone(parse_avro_schema('{"type": "enum", "name": "Suit", "symbols": ["SPADES"]}'))
+        with self.assertLogs("metadata.Ingestion", level="WARNING") as logs:
+            self.assertIsNone(parse_avro_schema('{"type": "enum", "name": "Suit", "symbols": ["SPADES"]}'))
+        self.assertIn("top-level schema is not a record", logs.output[0])
         self.assertIsNone(parse_avro_schema('"string"'))
