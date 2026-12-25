@@ -36,7 +36,7 @@
          (ADR:2026-12-08-exclusive-integration-tests-run-in-the-serial-lane). -->
     <integrationTests.parallelExcludedGroups>serial,multi-node,rdf,search-cluster,scale,benchmark,load</integrationTests.parallelExcludedGroups>
     <integrationTests.parallelGroups></integrationTests.parallelGroups>
-    <integrationTests.isolatedGroups>serial &amp; !rdf</integrationTests.isolatedGroups>
+    <integrationTests.isolatedGroups>serial &amp; !rdf &amp; !scale</integrationTests.isolatedGroups>
     <integrationTests.multiNodeTests>SessionMultiNodeIT,SessionRedisMultiNodeIT,CredentialRevocationTwoProcessIT,RevokeWaitForPropagationIT,OpsRegenerateBotTokensIT,OpsFernetKeyRotationIT,CsvExportMultiNodeIT,RdfDisabledMarkLifecycleIT,DomainAuthContextTwoProcessIT</integrationTests.multiNodeTests>
     <integrationTests.retryQueueTests>SearchIndexRetryQueueIT</integrationTests.retryQueueTests>
     <integrationTests.enableRdf>false</integrationTests.enableRdf>
@@ -476,7 +476,7 @@
              isolated fork; the rest then run in parallel, which leaves them out through its serial
              exclusion (ADR:2026-12-08-exclusive-integration-tests-run-in-the-serial-lane). -->
         <it.test>*IT</it.test>
-        <integrationTests.isolatedGroups>rdf &amp; serial</integrationTests.isolatedGroups>
+        <integrationTests.isolatedGroups>rdf &amp; serial &amp; !scale</integrationTests.isolatedGroups>
         <integrationTests.parallelGroups>rdf</integrationTests.parallelGroups>
         <integrationTests.parallelExcludedGroups>serial,multi-node,search-cluster,scale,benchmark,load</integrationTests.parallelExcludedGroups>
       </properties>
@@ -550,8 +550,6 @@
                     <exclude>**/CsvExportMultiNodeIT.java</exclude>
                     <exclude>**/SearchIndexRetryQueueIT.java</exclude>
                     <exclude>**/*UIIT.java</exclude>
-                    <exclude>**/tests/search/scale/**</exclude>
-                    <exclude>**/tests/security/scale/**</exclude>
                   </excludes>
                   <!-- excludedGroups must be a direct <configuration> child: nested inside
                        <systemPropertyVariables> it is a no-op (-DexcludedGroups is never read by the
@@ -655,8 +653,6 @@
                     <exclude>**/CsvExportMultiNodeIT.java</exclude>
                     <exclude>**/SearchIndexRetryQueueIT.java</exclude>
                     <exclude>**/*UIIT.java</exclude>
-                    <exclude>**/tests/search/scale/**</exclude>
-                    <exclude>**/tests/security/scale/**</exclude>
                   </excludes>
                   <!-- excludedGroups must be a direct <configuration> child: nested inside
                        <systemPropertyVariables> it is a no-op (-DexcludedGroups is never read by the
@@ -762,8 +758,6 @@
                     <exclude>**/CsvExportMultiNodeIT.java</exclude>
                     <exclude>**/SearchIndexRetryQueueIT.java</exclude>
                     <exclude>**/*UIIT.java</exclude>
-                    <exclude>**/tests/search/scale/**</exclude>
-                    <exclude>**/tests/security/scale/**</exclude>
                   </excludes>
                   <!-- excludedGroups must be a direct <configuration> child: nested inside
                        <systemPropertyVariables> it is a no-op (-DexcludedGroups is never read by the
@@ -868,8 +862,6 @@
                     <exclude>**/CsvExportMultiNodeIT.java</exclude>
                     <exclude>**/SearchIndexRetryQueueIT.java</exclude>
                     <exclude>**/*UIIT.java</exclude>
-                    <exclude>**/tests/search/scale/**</exclude>
-                    <exclude>**/tests/security/scale/**</exclude>
                   </excludes>
                   <!-- excludedGroups must be a direct <configuration> child: nested inside
                        <systemPropertyVariables> it is a no-op (-DexcludedGroups is never read by the
@@ -973,8 +965,6 @@
                     <exclude>**/CsvExportMultiNodeIT.java</exclude>
                     <exclude>**/SearchIndexRetryQueueIT.java</exclude>
                     <exclude>**/*UIIT.java</exclude>
-                    <exclude>**/tests/search/scale/**</exclude>
-                    <exclude>**/tests/security/scale/**</exclude>
                   </excludes>
                   <!-- excludedGroups must be a direct <configuration> child: nested inside
                        <systemPropertyVariables> it is a no-op (-DexcludedGroups is never read by the
@@ -1078,8 +1068,6 @@
                     <exclude>**/CsvExportMultiNodeIT.java</exclude>
                     <exclude>**/SearchIndexRetryQueueIT.java</exclude>
                     <exclude>**/*UIIT.java</exclude>
-                    <exclude>**/tests/search/scale/**</exclude>
-                    <exclude>**/tests/security/scale/**</exclude>
                   </excludes>
                   <!-- excludedGroups must be a direct <configuration> child: nested inside
                        <systemPropertyVariables> it is a no-op (-DexcludedGroups is never read by the
@@ -1201,8 +1189,6 @@
                     <exclude>**/CsvExportMultiNodeIT.java</exclude>
                     <exclude>**/SearchIndexRetryQueueIT.java</exclude>
                     <exclude>**/*UIIT.java</exclude>
-                    <exclude>**/tests/search/scale/**</exclude>
-                    <exclude>**/tests/security/scale/**</exclude>
                   </excludes>
                   <!-- excludedGroups must be a direct <configuration> child: nested inside
                        <systemPropertyVariables> it is a no-op (-DexcludedGroups is never read by the
@@ -1372,8 +1358,6 @@
                     <include>**/*IT.java</include>
                   </includes>
                   <excludes>
-                    <exclude>**/tests/search/scale/**</exclude>
-                    <exclude>**/tests/security/scale/**</exclude>
                     <!-- StaticDatasetSeedIT (@Tag("seed")) and ClusterPurgeIT (@Tag("purge")) carry
                          the search-cluster tag, which keeps them out of the merge queue, but must
                          NEVER run in a normal search-it pass: the former seeds the full bulk cohort,
