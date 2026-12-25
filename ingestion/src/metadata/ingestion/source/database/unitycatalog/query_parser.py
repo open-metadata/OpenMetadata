@@ -39,8 +39,6 @@ class UnityCatalogQueryParserSource(DatabricksQueryParserSource, QueryParserSour
     from DatabricksQueryParserSource
     """
 
-    filters: str
-
     def _init_super(
         self,
         config: WorkflowSource,

@@ -72,27 +72,12 @@ $$note
 Der Zugriff auf die Tabellen in `system.access` ist standardmäßig eingeschränkt. Diese Berechtigungen muss ein **Kontoadministrator** in der Kontokonsole von Databricks vergeben. Administratoren eines Arbeitsbereichs können keinen Zugriff auf Systemtabellen gewähren.
 $$
 
-Damit zu jeder Lineage-Verbindung auch das SQL angezeigt wird, das sie erzeugt hat, erteilen Sie Zugriff auf den Abfrageverlauf:
+### Usage
 
-```sql
-GRANT USE CATALOG ON CATALOG system TO '<user_or_service_principal>';
-GRANT USE SCHEMA ON SCHEMA system.query TO '<user_or_service_principal>';
-GRANT SELECT ON TABLE system.query.history TO '<user_or_service_principal>';
-```
+Die Verwendung wird aus den Lese- und Schreibereignissen in `system.access.table_lineage` gezählt und braucht daher nur die oben genannte Lineage-Berechtigung. Die Zählung läuft auf Ihrem SQL Warehouse, und an OpenMetadata wird nur die Anzahl der Lese- und Schreibvorgänge pro Tabelle und Tag gesendet. Lese- und Schreibvorgänge des Benutzers oder Dienstprinzipals der Ingestion selbst werden nicht gezählt.
 
 $$note
-Die SQL-Abfrage einer Verbindung ist die letzte Anweisung, die für dieses Paar aus Quelle und Ziel
-innerhalb des Rückblickzeitraums für Lineage aufgezeichnet wurde. Eine einzelne Anweisung erklärt daher
-möglicherweise nicht jede Spaltenzuordnung der Verbindung. Databricks zeichnet die Anweisung nur für Abfragen auf,
-die auf einem SQL Warehouse laufen, und ihr Text kann je nach Zugriffsrechten des Prinzipals
-und den Verschlüsselungseinstellungen des Arbeitsbereichs leer oder `<REDACTED>` sein. Lineage wird immer erfasst.
-Kann der Abfrageverlauf nicht gelesen werden, wird sie ohne SQL erfasst und eine Meldung protokolliert.
-$$
-
-### Usage & Lineage
-
-$$note
-Für die Verwendungsdetails der Abfragen brauchen Sie ein Databricks-Premium-Konto, weil diese Informationen über die History-API Ihres SQL Warehouse abgerufen werden.
+Abfragetext wird nie gelesen: `system.query.history` wird nicht verwendet und braucht keine Berechtigung. Der Tab „Queries“, häufig verknüpfte Tabellen und Abfragekosten werden für diesen Connector nicht befüllt.
 $$
 
 ### Profiler & Data Quality

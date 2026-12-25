@@ -13,6 +13,7 @@ Databricks Query parser module
 """
 
 from abc import ABC
+from collections.abc import Iterator
 
 from metadata.generated.schema.entity.services.connections.database.databricksConnection import (
     DatabricksConnection,
@@ -20,6 +21,7 @@ from metadata.generated.schema.entity.services.connections.database.databricksCo
 from metadata.generated.schema.metadataIngestion.workflow import (
     Source as WorkflowSource,
 )
+from metadata.generated.schema.type.tableQuery import TableQuery
 from metadata.ingestion.api.steps import InvalidSourceException
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.database.query_parser_source import QueryParserSource
@@ -33,8 +35,6 @@ class DatabricksQueryParserSource(QueryParserSource, ABC):
     Databricks base for Usage and Lineage
     """
 
-    filters: str
-
     @classmethod
     def create(cls, config_dict, metadata: OpenMetadata, pipeline_name: str | None = None):
         """Create class instance"""
@@ -44,16 +44,15 @@ class DatabricksQueryParserSource(QueryParserSource, ABC):
             raise InvalidSourceException(f"Expected DatabricksConnection, but got {connection}")
         return cls(config, metadata)
 
-    def get_sql_statement(self, start_time, end_time):
+    def get_table_query(self) -> Iterator[TableQuery]:
         """
-        returns sql statement to fetch query logs.
-
-        Override if we have specific parameters
+        Query text must not leave the customer's Databricks workspace, so neither
+        system.query.history nor a query log file is read: query lineage produces
+        nothing. View lineage is unaffected, and usage is counted from the lineage
+        system table instead (see DatabricksUsageSource).
         """
-        return self.sql_stmt.format(
-            start_time=start_time,
-            end_time=end_time,
-            filters=self.get_filters(),
-            result_limit=self.source_config.resultLimit,  # pyright: ignore[reportAttributeAccessIssue]
-            query_history=self.service_connection.queryHistoryTable,
+        logger.warning(
+            "Query history is not read for %s: query lineage is not available",
+            self.service_connection.type.value,
         )
+        return iter(())

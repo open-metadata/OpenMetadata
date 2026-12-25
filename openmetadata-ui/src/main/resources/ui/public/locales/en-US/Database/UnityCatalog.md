@@ -72,27 +72,12 @@ $$note
 Access to `system.access` tables is restricted by default. These grants must be executed by an **account administrator** in the Databricks account console. Regular workspace admins cannot grant access to system tables.
 $$
 
-To also show the SQL that produced each lineage edge, grant access to the query history:
+### Usage
 
-```sql
-GRANT USE CATALOG ON CATALOG system TO '<user_or_service_principal>';
-GRANT USE SCHEMA ON SCHEMA system.query TO '<user_or_service_principal>';
-GRANT SELECT ON TABLE system.query.history TO '<user_or_service_principal>';
-```
+Usage is counted from the read and write events in `system.access.table_lineage`, so it needs only the lineage grant above. The count runs on your SQL warehouse, and only the number of reads and writes per table and day is sent to OpenMetadata. Reads and writes by the ingestion's own user or service principal are not counted.
 
 $$note
-The SQL Query of an edge is the latest statement recorded for that source-target pair
-within the lineage lookback window, so a single statement may not explain every column
-mapping of the edge. Databricks only records the statement for queries run on a SQL
-warehouse, and its text can be empty or `<REDACTED>` depending on the principal's access
-and the workspace's encryption settings. Lineage is always ingested; when the query
-history cannot be read, it is ingested without SQL and a message is logged.
-$$
-
-### Usage & Lineage
-
-$$note
-To get Query Usage details, you need a Databricks Premium account, since we will be extracting this information from your SQL Warehouse's history API.
+Query text is never read: `system.query.history` is not used and needs no grant. The Queries tab, frequently joined tables and query cost are not populated for this connector.
 $$
 
 ### Profiler & Data Quality

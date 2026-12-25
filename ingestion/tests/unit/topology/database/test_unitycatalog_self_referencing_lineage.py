@@ -54,7 +54,7 @@ def _edges(source, target: str, upstream_columns: dict[str, dict]):
             str(result.right.edge.fromEntity.id.root),
             str(result.right.edge.toEntity.id.root),
         )
-        for result in source._process_table_lineage(_table(target), target, upstream_columns, {})
+        for result in source._process_table_lineage(_table(target), target, upstream_columns)
     ]
 
 

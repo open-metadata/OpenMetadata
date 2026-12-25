@@ -67,7 +67,6 @@ from metadata.ingestion.source.database.databricks.log_filters import (
 from metadata.ingestion.source.database.databricks.metadata import _quote_identifier
 from metadata.ingestion.source.database.databricks.queries import (
     DATABRICKS_GET_CATALOGS,
-    DATABRICKS_SQL_STATEMENT_TEST,
     TEST_CATALOG_TAGS,
     TEST_COLUMN_LINEAGE,
     TEST_COLUMN_TAGS,
@@ -357,8 +356,8 @@ class DatabricksChecks:
 
     @check(DatabaseStep.GetQueries)
     def get_queries(self) -> Evidence:
-        statement = DATABRICKS_SQL_STATEMENT_TEST.format(query_history=self.service_connection.queryHistoryTable)
-        return run_sql(self._db.client, statement, lambda _: "query history accessible")
+        # Query history is never read, so this step needs only the lineage tables.
+        return run_sql(self._db.client, TEST_TABLE_LINEAGE, lambda _: "lineage tables accessible")
 
     @check(DatabaseStep.GetViewDefinitions)
     def get_view_definitions(self) -> Evidence:
@@ -396,7 +395,7 @@ class DatabricksChecks:
 class DatabricksApiConnection(
     BaseConnection[DatabricksConnectionConfig | UnityCatalogConnectionConfig, DatabricksClient]
 ):
-    """Owns the Databricks REST client (Jobs, query-history, and lineage APIs):
+    """Owns the Databricks REST client (Jobs, SCIM, pipeline and lineage APIs):
     a separate lifetime from the SQL engine, shared by the databricks and Unity
     Catalog sources."""
 

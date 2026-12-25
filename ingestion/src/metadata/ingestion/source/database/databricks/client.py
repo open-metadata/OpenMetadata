@@ -13,11 +13,9 @@ Client to interact with databricks apis
 """
 
 import base64
-import json
 import traceback
 from collections import defaultdict
 from collections.abc import Iterable
-from datetime import timedelta
 
 import requests
 from sqlalchemy import text
@@ -41,7 +39,6 @@ from metadata.generated.schema.entity.services.connections.database.unityCatalog
 from metadata.generated.schema.entity.services.connections.pipeline.databricksPipelineConnection import (
     DatabricksPipelineConnection,
 )
-from metadata.ingestion.ometa.client import APIError
 from metadata.ingestion.source.database.databricks.queries import (
     DATABRICKS_GET_COLUMN_LINEAGE,
     DATABRICKS_GET_TABLE_LINEAGE,
@@ -49,14 +46,11 @@ from metadata.ingestion.source.database.databricks.queries import (
 from metadata.ingestion.source.database.databricks.user_agent import (
     get_databricks_user_agent,
 )
-from metadata.utils.constants import QUERY_WITH_DBT, QUERY_WITH_OM_VERSION
-from metadata.utils.helpers import datetime_to_ts
 from metadata.utils.logger import ingestion_logger
 
 logger = ingestion_logger()
 API_TIMEOUT = 10
 PAGE_SIZE = 100
-QUERIES_PATH = "/sql/history/queries"
 API_VERSION = "/api/2.0"
 # 2.2 is the first Jobs API version that can return a job with more than 100 tasks.
 # Earlier versions omit `settings.tasks` for such a job without signalling it.
@@ -89,7 +83,6 @@ class DatabricksClient:
         self.config = config
         base_url, *_ = self.config.hostPort.split(":")
         self.base_url = f"https://{base_url}{API_VERSION}"
-        self.base_query_url = f"{self.base_url}{QUERIES_PATH}"
         self.base_job_url = f"https://{base_url}{JOB_API_VERSION}/jobs"
         self.jobs_list_url = f"{self.base_job_url}/list"
         self.jobs_run_list_url = f"{self.base_job_url}/runs/list"
@@ -181,11 +174,6 @@ class DatabricksClient:
         """
         yield from self._list_scim_resources(SCIM_GROUPS_PATH, filter_expression)
 
-    def test_query_api_access(self) -> None:
-        res = self.client.get(self.base_query_url, headers=self.headers, timeout=self.api_timeout)
-        if res.status_code != 200:
-            raise APIError(res.json)
-
     def test_lineage_query(self) -> None:
         try:
             lookback_days = getattr(self.config, "lineageLookBackDays", 90)
@@ -206,75 +194,6 @@ class DatabricksClient:
                 f"Failed to test lineage queries. Make sure you have access "
                 f"to the tables table_lineage and column_lineage: {exc}"
             )
-
-    def _run_query_paginator(self, data, result, end_time, response):
-        while True:
-            if response:
-                next_page_token = response.get("next_page_token", None)
-                has_next_page = response.get("has_next_page", None)
-                if next_page_token:
-                    data["page_token"] = next_page_token
-                if not has_next_page:
-                    data = {}
-                    break
-            else:
-                break
-
-            if result[-1]["execution_end_time_ms"] <= end_time:
-                response = self.client.get(
-                    self.base_query_url,
-                    data=json.dumps(data),
-                    headers=self.headers,
-                    timeout=self.api_timeout,
-                ).json()
-                yield from response.get("res") or []
-
-    def list_query_history(self, start_date=None, end_date=None) -> list[dict]:
-        """
-        Method returns List the history of queries through SQL warehouses
-        """
-        try:
-            data = {}
-            daydiff = end_date - start_date
-
-            for days in range(daydiff.days):
-                start_time = (start_date + timedelta(days=days),)
-                end_time = (start_date + timedelta(days=days + 1),)
-
-                start_time = datetime_to_ts(start_time[0])
-                end_time = datetime_to_ts(end_time[0])
-
-                if not data:
-                    if start_time and end_time:
-                        data["filter_by"] = {
-                            "query_start_time_range": {
-                                "start_time_ms": start_time,
-                                "end_time_ms": end_time,
-                            }
-                        }
-
-                    response = self.client.get(
-                        self.base_query_url,
-                        data=json.dumps(data),
-                        headers=self.headers,
-                        timeout=self.api_timeout,
-                    ).json()
-
-                    result = response.get("res") or []
-                    data = {}
-
-                yield from result
-                yield from (
-                    self._run_query_paginator(data=data, result=result, end_time=end_time, response=response) or []
-                )
-
-        except Exception as exc:
-            logger.debug(traceback.format_exc())
-            logger.error(exc)
-
-    def is_query_valid(self, row) -> bool:
-        query_text = row.get("query_text")
-        return not (query_text.startswith(QUERY_WITH_DBT) or query_text.startswith(QUERY_WITH_OM_VERSION))  # noqa: PIE810
 
     def _get_json(self, url: str, params: dict) -> dict:
         """

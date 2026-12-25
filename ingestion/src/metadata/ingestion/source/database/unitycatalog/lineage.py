@@ -38,7 +38,6 @@ from metadata.generated.schema.metadataIngestion.databaseServiceQueryLineagePipe
 from metadata.generated.schema.metadataIngestion.workflow import (
     Source as WorkflowSource,
 )
-from metadata.generated.schema.type.basic import SqlQuery
 from metadata.generated.schema.type.entityLineage import (
     ColumnLineage,
     EntitiesEdge,
@@ -71,7 +70,6 @@ from metadata.ingestion.source.database.unitycatalog.path_utils import (
 from metadata.ingestion.source.database.unitycatalog.queries import (
     UNITY_CATALOG_EXTERNAL_TABLES,
     UNITY_CATALOG_NATIVE_LINEAGE_TARGET_BY_PATH,
-    UNITY_CATALOG_QUERY_HISTORY_PROBE,
     native_lineage_target_in_catalog,
     unity_catalog_native_lineage_query,
 )
@@ -208,28 +206,6 @@ class UnitycatalogLineageSource(DatabaseLineageSource):
 
         return set(), normalized_path
 
-    def _probe_query_history(self) -> bool:
-        """
-        Whether `system.query.history` can be joined for the statement that wrote an edge.
-
-        The join needs `statement_id` on the lineage rows and SELECT on the history
-        table, and neither is guaranteed: the column is only populated for statements
-        run on a SQL warehouse, and reading statement text is separately granted. A
-        query that names them both would fail as a whole, taking the lineage with it,
-        so it is analysed once here with nothing to scan.
-        """
-        try:
-            with self.engine.connect() as conn:
-                conn.execute(text(UNITY_CATALOG_QUERY_HISTORY_PROBE))
-        except Exception as exc:
-            logger.info(
-                "system.query.history is not readable, native lineage will be ingested "
-                "without its SQL. Grant SELECT on system.query.history to attach it: %s",
-                exc,
-            )
-            return False
-        return True
-
     @staticmethod
     def _parse_column_pairs(raw_column_pairs: str | None) -> list[tuple[str, str]]:
         """
@@ -262,12 +238,7 @@ class UnitycatalogLineageSource(DatabaseLineageSource):
         complete run.
         """
         query_log_duration = self.source_config.queryLogDuration or 1
-        include_query_history = self._probe_query_history()
-        logger.info(
-            "Reading native lineage from system tables (lookback: %s days, SQL text: %s)",
-            query_log_duration,
-            "yes" if include_query_history else "no",
-        )
+        logger.info("Reading native lineage from system tables (lookback: %s days)", query_log_duration)
         try:
             scopes = self._native_lineage_scopes()
         except Exception as exc:
@@ -281,7 +252,7 @@ class UnitycatalogLineageSource(DatabaseLineageSource):
             )
             return
         for scope, target_filter in scopes:
-            query = unity_catalog_native_lineage_query(query_log_duration, include_query_history, target_filter)
+            query = unity_catalog_native_lineage_query(query_log_duration, target_filter)
             yield from self._read_native_lineage_scope(scope, query)
 
     def _native_lineage_scopes(self) -> list[tuple[str, str]]:
@@ -331,7 +302,6 @@ class UnitycatalogLineageSource(DatabaseLineageSource):
         """
         target: tuple[str | None, str | None] | None = None
         upstream_columns: dict[str, dict[tuple[str, str], None]] = {}
-        upstream_sql: dict[str, str] = {}
         upstream_paths: set[str] = set()
         targets = 0
         emitted = 0
@@ -344,10 +314,10 @@ class UnitycatalogLineageSource(DatabaseLineageSource):
                 row_target = (row.target_table_full_name, row.target_path)
                 if target is not None and row_target != target:
                     targets += 1
-                    for either in self._process_target_lineage(target, upstream_columns, upstream_sql, upstream_paths):
+                    for either in self._process_target_lineage(target, upstream_columns, upstream_paths):
                         emitted += 1
                         yield either
-                    upstream_columns, upstream_sql, upstream_paths = {}, {}, set()
+                    upstream_columns, upstream_paths = {}, set()
                 target = row_target
 
                 source_tables, source_path = self._resolve_lineage_side(row.source_table_full_name, row.source_path)
@@ -356,15 +326,13 @@ class UnitycatalogLineageSource(DatabaseLineageSource):
                     pairs = upstream_columns.setdefault(source_table, {})
                     for column_pair in column_pairs:
                         pairs.setdefault(column_pair, None)
-                    if row.statement_text:
-                        upstream_sql[source_table] = row.statement_text
 
                 if source_path:
                     upstream_paths.add(source_path)
 
             if target is not None:
                 targets += 1
-                for either in self._process_target_lineage(target, upstream_columns, upstream_sql, upstream_paths):
+                for either in self._process_target_lineage(target, upstream_columns, upstream_paths):
                     emitted += 1
                     yield either
 
@@ -383,7 +351,6 @@ class UnitycatalogLineageSource(DatabaseLineageSource):
         self,
         target: tuple[str | None, str | None],
         upstream_columns: dict[str, dict[tuple[str, str], None]],
-        upstream_sql: dict[str, str],
         upstream_paths: set[str],
     ) -> Iterable[Either[AddLineageRequest]]:
         """
@@ -403,7 +370,7 @@ class UnitycatalogLineageSource(DatabaseLineageSource):
                 logger.debug("Unable to find downstream entity: %s", target_table)
                 continue
 
-            yield from self._process_table_lineage(table, target_table, upstream_columns, upstream_sql)
+            yield from self._process_table_lineage(table, target_table, upstream_columns)
 
             yield from self._process_path_lineage(table, target_table, upstream_paths)
 
@@ -691,7 +658,6 @@ class UnitycatalogLineageSource(DatabaseLineageSource):
         table: Table,
         databricks_table_fqn: str,
         upstream_columns: dict[str, dict[tuple[str, str], None]],
-        upstream_sql: dict[str, str],
     ) -> Iterable[Either[AddLineageRequest]]:
         for source_table_full_name in sorted(upstream_columns):
             # A table never derives from itself. The system tables record access rather
@@ -710,9 +676,6 @@ class UnitycatalogLineageSource(DatabaseLineageSource):
                     to_table=table,
                     column_pairs=upstream_columns[source_table_full_name],
                 ) or LineageDetails(source=LineageSource.QueryLineage)
-
-                if sql_query := upstream_sql.get(source_table_full_name):
-                    lineage_details.sqlQuery = SqlQuery(root=sql_query)
 
                 yield Either(
                     right=AddLineageRequest(

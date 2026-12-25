@@ -14,30 +14,6 @@ SQL Queries used during ingestion
 
 import textwrap
 
-DATABRICKS_SQL_STATEMENT = textwrap.dedent(
-    """
-    SELECT
-      statement_type AS query_type,
-      statement_text AS query_text,
-      executed_by AS user_name,
-      start_time AS start_time,
-      null AS database_name,
-      null AS schema_name,
-      end_time AS end_time,
-      total_duration_ms/1000 AS duration
-    from {query_history}
-    WHERE statement_text NOT LIKE '/* {{"app": "OpenMetadata", %%}} */%%'
-    AND statement_text NOT LIKE '/* {{"app": "dbt", %%}} */%%'
-    AND start_time between to_timestamp('{start_time}') and to_timestamp('{end_time}')
-    {filters}
-    LIMIT {result_limit}
-    """
-)
-
-DATABRICKS_SQL_STATEMENT_TEST = """
- SELECT statement_text from  {query_history} LIMIT 1
-"""
-
 DATABRICKS_VIEW_DEFINITIONS = textwrap.dedent(
     """
     select
@@ -92,6 +68,31 @@ DATABRICKS_GET_COLUMN_TAGS = textwrap.dedent(
 )
 
 DATABRICKS_DDL = "SHOW CREATE TABLE {table_name}"
+
+# Reads and writes per table and day, counted inside the workspace so only the counts
+# leave it. One event can span several rows (one per source of a write), hence DISTINCT.
+# Statements of the principal running the ingestion are left out, as its own metadata,
+# profiler and sample reads would otherwise make every table look used.
+# ADR:2026-12-21-databricks-usage-is-counted-from-table-lineage-without-query-text
+DATABRICKS_TABLE_USAGE = textwrap.dedent(
+    """
+    SELECT table_full_name, usage_date, COUNT(DISTINCT event_id) AS usage_count
+    FROM (
+        SELECT source_table_full_name AS table_full_name, event_date AS usage_date, event_id, created_by
+        FROM system.access.table_lineage
+        WHERE event_date >= DATE'{start_date}' AND event_date < DATE'{end_date}'
+            AND source_table_full_name IS NOT NULL
+        UNION ALL
+        SELECT target_table_full_name AS table_full_name, event_date AS usage_date, event_id, created_by
+        FROM system.access.table_lineage
+        WHERE event_date >= DATE'{start_date}' AND event_date < DATE'{end_date}'
+            AND target_table_full_name IS NOT NULL
+    ) AS usage_events
+    WHERE created_by IS DISTINCT FROM current_user()
+    GROUP BY table_full_name, usage_date
+    ORDER BY table_full_name, usage_date
+    """
+)
 
 DATABRICKS_GET_TABLE_LINEAGE = """
 SELECT
