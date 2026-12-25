@@ -20,7 +20,6 @@ import { PortNodeProps } from './PortsLineageView.types';
 
 const PortNode = memo(({ data, id }: PortNodeProps) => {
   const { port, isInputPort, handleId, onPortClick } = data;
-  const { entityType: _, ...portWithoutEntityType } = port;
 
   // The name is a real button so a keyboard user can open the preview; the
   // canvas's onNodeClick covers mouse clicks on the rest of the node.
@@ -56,7 +55,7 @@ const PortNode = memo(({ data, id }: PortNodeProps) => {
       <div className="lineage-node-content">
         <div className="label-container">
           <LineageNodeLabelV1
-            node={{ ...portWithoutEntityType, id, type: port.entityType ?? '' }}
+            node={{ ...port, id, type: port.entityType ?? '' }}
             onEntityClick={onPortClick ? handleNameClick : undefined}
           />
         </div>

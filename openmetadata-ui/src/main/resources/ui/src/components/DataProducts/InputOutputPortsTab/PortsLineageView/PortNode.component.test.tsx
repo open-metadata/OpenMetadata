@@ -13,6 +13,9 @@
 
 import { render } from '@testing-library/react';
 import { Handle, Position } from 'reactflow';
+import { EntityType } from '../../../../enums/entity.enum';
+import { Table } from '../../../../generated/entity/data/table';
+import { getEntityBreadcrumbs } from '../../../../utils/EntityBreadcrumbPureUtils';
 import { SourceType } from '../../../SearchedData/SearchedData.interface';
 import PortNode from './PortNode.component';
 import { PortNodeData, PortNodeProps } from './PortsLineageView.types';
@@ -47,12 +50,31 @@ jest.mock('reactflow', () => ({
 
 // LineageNodeLabelV1 carries the whole entity-lineage stack (breadcrumbs,
 // test-suite summary, lineage store, …). Scope this test to just the handle
-// wiring by stubbing the label out.
+// wiring by stubbing the label out. The stub also captures the `node` prop so
+// the label-contract tests below can assert on the exact shape PortNode hands
+// to LineageNodeLabelV1 without pulling in the real label's dependencies.
+let mockCapturedNode:
+  | {
+      id?: string;
+      type?: string;
+      entityType?: string;
+      name?: string;
+      fullyQualifiedName?: string;
+      serviceType?: string;
+      service?: { name?: string };
+      database?: { name?: string };
+      databaseSchema?: { name?: string };
+      deleted?: boolean;
+    }
+  | undefined;
+
 jest.mock('../../../Entity/EntityLineage/LineageNodeLabelV1', () => ({
   __esModule: true,
-  default: ({ node }: { node: { name?: string } }) => (
-    <div data-testid="lineage-node-label">{node.name ?? 'label'}</div>
-  ),
+  default: ({ node }: { node: { name?: string } }) => {
+    mockCapturedNode = node;
+
+    return <div data-testid="lineage-node-label">{node.name ?? 'label'}</div>;
+  },
 }));
 
 const port: SourceType = {
@@ -60,6 +82,35 @@ const port: SourceType = {
   name: 'consumerTable',
   fullyQualifiedName: 'domain.myDataProduct.consumerTable',
   entityType: 'table',
+} as SourceType;
+
+// A realistic table port carrying the service / database / databaseSchema
+// references that getEntityBreadcrumbs needs to build the full hierarchy
+// (service / database / schema) — the data the real portsView API returns.
+const tablePort: SourceType = {
+  id: 'uuid-table-1',
+  name: 'shop',
+  fullyQualifiedName: 'mysql.shop_db.shop_schema.shop',
+  entityType: 'table',
+  serviceType: 'Mysql',
+  service: {
+    id: 'svc-1',
+    type: 'databaseService',
+    name: 'mysql',
+    fullyQualifiedName: 'mysql',
+  },
+  database: {
+    id: 'db-1',
+    type: 'database',
+    name: 'shop_db',
+    fullyQualifiedName: 'mysql.shop_db',
+  },
+  databaseSchema: {
+    id: 'sch-1',
+    type: 'databaseSchema',
+    name: 'shop_schema',
+    fullyQualifiedName: 'mysql.shop_db.shop_schema',
+  },
 } as SourceType;
 
 // The handle id PortsLineageView computes and threads into the node data is
@@ -83,6 +134,7 @@ const getRenderedHandle = (container: HTMLElement) =>
 describe('PortNode', () => {
   beforeEach(() => {
     handleMock.mockClear();
+    mockCapturedNode = undefined;
   });
 
   it('registers the input-port source Handle with data.handleId (not port.id)', () => {
@@ -192,5 +244,81 @@ describe('PortNode', () => {
     expect(
       container.querySelector(`[data-testid="port-node-${handleId}"]`)
     ).not.toBeNull();
+  });
+
+  it('preserves entityType on the node passed to LineageNodeLabelV1', () => {
+    render(
+      <PortNode
+        {...({
+          data: { ...baseData, isInputPort: true },
+          id: 'node-1',
+        } as PortNodeProps)}
+      />
+    );
+
+    // Regression: PortNode used to strip entityType and remap it into `type`,
+    // but LineageNodeLabelV1 reads `node.entityType` (breadcrumbs, dbt icon,
+    // footer badge). With entityType missing, the label falls back to the
+    // service-only breadcrumb path.
+    expect(mockCapturedNode?.entityType).toBe('table');
+  });
+
+  it('passes the full port (service, database, databaseSchema) to the label', () => {
+    render(
+      <PortNode
+        {...({
+          data: {
+            label: 'shop',
+            port: tablePort,
+            isInputPort: true,
+            handleId: tablePort.fullyQualifiedName as string,
+          },
+          id: 'node-table-1',
+        } as PortNodeProps)}
+      />
+    );
+
+    // The port's hierarchy fields must survive onto the node so the real
+    // LineageNodeLabelV1 can build the full breadcrumb chain.
+    expect(mockCapturedNode).toMatchObject({
+      entityType: 'table',
+      type: 'table',
+      id: 'node-table-1',
+      service: { name: 'mysql' },
+      database: { name: 'shop_db' },
+      databaseSchema: { name: 'shop_schema' },
+      serviceType: 'Mysql',
+    });
+  });
+
+  it('builds the full hierarchy breadcrumb for a table port (service / database / schema)', () => {
+    render(
+      <PortNode
+        {...({
+          data: {
+            label: 'shop',
+            port: tablePort,
+            isInputPort: true,
+            handleId: tablePort.fullyQualifiedName as string,
+          },
+          id: 'node-table-1',
+        } as PortNodeProps)}
+      />
+    );
+
+    // This is the exact call LineageNodeLabelV1 makes. With entityType
+    // preserved, getEntityBreadcrumbs routes to the TABLE builder and emits
+    // all three crumbs. Without it, it falls back to service-only (1 crumb).
+    const crumbs = getEntityBreadcrumbs(
+      mockCapturedNode as unknown as Table,
+      mockCapturedNode?.entityType as EntityType,
+      false
+    ).filter((c) => Boolean(c.name));
+
+    expect(crumbs.map((c) => c.name)).toEqual([
+      'mysql',
+      'shop_db',
+      'shop_schema',
+    ]);
   });
 });
