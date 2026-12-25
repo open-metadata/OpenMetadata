@@ -13,6 +13,7 @@
 Avro parser tests
 """
 
+import json
 from unittest import TestCase
 
 from metadata.parsers.avro_parser import parse_avro_schema
@@ -768,3 +769,78 @@ class AvroParserTests(TestCase):
         self.assertIsNone(
             recur_parsed_schema[0].children[0].children[0].children[0].children[0].children[0].children[0].children
         )
+
+    def test_reused_record_type_keeps_children(self):
+        schema = """
+        {
+            "type": "record",
+            "name": "Root",
+            "fields": [
+                {
+                    "name": "home",
+                    "type": {
+                        "type": "record",
+                        "name": "Address",
+                        "namespace": "a",
+                        "fields": [{"name": "zip", "type": "string"}]
+                    }
+                },
+                {"name": "work", "type": "a.Address"},
+                {"name": "mailing", "type": ["null", "a.Address"]},
+                {"name": "previous", "type": {"type": "array", "items": "a.Address"}},
+                {
+                    "name": "other",
+                    "type": {
+                        "type": "record",
+                        "name": "Address",
+                        "namespace": "b",
+                        "fields": [{"name": "city", "type": "string"}]
+                    }
+                }
+            ]
+        }
+        """
+        parsed = parse_avro_schema(schema)
+
+        children_by_field = {
+            field.name.root: [child.name.root for child in (field.children[0].children or [])]
+            for field in parsed[0].children
+        }
+        self.assertEqual(
+            children_by_field,
+            {
+                "home": ["zip"],
+                "work": ["zip"],
+                "mailing": ["zip"],
+                "previous": ["zip"],
+                "other": ["city"],
+            },
+        )
+
+    def test_shared_record_expansion_stays_bounded(self):
+        # Each level references the previous record twice, so faithful
+        # expansion doubles per level without the expansion cap.
+        def record(index):
+            if index == 0:
+                return {"type": "record", "name": "D0", "fields": [{"name": "v", "type": "string"}]}
+            return {
+                "type": "record",
+                "name": f"D{index}",
+                "fields": [
+                    {"name": "a", "type": record(index - 1) if index == 1 else f"D{index - 1}"},
+                    {"name": "b", "type": f"D{index - 1}"},
+                ],
+            }
+
+        root = {
+            "type": "record",
+            "name": "Root",
+            "fields": [{"name": f"def{index}", "type": record(index)} for index in range(1, 13)],
+        }
+        parsed = parse_avro_schema(json.dumps(root))
+
+        def count_nodes(models):
+            return sum(1 + count_nodes(model.children or []) for model in models)
+
+        self.assertIsNotNone(parsed)
+        self.assertLess(count_nodes(parsed), 10000)
