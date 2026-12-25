@@ -251,6 +251,7 @@ class TestDeletion:
         error and still runs the post-process, so this runs the real topology."""
         source, client = tableau_source
         source.metadata.config = None
+        source.source_config.includeLineage = False
 
         def listing_failing_on_page_two(keep=lambda _: True):
             client.flow_listing_complete = False

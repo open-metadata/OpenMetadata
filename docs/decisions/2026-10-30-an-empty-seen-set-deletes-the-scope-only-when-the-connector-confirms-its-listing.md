@@ -1,9 +1,9 @@
 # An empty seen-set deletes the whole scope only when the connector confirms its listing
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-30 (initial) · v2 2026-11-05 (MicroStrategy also confirms its listing)
+- **Revisions:** v1 2026-10-30 (initial) · v2 2026-11-05 (MicroStrategy also confirms its listing) · v3 2026-12-23 (a failed listing deletes nothing, empty or not)
 - **Deciders:** harshsoni2024
-- **Guard:** `BulkDeleteStaleIT` (`test_emptySeenFqns_withPopulatedScope_deletesNothing`, `test_emptySeenFqns_withAllowFlag_deletesWholeScope`), `ingestion/tests/unit/topology/test_delete_stale.py`, `ingestion/tests/unit/topology/dashboard/test_powerbi_confirmed_listing.py`
+- **Guard:** `BulkDeleteStaleIT` (`test_emptySeenFqns_withPopulatedScope_deletesNothing`, `test_emptySeenFqns_withAllowFlag_deletesWholeScope`), `ingestion/tests/unit/topology/test_delete_stale.py` (`TestFailedListing`), `ingestion/tests/unit/topology/dashboard/test_powerbi_confirmed_listing.py`
 - **Related:** PowerBI `dataModelFilterPattern` matching no data model left every previously ingested one in place
 
 ## Context
@@ -47,3 +47,15 @@ counts listed and filtered dossiers and data models, so a run whose filters excl
 confirms the scope empty while a run whose entities all failed to ingest does not. See
 ADR:2026-11-05-microstrategy-charts-are-named-by-dossier-and-the-search-is-paged for the partial
 runs it keeps from deleting.
+
+v3 2026-12-23: A listing a connector marked failed now skips stale deletion for its entity type
+outright: the client sends no `deleteStale` request (nor the legacy paginate-and-diff), whatever
+the seen-set holds, and records the skipped deletion as a failure of the run. v1 consulted `has_failed` only for an empty seen-set, but a fetch that failed
+leaves live entities out of a non-empty seen-set just as surely, and the server soft-deletes
+whatever a non-empty seen-set leaves out: a PowerBI run with one unreadable workspace deleted that
+workspace's dashboards. Dashboard sources also carry a `chart_listing`, so a connector that cannot
+tell a dashboard's charts can stop the stale-chart pass the same way; PowerBI marks it failed with
+its dashboard listing, on a failed tile fetch and when a report's charts can't be read. Consequence:
+one persistently failing fetch (e.g. a workspace always missing from the PowerBI scan) stops stale
+deletion of that entity type for the whole service until it is fixed, and every such run reports the
+skipped deletion as a failure rather than succeeding.
