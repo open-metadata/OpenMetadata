@@ -120,6 +120,13 @@ export const DOCUMENT_QUICK_FILTER_FIELDS: ExploreQuickFilterField[] = [
   { label: 'label.data-product-plural', key: EntityFields.DATA_PRODUCT },
 ];
 
+// The AI mode Articles list; options come from the `page` search-index aggregations.
+export const ARTICLES_LIST_QUICK_FILTER_FIELDS: ExploreQuickFilterField[] = [
+  ...ARTICLE_QUICK_FILTER_FIELDS,
+  { label: 'label.data-product-plural', key: EntityFields.DATA_PRODUCT },
+  { label: 'label.status', key: EntityFields.ENTITY_STATUS },
+];
+
 export interface ArticleSortOption {
   id: string;
   label: string;

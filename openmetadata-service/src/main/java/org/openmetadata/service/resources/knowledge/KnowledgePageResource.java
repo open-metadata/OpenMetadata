@@ -60,12 +60,14 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.context.center.MemoryExtractionState;
 import org.openmetadata.service.context.center.PageContextProcessingEngineHolder;
 import org.openmetadata.service.jdbi3.DaoListFilter;
+import org.openmetadata.service.jdbi3.Filter;
 import org.openmetadata.service.jdbi3.KnowledgePageRepository;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.resources.EntityResource;
 import org.openmetadata.service.resources.context.MemoryExtractionAccess;
+import org.openmetadata.service.search.PageHierarchyLevel;
 import org.openmetadata.service.search.SearchListFilter;
 import org.openmetadata.service.search.SearchSortFilter;
 import org.openmetadata.service.security.AuthRequest;
@@ -251,15 +253,22 @@ public class KnowledgePageResource extends EntityResource<Page, KnowledgePageRep
       }
       filter.addQueryParam("entityId", getUsersFromIdList(fromIds));
     }
-    if (knowledgePageType != null) {
-      filter.addQueryParam("pageType", knowledgePageType.value());
-    }
+    addPageTypeParam(filter, knowledgePageType);
 
     if (!CommonUtil.nullOrEmpty(tagFQN)) {
       filter.addQueryParam("tagFQN", tagFQN);
     }
     return super.listInternal(
         uriInfo, securityContext, fieldsParam, filter, limitParam, before, after);
+  }
+
+  /** Folders only group articles, so a list holds them only when it asks for them by type. */
+  private static void addPageTypeParam(Filter<?> filter, PageType pageType) {
+    if (pageType != null) {
+      filter.addQueryParam(Filter.PAGE_TYPE, pageType.value());
+    } else {
+      filter.addQueryParam(Filter.EXCLUDED_PAGE_TYPE, PageType.FOLDER.value());
+    }
   }
 
   private ResultList<Page> listKnowledgePagesFromSearch(
@@ -288,9 +297,7 @@ public class KnowledgePageResource extends EntityResource<Page, KnowledgePageRep
     if (entityId != null) {
       searchListFilter.addQueryParam("entityId", entityId.toString());
     }
-    if (knowledgePageType != null) {
-      searchListFilter.addQueryParam("pageType", knowledgePageType.value());
-    }
+    addPageTypeParam(searchListFilter, knowledgePageType);
     if (!CommonUtil.nullOrEmpty(tagFQN)) {
       searchListFilter.addQueryParam("tagFQN", tagFQN);
     }
@@ -429,18 +436,35 @@ public class KnowledgePageResource extends EntityResource<Page, KnowledgePageRep
                       type = "string",
                       allowableValues = {"asc", "desc"}))
           @QueryParam("sortOrder")
-          String sortOrder) {
+          String sortOrder,
+      @Parameter(
+              description =
+                  "Fully qualified name of a domain. Lists only the pages of this level that belong to it.")
+          @QueryParam("domain")
+          String domain,
+      @Parameter(description = "List only the pages of this level that belong to no domain.")
+          @QueryParam("withoutDomain")
+          @DefaultValue("false")
+          boolean withoutDomain) {
     authorizer.authorizeRequests(
         securityContext, getAuthRequestsForListOps(), AuthorizationLogic.ANY);
     SearchSortFilter sortFilter = buildHierarchySortFilter(sortBy, sortOrder);
     SubjectContext caller = DefaultAuthorizer.getSubjectContext(securityContext);
-    if (!CommonUtil.nullOrEmpty(activeFqn)) {
-      return repository.getHierarchyWithSearchForActivePage(
-          activeFqn, knowledgePageType, sortFilter, offset, limit, caller);
-    } else {
-      return repository.getHierarchyWithSearch(
-          parent, knowledgePageType, sortFilter, offset, limit, caller);
+    String pageTypeValue = knowledgePageType == null ? null : knowledgePageType.value();
+    PageHierarchyLevel level = hierarchyLevel(parent, pageTypeValue, domain, withoutDomain);
+    return CommonUtil.nullOrEmpty(activeFqn)
+        ? repository.getHierarchyLevelWithSearch(level, sortFilter, offset, limit, caller)
+        : repository.getHierarchyWithSearchForActivePage(
+            activeFqn, knowledgePageType, sortFilter, offset, limit, caller);
+  }
+
+  private static PageHierarchyLevel hierarchyLevel(
+      String parent, String pageType, String domain, boolean withoutDomain) {
+    if (withoutDomain && !CommonUtil.nullOrEmpty(domain)) {
+      throw new IllegalArgumentException(
+          "Pass either 'domain' or 'withoutDomain' to list a page hierarchy level, not both.");
     }
+    return new PageHierarchyLevel(parent, pageType, domain, withoutDomain);
   }
 
   private static SearchSortFilter buildHierarchySortFilter(String sortBy, String sortOrder) {

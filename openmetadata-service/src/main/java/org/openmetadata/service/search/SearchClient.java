@@ -1138,6 +1138,14 @@ public interface SearchClient
       int limit,
       AccessScope scope);
 
+  /** One level of the page tree, optionally narrowed to a domain. */
+  ResultList listPageHierarchy(
+      PageHierarchyLevel level,
+      SearchSortFilter sortFilter,
+      int offset,
+      int limit,
+      AccessScope scope);
+
   ResultList listPageHierarchyForActivePage(
       String activeFqn,
       String pageType,

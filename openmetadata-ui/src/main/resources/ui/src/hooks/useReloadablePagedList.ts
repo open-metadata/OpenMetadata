@@ -1,0 +1,50 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Paging } from '../generated/type/paging';
+import { CursorPageParams, useCursorPagedList } from './useCursorPagedList';
+
+/**
+ * A numbered list that is read again after a write. Search answers from its index a moment behind
+ * the write, so rows known to have left are held back here until the filters change.
+ */
+export const useReloadablePagedList = <T extends { id: string }>(
+  fetchPage: (params: CursorPageParams) => Promise<{
+    data: T[];
+    paging: Paging;
+  }>
+) => {
+  const { items, page, onPageChange, ...list } = useCursorPagedList(fetchPage);
+  const [removedIds, setRemovedIds] = useState<ReadonlySet<string>>(new Set());
+
+  useEffect(() => setRemovedIds(new Set()), [fetchPage]);
+
+  const rows = useMemo(
+    () => items.filter(({ id }) => !removedIds.has(id)),
+    [items, removedIds]
+  );
+
+  /** Reads the list again; `removed` are the rows that no longer belong in it. */
+  const reload = useCallback(
+    (removed: string[] = []) => {
+      setRemovedIds((current) => new Set([...current, ...removed]));
+      const isPageEmptied =
+        removed.length > 0 && rows.every(({ id }) => removed.includes(id));
+
+      return onPageChange(isPageEmptied ? Math.max(1, page - 1) : page);
+    },
+    [onPageChange, page, rows]
+  );
+
+  return { ...list, onPageChange, page, reload, rows };
+};

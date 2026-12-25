@@ -18,13 +18,7 @@ import {
   Dropdown,
   PageLayout,
 } from '@openmetadata/ui-core-components';
-import {
-  ArrowCircleBrokenUp,
-  Article,
-  ChevronDown,
-  Plus,
-  Stars01,
-} from '@openmetadata/ui-core-components/icons';
+import { ChevronDown } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
 import cryptoRandomString from 'crypto-random-string-with-promisify-polyfill';
@@ -34,9 +28,9 @@ import { ReflexContainer, ReflexElement, ReflexSplitter } from 'react-reflex';
 import { useNavigate } from 'react-router-dom';
 import { withActivityFeed } from '../../../components/AppRouter/withActivityFeed';
 import DocumentTitle from '../../../components/common/DocumentTitle/DocumentTitle';
-import FeaturesPlaceholder from '../../../components/common/EmptyPlaceholder/FeaturesPlaceholder';
 import '../../../components/common/ResizablePanels/resizable-panels.less';
 import ArticleDetailHeader from '../../../components/ContextCenter/ArticleDetailHeader/ArticleDetailHeader.component';
+import ArticlesEmptyState from '../../../components/ContextCenter/ArticlesEmptyState/ArticlesEmptyState';
 import ArticlesListToolbar from '../../../components/ContextCenter/ArticlesListToolbar/ArticlesListToolbar';
 import ArticleVersionHeader from '../../../components/ContextCenter/ArticleVersionHeader/ArticleVersionHeader.component';
 import ContextCenterHeader from '../../../components/ContextCenter/ContextCenterHeader/ContextCenterHeader.component';
@@ -67,8 +61,10 @@ import { SearchIndex } from '../../../enums/search.enum';
 import LimitWrapper from '../../../hoc/LimitWrapper';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useIsAiMode } from '../../../hooks/useAppMode';
+import { useContextCenterMenuStore } from '../../../hooks/useContextCenterMenuStore';
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
 import { useFqn } from '../../../hooks/useFqn';
+import { useNewArticleCleanup } from '../../../hooks/useNewArticleCleanup';
 import {
   ContentChangeState,
   CreateKnowledgePage,
@@ -85,8 +81,12 @@ import {
   postKnowledgePage,
 } from '../../../rest/knowledgeCenterAPI';
 import contextCenterClassBase from '../../../utils/ContextCenterClassBase';
+import { getArticlesListHref } from '../../../utils/ContextCenterMenuUtils';
 import { createArticleKnowledgePage } from '../../../utils/ContextCenterPureUtils';
-import { CONTEXT_CENTER_ARTICLES_COUNT_QUERY_KEY } from '../../../utils/ContextCenterQueryKeys';
+import {
+  CONTEXT_CENTER_ARTICLES_COUNT_QUERY_KEY,
+  CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY,
+} from '../../../utils/ContextCenterQueryKeys';
 import { getQuickFilterQuery } from '../../../utils/ExplorePureUtils';
 import { getLanguageDirection } from '../../../utils/i18next/i18nextUtil';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
@@ -118,6 +118,10 @@ const ContextCenterArticlesPage = () => {
   const navigate = useNavigate();
   const { fqn } = useFqn();
   const { version } = useRequiredParams<{ version?: string }>();
+  const setTypedTitle = useContextCenterMenuStore(
+    (state) => state.setTypedTitle
+  );
+  useNewArticleCleanup(fqn, isAiMode);
   const { currentUser } = useApplicationStore();
   const USERId = currentUser?.id ?? '';
   const { getResourcePermission } = usePermissionProvider();
@@ -158,6 +162,18 @@ const ContextCenterArticlesPage = () => {
     }))
   );
   const [sortId, setSortId] = useState<string>(DEFAULT_ARTICLE_SORT_OPTION.id);
+
+  // Search, links and bookmarks can lead to a folder; it shows as the list of what it holds.
+  const handleFolderOpened = useCallback(
+    (parent: string) =>
+      navigate(
+        getArticlesListHref(contextCenterClassBase.getArticlesListPath(), {
+          parent,
+        }),
+        { replace: true }
+      ),
+    [navigate]
+  );
 
   const handleQuickFilterSelect = useCallback(
     (field: ExploreQuickFilterField) => {
@@ -212,10 +228,19 @@ const ContextCenterArticlesPage = () => {
   );
 
   const handleFetchKnowledgePageHierarchy = useCallback(
-    (forceRefresh?: boolean) =>
-      knowledgePagesHierarchyRef.current?.fetchKnowledgePageHierarchy(
-        forceRefresh
-      ) ?? Promise.resolve(),
+    (forceRefresh?: boolean) => {
+      if (forceRefresh) {
+        void queryClient.invalidateQueries({
+          queryKey: CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY,
+        });
+      }
+
+      return (
+        knowledgePagesHierarchyRef.current?.fetchKnowledgePageHierarchy(
+          forceRefresh
+        ) ?? Promise.resolve()
+      );
+    },
     []
   );
 
@@ -419,17 +444,20 @@ const ContextCenterArticlesPage = () => {
   const isFullWidthTab =
     Boolean(fqn) && isKnowledgePageFullWidthTab(page.activeTab);
 
-  const leftSidebar = isFullWidthTab ? null : (
-    <KnowledgePagesHierarchy
-      activeKey={fqn}
-      activePage={page.data}
-      homeRoute={contextCenterClassBase.getArticlesListPath()}
-      permissions={permissions}
-      ref={knowledgePagesHierarchyRef}
-      onPageDelete={knowledgeCenterPageRef.current?.onPageDelete}
-      onQuickLinkClick={handleQuickLinkClick}
-    />
-  );
+  const centerPanelFlex = isAiMode ? 0.8 : 0.6;
+  // In AI mode the article tree is in the Context Center menu.
+  const leftSidebar =
+    isFullWidthTab || isAiMode ? null : (
+      <KnowledgePagesHierarchy
+        activeKey={fqn}
+        activePage={page.data}
+        homeRoute={contextCenterClassBase.getArticlesListPath()}
+        permissions={permissions}
+        ref={knowledgePagesHierarchyRef}
+        onPageDelete={knowledgeCenterPageRef.current?.onPageDelete}
+        onQuickLinkClick={handleQuickLinkClick}
+      />
+    );
 
   const rightSidebar = useMemo(() => {
     if (isFullWidthTab || version) {
@@ -453,7 +481,9 @@ const ContextCenterArticlesPage = () => {
         <KnowledgePageDetailComponent
           isRightPanelOpen={isRightPanelOpen}
           onArticleSaved={() => handleFetchKnowledgePageHierarchy(true)}
+          onFolderOpened={isAiMode ? handleFolderOpened : undefined}
           onPageChange={handlePageChange}
+          onTitleChange={isAiMode ? setTypedTitle : undefined}
           onToggleRightPanel={handleToggleRightPanel}
         />
       );
@@ -488,7 +518,10 @@ const ContextCenterArticlesPage = () => {
     selectedSort,
     handlePageChange,
     handleFetchKnowledgePageHierarchy,
+    handleFolderOpened,
     handleToggleRightPanel,
+    isAiMode,
+    setTypedTitle,
   ]);
 
   const isArticleListingUnfiltered = getIsArticleListingUnfiltered(
@@ -501,61 +534,13 @@ const ContextCenterArticlesPage = () => {
   const showArticlesEmptyState =
     isArticlesListEmpty && isArticleListingUnfiltered;
 
-  const renderArticlesEmptyState = () => (
-    <div className="tw:relative tw:flex-1 tw:min-h-0 tw:overflow-hidden tw:rounded-xl">
-      <FeaturesPlaceholder
-        actions={
-          permissions?.Create
-            ? [
-                {
-                  color: 'primary',
-                  iconLeading: Plus,
-                  key: 'new-article',
-                  label: t('label.new-article'),
-                  onClick: addArticleKnowledgePage,
-                },
-              ]
-            : []
-        }
-        description={t('message.context-center-articles-empty-subtitle')}
-        features={[
-          {
-            key: 'create',
-            icon: <Article className="tw:text-fg-brand-primary" />,
-            title: t('label.create-an-article'),
-            description: t(
-              'message.context-center-articles-empty-feature-create'
-            ),
-          },
-          {
-            key: 'publish',
-            icon: (
-              <ArrowCircleBrokenUp className="tw:text-fg-warning-primary" />
-            ),
-            title: t('label.publish-and-version'),
-            description: t(
-              'message.context-center-articles-empty-feature-publish'
-            ),
-          },
-          {
-            key: 'ai',
-            icon: <Stars01 className="tw:text-fg-success-primary" />,
-            title: t('label.ai-takes-it-from-there'),
-            description: t('message.context-center-articles-empty-feature-ai'),
-          },
-        ]}
-        title={t('label.write-it-once-let-ai-answer-it-forever')}
-      />
-    </div>
-  );
-
   const renderCenterPanel = () => (
     <ReflexElement
       className={classNames('center-panel', {
         'has-sidebar': leftSidebar,
       })}
       data-testid="center-panel"
-      flex={rightSidebar ? 0.6 : 1}
+      flex={rightSidebar ? centerPanelFlex : 1}
       minSize={700}>
       {fqn || version ? (
         <Card className="tw:h-full tw:flex tw:flex-col tw:p-0">
@@ -594,29 +579,34 @@ const ContextCenterArticlesPage = () => {
         isAiMode ? 'tw:h-[calc(100vh-226px)]' : 'tw:h-full',
         { 'tw:invisible tw:absolute tw:inset-0': showArticlesEmptyState }
       )}
+      data-testid="knowledge-center-layout"
       orientation="vertical"
       style={showArticlesEmptyState ? { display: 'none' } : undefined}>
-      {/* left */}
-      <ReflexElement
-        className={classNames('left-panel', {
-          'left-panel-collapsed': !leftSidebar,
-        })}
-        data-testid="left-panel"
-        flex={0.25}
-        minSize={280}>
-        {leftSidebar}
-      </ReflexElement>
+      {/* left: AI mode has no such panel, and an empty one would still take up width */}
+      {isAiMode ? null : (
+        <ReflexElement
+          className={classNames('left-panel', {
+            'left-panel-collapsed': !leftSidebar,
+          })}
+          data-testid="left-panel"
+          flex={0.25}
+          minSize={280}>
+          {leftSidebar}
+        </ReflexElement>
+      )}
 
-      <ReflexSplitter
-        className={classNames('splitter left-panel-splitter', {
-          hidden: !leftSidebar,
-        })}>
-        {leftSidebar && (
-          <div className="panel-grabber-vertical">
-            <div className="handle-icon handle-icon-vertical" />
-          </div>
-        )}
-      </ReflexSplitter>
+      {isAiMode ? null : (
+        <ReflexSplitter
+          className={classNames('splitter left-panel-splitter', {
+            hidden: !leftSidebar,
+          })}>
+          {leftSidebar && (
+            <div className="panel-grabber-vertical">
+              <div className="handle-icon handle-icon-vertical" />
+            </div>
+          )}
+        </ReflexSplitter>
+      )}
 
       {/* middle */}
       {renderCenterPanel()}
@@ -674,7 +664,12 @@ const ContextCenterArticlesPage = () => {
           dir={getLanguageDirection(i18n)}
           id="knowledge-center-layout-container">
           <DocumentTitle title={page.title || t(ARTICLE_PLURAL_LABEL)} />
-          {showArticlesEmptyState && renderArticlesEmptyState()}
+          {showArticlesEmptyState && (
+            <ArticlesEmptyState
+              canCreate={permissions?.Create}
+              onCreateArticle={addArticleKnowledgePage}
+            />
+          )}
           {renderReflexLayout()}
         </PageLayout.Content>
       </PageLayout>

@@ -13,6 +13,7 @@
 import { AxiosResponse } from 'axios';
 import { Operation } from 'fast-json-patch';
 import { PagingResponse } from 'Models';
+import { SearchIndex } from '../enums/search.enum';
 import { EntityReference } from '../generated/entity/type';
 import { EntityHistory } from '../generated/type/entityHistory';
 import { ListParams } from '../interface/API.interface';
@@ -25,9 +26,16 @@ import {
   PageHierarchy,
   PageType,
 } from '../interface/knowledge-center.interface';
+import {
+  getArticlesScopeFilter,
+  PageLevelScope,
+} from '../utils/ContextCenterMenuUtils';
 import APIClient from './axiosClient';
+import { postAggregateFieldOptions } from './miscAPI';
+import { searchQuery } from './searchAPI';
 
 const CONTEXT_CENTER_PAGES_PATH = '/contextCenter/pages';
+const PAGE_DOMAIN_FIELD = 'domains.fullyQualifiedName';
 
 export interface KnowledgePageHierarchyParams {
   parent?: string;
@@ -239,17 +247,71 @@ export const getPageHierarchy = async (
   return response.data;
 };
 
-export const getPageHierarchyFromES = async (
+export interface PageTreeLevelParams {
+  /** Fully qualified name of the page whose children are listed. */
+  parent?: string;
+  /** Lists the top-level pages of this domain. */
+  domain?: string;
+  /** Lists the top-level pages that have no domain. */
+  withoutDomain?: boolean;
+  pageType?: PageType;
+  offset?: number;
+  limit?: number;
+  activeFqn?: string;
+}
+
+/** One level of the page tree: the server returns only pages the caller may read. */
+export const getPageTreeLevel = async ({
+  offset = 0,
+  limit = 100,
+  ...scope
+}: PageTreeLevelParams = {}) => {
+  const response = await APIClient.get<KnowledgePageHierarchyResponse>(
+    `contextCenter/pages/search/hierarchy`,
+    { params: { ...scope, offset, limit } }
+  );
+
+  return response.data;
+};
+
+export const getPageHierarchyFromES = (
   parent?: string,
   pageType?: PageType,
   offset = 0,
   limit = 100,
   activeFqn?: string
-) => {
-  const url = `contextCenter/pages/search/hierarchy`;
-  const response = await APIClient.get<KnowledgePageHierarchyResponse>(url, {
-    params: { parent, pageType, offset, limit, activeFqn },
+) => getPageTreeLevel({ parent, pageType, offset, limit, activeFqn });
+
+// A person rarely holds more domains than this; the tree lists the first ones and the list page
+// filters by any other.
+export const PAGE_DOMAIN_AGGREGATION_SIZE = 100;
+
+/** How many articles and quick links a level of the menu leads to, counting nested ones. */
+export const getArticleCount = async (
+  scope: PageLevelScope
+): Promise<number> => {
+  const { hits } = await searchQuery({
+    query: '',
+    pageNumber: 1,
+    pageSize: 0,
+    queryFilter: getArticlesScopeFilter(scope),
+    searchIndex: SearchIndex.KNOWLEDGE_PAGE_INDEX,
+    trackTotalHits: true,
   });
 
-  return response.data;
+  return hits.total.value;
+};
+
+/** Fully qualified names of the domains that hold at least one page the caller may read. */
+export const getPageDomainFqns = async (): Promise<string[]> => {
+  const response = await postAggregateFieldOptions({
+    index: SearchIndex.KNOWLEDGE_PAGE_INDEX,
+    fieldName: PAGE_DOMAIN_FIELD,
+    fieldValue: '',
+    size: PAGE_DOMAIN_AGGREGATION_SIZE,
+  });
+  const buckets: { key: string }[] =
+    response.data.aggregations?.[`sterms#${PAGE_DOMAIN_FIELD}`]?.buckets ?? [];
+
+  return buckets.map((bucket) => bucket.key).sort((a, b) => a.localeCompare(b));
 };

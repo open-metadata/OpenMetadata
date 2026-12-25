@@ -15,6 +15,7 @@ import type { TFunction } from 'i18next';
 import type React from 'react';
 import {
   PLACEHOLDER_ROUTE_FQN,
+  PLACEHOLDER_ROUTE_ID,
   PLACEHOLDER_ROUTE_SUB_TAB,
   PLACEHOLDER_ROUTE_TAB,
   PLACEHOLDER_ROUTE_VERSION,
@@ -89,6 +90,14 @@ class ContextCenterClassBase {
     return `${this.getDocumentsListPath()}?document=${encodeURIComponent(
       documentId
     )}`;
+  }
+
+  /** A document's own page: its preview, the text agents read and its memories. */
+  public getDocumentPagePath(documentId: string): string {
+    return ROUTES.CONTEXT_CENTER_DOCUMENT_DETAIL.replace(
+      PLACEHOLDER_ROUTE_ID,
+      encodeURIComponent(documentId)
+    );
   }
 
   public getMemoriesListPath(): string {

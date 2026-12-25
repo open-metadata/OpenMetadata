@@ -57,6 +57,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.util.TestLane;
 import org.openmetadata.schema.api.data.ContextFilePassage;
 import org.openmetadata.schema.api.data.ContextFilePassages;
@@ -98,6 +99,7 @@ import software.amazon.awssdk.services.s3.model.S3Object;
 class DriveFileUploadIT {
 
   private static final String S3_BUCKET = "test-bucket";
+  private static final long TOKEN_TTL_SECONDS = 3600;
   private static final String FILE_PATH = "v1/contextCenter/drive/files";
   private static final Duration EXTRACTION_TIMEOUT = Duration.ofSeconds(60);
   private static final Duration SEARCH_VISIBLE_TIMEOUT = Duration.ofSeconds(60);
@@ -359,6 +361,20 @@ class DriveFileUploadIT {
     }
   }
 
+  @Test
+  void agentTextIsTheWholeTextOfTheUpload(TestNamespace ns) throws Exception {
+    final String text = "Background.\n\n".repeat(16_000) + "The archive is in Oslo.";
+    final ContextFile file = uploadText(ns, "agent-text", text);
+    awaitProcessed(file.getId(), "Background.");
+
+    try (Response response = readText(file, SdkClients.getAdminToken())) {
+      assertEquals(200, response.getStatus());
+      final String agentText = response.readEntity(String.class);
+      assertTrue(agentText.startsWith("Background."), "the text starts where the file starts");
+      assertTrue(agentText.endsWith("The archive is in Oslo."), "the end of the text is not cut");
+    }
+  }
+
   private void assertCanonicalPassage(
       ContextFile file, String fact, DrivePassageEmbeddings embeddings)
       throws HttpResponseException {
@@ -424,6 +440,20 @@ class DriveFileUploadIT {
     assertTrue(status == 403 || status == 404);
     assertEquals(status, getFailureStatus(other, passagePath(file) + "?q=retrieval"));
     assertEquals(status, getFailureStatus(other, passagePath(file) + "/0"));
+    final String email = reader.getEmail();
+    final String token =
+        JwtAuthProvider.tokenFor(reader.getName(), email, new String[] {}, TOKEN_TTL_SECONDS);
+    try (Response agentText = readText(file, token)) {
+      assertEquals(status, agentText.getStatus());
+    }
+  }
+
+  private static Response readText(ContextFile file, String token) {
+    return multipartClient
+        .target(serverBaseUrl + "/api/" + FILE_PATH + "/" + file.getId() + "/text")
+        .request(MediaType.TEXT_PLAIN)
+        .header("Authorization", "Bearer " + token)
+        .get();
   }
 
   private static String passagePath(ContextFile file) {

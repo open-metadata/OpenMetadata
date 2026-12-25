@@ -1,0 +1,79 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { CursorPageParams } from './useCursorPagedList';
+import { useReloadablePagedList } from './useReloadablePagedList';
+
+const ROWS = Array.from({ length: 16 }, (_, index) => ({ id: `${index + 1}` }));
+
+/** A search index that has not caught up yet: it keeps answering with every row. */
+const fetchStale = async ({ after, limit }: CursorPageParams) => {
+  const offset = Number(after ?? 0);
+
+  return {
+    data: ROWS.slice(offset, offset + limit),
+    paging: { total: ROWS.length, after: after ? undefined : `${limit}` },
+  };
+};
+
+const renderList = async () => {
+  const hook = renderHook(
+    ({ fetchPage }) => useReloadablePagedList(fetchPage),
+    { initialProps: { fetchPage: fetchStale } }
+  );
+  await waitFor(() => expect(hook.result.current.isLoading).toBe(false));
+
+  return hook;
+};
+
+describe('useReloadablePagedList', () => {
+  it('holds back a removed row that search still returns', async () => {
+    const { result } = await renderList();
+
+    await act(async () => result.current.reload(['1']));
+
+    expect(result.current.rows).toHaveLength(14);
+    expect(result.current.rows[0]).toEqual({ id: '2' });
+  });
+
+  it('goes back a page when the removed rows were all it showed', async () => {
+    const { result } = await renderList();
+    await act(async () => result.current.onPageChange(2));
+
+    expect(result.current.rows).toEqual([{ id: '16' }]);
+
+    await act(async () => result.current.reload(['16']));
+
+    expect(result.current.page).toBe(1);
+  });
+
+  it('stays on its page when it is read again without a removal', async () => {
+    const { result } = await renderList();
+    await act(async () => result.current.onPageChange(2));
+
+    await act(async () => result.current.reload());
+
+    expect(result.current.page).toBe(2);
+    expect(result.current.rows).toEqual([{ id: '16' }]);
+  });
+
+  it('shows a held back row again once the filters change', async () => {
+    const { result, rerender } = await renderList();
+    await act(async () => result.current.reload(['1']));
+
+    rerender({ fetchPage: (params) => fetchStale(params) });
+
+    await waitFor(() => expect(result.current.rows[0]).toEqual({ id: '1' }));
+  });
+});

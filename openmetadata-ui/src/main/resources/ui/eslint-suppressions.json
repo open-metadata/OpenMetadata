@@ -522,11 +522,6 @@
       "count": 2
     }
   },
-  "src/components/ContextCenter/ExtractedMemoriesCard/ExtractedMemoriesCard.component.tsx": {
-    "jsx-a11y/prefer-tag-over-role": {
-      "count": 1
-    }
-  },
   "src/components/ContextCenter/MemoriesView/MemoriesView.component.tsx": {
     "react/no-unused-prop-types": {
       "count": 2

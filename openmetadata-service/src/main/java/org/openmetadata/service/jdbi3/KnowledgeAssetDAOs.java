@@ -41,6 +41,7 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.jdbi3.ClassificationTagDAOs.TagUsageDAO;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlQuery;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlUpdate;
+import org.openmetadata.service.resources.databases.DatasourceConfig;
 import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.jdbi.BindFQN;
 import org.openmetadata.service.util.jdbi.BindJson;
@@ -475,7 +476,6 @@ public interface KnowledgeAssetDAOs {
     default int listCount(ListFilter filter) {
       String entityId = filter.getQueryParam("entityId");
       String entityType = filter.getQueryParam("entityType");
-      String knowledgePageType = filter.getQueryParam("pageType");
       String tagFQN = filter.getQueryParam("tagFQN");
       String tagListCondition =
           "INNER JOIN tag_usage ON knowledge_center.fqnHash = tag_usage.targetFQNHash";
@@ -487,7 +487,7 @@ public interface KnowledgeAssetDAOs {
       }
       Map<String, Object> bindMap = new HashMap<>();
       if (!nullOrEmpty(entityId) && !nullOrEmpty(entityType)) {
-        String knowledgePageTypeQuery = getKnowledgePageTypeQuery("AND", knowledgePageType);
+        String knowledgePageTypeQuery = getKnowledgePageTypeQuery("AND", filter);
         String condition =
             String.format(
                 "INNER JOIN entity_relationship ON knowledge_center.id = entity_relationship.toId %s %s "
@@ -500,9 +500,7 @@ public interface KnowledgeAssetDAOs {
                 knowledgePageTypeQuery);
         bindMap.put("toEntityType", KNOWLEDGE_PAGE_ENTITY);
         bindMap.put("tagFQN", tagFQN);
-        if (!nullOrEmpty(knowledgePageTypeQuery)) {
-          bindMap.put("pageType", knowledgePageType);
-        }
+        bindPageType(bindMap, filter);
         return listKnowledgePageCountByEntity(condition, bindMap);
       } else if ((!nullOrEmpty(entityId) && nullOrEmpty(entityType))
           || (nullOrEmpty(entityId) && !nullOrEmpty(entityType))) {
@@ -513,9 +511,7 @@ public interface KnowledgeAssetDAOs {
       String knowledgePageQueryClause =
           String.format(
               "%s %s %s",
-              tagListCondition,
-              tagFilterCondition,
-              getKnowledgePageTypeQuery("", knowledgePageType));
+              tagListCondition, tagFilterCondition, getKnowledgePageTypeQuery("", filter));
       return listCount(
           getTableName(),
           getNameHashColumn(),
@@ -528,7 +524,6 @@ public interface KnowledgeAssetDAOs {
         ListFilter filter, int limit, String beforeName, String beforeId) {
       String entityId = filter.getQueryParam("entityId");
       String entityType = filter.getQueryParam("entityType");
-      String knowledgePageType = filter.getQueryParam("pageType");
       String tagFQN = filter.getQueryParam("tagFQN");
       String tagListCondition =
           "INNER JOIN tag_usage ON knowledge_center.fqnHash = tag_usage.targetFQNHash";
@@ -540,7 +535,7 @@ public interface KnowledgeAssetDAOs {
       }
       Map<String, Object> bindMap = new HashMap<>();
       if (!nullOrEmpty(entityId) && !nullOrEmpty(entityType)) {
-        String knowledgePageTypeQuery = getKnowledgePageTypeQuery("AND", knowledgePageType);
+        String knowledgePageTypeQuery = getKnowledgePageTypeQuery("AND", filter);
         String condition =
             String.format(
                 "INNER JOIN entity_relationship ON knowledge_center.id = entity_relationship.toId %s %s entity_relationship.fromId IN (%s) "
@@ -556,9 +551,7 @@ public interface KnowledgeAssetDAOs {
         bindMap.put("beforeId", beforeId);
         bindMap.put("limit", limit);
         bindMap.put("tagFQN", tagFQN);
-        if (!nullOrEmpty(knowledgePageTypeQuery)) {
-          bindMap.put("pageType", knowledgePageType);
-        }
+        bindPageType(bindMap, filter);
         return listBeforeKnowledgePageByEntityId(condition, bindMap);
       } else if ((!nullOrEmpty(entityId) && nullOrEmpty(entityType))
           || (nullOrEmpty(entityId) && !nullOrEmpty(entityType))) {
@@ -568,9 +561,7 @@ public interface KnowledgeAssetDAOs {
       String knowledgePageQueryClause =
           String.format(
               "%s %s %s",
-              tagListCondition,
-              tagFilterCondition,
-              getKnowledgePageTypeQuery("", knowledgePageType));
+              tagListCondition, tagFilterCondition, getKnowledgePageTypeQuery("", filter));
       beforeName = FullyQualifiedName.unquoteName(beforeName);
       return listBefore(
           getTableName(),
@@ -585,7 +576,6 @@ public interface KnowledgeAssetDAOs {
     default List<String> listAfter(ListFilter filter, int limit, String afterName, String afterId) {
       String entityId = filter.getQueryParam("entityId");
       String entityType = filter.getQueryParam("entityType");
-      String knowledgePageType = filter.getQueryParam("pageType");
       String tagFQN = filter.getQueryParam("tagFQN");
       String tagListCondition =
           "INNER JOIN tag_usage ON knowledge_center.fqnHash = tag_usage.targetFQNHash";
@@ -597,7 +587,7 @@ public interface KnowledgeAssetDAOs {
       }
       Map<String, Object> bindMap = new HashMap<>();
       if (!nullOrEmpty(entityId) && !nullOrEmpty(entityType)) {
-        String knowledgePageTypeQuery = getKnowledgePageTypeQuery("AND", knowledgePageType);
+        String knowledgePageTypeQuery = getKnowledgePageTypeQuery("AND", filter);
         String condition =
             String.format(
                 "INNER JOIN entity_relationship ON knowledge_center.id = entity_relationship.toId %s %s entity_relationship.fromId IN (%s) "
@@ -613,9 +603,7 @@ public interface KnowledgeAssetDAOs {
         bindMap.put("afterId", afterId);
         bindMap.put("limit", limit);
         bindMap.put("tagFQN", tagFQN);
-        if (!nullOrEmpty(knowledgePageTypeQuery)) {
-          bindMap.put("pageType", knowledgePageType);
-        }
+        bindPageType(bindMap, filter);
         return listAfterKnowledgePageByEntityId(condition, bindMap);
       } else if ((!nullOrEmpty(entityId) && nullOrEmpty(entityType))
           || (nullOrEmpty(entityId) && !nullOrEmpty(entityType))) {
@@ -625,9 +613,7 @@ public interface KnowledgeAssetDAOs {
       String knowledgePageQueryClause =
           String.format(
               "%s %s %s",
-              tagListCondition,
-              tagFilterCondition,
-              getKnowledgePageTypeQuery("", knowledgePageType));
+              tagListCondition, tagFilterCondition, getKnowledgePageTypeQuery("", filter));
       afterName = FullyQualifiedName.unquoteName(afterName);
       return listAfter(
           getTableName(),
@@ -658,21 +644,26 @@ public interface KnowledgeAssetDAOs {
       return nullOrEmpty(domainCondition) ? where : where + " AND " + domainCondition;
     }
 
-    private String getKnowledgePageTypeQuery(String clause, String type) {
-      if (!nullOrEmpty(type)) {
-        if (Boolean.TRUE.equals(
-            org.openmetadata.service.resources.databases.DatasourceConfig.getInstance()
-                .isMySQL())) {
-          return String.format(
-              " %s JSON_EXTRACT(knowledge_center.json, '$.pageType') = :pageType", clause);
-        } else {
-          return String.format(" %s knowledge_center.json->>'pageType' = :pageType", clause);
-        }
+    private String getKnowledgePageTypeQuery(String clause, ListFilter filter) {
+      String condition = "";
+      if (!nullOrEmpty(filter.getQueryParam(Filter.PAGE_TYPE))) {
+        condition = pageTypeColumn() + " = :pageType";
+      } else if (!nullOrEmpty(filter.getQueryParam(Filter.EXCLUDED_PAGE_TYPE))) {
+        condition = pageTypeColumn() + " <> :excludedPageType";
       }
-      if ("AND".equals(clause)) {
-        return "";
-      }
-      return "TRUE";
+      String noCondition = "AND".equals(clause) ? "" : "TRUE";
+      return condition.isEmpty() ? noCondition : String.format(" %s %s", clause, condition);
+    }
+
+    private String pageTypeColumn() {
+      return Boolean.TRUE.equals(DatasourceConfig.getInstance().isMySQL())
+          ? "JSON_EXTRACT(knowledge_center.json, '$.pageType')"
+          : "knowledge_center.json->>'pageType'";
+    }
+
+    private void bindPageType(Map<String, Object> bindMap, ListFilter filter) {
+      bindMap.put(Filter.PAGE_TYPE, filter.getQueryParam(Filter.PAGE_TYPE));
+      bindMap.put(Filter.EXCLUDED_PAGE_TYPE, filter.getQueryParam(Filter.EXCLUDED_PAGE_TYPE));
     }
 
     @SqlQuery("SELECT knowledge_center.json FROM knowledge_center <cond>")

@@ -59,6 +59,7 @@ export const useCursorPagedList = <T>(
   const [page, setPage] = useState(1);
   const [pageSize, onPageSizeChange] = usePageSizeState(pageSizeOptions);
   const [isLoading, setIsLoading] = useState(true);
+  const [hasFailed, setHasFailed] = useState(false);
   // Only the latest request may write state: a slow earlier response (e.g. the
   // list before a filter flipped) must not overwrite the newer one.
   const latestRequest = useRef(0);
@@ -78,6 +79,7 @@ export const useCursorPagedList = <T>(
     ) => {
       const requestId = ++latestRequest.current;
       setIsLoading(true);
+      setHasFailed(false);
       try {
         const response = await fetchPage({ ...cursor, limit: pageSize });
         if (requestId === latestRequest.current) {
@@ -87,6 +89,7 @@ export const useCursorPagedList = <T>(
         }
       } catch (error) {
         if (requestId === latestRequest.current) {
+          setHasFailed(true);
           showErrorToast(error as AxiosError);
         }
       } finally {
@@ -165,8 +168,11 @@ export const useCursorPagedList = <T>(
   return {
     items,
     isLoading,
+    /** The latest load failed, so an empty `items` does not mean the list is empty. */
+    hasFailed,
     page,
     pageSize,
+    total: paging.total ?? 0,
     totalPages: Math.ceil((paging.total ?? 0) / pageSize),
     showPagination: shouldShowPager(items),
     onPageChange,

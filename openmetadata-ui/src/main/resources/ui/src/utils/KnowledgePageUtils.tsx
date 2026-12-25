@@ -105,6 +105,19 @@ export const updateKnowledgeCenterRecentViewed = (
   }
 };
 
+export const removeFromKnowledgeCenterRecentViewed = (pageId: string) => {
+  const { currentUser } = useApplicationStore.getState();
+  const recentlyViewed = get(
+    usePersistentStorage.getState().preferences,
+    [currentUser?.name ?? '', 'recentlyViewedQuickLinks'],
+    []
+  ) as RecentlyViewedQuickLinks['data'];
+
+  updateKnowledgeCenterRecentViewed(
+    recentlyViewed.filter(({ id }) => id !== pageId)
+  );
+};
+
 export const getLink = (knowledgePage: KnowledgePage, testIdPrefix: string) => {
   const isQuickLink = knowledgePage.pageType === PageType.QUICK_LINK;
   const path = isQuickLink

@@ -1450,7 +1450,8 @@ public class AIContextBuilder {
     KnowledgeItem item = null;
     try {
       Page page = Entity.getEntity(ref, "", Include.NON_DELETED);
-      if (canViewKnowledge(Entity.PAGE, page.getFullyQualifiedName())) {
+      if (page.getPageType() != PageType.FOLDER
+          && canViewKnowledge(Entity.PAGE, page.getFullyQualifiedName())) {
         item =
             new KnowledgeItem()
                 .withId(page.getId())
