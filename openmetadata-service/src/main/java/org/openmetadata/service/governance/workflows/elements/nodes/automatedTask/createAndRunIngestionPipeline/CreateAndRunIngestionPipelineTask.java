@@ -156,12 +156,6 @@ public class CreateAndRunIngestionPipelineTask implements NodeInterface {
             .fieldValue(pipelineType.toString())
             .build();
 
-    FieldExtension deployExpr =
-        new FieldExtensionBuilder()
-            .fieldName("deployExpr")
-            .fieldValue(String.valueOf(true))
-            .build();
-
     FieldExtension ingestionPipelineMapperExpr =
         new FieldExtensionBuilder()
             .fieldName("ingestionPipelineMapperExpr")
@@ -178,7 +172,6 @@ public class CreateAndRunIngestionPipelineTask implements NodeInterface {
         .id(getFlowableElementId(subProcessId, "createIngestionPipeline"))
         .implementation(CreateIngestionPipelineDelegate.class.getName())
         .addFieldExtension(pipelineTypeExpr)
-        .addFieldExtension(deployExpr)
         .addFieldExtension(ingestionPipelineMapperExpr)
         .addFieldExtension(inputNamespaceMapExpr)
         .setAsync(true)

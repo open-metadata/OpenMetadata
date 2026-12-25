@@ -21,12 +21,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Function;
-import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.ServiceEntityInterface;
 import org.openmetadata.schema.entity.services.ingestionPipelines.AirflowConfig;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
-import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineServiceClientResponse;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineType;
 import org.openmetadata.schema.metadataIngestion.ApiServiceMetadataPipeline;
 import org.openmetadata.schema.metadataIngestion.DashboardServiceMetadataPipeline;
@@ -51,7 +49,6 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.IngestionPipelineRepository;
 import org.openmetadata.service.resources.services.ingestionpipelines.IngestionPipelineMapper;
-import org.openmetadata.service.resources.services.ingestionpipelines.IngestionPipelineSecrets;
 
 @Slf4j
 public class CreateIngestionPipelineImpl {
@@ -189,44 +186,27 @@ public class CreateIngestionPipelineImpl {
     this.mapper = mapper;
   }
 
-  public CreateIngestionPipelineResult execute(
-      ServiceEntityInterface service, PipelineType pipelineType, boolean deploy) {
-    if (!supportsPipelineType(service, pipelineType)) {
+  /**
+   * The id of the service's agent of type {@code pipelineType}, created if it has none, or empty if
+   * the service does not support the type. It only saves the agent: the run step deploys it once this
+   * is committed, so a rollback here leaves no pipeline scheduled that OpenMetadata does not know.
+   */
+  public Optional<UUID> execute(ServiceEntityInterface service, PipelineType pipelineType) {
+    Optional<UUID> ingestionPipelineId = Optional.empty();
+    if (supportsPipelineType(service, pipelineType)) {
+      LOG.info(
+          "[GovernanceWorkflows] Creating '{}' Agent for '{}'",
+          pipelineType.value(),
+          service.getName());
+      ingestionPipelineId =
+          Optional.of(getOrCreateIngestionPipeline(pipelineType, service).getId());
+    } else {
       LOG.debug(
           "[GovernanceWorkflows] Service '{}' does not support Ingestion Pipeline of type '{}'",
           service.getName(),
           pipelineType);
-      return new CreateIngestionPipelineResult(null, true);
     }
-    LOG.info(
-        "[GovernanceWorkflows] Creating '{}' Agent for '{}'",
-        pipelineType.value(),
-        service.getName());
-
-    boolean wasSuccessful = true;
-
-    IngestionPipeline ingestionPipeline = getOrCreateIngestionPipeline(pipelineType, service);
-
-    if (deploy) {
-      LOG.info(
-          "[GovernanceWorkflows] Deploying '{}' for '{}'",
-          ingestionPipeline.getDisplayName(),
-          service.getName());
-      IngestionPipelineRepository repository =
-          (IngestionPipelineRepository) Entity.getEntityRepository(Entity.INGESTION_PIPELINE);
-      wasSuccessful = deployPipeline(repository, ingestionPipeline, service);
-      if (wasSuccessful) {
-        ingestionPipeline.setDeployed(true);
-        repository.createOrUpdate(null, ingestionPipeline, ingestionPipeline.getUpdatedBy());
-      } else {
-        LOG.warn(
-            "[GovernanceWorkflows] '{}' deployment failed for '{}'",
-            pipelineType.value(),
-            service.getName());
-      }
-    }
-
-    return new CreateIngestionPipelineResult(ingestionPipeline.getId(), wasSuccessful);
+    return ingestionPipelineId;
   }
 
   private boolean supportsPipelineType(ServiceEntityInterface service, PipelineType pipelineType) {
@@ -241,20 +221,6 @@ public class CreateIngestionPipelineImpl {
     return Optional.ofNullable(connectionConfig.get(SUPPORT_FEATURE_MAP.get(pipelineType)))
         .map(supports -> (boolean) supports)
         .orElse(false);
-  }
-
-  private boolean deployPipeline(
-      IngestionPipelineRepository repository,
-      IngestionPipeline ingestionPipeline,
-      ServiceEntityInterface service) {
-    // The deployed config carries the token every scheduled run authenticates with, so it must be
-    // the bot of the agent's type, not ingestion-bot: the metadata the agent writes is attributed
-    // to it.
-    IngestionPipelineSecrets.prepareForPipelineService(
-        repository.getOpenMetadataApplicationConfig(), ingestionPipeline);
-    PipelineServiceClientResponse response =
-        repository.deployIngestionPipeline(ingestionPipeline, service);
-    return response.getCode() == 200;
   }
 
   private String getPipelineName(PipelineType pipelineType) {
@@ -500,16 +466,5 @@ public class CreateIngestionPipelineImpl {
         .withFileFilterPattern(defaultFilters.get(FILE_FILTER_PATTERN))
         .withSpreadsheetFilterPattern(defaultFilters.get(SPREADSHEET_FILTER_PATTERN))
         .withWorksheetFilterPattern(defaultFilters.get(WORKSHEET_FILTER_PATTERN));
-  }
-
-  @Getter
-  public static class CreateIngestionPipelineResult {
-    private final UUID ingestionPipelineId;
-    private final boolean successful;
-
-    public CreateIngestionPipelineResult(UUID ingestionPipelineId, boolean wasSuccessful) {
-      this.ingestionPipelineId = ingestionPipelineId;
-      this.successful = wasSuccessful;
-    }
   }
 }

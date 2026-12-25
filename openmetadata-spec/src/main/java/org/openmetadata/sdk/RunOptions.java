@@ -16,6 +16,7 @@ package org.openmetadata.sdk;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
 import org.openmetadata.schema.utils.JsonUtils;
 
@@ -30,11 +31,15 @@ import org.openmetadata.schema.utils.JsonUtils;
  *
  * @param sourceConfigOverride source config keys that replace the pipeline's for this run
  * @param appConfigOverride application config merged over the deployed one, or null
+ * @param runId the id the run gets, or null for a random one. A runner that takes it starts one run
+ *     per id however often it is asked, so a caller that lost the answer can ask again
  */
 public record RunOptions(
-    Map<String, Object> sourceConfigOverride, Map<String, Object> appConfigOverride) {
+    Map<String, Object> sourceConfigOverride,
+    Map<String, Object> appConfigOverride,
+    String runId) {
 
-  public static final RunOptions NONE = new RunOptions(Map.of(), null);
+  public static final RunOptions NONE = new RunOptions(Map.of(), null, null);
 
   public RunOptions {
     sourceConfigOverride =
@@ -42,11 +47,20 @@ public record RunOptions(
   }
 
   public static RunOptions withSourceConfigOverride(Map<String, Object> sourceConfigOverride) {
-    return new RunOptions(sourceConfigOverride, null);
+    return new RunOptions(sourceConfigOverride, null, null);
   }
 
   public static RunOptions withAppConfigOverride(Map<String, Object> appConfigOverride) {
-    return new RunOptions(Map.of(), appConfigOverride);
+    return new RunOptions(Map.of(), appConfigOverride, null);
+  }
+
+  /** These options for the run with id {@code runId}. */
+  public RunOptions withRunId(String runId) {
+    return new RunOptions(sourceConfigOverride, appConfigOverride, runId);
+  }
+
+  public String runIdOrRandom() {
+    return runId == null ? UUID.randomUUID().toString() : runId;
   }
 
   /**

@@ -877,6 +877,56 @@ class AirflowRESTClientTest {
     }
   }
 
+  /** Airflow's own id of the run is the given one, so a repeat starts nothing and is a success. */
+  @Test
+  void aRunAskedForAgainWithItsIdIsTheRunAlreadyStarted() throws Exception {
+    try (AirflowTestServer server = new AirflowTestServer()) {
+      String basePath = "/airflow";
+      String prefix = basePath + "/pluginsv2/api/v2/openmetadata";
+      enqueueTriggerHandshake(server, prefix, "again");
+      server.enqueue("POST", prefix + "/trigger", 409, "{\"error\":\"already exists\"}");
+      AirflowRESTClient client = newClient(server, basePath);
+      IngestionPipeline pipeline = testSuitePipeline("orders_suite", null);
+      RunOptions options = RunOptions.NONE.withRunId("run-1");
+
+      for (int request = 0; request < 2; request++) {
+        PipelineServiceClientResponse response =
+            client.runPipelineWithOptions(pipeline, null, options);
+        assertEquals(200, response.getCode());
+        assertEquals("run-1", response.getRunId());
+      }
+
+      assertEquals("run-1", triggerConf(server, prefix).getString("pipelineRunId"));
+      assertEquals(
+          List.of("run_id=run-1", "run_id=run-1"),
+          server.requests("POST", prefix + "/trigger").stream().map(RequestRecord::query).toList());
+    }
+  }
+
+  @Test
+  void aDeployThatGetsNoAnswerSaysARetryCanHelp() throws Exception {
+    try (AirflowTestServer server = new AirflowTestServer()) {
+      String prefix = "/airflow/pluginsv2/api/v2/openmetadata";
+      enqueueTriggerHandshake(server, prefix, "deploy");
+      server.enqueue("POST", prefix + "/deploy", 503, "{}");
+
+      IngestionPipelineDeploymentException unavailable =
+          assertThrows(
+              IngestionPipelineDeploymentException.class,
+              () ->
+                  newClient(server, "/airflow")
+                      .deployPipeline(ingestionPipeline("orders_metadata", false), null));
+
+      assertEquals(503, unavailable.getResponse().getStatus());
+    }
+    IngestionPipelineDeploymentException noAnswer =
+        AirflowRESTClient.deployFailure("orders_metadata", new ConnectException());
+    assertEquals(503, noAnswer.getResponse().getStatus());
+    assertEquals(
+        "Failed to deploy pipeline [orders_metadata] due to [ConnectException].",
+        noAnswer.getMessage());
+  }
+
   private static JSONObject triggerConf(AirflowTestServer server, String prefix) {
     RequestRecord trigger = server.requests("POST", prefix + "/trigger").get(0);
     return new JSONObject(trigger.body()).getJSONObject("conf");

@@ -26,10 +26,24 @@ import java.util.Optional;
 final class SinkResultTotals {
   private final List<SinkResult.SinkError> errors = new ArrayList<>();
   private final List<String> commitIds = new ArrayList<>();
+  private final int maxErrors;
   private int syncedCount;
   private int failedCount;
   private int skippedCount;
   private boolean success = true;
+
+  SinkResultTotals() {
+    this(SinkResultSummary.MAX_ERRORS);
+  }
+
+  private SinkResultTotals(int maxErrors) {
+    this.maxErrors = maxErrors;
+  }
+
+  /** For one sub-batch, whose every failed entity is written again by the name in its error. */
+  static SinkResultTotals ofSubBatch() {
+    return new SinkResultTotals(Integer.MAX_VALUE);
+  }
 
   void add(SinkResult result) {
     syncedCount += result.getSyncedCount();
@@ -60,7 +74,7 @@ final class SinkResultTotals {
 
   private void addErrors(List<SinkResult.SinkError> newErrors) {
     newErrors.stream()
-        .limit(Math.max(0, SinkResultSummary.MAX_ERRORS - errors.size()))
+        .limit(Math.max(0, maxErrors - errors.size()))
         .forEach(
             error ->
                 errors.add(

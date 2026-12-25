@@ -28,6 +28,7 @@ class ApiResponse:
     STATUS_BAD_REQUEST = 400
     STATUS_UNAUTHORIZED = 401
     STATUS_NOT_FOUND = 404
+    STATUS_CONFLICT = 409
     STATUS_SERVER_ERROR = 500
     UNEXPECTED_ERROR = "An unexpected problem occurred"
 

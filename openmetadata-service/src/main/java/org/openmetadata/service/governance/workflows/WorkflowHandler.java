@@ -91,6 +91,7 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.TaskReviewVote;
 import org.openmetadata.schema.type.TaskReviewVoteDecision;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.sdk.PipelineServiceClientInterface;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.clients.pipeline.PipelineServiceClientFactory;
@@ -203,10 +204,14 @@ public class WorkflowHandler {
 
   public void initializeExpressionMap(OpenMetadataApplicationConfig config) {
     expressionMap.put("IngestionPipelineMapper", new IngestionPipelineMapper(config));
-    expressionMap.put(
-        "PipelineServiceClient",
+    setPipelineServiceClient(
         PipelineServiceClientFactory.createPipelineServiceClient(
             config.getPipelineServiceClientConfiguration()));
+  }
+
+  /** The client the nodes run pipelines with. Tests replace it. */
+  public void setPipelineServiceClient(PipelineServiceClientInterface client) {
+    expressionMap.put("PipelineServiceClient", client);
   }
 
   private DataSource migrationDataSource(ProcessEngineConfiguration config) {

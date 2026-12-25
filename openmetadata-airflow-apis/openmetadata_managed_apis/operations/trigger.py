@@ -19,6 +19,7 @@ try:
 except ImportError:
     from airflow.api.common.experimental.trigger_dag import trigger_dag
 
+from airflow.exceptions import DagRunAlreadyExists
 from airflow.utils import timezone
 
 from openmetadata_managed_apis.api.response import ApiResponse
@@ -65,7 +66,17 @@ def trigger(
         else:
             trigger_params["triggered_by"] = "OpenMetadata"
 
-    dag_run = trigger_dag(**trigger_params)
+    try:
+        dag_run = trigger_dag(**trigger_params)
+    except DagRunAlreadyExists:
+        # The caller asked again for a run it had already started, as its first answer was lost.
+        # Without a run id of its own, the clash is with someone else's run.
+        if not run_id:
+            raise
+        return (
+            {"error": f"Workflow [{dag_id}] already has a run [{run_id}]"},
+            ApiResponse.STATUS_CONFLICT,
+        )
     return (
         {"message": f"Workflow [{dag_id}] has been triggered {dag_run}"},
         ApiResponse.STATUS_OK,

@@ -8,6 +8,8 @@ import static org.openmetadata.service.governance.workflows.Workflow.WORKFLOW_RU
 import static org.openmetadata.service.governance.workflows.Workflow.getResultFromBoolean;
 import static org.openmetadata.service.governance.workflows.WorkflowHandler.getProcessDefinitionKeyFromId;
 
+import java.util.Optional;
+import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.flowable.common.engine.api.delegate.Expression;
@@ -26,6 +28,7 @@ import org.openmetadata.service.resources.services.ingestionpipelines.IngestionP
 @Slf4j
 public class CreateIngestionPipelineDelegate implements JavaDelegate {
   private Expression pipelineTypeExpr;
+  // Unused: this step no longer deploys, but a version deployed before still sets it.
   private Expression deployExpr;
   private Expression inputNamespaceMapExpr;
   private Expression ingestionPipelineMapperExpr;
@@ -38,7 +41,6 @@ public class CreateIngestionPipelineDelegate implements JavaDelegate {
 
       PipelineType pipelineType =
           PipelineType.fromValue((String) pipelineTypeExpr.getValue(execution));
-      boolean deploy = Boolean.parseBoolean((String) deployExpr.getValue(execution));
       IngestionPipelineMapper mapper =
           (IngestionPipelineMapper) ingestionPipelineMapperExpr.getValue(execution);
 
@@ -52,16 +54,11 @@ public class CreateIngestionPipelineDelegate implements JavaDelegate {
       ServiceEntityInterface service =
           Entity.getEntity(entityLink, "owners,ingestionRunner", Include.NON_DELETED);
 
-      CreateIngestionPipelineImpl.CreateIngestionPipelineResult result =
-          new CreateIngestionPipelineImpl(mapper).execute(service, pipelineType, deploy);
+      Optional<UUID> ingestionPipelineId =
+          new CreateIngestionPipelineImpl(mapper).execute(service, pipelineType);
 
-      varHandler.setNodeVariable(RESULT_VARIABLE, getResultFromBoolean(result.isSuccessful()));
-      varHandler.setNodeVariable(INGESTION_PIPELINE_ID_VARIABLE, result.getIngestionPipelineId());
-
-      if (!result.isSuccessful()) {
-        varHandler.setFailure(true);
-      }
-
+      varHandler.setNodeVariable(RESULT_VARIABLE, getResultFromBoolean(true));
+      varHandler.setNodeVariable(INGESTION_PIPELINE_ID_VARIABLE, ingestionPipelineId.orElse(null));
     } catch (Exception exc) {
       LOG.error(
           "[{}] Failure: ", getProcessDefinitionKeyFromId(execution.getProcessDefinitionId()), exc);

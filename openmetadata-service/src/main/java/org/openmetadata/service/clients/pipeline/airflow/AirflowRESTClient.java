@@ -30,7 +30,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.UUID;
 import java.util.function.Supplier;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLException;
@@ -78,6 +77,7 @@ public class AirflowRESTClient extends PipelineServiceClient {
 
   private volatile List<String> apiEndpointSegments;
   private static final String DAG_ID = "dag_id";
+  private static final String RUN_ID = "run_id";
   private static final String WAS_PAUSED = "wasPaused";
   private static final String CONF = "conf";
   private static final String APP_CONFIG_OVERRIDE = "appConfigOverride";
@@ -397,12 +397,17 @@ public class AirflowRESTClient extends PipelineServiceClient {
         return getResponse(200, response.body());
       }
     } catch (IOException | URISyntaxException e) {
-      throw IngestionPipelineDeploymentException.byMessage(
-          ingestionPipeline.getName(), DEPLOYMENT_ERROR, e.getMessage());
+      throw deployFailure(ingestionPipeline.getName(), e);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
+      throw deployFailure(ingestionPipeline.getName(), e);
+    }
+    if (response.statusCode() == Response.Status.SERVICE_UNAVAILABLE.getStatusCode()) {
       throw IngestionPipelineDeploymentException.byMessage(
-          ingestionPipeline.getName(), DEPLOYMENT_ERROR, e.getMessage());
+          ingestionPipeline.getName(),
+          DEPLOYMENT_ERROR,
+          "Airflow is not available",
+          Response.Status.SERVICE_UNAVAILABLE);
     }
     throw new PipelineServiceClientException(
         String.format(
@@ -456,13 +461,16 @@ public class AirflowRESTClient extends PipelineServiceClient {
     String pipelineName = ingestionPipeline.getName();
     HttpResponse<String> response;
     try {
-      String triggerUrl = buildURI("trigger").build().toString();
+      // Also Airflow's own id of the run, so asking twice with one id starts one run. A query
+      // parameter, as the plugin does not read it from the body.
+      String runId = options.runIdOrRandom();
+      String triggerUrl = buildURI("trigger").addParameter(RUN_ID, runId).build().toString();
       JSONObject requestPayload = new JSONObject();
       requestPayload.put(DAG_ID, pipelineName);
-      String runId = UUID.randomUUID().toString();
       requestPayload.put(CONF, buildRunConf(options, runId));
       response = post(triggerUrl, requestPayload.toString());
-      if (response.statusCode() == 200) {
+      // 409: an earlier request with this id started the run, but its answer was lost.
+      if (response.statusCode() == 200 || response.statusCode() == 409) {
         return getResponse(200, response.body()).withRunId(runId);
       }
     } catch (IOException | URISyntaxException | IngestionRunnerUnavailableException e) {
@@ -480,18 +488,25 @@ public class AirflowRESTClient extends PipelineServiceClient {
         upstreamStatus(response.statusCode()));
   }
 
-  // Java's HTTP client can throw a ConnectException with no message.
   static IngestionPipelineDeploymentException triggerFailure(String pipelineName, Exception cause) {
     return IngestionPipelineDeploymentException.triggerFailed(
-        pipelineName,
-        Objects.requireNonNullElse(cause.getMessage(), cause.getClass().getSimpleName()),
-        triggerFailureStatus(cause));
+        pipelineName, reason(cause), failureStatus(cause));
+  }
+
+  static IngestionPipelineDeploymentException deployFailure(String pipelineName, Exception cause) {
+    return IngestionPipelineDeploymentException.byMessage(
+        pipelineName, DEPLOYMENT_ERROR, reason(cause), failureStatus(cause));
+  }
+
+  // Java's HTTP client can throw a ConnectException with no message.
+  private static String reason(Exception cause) {
+    return Objects.requireNonNullElse(cause.getMessage(), cause.getClass().getSimpleName());
   }
 
   // 503 only for an Airflow that gave no answer, as a retry can then succeed. A failed TLS
   // handshake reached Airflow and fails the same way until the certificates are fixed, and a
   // malformed Airflow URL is the server's configuration to fix.
-  private static Response.Status triggerFailureStatus(Exception cause) {
+  private static Response.Status failureStatus(Exception cause) {
     return switch (cause) {
       case SSLException tlsFailure -> Response.Status.BAD_GATEWAY;
       case URISyntaxException malformedUrl -> Response.Status.INTERNAL_SERVER_ERROR;

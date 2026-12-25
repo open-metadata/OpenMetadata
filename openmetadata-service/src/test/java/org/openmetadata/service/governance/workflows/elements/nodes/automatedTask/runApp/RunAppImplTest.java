@@ -29,6 +29,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.apps.scheduler.AppAlreadyRunningException;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.createAndRunIngestionPipeline.RunIngestionPipelineImpl;
+import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.wait.NodeRun;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.wait.RunPort.Start;
 import org.openmetadata.service.jdbi3.AppRepository;
 
@@ -70,7 +71,7 @@ class RunAppImplTest {
 
   @Test
   void anInternalAppStartsForTheServiceAlone() {
-    assertEquals(Start.STARTED, apps().start(app, SERVICE));
+    assertEquals(Start.STARTED, apps().start(app, SERVICE, mock(NodeRun.class)));
 
     DataInsightsAppConfig config =
         JsonUtils.convertValue(triggered.getFirst(), DataInsightsAppConfig.class);
@@ -87,7 +88,7 @@ class RunAppImplTest {
           throw new AppAlreadyRunningException();
         };
 
-    assertEquals(Start.NOT_YET, apps().start(app, SERVICE));
+    assertEquals(Start.NOT_YET, apps().start(app, SERVICE, mock(NodeRun.class)));
   }
 
   @Test
@@ -123,7 +124,7 @@ class RunAppImplTest {
   void aCheckReadsTheFirstRunSinceTheNodeStartedItsRun() {
     givenTheLatestRun(appRun(AppRunRecord.Status.SUCCESS));
 
-    apps().outcome(app, 1_000L, 60_000L);
+    apps().outcome(app, mock(NodeRun.class), 1_000L, 60_000L);
 
     verify(repository)
         .listAppExtensionInWindowByName(
@@ -144,7 +145,7 @@ class RunAppImplTest {
   }
 
   private Optional<Boolean> outcome() {
-    return apps().outcome(app, System.currentTimeMillis(), 60_000L);
+    return apps().outcome(app, mock(NodeRun.class), System.currentTimeMillis(), 60_000L);
   }
 
   private void givenTheLatestRun(AppRunRecord appRunRecord) {

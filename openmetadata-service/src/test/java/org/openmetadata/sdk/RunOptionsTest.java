@@ -15,6 +15,7 @@ package org.openmetadata.sdk;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -109,11 +110,20 @@ class RunOptionsTest {
 
   @Test
   void noOverrideMeansTheDeployedConfig() {
-    RunOptions options = new RunOptions(null, null);
+    RunOptions options = new RunOptions(null, null, null);
 
     assertTrue(options.sourceConfigOverride().isEmpty());
     IngestionPipeline suitePipeline = testSuitePipeline();
     assertSame(suitePipeline, options.applyTo(suitePipeline));
+  }
+
+  @Test
+  void aRunKeepsTheIdItWasGivenAndElseGetsItsOwn() {
+    RunOptions options = ONE_TEST_CASE.withRunId("run-1");
+
+    assertEquals("run-1", options.runIdOrRandom());
+    assertEquals(ONE_TEST_CASE.sourceConfigOverride(), options.sourceConfigOverride());
+    assertNotEquals(RunOptions.NONE.runIdOrRandom(), RunOptions.NONE.runIdOrRandom());
   }
 
   private static <T> T configOf(IngestionPipeline pipeline, Class<T> configClass) {

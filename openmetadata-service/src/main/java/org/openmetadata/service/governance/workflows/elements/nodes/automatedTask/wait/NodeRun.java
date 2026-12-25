@@ -36,6 +36,7 @@ public final class NodeRun {
   private static final String DEADLINE = "waitDeadline";
   private static final String STARTED_AT = "runStartedAt";
   private static final String PIPELINE = "ingestionPipeline";
+  private static final String PIPELINE_RUN = "ingestionPipelineRun";
   private static final String RETRY_ATTEMPT = "retryAttempt";
   private static final String RETRY_ENTITIES = "retryEntities";
   private static final String SETTLED = "settled";
@@ -70,13 +71,21 @@ public final class NodeRun {
     return node.getId();
   }
 
-  /** The name of the ingestion pipeline the node started, kept for the passes that check it. */
-  public Optional<String> pipeline() {
-    return Optional.ofNullable((String) get(PIPELINE));
+  /**
+   * The run of an ingestion pipeline: the pipeline's name and the id the run reports under, null
+   * from a runner that gives none.
+   */
+  public record IngestionRun(String pipeline, String id) {}
+
+  /** The ingestion run the node started, kept for the passes that check it. */
+  public Optional<IngestionRun> ingestionRun() {
+    return Optional.ofNullable((String) get(PIPELINE))
+        .map(pipeline -> new IngestionRun(pipeline, (String) get(PIPELINE_RUN)));
   }
 
-  public void pipeline(String fullyQualifiedName) {
-    set(PIPELINE, fullyQualifiedName);
+  public void ingestionRun(IngestionRun started) {
+    set(PIPELINE, started.pipeline());
+    set(PIPELINE_RUN, started.id());
   }
 
   /** How many times the node has written again what it failed: 0 on its first pass. */

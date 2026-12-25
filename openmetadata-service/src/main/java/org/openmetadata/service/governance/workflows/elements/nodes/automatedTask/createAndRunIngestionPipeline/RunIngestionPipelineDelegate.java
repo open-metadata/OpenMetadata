@@ -12,7 +12,7 @@ import org.openmetadata.service.governance.workflows.elements.nodes.automatedTas
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.wait.RunningStep;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.wait.WaitingStep;
 
-/** One pass of the node: starts the pipeline's run, or checks the run it started. */
+/** One pass of the node: deploys the pipeline and starts its run, or checks the run it started. */
 public class RunIngestionPipelineDelegate extends WaitingStep {
   private Expression inputNamespaceMapExpr;
   private Expression pipelineServiceClientExpr;
@@ -44,21 +44,19 @@ public class RunIngestionPipelineDelegate extends WaitingStep {
 
     @Override
     public Start start(NodeRun run) {
-      return shouldRun
-          ? pipelines
-              .start(pipelineId)
-              .map(
-                  name -> {
-                    run.pipeline(name);
-                    return Start.STARTED;
-                  })
-              .orElse(Start.NOT_YET)
-          : Start.NOT_NEEDED;
+      Start start = Start.NOT_NEEDED;
+      if (shouldRun) {
+        run.ingestionRun(pipelines.deployAndRun(pipelineId, run.idempotencyKey()));
+        start = Start.STARTED;
+      } else {
+        pipelines.deploy(pipelineId);
+      }
+      return start;
     }
 
     @Override
     public Optional<Boolean> outcomeSince(NodeRun run, long startedAt) {
-      return pipelines.outcome(run.pipeline().orElseThrow(), startedAt, timeoutMillis);
+      return pipelines.outcome(run.ingestionRun().orElseThrow(), startedAt, timeoutMillis);
     }
 
     @Override

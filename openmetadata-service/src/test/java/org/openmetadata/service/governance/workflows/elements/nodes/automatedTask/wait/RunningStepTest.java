@@ -15,12 +15,19 @@ package org.openmetadata.service.governance.workflows.elements.nodes.automatedTa
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.when;
 
+import jakarta.ws.rs.WebApplicationException;
+import jakarta.ws.rs.core.Response;
+import java.net.SocketTimeoutException;
+import java.net.http.HttpTimeoutException;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -29,8 +36,13 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Stream;
 import org.flowable.engine.delegate.DelegateExecution;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.openmetadata.sdk.exception.IngestionRunnerUnavailableException;
+import org.openmetadata.service.exception.IngestionPipelineDeploymentException;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.wait.RunPort.Start;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.wait.WaitingStep.Pass;
 
@@ -104,6 +116,62 @@ class RunningStepTest {
     assertEquals(SUCCEEDED, new RunningStep(new Port(false, Start.STARTED), () -> now).pass(other));
   }
 
+  static Stream<RuntimeException> noAnswers() {
+    return Stream.of(
+        IngestionPipelineDeploymentException.triggerFailed(
+            "orders", "HTTP connect timed out", Response.Status.SERVICE_UNAVAILABLE),
+        new IngestionRunnerUnavailableException("runner not connected"),
+        new WebApplicationException(Response.Status.SERVICE_UNAVAILABLE),
+        new IllegalStateException(new HttpTimeoutException("request timed out")),
+        new IllegalStateException(new SocketTimeoutException("Read timed out")));
+  }
+
+  @ParameterizedTest
+  @MethodSource("noAnswers")
+  void anotherSystemThatDoesNotAnswerIsAskedAgainOnALaterPass(RuntimeException noAnswer) {
+    Port port = new Port(true, Start.STARTED);
+    port.outcomes.add(Optional.of(true));
+
+    port.failure = noAnswer; // the start
+    assertEquals(wait(30), pass(port));
+    port.failure = null;
+    assertEquals(wait(60), pass(port));
+    port.failure = noAnswer; // the check
+    assertEquals(wait(120), pass(port));
+    port.failure = null;
+    port.doneFailure = noAnswer; // what follows the end of the run
+    assertEquals(wait(240), pass(port));
+    port.doneFailure = null;
+    port.outcomes.add(Optional.of(true));
+    assertEquals(SUCCEEDED, pass(port));
+  }
+
+  @Test
+  void aSystemStillNotAnsweringAtTheNodeTimeoutFailsTheNodeWithItsError() {
+    Port port = new Port(true, Start.STARTED);
+    pass(port);
+    now += TIMEOUT;
+    port.failure = new IngestionRunnerUnavailableException("runner not connected");
+
+    assertSame(port.failure, assertThrows(RuntimeException.class, () -> pass(port)));
+  }
+
+  @Test
+  void anAnswerThatRefusesTheRunAndADatabaseFailureAreNotWaitedFor() {
+    Port port = new Port(true, Start.STARTED);
+    port.failure =
+        IngestionPipelineDeploymentException.triggerFailed(
+            "orders", "Airflow answered the trigger with HTTP 404", Response.Status.NOT_FOUND);
+    assertSame(port.failure, assertThrows(RuntimeException.class, () -> pass(port)));
+
+    // A lock wait that ran out on the way to a 503: the unit runs again, so the step must not wait.
+    port.failure =
+        new WebApplicationException(
+            new SQLException("Lock wait timeout exceeded", "40001", 1205),
+            Response.Status.SERVICE_UNAVAILABLE);
+    assertSame(port.failure, assertThrows(RuntimeException.class, () -> pass(port)));
+  }
+
   @Test
   void aPassReplayedByFlowableCarriesTheSameKeyAndALaterRunOfTheNodeAnother() {
     assertEquals("run-1", run.idempotencyKey());
@@ -141,6 +209,8 @@ class RunningStepTest {
     private final Deque<Optional<Boolean>> outcomes = new ArrayDeque<>();
     private final List<Long> readSince = new ArrayList<>();
     private final List<Boolean> done = new ArrayList<>();
+    private RuntimeException failure;
+    private RuntimeException doneFailure;
 
     Port(boolean waitsForCompletion, Start... starts) {
       this.waitsForCompletion = waitsForCompletion;
@@ -149,11 +219,13 @@ class RunningStepTest {
 
     @Override
     public Start start(NodeRun run) {
+      failIfAsked(failure);
       return starts.pop();
     }
 
     @Override
     public Optional<Boolean> outcomeSince(NodeRun run, long startedAt) {
+      failIfAsked(failure);
       readSince.add(startedAt);
       return outcomes.pop();
     }
@@ -170,7 +242,14 @@ class RunningStepTest {
 
     @Override
     public void onDone(NodeRun run, boolean succeeded) {
+      failIfAsked(doneFailure);
       done.add(succeeded);
+    }
+
+    private static void failIfAsked(RuntimeException failure) {
+      if (failure != null) {
+        throw failure;
+      }
     }
   }
 }

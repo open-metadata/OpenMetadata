@@ -79,6 +79,7 @@ import org.openmetadata.schema.security.ssl.ValidateSSLClientConfig;
 import org.openmetadata.schema.security.ssl.VerifySSL;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.PipelineServiceClientInterface;
+import org.openmetadata.sdk.RunOptions;
 import org.openmetadata.sdk.exception.IngestionRunnerUnavailableException;
 import org.openmetadata.sdk.exception.PipelineServiceClientException;
 import org.openmetadata.service.clients.pipeline.PipelineServiceClient;
@@ -500,7 +501,10 @@ public class K8sPipelineClient extends PipelineServiceClient {
           e.getCode(),
           parseK8sErrorMessage(e));
       throw IngestionPipelineDeploymentException.byMessage(
-          pipelineName, DEPLOYMENT_ERROR, buildDetailedErrorMessage("deploy", pipelineName, e));
+          pipelineName,
+          DEPLOYMENT_ERROR,
+          buildDetailedErrorMessage("deploy", pipelineName, e),
+          failureStatus(e));
     } finally {
       MDC.clear();
     }
@@ -590,7 +594,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
   @Override
   public PipelineServiceClientResponse runPipeline(
       IngestionPipeline ingestionPipeline, ServiceEntityInterface service) {
-    return runPipeline(ingestionPipeline, service, null);
+    return runPipelineWithOptions(ingestionPipeline, service, RunOptions.NONE);
   }
 
   @Override
@@ -598,8 +602,26 @@ public class K8sPipelineClient extends PipelineServiceClient {
       IngestionPipeline ingestionPipeline,
       ServiceEntityInterface service,
       Map<String, Object> config) {
+    return runPipelineWithOptions(
+        ingestionPipeline, service, RunOptions.withAppConfigOverride(config));
+  }
+
+  @Override
+  public PipelineServiceClientResponse runPipelineWithOptions(
+      IngestionPipeline ingestionPipeline, ServiceEntityInterface service, RunOptions options) {
+    return createRun(
+        options.applyTo(ingestionPipeline),
+        service,
+        options.appConfigOverride(),
+        options.runIdOrRandom());
+  }
+
+  private PipelineServiceClientResponse createRun(
+      IngestionPipeline ingestionPipeline,
+      ServiceEntityInterface service,
+      Map<String, Object> config,
+      String runId) {
     String pipelineName = sanitizeName(ingestionPipeline.getName());
-    String runId = UUID.randomUUID().toString();
     String correlationId = runId.substring(0, 8);
     String jobName = JOB_PREFIX + pipelineName + "-" + correlationId;
 
@@ -639,27 +661,39 @@ public class K8sPipelineClient extends PipelineServiceClient {
             pipelineName,
             correlationId);
       }
-      return buildSuccessResponse(
-              "Pipeline triggered successfully", Map.of("runId", runId, "jobName", jobName))
-          .withRunId(runId);
+      return triggered(runId, jobName);
 
     } catch (ApiException e) {
+      // The job is named after the run id: an earlier request started this run, but its answer was
+      // lost.
+      if (e.getCode() == Status.CONFLICT.getStatusCode()) {
+        LOG.info("Job {} is already created [correlationId={}]", jobName, correlationId);
+        return triggered(runId, jobName);
+      }
       LOG.error(
           "Failed to run pipeline {} [correlationId={}]: HTTP {} - {}",
           pipelineName,
           correlationId,
           e.getCode(),
           parseK8sErrorMessage(e));
-      // Code 0 means no answer came back; the codes the client retries on are transient too.
       throw IngestionPipelineDeploymentException.triggerFailed(
-          pipelineName,
-          buildDetailedErrorMessage("trigger", pipelineName, e),
-          e.getCode() == 0 || isRetryableException(e)
-              ? Status.SERVICE_UNAVAILABLE
-              : Status.BAD_REQUEST);
+          pipelineName, buildDetailedErrorMessage("trigger", pipelineName, e), failureStatus(e));
     } finally {
       MDC.clear();
     }
+  }
+
+  private PipelineServiceClientResponse triggered(String runId, String jobName) {
+    return buildSuccessResponse(
+            "Pipeline triggered successfully", Map.of("runId", runId, "jobName", jobName))
+        .withRunId(runId);
+  }
+
+  // Code 0 means no answer came back; the codes the client retries on are transient too.
+  private static Status failureStatus(ApiException e) {
+    return e.getCode() == 0 || isRetryableException(e)
+        ? Status.SERVICE_UNAVAILABLE
+        : Status.BAD_REQUEST;
   }
 
   @Override

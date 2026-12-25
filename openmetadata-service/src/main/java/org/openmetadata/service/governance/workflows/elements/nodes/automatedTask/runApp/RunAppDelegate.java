@@ -66,12 +66,12 @@ public class RunAppDelegate extends WaitingStep {
     @Override
     public Start start(NodeRun run) {
       ServiceEntityInterface service = Entity.getEntity(entityLink, "owners", Include.NON_DELETED);
-      return apps.start(app, service);
+      return apps.start(app, service, run);
     }
 
     @Override
     public Optional<Boolean> outcomeSince(NodeRun run, long startedAt) {
-      return apps.outcome(app, startedAt, timeoutMillis);
+      return apps.outcome(app, run, startedAt, timeoutMillis);
     }
 
     @Override

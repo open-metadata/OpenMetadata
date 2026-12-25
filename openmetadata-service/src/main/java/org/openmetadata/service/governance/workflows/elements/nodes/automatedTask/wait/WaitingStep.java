@@ -17,10 +17,6 @@ import static org.openmetadata.service.governance.workflows.Workflow.EXCEPTION_V
 import static org.openmetadata.service.governance.workflows.Workflow.FAILURE_VARIABLE;
 import static org.openmetadata.service.governance.workflows.WorkflowHandler.getProcessDefinitionKeyFromId;
 
-import jakarta.ws.rs.WebApplicationException;
-import jakarta.ws.rs.core.Response;
-import java.net.SocketTimeoutException;
-import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.exception.ExceptionUtils;
@@ -31,8 +27,9 @@ import org.openmetadata.service.jdbi3.DeadlockRetry;
 /**
  * The delegate of a step that waits, wired by {@link WaitLoop}. A subclass decides one pass; this
  * keeps the decision for the loop and ends the node once it is done. A permanent failure sends the
- * node down its error path and fails the run; a transient one is rethrown, so the unit rolls back
- * and Flowable runs the job again.
+ * node down its error path and fails the run; one of the database is rethrown, so the unit rolls back
+ * and runs again. Another system that did not answer is the step's to wait for, see {@link
+ * RunningStep}: running the job again would only call it again at once.
  */
 @Slf4j
 public abstract class WaitingStep implements JavaDelegate {
@@ -54,7 +51,7 @@ public abstract class WaitingStep implements JavaDelegate {
       requireLoop(execution);
       run.record(pass(execution, run));
     } catch (RuntimeException failure) {
-      if (DeadlockRetry.isTransient(failure) || isRemoteFailure(failure)) {
+      if (DeadlockRetry.isTransient(failure)) {
         throw failure;
       }
       LOG.error(
@@ -67,19 +64,6 @@ public abstract class WaitingStep implements JavaDelegate {
       run.variables().setGlobalVariable(FAILURE_VARIABLE, true);
       OutsideStep.fail(execution, failure.getMessage());
     }
-  }
-
-  /** Another system answering 503 or timing out. */
-  private static boolean isRemoteFailure(Throwable failure) {
-    return ExceptionUtils.getThrowableList(failure).stream()
-        .anyMatch(
-            link ->
-                link instanceof SocketTimeoutException
-                    || link instanceof HttpTimeoutException
-                    || link instanceof WebApplicationException web
-                        && web.getResponse() != null
-                        && web.getResponse().getStatus()
-                            == Response.Status.SERVICE_UNAVAILABLE.getStatusCode());
   }
 
   // A run of a definition deployed before nodes waited on a timer has no loop: its node would end

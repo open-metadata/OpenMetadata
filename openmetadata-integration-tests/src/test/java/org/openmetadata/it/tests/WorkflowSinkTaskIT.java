@@ -1868,7 +1868,10 @@ public class WorkflowSinkTaskIT extends BaseWorkflowDefinitionIT {
         .collect(Collectors.toSet());
   }
 
-  /** Throws on every write, as a sink whose destination cannot be reached does. */
+  /**
+   * Throws on every write, as a sink whose destination cannot be reached does, and again when its
+   * step asks how to retry, which no write catches, so the step itself throws.
+   */
   private static final class ThrowingSink implements SinkProvider {
     private final Queue<String> attempted = new ConcurrentLinkedQueue<>();
 
@@ -1890,6 +1893,11 @@ public class WorkflowSinkTaskIT extends BaseWorkflowDefinitionIT {
     public SinkResult writeBatch(SinkContext context, List<EntityInterface<?>> entities) {
       entities.stream().map(EntityInterface::getFullyQualifiedName).forEach(attempted::add);
       throw new IllegalStateException("the destination cannot be reached");
+    }
+
+    @Override
+    public RetryPolicy retryPolicy() {
+      throw new IllegalStateException("the sink provider is broken");
     }
 
     @Override

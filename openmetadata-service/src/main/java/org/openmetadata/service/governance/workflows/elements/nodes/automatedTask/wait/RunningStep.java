@@ -13,18 +13,29 @@
 
 package org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.wait;
 
+import jakarta.ws.rs.WebApplicationException;
+import jakarta.ws.rs.core.Response;
+import java.net.SocketTimeoutException;
+import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.function.LongSupplier;
+import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.exception.ExceptionUtils;
+import org.openmetadata.sdk.exception.IngestionRunnerUnavailableException;
+import org.openmetadata.sdk.exception.WebServiceException;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.wait.RunPort.Start;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.wait.WaitingStep.Pass;
+import org.openmetadata.service.jdbi3.DeadlockRetry;
 
 /**
  * One pass of a node that starts a run and waits for it: tries to start the run until it starts,
  * then reads how it went, until it ends or the node's timeout has gone by since its first pass. A
  * run not started by then is never started. Passes back off: the first wait is 30 s and each one
- * doubles up to 5 min, cut at the deadline, so the node still fails at its timeout.
+ * doubles up to 5 min, cut at the deadline, so the node still fails at its timeout. Another system
+ * that does not answer is asked again on the next pass; every call it gets is safe to repeat.
  */
+@Slf4j
 public final class RunningStep {
   static final Duration FIRST_WAIT = Duration.ofSeconds(30);
   static final Duration LONGEST_WAIT = Duration.ofMinutes(5);
@@ -45,22 +56,58 @@ public final class RunningStep {
     long now = clock.getAsLong();
     long deadline = deadline(run, now);
     boolean open = now < deadline;
-    Optional<Long> startedAt = run.startedAt();
     Optional<Boolean> outcome;
+    try {
+      outcome = outcome(run, now, open).or(() -> open ? Optional.empty() : Optional.of(false));
+      outcome.ifPresent(succeeded -> port.onDone(run, succeeded));
+    } catch (RuntimeException failure) {
+      if (!open || !isRemoteFailure(failure)) {
+        throw failure;
+      }
+      LOG.warn(
+          "[GovernanceWorkflows] Another system did not answer, trying again later: {}",
+          failure.getMessage());
+      outcome = Optional.empty();
+    }
+    return outcome
+        .<Pass>map(Pass.Done::new)
+        .orElseGet(() -> new Pass.Wait(nextWait(run, deadline - now)));
+  }
+
+  private Optional<Boolean> outcome(NodeRun run, long now, boolean open) {
+    Optional<Long> startedAt = run.startedAt();
+    Optional<Boolean> outcome = Optional.empty();
     if (startedAt.isPresent()) {
-      outcome = port.outcomeSince(run, startedAt.get());
-    } else {
-      outcome = open ? afterStart(run, now, port.start(run)) : Optional.empty();
+      outcome =
+          port.waitsForCompletion(run)
+              ? port.outcomeSince(run, startedAt.get())
+              : Optional.of(true);
+    } else if (open) {
+      outcome = afterStart(run, now, port.start(run));
     }
-    Pass pass =
-        outcome
-            .or(() -> open ? Optional.empty() : Optional.of(false))
-            .<Pass>map(Pass.Done::new)
-            .orElseGet(() -> new Pass.Wait(nextWait(run, deadline - now)));
-    if (pass instanceof Pass.Done done) {
-      port.onDone(run, done.succeeded());
-    }
-    return pass;
+    return outcome;
+  }
+
+  /** Another system that was not reached, answered 503 or timed out, rather than the database. */
+  private static boolean isRemoteFailure(RuntimeException failure) {
+    return !DeadlockRetry.isTransient(failure)
+        && ExceptionUtils.getThrowableList(failure).stream().anyMatch(RunningStep::isNoAnswer);
+  }
+
+  private static boolean isNoAnswer(Throwable link) {
+    return switch (link) {
+      case SocketTimeoutException timeout -> true;
+      case HttpTimeoutException timeout -> true;
+      case IngestionRunnerUnavailableException notReached -> true;
+      case WebServiceException web -> isUnavailable(web.getResponse());
+      case WebApplicationException web -> isUnavailable(web.getResponse());
+      default -> false;
+    };
+  }
+
+  private static boolean isUnavailable(Response response) {
+    return response != null
+        && response.getStatus() == Response.Status.SERVICE_UNAVAILABLE.getStatusCode();
   }
 
   private long deadline(NodeRun run, long now) {

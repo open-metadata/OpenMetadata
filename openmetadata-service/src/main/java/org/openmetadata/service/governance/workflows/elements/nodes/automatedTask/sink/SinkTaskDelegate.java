@@ -26,6 +26,7 @@ import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.flowable.common.engine.api.delegate.Expression;
@@ -394,41 +395,49 @@ public class SinkTaskDelegate extends WaitingStep {
   private static SinkResult writeEntities(
       SinkContext context, SinkProvider sinkProvider, List<EntityInterface<?>> entities) {
     return sinkProvider.supportsBatch()
-        ? sinkProvider.writeBatch(context, entities)
+        ? write(context, entities, () -> sinkProvider.writeBatch(context, entities))
         : writeEachEntity(context, sinkProvider, entities);
   }
 
-  /**
-   * One sub-batch's result, adding up the provider's single-entity writes. A write that throws fails
-   * its entity only, as a failed entity of a batch write does, and the sub-batch goes on.
-   */
+  /** One sub-batch's result, adding up the provider's single-entity writes. */
   private static SinkResult writeEachEntity(
       SinkContext context, SinkProvider sinkProvider, List<EntityInterface<?>> entities) {
-    SinkResultTotals totals = new SinkResultTotals();
-    entities.forEach(entity -> writeEntity(context, sinkProvider, entity, totals));
+    SinkResultTotals totals = SinkResultTotals.ofSubBatch();
+    entities.forEach(entity -> totals.add(writeOne(context, sinkProvider, entity)));
     return totals.toResult();
   }
 
-  private static void writeEntity(
-      SinkContext context,
-      SinkProvider sinkProvider,
-      EntityInterface<?> entity,
-      SinkResultTotals totals) {
+  private static SinkResult writeOne(
+      SinkContext context, SinkProvider sinkProvider, EntityInterface<?> entity) {
+    return write(context, List.of(entity), () -> sinkProvider.write(context, entity));
+  }
+
+  /**
+   * What {@code call} wrote of {@code entities}. A write that throws, such as an endpoint that did
+   * not answer, fails its entities only: the rest of the batch goes on, and the provider's retry
+   * policy decides whether they are written again.
+   */
+  private static SinkResult write(
+      SinkContext context, List<EntityInterface<?>> entities, Supplier<SinkResult> call) {
+    SinkResult written;
     try {
-      totals.add(sinkProvider.write(context, entity));
+      written = call.get();
     } catch (RuntimeException e) {
       LOG.warn(
-          "[{}] Sink write failed for {}: {}",
-          context.getWorkflowName(),
-          entity.getFullyQualifiedName(),
-          e.getMessage());
-      totals.addFailures(
-          List.of(
-              SinkResult.SinkError.builder()
-                  .entityFqn(entity.getFullyQualifiedName())
-                  .errorMessage(e.getMessage())
-                  .build()));
+          "[{}] Sink write of {} entities failed", context.getWorkflowName(), entities.size(), e);
+      SinkResultTotals failed = SinkResultTotals.ofSubBatch();
+      failed.addFailures(
+          entities.stream()
+              .map(
+                  entity ->
+                      SinkResult.SinkError.builder()
+                          .entityFqn(entity.getFullyQualifiedName())
+                          .errorMessage(e.getMessage())
+                          .build())
+              .toList());
+      written = failed.toResult();
     }
+    return written;
   }
 
   /**
@@ -579,7 +588,7 @@ public class SinkTaskDelegate extends WaitingStep {
         context.getWorkflowName(),
         entity.getFullyQualifiedName());
 
-    SinkResult result = sinkProvider.write(context, entity);
+    SinkResult result = writeOne(context, sinkProvider, entity);
     return new SinkRun(result, false, result.isSuccess() ? List.of() : List.of(relatedEntityValue));
   }
 }

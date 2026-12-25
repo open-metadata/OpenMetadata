@@ -21,9 +21,7 @@ import org.openmetadata.schema.entity.applications.configuration.internal.DataIn
 import org.openmetadata.schema.entity.applications.configuration.internal.ModuleConfiguration;
 import org.openmetadata.schema.entity.applications.configuration.internal.ServiceFilter;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
-import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineServiceClientResponse;
 import org.openmetadata.schema.type.EntityReference;
-import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.PipelineServiceClientInterface;
 import org.openmetadata.service.Entity;
@@ -32,6 +30,7 @@ import org.openmetadata.service.apps.scheduler.AppAlreadyRunningException;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.createAndRunIngestionPipeline.RunIngestionPipelineImpl;
+import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.wait.NodeRun;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.wait.RunPort.Start;
 import org.openmetadata.service.jdbi3.AppRepository;
 import org.openmetadata.service.jdbi3.IngestionPipelineRepository;
@@ -92,14 +91,14 @@ public class RunAppImpl {
   }
 
   /**
-   * Starts the app's run for {@code service}. An app still running for someone else, or a pipeline
-   * service that was not reached, is not started yet, so a later pass asks again.
+   * Starts the app's run for {@code service}, recorded in {@code run}. An app still running for
+   * someone else is not started yet, so a later pass asks again.
    */
-  public Start start(App app, ServiceEntityInterface service) {
+  public Start start(App app, ServiceEntityInterface service, NodeRun run) {
     Map<String, Object> config = getConfig(app, service);
     LOG.info(
         "[GovernanceWorkflows] '{}' running for '{}'", app.getDisplayName(), service.getName());
-    return isInternal(app) ? startInternal(app, config) : startExternal(withConfig(app, config));
+    return isInternal(app) ? startInternal(app, config) : startExternal(app, config, run);
   }
 
   /**
@@ -107,7 +106,7 @@ public class RunAppImpl {
    * time, so its run is the first one recorded since the node started it, never a later run another
    * node started after it ended. A run is over once it has an execution time.
    */
-  public Optional<Boolean> outcome(App app, long startedAt, long timeoutMillis) {
+  public Optional<Boolean> outcome(App app, NodeRun nodeRun, long startedAt, long timeoutMillis) {
     return isInternal(app)
         ? apps
             .listAppExtensionInWindowByName(
@@ -119,13 +118,12 @@ public class RunAppImpl {
                 run ->
                     run.getStatus() == AppRunRecord.Status.SUCCESS
                         || run.getStatus() == AppRunRecord.Status.COMPLETED)
-        : pipelines.outcome(
-            app.getPipelines().getFirst().getFullyQualifiedName(), startedAt, timeoutMillis);
+        : pipelines.outcome(nodeRun.ingestionRun().orElseThrow(), startedAt, timeoutMillis);
   }
 
   /** Deploys an external app's pipeline back to the app's own configuration. */
   public void restorePipeline(App app) {
-    deployIngestionPipeline(app);
+    pipelines.deploy(pipelineWith(app, app.getAppConfiguration()));
   }
 
   private Start startInternal(App app, Map<String, Object> config) {
@@ -139,16 +137,9 @@ public class RunAppImpl {
     return start;
   }
 
-  private Start startExternal(App app) {
-    return pipelines.start(deployIngestionPipeline(app)).isPresent()
-        ? Start.STARTED
-        : Start.NOT_YET;
-  }
-
-  private static App withConfig(App app, Map<String, Object> config) {
-    App updatedApp = JsonUtils.deepCopy(app, App.class);
-    updatedApp.setAppConfiguration(config);
-    return updatedApp;
+  private Start startExternal(App app, Map<String, Object> config, NodeRun run) {
+    run.ingestionRun(pipelines.deployAndRun(pipelineWith(app, config), run.idempotencyKey()));
+    return Start.STARTED;
   }
 
   private Map<String, Object> getConfig(App app, ServiceEntityInterface service) {
@@ -185,7 +176,7 @@ public class RunAppImpl {
     return JsonUtils.getMap(config);
   }
 
-  private IngestionPipeline deployIngestionPipeline(App app) {
+  private static IngestionPipeline pipelineWith(App app, Object appConfig) {
     IngestionPipelineRepository repository =
         (IngestionPipelineRepository) Entity.getEntityRepository(Entity.INGESTION_PIPELINE);
 
@@ -197,22 +188,8 @@ public class RunAppImpl {
 
     Map<String, Object> ingestionPipelineConfig =
         JsonUtils.readOrConvertValue(ingestionPipeline.getSourceConfig().getConfig(), Map.class);
-    ingestionPipelineConfig.put("appConfig", app.getAppConfiguration());
+    ingestionPipelineConfig.put("appConfig", appConfig);
     ingestionPipeline.getSourceConfig().setConfig(ingestionPipelineConfig);
-
-    PipelineServiceClientResponse status =
-        repository.deployIngestionPipeline(
-            ingestionPipeline,
-            Entity.getEntity(
-                ingestionPipeline.getService(), "ingestionRunner", Include.NON_DELETED));
-    if (status.getCode() == 200) {
-      // Persist only the runner-derived flag; the deploy-time appConfig injected above
-      // must not leak into the stored pipeline, so re-read the clean entity first.
-      IngestionPipeline stored = repository.get(null, pipelineRef.getId(), EMPTY_FIELDS);
-      stored.setEnableStreamableLogs(ingestionPipeline.getEnableStreamableLogs());
-      repository.createOrUpdate(null, stored, stored.getUpdatedBy());
-    }
-
     return ingestionPipeline;
   }
 }

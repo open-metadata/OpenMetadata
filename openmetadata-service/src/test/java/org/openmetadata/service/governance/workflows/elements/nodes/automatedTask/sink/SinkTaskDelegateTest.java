@@ -32,6 +32,7 @@ import static org.openmetadata.service.governance.workflows.Workflow.RELATED_ENT
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.lang.reflect.Field;
+import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -997,7 +998,7 @@ class SinkTaskDelegateTest {
   }
 
   @Test
-  void prefetchThreadStopsWhenTheProviderThrows() throws InterruptedException {
+  void prefetchThreadStopsWhenTheBatchFails() throws InterruptedException {
     Set<Thread> loaderThreads = ConcurrentHashMap.newKeySet();
     delegate.entityLoader =
         link -> {
@@ -1005,10 +1006,12 @@ class SinkTaskDelegateTest {
           return namedEntity(link);
         };
     SinkProvider broken =
-        scripted(
-            entities -> {
-              throw new IllegalStateException("provider bug");
-            });
+        new TestSinkProvider() {
+          @Override
+          public int nextBatchSize() {
+            throw new IllegalStateException("provider bug");
+          }
+        };
 
     runBatchWithLoader(broken, 250);
 
@@ -1052,6 +1055,37 @@ class SinkTaskDelegateTest {
     assertEquals("success", variables.get("process_result"));
     assertEquals(3, variables.get("process_syncedCount"));
     assertEquals(0, variables.get("process_failedCount"));
+  }
+
+  /** An endpoint that does not answer is a failed write, retried as the provider's policy says. */
+  @Test
+  void aBatchWriteThatThrowsIsWrittenAgainAfterTheTimer() {
+    List<List<String>> writes = new ArrayList<>();
+    SinkProvider written = retrying(1, writes, (write, fqn) -> false);
+    AtomicInteger calls = new AtomicInteger();
+    SinkProvider unanswered =
+        new TestSinkProvider() {
+          @Override
+          public SinkResult writeBatch(SinkContext context, List<EntityInterface<?>> entities) {
+            if (calls.getAndIncrement() == 0) {
+              throw new IllegalStateException(new HttpTimeoutException("request timed out"));
+            }
+            return written.writeBatch(context, entities);
+          }
+
+          @Override
+          public RetryPolicy retryPolicy() {
+            return written.retryPolicy();
+          }
+        };
+
+    Map<String, Object> variables = runPasses(unanswered, 1, true);
+    assertEquals(true, variables.get("process_waiting"));
+
+    delegate.execute(execution);
+    assertEquals(3, writes.getFirst().size(), "every entity of the write that threw");
+    assertEquals("success", variables.get("process_result"));
+    assertEquals(3, variables.get("process_syncedCount"));
   }
 
   @Test

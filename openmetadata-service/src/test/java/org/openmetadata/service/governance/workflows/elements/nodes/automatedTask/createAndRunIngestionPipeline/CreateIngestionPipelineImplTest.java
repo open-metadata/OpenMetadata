@@ -1,25 +1,23 @@
 package org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.createAndRunIngestionPipeline;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
-import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
@@ -65,9 +63,9 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.MessagingConnection;
 import org.openmetadata.schema.type.StorageConnection;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.sdk.PipelineServiceClientInterface;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
-import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.createAndRunIngestionPipeline.CreateIngestionPipelineImpl.CreateIngestionPipelineResult;
 import org.openmetadata.service.jdbi3.BotRepository;
 import org.openmetadata.service.jdbi3.IngestionPipelineRepository;
 import org.openmetadata.service.jdbi3.UserRepository;
@@ -76,8 +74,9 @@ import org.openmetadata.service.secrets.SecretsManager;
 import org.openmetadata.service.secrets.SecretsManagerFactory;
 
 /**
- * The connection AutoPilot deploys is what every scheduled run of the agent authenticates with, so
- * these tests assert on the token in the deployed connection. Each bot gets its own token: a
+ * The create step only saves the agent; the run step deploys it. The connection it deploys is what
+ * every scheduled run of the agent authenticates with, so these tests deploy the agent as the run
+ * step does and assert on the token in the deployed connection. Each bot gets its own token: a
  * silent fallback to ingestion-bot would otherwise pass for the agent's own bot.
  */
 class CreateIngestionPipelineImplTest {
@@ -94,6 +93,7 @@ class CreateIngestionPipelineImplTest {
       mock(IngestionPipelineRepository.class);
   private final OpenMetadataApplicationConfig appConfig = createApplicationConfig();
   private final DatabaseService service = createDatabaseService();
+  private final Map<UUID, IngestionPipeline> saved = new HashMap<>();
 
   private MockedStatic<Entity> mockedEntity;
   private MockedStatic<SecretsManagerFactory> mockedSecretsManagerFactory;
@@ -135,9 +135,10 @@ class CreateIngestionPipelineImplTest {
       final PipelineType pipelineType, final String expectedBot) {
     when(pipelineRepository.listAllByParentFqn(anyString())).thenReturn(List.of());
 
-    assertTrue(createIngestionPipeline.execute(service, pipelineType, true).isSuccessful());
+    Optional<UUID> agent = createIngestionPipeline.execute(service, pipelineType);
 
-    assertEquals(tokenOf(expectedBot), deployedToken());
+    verify(pipelineRepository, never()).deployIngestionPipeline(any(), any());
+    assertEquals(tokenOf(expectedBot), connectionToken(deployed(agent)));
   }
 
   @Test
@@ -152,13 +153,13 @@ class CreateIngestionPipelineImplTest {
             .withOpenMetadataServerConnection(connectionFor(Entity.INGESTION_BOT_NAME));
     when(pipelineRepository.listAllByParentFqn(anyString()))
         .thenReturn(List.of(JsonUtils.pojoToJson(existing)));
+    saved.put(existing.getId(), existing);
 
-    assertTrue(
-        createIngestionPipeline
-            .execute(service, PipelineType.AUTO_CLASSIFICATION, true)
-            .isSuccessful());
+    Optional<UUID> agent =
+        createIngestionPipeline.execute(service, PipelineType.AUTO_CLASSIFICATION);
 
-    assertEquals(tokenOf(AUTO_CLASSIFICATION_BOT), deployedToken());
+    assertEquals(Optional.of(existing.getId()), agent);
+    assertEquals(tokenOf(AUTO_CLASSIFICATION_BOT), connectionToken(deployed(agent)));
   }
 
   @Test
@@ -171,24 +172,10 @@ class CreateIngestionPipelineImplTest {
                 new DatabaseConnection().withConfig(Map.of("supportsMetadataExtraction", true)));
     stubServiceType(metadataOnly, Entity.DATABASE_SERVICE);
 
-    final CreateIngestionPipelineResult result =
-        createIngestionPipeline.execute(metadataOnly, PipelineType.USAGE, true);
+    assertEquals(
+        Optional.empty(), createIngestionPipeline.execute(metadataOnly, PipelineType.USAGE));
 
-    assertTrue(result.isSuccessful());
-    assertNull(result.getIngestionPipelineId());
     verify(pipelineRepository, never()).create(any(), any());
-  }
-
-  @Test
-  void failedDeployIsReportedAndTheAgentIsNotMarkedDeployed() {
-    when(pipelineRepository.listAllByParentFqn(anyString())).thenReturn(List.of());
-    when(pipelineRepository.deployIngestionPipeline(any(), any()))
-        .thenReturn(new PipelineServiceClientResponse().withCode(500));
-
-    assertFalse(
-        createIngestionPipeline.execute(service, PipelineType.PROFILER, true).isSuccessful());
-
-    assertNotEquals(Boolean.TRUE, deployedPipeline(service).getDeployed());
   }
 
   @Test
@@ -208,13 +195,11 @@ class CreateIngestionPipelineImplTest {
     stubServiceType(messaging, Entity.MESSAGING_SERVICE);
     when(pipelineRepository.listAllByParentFqn(anyString())).thenReturn(List.of());
 
-    assertNull(
-        createIngestionPipeline
-            .execute(messaging, PipelineType.PROFILER, true)
-            .getIngestionPipelineId());
-    createIngestionPipeline.execute(messaging, PipelineType.AUTO_CLASSIFICATION, true);
+    assertEquals(
+        Optional.empty(), createIngestionPipeline.execute(messaging, PipelineType.PROFILER));
 
-    final IngestionPipeline agent = deployedPipeline(messaging);
+    final IngestionPipeline agent =
+        deployed(createIngestionPipeline.execute(messaging, PipelineType.AUTO_CLASSIFICATION));
     assertEquals(tokenOf(AUTO_CLASSIFICATION_BOT), connectionToken(agent));
     final MessagingServiceAutoClassificationPipeline sourceConfig =
         assertInstanceOf(
@@ -235,14 +220,14 @@ class CreateIngestionPipelineImplTest {
     stubServiceType(storage, Entity.STORAGE_SERVICE);
     when(pipelineRepository.listAllByParentFqn(anyString())).thenReturn(List.of());
 
-    createIngestionPipeline.execute(storage, PipelineType.AUTO_CLASSIFICATION, true);
+    final Optional<UUID> agent =
+        createIngestionPipeline.execute(storage, PipelineType.AUTO_CLASSIFICATION);
 
     assertInstanceOf(
-        StorageServiceAutoClassificationPipeline.class,
-        deployedPipeline(storage).getSourceConfig().getConfig());
+        StorageServiceAutoClassificationPipeline.class, saved(agent).getSourceConfig().getConfig());
     assertThrows(
         IllegalArgumentException.class,
-        () -> createIngestionPipeline.execute(storage, PipelineType.LINEAGE, false));
+        () -> createIngestionPipeline.execute(storage, PipelineType.LINEAGE));
   }
 
   @Test
@@ -259,14 +244,13 @@ class CreateIngestionPipelineImplTest {
     stubServiceType(dashboard, Entity.DASHBOARD_SERVICE);
     when(pipelineRepository.listAllByParentFqn(anyString())).thenReturn(List.of());
 
-    createIngestionPipeline.execute(dashboard, PipelineType.METADATA, true);
+    final IngestionPipeline metadata =
+        saved(createIngestionPipeline.execute(dashboard, PipelineType.METADATA));
     final IngestionPipeline usage =
-        pipelineCreatedFor(
-            () -> createIngestionPipeline.execute(dashboard, PipelineType.USAGE, false));
+        saved(createIngestionPipeline.execute(dashboard, PipelineType.USAGE));
 
     assertInstanceOf(
-        DashboardServiceMetadataPipeline.class,
-        deployedPipeline(dashboard).getSourceConfig().getConfig());
+        DashboardServiceMetadataPipeline.class, metadata.getSourceConfig().getConfig());
     assertNull(usage.getSourceConfig().getConfig());
   }
 
@@ -283,9 +267,8 @@ class CreateIngestionPipelineImplTest {
                 .withWorksheetFilterPattern(
                     new FilterPattern().withExcludes(List.of("excluded_worksheet"))));
 
-    assertTrue(createIngestionPipeline.execute(drive, PipelineType.METADATA, true).isSuccessful());
-
-    final IngestionPipeline agent = deployedPipeline(drive);
+    final IngestionPipeline agent =
+        deployed(createIngestionPipeline.execute(drive, PipelineType.METADATA));
     final DriveServiceMetadataPipeline sourceConfig =
         assertInstanceOf(DriveServiceMetadataPipeline.class, agent.getSourceConfig().getConfig());
     assertEquals(List.of("my_directory"), sourceConfig.getDirectoryFilterPattern().getIncludes());
@@ -306,12 +289,11 @@ class CreateIngestionPipelineImplTest {
                     new FilterPattern().withIncludes(List.of("my_directory")))
                 .withFileFilterPattern(new FilterPattern().withExcludes(List.of("excluded_file"))));
 
-    assertTrue(createIngestionPipeline.execute(drive, PipelineType.METADATA, true).isSuccessful());
+    final IngestionPipeline agent =
+        saved(createIngestionPipeline.execute(drive, PipelineType.METADATA));
 
     final DriveServiceMetadataPipeline sourceConfig =
-        assertInstanceOf(
-            DriveServiceMetadataPipeline.class,
-            deployedPipeline(drive).getSourceConfig().getConfig());
+        assertInstanceOf(DriveServiceMetadataPipeline.class, agent.getSourceConfig().getConfig());
     assertEquals(List.of("my_directory"), sourceConfig.getDirectoryFilterPattern().getIncludes());
     assertEquals(List.of("excluded_file"), sourceConfig.getFileFilterPattern().getExcludes());
     assertNull(sourceConfig.getSpreadsheetFilterPattern());
@@ -331,12 +313,11 @@ class CreateIngestionPipelineImplTest {
   void driveMetadataAgentCanBeCreatedWithoutDefaultFilters(final Object connection) {
     final DriveService drive = createDriveService(connection);
 
-    assertTrue(createIngestionPipeline.execute(drive, PipelineType.METADATA, true).isSuccessful());
+    final IngestionPipeline agent =
+        saved(createIngestionPipeline.execute(drive, PipelineType.METADATA));
 
     final DriveServiceMetadataPipeline sourceConfig =
-        assertInstanceOf(
-            DriveServiceMetadataPipeline.class,
-            deployedPipeline(drive).getSourceConfig().getConfig());
+        assertInstanceOf(DriveServiceMetadataPipeline.class, agent.getSourceConfig().getConfig());
     assertNull(sourceConfig.getDirectoryFilterPattern());
     assertNull(sourceConfig.getFileFilterPattern());
     assertNull(sourceConfig.getSpreadsheetFilterPattern());
@@ -374,7 +355,14 @@ class CreateIngestionPipelineImplTest {
         .thenReturn(pipelineRepository);
     when(pipelineRepository.getOpenMetadataApplicationConfig()).thenReturn(appConfig);
     when(pipelineRepository.create(isNull(), any(IngestionPipeline.class)))
-        .thenAnswer(invocation -> invocation.getArgument(1));
+        .thenAnswer(
+            invocation -> {
+              final IngestionPipeline created = invocation.getArgument(1);
+              saved.put(created.getId(), created);
+              return created;
+            });
+    when(pipelineRepository.get(isNull(), any(UUID.class), any()))
+        .thenAnswer(invocation -> saved.get(invocation.<UUID>getArgument(1)));
     when(pipelineRepository.deployIngestionPipeline(any(), any()))
         .thenReturn(new PipelineServiceClientResponse().withCode(200));
   }
@@ -387,32 +375,27 @@ class CreateIngestionPipelineImplTest {
     return secretsManager;
   }
 
-  private IngestionPipeline pipelineCreatedFor(final Runnable execute) {
-    final ArgumentCaptor<IngestionPipeline> created =
-        ArgumentCaptor.forClass(IngestionPipeline.class);
-    execute.run();
-    verify(pipelineRepository, atLeastOnce()).create(isNull(), created.capture());
-    return created.getValue();
-  }
-
   private void stubServiceType(
       final ServiceEntityInterface serviceEntity, final String entityType) {
     mockedEntity.when(() -> Entity.getEntityTypeFromObject(serviceEntity)).thenReturn(entityType);
   }
 
-  private IngestionPipeline deployedPipeline(final ServiceEntityInterface deployedService) {
+  private IngestionPipeline saved(final Optional<UUID> agent) {
+    return saved.get(agent.orElseThrow());
+  }
+
+  /** The agent as the run step deploys it. */
+  private IngestionPipeline deployed(final Optional<UUID> agent) {
+    new RunIngestionPipelineImpl(mock(PipelineServiceClientInterface.class), pipelineRepository)
+        .deploy(agent.orElseThrow());
     final ArgumentCaptor<IngestionPipeline> deployed =
         ArgumentCaptor.forClass(IngestionPipeline.class);
-    verify(pipelineRepository).deployIngestionPipeline(deployed.capture(), eq(deployedService));
+    verify(pipelineRepository).deployIngestionPipeline(deployed.capture(), any());
     return deployed.getValue();
   }
 
   private static String connectionToken(final IngestionPipeline pipeline) {
     return pipeline.getOpenMetadataServerConnection().getSecurityConfig().getJwtToken();
-  }
-
-  private String deployedToken() {
-    return connectionToken(deployedPipeline(service));
   }
 
   private static String tokenOf(final String bot) {

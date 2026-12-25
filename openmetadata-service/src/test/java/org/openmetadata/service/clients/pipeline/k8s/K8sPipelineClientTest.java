@@ -1045,6 +1045,33 @@ class K8sPipelineClientTest {
     verify(batchApi, times(1)).createNamespacedJob(eq(NAMESPACE), any());
   }
 
+  /** The job is named after the run id, so a repeat meets the job of the first request. */
+  @Test
+  void aRunAskedForAgainWithItsIdIsTheRunAlreadyStarted() throws Exception {
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
+    when(batchApi.createNamespacedJob(eq(NAMESPACE), any())).thenReturn(createJobRequest);
+    when(createJobRequest.execute())
+        .thenReturn(new V1Job())
+        .thenThrow(new ApiException(409, "AlreadyExists"));
+    String runId = UUID.randomUUID().toString();
+    RunOptions options = RunOptions.NONE.withRunId(runId);
+
+    for (int request = 0; request < 2; request++) {
+      PipelineServiceClientResponse response =
+          client.runPipelineWithOptions(pipeline, testService, options);
+      assertEquals(200, response.getCode());
+      assertEquals(runId, response.getRunId());
+    }
+
+    ArgumentCaptor<V1Job> jobs = ArgumentCaptor.forClass(V1Job.class);
+    verify(batchApi, times(2)).createNamespacedJob(eq(NAMESPACE), jobs.capture());
+    assertEquals(
+        List.of(
+            "om-job-test-pipeline-" + runId.substring(0, 8),
+            "om-job-test-pipeline-" + runId.substring(0, 8)),
+        jobs.getAllValues().stream().map(job -> job.getMetadata().getName()).toList());
+  }
+
   @Test
   void runFailureReadsAsATriggerAndIsA503WhenARetryCanHelp() throws Exception {
     IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
