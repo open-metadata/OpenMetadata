@@ -40,6 +40,8 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.openmetadata.schema.attachments.Asset;
+import org.openmetadata.schema.entity.context.MemoryShareConfig;
+import org.openmetadata.schema.entity.context.MemoryVisibility;
 import org.openmetadata.schema.entity.data.ContextFile;
 import org.openmetadata.schema.entity.data.ContextFileContent;
 import org.openmetadata.schema.entity.data.ExtractionStats;
@@ -164,6 +166,106 @@ class ContextFileRepositoryTest {
 
     assertEquals(original.getAssetId(), updated.getAssetId());
     assertEquals(original.getHeadContentId(), updated.getHeadContentId());
+  }
+
+  /**
+   * A PUT body (CreateContextFile) has no shareConfig, so a PUT that leaves it out must keep the
+   * stored sharing. Without the preserve-on-PUT branch, the null the mapper produces would be
+   * diffed against a stored Private/Shared config, recorded as fieldDeleted, and persisted —
+   * silently making the file org-wide.
+   */
+  @ParameterizedTest
+  @EnumSource(
+      value = MemoryVisibility.class,
+      names = {"PRIVATE", "SHARED"})
+  void aPutThatOmitsShareConfigKeepsTheStoredSharing(MemoryVisibility visibility) {
+    ContextFile original = storedFile().withShareConfig(shareConfig(visibility));
+    ContextFile updated = JsonUtils.deepCopy(original, ContextFile.class).withShareConfig(null);
+
+    runEntitySpecificUpdate(original, updated, Operation.PUT);
+
+    assertEquals(original.getShareConfig(), updated.getShareConfig());
+  }
+
+  /**
+   * A PATCH that explicitly clears shareConfig (sets it to null) is a deliberate edit and must
+   * still clear it — the preserve-on-PUT branch must not fire for PATCH.
+   */
+  @Test
+  void aPatchThatClearsShareConfigStillClearsIt() {
+    ContextFile original = storedFile().withShareConfig(shareConfig(MemoryVisibility.PRIVATE));
+    ContextFile updated = JsonUtils.deepCopy(original, ContextFile.class).withShareConfig(null);
+
+    withMemoryRepository(
+        () -> {
+          runEntitySpecificUpdate(original, updated, Operation.PATCH);
+          assertNull(updated.getShareConfig());
+        });
+  }
+
+  /**
+   * A PUT that omits shareConfig must not record a change for it, so the update is a no-op for
+   * sharing and no change event claims the file's visibility changed.
+   */
+  @Test
+  void aPutThatOmitsShareConfigRecordsNoSharingChange() {
+    ContextFile original = storedFile().withShareConfig(shareConfig(MemoryVisibility.PRIVATE));
+    ContextFile updated = JsonUtils.deepCopy(original, ContextFile.class).withShareConfig(null);
+
+    EntityRepository<ContextFile>.EntityUpdater updater =
+        repository.getUpdater(original, updated, Operation.PUT, ChangeSource.MANUAL);
+    updater.changeDescription = new ChangeDescription();
+    updater.entitySpecificUpdate(false);
+
+    assertTrue(updater.changeDescription.getFieldsDeleted().isEmpty());
+    assertTrue(updater.changeDescription.getFieldsAdded().isEmpty());
+    assertTrue(updater.changeDescription.getFieldsUpdated().isEmpty());
+  }
+
+  /**
+   * A PATCH that changes shareConfig (e.g., Private -> Entity) still records the change and does
+   * not preserve the stored value.
+   */
+  @Test
+  void aPatchThatChangesShareConfigRecordsTheChange() {
+    ContextFile original = storedFile().withShareConfig(shareConfig(MemoryVisibility.PRIVATE));
+    ContextFile updated =
+        JsonUtils.deepCopy(original, ContextFile.class)
+            .withShareConfig(shareConfig(MemoryVisibility.ENTITY));
+
+    withMemoryRepository(
+        () -> {
+          EntityRepository<ContextFile>.EntityUpdater updater =
+              repository.getUpdater(original, updated, Operation.PATCH, ChangeSource.MANUAL);
+          updater.changeDescription = new ChangeDescription();
+          updater.entitySpecificUpdate(false);
+
+          assertEquals(1, updater.changeDescription.getFieldsUpdated().size());
+          assertEquals(
+              "shareConfig", updater.changeDescription.getFieldsUpdated().getFirst().getName());
+        });
+  }
+
+  /**
+   * A PUT that omits shareConfig preserves it, so followSharing sees no org-wide transition and
+   * does not call the memory sharing machinery. This is the memory-re-exposure half of the bug:
+   * the accidental wipe was treated as a deliberate opening.
+   */
+  @ParameterizedTest
+  @EnumSource(
+      value = MemoryVisibility.class,
+      names = {"PRIVATE", "SHARED"})
+  void aPutThatOmitsShareConfigDoesNotTriggerMemorySharing(MemoryVisibility visibility) {
+    ContextFile original = storedFile().withShareConfig(shareConfig(visibility));
+    ContextFile updated = JsonUtils.deepCopy(original, ContextFile.class).withShareConfig(null);
+
+    EntityRepository<ContextFile>.EntityUpdater updater =
+        repository.getUpdater(original, updated, Operation.PUT, ChangeSource.MANUAL);
+    updater.changeDescription = new ChangeDescription();
+    updater.entitySpecificUpdate(false);
+
+    // shareConfig was preserved, so no fieldDeleted for it
+    assertTrue(updater.changeDescription.getFieldsDeleted().isEmpty());
   }
 
   @ParameterizedTest
@@ -558,5 +660,43 @@ class ContextFileRepositoryTest {
         .withUpdatedBy(Entity.ADMIN_USER_NAME)
         .withAssetId("stored-asset")
         .withHeadContentId(UUID.randomUUID().toString());
+  }
+
+  private static MemoryShareConfig shareConfig(MemoryVisibility visibility) {
+    return new MemoryShareConfig().withVisibility(visibility);
+  }
+
+  /**
+   * Runs entitySpecificUpdate on a fresh updater with a real ChangeDescription, the way the update
+   * flow does. The folders and related entities are left null so updateFolder and
+   * updateRelatedEntities are no-ops, and shareConfig preservation keeps followSharing a no-op.
+   */
+  private void runEntitySpecificUpdate(
+      ContextFile original, ContextFile updated, Operation operation) {
+    EntityRepository<ContextFile>.EntityUpdater updater =
+        repository.getUpdater(original, updated, operation, ChangeSource.MANUAL);
+    updater.changeDescription = new ChangeDescription();
+    updater.entitySpecificUpdate(false);
+  }
+
+  /**
+   * Runs assertions with a mock ContextMemoryRepository registered, so followSharing — which a
+   * PATCH that changes shareConfig triggers — can complete without a real memory store. The mock
+   * returns no linked memories and no referencing memories, so the sharing follow is a no-op.
+   */
+  private void withMemoryRepository(Runnable assertions) {
+    CollectionDAO.EntityExtensionDAO extensions = mock(CollectionDAO.EntityExtensionDAO.class);
+    CollectionDAO memoryDao = mock(CollectionDAO.class);
+    when(memoryDao.entityExtensionDAO()).thenReturn(extensions);
+    when(memoryDao.isInTransaction()).thenReturn(true);
+    ContextMemoryRepository memories = mock(ContextMemoryRepository.class);
+    when(memories.getDaoCollection()).thenReturn(memoryDao);
+    when(memories.findTo(any(), any(), any(Relationship.class), any())).thenReturn(List.of());
+    when(memories.findTo(any(), any(), any(Relationship.class), any(), any()))
+        .thenReturn(List.of());
+    try (var entity = mockStatic(Entity.class, CALLS_REAL_METHODS)) {
+      entity.when(() -> Entity.getEntityRepository(Entity.CONTEXT_MEMORY)).thenReturn(memories);
+      assertions.run();
+    }
   }
 }
