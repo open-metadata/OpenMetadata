@@ -182,7 +182,13 @@ const TermBoostCard = ({
               step={BOOST_STEP}
               value={draft.boost}
               onChange={(value) =>
-                update({
+                setDraft({
+                  ...draft,
+                  boost: Array.isArray(value) ? value[0] : value,
+                })
+              }
+              onChangeEnd={(value) =>
+                onChange({
                   ...draft,
                   boost: Array.isArray(value) ? value[0] : value,
                 })
