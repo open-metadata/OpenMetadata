@@ -17,9 +17,11 @@ import static org.openmetadata.service.governance.workflows.Workflow.RESULT_VARI
 import static org.openmetadata.service.governance.workflows.Workflow.getResultFromBoolean;
 import static org.openmetadata.service.governance.workflows.WorkflowVariableHandler.getNamespacedVariableName;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import org.flowable.engine.delegate.DelegateExecution;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
@@ -65,10 +67,11 @@ public final class NodeRun {
   /**
    * The key a call to another system carries, so a pass Flowable runs twice (a crash after the
    * call, before the commit) is recognised: the id of this run of the node, which a replayed pass
-   * shares and a later run of the node does not.
+   * shares and a later run of the node does not. Hashed, as runners name a job after its first
+   * characters and those of the engine's time-based ids repeat every seven minutes.
    */
   public String idempotencyKey() {
-    return node.getId();
+    return UUID.nameUUIDFromBytes(node.getId().getBytes(StandardCharsets.UTF_8)).toString();
   }
 
   /**

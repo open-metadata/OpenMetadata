@@ -118,6 +118,7 @@ class SinkTaskDelegateTest {
     when(execution.getCurrentFlowElement()).thenReturn(stepOfNode(true));
     when(execution.getParent()).thenReturn(node);
     when(node.getCurrentActivityId()).thenReturn("process");
+    when(node.getId()).thenReturn("node-run");
   }
 
   @AfterEach

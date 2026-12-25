@@ -174,9 +174,16 @@ class RunningStepTest {
 
   @Test
   void aPassReplayedByFlowableCarriesTheSameKeyAndALaterRunOfTheNodeAnother() {
-    assertEquals("run-1", run.idempotencyKey());
     assertEquals(run.idempotencyKey(), nodeRun(nodeVariables, "run-1").idempotencyKey());
     assertNotEquals(run.idempotencyKey(), nodeRun(new HashMap<>(), "run-2").idempotencyKey());
+  }
+
+  @Test
+  void keysOfRunsWhoseIdsStartAlikeDifferInTheirFirstCharacters() {
+    String key = nodeRun(nodeVariables, "5b1f0c9e-e1a6-11f0-9d2b-0242ac120002").idempotencyKey();
+    String other = nodeRun(nodeVariables, "5b1f0c9e-e1a7-11f0-9d2b-0242ac120002").idempotencyKey();
+
+    assertNotEquals(key.substring(0, 8), other.substring(0, 8));
   }
 
   // As WaitingStep does: the wait a pass asks for is the one the next pass doubles.
