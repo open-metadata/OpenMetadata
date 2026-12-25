@@ -64,6 +64,7 @@ export interface DataAssetSelectListProps
   selectionMode?: 'single' | 'multiple';
   popoverPlacement?: Placement;
   onChange?: (option?: DataAssetOption | DataAssetOption[]) => void;
+  onOpenChange?: (isOpen: boolean) => void;
 }
 
 export interface DataAssetPickerCountBarProps {

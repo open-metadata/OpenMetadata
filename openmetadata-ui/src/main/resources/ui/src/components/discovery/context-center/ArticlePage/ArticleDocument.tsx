@@ -13,11 +13,12 @@
 
 import type { Editor } from '@tiptap/core';
 import classNames from 'classnames';
-import { FC, useCallback, useMemo, useState } from 'react';
+import { FC, useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { KnowledgePage } from '../../../../interface/knowledge-center.interface';
 import DocumentTitle from '../../../common/DocumentTitle/DocumentTitle';
 import ArticleContent from './ArticleContent';
+import ArticleContents from './ArticleContents';
 import ArticleHeader from './ArticleHeader';
 import { ARTICLE_STYLES } from './ArticlePage.styles';
 import { ArticleChange, ArticlePanel } from './ArticlePage.types';
@@ -41,7 +42,9 @@ interface ArticleDocumentProps {
   /** Unset for someone who may not edit the text. */
   sync?: DraftSync;
   snapshot: DraftSnapshot;
+  canEditStatus: boolean;
   canEditTitle: boolean;
+  canPublish: boolean;
   /** Also what lets someone bring the article back. */
   canDelete: boolean;
   onArticleChange: ArticleChange;
@@ -57,7 +60,9 @@ const ArticleDocument: FC<ArticleDocumentProps> = ({
   title,
   sync,
   snapshot,
+  canEditStatus,
   canEditTitle,
+  canPublish,
   canDelete,
   onArticleChange,
   onPublish,
@@ -67,6 +72,7 @@ const ArticleDocument: FC<ArticleDocumentProps> = ({
 }) => {
   const { t } = useTranslation();
   const { mode, modes, setMode } = useArticleMode(Boolean(sync));
+  const scrollerRef = useRef<HTMLDivElement>(null);
   const social = useArticleSocial(article, onArticleChange);
   const [isMaximized, setIsMaximized] = useMaximized();
   const [editor, setEditor] = useState<Editor | null>(null);
@@ -84,11 +90,8 @@ const ArticleDocument: FC<ArticleDocumentProps> = ({
     (next?: ArticlePanel) => {
       setPanel(next);
       showNow();
-      if (next === 'markdown' || next === 'history') {
-        setIsMaximized(true);
-      }
     },
-    [setIsMaximized, setPanel, showNow]
+    [setPanel, showNow]
   );
 
   const handleRestore = useCallback(() => {
@@ -116,7 +119,7 @@ const ArticleDocument: FC<ArticleDocumentProps> = ({
         name={name}
         nextVersion={getPublishableVersion(
           article.version,
-          snapshot.hasDraft && !viewed
+          canPublish && snapshot.hasDraft && !viewed
         )}
         openReviewCount={reviewing.openCount}
         panel={panel}
@@ -148,11 +151,16 @@ const ArticleDocument: FC<ArticleDocumentProps> = ({
           sync={sync}
         />
       )}
-      <div className="tw:flex tw:min-h-0 tw:flex-1 tw:max-[1100px]:flex-wrap tw:max-[1100px]:overflow-auto">
-        <div className="tw:flex tw:h-full tw:min-w-0 tw:flex-1 tw:items-start tw:overflow-auto tw:max-[1100px]:flex-wrap">
+      <div className="tw:relative tw:flex tw:min-h-0 tw:flex-1 tw:max-[1100px]:flex-wrap tw:max-[1100px]:overflow-auto">
+        <ArticleContents scrollerRef={scrollerRef} title={name} />
+        <div
+          className="tw:flex tw:h-full tw:min-w-0 tw:flex-1 tw:items-start tw:overflow-auto tw:max-[1100px]:flex-wrap"
+          ref={scrollerRef}>
           <ArticleContent
             article={article}
+            canEditStatus={canEditStatus}
             canEditTitle={canEditTitle}
+            canPublish={canPublish}
             canRestore={canDelete}
             editor={editor}
             history={history}
@@ -163,6 +171,7 @@ const ArticleDocument: FC<ArticleDocumentProps> = ({
             social={social}
             sync={sync}
             title={title}
+            onArticleChange={onArticleChange}
             onEditorReady={setEditor}
             onRestored={onRestored}
             onReviewSelect={selectInText}

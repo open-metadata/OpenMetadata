@@ -76,15 +76,13 @@ export const ARTICLE_STYLES = {
   paragraph:
     'tw:text-[14px]/[21px] tw:text-article-text-secondary tw:wrap-anywhere',
   document:
-    'tw:relative tw:mx-auto tw:min-w-0 tw:max-w-[850px] tw:flex-1 tw:pt-5 tw:pr-7 tw:pb-15 tw:pl-[70px] tw:max-[1100px]:px-5 tw:max-[1100px]:py-7',
+    'tw:relative tw:mx-auto tw:min-w-0 tw:max-w-[876px] tw:flex-1 tw:pt-5 tw:pr-[30px] tw:pb-15 tw:pl-[94px] tw:max-[1100px]:px-5 tw:max-[1100px]:py-7',
   title: `tw:block tw:w-full tw:resize-none tw:overflow-hidden tw:bg-transparent ${TITLE_TEXT} ${TITLE_COLORS}`,
   statusLine:
     'tw:flex tw:flex-wrap tw:items-center tw:gap-x-3.5 tw:gap-y-2 tw:text-[13px]/[19.5px] tw:text-article-text-muted',
   fact: 'tw:flex tw:items-center tw:gap-1.5',
   note: 'tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:bg-article-tint tw:py-2 tw:pr-2.5 tw:pl-4',
   textButton: `tw:cursor-pointer tw:py-1 ${FOCUS}`,
-  details:
-    'tw:mt-3 tw:grid tw:grid-cols-[130px_minmax(0,1fr)] tw:gap-x-3 tw:gap-y-1 tw:border-y tw:border-article-line tw:py-2.5 tw:text-[14px]/[21px] tw:max-[1100px]:grid-cols-[100px_minmax(0,1fr)]',
 } as const;
 
 export const ARTICLE_BUTTON = {
@@ -101,10 +99,45 @@ export const ARTICLE_BUTTON = {
   iconOn: `${BUTTON} tw:size-9 ${ON}`,
 } as const;
 
+const PROPERTY_CHIP =
+  'tw:inline-flex tw:items-center tw:gap-1.5 tw:rounded-[7px] tw:border tw:border-article-line tw:text-[13px]/[19.5px] tw:font-medium';
+
+const PERSON =
+  'tw:inline-flex tw:size-7 tw:flex-none tw:items-center tw:justify-center tw:rounded-full tw:border-2 tw:border-article-page tw:text-[10px]/[15px] tw:font-semibold';
+
+/** What is known about an article beside its text, under the title. */
+export const ARTICLE_PROPERTY = {
+  card: 'tw:mt-3.5 tw:flex tw:items-start tw:gap-4 tw:rounded-xl tw:border tw:border-article-line tw:pt-3.5 tw:pr-3.5 tw:pb-4 tw:pl-[18px]',
+  list: 'tw:m-0 tw:flex tw:min-w-0 tw:flex-1 tw:flex-wrap tw:gap-x-7 tw:gap-y-4',
+  item: 'tw:relative tw:min-w-0 tw:max-w-full',
+  label:
+    'tw:mb-[7px] tw:flex tw:items-center tw:gap-[7px] tw:text-[13px]/5 tw:font-normal tw:whitespace-nowrap tw:text-article-text-muted',
+  value:
+    'tw:m-0 tw:flex tw:min-h-7 tw:flex-wrap tw:items-center tw:gap-1.5 tw:text-[14px]/[21px] tw:text-article-text',
+  edit: `tw:-m-[3px] tw:flex tw:cursor-pointer tw:rounded-[5px] tw:p-[3px] tw:text-article-text-muted tw:hover:bg-article-raised tw:hover:text-article-text tw:disabled:cursor-default ${FOCUS}`,
+  add: `tw:flex tw:h-7 tw:cursor-pointer tw:items-center tw:gap-1.5 tw:text-[14px]/[21px] tw:font-medium tw:text-article-brand tw:disabled:cursor-default ${FOCUS}`,
+  none: 'tw:text-article-text-muted',
+  domain: `${PROPERTY_CHIP} tw:h-7 tw:border-l-4 tw:border-l-article-brand tw:pr-2.5 tw:pl-[9px] tw:whitespace-nowrap`,
+  chip: `${PROPERTY_CHIP} tw:min-h-7 tw:max-w-full tw:bg-article-inset tw:px-[9px] tw:text-article-text-secondary tw:wrap-anywhere`,
+  people: 'tw:flex tw:*:not-first:-ml-[5px]',
+  person: `${PERSON} tw:text-white`,
+  morePeople: `${PERSON} tw:bg-article-inset tw:text-article-text-secondary`,
+  certified: 'tw:flex tw:items-center tw:gap-[7px]',
+  more: `${BUTTON} tw:h-[34px] tw:flex-none tw:px-[11px] tw:text-[13px]/[19.5px] ${NEUTRAL}`,
+} as const;
+
+/** The colours of the certifications the catalog comes with. */
+export const ARTICLE_CERTIFICATION: Partial<Record<string, string>> = {
+  'Certification.Gold': 'tw:text-[#d9a514]', // style-guard-allow: the design's own colour, the same in both themes
+  'Certification.Silver': 'tw:text-[#9aa3b2]', // style-guard-allow: the design's own colour, the same in both themes
+  'Certification.Bronze': 'tw:text-[#b9753f]', // style-guard-allow: the design's own colour, the same in both themes
+};
+
 const SOCIAL = `tw:inline-flex tw:h-8 tw:cursor-pointer tw:items-center tw:gap-1.5 tw:px-[11px] tw:text-[13px]/[19.5px] tw:font-medium ${FOCUS}`;
 const SOCIAL_OFF = 'tw:text-article-text-secondary tw:hover:bg-article-raised';
 const SOCIAL_FILLED = 'tw:[&_path]:fill-current tw:[&_path]:[fill-opacity:.25]';
-const SOCIAL_ON = `tw:bg-article-tint tw:text-article-brand ${SOCIAL_FILLED}`;
+const SOCIAL_PICKED = 'tw:bg-article-tint tw:text-article-brand';
+const SOCIAL_ON = `${SOCIAL_PICKED} ${SOCIAL_FILLED}`;
 const SOCIAL_FOLLOW = 'tw:rounded-lg tw:border tw:border-article-line';
 
 /** Voting on and following an article. */
@@ -113,8 +146,8 @@ export const ARTICLE_SOCIAL = {
   votes:
     'tw:inline-flex tw:divide-x tw:divide-article-line tw:overflow-hidden tw:rounded-lg tw:border tw:border-article-line',
   vote: `${SOCIAL} ${SOCIAL_OFF}`,
-  voteOn: `${SOCIAL} ${SOCIAL_ON}`,
-  voteAgainst: `${SOCIAL} tw:bg-article-removed tw:text-article-removed-text ${SOCIAL_FILLED}`,
+  voteOn: `${SOCIAL} ${SOCIAL_PICKED}`,
+  voteAgainst: `${SOCIAL} tw:bg-article-comment tw:text-article-text`,
   follow: `${SOCIAL} ${SOCIAL_FOLLOW} ${SOCIAL_OFF}`,
   followOn: `${SOCIAL} ${SOCIAL_FOLLOW} ${SOCIAL_ON}`,
 } as const;
@@ -133,10 +166,71 @@ export const ARTICLE_DIALOG = {
 export const ARTICLE_TAG = {
   approved: `${TAG} tw:border-article-added-line tw:bg-article-added tw:text-article-added-text`,
   info: `${TAG} tw:border-transparent tw:bg-article-tint tw:text-article-brand`,
-  waiting: `${TAG} tw:border-article-comment-line tw:bg-article-comment tw:text-article-text`,
+  waiting: `${TAG} tw:border-article-comment-line/40 tw:bg-article-comment tw:text-article-text`,
   failed: `${TAG} tw:border-article-line tw:bg-article-inset tw:text-article-text-muted`,
   agent:
     'tw:inline-flex tw:h-5 tw:items-center tw:rounded-[7px] tw:bg-article-tint tw:px-[7px] tw:text-[11px]/[16.5px] tw:font-medium tw:whitespace-nowrap tw:text-article-brand',
+} as const;
+
+const RAIL_PANEL = [
+  'tw:invisible tw:absolute tw:left-2.5 tw:max-h-[min(72%,560px)] tw:w-[272px] tw:-translate-x-1.5 tw:overflow-y-auto tw:overscroll-contain tw:rounded-xl',
+  'tw:border tw:border-article-line tw:bg-article-panel tw:p-2.5 tw:opacity-0 tw:shadow-article tw:[scrollbar-width:thin]',
+  'tw:motion-safe:transition-[opacity,transform,visibility] tw:motion-safe:duration-[130ms]',
+].join(' ');
+const RAIL_PANEL_OPEN = [
+  'tw:peer-hover:visible tw:peer-hover:translate-x-0 tw:peer-hover:opacity-100 tw:peer-focus-visible:visible tw:peer-focus-visible:translate-x-0',
+  'tw:peer-focus-visible:opacity-100 tw:hover:visible tw:hover:translate-x-0 tw:hover:opacity-100 tw:focus-within:visible tw:focus-within:translate-x-0',
+  'tw:focus-within:opacity-100 tw:group-data-open/contents:visible tw:group-data-open/contents:translate-x-0 tw:group-data-open/contents:opacity-100',
+].join(' ');
+
+/** Where someone is in the article: lines at its left edge that open into its headings. */
+export const ARTICLE_CONTENTS = {
+  nav: 'tw:group/contents tw:absolute tw:inset-y-0 tw:left-0 tw:z-24 tw:flex tw:w-0 tw:items-center tw:max-[1100px]:hidden',
+  rail: [
+    'tw:peer tw:absolute tw:left-0 tw:flex tw:max-h-[80%] tw:w-[30px] tw:cursor-pointer tw:flex-col tw:items-start tw:justify-center tw:overflow-hidden',
+    `tw:py-2.5 tw:pl-[11px] tw:group-has-[[data-contents-panel]:hover]/contents:opacity-0 tw:group-data-open/contents:opacity-0 ${FOCUS}`,
+  ].join(' '),
+  line: 'tw:block tw:h-0.5 tw:flex-none tw:rounded-xs tw:bg-article-text-muted tw:opacity-65',
+  lineOn:
+    'tw:block tw:h-0.5 tw:flex-none tw:rounded-xs tw:bg-article-text tw:opacity-100',
+  panel: `${RAIL_PANEL} ${RAIL_PANEL_OPEN}`,
+  list: 'tw:ml-[5px] tw:border-l tw:border-article-line',
+  entry: 'tw:relative',
+  entryOn:
+    'tw:relative tw:before:absolute tw:before:inset-y-[7px] tw:before:-left-0.5 tw:before:z-1 tw:before:w-[3px] tw:before:rounded-xs tw:before:bg-article-text',
+  link: [
+    'tw:relative tw:ml-[5px] tw:block tw:w-[calc(100%-5px)] tw:cursor-pointer tw:truncate tw:rounded-[7px] tw:py-1.5 tw:pr-[9px] tw:text-left',
+    'tw:text-[14px]/5 tw:text-article-text-muted tw:hover:bg-article-raised tw:hover:text-article-text tw:aria-[current=true]:font-medium',
+    `tw:aria-[current=true]:text-article-text ${FOCUS}`,
+  ].join(' '),
+} as const;
+
+/** The menu of what someone does with the text. */
+export const ARTICLE_MODE = {
+  button: `${BUTTON} tw:h-9 tw:gap-2! tw:pr-2.5 tw:pl-3 tw:text-[14px]/[21px] ${NEUTRAL}`,
+  menu: `${ARTICLE_STYLES.menu} tw:top-[42px] tw:right-0 tw:w-[290px] tw:max-w-[88vw] tw:p-1.5`,
+  item: [
+    'tw:flex tw:w-full tw:cursor-pointer tw:items-start tw:gap-[11px] tw:rounded-lg tw:px-2.5 tw:py-[9px] tw:text-left tw:text-[14px]/[21px]',
+    'tw:text-article-text-secondary tw:hover:bg-article-tint tw:hover:text-article-text tw:aria-checked:bg-article-tint tw:aria-checked:text-article-text',
+    `${FOCUS}`,
+  ].join(' '),
+  name: 'tw:block tw:font-medium tw:text-article-text',
+  description: 'tw:block tw:text-[13px]/[1.45] tw:text-article-text-muted',
+} as const;
+
+/** A list to choose from, with an arrow of its own: the browser's sits against the edge. */
+export const ARTICLE_SELECT = {
+  frame: 'tw:relative tw:inline-flex tw:flex-none',
+  control: `tw:cursor-pointer tw:appearance-none tw:pr-8 tw:pl-3 ${ARTICLE_STYLES.select}`,
+  arrow:
+    'tw:pointer-events-none tw:absolute tw:top-1/2 tw:right-3 tw:-translate-y-1/2',
+} as const;
+
+/** A tag that is also a picker: the list of the browser opens from an invisible one on top. */
+export const ARTICLE_STATUS = {
+  pickable:
+    'tw:relative tw:has-focus-visible:outline-2 tw:has-focus-visible:outline-offset-1 tw:has-focus-visible:outline-article-selected',
+  select: 'tw:absolute tw:inset-0 tw:cursor-pointer tw:opacity-0',
 } as const;
 
 export const ARTICLE_END = {
@@ -169,12 +263,15 @@ export const ARTICLE_BODY = [
   'tw:[&_input[type=checkbox]]:accent-[#1570ef]', // style-guard-allow: the design's own colour, the same in both themes
   'tw:[&_li[data-checked=true]>div>p]:text-article-text-muted tw:[&_li[data-checked=true]>div>p]:line-through',
   'tw:[&_hr]:my-[15px] tw:[&_hr]:h-px tw:[&_hr]:border-0 tw:[&_hr]:bg-article-line',
-  'tw:[&_.tableWrapper]:overflow-x-auto tw:[&_.tableWrapper]:rounded-xl tw:[&_.tableWrapper]:border',
-  'tw:[&_.tableWrapper]:border-article-line tw:[&_.tableWrapper]:bg-article-panel',
   'tw:[&_table]:w-full tw:[&_table]:table-fixed tw:[&_table]:border-separate tw:[&_table]:border-spacing-0',
-  'tw:[&_:is(td,th)]:relative tw:[&_:is(td,th)]:border-r tw:[&_:is(td,th)]:border-b tw:[&_:is(td,th)]:border-article-line tw:[&_:is(td,th)]:px-3 tw:[&_:is(td,th)]:py-2',
-  'tw:[&_:is(td,th)]:text-left tw:[&_:is(td,th)]:align-top tw:[&_:is(td,th)]:text-[14px]/[21px] tw:[&_:is(td,th)_p]:min-h-[21px]',
-  'tw:[&_th]:font-semibold tw:[&_th]:text-article-text tw:[&_tr>:last-child]:border-r-0 tw:[&_tr:last-child>*]:border-b-0',
+  'tw:[&_table]:rounded-[10px] tw:[&_table]:border tw:[&_table]:border-article-line',
+  'tw:[&_:is(td,th)]:relative tw:[&_:is(td,th)]:border-r tw:[&_:is(td,th)]:border-b tw:[&_:is(td,th)]:border-article-line tw:[&_:is(td,th)]:px-[13px] tw:[&_:is(td,th)]:py-[9px]',
+  'tw:[&_:is(td,th)]:text-left tw:[&_:is(td,th)]:align-top tw:[&_:is(td,th)]:text-[15px]/[1.55] tw:[&_:is(td,th)_p]:min-h-[1.55em]',
+  'tw:[&_tr>:last-child]:border-r-0 tw:[&_tr:last-child>*]:border-b-0 tw:[&_.selectedCell]:bg-article-tint',
+  'tw:[&_th]:bg-article-raised tw:[&_th]:font-medium tw:[&_th]:text-article-text-muted',
+  'tw:[&_tr:first-child>:first-child]:rounded-tl-[9px] tw:[&_tr:first-child>:last-child]:rounded-tr-[9px]',
+  'tw:[&.ProseMirror-focused_[data-current-cell]]:outline-2 tw:[&.ProseMirror-focused_[data-current-cell]]:-outline-offset-1',
+  'tw:[&.ProseMirror-focused_[data-current-cell]]:outline-article-selected tw:[&.ProseMirror-focused_th[data-current-cell]]:text-article-text',
   'tw:[&_strong]:font-semibold tw:[&_strong]:text-article-text',
   'tw:[&_:not(pre)>code]:rounded-sm tw:[&_:not(pre)>code]:bg-article-code tw:[&_:not(pre)>code]:px-[5px] tw:[&_:not(pre)>code]:py-0.5',
   'tw:[&_:not(pre)>code]:font-mono tw:[&_:not(pre)>code]:text-[.88em] tw:[&_:not(pre)>code]:text-article-text',
@@ -202,6 +299,17 @@ export const ARTICLE_MARK = {
   /** The words a new comment or suggestion is about, while it is being written. */
   composing: 'tw:bg-[#2f5fc0] tw:text-white', // style-guard-allow: the design's own colour, the same in both themes
   reject: `tw:flex tw:h-[25px] tw:w-7 tw:cursor-pointer tw:items-center tw:justify-center tw:border-l tw:border-article-line tw:text-article-removed-text tw:hover:bg-article-removed ${FOCUS}`,
+} as const;
+
+const SUGGESTED_FRAME =
+  'tw:relative tw:my-2 tw:min-w-0 tw:rounded-[10px] tw:border tw:border-article-added-line tw:bg-article-added/40 tw:px-3.5 tw:py-2';
+
+/** A new block somebody suggests, shown in the text as it would look there. */
+export const SUGGESTED_BLOCK = {
+  new: `${SUGGESTED_FRAME} tw:border-dashed`,
+  suggested: `${SUGGESTED_FRAME} tw:flex tw:items-start tw:gap-2`,
+  suggestedSelected: `${SUGGESTED_FRAME} tw:flex tw:items-start tw:gap-2 tw:outline-2 tw:outline-article-added-text`,
+  actions: 'tw:mt-2 tw:flex tw:items-center tw:gap-2',
 } as const;
 
 const INPUT_COLORS =
@@ -273,9 +381,6 @@ export const ARTICLE_BLOCK = {
   toggleOpenIcon: `${TOGGLE_ICON} tw:rotate-90`,
   toggleContent: `${TOGGLE_CONTENT} ${TOGGLE_BODY}`,
   toggleClosedContent: `${TOGGLE_CONTENT} tw:[&>:not(:first-child)]:hidden`,
-  table: 'tw:my-2.5',
-  tableControls:
-    'tw:mt-1 tw:flex tw:items-center tw:gap-2 tw:in-data-[mode=suggesting]:hidden tw:in-data-[mode=viewing]:hidden',
   code: 'tw:my-2.5 tw:rounded-[10px] tw:bg-article-code tw:px-[15px] tw:pt-[9px] tw:pb-[13px]',
   codeLanguage:
     'tw:mb-[5px] tw:text-[12px]/[18px] tw:text-article-text-muted tw:select-none',
@@ -284,6 +389,41 @@ export const ARTICLE_BLOCK = {
   /** Said by an empty block. It is drawn by CSS, so it never counts as the article's text. */
   placeholder:
     'tw:pointer-events-none tw:absolute tw:top-0 tw:left-0 tw:font-normal tw:whitespace-nowrap tw:text-article-text-muted tw:select-none tw:before:content-[attr(data-placeholder)]',
+} as const;
+
+/** Only who edits the text changes a table; in Suggesting its words can be suggested. */
+const TABLE_CONTROL = [
+  'tw:hidden tw:in-data-[mode=editing]:flex tw:absolute tw:z-3 tw:cursor-pointer tw:items-center tw:justify-center tw:border tw:bg-article-panel',
+  'tw:text-article-text-secondary tw:opacity-0 tw:motion-safe:transition-opacity tw:motion-safe:duration-[120ms]',
+].join(' ');
+const TABLE_CONTROL_ON =
+  'tw:hover:border-article-check tw:hover:bg-article-check tw:hover:text-white tw:aria-expanded:border-article-check tw:aria-expanded:bg-article-check tw:aria-expanded:text-white';
+const TABLE_HANDLE = `${TABLE_CONTROL} ${TABLE_CONTROL_ON} tw:rounded-[7px] tw:border-article-text-muted tw:hover:opacity-100 tw:focus-visible:opacity-100 tw:aria-expanded:opacity-100 ${FOCUS}`;
+const TABLE_ADD = [
+  `${TABLE_CONTROL} ${TABLE_CONTROL_ON} tw:size-[23px] tw:rounded-full tw:border-article-line tw:group-hover/table:opacity-100`,
+  'tw:group-has-[[data-current-cell]]/table:in-[.ProseMirror-focused]:opacity-100 tw:group-has-[[role=menu]]/table:opacity-100',
+  `tw:focus-visible:opacity-100 ${FOCUS}`,
+].join(' ');
+
+/** A table, and what changes its rows and columns. */
+export const ARTICLE_TABLE = {
+  frame: 'tw:group/table tw:relative tw:mt-3.5 tw:mb-[18px]',
+  // Room for the handles, which stand out over the edges of the table.
+  scroller:
+    'tw:-mx-3.5 tw:-mt-3 tw:-mb-3.5 tw:overflow-x-auto tw:px-3.5 tw:pt-3 tw:pb-3.5',
+  columnHandle: `${TABLE_HANDLE} tw:-top-[9px] tw:left-1/2 tw:-ml-[13px] tw:h-[17px] tw:w-[26px] tw:data-pointed:opacity-100 tw:in-[.ProseMirror-focused_[data-current-column]]:opacity-100`,
+  rowHandle: `${TABLE_HANDLE} tw:top-1/2 tw:-left-[9px] tw:-mt-[13px] tw:h-[26px] tw:w-[17px] tw:in-[tr:hover]:opacity-100 tw:in-[.ProseMirror-focused_[data-current-row]]:opacity-100`,
+  resizer: [
+    'tw:hidden tw:in-data-[mode=editing]:block tw:absolute tw:top-0 tw:-right-[5px] tw:-bottom-px tw:z-2 tw:w-[9px] tw:cursor-col-resize tw:touch-none',
+    'tw:after:absolute tw:after:inset-y-0 tw:after:left-[3px] tw:after:w-[3px] tw:after:bg-article-selected tw:after:opacity-0',
+    'tw:motion-safe:after:transition-opacity tw:motion-safe:after:duration-[120ms] tw:hover:after:opacity-100',
+  ].join(' '),
+  addColumn: `${TABLE_ADD} tw:top-2.5 tw:-right-[27px]`,
+  addRow: `${TABLE_ADD} tw:-bottom-3 tw:-left-[11px]`,
+  menu: `${ARTICLE_STYLES.menu} tw:z-50! tw:w-[214px] tw:p-1.5`,
+  menuItem:
+    'tw:disabled:cursor-default tw:disabled:opacity-40 tw:disabled:hover:bg-transparent',
+  columnPlaceholder: `${ARTICLE_BLOCK.placeholder} tw:font-medium! tw:not-in-data-[mode=editing]:hidden`,
 } as const;
 
 const MENU_ITEM_HOVER = 'tw:hover:bg-article-tint tw:hover:text-article-text';
@@ -298,7 +438,7 @@ const SLASH_SIZE = 'tw:max-h-[380px] tw:w-[360px] tw:max-w-[88vw]';
 
 /** The block menu, and the handle beside a block. */
 export const BLOCK_MENU_STYLES = {
-  slash: `${SLASH_SIZE} tw:left-[70px] tw:overflow-auto tw:p-1.5 tw:[scrollbar-width:thin] tw:max-[1100px]:left-5`,
+  slash: `${SLASH_SIZE} tw:left-[94px] tw:overflow-auto tw:p-1.5 tw:[scrollbar-width:thin] tw:max-[1100px]:left-5`,
   group:
     'tw:px-[9px] tw:pt-[9px] tw:pb-1 tw:text-[12px]/[18px] tw:font-medium tw:text-article-text-muted',
   none: 'tw:px-[9px] tw:py-3 tw:text-[12px]/[18px] tw:text-article-text-muted',
@@ -309,7 +449,7 @@ export const BLOCK_MENU_STYLES = {
   itemHint:
     'tw:ml-auto tw:font-[Menlo,monospace] tw:text-[12px] tw:whitespace-nowrap tw:text-article-text-muted',
   handle:
-    'tw:absolute tw:left-3 tw:flex tw:gap-0.5 tw:text-article-text-muted tw:max-[1100px]:hidden',
+    'tw:absolute tw:left-9 tw:flex tw:gap-0.5 tw:text-article-text-muted tw:max-[1100px]:hidden',
   handleButton: HANDLE_BUTTON,
   handleButtonOn: `${HANDLE_BUTTON} tw:bg-article-raised tw:text-article-text`,
   actions: 'tw:top-[34px] tw:left-6 tw:w-[250px] tw:p-1.5',
@@ -404,7 +544,6 @@ export const HISTORY_STYLES = {
     'tw:flex tw:h-full tw:w-[336px] tw:flex-none tw:flex-col tw:border-l tw:border-article-line tw:bg-article-side tw:max-[1100px]:w-full',
   top: 'tw:flex tw:items-center tw:gap-2 tw:pt-3 tw:pr-3 tw:pb-2 tw:pl-4',
   heading: 'tw:text-[16px]/[24px] tw:font-semibold tw:text-article-text',
-  tabs: 'tw:inline-flex tw:rounded-[9px] tw:border tw:border-article-line tw:p-0.5',
   list: 'tw:min-h-0 tw:flex-1 tw:overflow-auto tw:px-2 tw:pb-4 tw:[scrollbar-width:thin]',
   row: `${HISTORY_ROW} tw:border-transparent tw:hover:bg-article-raised`,
   rowOn: `${HISTORY_ROW} tw:border-article-selected tw:bg-article-tint`,

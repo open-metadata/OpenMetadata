@@ -13,6 +13,7 @@
 
 import { QueryVoteType } from '../../../../interface/entity/vote.interface';
 import { KnowledgePage } from '../../../../interface/knowledge-center.interface';
+import { ArticlePropertyChange } from './articleProperties.utils';
 import { DraftSaveState } from './draftSync.types';
 
 export type ArticleMode = 'editing' | 'suggesting' | 'viewing';
@@ -48,4 +49,12 @@ export interface ArticleSaveStatus {
   state: DraftSaveState;
   isKeptOnDevice: boolean;
   savedAt?: number;
+}
+
+/** What a property of an article needs to show itself and to be set. */
+export interface ArticlePropertyProps {
+  article: KnowledgePage;
+  canEdit: boolean;
+  isSaving: boolean;
+  onSave: (change: ArticlePropertyChange) => Promise<void>;
 }

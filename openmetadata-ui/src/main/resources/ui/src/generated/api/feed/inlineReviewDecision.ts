@@ -170,7 +170,8 @@ export interface InlineReview {
      * What a suggestion puts in place of the quoted words. Empty when it removes them. Absent
      * on a comment.
      */
-    replacement?: string;
+    replacement?:     string;
+    replacementType?: ReplacementType;
     /**
      * Replies, oldest first.
      */
@@ -203,6 +204,15 @@ export interface Anchor {
 export enum Kind {
     Comment = "Comment",
     Suggestion = "Suggestion",
+}
+
+/**
+ * What a suggestion's replacement is. Words take the place of the quoted ones. Blocks are
+ * content in the format of the entity's text, and go after the block the anchor is in.
+ */
+export enum ReplacementType {
+    Blocks = "Blocks",
+    Words = "Words",
 }
 
 /**

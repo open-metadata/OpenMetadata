@@ -24,6 +24,8 @@ import {
   AUTOSAVE_WAIT,
   openArticle,
   typeInArticle,
+  articleMode,
+  pickMode,
 } from '../../../../test/browser/app-mode/articlePage';
 import {
   makeComment,
@@ -64,7 +66,6 @@ const ARTICLE = makeArticle(1, {
 });
 
 const body = articleBody;
-const mode = () => page.getByRole('combobox', { name: 'Mode' });
 const status = () => page.getByTestId('article-status');
 const saveStatus = () => page.getByTestId('article-save-status');
 const publish = () => page.getByTestId('publish-article');
@@ -120,13 +121,19 @@ describe('Article page in AI mode', suiteTimeout(120_000), () => {
   test('someone without edit rights is not offered Editing and cannot type', async () => {
     await openArticle(DENIED_EVERY_OPERATION, ARTICLE);
 
-    await expect.element(mode()).toHaveValue('viewing');
-    expect(
-      mode()
-        .getByRole('option')
-        .elements()
-        .map((option) => option.textContent)
-    ).toEqual(['Suggesting', 'Viewing']);
+    await expect.element(articleMode()).toHaveAccessibleName('Mode: Viewing');
+
+    await userEvent.click(articleMode());
+    const modes = page.getByRole('menuitemradio');
+
+    await expect.element(modes.first()).toHaveTextContent(/^Suggesting/);
+    await expect.element(modes.last()).toHaveTextContent(/^Viewing/);
+    await expect.element(modes.last()).toHaveFocus();
+    expect(modes.elements()).toHaveLength(2);
+
+    await userEvent.keyboard('{Escape}');
+
+    await expect.element(articleMode()).toHaveFocus();
     await expect.element(body()).toHaveAttribute('contenteditable', 'false');
   });
 
@@ -459,12 +466,12 @@ describe(
 
       expect(accept()).not.toHaveLength(0);
 
-      await userEvent.selectOptions(mode(), 'suggesting');
+      await pickMode('Suggesting');
 
       await expect.element(column().getByText('1 change')).toBeVisible();
       expect(accept()).toHaveLength(0);
 
-      await userEvent.selectOptions(mode(), 'viewing');
+      await pickMode('Viewing');
 
       await expect
         .poll(() => column().getByRole('article').elements())
@@ -590,7 +597,7 @@ describe(
 
     test('someone without edit rights can suggest but not accept or reject', async () => {
       await openArticle(DENIED_EVERY_OPERATION, REVIEWED, [ADDRESS]);
-      await userEvent.selectOptions(mode(), 'suggesting');
+      await pickMode('Suggesting');
 
       await expect.element(change('Withhold any address')).toBeVisible();
       expect(
@@ -624,7 +631,7 @@ describe(
     describe('Suggesting mode', () => {
       const openSuggesting = async () => {
         const servers = await openArticle(ADMIN, REVIEWED);
-        await userEvent.selectOptions(mode(), 'suggesting');
+        await pickMode('Suggesting');
 
         return servers;
       };
@@ -658,24 +665,6 @@ describe(
         await networkIdle();
       });
 
-      test('the space under the text goes on after the last words', async () => {
-        const { drafts, reviewed } = await openSuggesting();
-        await userEvent.click(
-          page.getByRole('button', { name: /^Click to keep writing/ })
-        );
-        await userEvent.keyboard(' Phone too.');
-        await leave();
-
-        await expect.poll(() => reviewed.creates.length).toBe(1);
-        expect(reviewed.creates[0]).toMatchObject({
-          anchor: { quote: '', prefix: expect.stringMatching(/Mask dob\.$/) },
-          replacement: ' Phone too.',
-        });
-        expect(drafts.saves).toHaveLength(0);
-
-        await networkIdle();
-      });
-
       test('typing over erased words suggests one replacement', async () => {
         const { reviewed } = await openSuggesting();
         await putCursorAfter('Mask dob.');
@@ -696,10 +685,10 @@ describe(
         await networkIdle();
       });
 
-      test('shortcuts, new lines and Markdown rules do not change the text', async () => {
+      test('shortcuts and Markdown rules do not change the text', async () => {
         const { drafts, reviewed } = await openSuggesting();
         await userEvent.tripleClick(body().getByText('Mask dob.'));
-        await userEvent.keyboard('{ControlOrMeta>}b{/ControlOrMeta}{Enter}');
+        await userEvent.keyboard('{ControlOrMeta>}b{/ControlOrMeta}');
         await leave();
 
         expect(body().element().querySelector('strong')).toBeNull();

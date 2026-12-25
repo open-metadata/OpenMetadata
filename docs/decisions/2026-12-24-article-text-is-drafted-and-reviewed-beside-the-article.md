@@ -1,9 +1,9 @@
 # Article text is drafted and reviewed beside the article, not inside it
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-24 (initial)
+- **Revisions:** v1 2026-12-24 (initial) · v2 2026-12-25 (publishing needs Create; status is not set by publishing; whole blocks are suggested)
 - **Deciders:** Sriharsha Chintalapani
-- **Guard:** `KnowledgePageDraftIT`, `KnowledgePageReviewIT`
+- **Guard:** `KnowledgePageDraftIT`, `KnowledgePageReviewIT`, `ArticleStatus.browser.test.tsx`, `SuggestedBlocks.browser.test.tsx`
 - **Related:** ADR:2026-12-24-context-center-content-takes-its-containers-domain
 
 ## Context
@@ -38,3 +38,12 @@ of an article through the entity API if its policies allow it, as ingestion need
 must delete its drafts and reviews when it is hard-deleted, as `KnowledgePageRepository` does.
 Revisit the 412 answer if people often type in the same article at once; that would call for
 merging edits as they are typed.
+
+## Amendment (v2, 2026-12-25)
+- **Publishing needs `Create` on the entity type as well as `EditDescription`.** Whoever may create
+  articles may publish one. Someone who only edits drafts, and sees no Publish button.
+- **Publishing never sets the status.** A workflow that has stages for articles owns it. Where none
+  does, as in OpenMetadata by default, a person with `EditAll` sets it on the page.
+- **A suggestion can add whole blocks.** `replacementType` is `Words` or `Blocks`; with `Blocks` the
+  `replacement` is HTML and the quoted words are empty, because blocks only go between two others.
+  In the Markdown they stand between `{++` and `++}` on lines of their own.

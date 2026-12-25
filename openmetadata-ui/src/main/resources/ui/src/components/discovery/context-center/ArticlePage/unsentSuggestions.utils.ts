@@ -19,6 +19,8 @@ const STORAGE_KEY_PREFIX = 'om-article-suggestions-';
 interface UnsentSuggestions {
   /** The one being typed. */
   typing?: CreateInlineReview;
+  /** The new block being written. */
+  block?: CreateInlineReview;
   /** Finished ones the server has not confirmed. */
   finished: CreateInlineReview[];
 }
@@ -38,32 +40,35 @@ export const createUnsentSuggestions = (userId: string, articleId: string) => {
       : { finished: [] };
   };
 
-  const write = ({ typing, finished }: UnsentSuggestions) => {
-    if (typing || finished.length > 0) {
-      storeLocally(key, JSON.stringify({ typing, finished }));
+  const write = (suggestions: UnsentSuggestions) => {
+    const { typing, block, finished } = suggestions;
+    if (typing || block || finished.length > 0) {
+      storeLocally(key, JSON.stringify(suggestions));
     } else {
       localStorage.removeItem(key);
     }
   };
 
   const remove = (request: CreateInlineReview) => {
-    const { typing, finished } = read();
+    const stored = read();
     write({
-      typing,
-      finished: finished.filter((other) => !isSame(other, request)),
+      ...stored,
+      finished: stored.finished.filter((other) => !isSame(other, request)),
     });
   };
 
   return {
     getFinished: () => read().finished,
-    setTyping: (typing?: CreateInlineReview) =>
-      write({ typing, finished: read().finished }),
-    finish: (request: CreateInlineReview) =>
-      write({ finished: [...read().finished, request] }),
-    /** What was being typed when the page closed counts as finished. */
-    finishTyping: () => {
-      const { typing, finished } = read();
-      write({ finished: typing ? [...finished, typing] : finished });
+    setTyping: (typing?: CreateInlineReview) => write({ ...read(), typing }),
+    setBlock: (block?: CreateInlineReview) => write({ ...read(), block }),
+    finish: (request: CreateInlineReview) => {
+      const { block, finished } = read();
+      write({ block, finished: [...finished, request] });
+    },
+    /** What was being written when the page closed counts as finished. */
+    finishWriting: () => {
+      const { typing, block, finished } = read();
+      write({ finished: [...finished, typing ?? [], block ?? []].flat() });
     },
     remove,
   };

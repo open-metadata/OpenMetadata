@@ -16,7 +16,7 @@ import type { Node as DocumentNode, ResolvedPos } from '@tiptap/pm/model';
 import { EditorState, Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { TFunction } from 'i18next';
-import { ARTICLE_BLOCK } from './ArticlePage.styles';
+import { ARTICLE_BLOCK, ARTICLE_TABLE } from './ArticlePage.styles';
 import { BlockType, insertBlock } from './blocks.utils';
 import { reviewMarksKey } from './reviewMarks';
 
@@ -36,6 +36,7 @@ const PLACEHOLDERS: Partial<Record<string, string>> = {
   heading: 'label.heading',
   listItem: 'label.list-item',
   paragraph: 'message.write-or-type-slash',
+  tableHeader: 'label.column-number',
   taskItem: 'label.to-do',
 };
 
@@ -58,13 +59,19 @@ const isFolded = (place: ResolvedPos) =>
   place.node(-1).type.name === 'articleToggle' &&
   place.index(-1) > 0;
 
-/** The body of a toggle always says what it is for; other blocks only while they are written. */
-const isPrompted = (doc: DocumentNode, place: ResolvedPos, cursor: number) =>
-  doc.childCount === 1 || place.pos === cursor || isFolded(place);
+const isColumnName = (place: ResolvedPos) =>
+  place.depth > 1 && place.node(-1).type.name === 'tableHeader';
 
-const createPlaceholder = (text: string) => {
+/** The body of a toggle and a column always say what they are; other blocks only while they are written. */
+const isPrompted = (doc: DocumentNode, place: ResolvedPos, cursor: number) =>
+  doc.childCount === 1 ||
+  place.pos === cursor ||
+  isFolded(place) ||
+  isColumnName(place);
+
+const createPlaceholder = (text: string, className: string) => {
   const element = document.createElement('span');
-  element.className = ARTICLE_BLOCK.placeholder;
+  element.className = className;
   element.dataset.placeholder = text;
   element.setAttribute('aria-hidden', 'true');
 
@@ -83,11 +90,20 @@ const getPlaceholders = (
         ? getPlaceholder(place)
         : undefined;
       if (key) {
+        const isColumn = isColumnName(place);
+        const number = isColumn ? place.index(-2) + 1 : undefined;
         placeholders.push(
-          Decoration.widget(place.pos, () => createPlaceholder(t(key)), {
-            key,
-            side: 1,
-          })
+          Decoration.widget(
+            place.pos,
+            () =>
+              createPlaceholder(
+                t(key, { number }),
+                isColumn
+                  ? ARTICLE_TABLE.columnPlaceholder
+                  : ARTICLE_BLOCK.placeholder
+              ),
+            { key: `${key}-${number}`, side: 1 }
+          )
         );
       }
     }

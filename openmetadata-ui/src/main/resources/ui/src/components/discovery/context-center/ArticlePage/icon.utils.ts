@@ -14,7 +14,11 @@
 const SVG = 'http://www.w3.org/2000/svg';
 
 /** An icon for the parts of the text the editor draws itself, outside React. */
-export const createIcon = (path: string, size: number): SVGSVGElement => {
+export const createIcon = (
+  path: string,
+  size: number,
+  strokeWidth = 1.7
+): SVGSVGElement => {
   const icon = document.createElementNS(SVG, 'svg');
   Object.entries({
     'aria-hidden': 'true',
@@ -23,7 +27,7 @@ export const createIcon = (path: string, size: number): SVGSVGElement => {
     viewBox: '0 0 24 24',
     fill: 'none',
     stroke: 'currentColor',
-    'stroke-width': '1.7',
+    'stroke-width': String(strokeWidth),
     'stroke-linecap': 'round',
     'stroke-linejoin': 'round',
   }).forEach(([name, value]) => icon.setAttribute(name, value));

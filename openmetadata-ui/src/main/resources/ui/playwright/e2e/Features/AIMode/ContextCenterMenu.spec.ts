@@ -22,10 +22,7 @@
 import { DOMAIN_TAGS } from '../../../constant/config';
 import { expect, test } from '../../../support/fixtures/userPages';
 import { getDefaultAdminAPIContext, uuid } from '../../../utils/common';
-import {
-  createArticleFromButton,
-  deleteArticleByFqn,
-} from '../../../utils/ContextCenterUtil';
+import { deleteArticleByFqn } from '../../../utils/ContextCenterUtil';
 import { waitForSearchIndexed } from '../../../utils/polling';
 import { enableAiAppMode } from '../../Utils/appMode';
 
@@ -79,7 +76,7 @@ test.describe(
 
       await test.step('Write an article in the folder and publish it', async () => {
         await page.goto(folderList);
-        await createArticleFromButton(page);
+        await page.getByTestId('create-article-btn').click();
         await page.getByTestId('article-template-blank').click();
         await page.getByTestId('article-title').fill(articleTitle);
         await articleText.click();
@@ -108,7 +105,7 @@ test.describe(
         await page.goto(folderList);
         const listing = page.getByTestId('knowledge-page-listing');
 
-        await expect(listing.getByTestId('knowledge-card-title')).toHaveText(
+        await expect(listing.getByTestId('article-name')).toHaveText(
           articleTitle
         );
         await expect(listing.getByTestId('folder-name')).toHaveText(folderName);

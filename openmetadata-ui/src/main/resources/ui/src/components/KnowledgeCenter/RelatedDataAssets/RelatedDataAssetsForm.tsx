@@ -21,6 +21,7 @@ import { Check, XClose } from '@openmetadata/ui-core-components/icons';
 import { FC, useState } from 'react';
 import { Pressable } from 'react-aria-components';
 import { DataAssetOption } from '../../../components/DataAssets/DataAssetAsyncSelectList/DataAssetAsyncSelectList.interface';
+import { RELATED_DATA_ASSETS_QUERY_FILTER } from '../../../constants/KnowledgeCenter.constant';
 import DataAssetSelectList from '../../../components/DataAssets/DataAssetSelectList/DataAssetSelectList';
 import { getLayoutGutter } from '../../../utils/common/layout.utils';
 import i18n from '../../../utils/i18next/LocalUtil';
@@ -33,24 +34,9 @@ interface RelatedDataAssetsFormProps {
   onCancel: () => void;
 }
 
-const knowledgeCenterQueryFilter = {
-  query: {
-    bool: {
-      must_not: [
-        { term: { entityType: 'dataProduct' } },
-        { term: { entityType: 'domain' } },
-        // Columns are not first-class entities (no repository), so they cannot be related
-        // entities — resolving one 404s the list. Keep them out of the picker.
-        { term: { entityType: 'tableColumn' } },
-        { match: { isBot: true } },
-      ],
-    },
-  },
-};
-
 export const RelatedDataAssetsForm: FC<RelatedDataAssetsFormProps> = ({
   initialOptions,
-  queryFilter = knowledgeCenterQueryFilter,
+  queryFilter = RELATED_DATA_ASSETS_QUERY_FILTER,
   onCancel,
   onSubmit,
 }) => {

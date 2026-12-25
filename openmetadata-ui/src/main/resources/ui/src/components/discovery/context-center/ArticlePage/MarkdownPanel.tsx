@@ -24,6 +24,7 @@ import { KnowledgePage } from '../../../../interface/knowledge-center.interface'
 import { getArticleMarkdown } from '../../../../rest/contentDraftAPI';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { showErrorToast, showSuccessToast } from '../../../../utils/ToastUtils';
+import { getArticleStatus } from '../ArticlesList/articleStatus.utils';
 import { ARTICLE_BUTTON, MARKDOWN_PANEL } from './ArticlePage.styles';
 import { formatVersion, getDataAssets } from './ArticlePage.utils';
 import { writeFrontMatter } from './frontMatter.utils';
@@ -51,9 +52,7 @@ const getFrontMatter = (
 ) =>
   writeFrontMatter({
     title,
-    status: hasDraft
-      ? 'draft'
-      : (article.entityStatus ?? 'approved').toLowerCase(),
+    status: hasDraft ? 'draft' : getArticleStatus(article).toLowerCase(),
     version: formatVersion(article.version),
     owner: (article.owners ?? []).map(getEntityName).join(', '),
     assets: getDataAssets(article).map(

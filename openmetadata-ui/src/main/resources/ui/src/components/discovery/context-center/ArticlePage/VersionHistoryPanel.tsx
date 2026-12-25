@@ -12,13 +12,9 @@
  */
 import { ArticleClose } from '@openmetadata/ui-core-components/icons';
 import { Schema } from '@tiptap/pm/model';
-import { FC, useState } from 'react';
+import { FC } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  ARTICLE_BUTTON,
-  HISTORY_STYLES,
-  MARKDOWN_PANEL,
-} from './ArticlePage.styles';
+import { ARTICLE_BUTTON, HISTORY_STYLES } from './ArticlePage.styles';
 import VersionRow from './VersionRow';
 import { ArticleVersion } from './versions.utils';
 
@@ -33,12 +29,7 @@ interface VersionHistoryPanelProps {
   onClose: () => void;
 }
 
-const TABS = [
-  { id: 'versions', labelKey: 'label.version-plural' },
-  { id: 'all', labelKey: 'label.all-changes' },
-] as const;
-
-/** Every published version of the article, newest first. */
+/** Every published version of the article, newest first, with the changes of its details in between. */
 const VersionHistoryPanel: FC<VersionHistoryPanelProps> = ({
   schema,
   versions,
@@ -50,10 +41,7 @@ const VersionHistoryPanel: FC<VersionHistoryPanelProps> = ({
   onClose,
 }) => {
   const { t } = useTranslation();
-  const [tab, setTab] = useState<(typeof TABS)[number]['id']>('versions');
   const read = versions.find(({ hasNewText }) => hasNewText);
-  const shown =
-    tab === 'all' ? versions : versions.filter(({ hasNewText }) => hasNewText);
   const matches = read
     ? t('label.matches-version', { version: read.version })
     : '';
@@ -72,20 +60,6 @@ const VersionHistoryPanel: FC<VersionHistoryPanelProps> = ({
           <ArticleClose size={17} />
         </button>
       </div>
-      <div className="tw:px-4 tw:pb-2">
-        <fieldset aria-label={t('label.show')} className={HISTORY_STYLES.tabs}>
-          {TABS.map(({ id, labelKey }) => (
-            <button
-              aria-pressed={tab === id}
-              className={tab === id ? MARKDOWN_PANEL.tabOn : MARKDOWN_PANEL.tab}
-              key={id}
-              type="button"
-              onClick={() => setTab(id)}>
-              {t(labelKey)}
-            </button>
-          ))}
-        </fieldset>
-      </div>
       <div className={HISTORY_STYLES.list}>
         <button
           aria-pressed={!viewed}
@@ -102,7 +76,7 @@ const VersionHistoryPanel: FC<VersionHistoryPanelProps> = ({
             {t('server.unexpected-error')}
           </div>
         )}
-        {shown.map((version) => (
+        {versions.map((version) => (
           <VersionRow
             isRead={version === read}
             isSelected={viewed?.version === version.version}

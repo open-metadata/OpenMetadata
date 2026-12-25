@@ -12,8 +12,8 @@
  */
 
 /*
- * The Articles list in AI mode: numbered pages, the folder picked in
- * the menu, the filters, and what creating and deleting leave in the list.
+ * The Articles table in AI mode: numbered pages, sorting, the folder picked in
+ * the menu, the filters, and what changing articles leaves in the list.
  * Real page; only the network is mocked.
  */
 import { ToastProvider } from '@openmetadata/ui-core-components';
@@ -28,10 +28,12 @@ import {
 } from '../../../interface/knowledge-center.interface';
 import { serveShellChrome } from '../../../test/browser/app-mode/appMode';
 import { serveNoContentDrafts } from '../../../test/browser/fixtures/contentDrafts';
+import { DOMAINS, serveDomains } from '../../../test/browser/fixtures/domains';
 import { many } from '../../../test/browser/fixtures/entities';
 import {
   makeArticle,
   makeFolderPage,
+  makeQuickLink,
   PAGES_API,
   servePages,
 } from '../../../test/browser/fixtures/knowledgePages';
@@ -67,12 +69,14 @@ const makeInside = (
   });
 
 const listing = () => page.getByTestId('knowledge-page-listing');
-const header = () => page.getByTestId('context-center-header');
-const card = (article: KnowledgePage) =>
-  listing().getByTestId(`knowledge-card-${article.displayName}`);
+const header = () => page.getByTestId('articles-list-header');
+const row = (article: KnowledgePage) =>
+  listing().getByTestId(`article-row-${article.id}`);
+const pick = (article: KnowledgePage) =>
+  userEvent.click(row(article).getByTestId('article-checkbox'));
 const shownTitles = () =>
   listing()
-    .getByTestId('knowledge-card-title')
+    .getByTestId('article-name')
     .elements()
     .map((title) => title.textContent);
 const path = () => decodeURIComponent(currentUrl());
@@ -131,47 +135,85 @@ describe(
   'Context Center articles list in AI mode',
   suiteTimeout(120_000),
   () => {
-    test('shows one numbered page at a time, without folders or an article column', async () => {
-      const articles = many(20, (i) => makeArticle(i));
+    test('shows one numbered page at a time, without folders among the articles', async () => {
+      const articles = many(30, (i) => makeArticle(i));
       const server = await openList([policies, ...articles]);
 
       await expect
         .poll(shownTitles)
-        .toEqual(articles.slice(0, 15).map(({ displayName }) => displayName));
-      expect(
-        page.getByTestId('knowledge-pages-hierarchy').elements()
-      ).toHaveLength(0);
+        .toEqual(articles.slice(0, 25).map(({ displayName }) => displayName));
+      await expect
+        .element(page.getByTestId('articles-pager'))
+        .toHaveTextContent('1 to 25 of 30');
 
       await userEvent.click(page.getByRole('button', { name: 'Page 2' }));
 
       await expect
         .poll(shownTitles)
-        .toEqual(articles.slice(15).map(({ displayName }) => displayName));
-      expect(server.lists.at(-1)?.searchParams.get('offset')).toBe('15');
+        .toEqual(articles.slice(25).map(({ displayName }) => displayName));
+      expect(server.lists.at(-1)?.searchParams.get('offset')).toBe('25');
     });
 
-    test('a card says how many comments wait for an answer', async () => {
+    test('a column sorts the list, and turns the order around when picked again', async () => {
+      const [b, c, a] = ['Bureau', 'Credit', 'Audit'].map(
+        (displayName, index) => makeArticle(index + 1, { displayName })
+      );
+      await openList([b, c, a]);
+      const nameHeader = page.getByRole('columnheader', { name: 'Name' });
+
+      await userEvent.click(nameHeader.getByRole('button'));
+
+      await expect.poll(shownTitles).toEqual(['Audit', 'Bureau', 'Credit']);
+      await expect
+        .element(nameHeader)
+        .toHaveAttribute('aria-sort', 'ascending');
+
+      await userEvent.click(nameHeader.getByRole('button'));
+
+      await expect.poll(shownTitles).toEqual(['Credit', 'Bureau', 'Audit']);
+      await expect
+        .element(nameHeader)
+        .toHaveAttribute('aria-sort', 'descending');
+    });
+
+    test('a row says how many comments wait for an answer', async () => {
       const [busy, quiet] = many(2, (i) => makeArticle(i));
       await openList([busy, quiet], {
         reviewCounts: [{ entityId: busy.id, count: 3 }],
       });
 
       await expect
-        .element(card(busy).getByTestId('open-review-count'))
-        .toHaveTextContent('Comments 3');
+        .element(row(busy).getByText('Comments 3'))
+        .toBeInTheDocument();
       expect(
-        card(quiet).getByTestId('open-review-count').elements()
+        row(quiet).getByTestId('open-review-count').elements()
       ).toHaveLength(0);
     });
 
-    describe('Selected articles', () => {
-      const pick = (article: KnowledgePage) =>
-        userEvent.click(
-          page
-            .getByTestId(`article-row-${article.id}`)
-            .getByTestId('article-checkbox')
-        );
+    test('a row names every folder above the article, the article it is under, and its status', async () => {
+      const country = makeInside(policies, 2, {
+        ...makeFolderPage(2, { displayName: 'Country' }),
+        fullyQualifiedName: `${policies.fullyQualifiedName}.pw_folder_2`,
+        parent: asParent(policies),
+      });
+      const guide = makeInside(country, 3, {
+        entityStatus: EntityStatus.InReview,
+      });
+      const chapter = makeInside(guide, 4);
+      await openList([policies, country, guide, chapter]);
 
+      await expect
+        .element(row(chapter).getByTestId('folder-name'))
+        .toHaveTextContent('Policies / Country');
+      await expect
+        .element(row(chapter).getByText('in PW Article 3'))
+        .toBeVisible();
+      await expect
+        .element(row(guide).getByTestId('article-status'))
+        .toHaveTextContent('In Review');
+    });
+
+    describe('Selected articles', () => {
       test('move into the folder that is picked, and leave the one that is shown', async () => {
         const archive = makeFolderPage(2, { displayName: 'Old policies' });
         const [first, second, third] = [1, 2, 3].map((i) =>
@@ -194,35 +236,54 @@ describe(
         ).toEqual([archive.id, archive.id]);
       });
 
-      test('cannot be moved or tagged by someone who may not edit all of them', async () => {
+      test('all go into the domain that is picked', async () => {
+        const articles = many(2, (i) => makeArticle(i));
+        const server = await openList(articles);
+        serveDomains();
+        await userEvent.click(page.getByTestId('select-all-articles'));
+        await userEvent.click(page.getByTestId('bulk-move-articles'));
+        await userEvent.click(
+          page.getByRole('menuitem', { name: 'Set domain' })
+        );
+        await userEvent.click(
+          page.getByTestId('set-domain-modal').getByRole('combobox')
+        );
+        await userEvent.click(page.getByText(DOMAINS[1].displayName ?? ''));
+        await userEvent.click(page.getByTestId('set-domain-confirm'));
+
+        await expect
+          .poll(() =>
+            articles.map(({ id }) => server.current(id)?.domains?.[0]?.id)
+          )
+          .toEqual([DOMAINS[1].id, DOMAINS[1].id]);
+      });
+
+      test('can be tagged but not moved or archived by a Data Consumer', async () => {
         const article = makeArticle(1);
         await openList([article], { persona: DATA_CONSUMER });
         await pick(article);
 
+        // Everything is disabled until permissions are read, so what is allowed comes first.
+        await expect
+          .element(page.getByTestId('bulk-tag-articles'))
+          .toBeEnabled();
         await expect
           .element(page.getByTestId('bulk-move-articles'))
           .toBeDisabled();
         await expect
-          .element(page.getByTestId('bulk-tag-articles'))
+          .element(page.getByTestId('bulk-archive-articles'))
           .toBeDisabled();
       });
     });
 
-    test('deleted articles leave with their sub-articles, and Undo brings them back', async () => {
+    test('archived articles leave with their sub-articles, and Undo brings them back', async () => {
       const guide = makeArticle(1);
       const chapter = makeInside(guide, 2);
       const other = makeArticle(3);
       const server = await openList([guide, chapter, other]);
-      const pick = (article: KnowledgePage) =>
-        userEvent.click(
-          page
-            .getByTestId(`article-row-${article.id}`)
-            .getByTestId('article-checkbox')
-        );
       await pick(guide);
       await pick(chapter);
-      await userEvent.click(page.getByTestId('bulk-delete-articles'));
-      await userEvent.click(page.getByTestId('confirm-button'));
+      await userEvent.click(page.getByTestId('bulk-archive-articles'));
 
       await expect.poll(shownTitles).toEqual([other.displayName]);
       // The guide takes its chapter along, so only the guide is asked for.
@@ -247,7 +308,7 @@ describe(
       ]);
       const view = (name: string) =>
         userEvent.click(
-          page.getByTestId('articles-views').getByRole('tab', { name })
+          page.getByTestId('articles-views').getByRole('button', { name })
         );
 
       await view('Needs review');
@@ -261,18 +322,6 @@ describe(
       await view('Following');
 
       await expect.poll(shownTitles).toEqual(['PW Article 3']);
-    });
-
-    test('a card names the folder of the article and its status', async () => {
-      const article = makeInside(policies, 1, {
-        entityStatus: EntityStatus.Approved,
-      });
-      await openList([policies, article]);
-
-      await expect
-        .element(card(article).getByTestId('folder-name'))
-        .toHaveTextContent('Policies');
-      await expect.element(card(article).getByText('Approved')).toBeVisible();
     });
 
     test('a folder in the URL lists everything inside it and its breadcrumb clears it', async () => {
@@ -296,18 +345,57 @@ describe(
         .toEqual(['PW Article 1', 'PW Article 2', 'PW Article 3']);
     });
 
-    test('filters by status within the open folder', async () => {
-      const approved = makeInside(policies, 1, {
-        entityStatus: EntityStatus.Approved,
+    test('a folder leads to the folders inside it', async () => {
+      const country = makeFolderPage(2, {
+        displayName: 'Country',
+        fullyQualifiedName: `${policies.fullyQualifiedName}.pw_folder_2`,
+        parent: asParent(policies),
       });
-      const draft = makeInside(policies, 2, {
-        entityStatus: EntityStatus.Draft,
+      await openList(
+        [policies, country, makeInside(policies, 1), makeInside(country, 2)],
+        { url: `${LIST_URL}?folder=${policies.fullyQualifiedName}` }
+      );
+      await userEvent.click(
+        page.getByTestId('subfolders').getByRole('link', { name: /Country/ })
+      );
+
+      await expect.poll(shownTitles).toEqual(['PW Article 2']);
+      await expect
+        .element(header().getByRole('link', { name: 'Policies' }))
+        .toBeVisible();
+    });
+
+    test('filters by status within the open folder, where published text counts as approved', async () => {
+      const published = makeInside(policies, 1, {
+        entityStatus: EntityStatus.Unprocessed,
+      });
+      const unpublished = makeInside(policies, 2, {
+        description: '',
+        entityStatus: EntityStatus.Unprocessed,
       });
       const outside = makeArticle(3, { entityStatus: EntityStatus.Approved });
-      await openList([policies, approved, draft, outside], {
+      await openList([policies, published, unpublished, outside], {
         url: `${LIST_URL}?folder=${policies.fullyQualifiedName}`,
       });
       await pickFilter('Status', /approved/i);
+
+      await expect.poll(shownTitles).toEqual(['PW Article 1']);
+      await expect
+        .element(row(published).getByTestId('article-status'))
+        .toHaveTextContent('Approved');
+    });
+
+    test('a list that nothing matches can be cleared of its filters', async () => {
+      await openList([makeArticle(1)]);
+      await userEvent.fill(page.getByTestId('articles-search'), 'nowhere');
+
+      await expect.element(page.getByTestId('no-articles-found')).toBeVisible();
+
+      await userEvent.click(
+        page
+          .getByTestId('no-articles-found')
+          .getByRole('button', { name: 'Clear Filters' })
+      );
 
       await expect.poll(shownTitles).toEqual(['PW Article 1']);
     });
@@ -327,6 +415,14 @@ describe(
       await pickFilter('Data Products', /risk/i);
 
       await expect.poll(shownTitles).toEqual(['PW Article 1']);
+
+      await userEvent.click(
+        page
+          .getByTestId('active-filters')
+          .getByRole('button', { name: 'Remove filter: Risk' })
+      );
+
+      await expect.poll(shownTitles).toEqual(['PW Article 1', 'PW Article 2']);
     });
 
     test('an article created from a folder goes into the folder', async () => {
@@ -336,7 +432,6 @@ describe(
       const server = await openList([folder, makeInside(folder, 1)], {
         url: `${LIST_URL}?folder=${folder.fullyQualifiedName}`,
       });
-      await userEvent.click(page.getByTestId('create-knowledge-page-btn'));
       await userEvent.click(page.getByTestId('create-article-btn'));
       await userEvent.click(page.getByTestId('article-template-blank'));
 
@@ -349,20 +444,22 @@ describe(
       await networkIdle();
     });
 
-    test('deleting a quick link takes it out of the list', async () => {
-      const quickLink = makeArticle(1, {
+    test('a quick link leads to its address and is edited from its row', async () => {
+      const quickLink = makeQuickLink(1, 'https://docs.open-metadata.org/', {
         displayName: 'Runbooks site',
-        pageType: PageType.QUICK_LINK,
-        page: { url: 'https://docs.open-metadata.org/' },
       });
-      const server = await openList([quickLink, makeArticle(2)]);
-      await userEvent.click(
-        card(quickLink).getByTestId('delete-quick-link-btn')
-      );
-      await userEvent.click(page.getByTestId('confirm-button'));
+      await openList([quickLink]);
 
-      await expect.poll(shownTitles).toEqual(['PW Article 2']);
-      expect(server.current(quickLink.id)).toBeUndefined();
+      await expect
+        .element(row(quickLink).getByTestId('article-name'))
+        .toHaveAttribute('href', 'https://docs.open-metadata.org/');
+
+      await userEvent.click(row(quickLink).getByTestId('edit-quick-link-btn'));
+
+      await expect.element(page.getByRole('dialog')).toBeVisible();
+      await expect
+        .element(page.getByRole('dialog').getByLabelText(/name/i))
+        .toHaveValue('Runbooks site');
     });
 
     test('deleting an empty folder returns to all articles', async () => {
@@ -415,28 +512,30 @@ describe(
       await openList([]);
 
       await expect
-        .element(page.getByRole('button', { name: 'New Article' }))
+        .element(
+          page
+            .getByTestId('articles-introduction')
+            .getByRole('button', { name: 'New Article' })
+        )
         .toBeVisible();
-      expect(page.getByTestId('articles-list-toolbar').elements()).toHaveLength(
-        0
-      );
+      expect(page.getByTestId('articles-toolbar').elements()).toHaveLength(0);
     });
 
-    test('a person who may not create sees no Create button', async () => {
+    test('a person who may not create sees no New article button', async () => {
       await openList([makeArticle(1)], { persona: DATA_CONSUMER });
 
       await expect.poll(shownTitles).toEqual(['PW Article 1']);
       expect(
-        page.getByTestId('create-knowledge-page-btn').elements()
+        header().getByTestId('create-article-btn').elements()
       ).toHaveLength(0);
     });
 
     // AskCollateContextCenter.spec.ts (Collate) opens articles from the list in
     // the AI shell and leaves through the breadcrumb; each step stays in the shell.
-    test('an article opens from its card and from the menu', async () => {
+    test('an article opens from its row and from the menu', async () => {
       const [first, second] = many(2, (i) => makeArticle(i));
       await openList([first, second]);
-      await userEvent.click(card(first).getByTestId('knowledge-page-link'));
+      await userEvent.click(row(first).getByTestId('article-name'));
 
       await expect.poll(path).toBe(`${LIST_URL}/pw_article_1`);
       await expect.element(page.getByTestId('article-title')).toBeVisible();
@@ -444,23 +543,6 @@ describe(
       await userEvent.click(page.getByTestId('menu-page-PW Article 2'));
 
       await expect.poll(path).toBe(`${LIST_URL}/pw_article_2`);
-      await expect.element(page.getByTestId('ask-sidebar')).toBeVisible();
-
-      await networkIdle();
-    });
-
-    test('the Context Center breadcrumb leads back to the dashboard', async () => {
-      await openList([makeArticle(1)]);
-      await userEvent.click(
-        header()
-          .getByTestId('breadcrumb')
-          .getByRole('link', { name: 'Context Center' })
-      );
-
-      await expect.poll(currentUrl).toBe('/context-center/overview');
-      await expect
-        .element(page.getByTestId('context-center-dashboard-page'))
-        .toBeVisible();
       await expect.element(page.getByTestId('ask-sidebar')).toBeVisible();
 
       await networkIdle();

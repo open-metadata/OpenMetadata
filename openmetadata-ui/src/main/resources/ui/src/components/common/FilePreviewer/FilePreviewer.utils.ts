@@ -17,6 +17,7 @@ import {
   MAX_PREVIEW_CSV_CELLS,
   MAX_PREVIEW_CSV_ROWS,
   MAX_PREVIEW_TEXT_CHARS,
+  TEXT_EXTENSIONS,
 } from './FilePreviewer.constants';
 import {
   CsvPreview,
@@ -62,6 +63,17 @@ const classifyByMime = (mime?: string): FileType => {
   return MIME_RULES.find((rule) => rule.test(mime))?.type ?? FileType.Other;
 };
 
+/** For what the server stores as a document, or has no type for. */
+const resolveByExtension = (ext = ''): PreviewRendererId => {
+  if (ext === 'docx') {
+    return PreviewRendererId.Word;
+  }
+
+  return TEXT_EXTENSIONS.has(ext)
+    ? PreviewRendererId.Text
+    : PreviewRendererId.Unsupported;
+};
+
 export const resolveRenderer = ({
   fileType,
   fileExtension,
@@ -83,7 +95,7 @@ export const resolveRenderer = ({
     case FileType.CSV:
       return PreviewRendererId.Csv;
     default:
-      return PreviewRendererId.Unsupported;
+      return resolveByExtension(ext);
   }
 };
 

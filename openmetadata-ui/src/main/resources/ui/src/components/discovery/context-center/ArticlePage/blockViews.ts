@@ -13,11 +13,9 @@
 
 import type { NodeViewRendererProps } from '@tiptap/core';
 import CodeBlock from '@tiptap/extension-code-block';
-import { Table, TableOptions, TableView } from '@tiptap/extension-table';
+import { Table } from '@tiptap/extension-table';
 import type { Node as DocumentNode } from '@tiptap/pm/model';
-import { TextSelection } from '@tiptap/pm/state';
-import { addColumnAfter, addRowAfter } from '@tiptap/pm/tables';
-import type { EditorView, NodeView } from '@tiptap/pm/view';
+import type { NodeView } from '@tiptap/pm/view';
 import { ReactNodeViewRenderer } from '@tiptap/react';
 import { TFunction } from 'i18next';
 import {
@@ -32,17 +30,17 @@ import FileNode from '../../../BlockEditor/Extensions/File/FileNode';
 import ArticleFileView from './ArticleFileView';
 import {
   ARTICLE_BLOCK,
-  ARTICLE_BUTTON,
   ARTICLE_FRAME,
   ARTICLE_TAG,
 } from './ArticlePage.styles';
 import { createIcon } from './icon.utils';
+import { createTableControls } from './tableControls';
+import { createTableView } from './tableView';
 
 const NOTE_PATH = 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5M12 8h.01';
 const AGENT_PATH = 'M12 3l2 6.5L20.5 12 14 14.5 12 21l-2-6.5L3.5 12 10 9.5z';
 const NOT_EDITABLE = 'false';
 const CHECK_PATH = 'M20 6 9 17l-5-5';
-const ADD_PATH = 'M12 5v14M5 12h14';
 const OPEN_PATH = 'M8 5l8 7-8 7z';
 
 const NEXT_LEVEL: Record<RuleLevel, RuleLevel> = {
@@ -61,19 +59,6 @@ const createElement = <Tag extends keyof HTMLElementTagNameMap>(
   element.className = className;
 
   return element;
-};
-
-/** A new row or column goes after the last one, wherever the cursor is. */
-const selectLastCell = (view: EditorView, body: HTMLElement) => {
-  const lastCell = body.lastElementChild?.lastElementChild;
-  const position = lastCell ? view.posAtDOM(lastCell, 0) : 0;
-  view.dispatch(
-    view.state.tr.setSelection(
-      TextSelection.near(view.state.doc.resolve(position))
-    )
-  );
-
-  return view.state;
 };
 
 /** A control inside a block. It is not text, so the cursor never goes into it. */
@@ -261,35 +246,6 @@ const createQueryView = (props: NodeViewRendererProps, t: TFunction) => {
   return { ...view, stopEvent: ({ target }: Event) => target === question };
 };
 
-/** The table of the shared editor with a frame of its own, and controls to make it bigger. */
-const createTableView = (t: TFunction): NonNullable<TableOptions['View']> =>
-  class ArticleTableView extends TableView {
-    constructor(
-      node: DocumentNode,
-      cellMinWidth: number,
-      view?: EditorView,
-      attributes: Record<string, unknown> = {}
-    ) {
-      super(node, cellMinWidth, view, attributes);
-      const frame = this.dom;
-      const controls = createElement('div', ARTICLE_BLOCK.tableControls);
-      controls.contentEditable = NOT_EDITABLE;
-      const add = (label: string, command: typeof addRowAfter) => {
-        const button = createControl(label, ARTICLE_BUTTON.quietSmall, () => {
-          if (view) {
-            command(selectLastCell(view, this.contentDOM), view.dispatch);
-          }
-        });
-        button.append(createIcon(ADD_PATH, 15), label);
-        controls.append(button);
-      };
-      add(t('label.row'), addRowAfter);
-      add(t('label.column'), addColumnAfter);
-      this.dom = createElement('div', ARTICLE_BLOCK.table);
-      this.dom.append(frame, controls);
-    }
-  };
-
 /** The blocks of the shared editor as the article page draws them; what they store is the same. */
 export const getArticleBlocks = (t: TFunction) => [
   RuleBlock.extend({
@@ -311,5 +267,28 @@ export const getArticleBlocks = (t: TFunction) => [
   FileNode.extend({
     addNodeView: () => ReactNodeViewRenderer(ArticleFileView),
   }),
-  Table.configure({ resizable: true, View: createTableView(t) }),
+  Table.extend({
+    addNodeView: () => (props) => createTableView(props, t),
+    addKeyboardShortcuts() {
+      return {
+        ...this.parent?.(),
+        // A cell is one text, with lines in it, which is also all that Markdown has.
+        Enter: () => {
+          const { parent, depth } = this.editor.state.selection.$from;
+
+          return (
+            parent.type.name === 'paragraph' &&
+            depth > 1 &&
+            Boolean(
+              this.editor.state.selection.$from.node(-1).type.spec.tableRole
+            ) &&
+            this.editor.commands.setHardBreak()
+          );
+        },
+      };
+    },
+    addProseMirrorPlugins() {
+      return [...(this.parent?.() ?? []), createTableControls(t)];
+    },
+  }).configure({ resizable: false }),
 ];

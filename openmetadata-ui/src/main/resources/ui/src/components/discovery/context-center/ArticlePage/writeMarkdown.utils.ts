@@ -12,14 +12,18 @@
  */
 
 import { DOMSerializer, Fragment, Mark, Node, Slice } from '@tiptap/pm/model';
+import { partition } from 'lodash';
 import { createMarkdownReader, MarkdownContext } from './readMarkdown.utils';
 import { TextRange } from './reviewAnchor.utils';
 import { removeReviewMarkup } from './reviewMarkup.utils';
+import { removeWidths } from './tableChanges.utils';
 
 /** Something written around a range of the text, such as a comment. */
 export interface MarkdownNote extends TextRange {
   before: string;
   after: string;
+  /** Written after the block the range is in, on lines of its own. */
+  isBlock?: boolean;
 }
 
 interface Style {
@@ -290,9 +294,11 @@ export const createMarkdownWriter = (context: MarkdownContext) => {
     if (!known) {
       const plain = writeBlock(node, false);
       const escaped = writeBlock(node, true);
-      if (isReadBack(plain, node)) {
+      // Markdown has no widths. A table keeps its own when its Markdown is edited.
+      const readable = removeWidths(node);
+      if (isReadBack(plain, readable)) {
         known = { form: 'plain', markdown: plain };
-      } else if (isReadBack(escaped, node)) {
+      } else if (isReadBack(escaped, readable)) {
         known = { form: 'escaped', markdown: escaped };
       } else {
         known = { form: 'html', markdown: writeHtml(node) };
@@ -343,23 +349,31 @@ export const createMarkdownWriter = (context: MarkdownContext) => {
 
   /** Writes an article's text, with what people wrote about it if that is given. */
   return (doc: Node, notes: MarkdownNote[] = []): string => {
-    let written = '';
+    const [blockNotes, wordNotes] = partition(notes, 'isBlock');
+    const parts: string[] = [];
+    const addBlockNotes = (start: number, end: number) =>
+      blockNotes
+        .filter(({ from }) => from > start && from <= end)
+        .forEach(({ after }) => parts.push(after));
     let previous: Node | undefined;
+    addBlockNotes(-1, 0);
     doc.forEach((node, offset) => {
       const isBlank = node.type.name === 'paragraph' && node.childCount === 0;
-      if (isBlank) {
-        return;
-      }
       const start = offset + 1;
-      const own = notes
-        .filter(({ from, to }) => from >= start && to < offset + node.nodeSize)
-        .slice(0, MAX_NOTES);
-      written += previous ? BLOCK_BREAK : '';
-      written += isSameList(previous, node) ? LIST_BREAK + BLOCK_BREAK : '';
-      written += writeWithNotes(node, start, own);
-      previous = node;
+      const end = offset + node.nodeSize;
+      if (!isBlank) {
+        const own = wordNotes
+          .filter(({ from, to }) => from >= start && to < end)
+          .slice(0, MAX_NOTES);
+        parts.push(
+          ...(isSameList(previous, node) ? [LIST_BREAK] : []),
+          writeWithNotes(node, start, own)
+        );
+        previous = node;
+      }
+      addBlockNotes(offset, end);
     });
 
-    return written;
+    return parts.join(BLOCK_BREAK);
   };
 };

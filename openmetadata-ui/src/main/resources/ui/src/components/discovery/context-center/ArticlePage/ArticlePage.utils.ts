@@ -38,6 +38,10 @@ export const getInitials = (name: string): string => {
   return `${words.at(0)?.[0] ?? ''}${last?.[0] ?? ''}`.toUpperCase();
 };
 
+/** The first name, and how many more there are. */
+export const getFirstName = ([first, ...more]: string[]): string | undefined =>
+  more.length > 0 ? `${first} +${more.length}` : first;
+
 export const formatVersion = (version: number): string => version.toFixed(1);
 
 /** Publishing always makes a minor version. */
@@ -55,10 +59,12 @@ export const getVersionLabel = (
   {
     version,
     viewedVersion,
+    canPublish,
     isPublishedBehindDraft,
   }: {
     version: string;
     viewedVersion?: string;
+    canPublish: boolean;
     isPublishedBehindDraft: boolean;
   }
 ): string => {
@@ -66,9 +72,13 @@ export const getVersionLabel = (
     return t('message.viewing-version-read-only', { version: viewedVersion });
   }
 
-  return isPublishedBehindDraft
-    ? t('message.agents-read-version-until-publish', { version })
-    : t('label.version-short', { version });
+  const untilPublished = canPublish
+    ? 'message.agents-read-version-until-publish'
+    : 'message.agents-read-version-until-published';
+
+  return t(isPublishedBehindDraft ? untilPublished : 'label.version-short', {
+    version,
+  });
 };
 
 /** The suggestions accepted since the draft was started. */
@@ -87,7 +97,9 @@ export const countAccepted = (
 export const getDataAssets = ({
   relatedEntities = [],
 }: Pick<KnowledgePage, 'relatedEntities'>): EntityReference[] =>
-  relatedEntities.filter(({ type }) => type !== EntityType.TEAM);
+  relatedEntities.filter(
+    ({ type }) => type !== EntityType.TEAM && type !== EntityType.USER
+  );
 
 /** Articles, then the parent the article is in, if the reader can open that parent. */
 export const getArticleCrumbs = (

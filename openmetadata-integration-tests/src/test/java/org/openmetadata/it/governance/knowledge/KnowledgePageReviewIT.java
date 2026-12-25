@@ -21,6 +21,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.apache.http.client.HttpResponseException;
 import org.junit.jupiter.api.Test;
@@ -51,6 +53,7 @@ import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.feed.InlineReview;
 import org.openmetadata.schema.entity.feed.InlineReviewAnchor;
 import org.openmetadata.schema.entity.feed.InlineReviewKind;
+import org.openmetadata.schema.entity.feed.InlineReviewReplacementType;
 import org.openmetadata.schema.entity.feed.InlineReviewReply;
 import org.openmetadata.schema.entity.feed.InlineReviewStatus;
 import org.openmetadata.schema.entity.teams.User;
@@ -106,6 +109,25 @@ class KnowledgePageReviewIT {
     assertEquals(ACCEPTED, draft(admin, article).getContent());
     assertEquals(List.of(InlineReviewStatus.ACCEPTED), statuses(admin, article));
     assertEquals(PUBLISHED, admin.getById(PAGES, article.getId(), "", Page.class).getDescription());
+  }
+
+  @Test
+  void aSuggestedBlockIsReadBackAsOne(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    Page article = createArticle(admin, ns);
+    RestClient reader = reader(ns);
+    create(reader, article, suggestHeading());
+    create(reader, article, suggestThreeDays());
+
+    assertEquals(
+        Map.of(
+            "<h2>Exceptions</h2>",
+            InlineReviewReplacementType.BLOCKS,
+            "three",
+            InlineReviewReplacementType.WORDS),
+        list(admin, article).stream()
+            .collect(
+                Collectors.toMap(InlineReview::getReplacement, InlineReview::getReplacementType)));
   }
 
   @Test
@@ -284,7 +306,9 @@ class KnowledgePageReviewIT {
     return Stream.of(
         new IncompleteRequest("a comment's message", comment(" ")),
         new IncompleteRequest("the words of a comment", comment("Why?").withAnchor(anchor(""))),
-        new IncompleteRequest("the suggested text", suggestThreeDays().withReplacement(null)));
+        new IncompleteRequest("the suggested text", suggestThreeDays().withReplacement(null)),
+        new IncompleteRequest(
+            "a place between blocks", suggestHeading().withAnchor(anchor("five"))));
   }
 
   /** An agent acting for a person who may edit articles. */
@@ -346,6 +370,14 @@ class KnowledgePageReviewIT {
         .withAnchor(anchor("five"))
         .withReplacement("three")
         .withMessage("The policy changed");
+  }
+
+  private static CreateInlineReview suggestHeading() {
+    return new CreateInlineReview()
+        .withKind(InlineReviewKind.SUGGESTION)
+        .withAnchor(anchor("").withPrefix(PUBLISHED))
+        .withReplacement("<h2>Exceptions</h2>")
+        .withReplacementType(InlineReviewReplacementType.BLOCKS);
   }
 
   private static SaveContentDraft edit(ContentDraft editedFrom, String content) {

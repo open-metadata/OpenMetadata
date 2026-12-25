@@ -12,10 +12,12 @@
  */
 import {
   ArticleFollow,
-  ArticleHelpful,
-  ArticleNotHelpful,
+  ThumbsDown,
+  ThumbsDownFilled,
+  ThumbsUp,
+  ThumbsUpFilled,
 } from '@openmetadata/ui-core-components/icons';
-import { FC } from 'react';
+import { FC, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { QueryVoteType } from '../../../../interface/entity/vote.interface';
 import { KnowledgePage } from '../../../../interface/knowledge-center.interface';
@@ -29,6 +31,36 @@ interface ArticleSocialProps {
   social: ArticleSocialActions;
 }
 
+interface VoteKind {
+  type: QueryVoteType.votedUp | QueryVoteType.votedDown;
+  labelKey: string;
+  icon: ReactNode;
+  pickedIcon: ReactNode;
+  pickedClassName: string;
+  countKey: 'upVotes' | 'downVotes';
+}
+
+const VOTES: VoteKind[] = [
+  {
+    type: QueryVoteType.votedUp,
+    labelKey: 'label.helpful',
+    icon: <ThumbsUp size={16} />,
+    pickedIcon: <ThumbsUpFilled size={16} />,
+    pickedClassName: ARTICLE_SOCIAL.voteOn,
+    countKey: 'upVotes',
+  },
+  {
+    type: QueryVoteType.votedDown,
+    labelKey: 'label.not-helpful',
+    icon: <ThumbsDown size={16} />,
+    pickedIcon: (
+      <ThumbsDownFilled className="tw:text-fg-warning-primary" size={16} />
+    ),
+    pickedClassName: ARTICLE_SOCIAL.voteAgainst,
+    countKey: 'downVotes',
+  },
+];
+
 /** Whether readers found the article helpful, and who follows it. */
 const ArticleSocial: FC<ArticleSocialProps> = ({
   article: { votes, followers },
@@ -36,33 +68,29 @@ const ArticleSocial: FC<ArticleSocialProps> = ({
   social: { vote, isFollowing, toggleVote, toggleFollow },
 }) => {
   const { t } = useTranslation();
-  const isHelpful = vote === QueryVoteType.votedUp;
-  const isNotHelpful = vote === QueryVoteType.votedDown;
 
   return (
     <div className={ARTICLE_SOCIAL.row} data-testid="article-social">
       {canVote && (
         <fieldset aria-label={t('label.vote')} className={ARTICLE_SOCIAL.votes}>
-          <button
-            aria-label={t('label.helpful')}
-            aria-pressed={isHelpful}
-            className={isHelpful ? ARTICLE_SOCIAL.voteOn : ARTICLE_SOCIAL.vote}
-            type="button"
-            onClick={() => toggleVote(QueryVoteType.votedUp)}>
-            <ArticleHelpful size={16} />
-            <span>{votes?.upVotes ?? 0}</span>
-          </button>
-          <button
-            aria-label={t('label.not-helpful')}
-            aria-pressed={isNotHelpful}
-            className={
-              isNotHelpful ? ARTICLE_SOCIAL.voteAgainst : ARTICLE_SOCIAL.vote
-            }
-            type="button"
-            onClick={() => toggleVote(QueryVoteType.votedDown)}>
-            <ArticleNotHelpful size={16} />
-            <span>{votes?.downVotes ?? 0}</span>
-          </button>
+          {VOTES.map((kind) => {
+            const isPicked = vote === kind.type;
+
+            return (
+              <button
+                aria-label={t(kind.labelKey)}
+                aria-pressed={isPicked}
+                className={
+                  isPicked ? kind.pickedClassName : ARTICLE_SOCIAL.vote
+                }
+                key={kind.type}
+                type="button"
+                onClick={() => toggleVote(kind.type)}>
+                {isPicked ? kind.pickedIcon : kind.icon}
+                <span>{votes?.[kind.countKey] ?? 0}</span>
+              </button>
+            );
+          })}
         </fieldset>
       )}
       <button

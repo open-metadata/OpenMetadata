@@ -51,6 +51,8 @@ interface EntityAttachmentProps {
   entityType: EntityType;
   entityFqn?: string;
   allowFileUpload?: boolean;
+  /** False for someone the server would refuse, who can still add an image by its address. */
+  canUploadImages?: boolean;
 }
 
 const findTempNodePosition = (view: EditorView, file: File): number => {
@@ -75,6 +77,7 @@ export const EntityAttachmentProvider = ({
   entityType,
   entityFqn,
   allowFileUpload = false,
+  canUploadImages = true,
 }: EntityAttachmentProps) => {
   const { t } = useTranslation();
   const { onImageUpload, allowImageUpload } = useMemo(() => {
@@ -83,9 +86,9 @@ export const EntityAttachmentProvider = ({
 
     return {
       onImageUpload: props.onImageUpload ?? noop,
-      allowImageUpload: props.allowImageUpload ?? false,
+      allowImageUpload: canUploadImages && (props.allowImageUpload ?? false),
     };
-  }, [entityType]);
+  }, [canUploadImages, entityType]);
   const [errorMessage, setErrorMessage] = useState<string>();
   const isPopoverOpenRef = useRef<boolean>(false);
 

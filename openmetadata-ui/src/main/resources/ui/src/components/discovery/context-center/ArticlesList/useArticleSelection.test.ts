@@ -32,6 +32,21 @@ describe('useArticleSelection', () => {
     expect(result.current.selected).toEqual([]);
   });
 
+  it('picks every article shown, then none', () => {
+    const { result } = renderHook(() =>
+      useArticleSelection(articles('a', 'b'))
+    );
+
+    act(() => result.current.toggleAll());
+
+    expect(result.current.isAllSelected).toBe(true);
+    expect(result.current.selected).toEqual(articles('a', 'b'));
+
+    act(() => result.current.toggleAll());
+
+    expect(result.current.selected).toEqual([]);
+  });
+
   it('acts on no article that left the page', () => {
     const { result, rerender } = renderHook(useArticleSelection, {
       initialProps: articles('a', 'b'),

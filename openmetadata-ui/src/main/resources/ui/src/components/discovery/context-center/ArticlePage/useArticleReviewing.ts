@@ -17,7 +17,10 @@ import { Kind, Status } from '../../../../generated/entity/feed/inlineReview';
 import { ArticleMode } from './ArticlePage.types';
 import { DraftSync } from './draftSync.utils';
 import { getMovedReviews, TYPING_ID } from './reviewMarks';
+import { addsBlocks } from './suggestedBlocks.utils';
 import { useArticleReviews } from './useArticleReviews';
+import { useBlockHosts } from './useBlockHosts';
+import { useNewBlock } from './useNewBlock';
 import { useReviewComposer } from './useReviewComposer';
 import { useTypedSuggestion } from './useTypedSuggestion';
 
@@ -46,19 +49,20 @@ export const useArticleReviewing = (
     add
   );
   const { change, discard, finish, review: typedReview } = typed;
+  const newBlock = useNewBlock(articleId, editor, mode === 'suggesting', add);
   const selectedId = typedReview ? TYPING_ID : reviews.selectedId;
   const composing = composer.composing?.range;
   const isViewing = mode === 'viewing';
   const canDecide = Boolean(sync) && mode === 'editing';
 
+  const inText = useMemo(
+    () => (isViewing ? [] : [...openReviews, newBlock.review ?? []].flat()),
+    [isViewing, newBlock.review, openReviews]
+  );
+  const hosts = useBlockHosts(inText.filter(addsBlocks).map(({ id }) => id));
   const marks = useMemo(
-    () => ({
-      reviews: isViewing ? [] : openReviews,
-      selectedId,
-      canDecide,
-      composing,
-    }),
-    [canDecide, composing, isViewing, openReviews, selectedId]
+    () => ({ reviews: inText, hosts, selectedId, canDecide, composing }),
+    [canDecide, composing, hosts, inText, selectedId]
   );
 
   useEffect(() => {
@@ -122,6 +126,7 @@ export const useArticleReviewing = (
     marks,
     canDecide,
     composer,
+    newBlock,
     accept: acceptAny,
     reject,
     resolve,

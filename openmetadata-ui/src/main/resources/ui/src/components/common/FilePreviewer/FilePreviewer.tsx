@@ -24,6 +24,7 @@ const MarkdownRenderer = withSuspenseFallback(
   lazy(() => import('./MarkdownRenderer'))
 );
 const PdfRenderer = withSuspenseFallback(lazy(() => import('./PdfRenderer')));
+const WordRenderer = withSuspenseFallback(lazy(() => import('./WordRenderer')));
 
 const RENDERERS = {
   [PreviewRendererId.Markdown]: MarkdownRenderer,
@@ -31,6 +32,7 @@ const RENDERERS = {
   [PreviewRendererId.Csv]: CsvRenderer,
   [PreviewRendererId.Pdf]: PdfRenderer,
   [PreviewRendererId.Image]: ImageRenderer,
+  [PreviewRendererId.Word]: WordRenderer,
   [PreviewRendererId.Unsupported]: UnsupportedRenderer,
 };
 
@@ -38,6 +40,7 @@ const FilePreviewer = ({
   content,
   compact,
   fileExtension,
+  fileId,
   fileName,
   fileType,
   mimeType,
@@ -66,6 +69,7 @@ const FilePreviewer = ({
     <Renderer
       compact={compact}
       content={content}
+      fileId={fileId}
       fileName={fileName}
       objectUrl={objectUrl}
     />

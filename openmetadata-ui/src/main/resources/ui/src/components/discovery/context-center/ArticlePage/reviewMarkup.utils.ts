@@ -59,6 +59,14 @@ export const findReviewMarkup = (source: string): ReviewMarkup[] =>
     };
   });
 
+/** New blocks as Markdown shows them: on lines of their own, between the blocks of the article. */
+export const getBlocksMarkup = (markdown: string): string =>
+  `{++\n\n${keepInside(markdown)}\n\n++}`;
+
+/** Whether added text stands on lines of its own, and so is blocks and not words. */
+export const isBlocksMarkup = ({ quote, text }: ReviewMarkup): boolean =>
+  !quote && text.startsWith('\n');
+
 /** What goes before and after the words a comment or suggestion is about. */
 export const getReviewMarkup = (
   { kind, message, replacement = '' }: InlineReview,

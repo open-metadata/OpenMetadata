@@ -13,9 +13,12 @@
       "$ref": "../../entity/feed/inlineReview.json#/definitions/anchor"
     },
     "replacement": {
-      "description": "What a suggestion puts in place of the quoted words.",
+      "description": "What a suggestion puts in place of the quoted words, or the blocks it adds.",
       "type": "string",
       "maxLength": 50000
+    },
+    "replacementType": {
+      "$ref": "../../entity/feed/inlineReview.json#/definitions/replacementType"
     },
     "message": {
       "description": "The comment, or the reason for the suggestion.",

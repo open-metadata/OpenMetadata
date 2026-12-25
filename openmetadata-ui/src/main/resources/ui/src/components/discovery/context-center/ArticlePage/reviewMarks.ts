@@ -29,6 +29,11 @@ import {
   locateAnchor,
   TextRange,
 } from './reviewAnchor.utils';
+import {
+  addsBlocks,
+  getBlocksPlace,
+  NEW_BLOCK_ID,
+} from './suggestedBlocks.utils';
 import { TypedChange } from './typedChange.utils';
 
 export interface ReviewMarksInput {
@@ -39,6 +44,8 @@ export interface ReviewMarksInput {
   canDecide: boolean;
   /** The words a new comment or suggestion is being written about. */
   composing?: TextRange;
+  /** Where each suggested block is drawn. */
+  hosts: ReadonlyMap<string, HTMLElement>;
 }
 
 /** Stands for the suggestion being typed, which the server does not know yet. */
@@ -107,7 +114,9 @@ const placeReviews = (
 export const getMovedReviews = (state: EditorState): MovedReview[] => {
   const marks = reviewMarksKey.getState(state);
 
-  return (marks?.reviews ?? []).flatMap(({ id, anchor }) => {
+  const stored = (marks?.reviews ?? []).filter(({ id }) => id !== NEW_BLOCK_ID);
+
+  return stored.flatMap(({ id, anchor }) => {
     const range = marks?.ranges.get(id);
     const found = locateAnchor(state.doc, anchor);
     const isFound = found?.from === range?.from && found?.to === range?.to;
@@ -220,6 +229,24 @@ const decorateSuggestion = (
   ];
 };
 
+const decorateBlocks = (
+  doc: DocumentNode,
+  id: string,
+  { from }: TextRange,
+  host?: HTMLElement
+): Decoration[] =>
+  host
+    ? [
+        Decoration.widget(getBlocksPlace(doc, from).to, host, {
+          key: `${id}-blocks`,
+          side: -1,
+          ignoreSelection: true,
+          // What is written or pressed inside it is not for the article's own editor.
+          stopEvent: () => true,
+        }),
+      ]
+    : [];
+
 const decorate = (
   doc: DocumentNode,
   state: ReviewMarksState,
@@ -246,6 +273,14 @@ const decorate = (
       const range = state.ranges.get(review.id);
       if (!range) {
         return [];
+      }
+      if (addsBlocks(review)) {
+        return decorateBlocks(
+          doc,
+          review.id,
+          range,
+          state.hosts.get(review.id)
+        );
       }
       if (review.kind === Kind.Suggestion) {
         return decorateSuggestion(doc, review, range, state, options);
@@ -277,7 +312,12 @@ export const ReviewMarks = Extension.create<ReviewMarksOptions>({
       new Plugin<ReviewMarksState>({
         key: reviewMarksKey,
         state: {
-          init: () => ({ reviews: [], canDecide: false, ranges: new Map() }),
+          init: () => ({
+            reviews: [],
+            canDecide: false,
+            hosts: new Map(),
+            ranges: new Map(),
+          }),
           apply: (transaction, previous) => {
             const input: Partial<ReviewMarksState> | undefined =
               transaction.getMeta(reviewMarksKey);

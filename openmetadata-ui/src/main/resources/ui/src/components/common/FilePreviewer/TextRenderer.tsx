@@ -11,31 +11,13 @@
  *  limitations under the License.
  */
 
-import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { MAX_PREVIEW_TEXT_CHARS } from './FilePreviewer.constants';
 import { PreviewRendererProps } from './FilePreviewer.types';
+import { usePreviewText } from './usePreviewText';
 
 const TextRenderer = ({ content }: PreviewRendererProps) => {
   const { t } = useTranslation();
-  const [text, setText] = useState('');
-  const [isTruncated, setIsTruncated] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    content.text().then((fullText) => {
-      if (!active) {
-        return;
-      }
-      const truncated = fullText.length > MAX_PREVIEW_TEXT_CHARS;
-      setText(truncated ? fullText.slice(0, MAX_PREVIEW_TEXT_CHARS) : fullText);
-      setIsTruncated(truncated);
-    });
-
-    return () => {
-      active = false;
-    };
-  }, [content]);
+  const { text, isTruncated } = usePreviewText(content);
 
   return (
     <div>

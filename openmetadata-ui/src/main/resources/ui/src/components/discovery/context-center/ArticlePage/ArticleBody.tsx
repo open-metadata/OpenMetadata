@@ -12,7 +12,6 @@
  */
 
 import type { Editor } from '@tiptap/core';
-import type { EditorView } from '@tiptap/pm/view';
 import { EditorContent } from '@tiptap/react';
 import { FC, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -23,14 +22,14 @@ import {
   setEditorContent,
 } from '../../../../utils/BlockEditorUtils';
 import { useCustomEditor } from '../../../BlockEditor/hooks/useCustomEditor';
-import { useEntityAttachment } from '../../../common/EntityDescription/EntityAttachmentProvider/EntityAttachmentProvider';
 import { ARTICLE_INPUT_RULES, getArticleExtensions } from './articleExtensions';
 import { ARTICLE_BODY } from './ArticlePage.styles';
 import { ArticleMode } from './ArticlePage.types';
-import { getPastedMarkdown, pasteMarkdown } from './pasteMarkdown.utils';
 import { ReviewMarks, ReviewMarksInput, reviewMarksKey } from './reviewMarks';
 import { SuggestTyping } from './suggestTyping';
 import { UndoDecision } from './undoDecision';
+import { useAddedContent } from './useAddedContent';
+import { useNewBlock } from './useNewBlock';
 
 interface ArticleBodyProps {
   /** The text to show. Typing does not change it; `textVersion` says when to show it again. */
@@ -45,6 +44,11 @@ interface ArticleBodyProps {
   onReviewReject: (id: string) => void;
   /** Takes back the last decision, if that is what the person did last. */
   onUndoDecision: () => boolean;
+  /** For a new block in Suggesting, which goes after the one at the position. */
+  newBlock: Pick<
+    ReturnType<typeof useNewBlock>,
+    'start' | 'isOpening' | 'typeEarly'
+  >;
 }
 
 const showMarks = (editor: Editor, marks: ReviewMarksInput) =>
@@ -65,6 +69,7 @@ const ArticleBody: FC<ArticleBodyProps> = ({
   onReviewAccept,
   onReviewReject,
   onUndoDecision,
+  newBlock,
 }) => {
   const { t } = useTranslation();
   const isEditable = mode !== 'viewing';
@@ -80,43 +85,17 @@ const ArticleBody: FC<ArticleBodyProps> = ({
     onReviewAccept,
     onReviewReject,
     onUndoDecision,
+    newBlock,
   });
   handlersRef.current = {
     onReviewSelect,
     onReviewAccept,
     onReviewReject,
     onUndoDecision,
+    newBlock,
   };
 
-  const attachment = useEntityAttachment();
-  const attachmentRef = useRef(attachment);
-  attachmentRef.current = attachment;
-  /** Takes a dropped or pasted file, if there is one and uploading is possible here. */
-  const addFile = (view: EditorView, data: DataTransfer | null, at: number) => {
-    const { allowFileUpload, allowImageUpload, handleFileUpload } =
-      attachmentRef.current;
-    const file = data?.files[0];
-    const canAdd =
-      modeRef.current === 'editing' &&
-      (allowFileUpload || allowImageUpload) &&
-      file !== undefined;
-    if (canAdd) {
-      handleFileUpload(file, view, at);
-    }
-
-    return canAdd;
-  };
-
-  const addMarkdown = (view: EditorView, data: DataTransfer | null) => {
-    const { parent } = view.state.selection.$from;
-    const canAdd = modeRef.current === 'editing' && !parent.type.spec.code;
-    const markdown = canAdd ? getPastedMarkdown(data) : undefined;
-    if (markdown !== undefined) {
-      void pasteMarkdown(view, markdown);
-    }
-
-    return markdown !== undefined;
-  };
+  const added = useAddedContent(() => modeRef.current === 'editing');
 
   const editor = useCustomEditor({
     ...EDITOR_OPTIONS,
@@ -126,6 +105,10 @@ const ArticleBody: FC<ArticleBodyProps> = ({
       ...getArticleExtensions(t),
       SuggestTyping.configure({
         isSuggesting: () => modeRef.current === 'suggesting',
+        onNewBlock: (position, typed) =>
+          handlersRef.current.newBlock.start(position, typed),
+        isOpeningBlock: () => handlersRef.current.newBlock.isOpening(),
+        onTypedEarly: (text) => handlersRef.current.newBlock.typeEarly(text),
       }),
       UndoDecision.configure({
         onUndo: () => handlersRef.current.onUndoDecision(),
@@ -141,18 +124,7 @@ const ArticleBody: FC<ArticleBodyProps> = ({
     onUpdate: ({ editor: updated }) =>
       onChange(formatServerContent(updated.getHTML())),
     editorProps: {
-      handlePaste: (view, { clipboardData }) =>
-        addFile(view, clipboardData, view.state.selection.from) ||
-        addMarkdown(view, clipboardData),
-      handleDrop: (view, { clientX, clientY, dataTransfer }) => {
-        const place = view.posAtCoords({ left: clientX, top: clientY });
-
-        return addFile(
-          view,
-          dataTransfer,
-          place?.pos ?? view.state.doc.content.size
-        );
-      },
+      ...added,
       attributes: () => ({
         class: ARTICLE_BODY,
         'aria-label': t('label.content'),

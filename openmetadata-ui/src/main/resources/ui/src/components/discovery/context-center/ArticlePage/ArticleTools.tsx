@@ -16,6 +16,7 @@ import { ArticleMode } from './ArticlePage.types';
 import EditingTools from './EditingTools';
 import KeepWriting from './KeepWriting';
 import SelectionToolbar from './SelectionToolbar';
+import { useNewBlock } from './useNewBlock';
 import { useReviewComposer } from './useReviewComposer';
 
 interface ArticleToolsProps {
@@ -23,6 +24,7 @@ interface ArticleToolsProps {
   mode: ArticleMode;
   documentRef: RefObject<HTMLElement>;
   composer: Pick<ReturnType<typeof useReviewComposer>, 'composing' | 'start'>;
+  newBlock: Pick<ReturnType<typeof useNewBlock>, 'review' | 'start'>;
 }
 
 /** The menus and buttons that appear around the text in the current mode. */
@@ -31,10 +33,14 @@ const ArticleTools: FC<ArticleToolsProps> = ({
   mode,
   documentRef,
   composer: { composing, start },
+  newBlock,
 }) => (
   <>
-    {mode !== 'viewing' && (
-      <KeepWriting editor={editor} isSuggesting={mode === 'suggesting'} />
+    {mode !== 'viewing' && !newBlock.review && (
+      <KeepWriting
+        editor={editor}
+        onNewBlock={mode === 'suggesting' ? newBlock.start : undefined}
+      />
     )}
     {mode === 'editing' && (
       <EditingTools

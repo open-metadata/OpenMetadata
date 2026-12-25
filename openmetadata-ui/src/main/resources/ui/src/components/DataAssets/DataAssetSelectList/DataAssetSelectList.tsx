@@ -34,6 +34,7 @@ const DataAssetSelectList: FC<DataAssetSelectListProps> = ({
   popoverClassName,
   selectionMode = 'multiple',
   popoverPlacement = 'top start',
+  onOpenChange,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [selected, setSelected] = useState<DataAssetOption[]>(
@@ -54,6 +55,14 @@ const DataAssetSelectList: FC<DataAssetSelectListProps> = ({
     queryFilter,
     debounceTimeout,
   });
+
+  const handleOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      setIsOpen(nextOpen);
+      onOpenChange?.(nextOpen);
+    },
+    [onOpenChange]
+  );
 
   const handleSelectAll = useCallback(() => {
     onChange?.(undefined);
@@ -138,7 +147,7 @@ const DataAssetSelectList: FC<DataAssetSelectListProps> = ({
       selectedIds={selectedFqns}
       selectionMode={selectionMode}
       totalCount={totalCount}
-      onOpenChange={setIsOpen}
+      onOpenChange={handleOpenChange}
       onScroll={handleScroll}
       onSearchChange={handleSearchChange}
       onSelectAll={handleSelectAll}

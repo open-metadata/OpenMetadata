@@ -24,13 +24,15 @@ import { Persona, servePersona } from '../fixtures/personas';
 import { EMPTY_LIST, worker } from '../msw';
 import { networkIdle } from '../network';
 import { renderAiApp } from '../renderWithApp';
+import { withToasts } from '../session';
 import { scaled } from '../timeouts';
 import { serveShellChrome } from './appMode';
 
 /** Longer than the page waits before it saves what was typed. */
 export const AUTOSAVE_WAIT = { timeout: scaled(10_000) };
 
-export const articleBody = () => page.getByLabelText('Content');
+export const articleBody = () =>
+  page.getByLabelText('Content', { exact: true });
 
 /** The first words of a text, which show once the editor has loaded it. */
 const getWords = (html: string) =>
@@ -62,7 +64,8 @@ export const openArticle = async (
   serveMore?.();
   await renderAiApp(
     `/context-center/articles/${article.fullyQualifiedName}`,
-    persona.user
+    persona.user,
+    withToasts()
   );
 
   await expect
@@ -78,6 +81,16 @@ export const openArticle = async (
 };
 
 /** Types at the end of the line that was clicked. */
+/** The button that says what someone does with the text, and opens the menu to change it. */
+export const articleMode = () => page.getByRole('button', { name: /^Mode: / });
+
+export const pickMode = async (name: 'Editing' | 'Suggesting' | 'Viewing') => {
+  await userEvent.click(articleMode());
+  await userEvent.click(
+    page.getByRole('menu', { name: 'Mode' }).getByText(name, { exact: true })
+  );
+};
+
 export const typeInArticle = async (text: string) => {
   await userEvent.click(articleBody());
   await userEvent.keyboard(`{End}${text}`);

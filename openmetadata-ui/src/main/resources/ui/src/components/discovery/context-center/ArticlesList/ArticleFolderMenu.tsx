@@ -23,15 +23,22 @@ import { CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY } from '../../../../utils/Contex
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 
 const TOP_LEVEL = 'top-level';
+const SET_DOMAIN = 'set-domain';
 const MAX_FOLDERS = 100;
 
 interface ArticleFolderMenuProps {
   /** Nothing is given for the top level, outside every folder. */
   onPick: (folder?: KnowledgePage) => void;
+  onSetDomain: () => void;
+  canSetDomain: boolean;
 }
 
-/** The article folders a person can see, to move articles into one. */
-const ArticleFolderMenu: FC<ArticleFolderMenuProps> = ({ onPick }) => {
+/** Where articles can go: into a domain, or into one of the folders a person can see. */
+const ArticleFolderMenu: FC<ArticleFolderMenuProps> = ({
+  canSetDomain,
+  onPick,
+  onSetDomain,
+}) => {
   const { t } = useTranslation();
   const { data: folders = [], isLoading } = useQuery({
     queryKey: [...CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY, 'folders'],
@@ -48,11 +55,22 @@ const ArticleFolderMenu: FC<ArticleFolderMenuProps> = ({ onPick }) => {
   return (
     <>
       <Dropdown.Menu
-        aria-label={t('label.move')}
+        aria-label={t('label.set-domain-or-folder')}
         className="tw:max-h-60 tw:overflow-y-auto"
         selectionMode="none"
-        onAction={(key) => onPick(folders.find(({ id }) => id === key))}>
+        onAction={(key) =>
+          key === SET_DOMAIN
+            ? onSetDomain()
+            : onPick(folders.find(({ id }) => id === key))
+        }>
         {[
+          <Dropdown.Item
+            id={SET_DOMAIN}
+            isDisabled={!canSetDomain}
+            key={SET_DOMAIN}
+            label={t('label.set-domain')}
+          />,
+          <Dropdown.Separator key="separator" />,
           <Dropdown.Item
             id={TOP_LEVEL}
             key={TOP_LEVEL}

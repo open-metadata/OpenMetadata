@@ -78,7 +78,7 @@ const MAKE: Record<BlockType, (chain: Chain) => Chain> = {
       return true;
     }),
   code: (chain) => chain.setNode('codeBlock', { language: 'sql' }),
-  grid: (chain) => chain.insertTable({ rows: 3, cols: 2, withHeaderRow: true }),
+  grid: (chain) => chain.insertTable({ rows: 3, cols: 3, withHeaderRow: true }),
   image: (chain) =>
     chain.setFile({
       url: '',

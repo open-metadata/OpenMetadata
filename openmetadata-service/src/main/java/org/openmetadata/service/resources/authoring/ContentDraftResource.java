@@ -93,14 +93,16 @@ public class ContentDraftResource {
   @Operation(
       operationId = "publishContentDraft",
       summary = "Publish the draft of an entity",
-      description = "Makes the draft the entity's text, as its next version.")
+      description =
+          "Makes the draft the entity's text, as its next version. Needs permission to create "
+              + "entities of this type. The entity's status stays as it is.")
   public Response publish(
       @Context UriInfo uriInfo,
       @Context SecurityContext securityContext,
       @PathParam("entityType") String entityType,
       @PathParam("entityId") UUID entityId,
       @Valid PublishContentDraft request) {
-    access.requireEditor(securityContext, entityType, entityId);
+    access.requirePublisher(securityContext, entityType, entityId);
     return drafts
         .publish(
             uriInfo,

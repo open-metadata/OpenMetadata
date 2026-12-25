@@ -47,6 +47,53 @@ describe('replaceText', () => {
     );
   });
 
+  it('puts blocks for one place there in order, after the words of the same step', () => {
+    const editor = new Editor({
+      element: document.createElement('div'),
+      extensions: [StarterKit],
+      content: '<p>Mask dob.</p><p></p><p>End</p>',
+    });
+    const heading = (text: string) =>
+      editor.schema.nodes.heading.create(
+        { level: 2 },
+        editor.schema.text(text)
+      );
+    // The empty line takes positions 11 to 13.
+    const emptyLine = { from: 11, to: 13, text: '' };
+    const replaced = replaceText(editor, [
+      { ...emptyLine, blocks: [heading('One')] },
+      { ...emptyLine, blocks: [heading('Two')] },
+      { from: 6, to: 9, text: 'year' },
+    ]);
+
+    expect(editor.getHTML()).toBe(
+      '<p>Mask year.</p><h2>One</h2><h2>Two</h2><p>End</p>'
+    );
+
+    replaced.revert();
+
+    expect(editor.getHTML()).toBe('<p>Mask dob.</p><p></p><p>End</p>');
+  });
+
+  it('keeps an empty line that got words in the same step', () => {
+    const editor = new Editor({
+      element: document.createElement('div'),
+      extensions: [StarterKit],
+      content: '<p></p><p>End</p>',
+    });
+    replaceText(editor, [
+      {
+        from: 0,
+        to: 2,
+        text: '',
+        blocks: [editor.schema.nodes.heading.create({ level: 2 })],
+      },
+      { from: 1, to: 1, text: 'Intro' },
+    ]).keep();
+
+    expect(editor.getHTML()).toBe('<p>Intro</p><h2></h2><p>End</p>');
+  });
+
   it('leaves what was typed before it to the undo of the editor', () => {
     const editor = openEditor();
     editor.commands.insertContentAt(1, 'X');

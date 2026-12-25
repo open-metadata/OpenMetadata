@@ -58,21 +58,25 @@ public record ArticleMarkdownService(ViewPermissionFilter filter) {
   }
 
   private static String frontMatter(Page article) {
-    EntityStatus status = article.getEntityStatus();
     String title =
         nullOrEmpty(article.getDisplayName()) ? article.getName() : article.getDisplayName();
     return String.join(
         "\n",
         "---",
         "title: " + value(title),
-        "status: "
-            + (status == null ? EntityStatus.APPROVED : status).value().toLowerCase(Locale.ROOT),
+        "status: " + status(article).value().toLowerCase(Locale.ROOT),
         "version: " + String.format(Locale.ROOT, "%.1f", article.getVersion()),
         "owner: " + owners(listOrEmpty(article.getOwners())),
         "assets: [" + assets(listOrEmpty(article.getRelatedEntities())) + "]",
         "---",
         "",
         "");
+  }
+
+  /** Published text that no workflow or person gave a status reads as approved, as on its page. */
+  private static EntityStatus status(Page article) {
+    EntityStatus status = article.getEntityStatus();
+    return status == null || status == EntityStatus.UNPROCESSED ? EntityStatus.APPROVED : status;
   }
 
   private static String owners(List<EntityReference> owners) {

@@ -12,80 +12,58 @@
  */
 
 import {
-  ArticleCheck,
   ArticleDataAsset,
   ArticleLock,
   ArticleOwner,
 } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
-import { FC } from 'react';
+import { FC, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ARTICLE_STYLES, ARTICLE_TAG } from './ArticlePage.styles';
-import { getVersionLabel } from './ArticlePage.utils';
+import { ARTICLE_STYLES } from './ArticlePage.styles';
+import { getFirstName, getVersionLabel } from './ArticlePage.utils';
 
 interface ArticleStatusLineProps {
   hasDraft: boolean;
   /** Whether readers and agents have a version to read. */
   isPublished: boolean;
-  acceptedCount: number;
+  /** Whether this person can publish the draft, and not only wait for it. */
+  canPublish: boolean;
+  statusTag: ReactNode;
   version: string;
   /** Set while an older version is on screen. */
   viewedVersion?: string;
   domainNames: string;
-  ownerNames: string;
+  ownerNames: string[];
   assetCount: number;
-  areDetailsOpen: boolean;
-  onDetailsToggle: () => void;
+  arePropertiesOpen: boolean;
+  onPropertiesToggle: () => void;
 }
-
-const StatusTag: FC<
-  Pick<ArticleStatusLineProps, 'acceptedCount' | 'hasDraft'>
-> = ({ acceptedCount, hasDraft }) => {
-  const { t } = useTranslation();
-
-  if (!hasDraft) {
-    return (
-      <span className={ARTICLE_TAG.approved}>
-        <ArticleCheck size={13} />
-        {t('label.approved')}
-      </span>
-    );
-  }
-
-  return (
-    <span className={ARTICLE_TAG.info}>
-      {acceptedCount > 0
-        ? t('label.draft-with-accepted-count', { count: acceptedCount })
-        : t('label.draft')}
-    </span>
-  );
-};
 
 /** What the article is right now, on one line under the title. */
 const ArticleStatusLine: FC<ArticleStatusLineProps> = ({
   hasDraft,
   isPublished,
-  acceptedCount,
+  canPublish,
+  statusTag,
   version,
   viewedVersion,
   domainNames,
   ownerNames,
   assetCount,
-  areDetailsOpen,
-  onDetailsToggle,
+  arePropertiesOpen,
+  onPropertiesToggle,
 }) => {
   const { t } = useTranslation();
   const versionLabel = getVersionLabel(t, {
     version,
     viewedVersion,
+    canPublish,
     isPublishedBehindDraft: hasDraft && isPublished,
   });
 
   return (
     <div className={ARTICLE_STYLES.statusLine} data-testid="article-status">
-      {!viewedVersion && (
-        <StatusTag acceptedCount={acceptedCount} hasDraft={hasDraft} />
-      )}
+      {!viewedVersion && statusTag}
       <span>{versionLabel}</span>
       <span className={ARTICLE_STYLES.fact}>
         <ArticleLock size={15} />
@@ -93,25 +71,25 @@ const ArticleStatusLine: FC<ArticleStatusLineProps> = ({
           ? t('label.only-visible-to', { name: domainNames })
           : t('label.everyone')}
       </span>
-      {ownerNames && (
-        <span className={ARTICLE_STYLES.fact}>
-          <ArticleOwner size={15} />
-          {ownerNames}
-        </span>
-      )}
+      <span className={ARTICLE_STYLES.fact}>
+        <ArticleOwner size={15} />
+        {getFirstName(ownerNames) ?? t('label.no-owner-lowercase')}
+      </span>
       <span className={ARTICLE_STYLES.fact}>
         <ArticleDataAsset size={15} />
         {t('label.data-asset-with-count', { count: assetCount })}
       </span>
       <button
-        aria-expanded={areDetailsOpen}
+        aria-expanded={arePropertiesOpen}
         className={classNames(
           ARTICLE_STYLES.textButton,
           'tw:font-medium tw:text-article-brand'
         )}
         type="button"
-        onClick={onDetailsToggle}>
-        {areDetailsOpen ? t('label.hide-details') : t('label.detail-plural')}
+        onClick={onPropertiesToggle}>
+        {arePropertiesOpen
+          ? t('label.hide-property-plural-lowercase')
+          : t('label.show-property-plural-lowercase')}
       </button>
     </div>
   );

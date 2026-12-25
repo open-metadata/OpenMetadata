@@ -901,7 +901,7 @@
   --color-text-editor-icon-fg: var(--color-text-editor-icon-fg, theme(--color-gray-400));
   --color-text-editor-icon-fg_active: var(--color-text-editor-icon-fg_active, theme(--color-gray-500));
 
-  /* ARTICLE COLORS: the Context Center article page follows its own approved design to the pixel,
+  /* ARTICLE COLORS: the Context Center article pages follow their own approved design to the pixel,
      so its roles hold that design's values (ADR:2026-12-24-the-article-page-matches-its-design-exactly). */
   --color-article-page: var(--color-article-page, #ffffff);
   --color-article-panel: var(--color-article-panel, #ffffff);
@@ -910,6 +910,10 @@
   --color-article-code: var(--color-article-code, #f0f1f3);
   --color-article-line: var(--color-article-line, #d5d7da);
   --color-article-frame: var(--color-article-frame, #e9eaeb);
+  --color-article-list-page: var(--color-article-list-page, #ffffff);
+  --color-article-list-raised: var(--color-article-list-raised, #fafafa);
+  --color-article-list-inset: var(--color-article-list-inset, #f5f5f5);
+  --color-article-list-line: var(--color-article-list-line, #d5d7da);
   --color-article-side: var(--color-article-side, #f8f9fc);
   --color-article-text: var(--color-article-text, #181d27);
   --color-article-text-secondary: var(--color-article-text-secondary, #414651);
@@ -919,6 +923,7 @@
   --color-article-action: var(--color-article-action, #346ee7);
   --color-article-action_hover: var(--color-article-action_hover, #2a5fd0);
   --color-article-selected: var(--color-article-selected, #2e90fa);
+  --color-article-check: var(--color-article-check, #1570ef);
   --color-article-comment: var(--color-article-comment, #fef0c7);
   --color-article-comment-line: var(--color-article-comment-line, #dc6803);
   --color-article-comment-selected: var(
@@ -1438,6 +1443,10 @@
     --color-article-code: #14161b;
     --color-article-line: #414651;
     --color-article-frame: #35373f;
+    --color-article-list-page: #14161b;
+    --color-article-list-raised: #2d313b;
+    --color-article-list-inset: #14161b;
+    --color-article-list-line: #383c46;
     --color-article-side: #14161b;
     --color-article-text: #eef0f4;
     --color-article-text-secondary: #cecfd2;
@@ -1447,6 +1456,7 @@
     --color-article-action: #346ee7;
     --color-article-action_hover: #2a5fd0;
     --color-article-selected: #2e90fa;
+    --color-article-check: #1570ef;
     --color-article-comment: rgb(247 144 9 / 0.2);
     --color-article-comment-line: #f79009;
     --color-article-comment-selected: rgb(247 144 9 / 0.42);
@@ -1710,6 +1720,10 @@
     --tw-color-article-code: var(--color-article-code);
     --tw-color-article-line: var(--color-article-line);
     --tw-color-article-frame: var(--color-article-frame);
+    --tw-color-article-list-page: var(--color-article-list-page);
+    --tw-color-article-list-raised: var(--color-article-list-raised);
+    --tw-color-article-list-inset: var(--color-article-list-inset);
+    --tw-color-article-list-line: var(--color-article-list-line);
     --tw-color-article-side: var(--color-article-side);
     --tw-color-article-text: var(--color-article-text);
     --tw-color-article-text-secondary: var(--color-article-text-secondary);
@@ -1719,6 +1733,7 @@
     --tw-color-article-action: var(--color-article-action);
     --tw-color-article-action_hover: var(--color-article-action_hover);
     --tw-color-article-selected: var(--color-article-selected);
+    --tw-color-article-check: var(--color-article-check);
     --tw-color-article-comment: var(--color-article-comment);
     --tw-color-article-comment-line: var(--color-article-comment-line);
     --tw-color-article-comment-selected: var(--color-article-comment-selected);

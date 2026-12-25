@@ -15,12 +15,17 @@ import { AxiosError } from 'axios';
 import { Operation } from 'fast-json-patch';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { EntityReference } from '../../../../generated/entity/type';
 import { TagLabel } from '../../../../generated/type/tagLabel';
 import { KnowledgePage } from '../../../../interface/knowledge-center.interface';
 import { patchKnowledgePage } from '../../../../rest/knowledgeCenterAPI';
 import { CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY } from '../../../../utils/ContextCenterQueryKeys';
 import { showErrorToast, showSuccessToast } from '../../../../utils/ToastUtils';
-import { getMovePatch, getTagPatch } from './articleChanges.utils';
+import {
+  getDomainPatch,
+  getMovePatch,
+  getTagPatch,
+} from './articleChanges.utils';
 
 interface ArticleBulkActionsOptions {
   /** The folder the list shows; an article moved elsewhere leaves the list. */
@@ -30,7 +35,7 @@ interface ArticleBulkActionsOptions {
   onChanged: (removedIds: string[]) => void;
 }
 
-/** Moves or tags the selected articles. One that fails does not stop the others. */
+/** Moves the selected articles, or sets their domain or tags. One that fails does not stop the others. */
 export const useArticleBulkActions = ({
   folderId,
   selected,
@@ -90,5 +95,14 @@ export const useArticleBulkActions = ({
     onChanged([]);
   };
 
-  return { addTags, isApplying, move };
+  const setDomain = async (domain: EntityReference) => {
+    await patchAll(
+      (article) => getDomainPatch(article, domain),
+      'server.entity-updated-success',
+      'server.entity-updating-error'
+    );
+    onChanged([]);
+  };
+
+  return { addTags, isApplying, move, setDomain };
 };

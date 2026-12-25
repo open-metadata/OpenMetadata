@@ -12,7 +12,7 @@
  */
 
 import type { Editor } from '@tiptap/core';
-import { Node } from '@tiptap/pm/model';
+import { Fragment, Node } from '@tiptap/pm/model';
 import { AxiosError } from 'axios';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CreateInlineReview } from '../../../../generated/api/feed/createInlineReview';
@@ -22,8 +22,10 @@ import { showErrorToast } from '../../../../utils/ToastUtils';
 import { findNewReviews } from './newReviews.utils';
 import { createMarkdownReader } from './readMarkdown.utils';
 import { replaceDocument } from './replaceDocument.utils';
-import { getReviewMarkup } from './reviewMarkup.utils';
+import { getBlocksMarkup, getReviewMarkup } from './reviewMarkup.utils';
 import { reviewMarksKey } from './reviewMarks';
+import { addsBlocks, readBlocks } from './suggestedBlocks.utils';
+import { keepWidths } from './tableChanges.utils';
 import { useCatalogNames } from './useCatalogNames';
 import { useEditorDocument } from './useEditorDocument';
 import { createMarkdownWriter, MarkdownNote } from './writeMarkdown.utils';
@@ -51,11 +53,30 @@ const getImages = (doc: Node) => {
   return images;
 };
 
-const getNotes = (editor: Editor, reviews: InlineReview[]): MarkdownNote[] => {
+const getNotes = (
+  editor: Editor,
+  reviews: InlineReview[],
+  write: ReturnType<typeof createMarkdownWriter>
+): MarkdownNote[] => {
   const ranges = reviewMarksKey.getState(editor.state)?.ranges;
 
   return reviews.flatMap((review) => {
     const range = ranges?.get(review.id);
+    if (range && addsBlocks(review)) {
+      const blocks = editor.schema.topNodeType.create(
+        null,
+        readBlocks(editor.schema, review.replacement)
+      );
+
+      return [
+        {
+          ...range,
+          before: '',
+          after: getBlocksMarkup(write(blocks)),
+          isBlock: true,
+        },
+      ];
+    }
     const [before, after] = getReviewMarkup(
       review,
       getEntityName(review.author),
@@ -77,7 +98,15 @@ export const useMarkdownSource = ({
   /** What the person typed, kept as typed until they leave the box. */
   const [typed, setTyped] = useState<string>();
   const writtenRef = useRef('');
-  const { names, isUnknown, lookUp } = useCatalogNames(doc);
+  // Suggested blocks show items too, whose names the Markdown needs as well.
+  const docWithSuggested = useMemo(() => {
+    const suggested = reviews
+      .filter(addsBlocks)
+      .flatMap(({ replacement }) => readBlocks(editor.schema, replacement));
+
+    return doc.copy(doc.content.append(Fragment.from(suggested)));
+  }, [doc, editor.schema, reviews]);
+  const { names, isUnknown, lookUp } = useCatalogNames(docWithSuggested);
 
   const context = useMemo(
     () => ({ schema: editor.schema, names, images: getImages(doc) }),
@@ -91,7 +120,7 @@ export const useMarkdownSource = ({
   const written = useMemo(
     () =>
       typed === undefined
-        ? frontMatter + write(doc, getNotes(editor, reviews))
+        ? frontMatter + write(doc, getNotes(editor, reviews, write))
         : writtenRef.current,
     [doc, editor, frontMatter, reviews, typed, write]
   );
@@ -106,7 +135,7 @@ export const useMarkdownSource = ({
   useEffect(() => {
     // A name was found, so what stood there as text can become its block.
     if (hadMissingRef.current && editor.isEditable) {
-      replaceDocument(editor, read(source).doc);
+      replaceDocument(editor, keepWidths(editor.state.doc, read(source).doc));
     }
     hadMissingRef.current = missing.length > 0;
     // Only when names were found; typing applies its own text.
@@ -118,7 +147,7 @@ export const useMarkdownSource = ({
 
   const change = (next: string) => {
     setTyped(next);
-    replaceDocument(editor, read(next).doc);
+    replaceDocument(editor, keepWidths(editor.state.doc, read(next).doc));
   };
 
   const finish = async () => {

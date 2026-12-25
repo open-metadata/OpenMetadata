@@ -31,14 +31,9 @@ import {
   ArticleSaveStatus,
   ArticleSocialActions,
 } from './ArticlePage.types';
+import ArticleModeMenu from './ArticleModeMenu';
 import ArticleMoreMenu from './ArticleMoreMenu';
 import SaveStatus from './SaveStatus';
-
-const MODE_LABEL_KEYS: Record<ArticleMode, string> = {
-  editing: 'label.editing',
-  suggesting: 'label.suggesting',
-  viewing: 'label.viewing',
-};
 
 interface ArticleHeaderProps {
   article: KnowledgePage;
@@ -134,17 +129,7 @@ const ArticleHeader: FC<ArticleHeaderProps> = ({
         onRetry={onRetrySave}
       />
       <div className="tw:flex-1" />
-      <select
-        aria-label={t('label.mode')}
-        className={ARTICLE_STYLES.select}
-        value={mode}
-        onChange={(event) => onModeChange(event.target.value as ArticleMode)}>
-        {modes.map((item) => (
-          <option key={item} value={item}>
-            {t(MODE_LABEL_KEYS[item])}
-          </option>
-        ))}
-      </select>
+      <ArticleModeMenu mode={mode} modes={modes} onChange={onModeChange} />
       <button
         aria-pressed={panel === 'comments'}
         className={

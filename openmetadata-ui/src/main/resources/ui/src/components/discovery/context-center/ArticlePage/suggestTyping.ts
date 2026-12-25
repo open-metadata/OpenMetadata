@@ -33,6 +33,12 @@ const TEXT_CHANGE = 'articleTextChange';
 
 export interface SuggestTypingOptions {
   isSuggesting: () => boolean;
+  /** Starts a new block after the one at the position, with what was typed so far. */
+  onNewBlock: (position: number, typed: string) => void;
+  /** Whether a new block was asked for that cannot be typed in yet. */
+  isOpeningBlock: () => boolean;
+  /** Keeps what is typed until then, for the new block. */
+  onTypedEarly: (text: string) => void;
 }
 
 /** Marks a change of the text itself, such as an accepted suggestion, as allowed in any mode. */
@@ -81,6 +87,38 @@ const erase = (view: EditorView, event: KeyboardEvent) =>
     )
   );
 
+const isEmptyLine = ({ selection: { $from } }: EditorState) =>
+  $from.depth === 1 &&
+  $from.parent.type.name === 'paragraph' &&
+  $from.parent.childCount === 0;
+
+/** Whether the cursor is where Enter would start a new block, and not split the one it is in. */
+const isAtBlockEnd = (state: EditorState) => {
+  const { empty, $from } = state.selection;
+  const hasWords = $from.parent.childCount > 0;
+
+  return (
+    empty &&
+    (hasWords || isEmptyLine(state)) &&
+    $from.parentOffset === $from.parent.content.size
+  );
+};
+
+const CHANGING_KEYS = new Set(['Backspace', 'Delete', 'Enter']);
+
+/** Suggests what a key would do to the text: erase words, or start a new block. */
+const changeByKey = (
+  view: EditorView,
+  event: KeyboardEvent,
+  onNewBlock: SuggestTypingOptions['onNewBlock']
+) => {
+  if (event.key !== 'Enter') {
+    erase(view, event);
+  } else if (!event.shiftKey && isAtBlockEnd(view.state)) {
+    onNewBlock(view.state.selection.from, '');
+  }
+};
+
 /**
  * Turns typing into a suggestion. The text itself cannot change in this mode, whatever tries to:
  * a key, a shortcut, a paste or another extension.
@@ -91,7 +129,8 @@ export const SuggestTyping = Extension.create<SuggestTypingOptions>({
   priority: 1000,
 
   addProseMirrorPlugins() {
-    const { isSuggesting } = this.options;
+    const { isSuggesting, onNewBlock, isOpeningBlock, onTypedEarly } =
+      this.options;
 
     return [
       new Plugin({
@@ -101,21 +140,27 @@ export const SuggestTyping = Extension.create<SuggestTypingOptions>({
           transaction.getMeta(TEXT_CHANGE) === true,
         props: {
           handleTextInput: (view, _from, _to, text) => {
-            if (isSuggesting()) {
+            const isSlash =
+              text === '/' &&
+              isEmptyLine(view.state) &&
+              !getTypedChange(view.state);
+            if (isOpeningBlock()) {
+              onTypedEarly(text);
+            } else if (isSuggesting() && isSlash) {
+              onNewBlock(view.state.selection.from, text);
+            } else if (isSuggesting()) {
               type(view, text);
             }
 
             return isSuggesting();
           },
           handleKeyDown: (view, event) => {
-            const isErasing =
-              event.key === 'Backspace' || event.key === 'Delete';
-            if (isErasing && isSuggesting()) {
-              erase(view, event);
-              event.preventDefault();
+            const isHandled = isSuggesting() && CHANGING_KEYS.has(event.key);
+            if (isHandled && !isOpeningBlock()) {
+              changeByKey(view, event, onNewBlock);
             }
 
-            return isSuggesting() && (isErasing || event.key === 'Enter');
+            return isHandled;
           },
           handlePaste: (view, _event, { content }) => {
             if (isSuggesting()) {
