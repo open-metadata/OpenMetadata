@@ -45,16 +45,23 @@ How to use this test
 import os
 import pathlib
 from copy import deepcopy
+from datetime import datetime, timezone
+from time import perf_counter
 from unittest import TestCase
 
 import pytest
 import yaml
+from google.cloud.bigquery import Client, TableReference
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
 from metadata.generated.schema.entity.data.table import SystemProfile
 from metadata.generated.schema.entity.services.connections.metadata.openMetadataConnection import (
     OpenMetadataConnection,
 )
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
+from metadata.ingestion.source.database.bigquery.queries import BigQueryQueryResult
+from metadata.profiler.metrics.system.system import DEFAULT_SYSTEM_METRICS_BATCH_SIZE, SystemMetricsWindow
 from metadata.utils.time_utils import (
     get_beginning_of_day_timestamp_mill,
     get_end_of_day_timestamp_mill,
@@ -77,6 +84,52 @@ TABLE_FILTER = {
     "includes": "Person",
     "excludes": None,
 }
+
+
+@pytest.mark.skipif(not os.getenv("E2E_BQ_SYSTEM_METRICS_TABLE"), reason="Requires a BigQuery table with recent DML")
+@pytest.mark.parametrize("days", [2, 30])
+def test_system_metrics_query_cost(days, monkeypatch, record_property):
+    """Set E2E_BQ_SYSTEM_METRICS_TABLE to comma-separated project.dataset.table names in one project."""
+    tables = [TableReference.from_string(name.strip()) for name in os.environ["E2E_BQ_SYSTEM_METRICS_TABLE"].split(",")]
+    assert 1 <= len(tables) <= DEFAULT_SYSTEM_METRICS_BATCH_SIZE
+    table = tables[0]
+    assert all(item.project == table.project for item in tables)
+    targets = tuple((item.dataset_id, item.table_id) for item in tables)
+    record_property("tables", len(targets))
+    location = os.getenv("E2E_BQ_LOCATION", "US")
+    project = os.getenv("E2E_BQ_PROJECT_ID", table.project)
+    window = SystemMetricsWindow.for_run(datetime.now(timezone.utc), days)
+    with Client(project=project, location=location) as client:
+        query_and_wait = client.query_and_wait
+        iterators = []
+
+        def measure_query(*args, **kwargs):
+            rows = query_and_wait(*args, **kwargs)
+            iterators.append(rows)
+            return rows
+
+        monkeypatch.setattr(client, "query_and_wait", measure_query)
+        engine = create_engine("bigquery://?user_supplied_client=true", connect_args={"client": client})
+        try:
+            with Session(engine) as session:
+                started = perf_counter()
+                rows = BigQueryQueryResult.get_for_tables(
+                    session, table.project, targets, (project,), location, window.start, window.end
+                )
+                count = sum(1 for _ in rows)
+                record_property("elapsed_seconds", perf_counter() - started)
+                record_property("profile_bins", count)
+                assert len(iterators) == 1, "Expected one BigQuery execution per batch"
+                bytes_processed = iterators[0].total_bytes_processed
+                assert bytes_processed is not None, "BigQuery did not report bytes processed"
+                record_property("bytes_processed", bytes_processed)
+                if iterators[0].job_id:
+                    job = client.get_job(iterators[0].job_id, location=location)
+                    record_property("bytes_billed", job.total_bytes_billed)
+                    record_property("slot_millis", job.slot_millis)
+                assert count > 0, "Select a table with recent successful DML in the configured project and region"
+        finally:
+            engine.dispose()
 
 
 @pytest.mark.skip(reason="Disabled by default. Should be ran manually on system metric updates")
