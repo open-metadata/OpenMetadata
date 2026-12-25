@@ -97,7 +97,6 @@ import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.clients.pipeline.PipelineServiceClientFactory;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.exception.UnhandledServerException;
-import org.openmetadata.service.governance.approval.ChangeRequestService;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.impl.BatchParallelism;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.wait.OutsideStep;
 import org.openmetadata.service.governance.workflows.elements.triggers.PeriodicBatchEntityTrigger;
@@ -616,24 +615,20 @@ public class WorkflowHandler {
    * Removes every deployment and running instance of the workflow and deploys it again, in one unit:
    * a failure keeps the current deployment, its runs and their tasks. The definition's row is locked
    * first, so an edit or another redeploy of the workflow waits for this one, and what is deployed
-   * is the definition as stored then. Once it commits, the tasks of the ended runs are closed and
-   * the change requests they reviewed are handed back to the workflow.
+   * is the definition as stored then. Once it commits, a follow-up closes each task of the ended
+   * runs and hands the change request it reviewed back to the workflow.
    */
   public void redeploy(WorkflowDefinition workflowDefinition) {
-    List<UUID> endedTaskIds =
-        UnitOfWork.run(
-            () -> {
-              WorkflowDefinition stored =
-                  ((WorkflowDefinitionRepository)
-                          Entity.getEntityRepository(Entity.WORKFLOW_DEFINITION))
-                      .lockStored(workflowDefinition.getId());
-              Workflow workflow = new Workflow(stored);
-              List<UUID> openTaskIds =
-                  deleteDeployments(stored, RUN_ENDED_BY_REDEPLOY.formatted(stored.getName()));
-              deploy(workflow, toBpmn(workflow), !isMigrationContext);
-              return openTaskIds;
-            });
-    ChangeRequestService.redeliverReviewsEnded(endedTaskIds);
+    UnitOfWork.run(
+        () -> {
+          WorkflowDefinition stored =
+              ((WorkflowDefinitionRepository)
+                      Entity.getEntityRepository(Entity.WORKFLOW_DEFINITION))
+                  .lockStored(workflowDefinition.getId());
+          Workflow workflow = new Workflow(stored);
+          deleteDeployments(stored, RUN_ENDED_BY_REDEPLOY.formatted(stored.getName()));
+          deploy(workflow, toBpmn(workflow), !isMigrationContext);
+        });
   }
 
   /**
@@ -829,9 +824,9 @@ public class WorkflowHandler {
   /**
    * Deletes every deployment and running process of the workflow, recording the runs those processes
    * belong to as CANCELLED with {@code reason}, and closes their undecided tasks once the unit
-   * commits. Returns the ids of the tasks the ended runs had open.
+   * commits.
    */
-  private List<UUID> deleteDeployments(WorkflowDefinition wf, String reason) {
+  private void deleteDeployments(WorkflowDefinition wf, String reason) {
     lockDeployments();
     ManagementService managementService = processEngine.getManagementService();
     List<ProcessDefinition> definitions = lockDeployedVersions(wf.getName());
@@ -852,8 +847,9 @@ public class WorkflowHandler {
               LOG.info("Deleting deployment: {}", deploymentId);
               processEngine.getRepositoryService().deleteDeployment(deploymentId, false);
             });
-    closeAfterCommit(openTaskIds, reason);
-    return List.copyOf(openTaskIds);
+    // Once the delete commits, so one that rolls back leaves the tasks open and approvable, and a
+    // task lock is never taken while the delete holds the engine's rows.
+    openTaskIds.forEach(taskId -> WorkflowTaskCloser.closeOnceCommitted(taskId, reason));
   }
 
   /**
@@ -933,25 +929,7 @@ public class WorkflowHandler {
     return processIds.isEmpty() ? List.of() : workflowTaskCloser().findTaskIds(processIds);
   }
 
-  /**
-   * Closes the tasks once the delete commits, so a delete that rolls back leaves them open and
-   * approvable, and a task lock is never taken while the delete holds the engine's rows. Best
-   * effort: a task that cannot be closed is logged and never undoes the delete
-   * (ADR:2026-12-18-a-workflow-redeploy-closes-the-tasks-of-the-runs-it-ends).
-   */
-  private void closeAfterCommit(List<UUID> openTaskIds, String reason) {
-    if (!openTaskIds.isEmpty()) {
-      PostCommitActionQueue.runOrDefer(
-          () -> {
-            LOG.info(
-                "Closing {} open tasks of the workflow runs ended: {}", openTaskIds.size(), reason);
-            workflowTaskCloser()
-                .closeUndecidedTasks(openTaskIds, WorkflowEventConsumer.GOVERNANCE_BOT, reason);
-          });
-    }
-  }
-
-  private WorkflowTaskCloser workflowTaskCloser() {
+  WorkflowTaskCloser workflowTaskCloser() {
     return new WorkflowTaskCloser(
         processEngine.getTaskService(), (TaskRepository) Entity.getEntityRepository(Entity.TASK));
   }

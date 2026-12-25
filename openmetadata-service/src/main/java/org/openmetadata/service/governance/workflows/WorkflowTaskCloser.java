@@ -1,5 +1,7 @@
 package org.openmetadata.service.governance.workflows;
 
+import static org.openmetadata.service.governance.workflows.WorkflowEventConsumer.GOVERNANCE_BOT;
+
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -10,6 +12,8 @@ import org.flowable.engine.TaskService;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.type.TaskCategory;
 import org.openmetadata.schema.type.TaskEntityStatus;
+import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.governance.approval.ChangeRequestService;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.UnitOfWork;
 import org.openmetadata.service.util.EntityUtil;
@@ -27,6 +31,10 @@ import org.openmetadata.service.util.EntityUtil;
 @Slf4j
 public class WorkflowTaskCloser {
   static final String CUSTOM_TASK_ID_VARIABLE = "customTaskId";
+  static final String FOLLOW_UP = "closeTaskOfEndedRun";
+
+  /** What {@link #FOLLOW_UP} is written with. */
+  record EndedRunTask(UUID taskId, String reason) {}
 
   private final TaskService taskService;
   private final TaskRepository taskRepository;
@@ -112,14 +120,29 @@ public class WorkflowTaskCloser {
   }
 
   /**
-   * Cancels each of {@code taskIds} that is still undecided, leaving a decided one as it is: an
-   * access request Granted, Approved or awaiting a manual revoke still holds access at its source,
-   * and cancelling it would hide that access.
+   * Closes the task of a run a redeploy or a delete ended, once the open unit commits. One
+   * follow-up per task, so a task that cannot be closed yet is tried again alone.
    */
-  public void closeUndecidedTasks(List<UUID> taskIds, String closedBy, String comment) {
-    taskIds.forEach(
-        taskId ->
-            closeOpenTask(taskId, closedBy, comment, TaskRepository.OPEN_TASK_STATUSES::contains));
+  static void closeOnceCommitted(UUID taskId, String reason) {
+    FollowUps.write(FOLLOW_UP, JsonUtils.pojoToJson(new EndedRunTask(taskId, reason)));
+  }
+
+  /** The change request the task reviewed goes back to its workflow, which a new run can review. */
+  static void closeLater(String configuration) {
+    EndedRunTask ended = JsonUtils.readValue(configuration, EndedRunTask.class);
+    WorkflowHandler.getInstance()
+        .workflowTaskCloser()
+        .closeUndecidedTask(ended.taskId(), GOVERNANCE_BOT, ended.reason());
+    ChangeRequestService.redeliverReviewEnded(ended.taskId());
+  }
+
+  /**
+   * Cancels the task if it is still undecided, leaving a decided one as it is: an access request
+   * Granted, Approved or awaiting a manual revoke still holds access at its source, and cancelling
+   * it would hide that access.
+   */
+  void closeUndecidedTask(UUID taskId, String closedBy, String comment) {
+    closeLocked(taskId, closedBy, comment, TaskRepository.OPEN_TASK_STATUSES::contains);
   }
 
   private List<UUID> findTaskIds(String processInstanceId) {
@@ -154,15 +177,18 @@ public class WorkflowTaskCloser {
   private void closeOpenTask(
       UUID taskId, String closedBy, String comment, Predicate<TaskEntityStatus> isClosable) {
     try {
-      UnitOfWork.isolated(
-          () ->
-              workflowUnit
-                  .task(taskId, null)
-                  .locked(task -> closeUnlessDecided(task, closedBy, comment, isClosable)));
+      UnitOfWork.isolated(() -> closeLocked(taskId, closedBy, comment, isClosable));
     } catch (RuntimeException e) {
       // Best effort by contract: one task that cannot be closed must not block the others.
       LOG.warn("[WorkflowTerminate] Could not close task {}", taskId, e);
     }
+  }
+
+  private void closeLocked(
+      UUID taskId, String closedBy, String comment, Predicate<TaskEntityStatus> isClosable) {
+    workflowUnit
+        .task(taskId, null)
+        .locked(task -> closeUnlessDecided(task, closedBy, comment, isClosable));
   }
 
   private void closeUnlessDecided(

@@ -31,15 +31,30 @@ import org.openmetadata.schema.type.TaskComment;
 import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.workflows.FollowUps;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowUnit;
+import org.openmetadata.service.governance.workflows.elements.nodes.userTask.impl.ApprovalOutcomeRecorder;
 import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.tasks.TaskKinds;
 
-/** Post-commit updates to the review task of a change request: closing it, or explaining a hold. */
+/** Updates to the review task of a change request: closing it, or explaining a hold. */
 @Slf4j
 public final class ChangeRequestTasks {
+  public static final String FOLLOW_UP = "closeReviewTask";
+
+  /**
+   * What {@link #FOLLOW_UP} is written with. {@code overriddenBy} published the request without this
+   * review; {@code thenDeliver} is the request whose next revision goes to review after the close.
+   */
+  record ReviewClose(
+      UUID taskId,
+      String reason,
+      WorkflowInstance.WorkflowStatus endedAs,
+      String overriddenBy,
+      UUID thenDeliver) {}
+
   private ChangeRequestTasks() {}
 
   /** A task that reviews a change request names the request in its payload. */
@@ -132,25 +147,48 @@ public final class ChangeRequestTasks {
     }
   }
 
-  static void closeTask(UUID taskId, String reason) {
-    closeTask(taskId, reason, null);
+  /** As {@link #closeTask(UUID, String, WorkflowInstance.WorkflowStatus)}, then delivers {@code request}. */
+  static void closeTaskThenDeliver(UUID taskId, String reason, UUID request) {
+    write(
+        new ReviewClose(taskId, reason, WorkflowInstance.WorkflowStatus.SUPERSEDED, null, request));
+  }
+
+  /** Closes the review task of a request {@code admin} published without review. */
+  static void closeOverriddenTask(UUID taskId, String reason, String admin) {
+    if (taskId != null) {
+      write(new ReviewClose(taskId, reason, null, admin, null));
+    }
   }
 
   /**
-   * Closes the review task and ends the run waiting on it. A non-null {@code endedAs} is recorded,
-   * with the reason, on that run's workflow instance while it is still running. The task is locked
-   * meanwhile: a reviewer resolving it finishes first, and a task they decided keeps the decision
-   * and the run that carries it. Asked during the task's resolution on this thread, the close runs
-   * when the resolution ends, if it leaves the task undecided.
+   * Closes the review task and ends the run waiting on it, once the open unit commits. A non-null
+   * {@code endedAs} is recorded, with the reason, on that run's workflow instance while it is still
+   * running.
    */
   static void closeTask(UUID taskId, String reason, WorkflowInstance.WorkflowStatus endedAs) {
     if (taskId != null) {
-      try {
-        WorkflowUnit.forTask(taskId)
-            .locked(task -> closeUndecidedTask(task, taskId, reason, endedAs));
-      } catch (Exception e) {
-        LOG.warn("[ChangeRequest] Could not close review task {}: {}", taskId, e.getMessage());
-      }
+      write(new ReviewClose(taskId, reason, endedAs, null, null));
+    }
+  }
+
+  private static void write(ReviewClose close) {
+    FollowUps.write(FOLLOW_UP, JsonUtils.pojoToJson(close));
+  }
+
+  /**
+   * The task is locked meanwhile: a reviewer resolving it finishes first, and a task they decided
+   * keeps the decision and the run that carries it.
+   */
+  public static void closeLater(String configuration) {
+    ReviewClose close = JsonUtils.readValue(configuration, ReviewClose.class);
+    if (close.overriddenBy() != null) {
+      // Before the close, which ends the run and the user task that names the step.
+      ApprovalOutcomeRecorder.recordOverride(close.taskId(), close.overriddenBy());
+    }
+    WorkflowUnit.forTask(close.taskId())
+        .locked(task -> closeUndecidedTask(task, close.taskId(), close.reason(), close.endedAs()));
+    if (close.thenDeliver() != null) {
+      ChangeRequestService.deliverOnceCommitted(close.thenDeliver());
     }
   }
 

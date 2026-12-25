@@ -75,6 +75,7 @@ import org.openmetadata.service.jdbi3.GovernanceDAOs.ApprovalDecisionDAO;
 import org.openmetadata.service.jdbi3.GovernanceDAOs.ChangeLifecycleEventDAO;
 import org.openmetadata.service.jdbi3.GovernanceDAOs.ChangeRequestDAO;
 import org.openmetadata.service.jdbi3.GovernanceDAOs.ChangeRevisionDAO;
+import org.openmetadata.service.jdbi3.UnitOfWork;
 import org.openmetadata.service.util.AsyncService;
 import org.openmetadata.service.util.PostCommitActionQueue;
 
@@ -91,6 +92,7 @@ class ChangeRequestServiceTest {
   private MockedStatic<ChangeApplyService> apply;
   private MockedStatic<ChangeRequestTasks> tasks;
   private MockedStatic<WorkflowUnit> units;
+  private MockedStatic<UnitOfWork> transactions;
   private ChangeRequestDAO requests;
   private ChangeRevisionDAO revisions;
   private ApprovalDecisionDAO decisions;
@@ -122,10 +124,15 @@ class ChangeRequestServiceTest {
     apply = mockStatic(ChangeApplyService.class);
     tasks = mockStatic(ChangeRequestTasks.class);
     units = mockStatic(WorkflowUnit.class);
+    transactions = mockStatic(UnitOfWork.class);
+    transactions
+        .when(() -> UnitOfWork.run(any(Supplier.class)))
+        .thenAnswer(invocation -> invocation.<Supplier<?>>getArgument(0).get());
   }
 
   @AfterEach
   void tearDown() {
+    transactions.close();
     units.close();
     tasks.close();
     apply.close();
@@ -203,8 +210,8 @@ class ChangeRequestServiceTest {
       ChangeRequestService.override(request.getId(), override(1, "hotfix"), ADMIN);
       tasks.verify(
           () ->
-              ChangeRequestTasks.closeTask(
-                  request.getTaskId(), "Published by admin without review: hotfix"));
+              ChangeRequestTasks.closeOverriddenTask(
+                  request.getTaskId(), "Published by admin without review: hotfix", ADMIN));
     }
 
     @Test
@@ -220,7 +227,7 @@ class ChangeRequestServiceTest {
 
       ChangeRequestService.override(request.getId(), override(1, "hotfix"), ADMIN);
 
-      tasks.verify(() -> ChangeRequestTasks.closeTask(any(), anyString()), never());
+      tasks.verify(() -> ChangeRequestTasks.closeOverriddenTask(any(), any(), any()), never());
       tasks.verify(
           () ->
               ChangeRequestTasks.comment(
@@ -344,7 +351,6 @@ class ChangeRequestServiceTest {
       ChangeLifecycleEvent event = recordedEvents(1).get(0);
       assertEquals(LifecycleEventType.REJECTED, event.getEventType());
       assertNull(event.getActor());
-      tasks.verify(() -> ChangeRequestTasks.closeTask(any(), any()), never());
       tasks.verify(() -> ChangeRequestTasks.closeTask(any(), any(), any()), never());
     }
 

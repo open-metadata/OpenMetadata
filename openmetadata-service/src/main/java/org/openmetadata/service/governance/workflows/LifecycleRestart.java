@@ -19,17 +19,13 @@ import static org.openmetadata.service.governance.workflows.WorkflowVariableHand
 
 import java.util.HashMap;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.Executor;
-import java.util.concurrent.TimeUnit;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.util.AsyncService;
-import org.openmetadata.service.util.AsyncService.DatabaseOperation;
-import org.openmetadata.service.util.PostCommitActionQueue;
+import org.openmetadata.service.util.FreshReadScope;
 
 /**
  * Starts the lifecycle that owns an entity again once an approved status request moved it, so the
@@ -40,8 +36,10 @@ import org.openmetadata.service.util.PostCommitActionQueue;
 @Slf4j
 public final class LifecycleRestart {
   private static final String SIGNAL = "lifecycleRequestApplied-%s-%s";
-  private static final int MAX_ATTEMPTS = 10;
-  private static final long RETRY_DELAY_MS = 500;
+  static final String FOLLOW_UP = "restartLifecycle";
+
+  /** What {@link #FOLLOW_UP} is written with. */
+  record Moved(EntityReference about, String to, String approver) {}
 
   private LifecycleRestart() {}
 
@@ -51,54 +49,30 @@ public final class LifecycleRestart {
   }
 
   /**
-   * Starts the lifecycle once the entity is seen in {@code movedTo}, the stage the approved request
-   * moved it to: the approval's transaction may still be committing when this is called. Each look
-   * runs on the shared async executor, a delayed retry rather than a wait, so no thread blocks.
+   * Starts the lifecycle once the open unit, which moved the entity to {@code movedTo}, commits. An
+   * entity moved on again by then is left to the change that moved it.
    */
   public static void afterApprovedRequest(EntityReference about, String movedTo, String approver) {
-    PostCommitActionQueue.runOrDefer(() -> schedule(about, movedTo, approver, 0));
+    FollowUps.write(FOLLOW_UP, JsonUtils.pojoToJson(new Moved(about, movedTo, approver)));
   }
 
-  private static void schedule(
-      EntityReference about, String movedTo, String approver, int attempt) {
-    Executor executor =
-        attempt == 0
-            ? Runnable::run
-            : CompletableFuture.delayedExecutor(RETRY_DELAY_MS, TimeUnit.MILLISECONDS);
-    executor.execute(
-        () ->
-            AsyncService.getInstance()
-                .submitDatabaseTask(
-                    DatabaseOperation.WORKFLOW_TASK,
-                    about.getId().toString(),
-                    () -> {
-                      tryRestart(about, movedTo, approver, attempt);
-                      return null;
-                    })
-                .exceptionally(
-                    ex -> {
-                      LOG.error(
-                          "[Lifecycle] Failed to restart the lifecycle of '{}'", about.getId(), ex);
-                      return null;
-                    }));
-  }
-
-  private static void tryRestart(
-      EntityReference about, String movedTo, String approver, int attempt) {
-    EntityInterface<?> entity = Entity.getEntity(about, "*", Include.NON_DELETED);
+  static void restartLater(String configuration) {
+    Moved moved = JsonUtils.readValue(configuration, Moved.class);
+    EntityReference about = moved.about();
+    EntityInterface<?> entity;
+    // The move may have been committed by another server.
+    try (FreshReadScope.Handle ignored = FreshReadScope.enter()) {
+      entity = Entity.getEntityOrNull(about.getType(), about.getId(), "*", Include.NON_DELETED);
+    }
     // The generated status enums print their value.
-    Object stage = entity.getEntityStatus();
-    if (stage != null && stage.toString().equals(movedTo)) {
-      restart(about, entity, approver);
-    } else if (attempt + 1 < MAX_ATTEMPTS) {
-      schedule(about, movedTo, approver, attempt + 1);
+    if (entity != null && moved.to().equals(String.valueOf(entity.getEntityStatus()))) {
+      restart(about, entity, moved.approver());
     } else {
-      LOG.warn(
-          "[Lifecycle] {} '{}' is in {} rather than {}; its lifecycle was not restarted",
+      LOG.info(
+          "[Lifecycle] {} '{}' is no longer in {}; its lifecycle was not restarted",
           about.getType(),
-          entity.getFullyQualifiedName(),
-          stage,
-          movedTo);
+          about.getId(),
+          moved.to());
     }
   }
 

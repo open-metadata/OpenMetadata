@@ -25,23 +25,21 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import lombok.extern.slf4j.Slf4j;
-import org.flowable.common.engine.impl.cfg.TransactionContext;
-import org.flowable.common.engine.impl.cfg.TransactionListener;
-import org.flowable.common.engine.impl.cfg.TransactionState;
-import org.flowable.common.engine.impl.context.Context;
 import org.openmetadata.schema.entity.tasks.Task;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.TaskStateConflictException;
 import org.openmetadata.service.governance.workflows.WorkflowInstanceTerminator.TaskCloseRequest;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.TaskWriteHooks;
+import org.openmetadata.service.jdbi3.UnitOfWork;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 import org.openmetadata.service.util.EntityUtil;
-import org.openmetadata.service.util.PostCommitActionQueue;
 
 /** The task writes that reach governance workflows; {@link WorkflowHandler} registers it. */
 @Slf4j
 final class WorkflowTaskHooks implements TaskWriteHooks {
+  static final String FOLLOW_UP = "endRunOfClosedTask";
   static final WorkflowTaskHooks INSTANCE = new WorkflowTaskHooks();
 
   private WorkflowTaskHooks() {}
@@ -107,7 +105,7 @@ final class WorkflowTaskHooks implements TaskWriteHooks {
             current -> {
               Task closed = tasks().closeTask(current, user, comment);
               if (endRun && closed.getWorkflowInstanceId() != null) {
-                PostCommitActionQueue.runOrDefer(() -> endRunAfterCommand(closed, user));
+                FollowUps.write(FOLLOW_UP, JsonUtils.pojoToJson(closeRequest(closed, user)));
               }
             });
   }
@@ -145,16 +143,9 @@ final class WorkflowTaskHooks implements TaskWriteHooks {
     return closed;
   }
 
-  /** The catalog cancellation has committed even if the surrounding Flowable command rolls back. */
-  private void endRunAfterCommand(Task closed, String user) {
-    TransactionContext transaction = Context.getTransactionContext();
-    if (transaction == null) {
-      endRun(closed, user);
-    } else {
-      TransactionListener endWaitingProcess = ignored -> endRun(closed, user);
-      transaction.addTransactionListener(TransactionState.COMMITTED, endWaitingProcess);
-      transaction.addTransactionListener(TransactionState.ROLLED_BACK, endWaitingProcess);
-    }
+  /** Ends the process of a task closed by {@link #closeIfStillOpen}, once that close committed. */
+  static void endRunLater(String configuration) {
+    endClosedTaskProcess(JsonUtils.readValue(configuration, TaskCloseRequest.class));
   }
 
   /**
@@ -163,11 +154,7 @@ final class WorkflowTaskHooks implements TaskWriteHooks {
    */
   private void endRun(Task closed, String user) {
     try {
-      WorkflowInstanceTerminator.forCurrentEngine(
-              (WorkflowInstanceRepository)
-                  Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE))
-          .endClosedTaskProcess(
-              new TaskCloseRequest(closed.getId(), closed.getWorkflowInstanceId(), user));
+      UnitOfWork.isolated(() -> endClosedTaskProcess(closeRequest(closed, user)));
     } catch (RuntimeException e) {
       LOG.warn(
           "Closed task {} but could not end its workflow process: {}",
@@ -175,6 +162,17 @@ final class WorkflowTaskHooks implements TaskWriteHooks {
           e.getMessage(),
           e);
     }
+  }
+
+  private static void endClosedTaskProcess(TaskCloseRequest request) {
+    WorkflowInstanceTerminator.forCurrentEngine(
+            (WorkflowInstanceRepository)
+                Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE))
+        .endClosedTaskProcess(request);
+  }
+
+  private static TaskCloseRequest closeRequest(Task closed, String user) {
+    return new TaskCloseRequest(closed.getId(), closed.getWorkflowInstanceId(), user);
   }
 
   private static TaskRepository tasks() {

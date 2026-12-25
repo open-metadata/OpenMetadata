@@ -20,6 +20,7 @@ import org.openmetadata.service.governance.approval.ChangeApplyService.RevisionR
 import org.openmetadata.service.governance.approval.ChangeRequestRun;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.jdbi3.TaskRepository;
+import org.openmetadata.service.jdbi3.UnitOfWork;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 import org.openmetadata.service.util.PostCommitActionQueue;
 
@@ -49,23 +50,22 @@ public final class ApprovalOutcomeRecorder {
 
   /** A change request an administrator published without review, ending the run reviewing it. */
   public static void recordOverride(UUID taskId, String admin) {
-    PostCommitActionQueue.runOrDefer(() -> recordCommittedOverride(taskId, admin));
+    try {
+      UnitOfWork.contained(() -> recordOverrideOf(taskId, admin));
+    } catch (RuntimeException e) {
+      // The override is already published; failing to describe it must not keep its review open.
+      LOG.error("[ApprovalOutcome] Could not record the override of task {}", taskId, e);
+    }
   }
 
-  // Runs once the override committed, outside its unit, so a failure here leaves it as published.
-  private static void recordCommittedOverride(UUID taskId, String admin) {
-    try {
-      String node = WorkflowHandler.getInstance().getTaskNode(taskId);
-      Task task =
-          ((TaskRepository) Entity.getEntityRepository(Entity.TASK)).findCommittedTask(taskId);
-      if (node != null && task != null && task.getWorkflowInstanceId() != null) {
-        afterCommit(
-            task.getWorkflowInstanceId().toString(),
-            () -> outcome(node, ApprovalOutcomeDecision.OVERRIDDEN, List.of(admin)));
-      }
-    } catch (RuntimeException e) {
-      // The override is already published; failing to describe it must not fail the request.
-      LOG.error("[ApprovalOutcome] Could not record the override of task {}", taskId, e);
+  private static void recordOverrideOf(UUID taskId, String admin) {
+    String node = WorkflowHandler.getInstance().getTaskNode(taskId);
+    Task task =
+        ((TaskRepository) Entity.getEntityRepository(Entity.TASK)).findCommittedTask(taskId);
+    if (node != null && task != null && task.getWorkflowInstanceId() != null) {
+      afterCommit(
+          task.getWorkflowInstanceId().toString(),
+          () -> outcome(node, ApprovalOutcomeDecision.OVERRIDDEN, List.of(admin)));
     }
   }
 

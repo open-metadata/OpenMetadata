@@ -61,6 +61,7 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.governance.changeRequest.ChangeApplication;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequest;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequestStatus;
+import org.openmetadata.schema.governance.changeRequest.DeliveryStatus;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.TagLabel;
@@ -112,6 +113,27 @@ class ChangeRequestApplyIT extends BaseWorkflowDefinitionIT {
 
   private static String replace(String path, String value) {
     return "[{\"op\":\"replace\",\"path\":\"/%s\",\"value\":\"%s\"}]".formatted(path, value);
+  }
+
+  // An approval step is undone when it fails; the mark that asks an admin to look must survive
+  // that.
+  @Test
+  void aRefusedApprovalStaysMarkedOnceItsStepIsUndone(TestNamespace ns) {
+    assumeFalse(OssTestServer.isExternalMode(), "Runs the approval in the server's JVM");
+    Glossary glossary = gatedOn(ns, "\"description\"");
+    patchAs(user2().client(), glossary.getId(), replace("description", "nobody approved this"));
+    awaitOpenApprovalTask(glossary.getFullyQualifiedName());
+    UUID requestId = onlyPendingRequest(glossary.getId()).getId();
+
+    UnitOfWork.run(
+        () ->
+            assertThrows(
+                IllegalStateException.class,
+                () -> UnitOfWork.isolated(() -> ChangeApplyService.approveAndApply(requestId, 1))));
+
+    assertEquals(
+        DeliveryStatus.ATTENTION_REQUIRED, ChangeRequestService.get(requestId).getDeliveryStatus());
+    assertEquals(PUBLISHED, descriptionOf(glossary.getId()));
   }
 
   @Test

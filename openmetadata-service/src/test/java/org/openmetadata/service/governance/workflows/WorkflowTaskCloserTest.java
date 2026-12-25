@@ -77,7 +77,7 @@ class WorkflowTaskCloserTest {
   void anUndecidedAccessTaskIsClosedWhenItsRunIsRemoved() {
     Task open = storedTask(TaskEntityStatus.Open);
 
-    closer.closeUndecidedTasks(List.of(open.getId()), CLOSED_BY, COMMENT);
+    closer.closeUndecidedTask(open.getId(), CLOSED_BY, COMMENT);
 
     verify(taskRepository).closeTask(open, CLOSED_BY, COMMENT);
   }
@@ -89,7 +89,7 @@ class WorkflowTaskCloserTest {
   void aDecidedAccessTaskKeepsItsStatusWhenItsRunIsRemoved(TaskEntityStatus decided) {
     Task task = storedTask(decided);
 
-    closer.closeUndecidedTasks(List.of(task.getId()), CLOSED_BY, COMMENT);
+    closer.closeUndecidedTask(task.getId(), CLOSED_BY, COMMENT);
 
     verify(taskRepository, never()).closeTask(any(), anyString(), anyString());
   }

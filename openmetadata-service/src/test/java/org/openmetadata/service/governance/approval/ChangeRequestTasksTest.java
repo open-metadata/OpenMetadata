@@ -19,6 +19,7 @@ import org.openmetadata.schema.governance.workflows.WorkflowInstance.WorkflowSta
 import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.schema.type.TaskResolution;
 import org.openmetadata.schema.type.TaskResolutionType;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.FakeWorkflowUnit;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
@@ -60,7 +61,7 @@ class ChangeRequestTasksTest {
         storedTask(TaskEntityStatus.Approved)
             .withResolution(new TaskResolution().withType(TaskResolutionType.Approved));
 
-    ChangeRequestTasks.closeTask(approved.getId(), REASON, WorkflowStatus.SUPERSEDED);
+    ChangeRequestTasks.closeLater(supersededClose(approved));
 
     verify(tasks, never()).closeTask(any(Task.class), anyString(), anyString());
     verify(workflowHandler, never()).endWorkflowInstance(any(), any(), anyString());
@@ -71,12 +72,18 @@ class ChangeRequestTasksTest {
   void anOpenReviewTaskIsClosedAndItsRunEnded() {
     Task open = storedTask(TaskEntityStatus.Open);
 
-    ChangeRequestTasks.closeTask(open.getId(), REASON, WorkflowStatus.SUPERSEDED);
+    ChangeRequestTasks.closeLater(supersededClose(open));
 
     verify(tasks).closeTask(open, GOVERNANCE_BOT, REASON);
     verify(workflowHandler)
         .endWorkflowInstance(open.getWorkflowInstanceId(), WorkflowStatus.SUPERSEDED, REASON);
     verify(workflowHandler).terminateTaskProcessInstance(open.getId(), REASON);
+  }
+
+  private static String supersededClose(Task task) {
+    return JsonUtils.pojoToJson(
+        new ChangeRequestTasks.ReviewClose(
+            task.getId(), REASON, WorkflowStatus.SUPERSEDED, null, null));
   }
 
   private Task storedTask(TaskEntityStatus status) {

@@ -310,7 +310,10 @@ public final class ChangeApplyService {
   }
 
   private static void refuse(ChangeRequest request, int revisionNumber) {
-    ChangeRequestService.dao().changeRequestDAO().markAttentionRequired(request.getId());
+    Runnable mark =
+        () -> ChangeRequestService.dao().changeRequestDAO().markAttentionRequired(request.getId());
+    // Inside a workflow step the refusal undoes the step's rows, so the mark is written after that.
+    UnitOfWork.current().ifPresentOrElse(unit -> unit.onUndo(mark), mark);
     throw new IllegalStateException(
         "Change request %s revision %d has no eligible approval recorded; it was not applied"
             .formatted(request.getId(), revisionNumber));

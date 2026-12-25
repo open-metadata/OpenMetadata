@@ -62,7 +62,6 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.RegistryReviewNotes;
 import org.openmetadata.service.governance.workflows.WorkflowUnit;
-import org.openmetadata.service.governance.workflows.elements.nodes.userTask.impl.ApprovalOutcomeRecorder;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.GovernanceDAOs.ChangeRequestDAO;
@@ -388,27 +387,26 @@ public final class ChangeRequestService {
   }
 
   /**
-   * Hands back to the workflow the pending requests whose review task a redeploy just ended, so a
-   * new run reviews them; otherwise the request stays Pending and Delivered with no open task, and
+   * Hands back to the workflow the pending request whose review task a redeploy just ended, so a
+   * new run reviews it; otherwise the request stays Pending and Delivered with no open task, and
    * the recovery scan never picks it up. A review the reviewer decided meanwhile is left alone.
    */
-  public static void redeliverReviewsEnded(List<UUID> endedTaskIds) {
-    if (!nullOrEmpty(endedTaskIds)) {
-      TaskRepository tasks = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
-      long now = System.currentTimeMillis();
-      List<UUID> due =
-          dao()
-              .changeRequestDAO()
-              .listByTaskIds(endedTaskIds.stream().map(UUID::toString).toList())
-              .stream()
-              .filter(request -> request.getStatus() == ChangeRequestStatus.PENDING)
-              .filter(request -> isEndedReview(tasks.findCommittedTask(request.getTaskId())))
-              .map(ChangeRequest::getId)
-              .toList();
-      // Every request is marked due first, so the recovery scan delivers any this call does not.
-      due.forEach(id -> dao().changeRequestDAO().markDeliveryDue(id, now));
-      due.forEach(ChangeRequestService::deliverNow);
-    }
+  public static void redeliverReviewEnded(UUID endedTaskId) {
+    TaskRepository tasks = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
+    dao().changeRequestDAO().listByTaskIds(List.of(endedTaskId.toString())).stream()
+        .filter(request -> request.getStatus() == ChangeRequestStatus.PENDING)
+        .filter(request -> isEndedReview(tasks.findCommittedTask(request.getTaskId())))
+        .map(ChangeRequest::getId)
+        .forEach(
+            id -> {
+              // Marked due with the close, so the recovery scan delivers it if this does not.
+              dao().changeRequestDAO().markDeliveryDue(id, System.currentTimeMillis());
+              deliverOnceCommitted(id);
+            });
+  }
+
+  static void deliverOnceCommitted(UUID changeRequestId) {
+    PostCommitActionQueue.runOrDefer(() -> deliverNow(changeRequestId));
   }
 
   // Delivered now rather than on the next recovery scan; the claim is compare-and-set, so a scan
@@ -417,7 +415,10 @@ public final class ChangeRequestService {
     try {
       ChangeRequestDelivery.deliver(changeRequestId);
     } catch (RuntimeException e) {
-      LOG.warn("[ChangeRequest] Redelivery of {} after a redeploy failed", changeRequestId, e);
+      LOG.warn(
+          "[ChangeRequest] Delivery of {} failed; the recovery scan retries it",
+          changeRequestId,
+          e);
     }
   }
 
@@ -425,15 +426,12 @@ public final class ChangeRequestService {
     return task == null || task.getStatus() == TaskEntityStatus.Cancelled;
   }
 
-  /** Closes a review task whose revision can no longer be decided, off the calling thread. */
+  /** Closes a review task whose revision can no longer be decided, once the open unit commits. */
   public static void closeStaleTask(UUID taskId) {
-    AsyncService.getInstance()
-        .execute(
-            () ->
-                ChangeRequestTasks.closeTask(
-                    taskId,
-                    "The change request is no longer waiting for this review",
-                    WorkflowInstance.WorkflowStatus.CANCELLED));
+    ChangeRequestTasks.closeTask(
+        taskId,
+        "The change request is no longer waiting for this review",
+        WorkflowInstance.WorkflowStatus.CANCELLED);
   }
 
   /**
@@ -473,26 +471,30 @@ public final class ChangeRequestService {
     } catch (UnableToExecuteStatementException e) {
       throw uniqueViolation(e) ? notOverridden(request) : e;
     }
-    ChangeRequest result = ChangeApplyService.approveAndApply(id, revision.getRevisionNumber());
+    return UnitOfWork.run(
+        () -> publishOverridden(request, revision.getRevisionNumber(), override, admin));
+  }
+
+  // The review task's close commits with the change it publishes.
+  private static ChangeRequest publishOverridden(
+      ChangeRequest request, int revisionNumber, OverrideChangeRequest override, String admin) {
+    ChangeRequest result = ChangeApplyService.approveAndApply(request.getId(), revisionNumber);
     UUID taskId = request.getTaskId();
-    // A change that conflicts with the current asset is not published; the request stays open
-    // with its conflicts, so its review task stays open too.
-    boolean published = result.getStatus() == ChangeRequestStatus.APPLIED;
-    PostCommitActionQueue.runOrDefer(
-        () -> {
-          if (published) {
-            // Recorded before the task closes: closing it ends the run and its waiting task.
-            ApprovalOutcomeRecorder.recordOverride(taskId, admin);
-            ChangeRequestTasks.closeTask(
-                taskId,
-                "Published by %s without review: %s".formatted(admin, override.getReason()));
-          } else {
-            ChangeRequestTasks.comment(
-                taskId,
-                "%s tried to publish this change without review, but it conflicts with the current version: %s"
-                    .formatted(admin, result.getStatusReason()));
-          }
-        });
+    if (result.getStatus() == ChangeRequestStatus.APPLIED) {
+      ChangeRequestTasks.closeOverriddenTask(
+          taskId,
+          "Published by %s without review: %s".formatted(admin, override.getReason()),
+          admin);
+    } else {
+      // A change that conflicts with the current asset is not published; the request stays open
+      // with its conflicts, so its review task stays open too.
+      PostCommitActionQueue.runOrDefer(
+          () ->
+              ChangeRequestTasks.comment(
+                  taskId,
+                  "%s tried to publish this change without review, but it conflicts with the current version: %s"
+                      .formatted(admin, result.getStatusReason())));
+    }
     return result;
   }
 
@@ -726,10 +728,7 @@ public final class ChangeRequestService {
     ChangeRequest ended =
         finishLocked(request, request.getActiveRevisionNumber(), ending, reason, null);
     if (ending == ChangeRequestStatus.APPLIED) {
-      PostCommitActionQueue.runOrDefer(
-          () ->
-              ChangeRequestTasks.closeTask(
-                  taskId, reason, WorkflowInstance.WorkflowStatus.FINISHED));
+      ChangeRequestTasks.closeTask(taskId, reason, WorkflowInstance.WorkflowStatus.FINISHED);
     }
     return ended;
   }
@@ -833,24 +832,18 @@ public final class ChangeRequestService {
       if (!isOpen(locked)) {
         RegistryReviewNotes.clearHeld(locked);
       }
-      closeTaskAfterCommit(locked, status, reason);
+      closeReviewTask(locked, status, reason);
     }
     return locked;
   }
 
-  private static void closeTaskAfterCommit(
+  private static void closeReviewTask(
       ChangeRequest request, ChangeRequestStatus status, String reason) {
     UUID taskId = request.getTaskId();
     if (status == ChangeRequestStatus.WITHDRAWN || status == ChangeRequestStatus.CANCELLED) {
-      PostCommitActionQueue.runOrDefer(
-          () ->
-              ChangeRequestTasks.closeTask(
-                  taskId, reason, WorkflowInstance.WorkflowStatus.CANCELLED));
+      ChangeRequestTasks.closeTask(taskId, reason, WorkflowInstance.WorkflowStatus.CANCELLED);
     } else if (status == ChangeRequestStatus.SUPERSEDED) {
-      PostCommitActionQueue.runOrDefer(
-          () ->
-              ChangeRequestTasks.closeTask(
-                  taskId, reason, WorkflowInstance.WorkflowStatus.SUPERSEDED));
+      ChangeRequestTasks.closeTask(taskId, reason, WorkflowInstance.WorkflowStatus.SUPERSEDED);
     }
   }
 
@@ -872,17 +865,13 @@ public final class ChangeRequestService {
     // Off the request thread, the review task of a superseded revision is closed and then delivery
     // starts the review workflow up to its new task; the recovery scheduler retries any delivery
     // that does not complete.
-    PostCommitActionQueue.runOrDefer(
-        () ->
-            AsyncService.getInstance()
-                .execute(
-                    () -> {
-                      ChangeRequestTasks.closeTask(
-                          supersededTask,
-                          "Superseded by revision %d".formatted(revision),
-                          WorkflowInstance.WorkflowStatus.SUPERSEDED);
-                      ChangeRequestDelivery.deliver(id);
-                    }));
+    if (supersededTask == null) {
+      PostCommitActionQueue.runOrDefer(
+          () -> AsyncService.getInstance().execute(() -> ChangeRequestDelivery.deliver(id)));
+    } else {
+      ChangeRequestTasks.closeTaskThenDeliver(
+          supersededTask, "Superseded by revision %d".formatted(revision), id);
+    }
     return request;
   }
 

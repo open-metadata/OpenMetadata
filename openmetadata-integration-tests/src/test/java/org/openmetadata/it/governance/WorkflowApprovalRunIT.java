@@ -291,9 +291,7 @@ class WorkflowApprovalRunIT {
         HttpMethod.POST,
         "%s/%s/redeploy".formatted(BASE_PATH, workflow.path("id").asText()));
 
-    final Task closed =
-        MAPPER.readValue(request(client, HttpMethod.GET, "/v1/tasks/" + task.getId()), Task.class);
-    assertEquals(TaskEntityStatus.Cancelled, closed.getStatus(), "the run's open task");
+    awaitClosed(client, tag);
     final JsonNode run =
         StreamSupport.stream(workflowRuns(client, workflowName).spliterator(), false)
             .filter(candidate -> runId.equals(candidate.path("id").asText()))
@@ -382,9 +380,7 @@ class WorkflowApprovalRunIT {
       redeploy.get(1, TimeUnit.MINUTES);
     }
 
-    assertEquals(
-        List.of(TaskEntityStatus.Cancelled.value()),
-        taskStatusesAbout(client, tag.getFullyQualifiedName()));
+    awaitClosed(client, tag);
   }
 
   /** A run that starts on the version a redeploy is deleting saves nothing, its task included. */
@@ -820,6 +816,16 @@ class WorkflowApprovalRunIT {
                 "fields",
                 "assignees,about"))
         .getData();
+  }
+
+  // A follow-up of the redeploy closes the tasks of the runs it ended, just after it commits.
+  private static void awaitClosed(OpenMetadataClient client, Tag tag) {
+    await("the ended run's task is closed")
+        .atMost(TASK_TIMEOUT)
+        .pollInterval(Duration.ofMillis(200))
+        .until(
+            () -> taskStatusesAbout(client, tag.getFullyQualifiedName()),
+            List.of(TaskEntityStatus.Cancelled.value())::equals);
   }
 
   private static List<String> taskStatusesAbout(OpenMetadataClient client, String entityFqn)

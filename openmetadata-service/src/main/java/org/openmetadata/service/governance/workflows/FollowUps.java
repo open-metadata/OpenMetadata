@@ -29,6 +29,7 @@ import org.flowable.job.api.Job;
 import org.flowable.job.service.JobService;
 import org.flowable.job.service.impl.persistence.entity.JobEntity;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.governance.approval.ChangeRequestTasks;
 import org.openmetadata.service.jdbi3.UnitOfWork;
 
 /**
@@ -96,6 +97,10 @@ public final class FollowUps {
         later ->
             RunEnding.forCurrentEngine()
                 .endLater(JsonUtils.readValue(later, RunEnding.Later.class)));
+    register(WorkflowTaskCloser.FOLLOW_UP, WorkflowTaskCloser::closeLater);
+    register(WorkflowTaskHooks.FOLLOW_UP, WorkflowTaskHooks::endRunLater);
+    register(LifecycleRestart.FOLLOW_UP, LifecycleRestart::restartLater);
+    register(ChangeRequestTasks.FOLLOW_UP, ChangeRequestTasks::closeLater);
     configuration.setCustomJobHandlers(List.of(new WorkflowFollowUp()));
     configuration.setTypedEventListeners(
         Map.of(
