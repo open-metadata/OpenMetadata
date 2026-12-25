@@ -15,14 +15,15 @@ package org.openmetadata.service.authoring;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.api.feed.CreateInlineReview;
 import org.openmetadata.schema.entity.feed.InlineReviewAnchor;
@@ -30,7 +31,6 @@ import org.openmetadata.schema.entity.feed.InlineReviewKind;
 import org.openmetadata.service.llm.CompletionOptions;
 import org.openmetadata.service.llm.CompletionResult;
 import org.openmetadata.service.llm.LLMCompletionClient;
-import org.openmetadata.service.llm.LLMCompletionException;
 
 class AgentEditorTest {
   private static final String REQUEST = "Make it shorter";
@@ -48,32 +48,38 @@ class AgentEditorTest {
     ScriptedModel model =
         new ScriptedModel("[{\"replacement\": \"take 5 days\", \"reason\": \"Shorter.\"}]");
 
-    AgentEditor.Edit edit = new AgentEditor(model).edit(REQUEST, PASSAGE, "<p>Refunds</p>");
+    CreateInlineReview answer = new AgentEditor(model).edit(REQUEST, PASSAGE, "<p>Refunds</p>");
 
-    assertEquals(new AgentEditor.Edit("take 5 days", "Shorter."), edit);
+    assertEquals(changeTo("take 5 days").withMessage("Shorter."), answer);
   }
 
   @Test
   void theRequestIsTheReasonWhenTheModelGivesNone() {
     ScriptedModel model = new ScriptedModel("[{\"replacement\": \"\"}]");
 
-    AgentEditor.Edit edit = new AgentEditor(model).edit(REQUEST, PASSAGE, "<p>Refunds</p>");
+    CreateInlineReview answer = new AgentEditor(model).edit(REQUEST, PASSAGE, "<p>Refunds</p>");
 
-    assertEquals(new AgentEditor.Edit("", REQUEST), edit);
+    assertEquals(changeTo("").withMessage(REQUEST), answer);
+  }
+
+  record Unchanged(String answer, String message) {}
+
+  static Stream<Unchanged> answersThatChangeNothing() {
+    return Stream.of(
+        new Unchanged("[]", "I have no better words for this."),
+        new Unchanged("[{\"reason\": \"It is fine\"}]", "It is fine"),
+        new Unchanged(
+            "[{\"replacement\": \"take five days\", \"reason\": \"It is fine\"}]", "It is fine"));
   }
 
   @ParameterizedTest
-  @ValueSource(
-      strings = {
-        "[]",
-        "[{\"reason\": \"It is fine\"}]",
-        "[{\"replacement\": \"take five days\", \"reason\": \"It is fine\"}]"
-      })
-  void anAnswerThatChangesNothingIsRefused(String answer) {
-    AgentEditor editor = new AgentEditor(new ScriptedModel(answer));
+  @MethodSource("answersThatChangeNothing")
+  void anAnswerThatChangesNothingIsACommentOnTheSameWords(Unchanged unchanged) {
+    AgentEditor editor = new AgentEditor(new ScriptedModel(unchanged.answer()));
 
-    assertThrows(
-        LLMCompletionException.class, () -> editor.edit(REQUEST, PASSAGE, "<p>Refunds</p>"));
+    CreateInlineReview answer = editor.edit(REQUEST, PASSAGE, "<p>Refunds</p>");
+
+    assertEquals(comment(PASSAGE, unchanged.message()), answer);
   }
 
   @Test
@@ -151,6 +157,10 @@ class AgentEditorTest {
 
   private static List<CreateInlineReview> review(String answer) {
     return new AgentEditor(new ScriptedModel(answer)).review(REQUEST, ARTICLE);
+  }
+
+  private static CreateInlineReview changeTo(String replacement) {
+    return suggestion(PASSAGE.getPrefix(), PASSAGE.getQuote(), PASSAGE.getSuffix(), replacement);
   }
 
   private static CreateInlineReview suggestion(

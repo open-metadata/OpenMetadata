@@ -30,6 +30,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.ContentDraftDAO.DraftRow;
+import org.openmetadata.service.util.DescriptionSanitizer;
 import org.openmetadata.service.util.RestUtil.PutResponse;
 
 /**
@@ -137,6 +138,16 @@ public final class ContentDraftService {
           transaction -> settle(transaction, authored, draft, publishedText));
     }
     return response;
+  }
+
+  /** Settles a draft that holds nothing but the text the entity has now, however it got there. */
+  public void settleIfPublished(String entityType, UUID id, String publishedText) {
+    ContentDraft draft = findDraft(daoCollection, id);
+    if (draft != null
+        && Objects.equals(DescriptionSanitizer.sanitize(draft.getContent()), publishedText)) {
+      daoCollection.useTransaction(
+          transaction -> settle(transaction, AuthoredEntity.of(entityType), draft, publishedText));
+    }
   }
 
   /**

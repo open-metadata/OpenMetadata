@@ -16,7 +16,10 @@ import { EditorContent } from '@tiptap/react';
 import { FC, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EDITOR_OPTIONS } from '../../../../constants/BlockEditor.constants';
-import { formatClientContent } from '../../../../utils/BlockEditorPureUtils';
+import {
+  formatClientContent,
+  stripPendingUploadNodes,
+} from '../../../../utils/BlockEditorPureUtils';
 import {
   formatServerContent,
   setEditorContent,
@@ -122,7 +125,8 @@ const ArticleBody: FC<ArticleBodyProps> = ({
       }),
     ],
     onUpdate: ({ editor: updated }) =>
-      onChange(formatServerContent(updated.getHTML())),
+      // A picture that is still uploading is part of the text once it is there.
+      onChange(formatServerContent(stripPendingUploadNodes(updated.getHTML()))),
     editorProps: {
       ...added,
       attributes: () => ({

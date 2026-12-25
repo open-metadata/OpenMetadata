@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.apache.http.client.HttpResponseException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -83,10 +84,14 @@ class KnowledgePageAgentIT {
   private static final String PUBLISHED = "Refunds take five days.";
   private static final String SUGGESTED =
       "[{\"replacement\": \"5 days\", \"reason\": \"Shorter.\"}]";
+  private static final String REVIEWED =
+      "[{\"quote\": \"Not on holidays\", \"reason\": \"Which ones?\"},"
+          + " {\"quote\": \"five days\", \"replacement\": \"5 days\", \"reason\": \"Shorter.\"}]";
   private static final String DRAFTED =
       "[{\"title\": \"Refund rate\", \"markdown\": \"## Formula\"}]";
   private static final int FORBIDDEN = 403;
   private static final int NOT_FOUND = 404;
+  private static final int UNAVAILABLE = 503;
 
   private final RestClient admin = RestClient.admin();
   private Page article;
@@ -131,19 +136,49 @@ class KnowledgePageAgentIT {
   void whatTheAgentSuggestsFromTheDraftIsNotShownToReaders(TestNamespace ns) throws Exception {
     LLMClientHolder.setForTesting(new ScriptedModel(SUGGESTED));
     InlineReview comment = comment(admin);
-    String draftPath = "v1/contentDrafts/page/" + article.getId();
-    ContentDraft current = admin.get(draftPath, ContentDraft.class);
-    admin.update(
-        draftPath,
-        new SaveContentDraft()
-            .withContent("Refunds take five days. Not on holidays.")
-            .withBase(current.getBase()),
-        ContentDraft.class);
+    saveDraft("Refunds take five days. Not on holidays.");
 
     askAgent(admin, comment);
 
     assertEquals(2, admin.get(path(), List.class).size());
     assertEquals(1, reader(ns).get(path(), List.class).size());
+  }
+
+  @Test
+  void whatTheAgentSaysAboutAWholeDraftIsKeptButNotShownToReaders(TestNamespace ns)
+      throws Exception {
+    LLMClientHolder.setForTesting(new ScriptedModel(REVIEWED));
+    saveDraft("Refunds take five days. Not on holidays.");
+    InlineReview request =
+        admin.create(
+            path(),
+            new CreateInlineReview()
+                .withKind(InlineReviewKind.COMMENT)
+                .withAnchor(new InlineReviewAnchor().withQuote(""))
+                .withMessage("Review this article"),
+            InlineReview.class);
+
+    InlineReview[] answers =
+        admin.create(
+            path() + "/" + request.getId() + "/agentSuggestion", null, InlineReview[].class);
+
+    assertEquals(
+        List.of("Not on holidays", "five days"),
+        Stream.of(answers).map(answer -> answer.getAnchor().getQuote()).toList());
+    assertEquals(3, admin.get(path(), List.class).size());
+    assertEquals(1, reader(ns).get(path(), List.class).size());
+  }
+
+  @Test
+  void aModelThatFailsIsUnavailableAndChangesNothing() throws Exception {
+    LLMClientHolder.setForTesting(new ScriptedModel("not the JSON it was asked for"));
+    InlineReview comment = comment(admin);
+
+    HttpResponseException refused =
+        assertThrows(HttpResponseException.class, () -> askAgent(admin, comment));
+
+    assertEquals(UNAVAILABLE, refused.getStatusCode(), refused.getMessage());
+    assertEquals(1, admin.get(path(), List.class).size());
   }
 
   @Test
@@ -194,6 +229,15 @@ class KnowledgePageAgentIT {
     assertEquals("Refund rate", draft.getTitle());
     assertEquals("## Formula", draft.getMarkdown());
     assertEquals(Set.of(), sourcesOf(draft));
+  }
+
+  private void saveDraft(String content) throws HttpResponseException {
+    String draftPath = "v1/contentDrafts/page/" + article.getId();
+    ContentDraft current = admin.get(draftPath, ContentDraft.class);
+    admin.update(
+        draftPath,
+        new SaveContentDraft().withContent(content).withBase(current.getBase()),
+        ContentDraft.class);
   }
 
   private ArticleDraft draft(RestClient author, String brief) throws HttpResponseException {

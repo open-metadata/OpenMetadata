@@ -1,9 +1,9 @@
 # Article text is drafted and reviewed beside the article, not inside it
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-24 (initial) · v2 2026-12-25 (publishing needs Create; status is not set by publishing; whole blocks are suggested) · v3 2026-12-25 (readers are not told what the draft says; publishing answers with the draft; 409 for a decided item; comments on the whole text)
+- **Revisions:** v1 2026-12-24 (initial) · v2 2026-12-25 (publishing needs Create; status is not set by publishing; whole blocks are suggested) · v3 2026-12-25 (readers are not told what the draft says; publishing answers with the draft; 409 for a decided item; comments on the whole text) · v4 2026-12-25 (an approved draft is settled; an agent without a change comments)
 - **Deciders:** Sriharsha Chintalapani
-- **Guard:** `KnowledgePageDraftIT`, `KnowledgePageReviewIT`, `KnowledgePageAgentIT`, `ContentDraftServiceTest`, `AgentEditorTest`, `ArticleStatus.browser.test.tsx`, `SuggestedBlocks.browser.test.tsx`
+- **Guard:** `KnowledgePageDraftIT`, `KnowledgePageReviewIT`, `KnowledgePageAgentIT`, `ChangeRequestArticleDraftIT`, `ContentDraftServiceTest`, `AgentEditorTest`, `ArticleStatus.browser.test.tsx`, `SuggestedBlocks.browser.test.tsx`
 - **Related:** ADR:2026-12-24-context-center-content-takes-its-containers-domain
 
 ## Context
@@ -75,3 +75,11 @@ same rule as the draft: only a person who can edit the text gets them.
 - **A suggestion the server does not have yet waits on the device with its own card.** It is sent when the
   connection is back, on the next visit, or before it is accepted. One the server refuses for good stays on
   the page until it is left, so its words can be copied, and is not sent again by itself.
+
+## Amendment (v4, 2026-12-25)
+- **A draft that a workflow holds for approval stays a draft**, and is settled when its text becomes the
+  published text, whoever writes it. What is typed while it waits is not part of the request, so approving
+  that shows the two texts to choose from.
+- **An agent that has nothing to change answers with a comment** on the words it was asked about, with its
+  reason. A model that fails or answers with something unusable is a 503, whose message does not repeat what
+  the provider said.

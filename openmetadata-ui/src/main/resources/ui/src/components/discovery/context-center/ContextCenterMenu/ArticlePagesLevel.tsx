@@ -150,11 +150,25 @@ const ArticlePagesLevel: FC<ArticlePagesLevelProps> = ({
   const { t } = useTranslation();
   const level = usePageLevel(scope, context.activeChain, holdsFolders);
 
+  if (level.hasFailed) {
+    return (
+      <MenuTreeItem
+        isLink
+        id={`${levelKey}:failed`}
+        key="failed"
+        label={t('message.menu-level-failed')}
+        testId="menu-tree-failed"
+        onAction={level.onRetry}
+      />
+    );
+  }
+
   if (level.isLoading || level.folders.length + level.articles.length === 0) {
     return (
       <MenuTreeItem
         isMuted
         id={`${levelKey}:note`}
+        key="note"
         label={
           level.isLoading
             ? t('label.loading')

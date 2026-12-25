@@ -48,6 +48,7 @@ interface ArticleDocumentProps {
   canPublish: boolean;
   /** Also what lets someone bring the article back. */
   canDelete: boolean;
+  canRestore: boolean;
   onArticleChange: ArticleChange;
   onPublish: () => void;
   onRestored: () => void;
@@ -65,6 +66,7 @@ const ArticleDocument: FC<ArticleDocumentProps> = ({
   canEditTitle,
   canPublish,
   canDelete,
+  canRestore,
   onArticleChange,
   onPublish,
   onRestored,
@@ -169,7 +171,7 @@ const ArticleDocument: FC<ArticleDocumentProps> = ({
             canEditStatus={canEditStatus}
             canEditTitle={canEditTitle}
             canPublish={canPublish}
-            canRestore={canDelete}
+            canRestore={canRestore}
             editor={editor}
             history={history}
             isMaximized={isMaximized}

@@ -18,7 +18,12 @@ import {
   SaveContentDraft,
 } from '../../../../generated/api/data/saveContentDraft';
 import { ContentDraft } from '../../../../generated/type/contentDraft';
-import { DraftServer, DraftSnapshot, LocalTextStore } from './draftSync.types';
+import {
+  DraftSaveState,
+  DraftServer,
+  DraftSnapshot,
+  LocalTextStore,
+} from './draftSync.types';
 
 const SAVE_AFTER_PAUSE_MS = 800;
 const SAVE_AT_LEAST_EVERY_MS = 3000;
@@ -31,6 +36,18 @@ const isRefused = (error: unknown) =>
   [HttpStatusCode.Forbidden, HttpStatusCode.NotFound].includes(
     (error as AxiosError).response?.status ?? 0
   );
+
+/** Only a request that got no answer is a lost connection. */
+const getUnsentState = (error: unknown): DraftSaveState => {
+  let state: DraftSaveState = 'offline';
+  if (isRefused(error)) {
+    state = 'refused';
+  } else if ((error as AxiosError).response) {
+    state = 'failed';
+  }
+
+  return state;
+};
 
 /** Someone else already accepted or rejected what came with the text; the text itself is fine. */
 export const isAlreadyDecided = (error: unknown) =>
@@ -255,6 +272,8 @@ export class DraftSync {
     }
     const content = this.content;
     if (!isForced && content === this.sentContent) {
+      // Typed and taken back: a copy left here would come back later as somebody's other edit.
+      this.local.remove(this.entityId);
       this.update({ saveState: 'saved' });
 
       return;
@@ -292,8 +311,7 @@ export class DraftSync {
         this.saveSoon();
       }
     } else if (!isRefusedAsOutdated(error)) {
-      const unsentState = isRefused(error) ? 'refused' : 'offline';
-      this.update({ saveState: isSent ? 'saved' : unsentState });
+      this.update({ saveState: isSent ? 'saved' : getUnsentState(error) });
     } else if (isSent) {
       this.replaceText(await this.server.load());
     } else {

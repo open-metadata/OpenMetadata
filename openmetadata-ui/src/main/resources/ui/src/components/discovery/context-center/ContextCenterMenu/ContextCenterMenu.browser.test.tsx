@@ -214,6 +214,26 @@ describe('Context Center menu trees', suiteTimeout(90_000), () => {
     await expect.element(row('menu-page-Folder 9')).not.toBeInTheDocument();
   });
 
+  test('a level that could not be loaded says so and loads when asked again', async () => {
+    await openMenu({ pages: [policies, creditRisk] });
+    worker.use(
+      http.get(
+        '/api/v1/contextCenter/pages/search/hierarchy',
+        () => HttpResponse.json({ code: 500 }, { status: 500 }),
+        { once: true }
+      )
+    );
+    await expand('menu-page-Policies');
+    const failed = row('menu-tree-failed');
+
+    await expect.element(failed).toHaveTextContent('Try again');
+
+    await userEvent.click(failed);
+
+    await expect.element(row('menu-page-Credit risk')).toBeVisible();
+    await expect.element(failed).not.toBeInTheDocument();
+  });
+
   test('+ on a folder offers an article or a folder inside it', async () => {
     const { server } = await openMenu({ pages: [policies, creditRisk] });
 
@@ -230,6 +250,8 @@ describe('Context Center menu trees', suiteTimeout(90_000), () => {
 
     await expect.poll(() => server.creates.length).toBe(1);
     expect(server.creates[0]).toMatchObject({
+      // Its name is part of addresses, so what was typed is not used for it.
+      name: expect.stringMatching(/^Folder_\w+$/),
       displayName: 'Lending',
       pageType: PageType.FOLDER,
       parent: { id: policies.id, type: 'page' },

@@ -152,6 +152,17 @@ class KnowledgePageArchiveIT {
   }
 
   @Test
+  void savingAnArchivedSubArticleDoesNotRestoreItOnItsOwn() {
+    archive(guide);
+    CreatePage again = article(section.getName()).withParent(chapter.getEntityReference());
+
+    assertRefused(() -> admin.update(PAGES, again, Page.class));
+
+    assertEquals(
+        Set.of(guide.getId(), chapter.getId(), section.getId()), listed("&include=deleted"));
+  }
+
+  @Test
   void aDeleteThatDoesNotSayStaysPermanent() {
     delete(section, "");
 

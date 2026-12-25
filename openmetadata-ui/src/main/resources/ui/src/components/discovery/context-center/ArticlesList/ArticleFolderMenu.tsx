@@ -11,20 +11,15 @@
  *  limitations under the License.
  */
 import { Dropdown, Typography } from '@openmetadata/ui-core-components';
-import { useQuery } from '@tanstack/react-query';
-import { FC } from 'react';
+import { FC, UIEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  KnowledgePage,
-  PageType,
-} from '../../../../interface/knowledge-center.interface';
-import { getListKnowledgePages } from '../../../../rest/knowledgeCenterAPI';
-import { CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY } from '../../../../utils/ContextCenterQueryKeys';
+import { KnowledgePage } from '../../../../interface/knowledge-center.interface';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
+import { useArticleFolders } from './useArticleFolders';
 
 const TOP_LEVEL = 'top-level';
 const SET_DOMAIN = 'set-domain';
-const MAX_FOLDERS = 100;
+const LOAD_MORE_WITHIN_PX = 80;
 
 interface ArticleFolderMenuProps {
   /** Nothing is given for the top level, outside every folder. */
@@ -40,23 +35,19 @@ const ArticleFolderMenu: FC<ArticleFolderMenuProps> = ({
   onSetDomain,
 }) => {
   const { t } = useTranslation();
-  const { data: folders = [], isLoading } = useQuery({
-    queryKey: [...CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY, 'folders'],
-    queryFn: async () => {
-      const { data } = await getListKnowledgePages({
-        pageType: PageType.FOLDER,
-        limit: MAX_FOLDERS,
-      });
+  const { folders, isLoading, loadMore } = useArticleFolders();
 
-      return data;
-    },
-  });
+  const handleScroll = ({ currentTarget }: UIEvent<HTMLElement>) => {
+    const { clientHeight, scrollHeight, scrollTop } = currentTarget;
+    if (scrollHeight - scrollTop - clientHeight < LOAD_MORE_WITHIN_PX) {
+      loadMore();
+    }
+  };
 
   return (
-    <>
+    <div className="tw:max-h-60 tw:overflow-y-auto" onScroll={handleScroll}>
       <Dropdown.Menu
         aria-label={t('label.set-domain-or-folder')}
-        className="tw:max-h-60 tw:overflow-y-auto"
         selectionMode="none"
         onAction={(key) =>
           key === SET_DOMAIN
@@ -94,7 +85,7 @@ const ArticleFolderMenu: FC<ArticleFolderMenuProps> = ({
           {t('label.loading')}
         </Typography>
       )}
-    </>
+    </div>
   );
 };
 

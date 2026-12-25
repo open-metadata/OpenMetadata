@@ -11,6 +11,8 @@
  *  limitations under the License.
  */
 
+import { getEncodedFqn } from '../../../../utils/StringUtils';
+import { getDerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
 import { AxiosError } from 'axios';
 import { compare } from 'fast-json-patch';
 import { debounce } from 'lodash';
@@ -60,6 +62,7 @@ export const useArticle = ({
   const [title, setTitle] = useState('');
   const [isMissing, setIsMissing] = useState(false);
   const {
+    permissions,
     isLoading: isPermissionLoading,
     error: permissionError,
     hasViewAccess,
@@ -76,7 +79,7 @@ export const useArticle = ({
     let isCurrent = true;
     const load = async () => {
       try {
-        const page = await getKnowledgePageByFqn(fqn, READ);
+        const page = await getKnowledgePageByFqn(getEncodedFqn(fqn), READ);
         if (!isCurrent) {
           return;
         }
@@ -107,7 +110,7 @@ export const useArticle = ({
 
   const reload = useCallback(async () => {
     try {
-      setArticle(await getKnowledgePageByFqn(fqn, READ));
+      setArticle(await getKnowledgePageByFqn(getEncodedFqn(fqn), READ));
     } catch (error) {
       showErrorToast(error as AxiosError);
     }
@@ -171,5 +174,7 @@ export const useArticle = ({
     canEditStatus: canEditAll,
     canEditTitle: canEditDisplayName,
     canDelete,
+    // An archived article can be edited by nobody, so its restore asks for the right itself.
+    canRestore: getDerivedPermissionFlags(permissions, false).canEditAll,
   };
 };

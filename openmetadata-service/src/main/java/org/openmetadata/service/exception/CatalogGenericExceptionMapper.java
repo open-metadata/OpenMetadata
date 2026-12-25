@@ -37,6 +37,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.core.statement.UnableToExecuteStatementException;
 import org.openmetadata.sdk.exception.WebServiceException;
+import org.openmetadata.service.llm.LLMCompletionException;
 import org.openmetadata.service.rdf.storage.RdfPolicyFilterUnavailableException;
 import org.openmetadata.service.resources.rdf.AgentSparqlTransport;
 import org.openmetadata.service.rules.RuleValidationException;
@@ -47,6 +48,9 @@ import org.slf4j.LoggerFactory;
 
 @Slf4j
 public class CatalogGenericExceptionMapper implements ExceptionMapper<Throwable> {
+  private static final String NO_MODEL_ANSWER =
+      "The AI model gave no usable answer. Try again later.";
+
   @Context private UriInfo uriInfo;
 
   @Override
@@ -90,6 +94,11 @@ public class CatalogGenericExceptionMapper implements ExceptionMapper<Throwable>
       return getResponse(UNAUTHORIZED, ex.getLocalizedMessage());
     } else if (ex instanceof AuthorizationException) {
       return getResponse(FORBIDDEN, ex.getLocalizedMessage());
+    } else if (ex instanceof LLMCompletionException) {
+      // Its message can repeat the provider's answer, which names the account, so only the log has
+      // it.
+      LOG.warn("The AI model gave no usable answer", ex);
+      return getResponse(Response.Status.SERVICE_UNAVAILABLE, NO_MODEL_ANSWER);
     } else if (ex instanceof WebServiceException webServiceException) {
       final Response response = webServiceException.getResponse();
       Family family = response.getStatusInfo().getFamily();

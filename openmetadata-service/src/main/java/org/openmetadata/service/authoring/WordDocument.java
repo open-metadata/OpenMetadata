@@ -17,6 +17,7 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.math.BigInteger;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -40,6 +41,10 @@ import org.openmetadata.schema.api.data.ImportedArticle;
 public final class WordDocument {
   private static final int MAX_SIZE = 20 * 1024 * 1024;
   private static final int DEEPEST_HEADING = 3;
+
+  /** Word has nine list levels. A file can name any number, and each one becomes an element. */
+  private static final int DEEPEST_LIST_LEVEL = 8;
+
   private static final Pattern HEADING = Pattern.compile("heading (\\d)");
   private static final String TITLE = "title";
   private static final String BULLET = "bullet";
@@ -95,12 +100,16 @@ public final class WordDocument {
       int level = Math.min(Integer.parseInt(heading.group(1)) + 1, DEEPEST_HEADING);
       content.appendChild(words(paragraph, new Element("h" + level)));
     } else if (paragraph.getNumID() != null) {
-      int depth = paragraph.getNumIlvl() == null ? 0 : paragraph.getNumIlvl().intValue();
       boolean isOrdered = !BULLET.equals(paragraph.getNumFmt());
-      lists.add(depth, isOrdered, words(paragraph, new Element("p")));
+      lists.add(listLevelOf(paragraph), isOrdered, words(paragraph, new Element("p")));
     } else {
       addText(words(paragraph, new Element("p")));
     }
+  }
+
+  private static int listLevelOf(XWPFParagraph paragraph) {
+    BigInteger level = paragraph.getNumIlvl();
+    return level == null ? 0 : Math.clamp(level.longValue(), 0, DEEPEST_LIST_LEVEL);
   }
 
   private void addText(Element text) {

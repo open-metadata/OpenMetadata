@@ -1,9 +1,9 @@
 # Articles are archived before they are deleted for good
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-25 (initial)
+- **Revisions:** v1 2026-12-25 (initial) · v2 2026-12-25 (every way to restore; extraction resumes)
 - **Deciders:** Sriharsha Chintalapani
-- **Guard:** `KnowledgePageArchiveIT`
+- **Guard:** `KnowledgePageArchiveIT`, `ContextMemoryExtractionRequestIT`
 - **Related:** ADR:2026-12-24-article-text-is-drafted-and-reviewed-beside-the-article
 
 ## Context
@@ -26,3 +26,10 @@ archive instead, where it can be restored or deleted for good, as documents alre
 ## Consequences
 A caller that already sent `hardDelete=false` now archives. The 2.2.0 migration gives stored pages
 `deleted: false`, because MySQL's generated column is null without it and lists filter on that column.
+
+## Amendment (v2, 2026-12-25)
+- **A `PUT` of an archived sub-article is a restore**, so it is refused too while the article above it stays
+  archived.
+- **Restoring an article queues the extraction it was waiting for**, which archiving had cancelled.
+- **The page offers Restore and Undo to people with `EditAll`**, which the server asks for, not to everyone
+  who may delete.

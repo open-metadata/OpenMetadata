@@ -66,6 +66,25 @@ describe('useArticleBulkActions', () => {
     expect(result.current.isApplying).toBe(false);
   });
 
+  it('moves a sub-article with the article above it and not out of it', async () => {
+    const { onChanged, result } = renderActions(
+      [page('old.guide'), page('old.guide.chapter'), page('old.guidebook')],
+      'old'
+    );
+
+    await act(() => result.current.move(page('new')));
+
+    expect(mockPatch.mock.calls.map(([id]) => id)).toEqual([
+      'old.guide',
+      'old.guidebook',
+    ]);
+    expect(onChanged).toHaveBeenCalledWith([
+      'old.guide',
+      'old.guide.chapter',
+      'old.guidebook',
+    ]);
+  });
+
   it('keeps moved articles in a list that is not of one folder', async () => {
     const { onChanged, result } = renderActions([page('a')]);
 

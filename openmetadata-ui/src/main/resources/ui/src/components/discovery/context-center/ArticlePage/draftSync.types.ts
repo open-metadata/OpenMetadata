@@ -20,6 +20,8 @@ export type DraftSaveState =
   | 'offline'
   /** The server answered that it does not take the text: the article is gone, or closed to them. */
   | 'refused'
+  /** The server answered, but not with a saved text. */
+  | 'failed'
   | 'conflict';
 
 /** Text kept on this device until the server has it, with the state it was typed on. */

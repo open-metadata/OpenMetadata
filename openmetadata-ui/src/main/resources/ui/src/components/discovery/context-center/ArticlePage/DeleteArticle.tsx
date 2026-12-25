@@ -39,7 +39,7 @@ const DeleteArticle: FC<DeleteArticleProps> = ({ article, onClose }) => {
   const navigate = useNavigate();
   const [isDeleting, setIsDeleting] = useState(false);
   const { fullyQualifiedName: parent } = article;
-  const { data: subArticleCount = 0 } = useQuery({
+  const { data: subArticleCount = 0, isLoading: isCounting } = useQuery({
     queryKey: [...CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY, 'count', parent],
     queryFn: () => getArticleCount({ parent }),
   });
@@ -103,7 +103,7 @@ const DeleteArticle: FC<DeleteArticleProps> = ({ article, onClose }) => {
         </button>
         <button
           className={ARTICLE_BUTTON.remove}
-          disabled={isDeleting}
+          disabled={isCounting || isDeleting}
           type="button"
           onClick={remove}>
           {t('label.delete')}

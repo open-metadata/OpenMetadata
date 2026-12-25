@@ -159,6 +159,18 @@ const DocumentFolderLevel: FC<DocumentFolderLevelProps> = ({
   const level = useDocumentFolderLevel(parentFolder?.id, activeFile);
   const levelKey = parentFolder ? getKeyOfFolder(parentFolder) : 'documents';
 
+  if (level.hasFailed) {
+    return (
+      <MenuTreeItem
+        isLink
+        id={`${levelKey}:failed`}
+        label={t('message.menu-level-failed')}
+        testId="menu-tree-failed"
+        onAction={level.onRetry}
+      />
+    );
+  }
+
   if (level.isLoading || level.folders.length + level.files.length === 0) {
     return (
       <LevelNote

@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { stripPendingUploadNodes } from '../../../../utils/BlockEditorPureUtils';
 import { EditorContent } from '@tiptap/react';
 import { FC, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -103,7 +104,7 @@ const NewBlockEditor: FC<NewBlockEditorProps> = ({
       }
     },
     onUpdate: ({ editor: { state } }) => {
-      const written = storeBlocks(state.doc);
+      const written = stripPendingUploadNodes(storeBlocks(state.doc));
       setIsEmpty(!written);
       setIsBlank(!written && state.doc.childCount === 1);
       changeRef.current(written);

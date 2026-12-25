@@ -22,6 +22,7 @@ import {
 import { useContextCenterMenuStore } from '../hooks/useContextCenterMenuStore';
 import { KnowledgePage } from '../interface/knowledge-center.interface';
 import { getContentDraft } from '../rest/contentDraftAPI';
+import { getInlineReviews } from '../rest/inlineReviewAPI';
 import {
   deleteKnowledgePage,
   getKnowledgePageByFqn,
@@ -47,6 +48,7 @@ export const isUntouchedArticle = (page: KnowledgePage): boolean =>
     page.children,
     page.reviewers,
     page.dataProducts,
+    page.certification,
   ].every(isEmpty);
 
 /** What was typed on this device and may not have reached the server yet. */
@@ -77,13 +79,19 @@ export const removeArticleIfUntouched = async ({
   }
 
   try {
-    const [page, draft] = await Promise.all([
+    const [page, draft, reviews] = await Promise.all([
       getKnowledgePageByFqn(getEncodedFqn(fqn), {
-        fields: 'tags,relatedEntities,children,reviewers,dataProducts',
+        fields:
+          'tags,relatedEntities,children,reviewers,dataProducts,certification',
       }),
       getContentDraft(EntityType.KNOWLEDGE_PAGE, id),
+      getInlineReviews(EntityType.KNOWLEDGE_PAGE, id),
     ]);
-    if (isUntouchedArticle(page) && hasNoText({ description: draft.content })) {
+    if (
+      isUntouchedArticle(page) &&
+      hasNoText({ description: draft.content }) &&
+      isEmpty(reviews)
+    ) {
       await deleteKnowledgePage(id, false, true);
       removeFromKnowledgeCenterRecentViewed(id);
       refreshArticleCountAndMenu();

@@ -13,7 +13,7 @@
 
 import type { Editor } from '@tiptap/core';
 import { AxiosError } from 'axios';
-import { difference, partition, without } from 'lodash';
+import { difference, partition, uniqBy, without } from 'lodash';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EntityType } from '../../../../enums/entity.enum';
@@ -134,8 +134,14 @@ export const useArticleReviews = (
 
   useEffect(() => {
     let isCurrent = true;
+    setReviews([]);
     getInlineReviews(TYPE, articleId)
-      .then((loaded) => isCurrent && setReviews(loaded))
+      .then(
+        (loaded) =>
+          // One added while they were read may not be among them.
+          isCurrent &&
+          setReviews((added) => uniqBy([...loaded, ...added], 'id'))
+      )
       .catch((error) => showErrorToast(error as AxiosError));
 
     return () => {
