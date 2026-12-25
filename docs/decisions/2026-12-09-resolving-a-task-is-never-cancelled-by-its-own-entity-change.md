@@ -32,7 +32,7 @@
   (`aPriorApprovalAReviewerDecidedSinceItWasListedKeepsItsRun`); `WorkflowCommandTransactionIT`
   (`anApproveRacingANewerRunsSupersedeEndsWithOneOutcome`,
   `anApproveRacingAnAdminTerminateEndsWithOneOutcome`,
-  `anEditDuringAnApproveWaitsForItAndLeavesTheApprovalDecided`);
+  `anEditDuringAnApproveIsWrittenAtOnceAndLeavesTheApprovalDecided`);
   `AIRegistryApprovalIT.laterAutomaticEventSupersedesOnlyItsEarlierReview`
 - **Related:** #40150; ADR:2026-11-17-closing-a-workflow-task-ends-only-the-process-holding-it;
   ADR:2026-10-13-a-memory-conflict-opens-a-review-task-and-approving-it-supersedes-the-disputed-memory

@@ -1,7 +1,7 @@
 # A workflow redeploy closes the tasks of the runs it ends
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-18 (initial); v2 2026-12-22 (tasks closed after the deploy; decided tasks kept; held edits redelivered); v3 2026-12-22 (the runs to end are read from the list the delete goes through); v4 2026-12-24 (delete and deploy commit in one transaction, with the workflow's versions locked first)
+- **Revisions:** v1 2026-12-18 (initial); v2 2026-12-22 (tasks closed after the deploy; decided tasks kept; held edits redelivered); v3 2026-12-22 (the runs to end are read from the list the delete goes through); v4 2026-12-24 (delete and deploy commit in one transaction, with the workflow's versions locked first); v5 2026-12-25 (the tasks are closed by a follow-up job, after the request answers)
 - **Deciders:** Governance workflows team
 - **Guard:** `WorkflowApprovalRunIT.redeployCancelsTheRunAndClosesItsOpenTask`, `WorkflowApprovalRunIT.redeployHandsAHeldEditToANewReview`, `WorkflowApprovalRunIT.aRedeployEndsARunThatIsStarting`, `WorkflowApprovalRunIT.aRunThatStartsDuringARedeployLeavesNoTask`, `WorkflowApprovalRunIT.aRedeployThatFailsKeepsTheRunAndItsTask`, `WorkflowTaskCloserTest`
 - **Related:** #40982, #40983
@@ -88,3 +88,15 @@ without its run. The redeploy uses the same transaction, which replaces most of 
 - Gone with v3: `CreateTask.registerOnRollback`, since a step that rolls back takes its task with it,
   and handing the reviews back when the deploy fails, since their runs are then still open.
 - Kept from v3: the drain of old versions after an ordinary edit deletes no process and no job of one.
+
+## Amendment v5 (2026-12-25): the tasks are closed by a follow-up job
+Closing the tasks and handing the held edits back "once the transaction commits, before the request
+answers" was work kept in memory: a server that stopped in between left the tasks open with no run
+behind them. Both are now a follow-up job written in the redeploy's own transaction
+(ADR:2026-12-25-a-workflow-step-writes-the-database-or-calls-out-never-both-under-a-lock).
+
+- The request answers when the redeploy has committed. The tasks close moments later, so a client
+  that reads them right after the answer can still find one open.
+- A reviewer who resolves such a task in between decides it directly, since its run is gone, and the
+  job leaves a decided task as it is.
+- A job that keeps failing ends as a dead letter an admin can see and retry.

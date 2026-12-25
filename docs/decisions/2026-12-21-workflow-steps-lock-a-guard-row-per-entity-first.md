@@ -1,7 +1,7 @@
 # Workflow steps lock a guard row per entity first
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-21 (initial)
+- **Revisions:** v1 2026-12-21 (initial) · v2 2026-12-25 (what is read before the lock is read again after it; outside steps take none)
 - **Deciders:** OpenMetadata maintainers
 - **Guard:** `LockPlanTest`, `JobsLockTheirSubjectFirstTest`, `RunDeletesUseTheirIndexTest`,
   `WorkflowInstanceTerminatorTest`, `WorkflowLayersArchTest`, `DerivedTaskAssigneesIT`,
@@ -86,3 +86,17 @@ shared write path of all of them, and leaves every future write path to keep the
 - Rejected: locking the entity row first on every write (above); advisory locks (MySQL's
   `GET_LOCK` belongs to the session, and InnoDB's deadlock detection does not see it); closing
   tasks in a background job instead of inline (the user would see the close late).
+
+## Amendment v2 (2026-12-25): lock, then read, then write
+Waiting for a lock makes whatever was read before it old. Every holder now reads after it holds:
+
+- A job finds its entity in the variables of its run, so it has loaded the run before it can lock.
+  Once it holds the guard row it drops the run and its variables from the engine's cache, and the
+  step reads them again. A job whose run ended while it waited does nothing.
+- Work on a run's open tasks locks their entities, lists the tasks again, and repeats until the list
+  names no new entity. Only then does it lock the tasks, since no entity may be locked after a task.
+- An approval given automatically, when an entity ends up with no reviewers, is checked and written
+  under the task's lock.
+
+An outside step takes no guard row, because it holds no lock while it calls another system
+(ADR:2026-12-25-a-workflow-step-writes-the-database-or-calls-out-never-both-under-a-lock).
