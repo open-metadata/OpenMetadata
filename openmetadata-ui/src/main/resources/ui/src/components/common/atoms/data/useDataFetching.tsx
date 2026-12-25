@@ -21,7 +21,7 @@ import {
   SearchResponse,
 } from '../../../../interface/search.interface';
 import { nlqSearch, searchQuery } from '../../../../rest/searchAPI';
-import { domainBuildESQuery } from '../../../../utils/DomainFilterUtils';
+import { domainBuildESQuery } from '../../../../utils/DomainESQueryUtils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
 
 export interface DataFetchingConfig<T, SI extends SearchIndex> {
