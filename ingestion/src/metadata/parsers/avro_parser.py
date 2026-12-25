@@ -245,6 +245,8 @@ def parse_avro_schema(schema: str, cls: type[BaseModel] = FieldModel) -> list[Fi
     """
     try:
         parsed_schema = avroschema.parse(schema)
+        if not isinstance(parsed_schema, RecordSchema):
+            return None
         models = [
             cls(
                 name=parsed_schema.name,
@@ -266,7 +268,7 @@ def parse_avro_schema(schema: str, cls: type[BaseModel] = FieldModel) -> list[Fi
 
 
 def get_avro_fields(
-    parsed_schema: Schema,
+    parsed_schema: RecordSchema,
     cls: type[BaseModel] = FieldModel,
     already_parsed: dict | None = None,
 ) -> list[FieldModel | Column] | None:
@@ -299,7 +301,7 @@ def get_avro_fields(
 
 
 def _get_avro_field_models(
-    parsed_schema: Schema,
+    parsed_schema: RecordSchema,
     cls: type[BaseModel],
     already_parsed: dict,
 ) -> list[FieldModel | Column]:

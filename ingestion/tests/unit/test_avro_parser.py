@@ -844,3 +844,7 @@ class AvroParserTests(TestCase):
 
         self.assertIsNotNone(parsed)
         self.assertLess(count_nodes(parsed), 10000)
+
+    def test_non_record_top_level_schema_returns_none(self):
+        self.assertIsNone(parse_avro_schema('{"type": "enum", "name": "Suit", "symbols": ["SPADES"]}'))
+        self.assertIsNone(parse_avro_schema('"string"'))
