@@ -190,7 +190,9 @@ tree-wide when enabling it, and baseline only its suggestion-only violations.
 **No type-aware rules** (ADR:2026-12-23-ui-lint-runs-no-type-aware-rules). `ui / lint` lints only
 the files a pull request changes, and a rule that reads types (`no-floating-promises`,
 `no-deprecated`, …) reports on files that import a change, which no pull request lints. Every
-enabled rule depends only on the file it lints.
+`error`-level rule reads only the file it lints, except that `no-internal-barrel-imports` checks
+whether import targets are folder `index` files; `no-circular-imports` follows the import graph and
+so stays `warn`.
 
 The stock `sonarjs/no-duplicate-string` is `off` because it flags i18n keys (`t('label.…')`) that
 must stay inline; the i18n-aware `openmetadata-i18n/no-duplicate-string` replacement is enforced at

@@ -30,8 +30,12 @@ seeing it.
 
 ## Decision
 1. UI lint enables no rule that needs type information (`parserOptions.project` or
-   `projectService`). Every rule's result depends only on the file it lints, so linting the changed
-   files is the whole check.
+   `projectService`). No `error`-level rule reads another file's types or contents, so linting the
+   changed files is the whole blocking check. The one exception is
+   `openmetadata-imports/no-internal-barrel-imports`, which checks whether an import target is a
+   folder `index`: turning `Foo.ts` into `Foo/index.ts` makes its importers fail on their next edit.
+   A rule that follows other files' contents stays `warn`, as `no-circular-imports` does; raising
+   one to `error` brings back the problem this record avoids.
 2. The fixable backlog of `prefer-optional-chain` and `prefer-regexp-exec` was fixed once, as plain
    code changes; nothing keeps it fixed.
 
