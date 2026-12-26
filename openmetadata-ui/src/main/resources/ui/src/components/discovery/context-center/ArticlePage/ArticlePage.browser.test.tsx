@@ -1168,13 +1168,21 @@ describe(
         ADDRESS,
       ]);
       reviewed.refuseDecisions();
+      const releaseRefusal = reviewed.holdFailures();
+      const removed = body().getByRole('deletion');
       await userEvent.click(body().getByRole('button', { name: 'Accept' }));
 
       await expect.poll(reviewed.getFailedCount).toBe(1);
+      await expect.element(body()).toHaveTextContent('Withhold any address.');
+      await expect.element(removed).not.toBeInTheDocument();
+      await expect
+        .element(change('Withhold any address'))
+        .not.toBeInTheDocument();
+
+      releaseRefusal();
+
+      await expect.element(removed).toHaveTextContent(/^Withhold address$/);
       await expect.element(change('Withhold any address')).toBeVisible();
-      expect(body().getByRole('deletion').element().textContent).toBe(
-        'Withhold address'
-      );
       expect(drafts.saves).toHaveLength(0);
 
       await networkIdle();

@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { Extension } from '@tiptap/core';
+import { Editor, Extension } from '@tiptap/core';
 import type { Node as DocumentNode } from '@tiptap/pm/model';
 import { EditorState, Plugin, PluginKey, Transaction } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
@@ -58,6 +58,8 @@ export const TYPING_ID = 'typing';
 interface ReviewMarksState extends ReviewMarksInput {
   /** The suggestion being typed. */
   typing?: TypedChange;
+  /** Suggestions that are in the text already, while the server still has to store that. */
+  applied: ReadonlySet<string>;
   /** Where each one is now. One whose words were deleted has no place and only keeps its card. */
   ranges: ReadonlyMap<string, TextRange>;
 }
@@ -112,6 +114,17 @@ const placeReviews = (
   }
 
   return placed;
+};
+
+/** Takes the marks of accepted suggestions off their words, or shows them again after a refusal. */
+export const markApplied = (
+  { state, view }: Editor,
+  ids: string[],
+  isApplied: boolean
+) => {
+  const applied = new Set(reviewMarksKey.getState(state)?.applied);
+  ids.forEach((id) => (isApplied ? applied.add(id) : applied.delete(id)));
+  view.dispatch(state.tr.setMeta(reviewMarksKey, { applied }));
 };
 
 /** The new place of every open comment and suggestion that its stored one no longer leads to. */
@@ -277,7 +290,7 @@ const decorate = (
       : []),
     ...(state.isHidden ? [] : reviews).flatMap((review) => {
       const range = state.ranges.get(review.id);
-      if (!range) {
+      if (!range || state.applied.has(review.id)) {
         return [];
       }
       if (addsBlocks(review)) {
@@ -323,6 +336,7 @@ export const ReviewMarks = Extension.create<ReviewMarksOptions>({
             isHidden: false,
             canDecide: false,
             hosts: new Map(),
+            applied: new Set(),
             ranges: new Map(),
           }),
           apply: (transaction, previous) => {
@@ -344,6 +358,12 @@ export const ReviewMarks = Extension.create<ReviewMarksOptions>({
 
             return {
               ...next,
+              // One that is stored is no longer open. Undone later, it has to show again.
+              applied: new Set(
+                next.reviews
+                  .map(({ id }) => id)
+                  .filter((id) => next.applied.has(id))
+              ),
               ranges: placeReviews(next, transaction),
             };
           },

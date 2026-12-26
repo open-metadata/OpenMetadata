@@ -172,6 +172,7 @@ export const serveInlineReviews = (
     http.put(`${path}/decisions`, async ({ request }) => {
       if (decisionRefusal) {
         failedCount += 1;
+        await failure;
 
         return HttpResponse.json(
           { code: decisionRefusal, message: 'Not stored' },

@@ -29,6 +29,7 @@ describe('getSuggestionsInOrder', () => {
       isHidden: false,
       canDecide: true,
       hosts: new Map(),
+      applied: new Set(),
       ranges: new Map([
         ['old', { from: 90, to: 95 }],
         ['new', { from: 10, to: 15 }],

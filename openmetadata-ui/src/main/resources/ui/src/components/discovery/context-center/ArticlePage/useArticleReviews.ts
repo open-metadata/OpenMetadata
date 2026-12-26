@@ -46,7 +46,7 @@ import {
   NOT_TEXT,
   TextRange,
 } from './reviewAnchor.utils';
-import { reviewMarksKey } from './reviewMarks';
+import { markApplied, reviewMarksKey } from './reviewMarks';
 import { getNextSuggestion, getSuggestionsInOrder } from './reviewOrder.utils';
 import {
   addsBlocks,
@@ -305,6 +305,7 @@ export const useArticleReviews = (
       const ids = changes.map(({ id }) => id);
       const placesBefore = acceptedPlaces.copy(ids);
       const replaced = replaceText(editor, changes);
+      markApplied(editor, ids, status === Status.Accepted);
       changes.forEach((change) =>
         acceptedPlaces.add(change.id, {
           range: replaced.places.get(change),
@@ -323,7 +324,10 @@ export const useArticleReviews = (
 
           return result.draft;
         },
-        () => acceptedPlaces.putBack(placesBefore, replaced.revert())
+        () => {
+          acceptedPlaces.putBack(placesBefore, replaced.revert());
+          markApplied(editor, ids, false);
+        }
       );
       replaced.keep();
     },
