@@ -70,6 +70,7 @@ const shardGrep = shardPlan?.grep ? new RegExp(shardPlan.grep) : undefined;
 // test cases on it meanwhile, which the column- and table-level data quality specs create.
 const dedicatedStateTestIgnore = hasDedicatedIngestionLane
   ? [
+      '**/SearchSettings.spec.ts',
       '**/ChangeRequestReviewLifecycle.spec.ts',
       '**/LineageSettings.spec.ts',
       '**/SystemTestDefinitionToggle.spec.ts',
@@ -525,6 +526,7 @@ export default defineConfig({
           {
             name: 'GlobalSettings',
             testMatch: [
+              '**/SearchSettings.spec.ts',
               '**/ChangeRequestReviewLifecycle.spec.ts',
               '**/LineageSettings.spec.ts',
               '**/SystemTestDefinitionToggle.spec.ts',

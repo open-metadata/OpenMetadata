@@ -38,7 +38,10 @@
     },
     {
       "projects": ["GlobalSettings"],
-      "specs": ["playwright/e2e/Flow/LineageSettings.spec.ts"]
+      "specs": [
+        "playwright/e2e/Pages/SearchSettings.spec.ts",
+        "playwright/e2e/Flow/LineageSettings.spec.ts"
+      ]
     },
     {
       "projects": ["IntakeForm"],
@@ -76,6 +79,7 @@
         "playwright/e2e/Features/SearchSeparation/**/*.spec.ts",
         "playwright/e2e/Features/AIMode/GlobalSearch.spec.ts",
         "playwright/e2e/Pages/Explore*.spec.ts",
+        "playwright/e2e/Pages/SearchSettings.spec.ts",
         "playwright/e2e/Pages/SearchIndexApplication.spec.ts",
         "playwright/e2e/Search/*.spec.ts"
       ]
@@ -1028,6 +1032,7 @@
         "playwright/e2e/Pages/DataInsightReportApplication.spec.ts",
         "playwright/e2e/Pages/DataInsightSettings.spec.ts",
         "playwright/e2e/Pages/SearchIndexApplication.spec.ts",
+        "playwright/e2e/Pages/SearchSettings.spec.ts",
         "playwright/e2e/Pages/TestSuite*.spec.ts"
       ]
     },
@@ -1188,6 +1193,7 @@
         "playwright/e2e/Flow/LineageSettings.spec.ts",
         "playwright/e2e/Pages/Policies.spec.ts",
         "playwright/e2e/Pages/ProfilerConfigurationPage.spec.ts",
+        "playwright/e2e/Pages/SearchSettings.spec.ts",
         "playwright/e2e/Pages/TaskFormSettings.spec.ts",
         "playwright/e2e/Pages/OmdURLConfiguration.spec.ts",
         "playwright/e2e/Auth/LoginConfiguration.spec.ts",
@@ -1960,6 +1966,7 @@
         "playwright/e2e/Pages/HealthCheck.spec.ts",
         "playwright/e2e/Pages/Policies.spec.ts",
         "playwright/e2e/Pages/ProfilerConfigurationPage.spec.ts",
+        "playwright/e2e/Pages/SearchSettings.spec.ts",
         "playwright/e2e/Pages/SearchIndexApplication.spec.ts",
         "playwright/e2e/Pages/TaskFormSettings.spec.ts",
         "playwright/e2e/Pages/TestSuite*.spec.ts",
@@ -2068,6 +2075,7 @@
       "specs": [
         "playwright/e2e/Features/DataQuality/TestCaseSoftDeleteRestore.spec.ts",
         "playwright/e2e/Features/TestSuiteMultiPipeline.spec.ts",
+        "playwright/e2e/Pages/SearchSettings.spec.ts",
         "playwright/e2e/Pages/TestSuiteDetailsPage.spec.ts"
       ]
     },
