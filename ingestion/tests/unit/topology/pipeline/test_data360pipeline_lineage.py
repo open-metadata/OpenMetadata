@@ -14,12 +14,17 @@ Test the Salesforce Data 360 pipeline lineage source
 
 import copy
 from unittest.mock import patch
+from uuid import uuid4
 
 import pytest
 
+from metadata.generated.schema.entity.data.database import Database
+from metadata.generated.schema.entity.data.table import Table
 from metadata.generated.schema.metadataIngestion.workflow import (
     OpenMetadataWorkflowConfig,
 )
+from metadata.generated.schema.type.basic import FullyQualifiedEntityName
+from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.pipeline.data360pipeline.exceptions import (
     ResourceNotFoundException,
@@ -158,3 +163,138 @@ class TestSourceEntityResolution:
         )
         with pytest.raises(ResourceNotFoundException, match="SomethingNew"):
             source._get_source_entity(details)
+
+
+def _table(name: str, fqn: str | None = None) -> Table:
+    return Table(
+        id=uuid4(),
+        name=name,
+        columns=[],
+        fullyQualifiedName=FullyQualifiedEntityName(fqn) if fqn else None,
+    )
+
+
+class TestDcObjectTableEntityResolution:
+    def test_an_unknown_suffix_is_a_resolution_failure_not_a_value_error(self):
+        # `get_schema_name` raises ValueError for any name not ending in
+        # dll/dlm/cio. That ValueError used to escape every per-object
+        # `except ResourceNotFoundException` handler in lineage.py and abort the
+        # whole lineage run. It must now surface as a normal resolution failure so
+        # callers keep their skip-one-object-and-continue semantics.
+        source = _build_source()
+        with pytest.raises(ResourceNotFoundException, match="Cannot infer schema"):
+            source._get_dc_object_table_entity(dc_obj_name="weird_source_no_suffix", dataspace_name="ds1")
+
+    def test_a_valid_suffix_resolves_the_table_entity(self):
+        source = _build_source()
+        account = _table("Account_dlm")
+        with patch(
+            "metadata.ingestion.source.pipeline.data360pipeline.lineage.search_table_entities",
+            return_value=[account],
+        ):
+            assert source._get_dc_object_table_entity(dc_obj_name="Account_dlm", dataspace_name="ds1") is account
+
+    def test_a_missing_table_raises_resource_not_found(self):
+        source = _build_source()
+        with (
+            patch(
+                "metadata.ingestion.source.pipeline.data360pipeline.lineage.search_table_entities",
+                return_value=[],
+            ),
+            pytest.raises(ResourceNotFoundException, match="Could not find"),
+        ):
+            source._get_dc_object_table_entity(dc_obj_name="Account_dlm", dataspace_name="ds1")
+
+
+class TestDloToDmoLineageIsolation:
+    def test_one_bad_suffix_mapping_does_not_abort_the_remaining_lineage(self):
+        # Regression: a single DMO mapping whose sourceEntityDeveloperName lacks the
+        # dll/dlm/cio suffix used to raise ValueError out of `_get_dc_object_table_entity`,
+        # escape `get_dlo_dmo_lineage`'s `except ResourceNotFoundException`, and hit the
+        # blanket `except Exception` in `yield_pipeline_bulk_lineage_details`. That dropped
+        # lineage for every remaining DMO table and replaced it with one generic
+        # "Unexpected error while yielding bulk lineage" record. The bad object must be
+        # skipped with a warning and the rest of the run must continue.
+        source = _build_source()
+
+        dmo_one = _table(
+            "Account_dlm",
+            fqn="local_data360.ds1.Data Model Objects.Account_dlm",
+        )
+        dmo_two = _table(
+            "Contact_dlm",
+            fqn="local_data360.ds1.Data Model Objects.Contact_dlm",
+        )
+        database = Database(
+            id=uuid4(),
+            name="ds1",
+            service=EntityReference(id=uuid4(), type="databaseService"),
+        )
+
+        def list_all_entities(entity, params=None, **_):
+            if entity is Database:
+                return [database]
+            return [dmo_one, dmo_two]
+
+        # First DMO has one good (dll-suffixed) source and one bad (no suffix);
+        # the second DMO has only a good source. Both DMOs must yield lineage.
+        dmo_mappings = {
+            "Account_dlm": {
+                "objectSourceTargetMaps": [
+                    {
+                        "sourceEntityDeveloperName": "Account_dll",
+                        "status": "ACTIVE",
+                        "fieldMappings": [],
+                    },
+                    {
+                        "sourceEntityDeveloperName": "weird_source_no_suffix",
+                        "status": "ACTIVE",
+                        "fieldMappings": [],
+                    },
+                ]
+            },
+            "Contact_dlm": {
+                "objectSourceTargetMaps": [
+                    {
+                        "sourceEntityDeveloperName": "Contact_dll",
+                        "status": "ACTIVE",
+                        "fieldMappings": [],
+                    },
+                ]
+            },
+        }
+
+        def fake_get_dmo_mappings(client, dataspace_name, dmo_name, log_warning):
+            return dmo_mappings.get(dmo_name)
+
+        dlo_tables = {
+            "Account_dll": [_table("Account_dll")],
+            "Contact_dll": [_table("Contact_dll")],
+        }
+
+        def fake_search_table_entities(metadata, service_names, database, database_schema, table, **_):
+            return dlo_tables.get(table, [])
+
+        with (
+            patch.object(source.metadata, "list_all_entities", side_effect=list_all_entities),
+            patch(
+                "metadata.ingestion.source.pipeline.data360pipeline.lineage.get_dmo_mappings",
+                side_effect=fake_get_dmo_mappings,
+            ),
+            patch(
+                "metadata.ingestion.source.pipeline.data360pipeline.lineage.search_table_entities",
+                side_effect=fake_search_table_entities,
+            ),
+        ):
+            results = list(source.yield_pipeline_bulk_lineage_details())
+
+        rights = [r for r in results if r.right is not None]
+        lefts = [r for r in results if r.left is not None]
+        # Both good DMO mappings produce lineage edges; the bad-suffix mapping is skipped.
+        assert len(rights) == 2
+        # No generic "Unexpected error while yielding bulk lineage" record remains.
+        assert len(lefts) == 0
+        # The Account edge is yielded before the bad mapping is encountered, proving the
+        # generator did not abort at the first bad object.
+        assert rights[0].right.edge.toEntity.id == dmo_one.id
+        assert rights[1].right.edge.toEntity.id == dmo_two.id
