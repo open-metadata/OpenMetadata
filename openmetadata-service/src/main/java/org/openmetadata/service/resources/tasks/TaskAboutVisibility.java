@@ -1,7 +1,6 @@
 package org.openmetadata.service.resources.tasks;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
-import static org.openmetadata.service.security.DefaultAuthorizer.getSubjectContext;
 
 import jakarta.ws.rs.core.SecurityContext;
 import java.util.ArrayList;
@@ -26,9 +25,11 @@ import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
+import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.security.policyevaluator.RowDecisionGate;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
@@ -42,12 +43,65 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
 public final class TaskAboutVisibility {
   private static final List<MetadataOperation> VIEW_BASIC = List.of(MetadataOperation.VIEW_BASIC);
 
+  interface VisibilityAccess {
+    TaskRepository taskRepository();
+
+    SubjectContext subjectContext(SecurityContext context);
+
+    boolean isActiveRegistryReview(UUID taskId, UUID runId, UUID assetId);
+
+    Map<UUID, List<EntityReference>> aboutEntities(List<Task> tasks);
+
+    ResourceContextInterface aboutContext(EntityReference about);
+
+    boolean rowMayDiffer(SubjectContext subject, String resourceType);
+  }
+
+  private static final VisibilityAccess PRODUCTION_ACCESS =
+      new VisibilityAccess() {
+        @Override
+        public TaskRepository taskRepository() {
+          return (TaskRepository) Entity.getEntityRepository(Entity.TASK);
+        }
+
+        @Override
+        public SubjectContext subjectContext(SecurityContext context) {
+          return DefaultAuthorizer.getSubjectContext(context);
+        }
+
+        @Override
+        public boolean isActiveRegistryReview(UUID taskId, UUID runId, UUID assetId) {
+          return WorkflowHandler.getInstance().isActiveRegistryReview(taskId, runId, assetId);
+        }
+
+        @Override
+        public Map<UUID, List<EntityReference>> aboutEntities(List<Task> tasks) {
+          return loadAboutEntities(tasks);
+        }
+
+        @Override
+        public ResourceContextInterface aboutContext(EntityReference about) {
+          return new ResourceContext<>(about.getType(), about.getId(), null, Include.ALL);
+        }
+
+        @Override
+        public boolean rowMayDiffer(SubjectContext subject, String resourceType) {
+          return RowDecisionGate.mayDiffer(subject, resourceType, VIEW_BASIC);
+        }
+      };
+
   private final Authorizer authorizer;
   private final ViewPermissionFilter viewPermissionFilter;
+  private final VisibilityAccess access;
 
   public TaskAboutVisibility(Authorizer authorizer) {
+    this(authorizer, PRODUCTION_ACCESS);
+  }
+
+  TaskAboutVisibility(Authorizer authorizer, VisibilityAccess access) {
     this.authorizer = authorizer;
     this.viewPermissionFilter = new ViewPermissionFilter(authorizer);
+    this.access = access;
   }
 
   /**
@@ -56,7 +110,7 @@ public final class TaskAboutVisibility {
    */
   public ResultList<Task> retainViewable(SecurityContext securityContext, ResultList<Task> page) {
     List<Task> tasks = listOrEmpty(page.getData());
-    Map<UUID, List<EntityReference>> aboutByTask = aboutEntities(tasks);
+    Map<UUID, List<EntityReference>> aboutByTask = access.aboutEntities(tasks);
     Set<UUID> hidden = hiddenEntities(securityContext, aboutByTask.values());
     if (!hidden.isEmpty()) {
       List<Task> visible = new ArrayList<>();
@@ -81,7 +135,7 @@ public final class TaskAboutVisibility {
         authorizer.authorize(
             context,
             new OperationContext(about.getType(), MetadataOperation.VIEW_BASIC),
-            new ResourceContext<>(about.getType(), about.getId(), null, Include.ALL));
+            access.aboutContext(about));
       } catch (AuthorizationException refused) {
         if (!mayReadAssignedReview(context, task, about)) {
           throw refused;
@@ -98,7 +152,7 @@ public final class TaskAboutVisibility {
         && !Boolean.TRUE.equals(task.getDeleted())
         && task.getWorkflowInstanceId() != null
         && AIAssetApprovalWorkflow.ASSET_TYPES.contains(about.getType())) {
-      final TaskRepository repository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
+      final TaskRepository repository = access.taskRepository();
       final Task current =
           repository.get(
               null,
@@ -106,15 +160,16 @@ public final class TaskAboutVisibility {
               repository.getFields("about,assignees,createdBy,reviewers,domains,payload"),
               Include.NON_DELETED,
               false);
-      final var subject = getSubjectContext(context);
+      final var subject = access.subjectContext(context);
       if (!subject.isBot()
           && subject.isOwner(current.getAssignees())
           && current.getAbout() != null
           && about.getId().equals(current.getAbout().getId())
-          && WorkflowHandler.getInstance()
-              .isActiveRegistryReview(task.getId(), task.getWorkflowInstanceId(), about.getId())) {
+          && access.isActiveRegistryReview(
+              task.getId(), task.getWorkflowInstanceId(), about.getId())) {
         try {
-          repository.checkPermissionsForResolveTask(authorizer, current, false, context);
+          repository.checkPolicyForResolveTask(
+              authorizer, current, false, context, TaskRepository.TaskResolutionInput.NONE);
           permitted = true;
         } catch (AuthorizationException denied) {
           permitted = false;
@@ -163,7 +218,7 @@ public final class TaskAboutVisibility {
   }
 
   /** The entities each task is about, read for the whole page in one query. */
-  private static Map<UUID, List<EntityReference>> aboutEntities(List<Task> tasks) {
+  private static Map<UUID, List<EntityReference>> loadAboutEntities(List<Task> tasks) {
     Map<UUID, List<EntityReference>> aboutByTask = new HashMap<>();
     if (!tasks.isEmpty()) {
       List<String> taskIds = tasks.stream().map(task -> task.getId().toString()).toList();
@@ -188,7 +243,7 @@ public final class TaskAboutVisibility {
    */
   private Set<UUID> hiddenEntities(
       SecurityContext securityContext, Collection<List<EntityReference>> entities) {
-    SubjectContext subject = getSubjectContext(securityContext);
+    SubjectContext subject = access.subjectContext(securityContext);
     Map<String, Boolean> typeMayDiffer = new HashMap<>();
     List<EntityReference> toCheck =
         entities.stream()
@@ -196,8 +251,7 @@ public final class TaskAboutVisibility {
             .filter(
                 entity ->
                     typeMayDiffer.computeIfAbsent(
-                        entity.getType(),
-                        type -> RowDecisionGate.mayDiffer(subject, type, VIEW_BASIC)))
+                        entity.getType(), type -> access.rowMayDiffer(subject, type)))
             .toList();
     Set<UUID> viewable =
         toCheck.isEmpty() ? Set.of() : viewPermissionFilter.viewableIds(securityContext, toCheck);
