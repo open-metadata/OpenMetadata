@@ -162,8 +162,10 @@ class KnowledgePageReviewIT {
         list(person, article).stream().anyMatch(review -> review.getId().equals(asked.getId())));
   }
 
-  /** What one denied operation leaves of commenting and suggesting, as response statuses. */
-  /** No AI model is configured here, so whoever may ask the agent is told there is none. */
+  /**
+   * What one denied operation leaves of commenting and suggesting, as response statuses. No AI model
+   * is configured here, so whoever may ask the agent is told there is none.
+   */
   record DeniedOperation(MetadataOperation operation, int comment, int askAgent, int suggest) {}
 
   static Stream<DeniedOperation> deniedOperations() {
