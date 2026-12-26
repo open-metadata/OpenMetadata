@@ -1,5 +1,7 @@
 package org.openmetadata.service.migration.utils.v1104;
 
+import java.util.ArrayList;
+import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.core.Handle;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
@@ -18,20 +20,28 @@ public class MigrationUtil {
   public void migrateEntityExtensionStatus() {
     LOG.info("Processing entity_extension: migrating 'status' to 'entityStatus'");
     int totalMigrated = 0;
+    // Each per-entity step isolates its own failures so the other step still runs, but any
+    // failure is propagated at the end so the migration workflow records the step as FAILED
+    // and retries it on the next startup instead of marking a failed run as applied.
+    List<Exception> failures = new ArrayList<>();
 
-    try {
-      totalMigrated += migrateGlossaryTermEntityExtensionStatus();
-      totalMigrated += migrateDataContractEntityExtensionStatus();
-    } catch (Exception e) {
-      LOG.error("✗ FAILED migrating entity_extension status: {}", e.getMessage(), e);
-    }
+    totalMigrated += migrateGlossaryTermEntityExtensionStatus(failures);
+    totalMigrated += migrateDataContractEntityExtensionStatus(failures);
 
     LOG.info("===== MIGRATION SUMMARY =====");
     LOG.info("Total entity extensions migrated with status field changes: {}", totalMigrated);
+
+    if (!failures.isEmpty()) {
+      RuntimeException failure = new RuntimeException("Failed migrating entity_extension status");
+      failures.forEach(failure::addSuppressed);
+      LOG.error("✗ FAILED migrating entity_extension status ({} step(s))", failures.size());
+      throw failure;
+    }
+
     LOG.info("===== MIGRATION COMPLETE =====");
   }
 
-  private int migrateGlossaryTermEntityExtensionStatus() {
+  private int migrateGlossaryTermEntityExtensionStatus(List<Exception> failures) {
     LOG.info("Processing entity_extension for glossaryTerm: migrating 'status' to 'entityStatus'");
     int totalMigrated = 0;
 
@@ -62,12 +72,13 @@ public class MigrationUtil {
     } catch (Exception e) {
       LOG.error(
           "✗ FAILED migrating entity_extension for glossaryTerm status: {}", e.getMessage(), e);
+      failures.add(e);
     }
 
     return totalMigrated;
   }
 
-  private int migrateDataContractEntityExtensionStatus() {
+  private int migrateDataContractEntityExtensionStatus(List<Exception> failures) {
     LOG.info("Processing entity_extension for dataContract: migrating 'status' to 'entityStatus'");
     int totalMigrated = 0;
 
@@ -98,6 +109,7 @@ public class MigrationUtil {
     } catch (Exception e) {
       LOG.error(
           "✗ FAILED migrating entity_extension for dataContract status: {}", e.getMessage(), e);
+      failures.add(e);
     }
 
     return totalMigrated;
