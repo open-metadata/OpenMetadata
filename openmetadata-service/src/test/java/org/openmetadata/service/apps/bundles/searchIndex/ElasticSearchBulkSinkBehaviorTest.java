@@ -25,8 +25,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import es.co.elastic.clients.elasticsearch.ElasticsearchClient;
 import es.co.elastic.clients.elasticsearch.core.bulk.BulkOperation;
 import es.co.elastic.clients.json.JsonData;
+import es.co.elastic.clients.json.jackson.JacksonJsonpMapper;
+import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -42,6 +46,7 @@ import org.mockito.MockedStatic;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.EntityTimeSeriesInterface;
 import org.openmetadata.schema.api.lineage.EsLineageData;
+import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.search.IndexMapping;
@@ -134,7 +139,7 @@ class ElasticSearchBulkSinkBehaviorTest {
           processorConstruction.constructed().getFirst();
 
       entityMock.when(Entity::getSearchRepository).thenReturn(searchRepository);
-      SearchIndex searchIndex = new StubSearchIndex(Map.of("field", "value"));
+      SearchIndex searchIndex = new StubSearchIndex(Map.of("東京🚀", new BigDecimal("1.2300")));
       entityMock.when(() -> Entity.getEntityTypeFromObject(entity)).thenReturn(ENTITY_TYPE);
       entityMock.when(() -> Entity.buildSearchIndex(ENTITY_TYPE, entity)).thenReturn(searchIndex);
 
@@ -162,8 +167,22 @@ class ElasticSearchBulkSinkBehaviorTest {
           false,
           Map.of());
 
+      final ArgumentCaptor<BulkOperation> operation = ArgumentCaptor.forClass(BulkOperation.class);
+      final ArgumentCaptor<Long> estimatedSize = ArgumentCaptor.forClass(Long.class);
       verify(processor)
-          .add(any(), eq(entityId.toString()), eq(ENTITY_TYPE), eq(tracker), anyLong());
+          .add(
+              operation.capture(),
+              eq(entityId.toString()),
+              eq(ENTITY_TYPE),
+              eq(tracker),
+              estimatedSize.capture());
+      final JacksonJsonpMapper mapper = new JacksonJsonpMapper();
+      final ByteArrayOutputStream body = new ByteArrayOutputStream();
+      try (var generator = mapper.jsonProvider().createGenerator(body)) {
+        mapper.serialize(operation.getValue().index().document(), generator);
+      }
+      assertEquals("{\"東京🚀\":1.2300}", body.toString(StandardCharsets.UTF_8));
+      assertEquals(150L + body.size(), estimatedSize.getValue());
       verify(tracker).incrementPendingSink();
       verify(tracker).recordProcess(StatsResult.SUCCESS);
       assertEquals(1, sink.getProcessStats().getSuccessRecords());
@@ -401,7 +420,7 @@ class ElasticSearchBulkSinkBehaviorTest {
 
       verify(processorConstruction.constructed().getFirst(), never())
           .add(any(), any(), any(), any(), anyLong());
-      verify(rawClient).update(any(java.util.function.Function.class), eq(Map.class));
+      verify(rawClient).update(any(java.util.function.Function.class), eq(JsonData.class));
       verify(tracker).incrementPendingSink();
       verify(tracker).recordSink(StatsResult.SUCCESS);
       assertEquals(1, sink.getStats().getTotalRecords());
@@ -411,14 +430,8 @@ class ElasticSearchBulkSinkBehaviorTest {
 
   @Test
   void fullTestCaseDocumentUsesRelationshipPreservingUpdate() throws Exception {
-    EntityInterface<?> entity = mock(EntityInterface.class);
-    UUID entityId = UUID.randomUUID();
-    when(entity.getId()).thenReturn(entityId);
-    SearchRepository.ScriptedPartialUpdate documentUpdate =
-        new SearchRepository.ScriptedPartialUpdate(
-            "preserve-test-suites", Map.of("name", "current"), true);
-    when(searchRepository.buildRelationshipDocumentUpdate(eq(entity), any()))
-        .thenReturn(documentUpdate);
+    final UUID entityId = UUID.randomUUID();
+    final TestCase entity = new TestCase().withId(entityId);
 
     try (MockedConstruction<ElasticSearchBulkSink.CustomBulkProcessor> processorConstruction =
             mockConstruction(ElasticSearchBulkSink.CustomBulkProcessor.class);
@@ -470,9 +483,9 @@ class ElasticSearchBulkSinkBehaviorTest {
       assertTrue(
           EsUtils.jsonDataToMap((JsonData) operationCaptor.getValue().update().action().upsert())
               .isEmpty());
-      assertEquals(
-          "preserve-test-suites",
-          operationCaptor.getValue().update().action().script().source().scriptString());
+      final var script = operationCaptor.getValue().update().action().script();
+      assertTrue(script.source().scriptString().contains("k != 'testSuitesRevision'"));
+      assertEquals("current", script.params().get("name").to(String.class));
     }
   }
 

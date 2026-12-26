@@ -23,8 +23,11 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -40,6 +43,7 @@ import org.mockito.MockedStatic;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.EntityTimeSeriesInterface;
 import org.openmetadata.schema.api.lineage.EsLineageData;
+import org.openmetadata.schema.tests.TestSuite;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.search.IndexMapping;
@@ -56,6 +60,7 @@ import org.openmetadata.service.search.opensearch.OsUtils;
 import org.openmetadata.service.search.vector.VectorIndexService;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
 import os.org.opensearch.client.json.JsonData;
+import os.org.opensearch.client.json.jackson.JacksonJsonpMapper;
 import os.org.opensearch.client.opensearch._types.Script;
 import os.org.opensearch.client.opensearch.core.bulk.BulkOperation;
 
@@ -136,7 +141,7 @@ class OpenSearchBulkSinkBehaviorTest {
           processorConstruction.constructed().getFirst();
 
       entityMock.when(Entity::getSearchRepository).thenReturn(searchRepository);
-      SearchIndex searchIndex = new StubSearchIndex(Map.of("field", "value"));
+      SearchIndex searchIndex = new StubSearchIndex(Map.of("東京🚀", new BigDecimal("1.2300")));
       entityMock.when(() -> Entity.getEntityTypeFromObject(entity)).thenReturn(ENTITY_TYPE);
       entityMock.when(() -> Entity.buildSearchIndex(ENTITY_TYPE, entity)).thenReturn(searchIndex);
 
@@ -162,8 +167,22 @@ class OpenSearchBulkSinkBehaviorTest {
           Collections.emptyMap(),
           false);
 
+      final ArgumentCaptor<BulkOperation> operation = ArgumentCaptor.forClass(BulkOperation.class);
+      final ArgumentCaptor<Long> estimatedSize = ArgumentCaptor.forClass(Long.class);
       verify(processor)
-          .add(any(), eq(entityId.toString()), eq(ENTITY_TYPE), eq(tracker), anyLong());
+          .add(
+              operation.capture(),
+              eq(entityId.toString()),
+              eq(ENTITY_TYPE),
+              eq(tracker),
+              estimatedSize.capture());
+      final JacksonJsonpMapper mapper = new JacksonJsonpMapper();
+      final ByteArrayOutputStream body = new ByteArrayOutputStream();
+      try (var generator = mapper.jsonProvider().createGenerator(body)) {
+        mapper.serialize(operation.getValue().index().document(), generator);
+      }
+      assertEquals("{\"東京🚀\":1.2300}", body.toString(StandardCharsets.UTF_8));
+      assertEquals(150L + body.size(), estimatedSize.getValue());
       verify(tracker).incrementPendingSink();
       verify(tracker).recordProcess(StatsResult.SUCCESS);
       assertEquals(1, sink.getProcessStats().getSuccessRecords());
@@ -344,7 +363,7 @@ class OpenSearchBulkSinkBehaviorTest {
 
       verify(processorConstruction.constructed().getFirst(), never())
           .add(any(), any(), any(), any(), anyLong());
-      verify(rawClient).update(any(java.util.function.Function.class), eq(Map.class));
+      verify(rawClient).update(any(java.util.function.Function.class), eq(JsonData.class));
       verify(tracker).incrementPendingSink();
       verify(tracker).recordSink(StatsResult.SUCCESS);
       assertEquals(1, sink.getStats().getTotalRecords());
@@ -353,15 +372,9 @@ class OpenSearchBulkSinkBehaviorTest {
   }
 
   @Test
-  void fullTestCaseDocumentUsesRelationshipPreservingUpdate() throws Exception {
-    EntityInterface<?> entity = mock(EntityInterface.class);
-    UUID entityId = UUID.randomUUID();
-    when(entity.getId()).thenReturn(entityId);
-    SearchRepository.ScriptedPartialUpdate documentUpdate =
-        new SearchRepository.ScriptedPartialUpdate(
-            "preserve-test-suites", Map.of("name", "current"), true);
-    when(searchRepository.buildRelationshipDocumentUpdate(eq(entity), any()))
-        .thenReturn(documentUpdate);
+  void fullLogicalTestSuiteDocumentUsesRelationshipPreservingUpdate() throws Exception {
+    final UUID entityId = UUID.randomUUID();
+    final TestSuite entity = new TestSuite().withId(entityId).withBasic(false);
 
     try (MockedConstruction<OpenSearchBulkSink.CustomBulkProcessor> processorConstruction =
             mockConstruction(OpenSearchBulkSink.CustomBulkProcessor.class);
@@ -370,9 +383,9 @@ class OpenSearchBulkSinkBehaviorTest {
       OpenSearchBulkSink.CustomBulkProcessor processor =
           processorConstruction.constructed().getFirst();
       entityMock.when(Entity::getSearchRepository).thenReturn(searchRepository);
-      entityMock.when(() -> Entity.getEntityTypeFromObject(entity)).thenReturn(Entity.TEST_CASE);
+      entityMock.when(() -> Entity.getEntityTypeFromObject(entity)).thenReturn(Entity.TEST_SUITE);
       entityMock
-          .when(() -> Entity.buildSearchIndex(Entity.TEST_CASE, entity))
+          .when(() -> Entity.buildSearchIndex(Entity.TEST_SUITE, entity))
           .thenReturn(new StubSearchIndex(Map.of("name", "current")));
 
       invokePrivate(
@@ -389,7 +402,7 @@ class OpenSearchBulkSinkBehaviorTest {
             boolean.class
           },
           entity,
-          "test_case_index",
+          "test_suite_index",
           null,
           null,
           false,
@@ -402,16 +415,16 @@ class OpenSearchBulkSinkBehaviorTest {
           .add(
               operationCaptor.capture(),
               eq(entityId.toString()),
-              eq(Entity.TEST_CASE),
+              eq(Entity.TEST_SUITE),
               isNull(),
               anyLong());
       assertTrue(operationCaptor.getValue().isUpdate());
-      Object operationData = getPrivateField(operationCaptor.getValue().update(), "data");
-      assertTrue(Boolean.TRUE.equals(getPrivateField(operationData, "scriptedUpsert")));
-      assertTrue(
-          OsUtils.jsonDataToMap((JsonData) getPrivateField(operationData, "upsert")).isEmpty());
-      Script script = (Script) getPrivateField(operationData, "script");
-      assertEquals("preserve-test-suites", script.inline().source());
+      final var update = operationCaptor.getValue().update();
+      assertTrue(update.scriptedUpsert());
+      assertTrue(OsUtils.jsonDataToMap((JsonData) update.upsert()).isEmpty());
+      final Script script = update.script();
+      assertTrue(script.inline().source().contains("k != 'testsRevision'"));
+      assertEquals("current", script.inline().params().get("name").to(String.class));
     }
   }
 

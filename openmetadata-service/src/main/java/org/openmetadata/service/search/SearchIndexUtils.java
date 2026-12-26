@@ -11,6 +11,7 @@ import static org.openmetadata.service.search.SearchUtils.getAggregationBuckets;
 import static org.openmetadata.service.search.SearchUtils.getAggregationObject;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.google.common.base.Utf8;
 import jakarta.json.JsonArray;
 import jakarta.json.JsonNumber;
 import jakarta.json.JsonObject;
@@ -300,7 +301,7 @@ public final class SearchIndexUtils {
    */
   public static String stripLineageForSize(
       String json, long maxBytes, String docId, String entityType) {
-    int size = json.getBytes(StandardCharsets.UTF_8).length;
+    int size = Utf8.encodedLength(json);
     if (size <= maxBytes) {
       return json;
     }
@@ -309,7 +310,7 @@ public final class SearchIndexUtils {
     if (doc.remove("lineageSqlQueries") != null) {
       stripSqlQueryKeysFromEdges(doc);
       json = JsonUtils.pojoToJson(doc);
-      size = json.getBytes(StandardCharsets.UTF_8).length;
+      size = Utf8.encodedLength(json);
       LOG.warn(
           "Document {} ({}) too large, stripped lineageSqlQueries (size now {} bytes)",
           docId,
@@ -321,7 +322,7 @@ public final class SearchIndexUtils {
     }
     if (doc.remove("upstreamLineage") != null) {
       json = JsonUtils.pojoToJson(doc);
-      size = json.getBytes(StandardCharsets.UTF_8).length;
+      size = Utf8.encodedLength(json);
       LOG.warn(
           "Document {} ({}) still too large, stripped upstreamLineage (size now {} bytes)",
           docId,
@@ -331,7 +332,7 @@ public final class SearchIndexUtils {
     if (size > maxBytes) {
       stripColumnTreeForSize(doc);
       json = JsonUtils.pojoToJson(doc);
-      size = json.getBytes(StandardCharsets.UTF_8).length;
+      size = Utf8.encodedLength(json);
       LOG.warn(
           "Document {} ({}) still too large, stripped column children, columnNames and columnNamesFuzzy (size now {} bytes)",
           docId,
