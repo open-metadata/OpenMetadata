@@ -59,6 +59,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -1266,6 +1267,11 @@ public class TableRepository extends EntityRepository<Table> {
     columnProfileResultList.setData(
         PIIMasker.getColumnProfile(
             fqn, columnProfileResultList.getData(), authorizer, securityContext));
+    EntityProfileRepository.maskCategoryValues(
+        FullyQualifiedName.getTableFQN(fqn),
+        columnProfileResultList.getData(),
+        authorizer,
+        securityContext);
 
     return columnProfileResultList;
   }
@@ -1298,7 +1304,11 @@ public class TableRepository extends EntityRepository<Table> {
         systemProfiles, startTs.toString(), endTs.toString(), systemProfiles.size());
   }
 
-  private void setColumnProfile(List<Column> columnList) {
+  private void setColumnProfile(
+      String tableFqn,
+      List<Column> columnList,
+      Authorizer authorizer,
+      SecurityContext securityContext) {
     List<Column> flattenedColumns = EntityUtil.getFlattenedEntityField(columnList);
     if (flattenedColumns.isEmpty()) {
       return;
@@ -1317,6 +1327,11 @@ public class TableRepository extends EntityRepository<Table> {
       }
       column.setProfile(columnProfile);
     }
+    EntityProfileRepository.maskCategoryValues(
+        tableFqn,
+        flattenedColumns.stream().map(Column::getProfile).toList(),
+        authorizer,
+        securityContext);
   }
 
   private Map<String, EntityProfile> batchFetchLatestColumnProfiles(List<Column> columns) {
@@ -1380,7 +1395,7 @@ public class TableRepository extends EntityRepository<Table> {
 
     if (includeColumnProfile) {
       try (var ignored = phase("tableProfileLatestLoadColumnProfiles")) {
-        setColumnProfile(table.getColumns());
+        setColumnProfile(fqn, table.getColumns(), authorizer, securityContext);
       }
     }
 
@@ -3380,7 +3395,7 @@ public class TableRepository extends EntityRepository<Table> {
       List<EntityReference> piiOwners,
       Authorizer authorizer,
       SecurityContext securityContext) {
-    setColumnProfile(columns);
+    setColumnProfile(table.getFullyQualifiedName(), columns, authorizer, securityContext);
     if (!fieldsParam.contains("tags")) {
       populateEntityFieldTags(entityType, columns, table.getFullyQualifiedName(), true);
     }
@@ -3448,7 +3463,7 @@ public class TableRepository extends EntityRepository<Table> {
       metadataLoader.stripColumnReferences(singleton);
     }
     if (fieldsParam.contains("profile")) {
-      setColumnProfile(singleton);
+      setColumnProfile(table.getFullyQualifiedName(), singleton, authorizer, securityContext);
       maskSingleColumnProfile(table, column, singleton, piiOwners, authorizer, securityContext);
     }
     return column;
@@ -3779,8 +3794,10 @@ public class TableRepository extends EntityRepository<Table> {
     Map<String, List<TagLabel>> tagsByHash =
         hasTagFilter ? resolveColumnTagsForFilter(table) : Map.of();
 
+    // Masking can rename columns, so track matches by identity until the full subtrees are masked.
+    Map<Column, List<Column>> matchingChildren = new IdentityHashMap<>();
     List<Column> matchingTree =
-        pruneColumnsToMatches(allColumns, searchTerm, columnFilter, tagsByHash);
+        findMatchingColumns(allColumns, searchTerm, columnFilter, tagsByHash, matchingChildren);
     Map<String, Double> profileValues =
         profileSortValues(table, sortBy, null, authorizer, securityContext);
     matchingTree.sort(ColumnSortOrder.comparator(sortBy, sortOrder, profileValues));
@@ -3793,13 +3810,18 @@ public class TableRepository extends EntityRepository<Table> {
             ? new ArrayList<>(matchingTree.subList(startIndex, endIndex))
             : List.of();
 
-    List<Column> paginatedColumns = flattenTableColumns(paginatedRoots);
     Fields fields = getFields(fieldsParam);
     if (fields.contains("customMetrics") || fields.contains("*")) {
-      metadataLoader.loadColumnMetrics(table.getId(), paginatedColumns);
+      metadataLoader.loadColumnMetrics(table.getId(), flattenTableColumns(paginatedRoots));
     }
+    boolean includeProfile = fieldsParam != null && fieldsParam.contains("profile");
+    if (includeProfile) {
+      addMaskedProfile(table, paginatedRoots, "profile", null, authorizer, securityContext);
+    }
+    matchingChildren.forEach(Column::setChildren);
 
-    if (fields.contains("tags") || fields.contains("*")) {
+    List<Column> paginatedColumns = flattenTableColumns(paginatedRoots);
+    if (!includeProfile && (fields.contains("tags") || fields.contains("*"))) {
       populateEntityFieldTags(entityType, paginatedColumns, table.getFullyQualifiedName(), true);
     }
     if (fields.contains("extension")) {
@@ -3808,43 +3830,35 @@ public class TableRepository extends EntityRepository<Table> {
       metadataLoader.stripColumnReferences(paginatedColumns);
     }
 
-    if (fieldsParam != null && fieldsParam.contains("profile")) {
-      setColumnProfile(paginatedColumns);
-      populateEntityFieldTags(entityType, paginatedColumns, table.getFullyQualifiedName(), true);
-      PIIMasker.getTableProfile(
-          table.getFullyQualifiedName(), paginatedColumns, authorizer, securityContext);
-    }
-
     String before = offset > 0 ? String.valueOf(Math.max(0, offset - limit)) : null;
     String after = endIndex < total ? String.valueOf(endIndex) : null;
     return new ResultList<>(paginatedRoots, before, after, total);
   }
 
   /**
-   * Prune the column tree to nodes that match the search term and column filters, keeping every matched
-   * node at its real depth together with its ancestor path. Mirrors the UI's getFilteredTagsData so
-   * the server-side filter renders the same nested view, paginated across the whole table instead of
-   * the loaded page. A node is kept when it matches itself or has a kept descendant; a kept node's
-   * children are pruned to the matched paths only.
+   * Record matching paths without removing descendants that may carry PII tags. Keep each match
+   * at its real depth with its ancestors so pagination still operates on matching roots.
    */
-  private List<Column> pruneColumnsToMatches(
+  private List<Column> findMatchingColumns(
       List<Column> columns,
       String searchTerm,
       ColumnFilter columnFilter,
-      Map<String, List<TagLabel>> tagsByHash) {
-    List<Column> pruned = new ArrayList<>();
+      Map<String, List<TagLabel>> tagsByHash,
+      Map<Column, List<Column>> matchingChildren) {
+    List<Column> matches = new ArrayList<>();
     for (Column column : columns) {
-      List<Column> prunedChildren =
+      List<Column> children =
           nullOrEmpty(column.getChildren())
               ? new ArrayList<>()
-              : pruneColumnsToMatches(column.getChildren(), searchTerm, columnFilter, tagsByHash);
-      boolean matches = columnMatchesSearch(column, searchTerm, columnFilter, tagsByHash);
-      if (matches || !prunedChildren.isEmpty()) {
-        column.setChildren(prunedChildren);
-        pruned.add(column);
+              : findMatchingColumns(
+                  column.getChildren(), searchTerm, columnFilter, tagsByHash, matchingChildren);
+      if (columnMatchesSearch(column, searchTerm, columnFilter, tagsByHash)
+          || !children.isEmpty()) {
+        matchingChildren.put(column, children);
+        matches.add(column);
       }
     }
-    return pruned;
+    return matches;
   }
 
   private boolean columnMatchesSearch(

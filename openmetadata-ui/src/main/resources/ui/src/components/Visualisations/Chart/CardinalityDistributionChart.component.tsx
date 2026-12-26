@@ -216,17 +216,22 @@ const CardinalityDistributionChart = ({
         )
         .map(([key, columnProfile]) => {
           const cardinality = columnProfile?.cardinalityDistribution;
+          const categories = cardinality?.categories?.length
+            ? cardinality.categories
+            : (cardinality?.counts ?? []).map(
+                (_, i) => `${t('label.hidden')} ${i + 1}`
+              );
 
           return {
             key,
             executionSource: columnProfile?.executionSource,
             isAllUnique: cardinality?.allValuesUnique ?? false,
-            categoriesCount: cardinality?.categories?.length || 0,
+            categoriesCount: categories.length,
             date: customFormatDateTime(
               columnProfile?.timestamp || 0,
               'MMM dd, yyyy'
             ),
-            rows: (cardinality?.categories ?? []).map(
+            rows: categories.map(
               (category, i): CardinalityRow => ({
                 name: category,
                 count: cardinality?.counts?.[i] || 0,
@@ -235,7 +240,7 @@ const CardinalityDistributionChart = ({
             ),
           };
         }),
-    [data]
+    [data, t]
   );
 
   const handleToggle = useCallback(
