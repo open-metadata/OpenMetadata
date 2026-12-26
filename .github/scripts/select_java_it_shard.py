@@ -361,15 +361,8 @@ def discover_test_classes(
 
         rel_path = str(entry["rel_path"])
 
-        # Exclude suites owned by separate dedicated profiles (ui-it, scale-it).
+        # The ui-it profile owns these.
         if simple_name.endswith("UIIT"):
-            continue
-        if rel_path.startswith(
-            (
-                "org/openmetadata/it/tests/search/scale/",
-                "org/openmetadata/it/tests/security/scale/",
-            )
-        ):
             continue
 
         tags, is_isolated = _resolve_inherited(fqcn, meta, by_stem)

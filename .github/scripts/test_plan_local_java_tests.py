@@ -327,6 +327,7 @@ def test_serial_tests_run_only_in_the_isolated_fork_of_every_engine() -> None:
     # Lanes select classes by tag: every isolated fork runs only `serial` classes that are not
     # `rdf` ones (the rdf lane's fork runs those first, with RDF on; the multi-node and retry-queue
     # lanes clear that filter and name their classes), and every concurrent fork leaves them out.
+    # Neither fork runs a `scale` test: those run in scale-it only.
     root = ET.fromstring(REPO.pom)
     ns = {"m": "http://maven.apache.org/POM/4.0.0"}
     properties = root.find("m:properties", ns)
@@ -352,11 +353,13 @@ def test_serial_tests_run_only_in_the_isolated_fork_of_every_engine() -> None:
         isolated = executions["isolated-tests"].find("m:configuration", ns)
         parallel = executions["parallel-tests"].find("m:configuration", ns)
         assert isolated.find("m:includes", ns) is None, checked[-1]
-        assert resolved(isolated.findtext("m:groups", namespaces=ns)) == {"serial & !rdf"}, checked[-1]
-        assert {"serial", "search-cluster"} <= resolved(
+        assert resolved(isolated.findtext("m:groups", namespaces=ns)) == {
+            "serial & !rdf & !scale"
+        }, checked[-1]
+        assert {"serial", "search-cluster", "scale"} <= resolved(
             parallel.findtext("m:excludedGroups", namespaces=ns)
         )
-    assert len(checked) == 8
+    assert len(checked) == 7
 
 
 def _lanes_running_serial_concurrently(pom: str) -> list[str]:

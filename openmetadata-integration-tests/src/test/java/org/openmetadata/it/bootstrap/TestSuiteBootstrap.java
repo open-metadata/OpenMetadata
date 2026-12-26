@@ -510,10 +510,12 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
       // single-node
       // engine saturates and live-index writes block until the 60s socket timeout, cascading
       // failures
-      // into whichever test runs next. 2g heap + 2g tmpfs gives the headroom to absorb that load.
+      // into whichever test runs next. 2g heap + a roomy tmpfs gives the headroom to absorb that
+      // load.
       opensearch.withEnv("OPENSEARCH_JAVA_OPTS", "-Xms2g -Xmx2g");
       opensearch.withStartupAttempts(3);
-      opensearch.withTmpFs(Map.of("/usr/share/opensearch/data", "rw,size=2g,uid=1000,gid=1000"));
+      // The scale lane outgrows a 2g data disk; tmpfs only takes memory for what is written.
+      opensearch.withTmpFs(Map.of("/usr/share/opensearch/data", "rw,size=4g,uid=1000,gid=1000"));
       opensearch.withCreateContainerCmdModifier(
           cmd ->
               cmd.getHostConfig()
@@ -537,12 +539,12 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
       elasticsearch.withEnv("discovery.type", "single-node");
       elasticsearch.withEnv("xpack.security.enabled", "false");
       elasticsearch.withEnv("search.max_open_scroll_context", MAX_OPEN_SCROLL_CONTEXTS);
-      // The same 2g heap and 2g tmpfs as OpenSearch above, for the same load. At 1g the parallel
+      // The same 2g heap and 4g tmpfs as OpenSearch above, for the same load. At 1g the parallel
       // lane's update-by-query tasks ran 5 to 20 times longer than on OpenSearch, and a single
       // lineage or search call outlasted the wait of the test that sent it.
       elasticsearch.withEnv("ES_JAVA_OPTS", "-Xms2g -Xmx2g");
       elasticsearch.withStartupAttempts(3);
-      elasticsearch.withTmpFs(Map.of("/usr/share/elasticsearch/data", "rw,size=2g"));
+      elasticsearch.withTmpFs(Map.of("/usr/share/elasticsearch/data", "rw,size=4g"));
       elasticsearch.setWaitStrategy(
           new LogMessageWaitStrategy()
               .withRegEx(".*(\"message\":\\s?\"started[\\s?|\"].*|] started\n$)")

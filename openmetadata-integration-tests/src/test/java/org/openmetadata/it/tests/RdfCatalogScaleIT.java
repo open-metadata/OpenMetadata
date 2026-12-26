@@ -50,7 +50,7 @@ import org.testcontainers.containers.wait.strategy.Wait;
 
 /** Full catalog rebuild, serving-query and interrupted-rebuild validation. Opt in explicitly. */
 @Tag(TestLane.RDF)
-@Tag(TestLane.SERIAL)
+@Tag(TestLane.SCALE)
 @ExtendWith(TestNamespaceExtension.class)
 @EnabledIfSystemProperty(named = "rdfCatalogScale", matches = "true")
 public class RdfCatalogScaleIT {

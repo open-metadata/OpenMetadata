@@ -5,17 +5,22 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import io.github.classgraph.ClassGraph;
+import io.github.classgraph.ScanResult;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.search.IndexMappingLoader;
@@ -80,6 +85,220 @@ class IndexMappingNestedFieldConsistencyTest {
             + "failure that flattened/flat_object leaves hit on OpenSearch. Custom-property search "
             + "goes through customPropertiesTyped. Violations: "
             + violations);
+  }
+
+  /**
+   * Mappings of entities, or of their columns, with custom properties that declare no {@code
+   * extension} field, tracked in https://github.com/open-metadata/OpenMetadata/issues/41251. Remove
+   * an entry once it is fixed.
+   */
+  private static final Set<String> KNOWN_MISSING_EXTENSION =
+      Set.of(
+          "container[jp] dataModel.columns",
+          "container[ko] dataModel.columns",
+          "container[ru] dataModel.columns",
+          "container[zh] dataModel.columns",
+          "dashboardDataModel[jp]",
+          "dashboardDataModel[jp] columns",
+          "dashboardDataModel[ko]",
+          "dashboardDataModel[ko] columns",
+          "dashboardDataModel[ru] columns",
+          "dashboardDataModel[zh]",
+          "dashboardDataModel[zh] columns",
+          "directory[jp]",
+          "directory[ko]",
+          "directory[ru]",
+          "directory[zh]",
+          "file[en] columns",
+          "file[jp] columns",
+          "file[ko] columns",
+          "file[ru] columns",
+          "file[zh] columns",
+          "pipeline[jp]",
+          "pipeline[ko]",
+          "pipeline[zh]",
+          "spreadsheet[jp]",
+          "spreadsheet[ko]",
+          "spreadsheet[ru]",
+          "spreadsheet[zh]",
+          "worksheet[jp]",
+          "worksheet[jp] columns",
+          "worksheet[ko]",
+          "worksheet[ko] columns",
+          "worksheet[ru]",
+          "worksheet[ru] columns",
+          "worksheet[zh]",
+          "worksheet[zh] columns");
+
+  /** Collections whose elements carry custom properties of their own, as columns do. */
+  private static final List<String> EXTENSIBLE_COLLECTIONS =
+      List.of(
+          "columns",
+          "dataModel.columns",
+          "messageSchema.schemaFields",
+          "requestSchema.schemaFields",
+          "responseSchema.schemaFields");
+
+  @Test
+  void everyEntityWithCustomPropertiesDeclaresExtension() {
+    // Under the dynamic root, an undeclared extension turns each custom property key into a new
+    // mapped field, and past index.mapping.total_fields.limit the entity can no longer be indexed
+    // (#28865). The rule above checks the shape of every extension that is declared.
+    final Set<String> missing = mappingsWithoutExtension();
+    missing.addAll(collectionsWithoutExtension());
+    assertEquals(
+        KNOWN_MISSING_EXTENSION,
+        missing,
+        "Every mapping of an entity or column with custom properties declares extension; remove a "
+            + "KNOWN_MISSING_EXTENSION entry once it does");
+  }
+
+  /** Collections a real entity can grow to thousands of elements. */
+  private static final List<String> GROWABLE_COLLECTIONS =
+      List.of(
+          "tags",
+          "followers",
+          "columns",
+          "dataModel.columns",
+          "messageSchema.schemaFields",
+          "tasks",
+          "mlFeatures",
+          "fields",
+          "charts",
+          "synonyms",
+          "requestSchema.schemaFields",
+          "responseSchema.schemaFields");
+
+  @Test
+  void growableCollectionsAreNotNested() {
+    // A nested field costs one hidden document per element, and the engine refuses a document with
+    // more than index.mapping.nested_objects.limit (10,000) of them, so a nested collection caps
+    // how many elements an entity can have. This checks the collection itself, not nested fields
+    // inside its elements (such as columns.customPropertiesTyped). testCase tags were nested
+    // before this rule.
+    assertEquals(
+        Set.of(
+            "testCase[en] tags",
+            "testCase[jp] tags",
+            "testCase[ko] tags",
+            "testCase[ru] tags",
+            "testCase[zh] tags"),
+        nestedGrowableCollections(),
+        "A growable collection must not be mapped as nested");
+  }
+
+  /** Collections whose elements hold more of themselves in {@code children}. */
+  private static final List<String> STRUCT_COLLECTIONS =
+      List.of(
+          "columns",
+          "dataModel.columns",
+          "messageSchema.schemaFields",
+          "fields",
+          "requestSchema.schemaFields",
+          "responseSchema.schemaFields");
+
+  @Test
+  void nestedStructChildrenAreNotMapped() {
+    // Struct columns and schema fields nest without bound, and each level of a mapped children
+    // object adds a level of mapping depth, which the engine caps at index.mapping.depth.limit
+    // (20). An undeclared children is mapped dynamically, so it counts too. Root-level children
+    // lists hold entity references, whose depth is fixed.
+    final Set<String> mapped = mappedNestedChildren();
+    mapped.addAll(undeclaredStructChildren());
+    assertEquals(
+        Set.of(),
+        mapped,
+        "A children property below the root must be declared as flattened or enabled: false");
+  }
+
+  private static Set<String> mappingsWithoutExtension() {
+    final Set<String> withCustomProperties = entityTypesWithCustomProperties();
+    final Set<String> missing = new TreeSet<>();
+    allMappings.forEach(
+        (key, mapping) -> {
+          final String entity = key.substring(0, key.indexOf('['));
+          if (withCustomProperties.contains(entity.toLowerCase(Locale.ROOT))
+              && !getTopLevelProperties(mapping).has("extension")) {
+            missing.add(key);
+          }
+        });
+    return missing;
+  }
+
+  private static Set<String> collectionsWithoutExtension() {
+    final Set<String> missing = new TreeSet<>();
+    allMappings.forEach(
+        (key, mapping) ->
+            EXTENSIBLE_COLLECTIONS.stream()
+                .filter(path -> fieldAt(mapping, path).has("properties"))
+                .filter(path -> fieldAt(mapping, path + ".extension").isMissingNode())
+                .forEach(path -> missing.add(key + " " + path)));
+    return missing;
+  }
+
+  private static Set<String> nestedGrowableCollections() {
+    final Set<String> nested = new TreeSet<>();
+    allMappings.forEach(
+        (key, mapping) ->
+            GROWABLE_COLLECTIONS.stream()
+                .filter(path -> "nested".equals(fieldAt(mapping, path).path("type").asText()))
+                .forEach(path -> nested.add(key + " " + path)));
+    return nested;
+  }
+
+  private static Set<String> mappedNestedChildren() {
+    final Set<String> mapped = new TreeSet<>();
+    allMappings.forEach(
+        (key, mapping) ->
+            IndexMappingProperties.walk(
+                getTopLevelProperties(mapping),
+                (path, field) -> {
+                  if (path.endsWith(".children") && !isUnindexedObject(field)) {
+                    mapped.add(key + " " + path);
+                  }
+                  return true;
+                }));
+    return mapped;
+  }
+
+  private static Set<String> undeclaredStructChildren() {
+    final Set<String> undeclared = new TreeSet<>();
+    allMappings.forEach(
+        (key, mapping) ->
+            STRUCT_COLLECTIONS.stream()
+                .filter(path -> fieldAt(mapping, path).has("properties"))
+                .filter(path -> fieldAt(mapping, path + ".children").isMissingNode())
+                .forEach(path -> undeclared.add(key + " " + path + ".children (undeclared)")));
+    return undeclared;
+  }
+
+  private static JsonNode fieldAt(JsonNode mapping, String path) {
+    return getTopLevelProperties(mapping).at("/" + path.replace(".", "/properties/"));
+  }
+
+  private static boolean isUnindexedObject(JsonNode field) {
+    return "flattened".equals(field.path("type").asText())
+        || !field.path("enabled").asBoolean(true);
+  }
+
+  /** Lower-cased simple names of the entity classes that carry custom properties. */
+  private static Set<String> entityTypesWithCustomProperties() {
+    try (ScanResult scan =
+        new ClassGraph().enableClassInfo().acceptPackages("org.openmetadata.schema").scan()) {
+      final Set<String> names = new HashSet<>();
+      scan.getClassesImplementing(EntityInterface.class).loadClasses().stream()
+          .filter(IndexMappingNestedFieldConsistencyTest::declaresExtension)
+          .forEach(cls -> names.add(cls.getSimpleName().toLowerCase(Locale.ROOT)));
+      return names;
+    }
+  }
+
+  private static boolean declaresExtension(Class<?> cls) {
+    try {
+      return cls.getMethod("getExtension").getDeclaringClass() != EntityInterface.class;
+    } catch (NoSuchMethodException e) {
+      return false;
+    }
   }
 
   @Test
@@ -373,24 +592,22 @@ class IndexMappingNestedFieldConsistencyTest {
   }
 
   @Test
-  void serviceIndexesMapFollowersAsKeyword() {
+  void followersAreMappedAsKeyword() {
     List<String> violations = new ArrayList<>();
     for (Map.Entry<String, JsonNode> entry : allMappings.entrySet()) {
-      String followersType =
-          IndexMappingProperties.topLevel(entry.getValue())
-              .path(FOLLOWERS_FIELD)
-              .path("type")
-              .asText();
-      if (entry.getKey().contains(SERVICE_KEY_MARKER) && !KEYWORD_TYPE.equals(followersType)) {
+      JsonNode followers = IndexMappingProperties.topLevel(entry.getValue()).path(FOLLOWERS_FIELD);
+      boolean mustDeclare = entry.getKey().contains(SERVICE_KEY_MARKER);
+      if ((mustDeclare || !followers.isMissingNode())
+          && !KEYWORD_TYPE.equals(followers.path("type").asText())) {
         violations.add(entry.getKey());
       }
     }
     assertTrue(
         violations.isEmpty(),
-        "Every service takes followers, and the Following views find them with a term query on "
-            + "followers (user ids). A service index that omits followers lets the engine map it "
-            + "dynamically as text, which that term never matches; an object mapping rejects the "
-            + "document. Violations: "
+        "The server writes followers as a list of user ids, so an object mapping rejects every "
+            + "followed document. Every service takes followers, and the Following views find them "
+            + "with a term query: a service index that omits followers lets the engine map it "
+            + "dynamically as text, which that term never matches. Violations: "
             + violations);
   }
 

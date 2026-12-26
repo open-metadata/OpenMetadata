@@ -93,13 +93,8 @@ def _independent_expected_fqcns() -> tuple[set[str], set[str]]:
             explicitly_excluded.add(fqcn)
             continue
 
-        # Suites executed by dedicated profiles (ui-it, scale-it).
-        if stem.endswith("UIIT") or rel.startswith(
-            (
-                "org/openmetadata/it/tests/search/scale/",
-                "org/openmetadata/it/tests/security/scale/",
-            )
-        ):
+        # The ui-it profile runs these.
+        if stem.endswith("UIIT"):
             explicitly_excluded.add(fqcn)
             continue
 
@@ -741,7 +736,7 @@ def _repo_plan_runners(capsys: pytest.CaptureFixture[str]) -> int:
     return total
 
 
-@pytest.mark.parametrize("cap", [26, 20, 12])
+@pytest.mark.parametrize("cap", [20, 16, 12])
 def test_the_repo_plan_takes_the_runners_its_cap_file_allows(
     cap: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -832,3 +827,32 @@ def test_plan_writes_every_shard_for_the_matrix_longest_class_first(tmp_path: Pa
         assert len(names) == plan[lane]["class_count"]
         seconds = [weights[name] for name in names]
         assert seconds == sorted(seconds, reverse=True), lane
+
+
+def test_scale_tests_run_in_the_scale_lane_only_and_are_chosen_by_tag() -> None:
+    ns = {"m": "http://maven.apache.org/POM/4.0.0"}
+    pom_path = REPO_ROOT / "openmetadata-integration-tests/pom.xml"
+    pom = ET.parse(pom_path).getroot()
+    selecting = [
+        profile.findtext("m:id", namespaces=ns)
+        for profile in pom.findall("m:profiles/m:profile", ns)
+        if "scale" in [groups.text for groups in profile.iterfind(".//m:groups", ns)]
+    ]
+    assert selecting == ["scale-it"]
+    assert "/scale/" not in pom_path.read_text(encoding="utf-8")  # a folder never decides the lane
+    for key in ("isolatedGroups", "parallelExcludedGroups"):
+        filters = [e.text for e in pom.iterfind(f".//m:integrationTests.{key}", ns) if e.text]
+        assert len(filters) == 2, key  # the default and the rdf lane's
+        assert all("scale" in value for value in filters), filters
+
+    java = REPO_ROOT / "openmetadata-integration-tests/src/test/java"
+    named_scale = [
+        path for path in java.rglob("*IT.java") if path.stem.endswith("ScaleIT") or path.parent.name == "scale"
+    ]
+    assert named_scale
+    untagged = [
+        path.stem
+        for path in named_scale
+        if not re.search(r'^@Tag\((TestLane\.SCALE|"scale")\)', path.read_text(encoding="utf-8"), re.M)
+    ]
+    assert untagged == [], "tag these @Tag(TestLane.SCALE), or they run in the merge queue"

@@ -223,10 +223,11 @@ runs its lanes:
 
 Every integration test runs in these setups. One temporary exception: the `search-it` suite
 (classes tagged `@Tag(TestLane.SEARCH_CLUSTER)`) runs in its nightly workflow until those tests can share a server. Benchmark,
-scale and load tests are measurements, not integration tests: they run on demand and never gate a
-merge. They move to their own module; until then they carry `TestLane.BENCHMARK`, `SCALE` or
-`LOAD`, and no CI lane runs them. Lanes select classes by the class-level tags in
-`org.openmetadata.it.util.TestLane`, never by a method tag. A class that needs the server to itself is tagged
+scale and load tests are measurements, not integration tests: they never gate a merge. The nightly
+runs the scale tests (`mvn verify -P scale-it`); the others run on demand. They move to their own
+module; until then they carry `TestLane.BENCHMARK`, `SCALE` or `LOAD`, and no merge-queue lane runs
+them. Lanes select classes by the class-level tags in `org.openmetadata.it.util.TestLane`, never by
+a method tag. A class that needs the server to itself is tagged
 `@Tag(TestLane.SERIAL)` and runs one class at a time: in CI in the `serial-N` shards, locally in
 the `global-state` lane. Most tests need no tag. CI splits each lane into shards balanced by
 measured class times (`.github/scripts/select_java_it_shard.py`,

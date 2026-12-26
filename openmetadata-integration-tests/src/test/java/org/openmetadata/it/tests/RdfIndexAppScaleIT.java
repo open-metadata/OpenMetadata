@@ -63,11 +63,11 @@ import org.openmetadata.service.rdf.RdfRepository;
  * keyset reads loaded by the reader threads, the single-writer sink, relationship and
  * lineage writes, and the run-record stats operators actually see.
  *
- * <p>Opt-in — it seeds thousands of entities. Enable with {@code -DrdfScale=true}, size it with
+ * <p>It seeds thousands of entities. Turn RDF on with {@code -DenableRdf=true}, size it with
  * {@code -DrdfScaleTables=5000} and {@code -DrdfScaleWideEvery=100}.
  */
 @Tag(TestLane.RDF)
-@Tag(TestLane.SERIAL)
+@Tag(TestLane.SCALE)
 @ExtendWith(TestNamespaceExtension.class)
 public class RdfIndexAppScaleIT {
 
@@ -76,7 +76,6 @@ public class RdfIndexAppScaleIT {
   @Test
   void reindexSeededCatalogAndReportThroughput(TestNamespace namespace) throws Exception {
     assumeTrue(RdfTestUtils.isRdfEnabled(), "RDF is disabled; run with -DenableRdf=true");
-    assumeTrue(Boolean.getBoolean("rdfScale"), "Scale run is opt-in; enable with -DrdfScale=true");
     assumeFalse(TestSuiteBootstrap.isK8sEnabled(), "App trigger is not compatible with K8s");
 
     int tableCount = Integer.getInteger("rdfScaleTables", 2000);
@@ -286,8 +285,9 @@ public class RdfIndexAppScaleIT {
   }
 
   private static void awaitDescription(HttpClient httpClient, Table table, String description) {
+    // Live writes apply in order, so this one waits behind one write per seeded table.
     Awaitility.await("live RDF projection after cutover")
-        .atMost(Duration.ofSeconds(30))
+        .atMost(Duration.ofMinutes(10))
         .until(() -> hasDescription(httpClient, table, description));
   }
 

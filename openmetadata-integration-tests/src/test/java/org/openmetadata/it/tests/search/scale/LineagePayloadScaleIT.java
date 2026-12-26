@@ -333,7 +333,8 @@ class LineagePayloadScaleIT {
   /** Every page of depth 1 and depth 2: does paging reach each node exactly once, and at what cost. */
   /**
    * Every page at depth 1 and depth 2. Each page must hold exactly its slice of the server's order
-   * (depth, then FQN), so the whole walk reaches every node once.
+   * (depth, then FQN), so the whole walk reaches every node once. The root comes with every page
+   * and takes no slot in it.
    */
   private void measureEntityCountPaging(Graph graph) throws IOException {
     List<String> depthOne = sorted(graph.consumers());
@@ -343,10 +344,7 @@ class LineagePayloadScaleIT {
     measureDepthPaging(graph, 2, depthTwo);
   }
 
-  private void measureDepthPaging(Graph graph, int depth, List<String> expectedOrder)
-      throws IOException {
-    List<String> order = new ArrayList<>(List.of(graph.hub().getFullyQualifiedName()));
-    order.addAll(expectedOrder);
+  private void measureDepthPaging(Graph graph, int depth, List<String> order) throws IOException {
     Set<String> seen = new HashSet<>();
     int duplicates = 0;
     int wrongPages = 0;
@@ -364,10 +362,9 @@ class LineagePayloadScaleIT {
       duplicates += (int) onPage.stream().filter(fqn -> !seen.add(fqn)).count();
       Set<String> slice =
           new HashSet<>(order.subList(from, Math.min(from + PAGE_SIZE, order.size())));
-      slice.remove(graph.hub().getFullyQualifiedName());
       wrongPages += slice.equals(new HashSet<>(onPage)) ? 0 : 1;
     }
-    Set<String> missing = new HashSet<>(expectedOrder);
+    Set<String> missing = new HashSet<>(order);
     missing.removeAll(seen);
     note(
         "entityCount paging depth " + depth,
@@ -380,7 +377,7 @@ class LineagePayloadScaleIT {
         seen.size(),
         duplicates,
         missing.size(),
-        expectedOrder.size(),
+        order.size(),
         wrongPages);
     assertEquals(0, duplicates, "no node on two pages at depth " + depth);
     assertTrue(missing.isEmpty(), "every node reached at depth " + depth);
