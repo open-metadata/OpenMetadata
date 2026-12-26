@@ -19,6 +19,7 @@ import {
   GlobalSettingOptions,
   GlobalSettingsMenuCategory,
 } from '../../constants/GlobalSettings.constants';
+import { useLimitStore } from '../../context/LimitsProvider/useLimitsStore';
 import { usePermissionProvider } from '../../context/PermissionProvider/PermissionProvider';
 import { ResourceEntity } from '../../enums/permissions.enum';
 import { Operation } from '../../generated/entity/policies/accessControl/resourcePermission';
@@ -27,6 +28,7 @@ import { AlertType } from '../../generated/events/eventSubscription';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
 import { isLoginConfigurationApplicable } from '../../utils/AuthProvider.util';
 import connectionsRouterClassBase from '../../utils/ConnectionsRouterClassBase';
+import globalSettingsClassBase from '../../utils/GlobalSettingsClassBase';
 import { checkPermission, userPermissions } from '../../utils/PermissionsUtils';
 import {
   getSettingCategoryPath,
@@ -397,6 +399,9 @@ const SettingsRouter = () => {
   );
 
   const isLoginConfigEnabled = isLoginConfigurationApplicable(authProvider);
+  const isEmailSettingsHidden = useLimitStore((state) =>
+    globalSettingsClassBase.isEmailSettingsHidden(state.config)
+  );
 
   return (
     <Routes>
@@ -454,15 +459,19 @@ const SettingsRouter = () => {
 
       <Route
         element={
-          <AdminProtectedRoute hasPermission={false}>
-            <EditEmailConfigPage
-              pageTitle={t('label.edit-entity', {
-                entity: t('label.entity-configuration', {
-                  entity: t('label.email'),
-                }),
-              })}
-            />
-          </AdminProtectedRoute>
+          isEmailSettingsHidden ? (
+            <Navigate replace to={ROUTES.NOT_FOUND} />
+          ) : (
+            <AdminProtectedRoute hasPermission={false}>
+              <EditEmailConfigPage
+                pageTitle={t('label.edit-entity', {
+                  entity: t('label.entity-configuration', {
+                    entity: t('label.email'),
+                  }),
+                })}
+              />
+            </AdminProtectedRoute>
+          )
         }
         path={ROUTES.SETTINGS_EDIT_EMAIL_CONFIG.replace(ROUTES.SETTINGS, '')}
       />
@@ -921,9 +930,13 @@ const SettingsRouter = () => {
       />
       <Route
         element={
-          <AdminProtectedRoute hasPermission={false}>
-            <EmailConfigSettingsPage />
-          </AdminProtectedRoute>
+          isEmailSettingsHidden ? (
+            <Navigate replace to={ROUTES.NOT_FOUND} />
+          ) : (
+            <AdminProtectedRoute hasPermission={false}>
+              <EmailConfigSettingsPage />
+            </AdminProtectedRoute>
+          )
         }
         path={getSettingPathRelative(
           GlobalSettingsMenuCategory.PREFERENCES,
