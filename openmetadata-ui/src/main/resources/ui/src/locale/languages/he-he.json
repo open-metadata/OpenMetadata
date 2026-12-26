@@ -5035,6 +5035,7 @@
     "are-you-sure-you-want-to-remove-count-test-cases-from-parent": "האם אתה בטוח שברצונך להסיר {{count}} מקרי בדיקה מ-{{parent}}?",
     "are-you-sure-you-want-to-remove-entity": "האם אתה בטוח שברצונך להסיר את {{entity}}?",
     "are-you-want-to-restore": "האם אתה בטוח שברצונך לשחזר את {{entity}}?",
+    "article-all-published": "הכול נשמר. אין שינויים שלא פורסמו.",
     "article-blocked": "אינך יכול לפתוח את המאמר הזה",
     "article-blocked-description": "ייתכן שהוא שייך לתחום שאינך חלק ממנו. תוכל לבקש גישה מבעליו.",
     "article-is-in-archive": "המאמר הזה בארכיון. סוכנים וקוראים אינם יכולים להשתמש בו.",

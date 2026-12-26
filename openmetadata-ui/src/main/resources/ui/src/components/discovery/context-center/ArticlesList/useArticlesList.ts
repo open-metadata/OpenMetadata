@@ -118,7 +118,11 @@ export const useArticlesList = ({
     ]
   );
 
-  const { rows, ...list } = useReloadablePagedList(fetchPage, pageSizeOptions);
+  const { rows, ...list } = useReloadablePagedList(
+    fetchPage,
+    pageSizeOptions,
+    true
+  );
   useReadOnReturn(list.refresh);
 
   return {

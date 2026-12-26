@@ -237,8 +237,32 @@ describe('Article page in AI mode', suiteTimeout(120_000), () => {
     await expect.element(saveStatus()).toHaveTextContent('Saved');
   });
 
+  test('Saved tells whether there is anything readers do not see yet', async () => {
+    await openArticle(ADMIN, ARTICLE);
+    await userEvent.click(saveStatus());
+
+    await expect
+      .element(page.getByText('There are no unpublished changes'))
+      .toBeVisible();
+
+    await userEvent.click(saveStatus());
+    await typeInArticle(' Reported monthly.');
+
+    await expect
+      .element(status(), AUTOSAVE_WAIT)
+      .toHaveTextContent('Agents read v0.3 until you publish');
+
+    await userEvent.click(saveStatus());
+
+    await expect
+      .element(page.getByText(/^Saved at .+\. Readers and agents see it/))
+      .toBeVisible();
+  });
+
   test('someone without edit rights is not offered Editing and cannot type', async () => {
     await openArticle(DENIED_EVERY_OPERATION, ARTICLE);
+
+    expect(saveStatus().elements()).toHaveLength(0);
 
     await expect.element(articleMode()).toHaveAccessibleName('Mode: Viewing');
 

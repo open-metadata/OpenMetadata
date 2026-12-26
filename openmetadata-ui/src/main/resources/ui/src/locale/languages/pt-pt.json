@@ -5035,6 +5035,7 @@
     "are-you-sure-you-want-to-remove-count-test-cases-from-parent": "Tem a certeza de que pretende remover {{count}} caso(s) de teste de {{parent}}?",
     "are-you-sure-you-want-to-remove-entity": "Tem a certeza de que pretende remover {{entity}}?",
     "are-you-want-to-restore": "Você tem certeza que deseja restaurar {{entity}}?",
+    "article-all-published": "Está tudo guardado. Não há alterações por publicar.",
     "article-blocked": "Não pode abrir este artigo",
     "article-blocked-description": "Pode pertencer a um domínio do qual não faz parte. Pode pedir acesso aos proprietários.",
     "article-is-in-archive": "Este artigo está no Arquivo. Os agentes e os leitores não podem usá-lo.",

@@ -13,12 +13,15 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.EntityRelationship;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.events.lifecycle.handlers.DomainSyncHandler;
+import org.openmetadata.service.rdf.RdfUpdater;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.security.ChangeActor;
 import org.openmetadata.service.util.AsyncService;
@@ -194,8 +197,10 @@ final class ContainerDomains {
             (type, ids) ->
                 Lists.partition(ids, WRITE_BATCH_SIZE)
                     .forEach(batch -> storeMove(type, batch, before, after)));
-    LineageDomainRollups.move(
-        items.stream().map(item -> new DomainMove(item, before, after)).toList());
+    List<DomainMove> moves =
+        items.stream().map(item -> new DomainMove(item, before, after)).toList();
+    LineageDomainRollups.move(moves);
+    mirrorInGraph(moves);
     items.forEach(
         item ->
             EntityRepository.invalidateCacheForEntity(
@@ -215,6 +220,30 @@ final class ContainerDomains {
           .relationshipDAO()
           .bulkInsertToRelationship(domain.getId(), ids, DOMAIN, type, has);
     }
+  }
+
+  /**
+   * The graph holds an item's domains twice: on the item, and as an edge from each domain, whose
+   * rows a bulk write changed. Both are read from the database once the move is committed.
+   */
+  static void mirrorInGraph(List<DomainMove> moves) {
+    if (RdfUpdater.isEnabled()) {
+      RdfUpdater.refreshRelationships(
+          moves.stream().flatMap(ContainerDomains::domainEdges).distinct().toList());
+      RdfUpdater.refreshEntities(moves.stream().map(DomainMove::entity).toList());
+    }
+  }
+
+  private static Stream<EntityRelationship> domainEdges(DomainMove move) {
+    return Stream.concat(move.before().stream(), move.after().stream())
+        .map(
+            domain ->
+                new EntityRelationship()
+                    .withFromId(domain.getId())
+                    .withFromEntity(DOMAIN)
+                    .withToId(move.entity().getId())
+                    .withToEntity(move.entity().getType())
+                    .withRelationshipType(Relationship.HAS));
   }
 
   private void indexMove(

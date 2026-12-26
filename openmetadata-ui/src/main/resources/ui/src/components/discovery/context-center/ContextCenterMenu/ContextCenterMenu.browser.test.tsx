@@ -28,6 +28,7 @@ import {
 import { serveShellChrome } from '../../../../test/browser/app-mode/appMode';
 import { serveNoContentDrafts } from '../../../../test/browser/fixtures/contentDrafts';
 import {
+  FILES_API,
   folderRef,
   makeContextFile,
   makeFolder,
@@ -407,6 +408,42 @@ describe('Context Center menu trees', suiteTimeout(90_000), () => {
     await expect
       .element(row('menu-file-audit.pdf'))
       .toHaveTextContent(/audit\.pdf\s*PDF/);
+  });
+
+  test('a document restored from the archive joins the open tree', async () => {
+    const reports = makeFolder(1, { name: 'reports' });
+    const audit = makeContextFile(1, { name: 'audit.pdf' }, reports);
+    const kept = makeContextFile(2, { name: 'kept.pdf' }, reports);
+    await openMenu({ folders: [reports], files: [audit, kept] });
+    await fetch(`${FILES_API}/${audit.id}`, { method: 'DELETE' });
+    await userEvent.click(toggle('documents'));
+    await expand('menu-folder-reports');
+
+    await expect.element(row('menu-file-kept.pdf')).toBeVisible();
+    expect(row('menu-file-audit.pdf').elements()).toHaveLength(0);
+
+    await userEvent.click(item('archive'));
+    await userEvent.click(page.getByRole('tab', { name: 'Documents' }));
+    await userEvent.click(page.getByTestId('restore-btn'));
+
+    await expect.element(row('menu-file-audit.pdf')).toBeVisible();
+  });
+
+  test('a folder added on Overview joins the open tree', async () => {
+    await openMenu({ files: [makeContextFile(1)] });
+    await userEvent.click(toggle('documents'));
+
+    await expect.element(page.getByText('No Folders')).toBeVisible();
+
+    await userEvent.click(item('dashboard'));
+    await userEvent.click(page.getByRole('button', { name: 'New Folder' }));
+    await userEvent.fill(
+      page.getByTestId('folder-name-input').getByRole('textbox'),
+      'invoices'
+    );
+    await userEvent.click(page.getByTestId('create-folder-btn'));
+
+    await expect.element(row('menu-folder-invoices')).toBeVisible();
   });
 
   test('+ on a document folder uploads into it, and the next upload goes to the top again', async () => {

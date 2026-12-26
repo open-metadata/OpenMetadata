@@ -5035,6 +5035,7 @@
     "are-you-sure-you-want-to-remove-count-test-cases-from-parent": "آیا مطمئن هستید که می‌خواهید {{count}} مورد آزمون را از {{parent}} حذف کنید؟",
     "are-you-sure-you-want-to-remove-entity": "آیا مطمئن هستید که می‌خواهید {{entity}} را حذف کنید؟",
     "are-you-want-to-restore": "آیا مطمئن هستید که می‌خواهید {{entity}} را بازیابی کنید؟",
+    "article-all-published": "همه چیز ذخیره شده است. هیچ تغییر منتشرنشده‌ای وجود ندارد.",
     "article-blocked": "نمی‌توانید این مقاله را باز کنید",
     "article-blocked-description": "شاید متعلق به دامنه‌ای باشد که عضو آن نیستید. می‌توانید از مالکان آن درخواست دسترسی کنید.",
     "article-is-in-archive": "این مقاله در بایگانی است. عامل‌ها و خوانندگان نمی‌توانند از آن استفاده کنند.",

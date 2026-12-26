@@ -26,6 +26,9 @@ import {
 } from '../../../../utils/SearchPagedList.utils';
 import { useReadOnReturn } from '../useReadOnReturn';
 
+// ADR:2026-10-16-cursor-paged-lists-jump-by-walking
+const MAX_WALKED_PAGES = 10;
+
 export interface DocumentsListFilters {
   folderId?: string;
   searchText: string;
@@ -76,7 +79,11 @@ export const useDocumentsList = ({
     [folderId, isSearch, quickFilters, searchText]
   );
 
-  const { rows, ...list } = useReloadablePagedList(fetchPage);
+  const { rows, ...list } = useReloadablePagedList(
+    fetchPage,
+    undefined,
+    isSearch
+  );
   useReadOnReturn(list.refresh);
 
   const { reload } = list;
@@ -93,6 +100,11 @@ export const useDocumentsList = ({
     ...list,
     documents: rows,
     hasActiveFilters,
+    /**
+     * Whether any page can be opened by its number. Outside search a far page is reached through
+     * the ones before it, which only a short list can afford.
+     */
+    hasPageNumbers: isSearch || list.totalPages <= MAX_WALKED_PAGES,
     /** There is no document at all, rather than none that match or a load that failed. */
     isEmpty:
       !list.isLoading && !list.hasFailed && !isNarrowed && list.total === 0,

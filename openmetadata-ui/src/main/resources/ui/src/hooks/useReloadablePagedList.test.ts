@@ -107,4 +107,40 @@ describe('useReloadablePagedList', () => {
 
     expect(result.current.rows[0]).toEqual({ id: '1' });
   });
+
+  it('opens the last page there is when the open one emptied elsewhere', async () => {
+    let total = 61;
+    const fetchPage = async ({ after, limit }: CursorPageParams) => {
+      const offset = Number(after ?? 0);
+
+      return {
+        data: Array.from(
+          { length: Math.max(0, Math.min(limit, total - offset)) },
+          (_, index) => ({ id: `${offset + index + 1}` })
+        ),
+        paging: { total },
+      };
+    };
+    const { result } = renderHook(() =>
+      useReloadablePagedList(fetchPage, [15], true)
+    );
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    await act(async () => result.current.onPageChange(5));
+
+    expect(result.current.rows).toEqual([{ id: '61' }]);
+
+    total = 20;
+    await act(async () => result.current.refresh());
+
+    await waitFor(() => expect(result.current.page).toBe(2));
+
+    expect(result.current.rows.map(({ id }) => id)).toEqual([
+      '16',
+      '17',
+      '18',
+      '19',
+      '20',
+    ]);
+    expect(result.current.isLoading).toBe(false);
+  });
 });

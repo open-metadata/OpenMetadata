@@ -5035,6 +5035,7 @@
     "are-you-sure-you-want-to-remove-count-test-cases-from-parent": "Är du säker på att du vill ta bort {{count}} testfall från {{parent}}?",
     "are-you-sure-you-want-to-remove-entity": "Är du säker på att du vill ta bort {{entity}}?",
     "are-you-want-to-restore": "Är du säker på att du vill återställa {{entity}}?",
+    "article-all-published": "Allt är sparat. Det finns inga opublicerade ändringar.",
     "article-blocked": "Du kan inte öppna den här artikeln",
     "article-blocked-description": "Den kan tillhöra en domän som du inte ingår i. Du kan be ägarna om åtkomst.",
     "article-is-in-archive": "Den här artikeln finns i arkivet. Agenter och läsare kan inte använda den.",

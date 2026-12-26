@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import jakarta.ws.rs.core.Response;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -32,6 +33,7 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.DenyPolicyPrincipals;
 import org.openmetadata.it.util.ImpersonatingClients;
 import org.openmetadata.it.util.RestrictedCallers;
@@ -71,6 +73,8 @@ class KnowledgePageReviewIT {
   private static final String PAGES = "v1/contextCenter/pages";
   private static final String PUBLISHED = "Refunds take five days.";
   private static final String ACCEPTED = "Refunds take three days.";
+  private static final int MOST_REPLIES = 500;
+  private static final int OK = 200;
   private static final int BAD_REQUEST = 400;
   private static final int FORBIDDEN = 403;
   private static final int NOT_FOUND = 404;
@@ -227,6 +231,52 @@ class KnowledgePageReviewIT {
         list(admin, article).getFirst().getReplies().stream()
             .map(InlineReviewReply::getMessage)
             .toList());
+  }
+
+  @Test
+  void aThreadTakesNoMoreThanFiveHundredReplies(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    Page article = createArticle(admin, ns);
+    InlineReview comment = create(admin, article, comment("Is this still true?"));
+    for (int reply = 1; reply <= MOST_REPLIES; reply++) {
+      reply(admin, article, comment, "Reply " + reply);
+    }
+
+    HttpResponseException refused =
+        assertThrows(HttpResponseException.class, () -> reply(admin, article, comment, "One more"));
+
+    assertEquals(BAD_REQUEST, refused.getStatusCode(), refused.getMessage());
+    assertEquals(MOST_REPLIES, list(admin, article).getFirst().getReplies().size());
+  }
+
+  @Test
+  void deletingAnArticleForGoodLeavesNothingOfItsDraftOrComments(TestNamespace ns)
+      throws Exception {
+    RestClient admin = RestClient.admin();
+    Page article = createArticle(admin, ns);
+    create(admin, article, comment("Is this still true?"));
+    admin.update(draftPath(article), edit(draft(admin, article), DRAFTED), ContentDraft.class);
+    assertEquals(2, rowsAbout(article));
+
+    try (Response deleted = admin.rawDelete(PAGES + "/" + article.getId() + "?hardDelete=true")) {
+      assertEquals(OK, deleted.getStatus(), deleted.readEntity(String.class));
+    }
+
+    assertEquals(0, rowsAbout(article));
+  }
+
+  /** Read from the tables, because the API answers nothing about an article that is gone. */
+  private static int rowsAbout(Page article) {
+    return TestSuiteBootstrap.getJdbi()
+        .withHandle(
+            handle ->
+                handle
+                    .createQuery(
+                        "SELECT (SELECT COUNT(*) FROM content_draft WHERE entityId = :id)"
+                            + " + (SELECT COUNT(*) FROM inline_review WHERE entityId = :id)")
+                    .bind("id", article.getId().toString())
+                    .mapTo(Integer.class)
+                    .one());
   }
 
   @Test

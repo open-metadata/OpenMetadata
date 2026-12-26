@@ -5035,6 +5035,7 @@
     "are-you-sure-you-want-to-remove-count-test-cases-from-parent": "तुम्हाला खात्री आहे की तुम्ही {{parent}} मधून {{count}} चाचणी प्रकरणे काढू इच्छिता?",
     "are-you-sure-you-want-to-remove-entity": "आपण निश्चितच {{entity}} काढू इच्छिता?",
     "are-you-want-to-restore": "तुम्हाला खात्री आहे का की तुम्ही {{entity}} पुनर्संचयित करू इच्छिता?",
+    "article-all-published": "सर्व काही जतन केले आहे. अप्रकाशित बदल नाहीत.",
     "article-blocked": "तुम्ही हा लेख उघडू शकत नाही",
     "article-blocked-description": "तो तुम्ही सदस्य नसलेल्या डोमेनचा असू शकतो. तुम्ही त्याच्या मालकांकडे प्रवेश मागू शकता.",
     "article-is-in-archive": "हा लेख संग्रहणात आहे. एजंट्स आणि वाचक तो वापरू शकत नाहीत.",

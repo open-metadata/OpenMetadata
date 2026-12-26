@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { useQueryClient } from '@tanstack/react-query';
 import {
   Box,
   Button,
@@ -70,7 +71,6 @@ import {
   QuickLink,
   RecentlyViewedQuickLinks,
 } from '../../../interface/knowledge-center.interface';
-import { queryClient } from '../../../queryClient';
 import { listContextFiles, listFolders } from '../../../rest/assetAPI';
 import { getListContextMemories } from '../../../rest/contextMemoryAPI';
 import { getListKnowledgePages } from '../../../rest/knowledgeCenterAPI';
@@ -80,7 +80,10 @@ import {
   createQuickLinkKnowledgePage,
   getMemoryCitations,
 } from '../../../utils/ContextCenterPureUtils';
-import { CONTEXT_CENTER_DOCUMENTS_COUNT_QUERY_KEY } from '../../../utils/ContextCenterQueryKeys';
+import {
+  CONTEXT_CENTER_DOCUMENTS_COUNT_QUERY_KEY,
+  CONTEXT_CENTER_MENU_DOCUMENTS_QUERY_KEY,
+} from '../../../utils/ContextCenterQueryKeys';
 import { getShortRelativeTime } from '../../../utils/date-time/DateTimeUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
@@ -89,6 +92,7 @@ import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 
 const ContextCenterDashboardPage: FC = () => {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const isAiMode = useIsAiMode();
   const pageLayoutClassNames = useContextCenterPageLayout();
   const navigate = useNavigate();
@@ -275,18 +279,27 @@ const ContextCenterDashboardPage: FC = () => {
     fetchPermission,
   ]);
 
-  const handleUploaded = useCallback((newFiles: ContextFile[]) => {
-    queryClient.invalidateQueries({
-      queryKey: CONTEXT_CENTER_DOCUMENTS_COUNT_QUERY_KEY,
-    });
-    setDocuments((prev) => [...newFiles, ...prev]);
-    setDocumentsCount((prev) => prev + newFiles.length);
-  }, []);
+  const handleUploaded = useCallback(
+    (newFiles: ContextFile[]) => {
+      queryClient.invalidateQueries({
+        queryKey: CONTEXT_CENTER_DOCUMENTS_COUNT_QUERY_KEY,
+      });
+      queryClient.invalidateQueries({
+        queryKey: CONTEXT_CENTER_MENU_DOCUMENTS_QUERY_KEY,
+      });
+      setDocuments((prev) => [...newFiles, ...prev]);
+      setDocumentsCount((prev) => prev + newFiles.length);
+    },
+    [queryClient]
+  );
 
   const handleFolderCreated = useCallback(() => {
     setIsCreateFolderModalOpen(false);
     fetchFolders();
-  }, [fetchFolders]);
+    queryClient.invalidateQueries({
+      queryKey: CONTEXT_CENTER_MENU_DOCUMENTS_QUERY_KEY,
+    });
+  }, [fetchFolders, queryClient]);
 
   const handleOpenKnowledgePage = useCallback(
     (page: Pick<KnowledgePage, 'pageType' | 'page' | 'fullyQualifiedName'>) => {

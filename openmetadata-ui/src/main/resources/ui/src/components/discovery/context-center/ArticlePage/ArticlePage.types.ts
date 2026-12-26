@@ -48,6 +48,8 @@ export interface ArticleCrumb {
 export interface ArticleSaveStatus {
   state: DraftSaveState;
   isKeptOnDevice: boolean;
+  /** Whether there is text that readers do not see yet. */
+  hasDraft: boolean;
   savedAt?: number;
 }
 

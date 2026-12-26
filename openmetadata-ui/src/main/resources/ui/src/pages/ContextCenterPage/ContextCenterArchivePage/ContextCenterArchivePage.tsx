@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { useQueryClient } from '@tanstack/react-query';
 import { Card, PageLayout, Tabs } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
@@ -34,7 +35,6 @@ import { Include } from '../../../generated/type/include';
 import { usePaging } from '../../../hooks/paging/usePaging';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useIsAiMode } from '../../../hooks/useAppMode';
-import { queryClient } from '../../../queryClient';
 import {
   deleteDriveFile,
   getContextFileById,
@@ -46,6 +46,7 @@ import { getFilterTabClassName } from '../../../utils/ContextCenterPureUtils';
 import {
   CONTEXT_CENTER_ARCHIVE_COUNT_QUERY_KEY,
   CONTEXT_CENTER_DOCUMENTS_COUNT_QUERY_KEY,
+  CONTEXT_CENTER_MENU_DOCUMENTS_QUERY_KEY,
   reconcileCountAfterAsyncDelete,
 } from '../../../utils/ContextCenterQueryKeys';
 import { getEntityName } from '../../../utils/EntityNameUtils';
@@ -57,6 +58,7 @@ type FilterKey = 'all' | 'mine' | 'article' | 'document';
 
 const ContextCenterArchivePage: FC = () => {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const isAiMode = useIsAiMode();
   const pageLayoutClassNames = useContextCenterPageLayout();
   const { currentUser } = useApplicationStore();
@@ -197,6 +199,9 @@ const ContextCenterArchivePage: FC = () => {
         queryClient.invalidateQueries({
           queryKey: CONTEXT_CENTER_DOCUMENTS_COUNT_QUERY_KEY,
         });
+        queryClient.invalidateQueries({
+          queryKey: CONTEXT_CENTER_MENU_DOCUMENTS_QUERY_KEY,
+        });
         showSuccessToast(
           t('message.entity-restored-success', { entity: item.name })
         );
@@ -205,7 +210,7 @@ const ContextCenterArchivePage: FC = () => {
         showErrorToast(err as AxiosError);
       }
     },
-    [t, fetchArchivedItems]
+    [t, fetchArchivedItems, queryClient]
   );
 
   const handleDeleteClick = useCallback((item: ArchiveItem) => {
@@ -256,7 +261,7 @@ const ContextCenterArchivePage: FC = () => {
     } finally {
       setIsDeleting(false);
     }
-  }, [itemToDelete, t, handlePagingChange]);
+  }, [itemToDelete, t, handlePagingChange, queryClient]);
 
   const renderDocuments = () => (
     <>

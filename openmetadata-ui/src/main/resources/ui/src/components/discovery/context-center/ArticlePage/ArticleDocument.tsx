@@ -138,6 +138,7 @@ const ArticleDocument: FC<ArticleDocumentProps> = ({
         saveStatus={{
           state: snapshot.saveState,
           isKeptOnDevice: snapshot.isKeptOnDevice,
+          hasDraft: snapshot.hasDraft,
           savedAt: snapshot.savedAt,
         }}
         social={social}
