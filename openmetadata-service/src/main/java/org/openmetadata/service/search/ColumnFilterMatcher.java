@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.openmetadata.schema.api.lineage.EsLineageData;
@@ -304,7 +305,7 @@ public class ColumnFilterMatcher {
     if (trimmed.contains(":")) {
       String[] parts = trimmed.split(":", 2);
       if (parts.length == 2) {
-        String filterType = parts[0].trim().toLowerCase();
+        String filterType = parts[0].trim().toLowerCase(Locale.ROOT);
         String filterValue = parts[1].trim();
         if (nullOrEmpty(filterType) || nullOrEmpty(filterValue)) {
           return null;
@@ -346,7 +347,7 @@ public class ColumnFilterMatcher {
     if (type == null) {
       return "any";
     }
-    switch (type.toLowerCase()) {
+    switch (type.toLowerCase(Locale.ROOT)) {
       case "columnname":
       case "column":
       case "any":
@@ -545,7 +546,7 @@ public class ColumnFilterMatcher {
       return false;
     }
 
-    String filterValue = criteria.value.toLowerCase();
+    String filterValue = criteria.value.toLowerCase(Locale.ROOT);
 
     switch (criteria.type) {
       case "columnname":
@@ -598,8 +599,8 @@ public class ColumnFilterMatcher {
       return false;
     }
 
-    String colLower = columnFqn.toLowerCase();
-    String filterLower = filterValue.toLowerCase();
+    String colLower = columnFqn.toLowerCase(Locale.ROOT);
+    String filterLower = filterValue.toLowerCase(Locale.ROOT);
 
     // Exact match
     if (colLower.equals(filterLower)) {

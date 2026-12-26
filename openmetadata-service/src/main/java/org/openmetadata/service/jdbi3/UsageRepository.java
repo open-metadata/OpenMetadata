@@ -28,6 +28,7 @@ import jakarta.ws.rs.core.Response;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.core.mapper.RowMapper;
@@ -117,7 +118,7 @@ public class UsageRepository {
       String method, String entityType, UUID entityId, DailyCount usage) {
     String fields = "usageSummary";
     // If table usage was reported, add the usage count to schema and database
-    String type = entityType.toLowerCase();
+    String type = entityType.toLowerCase(Locale.ROOT);
     RestUtil.PutResponse<?> response =
         switch (type) {
           case TABLE -> tableEntityUsage(method, fields, entityId, entityType, usage);

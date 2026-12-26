@@ -36,6 +36,7 @@ import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -86,7 +87,7 @@ public final class CommonUtil {
     String classPath = System.getProperty("java.class.path", ".");
     Set<String> classPathElements =
         Arrays.stream(classPath.split(File.pathSeparator))
-            .filter(jarName -> JAR_NAME_FILTER.stream().anyMatch(jarName.toLowerCase()::contains))
+            .filter(jarName -> JAR_NAME_FILTER.stream().anyMatch(jarName.toLowerCase(Locale.ROOT)::contains))
             .collect(Collectors.toSet());
 
     for (String element : classPathElements) {

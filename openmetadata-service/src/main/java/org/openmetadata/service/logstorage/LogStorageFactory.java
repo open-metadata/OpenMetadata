@@ -15,6 +15,7 @@ package org.openmetadata.service.logstorage;
 
 import java.io.IOException;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.configuration.LogStorageConfiguration;
@@ -61,7 +62,7 @@ public class LogStorageFactory {
     LogStorageInterface logStorage;
     Map<String, Object> initConfig = new HashMap<>();
 
-    switch (storageType.toLowerCase()) {
+    switch (storageType.toLowerCase(Locale.ROOT)) {
       case "default":
         logStorage = new DefaultLogStorage();
         initConfig.put("pipelineServiceClient", pipelineServiceClient);

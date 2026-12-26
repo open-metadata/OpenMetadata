@@ -1,6 +1,7 @@
 package org.openmetadata.service.rdf.sql2sparql;
 
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import lombok.Builder;
@@ -136,11 +137,11 @@ public class SqlMappingContext {
   }
 
   public void addTableMapping(String tableName, TableMapping mapping) {
-    tableMappings.put(tableName.toLowerCase(), mapping);
+    tableMappings.put(tableName.toLowerCase(Locale.ROOT), mapping);
   }
 
   public Optional<TableMapping> getTableMapping(String tableName) {
-    return Optional.ofNullable(tableMappings.get(tableName.toLowerCase()));
+    return Optional.ofNullable(tableMappings.get(tableName.toLowerCase(Locale.ROOT)));
   }
 
   public String getPrefixDeclarations() {
@@ -162,29 +163,29 @@ public class SqlMappingContext {
 
     public TableMapping addColumnMapping(String columnName, String rdfProperty, String dataType) {
       columnMappings.put(
-          columnName.toLowerCase(), new ColumnMapping(columnName, rdfProperty, dataType));
+          columnName.toLowerCase(Locale.ROOT), new ColumnMapping(columnName, rdfProperty, dataType));
       return this;
     }
 
     public TableMapping addNestedMapping(String fieldName, NestedMapping mapping) {
-      nestedMappings.put(fieldName.toLowerCase(), mapping);
+      nestedMappings.put(fieldName.toLowerCase(Locale.ROOT), mapping);
       return this;
     }
 
     public Optional<ColumnMapping> getColumnMapping(String columnName) {
-      return Optional.ofNullable(columnMappings.get(columnName.toLowerCase()));
+      return Optional.ofNullable(columnMappings.get(columnName.toLowerCase(Locale.ROOT)));
     }
 
     public Optional<NestedMapping> getNestedMapping(String fieldName) {
-      return Optional.ofNullable(nestedMappings.get(fieldName.toLowerCase()));
+      return Optional.ofNullable(nestedMappings.get(fieldName.toLowerCase(Locale.ROOT)));
     }
 
     public boolean hasNestedField(String path) {
       if (!path.contains(".")) {
-        return nestedMappings.containsKey(path.toLowerCase());
+        return nestedMappings.containsKey(path.toLowerCase(Locale.ROOT));
       }
       String[] parts = path.split("\\.", 2);
-      return nestedMappings.containsKey(parts[0].toLowerCase());
+      return nestedMappings.containsKey(parts[0].toLowerCase(Locale.ROOT));
     }
   }
 
@@ -196,12 +197,12 @@ public class SqlMappingContext {
     @Builder.Default private final Map<String, ColumnMapping> fields = new HashMap<>();
 
     public NestedMapping addField(String fieldName, String rdfProperty, String dataType) {
-      fields.put(fieldName.toLowerCase(), new ColumnMapping(fieldName, rdfProperty, dataType));
+      fields.put(fieldName.toLowerCase(Locale.ROOT), new ColumnMapping(fieldName, rdfProperty, dataType));
       return this;
     }
 
     public Optional<ColumnMapping> getField(String fieldName) {
-      return Optional.ofNullable(fields.get(fieldName.toLowerCase()));
+      return Optional.ofNullable(fields.get(fieldName.toLowerCase(Locale.ROOT)));
     }
   }
 
