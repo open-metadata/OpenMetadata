@@ -20,7 +20,7 @@ import {
 import { Collapse, Expand } from '@openmetadata/ui-core-components/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
-import { compare, Operation } from 'fast-json-patch';
+import { Operation } from 'fast-json-patch';
 import { isEmpty, isUndefined } from 'lodash';
 import {
   FunctionComponent,
@@ -92,6 +92,7 @@ import {
 import databaseSchemaClassBase from '../../utils/DatabaseSchemaClassBase';
 import { getEntityMissingError } from '../../utils/EntityDisplayPureUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
+import { compareGuardingTags } from '../../utils/EntityUpdateUtils';
 import entityUtilClassBase from '../../utils/EntityUtilClassBase';
 import { getPartialNameFromTableFQN } from '../../utils/FqnUtils';
 import { getEntityDetailsPath, getVersionPath } from '../../utils/RouterUtils';
@@ -300,7 +301,7 @@ const DatabaseSchemaPage: FunctionComponent = () => {
     (updatedData: DatabaseSchema) => {
       let jsonPatch: Operation[] = [];
       if (databaseSchema) {
-        jsonPatch = compare(databaseSchema, updatedData);
+        jsonPatch = compareGuardingTags(databaseSchema, updatedData);
       }
 
       return patchDatabaseSchemaDetails(databaseSchemaId, jsonPatch);

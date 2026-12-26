@@ -12,7 +12,6 @@
  */
 
 import { AxiosError } from 'axios';
-import { compare } from 'fast-json-patch';
 import { isUndefined, omitBy, toString } from 'lodash';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -43,6 +42,7 @@ import {
 import { defaultFields } from '../../utils/DirectoryDetailsUtils';
 import { getEntityMissingError } from '../../utils/EntityDisplayPureUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
+import { compareGuardingTags } from '../../utils/EntityUpdateUtils';
 import { addToRecentViewed } from '../../utils/RecentActivityUtils';
 import { getVersionPath } from '../../utils/RouterUtils';
 import { showErrorToast } from '../../utils/ToastUtils';
@@ -81,7 +81,7 @@ const DirectoryDetailsPage = () => {
   const { id: directoryId, version: currentVersion } = directoryDetails;
 
   const saveUpdatedDirectoryData = (updatedData: Directory) => {
-    const jsonPatch = compare(
+    const jsonPatch = compareGuardingTags(
       omitBy(directoryDetails, isUndefined),
       updatedData
     );

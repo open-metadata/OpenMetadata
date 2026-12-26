@@ -10,7 +10,13 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { applyPatch, deepClone, Operation } from 'fast-json-patch';
+import {
+  applyPatch,
+  deepClone,
+  getValueByPointer,
+  Operation,
+} from 'fast-json-patch';
+import { isEqual } from 'lodash';
 import { http, HttpResponse } from 'msw';
 import { EntityReference, Votes } from '../../../generated/type/votes';
 import {
@@ -123,6 +129,15 @@ export interface EntityServer<T> {
   replace: (next: T) => void;
 }
 
+// What a test op compares against: undefined when the path is not in the document.
+const valueAtPointer = (document: unknown, pointer: string): unknown => {
+  try {
+    return getValueByPointer(document, pointer);
+  } catch {
+    return undefined;
+  }
+};
+
 type Voted = {
   votes?: Votes;
   followers?: EntityReference[];
@@ -213,6 +228,21 @@ export const serveEntity = <T extends { id: string }>(
     http.patch(`${base}/:id`, async ({ request }) => {
       const ops = (await request.json()) as Operation[];
       server.patches.push(ops);
+      const failedTest = ops.find(
+        (op) =>
+          op.op === 'test' &&
+          !isEqual(valueAtPointer(stored, op.path), op.value)
+      );
+      if (failedTest) {
+        // JsonUtils.failureMessage: a failed test keeps this wording, which the page reads.
+        return HttpResponse.json(
+          {
+            code: 400,
+            message: `The JSON Patch operation 'test' failed for path '${failedTest.path}'`,
+          },
+          { status: 400 }
+        );
+      }
       stored = applyPatch(deepClone(stored), ops).newDocument;
 
       return HttpResponse.json(stored);
