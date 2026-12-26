@@ -123,6 +123,9 @@ from ingestion.tests.unit.lineage.queries.helpers import (
 from metadata.generated.schema.entity.services.connections.database.starrocksConnection import (
     StarrocksType,
 )
+from metadata.generated.schema.entity.services.connections.database.timescaleConnection import (
+    TimescaleType,
+)
 from metadata.ingestion.lineage.models import ConnectionTypeDialectMapper, Dialect
 
 
@@ -1916,6 +1919,78 @@ FILE_FORMAT = (TYPE = CSV)"""
                 (TestColumnQualifierTuple("id", "analytics.s1"), TestColumnQualifierTuple("id", "analytics.t")),
             ],
             dialect=Dialect.STARROCKS.value,
+        )
+
+    # -----------------------------------------------------------------------
+    # Timescale dialect tests
+    # TimescaleDB is a PostgreSQL extension. Its connector subclasses the
+    # Postgres usage/lineage sources, so usage/lineage queries must be parsed
+    # with the Postgres dialect (not the ANSI fallback) for Postgres-specific
+    # syntax to resolve. Regression for the missing Timescale entry in
+    # MAP_CONNECTION_TYPE_DIALECT (mirrors the Greenplum precedent).
+    # -----------------------------------------------------------------------
+
+    def test_timescale_connection_type_maps_to_postgres_dialect(self):
+        """Timescale connection type resolves to the Postgres dialect, not ANSI."""
+        assert ConnectionTypeDialectMapper.dialect_of(TimescaleType.Timescale.value) == Dialect.POSTGRES
+        assert ConnectionTypeDialectMapper.dialect_of("Timescale") == Dialect.POSTGRES
+        assert Dialect.POSTGRES.value == "postgres"
+
+    def test_timescale_array_contains_operator(self):
+        """The Postgres ``@>`` array operator must parse under the Postgres dialect.
+
+        Under the ANSI dialect sqlglot/sqlfluff fail to parse ``@>`` and fall
+        through to sqlparse, which extracts no tables. With the Postgres
+        dialect (the one ``dialect_of("Timescale")`` now returns) lineage is
+        extracted for both the source and target tables.
+        """
+        query = """CREATE TABLE analytics.target AS
+        SELECT event_id FROM analytics.events
+        WHERE tags @> ARRAY['click']"""
+
+        assert_table_lineage_equal(
+            query,
+            {"analytics.events"},
+            {"analytics.target"},
+            dialect=Dialect.POSTGRES.value,
+        )
+        assert_column_lineage_equal(
+            query,
+            [
+                (
+                    TestColumnQualifierTuple("event_id", "analytics.events"),
+                    TestColumnQualifierTuple("event_id", "analytics.target"),
+                ),
+            ],
+            dialect=Dialect.POSTGRES.value,
+        )
+
+    def test_timescale_regex_match_operator(self):
+        """The Postgres ``~`` regex match operator must parse under the Postgres dialect.
+
+        Under the ANSI dialect sqlglot rejects ``~`` as an unexpected token and
+        the query yields no lineage. With the Postgres dialect the source and
+        target tables are extracted.
+        """
+        query = r"""CREATE TABLE analytics.target AS
+        SELECT event_id FROM analytics.events
+        WHERE name ~ '^click'"""
+
+        assert_table_lineage_equal(
+            query,
+            {"analytics.events"},
+            {"analytics.target"},
+            dialect=Dialect.POSTGRES.value,
+        )
+        assert_column_lineage_equal(
+            query,
+            [
+                (
+                    TestColumnQualifierTuple("event_id", "analytics.events"),
+                    TestColumnQualifierTuple("event_id", "analytics.target"),
+                ),
+            ],
+            dialect=Dialect.POSTGRES.value,
         )
 
     # -----------------------------------------------------------------------
