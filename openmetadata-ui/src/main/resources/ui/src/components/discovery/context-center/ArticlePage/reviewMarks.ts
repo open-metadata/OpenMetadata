@@ -11,16 +11,16 @@
  *  limitations under the License.
  */
 
-import classNames from 'classnames';
 import { Extension } from '@tiptap/core';
 import type { Node as DocumentNode } from '@tiptap/pm/model';
 import { EditorState, Plugin, PluginKey, Transaction } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
+import classNames from 'classnames';
+import { MovedReview } from '../../../../generated/api/data/saveContentDraft';
 import {
   InlineReview,
   Kind,
 } from '../../../../generated/entity/feed/inlineReview';
-import { MovedReview } from '../../../../generated/api/data/saveContentDraft';
 import { ARTICLE_MARK } from './ArticlePage.styles';
 import { createIcon } from './icon.utils';
 import {

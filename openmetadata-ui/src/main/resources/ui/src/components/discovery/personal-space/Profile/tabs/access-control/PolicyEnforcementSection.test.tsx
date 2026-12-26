@@ -12,11 +12,11 @@
  */
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useIsAiMode } from '../../../../../../hooks/useAppMode';
 import {
   getRbacPreferences,
   setPolicyEnforcement,
 } from '../../../../../../rest/rbacPreferencesAPI';
-import { useIsAiMode } from '../../../../../../hooks/useAppMode';
 import { showErrorToast } from '../../../../../../utils/ToastUtils';
 import PolicyEnforcementSection from './PolicyEnforcementSection';
 

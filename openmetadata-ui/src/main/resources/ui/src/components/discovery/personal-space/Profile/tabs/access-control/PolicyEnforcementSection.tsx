@@ -24,12 +24,12 @@ import { FC, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getLandingIconColor } from '../../../../../../constants/LandingIcon.constants';
 import { PolicyEnforcement } from '../../../../../../generated/configuration/rbacPreferences';
+import { useIsAiMode } from '../../../../../../hooks/useAppMode';
 import {
   getRbacPreferences,
   PolicyEnforcementSurface,
   setPolicyEnforcement,
 } from '../../../../../../rest/rbacPreferencesAPI';
-import { useIsAiMode } from '../../../../../../hooks/useAppMode';
 import { showErrorToast } from '../../../../../../utils/ToastUtils';
 import {
   PolicyEnforcementRow,

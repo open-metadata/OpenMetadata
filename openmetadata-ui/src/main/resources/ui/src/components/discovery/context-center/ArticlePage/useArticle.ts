@@ -11,8 +11,6 @@
  *  limitations under the License.
  */
 
-import { getEncodedFqn } from '../../../../utils/StringUtils';
-import { getDerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
 import { AxiosError } from 'axios';
 import { compare } from 'fast-json-patch';
 import { debounce } from 'lodash';
@@ -32,11 +30,13 @@ import {
   getKnowledgePageByFqn,
   patchKnowledgePage,
 } from '../../../../rest/knowledgeCenterAPI';
-import { ArticleChange } from './ArticlePage.types';
+import { isMissingOrClosed } from '../../../../utils/APIUtils';
 import { isFolderPage } from '../../../../utils/ContextCenterMenuUtils';
 import { addToKnowledgeCenterRecentViewed } from '../../../../utils/KnowledgePageUtils';
-import { isMissingOrClosed } from '../../../../utils/APIUtils';
+import { getDerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
+import { getEncodedFqn } from '../../../../utils/StringUtils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
+import { ArticleChange } from './ArticlePage.types';
 
 const TITLE_SAVE_DELAY_MS = 800;
 // An archived article still opens, to be read once more or restored.

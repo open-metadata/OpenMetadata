@@ -16,7 +16,6 @@ import type { Editor } from '@tiptap/core';
 import classNames from 'classnames';
 import { FC, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ComposeOnArticle } from './useArticleComment';
 import { CreateInlineReview } from '../../../../generated/api/feed/createInlineReview';
 import {
   Anchor,
@@ -29,8 +28,9 @@ import { ComposeKind } from './ArticlePage.types';
 import NoReviews from './NoReviews';
 import ReviewCard, { ReviewActions } from './ReviewCard';
 import ReviewComposer from './ReviewComposer';
-import { scrollToReview } from './scrollToReview.utils';
 import ReviewsNotLoaded from './ReviewsNotLoaded';
+import { scrollToReview } from './scrollToReview.utils';
+import { ComposeOnArticle } from './useArticleComment';
 import { ReviewsLoadState } from './useArticleReviews';
 import { NEW_CARD_ID, useCardPlaces } from './useCardPlaces';
 

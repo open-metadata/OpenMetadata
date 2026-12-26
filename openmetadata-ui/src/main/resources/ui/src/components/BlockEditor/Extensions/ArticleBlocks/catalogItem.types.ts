@@ -11,8 +11,8 @@
  *  limitations under the License.
  */
 
-import { EntityReference } from '../../../../generated/entity/type';
 import { EntityStatus } from '../../../../generated/entity/data/page';
+import { EntityReference } from '../../../../generated/entity/type';
 import type { CATALOG_ASSETS } from './catalogItem.constants';
 
 export const CATALOG_KINDS = [

@@ -17,13 +17,13 @@ import { useSearchParams } from 'react-router-dom';
 import { EntityType } from '../../../../enums/entity.enum';
 import { PagePlacement } from '../../../../interface/knowledge-center.interface';
 import { getKnowledgePageByFqn } from '../../../../rest/knowledgeCenterAPI';
+import { isLoadFailure, isMissingOrClosed } from '../../../../utils/APIUtils';
 import {
   getArticlesListScope,
   isFolderPage,
 } from '../../../../utils/ContextCenterMenuUtils';
 import { CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY } from '../../../../utils/ContextCenterQueryKeys';
 import { getKnowledgePageName } from '../../../../utils/KnowledgePagePureUtils';
-import { isLoadFailure, isMissingOrClosed } from '../../../../utils/APIUtils';
 import { getEncodedFqn } from '../../../../utils/StringUtils';
 
 /** What the Articles list is filtered to from the menu: a folder, or an article with others under it. */

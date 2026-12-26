@@ -31,8 +31,8 @@ import {
   ARTICLE_STYLES,
   REVIEW_STYLES,
 } from './ArticlePage.styles';
-import ReviewAuthor from './ReviewAuthor';
 import { isOnWholeArticle } from './reviewAnchor.utils';
+import ReviewAuthor from './ReviewAuthor';
 import { TYPING_ID } from './reviewMarks';
 import { addsBlocks, getBlocksText } from './suggestedBlocks.utils';
 import { isUnsent } from './unsentSuggestions.utils';

@@ -18,9 +18,9 @@ import {
 import { FC } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
+import { usePermissionProvider } from '../../../../context/PermissionProvider/PermissionProvider';
 import { EntityType } from '../../../../enums/entity.enum';
 import { ResourceEntity } from '../../../../enums/permissions.enum';
-import { usePermissionProvider } from '../../../../context/PermissionProvider/PermissionProvider';
 import { useCreateArticle } from '../../../../hooks/useCreateArticle';
 import { KnowledgePage } from '../../../../interface/knowledge-center.interface';
 import contextCenterClassBase from '../../../../utils/ContextCenterClassBase';

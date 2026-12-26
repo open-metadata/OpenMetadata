@@ -18,8 +18,8 @@ import {
   ARTICLE_SELECT,
   HISTORY_STYLES,
 } from './ArticlePage.styles';
-import { VersionCompare } from './useVersions';
 import { useVersionAuthor } from './useVersionAuthor';
+import { VersionCompare } from './useVersions';
 import { ArticleVersion } from './versions.utils';
 
 interface VersionBarProps {

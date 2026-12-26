@@ -15,8 +15,8 @@ import { FC, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import ComparedText from './ComparedText';
 import { compareDocuments } from './documentDiff.utils';
-import { ArticleVersion, toDocument } from './versions.utils';
 import { VersionCompare } from './useVersions';
+import { ArticleVersion, toDocument } from './versions.utils';
 
 interface VersionTextProps {
   /** The editor of the article as it is now. */

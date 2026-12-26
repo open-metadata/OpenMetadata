@@ -11,11 +11,11 @@
  *  limitations under the License.
  */
 import type { Editor } from '@tiptap/core';
-import { stripPendingUploadNodes } from '../../../../utils/BlockEditorPureUtils';
 import { EditorContent } from '@tiptap/react';
 import { FC, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EDITOR_OPTIONS } from '../../../../constants/BlockEditor.constants';
+import { stripPendingUploadNodes } from '../../../../utils/BlockEditorPureUtils';
 import { CatalogPickerContext } from '../../../BlockEditor/Extensions/ArticleBlocks/catalogPicker.context';
 import { useCustomEditor } from '../../../BlockEditor/hooks/useCustomEditor';
 import { ARTICLE_INPUT_RULES, getArticleExtensions } from './articleExtensions';

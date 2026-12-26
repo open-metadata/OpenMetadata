@@ -10,8 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import type { Editor } from '@tiptap/core';
 import { useQuery } from '@tanstack/react-query';
+import type { Editor } from '@tiptap/core';
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { KnowledgePage } from '../../../../interface/knowledge-center.interface';

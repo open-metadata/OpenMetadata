@@ -14,11 +14,11 @@
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { ContextFile } from '../../../../generated/entity/data/contextFile';
 import {
   KnowledgePage,
   PageType,
 } from '../../../../interface/knowledge-center.interface';
-import { ContextFile } from '../../../../generated/entity/data/contextFile';
 import { serveShellChrome } from '../../../../test/browser/app-mode/appMode';
 import { makeContextFile } from '../../../../test/browser/fixtures/contextFiles';
 import {

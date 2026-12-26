@@ -14,24 +14,24 @@ import type { Editor } from '@tiptap/core';
 import { FC, lazy, useCallback, useMemo, useRef } from 'react';
 import { EntityType } from '../../../../enums/entity.enum';
 import { KnowledgePage } from '../../../../interface/knowledge-center.interface';
+import withSuspenseFallback from '../../../AppRouter/withSuspenseFallback';
 import { CatalogPickerContext } from '../../../BlockEditor/Extensions/ArticleBlocks/catalogPicker.context';
 import { EntityAttachmentProvider } from '../../../common/EntityDescription/EntityAttachmentProvider/EntityAttachmentProvider';
-import withSuspenseFallback from '../../../AppRouter/withSuspenseFallback';
 import ArticleBody from './ArticleBody';
 import ArticleEnd from './ArticleEnd';
 import ArticleHeading from './ArticleHeading';
 import { ARTICLE_STYLES } from './ArticlePage.styles';
-import { countAccepted, getDataAssets } from './ArticlePage.utils';
-import ArticleTools from './ArticleTools';
 import {
   ArticleChange,
   ArticleMode,
   ArticleSocialActions,
 } from './ArticlePage.types';
+import { countAccepted, getDataAssets } from './ArticlePage.utils';
+import ArticleTools from './ArticleTools';
 import { DraftSnapshot } from './draftSync.types';
 import { DraftSync } from './draftSync.utils';
-import { useArticleReviewing } from './useArticleReviewing';
 import SuggestedBlocks from './SuggestedBlocks';
+import { useArticleReviewing } from './useArticleReviewing';
 import { useVersions } from './useVersions';
 
 const TwoEdits = withSuspenseFallback(lazy(() => import('./TwoEdits')));

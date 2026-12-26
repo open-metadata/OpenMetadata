@@ -17,8 +17,8 @@ import {
 } from '@openmetadata/ui-core-components/icons';
 import { FC } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ComposeOnArticle } from './useArticleComment';
 import { NO_REVIEWS_STYLES } from './ArticlePage.styles';
+import { ComposeOnArticle } from './useArticleComment';
 import { useReviewAgent } from './useReviewAgent';
 
 interface NoReviewsProps {

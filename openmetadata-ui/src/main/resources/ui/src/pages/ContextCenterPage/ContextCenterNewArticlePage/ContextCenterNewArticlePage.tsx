@@ -13,13 +13,12 @@
 
 import { FC, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import MissingFolder from '../../../components/discovery/context-center/EmptyList/MissingFolder';
-import contextCenterClassBase from '../../../utils/ContextCenterClassBase';
 import DocumentTitle from '../../../components/common/DocumentTitle/DocumentTitle';
 import PermissionPlaceholder from '../../../components/common/EmptyPlaceholder/PermissionPlaceholder';
 import SomethingWentWrongPlaceholder from '../../../components/common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import { useReviewAgent } from '../../../components/discovery/context-center/ArticlePage/useReviewAgent';
 import { useArticlesScope } from '../../../components/discovery/context-center/ArticlesList/useArticlesScope';
+import MissingFolder from '../../../components/discovery/context-center/EmptyList/MissingFolder';
 import ArticleDomain from '../../../components/discovery/context-center/NewArticle/ArticleDomain';
 import ArticleImports from '../../../components/discovery/context-center/NewArticle/ArticleImports';
 import ArticleTemplates from '../../../components/discovery/context-center/NewArticle/ArticleTemplates';
@@ -33,6 +32,7 @@ import { ResourceEntity } from '../../../enums/permissions.enum';
 import { EntityReference } from '../../../generated/entity/type';
 import { useDomainStore } from '../../../hooks/useDomainStore';
 import { PagePlacement } from '../../../interface/knowledge-center.interface';
+import contextCenterClassBase from '../../../utils/ContextCenterClassBase';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
 

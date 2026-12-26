@@ -11,8 +11,8 @@
  *  limitations under the License.
  */
 
-import { useQueryClient } from '@tanstack/react-query';
 import { Card, PageLayout, Tabs } from '@openmetadata/ui-core-components';
+import { useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
 import { FC, useCallback, useEffect, useMemo, useRef, useState } from 'react';

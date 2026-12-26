@@ -21,8 +21,8 @@ import { Check, XClose } from '@openmetadata/ui-core-components/icons';
 import { FC, useState } from 'react';
 import { Pressable } from 'react-aria-components';
 import { DataAssetOption } from '../../../components/DataAssets/DataAssetAsyncSelectList/DataAssetAsyncSelectList.interface';
-import { RELATED_DATA_ASSETS_QUERY_FILTER } from '../../../constants/KnowledgeCenter.constant';
 import DataAssetSelectList from '../../../components/DataAssets/DataAssetSelectList/DataAssetSelectList';
+import { RELATED_DATA_ASSETS_QUERY_FILTER } from '../../../constants/KnowledgeCenter.constant';
 import { getLayoutGutter } from '../../../utils/common/layout.utils';
 import i18n from '../../../utils/i18next/LocalUtil';
 

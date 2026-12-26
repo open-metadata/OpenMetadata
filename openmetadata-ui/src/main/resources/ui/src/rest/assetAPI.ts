@@ -18,9 +18,9 @@ import {
   FOLDER_PAGE_SIZE,
 } from '../constants/ContextCenter.constants';
 import { SearchIndex } from '../enums/search.enum';
-import { Asset, AssetType } from '../generated/attachments/asset';
 import { ContextFilePassages } from '../generated/api/data/contextFilePassages';
 import { ImportedArticle } from '../generated/api/data/importedArticle';
+import { Asset, AssetType } from '../generated/attachments/asset';
 import { ContextFile } from '../generated/entity/data/contextFile';
 import { Folder } from '../generated/entity/data/folder';
 import { EntityReference } from '../generated/entity/type';

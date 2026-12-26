@@ -13,9 +13,8 @@
 import { FC, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import MissingFolder from '../../../components/discovery/context-center/EmptyList/MissingFolder';
-import SomethingWentWrongPlaceholder from '../../../components/common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import DocumentTitle from '../../../components/common/DocumentTitle/DocumentTitle';
+import SomethingWentWrongPlaceholder from '../../../components/common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import ActiveArticlesFilters from '../../../components/discovery/context-center/ArticlesList/ActiveArticlesFilters';
 import { getArticleCrumbs } from '../../../components/discovery/context-center/ArticlesList/articlePlace.utils';
 import { ARTICLES_PAGE_SIZES } from '../../../components/discovery/context-center/ArticlesList/ArticlesList.constants';
@@ -34,14 +33,15 @@ import { useArticlePlaces } from '../../../components/discovery/context-center/A
 import { useArticleSelection } from '../../../components/discovery/context-center/ArticlesList/useArticleSelection';
 import { useArticlesFilters } from '../../../components/discovery/context-center/ArticlesList/useArticlesFilters';
 import { useArticlesList } from '../../../components/discovery/context-center/ArticlesList/useArticlesList';
-import { useArticlesWaysOut } from '../../../components/discovery/context-center/ArticlesList/useArticlesWaysOut';
 import { useArticlesScope } from '../../../components/discovery/context-center/ArticlesList/useArticlesScope';
+import { useArticlesWaysOut } from '../../../components/discovery/context-center/ArticlesList/useArticlesWaysOut';
 import EmptyList from '../../../components/discovery/context-center/EmptyList/EmptyList';
-import { useGlobalSearchStore } from '../../../components/platform/ai-shell/GlobalSearch/useGlobalSearchStore';
+import MissingFolder from '../../../components/discovery/context-center/EmptyList/MissingFolder';
 import {
   KnowledgePageAccessDenied,
   KnowledgePageListErrorState,
 } from '../../../components/KnowledgeCenter/KnowledgePageListComponent/KnowledgePageListStates';
+import { useGlobalSearchStore } from '../../../components/platform/ai-shell/GlobalSearch/useGlobalSearchStore';
 import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
 import { ResourceEntity } from '../../../enums/permissions.enum';
 import { useDebouncedValue } from '../../../hooks/common/useDebouncedValue';

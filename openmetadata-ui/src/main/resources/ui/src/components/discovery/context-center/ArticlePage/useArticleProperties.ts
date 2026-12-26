@@ -18,12 +18,12 @@ import { useEntityPermissions } from '../../../../hooks/useEntityPermissions/use
 import { KnowledgePage } from '../../../../interface/knowledge-center.interface';
 import { patchKnowledgePage } from '../../../../rest/knowledgeCenterAPI';
 import { showErrorToast } from '../../../../utils/ToastUtils';
+import { ArticleChange } from './ArticlePage.types';
 import {
   ArticlePropertyChange,
   getPropertiesPatch,
   readProperties,
 } from './articleProperties.utils';
-import { ArticleChange } from './ArticlePage.types';
 
 /** Which properties of an article this person may set, and how one is saved. */
 export const useArticleProperties = (

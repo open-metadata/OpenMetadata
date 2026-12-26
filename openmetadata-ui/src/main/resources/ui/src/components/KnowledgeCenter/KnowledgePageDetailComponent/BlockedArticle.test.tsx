@@ -13,8 +13,8 @@
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { usePersistentStorage } from '../../../hooks/currentUserStore/useCurrentUserStore';
-import { useIsAiMode } from '../../../hooks/useAppMode';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
+import { useIsAiMode } from '../../../hooks/useAppMode';
 import { RecentlyViewedQuickLinks } from '../../../interface/knowledge-center.interface';
 import { setRecentlyViewedData } from '../../../utils/KnowledgePageUtils';
 import BlockedArticle from './BlockedArticle';

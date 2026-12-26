@@ -19,7 +19,6 @@ import {
 } from '@openmetadata/ui-core-components/icons';
 import { FC, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ComposeOnArticle } from './useArticleComment';
 import { useClipboard } from '../../../../hooks/useClipBoard';
 import { KnowledgePage } from '../../../../interface/knowledge-center.interface';
 import contextCenterClassBase from '../../../../utils/ContextCenterClassBase';
@@ -32,6 +31,7 @@ import {
 import { ArticleSocialActions } from './ArticlePage.types';
 import DeleteArticle from './DeleteArticle';
 import { useActionsMenu } from './useActionsMenu';
+import { ComposeOnArticle } from './useArticleComment';
 
 interface ArticleMoreMenuProps {
   article: KnowledgePage;

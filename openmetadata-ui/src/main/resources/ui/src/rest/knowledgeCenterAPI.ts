@@ -10,11 +10,11 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { CreateAccessRequest } from '../generated/api/feed/createAccessRequest';
 import { AxiosResponse } from 'axios';
 import { Operation } from 'fast-json-patch';
 import { PagingResponse } from 'Models';
 import { SearchIndex } from '../enums/search.enum';
+import { CreateAccessRequest } from '../generated/api/feed/createAccessRequest';
 import { EntityReference } from '../generated/entity/type';
 import { EntityHistory } from '../generated/type/entityHistory';
 import { ListParams } from '../interface/API.interface';

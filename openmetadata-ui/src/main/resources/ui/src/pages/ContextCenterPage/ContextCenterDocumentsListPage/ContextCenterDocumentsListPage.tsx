@@ -18,26 +18,23 @@ import {
 import classNames from 'classnames';
 import {
   FC,
+  ReactNode,
   useCallback,
   useEffect,
   useMemo,
   useState,
-  ReactNode,
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
-import MissingFolder from '../../../components/discovery/context-center/EmptyList/MissingFolder';
-import SomethingWentWrongPlaceholder from '../../../components/common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import DocumentTitle from '../../../components/common/DocumentTitle/DocumentTitle';
+import SomethingWentWrongPlaceholder from '../../../components/common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import ArticlesListToolbar from '../../../components/ContextCenter/ArticlesListToolbar/ArticlesListToolbar';
 import { useContextCenterPageLayout } from '../../../components/ContextCenter/ContextCenterLayout/useContextCenterPageLayout';
 import DocumentsView from '../../../components/ContextCenter/DocumentsView/DocumentsView.component';
 import UploadDocumentModal from '../../../components/ContextCenter/UploadDocumentModal/UploadDocumentModal.component';
 import DocumentDeleteModals from '../../../components/discovery/context-center/DocumentsList/DocumentDeleteModals';
-import DocumentsListHeader from '../../../components/discovery/context-center/DocumentsList/DocumentsListHeader';
 import DocumentQuickPreview from '../../../components/discovery/context-center/DocumentsList/DocumentQuickPreview';
-import { useDocumentsWaysOut } from '../../../components/discovery/context-center/DocumentsList/useDocumentsWaysOut';
-import EmptyList from '../../../components/discovery/context-center/EmptyList/EmptyList';
+import DocumentsListHeader from '../../../components/discovery/context-center/DocumentsList/DocumentsListHeader';
 import { useDocumentActions } from '../../../components/discovery/context-center/DocumentsList/useDocumentActions';
 import {
   useMoveTargets,
@@ -47,9 +44,12 @@ import {
   getFolderQueryFilter,
   useDocumentsList,
 } from '../../../components/discovery/context-center/DocumentsList/useDocumentsList';
+import { useDocumentsWaysOut } from '../../../components/discovery/context-center/DocumentsList/useDocumentsWaysOut';
+import EmptyList from '../../../components/discovery/context-center/EmptyList/EmptyList';
+import MissingFolder from '../../../components/discovery/context-center/EmptyList/MissingFolder';
+import ExploreQuickFilters from '../../../components/Explore/ExploreQuickFilters';
 import { KnowledgePageListErrorState } from '../../../components/KnowledgeCenter/KnowledgePageListComponent/KnowledgePageListStates';
 import { useGlobalSearchStore } from '../../../components/platform/ai-shell/GlobalSearch/useGlobalSearchStore';
-import ExploreQuickFilters from '../../../components/Explore/ExploreQuickFilters';
 import { LIST_PAGE_SIZE_OPTIONS } from '../../../constants/constants';
 import { DOCUMENTS_LIST_QUICK_FILTER_FIELDS } from '../../../constants/ContextCenter.constants';
 import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';

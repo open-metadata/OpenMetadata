@@ -22,11 +22,9 @@ import { FC, Fragment, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { EntityType } from '../../../../enums/entity.enum';
-import { EntityReference } from '../../../../generated/entity/type';
 import { EntityStatus } from '../../../../generated/entity/data/page';
+import { EntityReference } from '../../../../generated/entity/type';
 import { getRandomColor } from '../../../../utils/ColorUtils';
-import { getInitials } from '../../../discovery/context-center/ArticlePage/ArticlePage.utils';
-import { ARTICLE_STATUS_LABELS } from '../../../discovery/context-center/ArticlesList/ArticlesList.constants';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import ProfilePicture from '../../../common/ProfilePicture/ProfilePicture';
 import {
@@ -34,6 +32,8 @@ import {
   ARTICLE_TAG,
   CATALOG_CARD,
 } from '../../../discovery/context-center/ArticlePage/ArticlePage.styles';
+import { getInitials } from '../../../discovery/context-center/ArticlePage/ArticlePage.utils';
+import { ARTICLE_STATUS_LABELS } from '../../../discovery/context-center/ArticlesList/ArticlesList.constants';
 import { CatalogItemFacts, CatalogKind } from './catalogItem.types';
 import { getTestWords } from './catalogItem.utils';
 import CatalogItemIcon from './CatalogItemIcon';

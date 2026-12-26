@@ -20,20 +20,20 @@ import {
 import { FC, useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
+import DocumentTitle from '../../../components/common/DocumentTitle/DocumentTitle';
 import PermissionPlaceholder from '../../../components/common/EmptyPlaceholder/PermissionPlaceholder';
 import SomethingWentWrongPlaceholder from '../../../components/common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
-import DocumentTitle from '../../../components/common/DocumentTitle/DocumentTitle';
 import Loader from '../../../components/common/Loader/Loader';
 import { useContextCenterPageLayout } from '../../../components/ContextCenter/ContextCenterLayout/useContextCenterPageLayout';
 import DocumentGovernanceCard from '../../../components/ContextCenter/DocumentsView/DocumentGovernanceCard';
 import ExtractedMemoriesCard from '../../../components/ContextCenter/ExtractedMemoriesCard/ExtractedMemoriesCard.component';
 import DocumentAgentText from '../../../components/discovery/context-center/DocumentPage/DocumentAgentText';
-import DocumentPageHeader from '../../../components/discovery/context-center/DocumentPage/DocumentPageHeader';
-import DocumentPreview from '../../../components/discovery/context-center/DocumentPage/DocumentPreview';
 import {
   DocumentPageState,
   getDocumentPageState,
 } from '../../../components/discovery/context-center/DocumentPage/documentPage.utils';
+import DocumentPageHeader from '../../../components/discovery/context-center/DocumentPage/DocumentPageHeader';
+import DocumentPreview from '../../../components/discovery/context-center/DocumentPage/DocumentPreview';
 import { useDocument } from '../../../components/discovery/context-center/DocumentPage/useDocumentPage';
 import { CONTEXT_FILE_ENTITY_TYPE } from '../../../constants/ContextCenter.constants';
 import { ContextMemory } from '../../../generated/entity/context/contextMemory';
