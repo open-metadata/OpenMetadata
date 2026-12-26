@@ -142,6 +142,20 @@ def _connected_client(server: Server) -> McpClient:
     return client
 
 
+def _connected_client_with_timeouts(
+    server: Server, *, connection_timeout: int = 30, initialization_timeout: int = 60
+) -> McpClient:
+    client = McpClient(
+        server_config=McpServerInfo(name="stub", transport="StreamableHTTP", url="http://stub.invalid"),
+        connection_timeout=connection_timeout,
+        initialization_timeout=initialization_timeout,
+    )
+    client.connect()
+    with patch.object(McpClient, "_server", return_value=server):
+        client.initialize()
+    return client
+
+
 class TestMcpClientAgainstServer:
     """The SDK session end to end, against an in-process server instead of HTTP."""
 
@@ -219,6 +233,72 @@ class TestMcpClientAgainstServer:
         try:
             with pytest.raises(McpProtocolError, match="Failed to list tools"):
                 client.list_tools()
+        finally:
+            client.close()
+
+
+class TestTimeouts:
+    """The initializationTimeout bounds the MCP handshake; connectionTimeout bounds list requests.
+
+    The SDK Client receives read_timeout_seconds=initialization_timeout (the handshake runs inside
+    Client.__aenter__ using the session's read timeout). List requests override per-call with
+    connection_timeout, so the two knobs bound different phases as the schema describes.
+    """
+
+    def test_initialize_applies_initialization_timeout_to_sdk_session(self):
+        """The SDK session's read timeout is initialization_timeout, not connection_timeout."""
+        client = _connected_client_with_timeouts(_server(), connection_timeout=30, initialization_timeout=300)
+        try:
+            assert client._client.session._session_read_timeout_seconds == 300
+        finally:
+            client.close()
+
+    def test_defaults_session_uses_initialization_not_connection_timeout(self):
+        """With defaults (connection=30, initialization=60), the session reads 60, not 30."""
+        client = _connected_client(_server())
+        try:
+            assert client.connection_timeout == 30
+            assert client.initialization_timeout == 60
+            assert client._client.session._session_read_timeout_seconds == 60
+        finally:
+            client.close()
+
+    def test_list_requests_pass_connection_timeout_as_per_request_override(self):
+        """List requests pass connection_timeout as request_read_timeout_seconds to send_request."""
+        client = _connected_client_with_timeouts(_server(), connection_timeout=45, initialization_timeout=300)
+        try:
+            captured: list = []
+            original_send_request = client._client.session.send_request
+
+            async def spy_send_request(request, result_type, **kwargs):
+                captured.append(kwargs.get("request_read_timeout_seconds"))
+                return await original_send_request(request, result_type, **kwargs)
+
+            with patch.object(client._client.session, "send_request", spy_send_request):
+                client.list_tools()
+
+            # The stub server paginates tools (two pages); every page must use connection_timeout.
+            assert captured
+            assert all(ct == 45 for ct in captured)
+        finally:
+            client.close()
+
+    def test_list_requests_do_not_use_initialization_timeout(self):
+        """The per-request override is connection_timeout, never initialization_timeout."""
+        client = _connected_client_with_timeouts(_server(), connection_timeout=20, initialization_timeout=300)
+        try:
+            captured: list = []
+            original_send_request = client._client.session.send_request
+
+            async def spy_send_request(request, result_type, **kwargs):
+                captured.append(kwargs.get("request_read_timeout_seconds"))
+                return await original_send_request(request, result_type, **kwargs)
+
+            with patch.object(client._client.session, "send_request", spy_send_request):
+                client.list_resources()
+
+            assert captured == [20]
+            assert 300 not in captured
         finally:
             client.close()
 
