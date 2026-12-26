@@ -38,6 +38,7 @@ const BotsPanel: FC<BotsPanelProps> = ({ onHeaderChange }) => {
   const { t } = useTranslation();
   const { state: hashState, setHash } = useSettingsHash();
   const [view, setView] = useState<BotsView>({ type: 'list' });
+  const detailFqn = view.type === 'detail' ? view.fqn : undefined;
   const [listRefreshKey, setListRefreshKey] = useState(0);
 
   const [detailHeaderActions, setDetailHeaderActions] =
@@ -51,7 +52,15 @@ const BotsPanel: FC<BotsPanelProps> = ({ onHeaderChange }) => {
     setDetailHeaderActions(undefined);
     setDetailHeaderTitleInput(undefined);
     setDetailHeaderTitleSuffix(undefined);
-  }, [view.type]);
+  }, [view.type, detailFqn]);
+
+  const handleNameChange = useCallback((fqn: string, name: string) => {
+    setView((prev) =>
+      prev.type === 'detail' && prev.fqn === fqn && prev.name !== name
+        ? { ...prev, name }
+        : prev
+    );
+  }, []);
 
   // Sync hash → view on mount and hash changes
   useEffect(() => {
@@ -201,12 +210,9 @@ const BotsPanel: FC<BotsPanelProps> = ({ onHeaderChange }) => {
       return (
         <BotDetailPanel
           fqn={view.fqn}
+          key={view.fqn}
+          onNameChange={handleNameChange}
           onNavigate={onNavigate}
-          onRename={(newName) =>
-            setView((prev) =>
-              prev.type === 'detail' ? { ...prev, name: newName } : prev
-            )
-          }
           onSetHeaderActions={setDetailHeaderActions}
           onSetHeaderTitleInput={setDetailHeaderTitleInput}
           onSetHeaderTitleSuffix={setDetailHeaderTitleSuffix}
@@ -215,7 +221,7 @@ const BotsPanel: FC<BotsPanelProps> = ({ onHeaderChange }) => {
     }
 
     return null;
-  }, [view, onNavigate, listRefreshKey]);
+  }, [view, onNavigate, listRefreshKey, handleNameChange]);
 
   return (
     <div className="tw:flex tw:flex-1 tw:flex-col tw:min-h-0 tw:overflow-y-auto">

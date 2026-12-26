@@ -17,6 +17,8 @@ import { afterEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { CreateBot } from '../../../../../../generated/api/createBot';
 import { CreateUser } from '../../../../../../generated/api/teams/createUser';
+// Registers the getByCSS locator for the current breadcrumb.
+import '../../../../../../test/browser/entity-matrix/entityMatrix';
 import {
   botRecord,
   INGESTION_BOT,
@@ -37,15 +39,15 @@ afterEach(() => {
 const PW_BOT = botRecord('pw-bot', 2, { description: 'PW bot description' });
 const DELETED_BOT = botRecord('pw-deleted-bot', 3, { deleted: true });
 
-const mountBotsPanel = async () => {
-  const server = serveBots([INGESTION_BOT, PW_BOT, DELETED_BOT]);
+const renderBotsPanel = async (url: string, bot = PW_BOT) => {
+  const server = serveBots([INGESTION_BOT, bot, DELETED_BOT]);
   // ProfilePage loads the signed-in user's own profile.
   worker.use(
     http.get('/api/v1/users/loggedInUser', () => HttpResponse.json(ADMIN_USER))
   );
   // ProfilePage is what the AI-mode user menu opens; mount it on its own
   // with the app's providers instead of booting AI mode.
-  await renderApp('/#bots', undefined, {
+  await renderApp(url, undefined, {
     router: (
       <Routes>
         <Route element={<ProfilePage />} path="*" />
@@ -58,6 +60,12 @@ const mountBotsPanel = async () => {
       </>
     ),
   });
+
+  return server;
+};
+
+const mountBotsPanel = async () => {
+  const server = await renderBotsPanel('/#bots');
 
   await expect
     .element(page.getByTestId('bot-link-pw-bot'), { timeout: scaled(60_000) })
@@ -80,6 +88,30 @@ const openPwBot = async () => {
 };
 
 describe('Profile › Bots panel', suiteTimeout(150_000), () => {
+  test('shows the fetched bot name in the title and breadcrumb on a deep link', async () => {
+    const displayName = 'PW Automation Bot';
+    await renderBotsPanel(
+      '/#bots/pw-bot',
+      botRecord('pw-bot', 2, { displayName })
+    );
+
+    const header = page.getByTestId('profile-content-header');
+
+    await expect
+      .element(page.getByTestId('bot-detail-container'), {
+        timeout: scaled(60_000),
+      })
+      .toBeVisible();
+
+    for (const label of [
+      header.getByTestId('profile-content-header-title'),
+      header.getByCSS('[aria-current="page"]'),
+    ]) {
+      await expect.element(label).toBeVisible();
+      await expect.element(label).toHaveTextContent(/^PW Automation Bot$/);
+    }
+  });
+
   test('the system ingestion bot cannot be deleted', async () => {
     await mountBotsPanel();
 
