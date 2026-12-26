@@ -884,7 +884,7 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
           "extractionStats", original.getExtractionStats(), updated.getExtractionStats(), true);
       recordChange("extractedText", original.getExtractedText(), updated.getExtractedText());
       recordChange("pageCount", original.getPageCount(), updated.getPageCount());
-      recordChange("shareConfig", original.getShareConfig(), updated.getShareConfig(), true);
+      updateShareConfig();
       followSharing();
       updateFolder();
       updateRelatedEntities();
@@ -903,6 +903,20 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
           Relationship.RELATED_TO,
           CONTEXT_FILE_ENTITY,
           original.getId());
+    }
+
+    /**
+     * A PUT body (CreateContextFile) has no shareConfig, so a PUT that leaves it out keeps the
+     * stored sharing; sharing is edited only through PATCH, which the resource guards with an
+     * owner-only check. Without this, the null the mapper produces would be diffed against a stored
+     * Private/Shared config, recorded as fieldDeleted, and persisted — silently making the file
+     * org-wide.
+     */
+    private void updateShareConfig() {
+      if (operation == Operation.PUT && updated.getShareConfig() == null) {
+        updated.setShareConfig(original.getShareConfig());
+      }
+      recordChange("shareConfig", original.getShareConfig(), updated.getShareConfig(), true);
     }
 
     /**

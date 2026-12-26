@@ -191,6 +191,20 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
             ContextFile::setRelatedEntities));
   }
 
+  /**
+   * A PUT that names an existing file updates it, and the PUT path — unlike PATCH, move and
+   * relatedEntities — did not enforce read visibility on the stored file. A caller who could not
+   * read a Private/Shared document could still update it by policy alone. The stored entity is
+   * loaded with owners and shareConfig by the resource context, so the guard has what it needs.
+   */
+  @Override
+  protected void authorizeCreateOrUpdate(
+      SecurityContext securityContext, ContextFile entity, ContextFile stored) {
+    if (stored != null) {
+      ContextFileVisibility.enforceVisibility(stored, securityContext);
+    }
+  }
+
   @Override
   public ContextFile addHref(UriInfo uriInfo, ContextFile file) {
     super.addHref(uriInfo, file);
