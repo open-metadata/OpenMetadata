@@ -20,7 +20,7 @@ import org.openmetadata.service.search.SearchIndexUtils;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 public class ColumnSearchIndex implements SearchIndex {
-  static final String POLICY_TAGS_FIELD = "policyTags";
+  public static final String POLICY_TAGS_FIELD = "policyTags";
   private final Column column;
   private final Table parentTable;
   private final List<String> tablePolicyTags;
