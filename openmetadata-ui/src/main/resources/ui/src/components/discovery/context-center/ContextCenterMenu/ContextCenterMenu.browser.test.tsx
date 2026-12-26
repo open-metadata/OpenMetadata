@@ -329,6 +329,18 @@ describe('Context Center menu trees', suiteTimeout(90_000), () => {
     await expect.element(row('menu-page-Onboarding')).not.toBeInTheDocument();
   });
 
+  test('+ on Articles leads to the New article page, which says who will see it', async () => {
+    const { server } = await openMenu({ pages: [policies] });
+    await userEvent.hover(item('articles'));
+    await userEvent.click(row('menu-articles-add'));
+    await userEvent.click(row('menu-articles-add-new-article'));
+
+    await expect
+      .poll(() => window.location.pathname)
+      .toBe('/context-center/new-article');
+    expect(server.creates).toHaveLength(0);
+  });
+
   test('+ on an article creates a sub-article under it', async () => {
     const { server } = await openMenu({ pages: [inFinance(1)] });
     await userEvent.hover(row('menu-page-PW Article 1'));

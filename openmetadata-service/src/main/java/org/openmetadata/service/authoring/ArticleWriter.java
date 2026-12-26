@@ -16,6 +16,7 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import jakarta.ws.rs.NotFoundException;
 import java.util.List;
+import java.util.Objects;
 import org.openmetadata.schema.api.data.ArticleDraft;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.llm.LLMClientHolder;
@@ -54,7 +55,8 @@ public record ArticleWriter(LLMCompletionClient model) {
   public ArticleDraft write(String brief, List<ArticleSource> sources) {
     String question = JsonUtils.pojoToJson(new Question(brief, sources));
     List<Draft> drafts = model.completeStructured(INSTRUCTIONS, question, Draft.class);
-    Draft draft = drafts.isEmpty() ? new Draft(null, null) : drafts.getFirst();
+    Draft draft =
+        drafts.stream().filter(Objects::nonNull).findFirst().orElseGet(() -> new Draft(null, null));
     if (nullOrEmpty(draft.markdown())) {
       throw new LLMCompletionException("The agent wrote no draft for this description");
     }

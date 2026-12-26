@@ -43,6 +43,8 @@ import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.schema.api.data.CreatePage;
 import org.openmetadata.schema.api.domains.CreateDataProduct;
 import org.openmetadata.schema.api.domains.CreateDomain;
+import org.openmetadata.schema.api.feed.CreateConversation;
+import org.openmetadata.schema.api.tasks.CreateTask;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.data.Article;
 import org.openmetadata.schema.entity.data.Page;
@@ -52,6 +54,8 @@ import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.TaskCategory;
+import org.openmetadata.schema.type.TaskEntityType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.test.util.RestClient;
@@ -71,6 +75,8 @@ class KnowledgePageDomainIT {
   private static final String TOP_LEVEL = PAGES + "/search/hierarchy?limit=1000";
   private static final Duration INDEXED_WITHIN = Duration.ofSeconds(60);
   private static final Duration INDEX_POLL = Duration.ofSeconds(1);
+  private static final Duration SYNCED_WITHIN = Duration.ofSeconds(30);
+  private static final Duration SYNC_POLL = Duration.ofMillis(500);
   private static final String GROUPED_BY_FOLDER =
       "v1/search/aggregate?index=page&field=parent.displayName.keyword";
   private static final int OK = 200;
@@ -122,6 +128,50 @@ class KnowledgePageDomainIT {
     assertEquals(Set.of(retail.getId()), domainIds(admin, article));
     assertEquals(Set.of(retail.getId()), domainIds(admin, child));
     assertEquals(Set.of(retail.getId()), domainIds(admin, grandchild));
+  }
+
+  @Test
+  void whatIsAboutASubArticleFollowsItIntoTheNewDomain(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    Domain retail = createDomain(ns, "retail");
+    Page folder =
+        admin.create(PAGES, folder(ns.prefix("from"), createDomain(ns, "finance")), Page.class);
+    Page article = admin.create(PAGES, article(ns.prefix("refunds"), folder), Page.class);
+    String comment =
+        "v1/conversations/"
+            + admin
+                .create(
+                    "v1/conversations",
+                    new CreateConversation()
+                        .withAbout("<#E::page::" + article.getFullyQualifiedName() + ">")
+                        .withMessage("Which refunds?"),
+                    JsonNode.class)
+                .path("id")
+                .asText();
+    String task =
+        "v1/tasks/"
+            + admin
+                .create(
+                    "v1/tasks",
+                    new CreateTask()
+                        .withName(ns.prefix("review"))
+                        .withAbout("<#E::page::" + article.getFullyQualifiedName() + ">")
+                        .withCategory(TaskCategory.MetadataUpdate)
+                        .withType(TaskEntityType.DescriptionUpdate),
+                    JsonNode.class)
+                .path("id")
+                .asText();
+
+    setDomains(admin, folder, List.of(retail.getEntityReference()));
+
+    await("comment and task about article " + article.getId() + " are in " + retail.getId())
+        .atMost(SYNCED_WITHIN)
+        .pollInterval(SYNC_POLL)
+        .untilAsserted(
+            () -> {
+              assertEquals(Set.of(retail.getId()), domainIds(admin, comment));
+              assertEquals(Set.of(retail.getId()), domainIds(admin, task + "?fields=domains"));
+            });
   }
 
   @Test
@@ -419,6 +469,12 @@ class KnowledgePageDomainIT {
   private static Set<UUID> domainIds(RestClient rest, Page page) throws HttpResponseException {
     return rest.getById(PAGES, page.getId(), "domains", Page.class).getDomains().stream()
         .map(EntityReference::getId)
+        .collect(Collectors.toSet());
+  }
+
+  private static Set<UUID> domainIds(RestClient rest, String path) throws HttpResponseException {
+    return StreamSupport.stream(rest.get(path, JsonNode.class).path("domains").spliterator(), false)
+        .map(domain -> UUID.fromString(domain.path("id").asText()))
         .collect(Collectors.toSet());
   }
 

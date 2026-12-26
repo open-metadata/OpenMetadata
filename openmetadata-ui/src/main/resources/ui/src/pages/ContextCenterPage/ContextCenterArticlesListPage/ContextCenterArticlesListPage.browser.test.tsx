@@ -466,6 +466,22 @@ describe(
       await expect.poll(shownTitles).toEqual(['PW Article 1']);
     });
 
+    test('a link to a folder that is gone says so and leads to every article', async () => {
+      const article = makeArticle(1);
+      await openList([article], { url: `${LIST_URL}?folder=Gone` });
+      const missing = page.getByTestId('missing-folder');
+
+      await expect
+        .element(missing)
+        .toHaveTextContent('Couldn’t open this folder');
+
+      await userEvent.click(
+        missing.getByRole('link', { name: 'View all articles' })
+      );
+
+      await expect.element(row(article)).toBeVisible();
+    });
+
     test('an empty folder offers to write its first article', async () => {
       const server = await openList([policies, makeArticle(1)], {
         url: `${LIST_URL}?folder=${policies.fullyQualifiedName}`,

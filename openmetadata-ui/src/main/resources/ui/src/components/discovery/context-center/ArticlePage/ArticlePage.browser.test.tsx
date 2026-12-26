@@ -17,7 +17,7 @@
  */
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, test } from 'vitest';
-import { page, userEvent } from 'vitest/browser';
+import { cdp, page, userEvent } from 'vitest/browser';
 import { Kind, Status } from '../../../../generated/entity/feed/inlineReview';
 import {
   articleBody,
@@ -69,6 +69,21 @@ const ARTICLE = makeArticle(1, {
   version: 0.3,
 });
 
+/** Writes as an input method does: letters that change until they are done. */
+const compose = async (steps: string[], result: string) => {
+  const { send } = cdp() as unknown as {
+    send: (method: string, params: object) => Promise<unknown>;
+  };
+  for (const text of steps) {
+    await send('Input.imeSetComposition', {
+      text,
+      selectionStart: text.length,
+      selectionEnd: text.length,
+    });
+  }
+  await send('Input.insertText', { text: result });
+};
+
 const body = articleBody;
 const status = () => page.getByTestId('article-status');
 const saveStatus = () => page.getByTestId('article-save-status');
@@ -102,6 +117,28 @@ describe('Article page in AI mode', suiteTimeout(120_000), () => {
     await expect.poll(() => drafts.published).toEqual(['revision-1']);
     await expect.element(publish()).not.toBeInTheDocument();
     await expect.element(status()).toHaveTextContent('Approved');
+
+    await networkIdle();
+  });
+
+  test('a title changed back while it is being saved is saved as it shows', async () => {
+    const { pages } = await openArticle(ADMIN, ARTICLE);
+    const { release } = pages.hold();
+    const title = page.getByTestId('article-title');
+    await userEvent.fill(title, 'Credit Rules');
+
+    await expect.poll(pages.held, AUTOSAVE_WAIT).toBe(1);
+
+    await userEvent.fill(title, 'Credit Risk Reporting Rules');
+    release();
+
+    await expect
+      .poll(() => pages.patches.flatMap(({ ops }) => ops), AUTOSAVE_WAIT)
+      .toMatchObject([
+        { path: '/displayName', value: 'Credit Rules' },
+        { path: '/displayName', value: 'Credit Risk Reporting Rules' },
+      ]);
+    await expect.element(title).toHaveValue('Credit Risk Reporting Rules');
 
     await networkIdle();
   });
@@ -276,6 +313,27 @@ describe(
       expect(pages.current(child.id)?.deleted).toBe(true);
     });
 
+    test('deleting says so when the sub-articles could not be counted', async () => {
+      await openArticle(ADMIN, ARTICLE, [], () =>
+        worker.use(
+          http.get('/api/v1/search/query', ({ request }) => {
+            const isCount =
+              new URL(request.url).searchParams.get('size') === '0';
+
+            return isCount
+              ? HttpResponse.json({ code: 400 }, { status: 400 })
+              : undefined;
+          })
+        )
+      );
+      await openMenu();
+      await userEvent.click(menuItem('Delete article'));
+
+      await expect
+        .element(page.getByTestId('delete-article'))
+        .toHaveTextContent('Its sub-articles couldn’t be counted.');
+    });
+
     test('an archived article says so, cannot be written in, and can be restored', async () => {
       await openArticle(ADMIN, { ...ARTICLE, deleted: true });
       const note = page.getByTestId('article-archived');
@@ -349,6 +407,41 @@ describe(
         '<p>Withhold address.</p>'
       );
       await expect.element(change('Withhold any address')).toBeVisible();
+
+      await networkIdle();
+    });
+
+    test('undo leaves the same words elsewhere alone once the accepted ones were changed', async () => {
+      const article = {
+        ...REVIEWED,
+        description: '<p>Feed the cat</p><p>Walk the dog.</p>',
+      };
+      const { reviewed } = await openArticle(ADMIN, article, [
+        makeSuggestion(6, 'cat', 'dog'),
+      ]);
+      await userEvent.click(body().getByRole('button', { name: 'Accept' }));
+
+      await expect.element(body()).toHaveTextContent('Feed the dog');
+
+      await userEvent.click(body().getByText('Feed the dog'));
+      await moveCursor('{End}');
+      await userEvent.keyboard(`${'{Backspace}'.repeat(3)}wolf`);
+
+      await expect.element(body()).toHaveTextContent('Feed the wolf');
+
+      await userEvent.click(
+        card('Accepted').getByRole('button', { name: 'Undo' })
+      );
+
+      await expect
+        .element(
+          page.getByText(
+            'The words this change is about are no longer in the text.'
+          )
+        )
+        .toBeVisible();
+      await expect.element(body()).toHaveTextContent('Walk the dog.');
+      expect(reviewed.decisions).toHaveLength(1);
 
       await networkIdle();
     });
@@ -682,6 +775,30 @@ describe(
         .toHaveFocus();
     });
 
+    test('comments that could not be loaded say so and load when asked again', async () => {
+      let isBroken = true;
+      await openArticle(ADMIN, REVIEWED, [COMMENT], () =>
+        worker.use(
+          http.get('/api/v1/inlineReviews/page/:id', () =>
+            isBroken
+              ? HttpResponse.json({ code: 500 }, { status: 500 })
+              : HttpResponse.json([COMMENT])
+          )
+        )
+      );
+
+      await expect
+        .element(column().getByRole('alert'))
+        .toHaveTextContent('Couldn’t load the comments.');
+      await expect.element(noReviews()).not.toBeInTheDocument();
+
+      isBroken = false;
+      await userEvent.click(column().getByRole('button', { name: 'Retry' }));
+
+      await expect.element(card('Which rows?')).toBeVisible();
+      await expect.element(column().getByRole('alert')).not.toBeInTheDocument();
+    });
+
     test('someone who only reads is told nobody commented and offered nothing', async () => {
       await openArticle(ADMIN, REVIEWED);
       await pickMode('Viewing');
@@ -812,6 +929,44 @@ describe(
           replacement: ' Phone too.',
         });
         await expect.poll(() => cards().length).toBe(1);
+        expect(drafts.saves).toHaveLength(0);
+
+        await networkIdle();
+      });
+
+      test('letters of an input method are suggested once they are done', async () => {
+        const { drafts, reviewed } = await openSuggesting();
+        await putCursorAfter('Mask dob.');
+        await userEvent.keyboard(' caf');
+        await compose(['´', 'é'], 'é');
+
+        await expect.element(change(' café')).toBeVisible();
+
+        await compose(['k', 'か', 'かn', 'かな'], 'かな');
+
+        await expect.element(change(' caféかな')).toBeVisible();
+
+        await leave();
+
+        await expect.poll(() => reviewed.creates.length).toBe(1);
+        expect(reviewed.creates[0].replacement).toBe(' caféかな');
+        expect(drafts.saves).toHaveLength(0);
+
+        await networkIdle();
+      });
+
+      test('an input method over selected words suggests to replace them', async () => {
+        const { drafts, reviewed } = await openSuggesting();
+        await userEvent.tripleClick(body().getByText('Mask dob.'));
+        await compose(['k', 'か'], 'か');
+        await leave();
+
+        await expect.poll(() => reviewed.creates.length).toBe(1);
+        expect(reviewed.creates[0]).toMatchObject({
+          anchor: { quote: 'Mask dob.' },
+          replacement: 'か',
+        });
+        await expect.element(body()).toHaveTextContent('Mask dob.');
         expect(drafts.saves).toHaveLength(0);
 
         await networkIdle();

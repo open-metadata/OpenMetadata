@@ -15,7 +15,6 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
-import { AxiosError } from 'axios';
 import { useMemo } from 'react';
 import { getFolderById, listFolders } from '../../../../rest/assetAPI';
 import { CONTEXT_CENTER_MENU_DOCUMENTS_QUERY_KEY } from '../../../../utils/ContextCenterQueryKeys';
@@ -24,7 +23,7 @@ import { FolderOption } from '../../../ContextCenter/DocumentsView/DocumentsView
 
 /** The folder the Documents list is filtered to. */
 export const useSelectedFolder = (folderId?: string) => {
-  const { data: folder, error } = useQuery({
+  const { data: folder, isError } = useQuery({
     queryKey: [...CONTEXT_CENTER_MENU_DOCUMENTS_QUERY_KEY, 'folder', folderId],
     queryFn: () => getFolderById(folderId ?? ''),
     enabled: Boolean(folderId),
@@ -33,7 +32,8 @@ export const useSelectedFolder = (folderId?: string) => {
 
   return {
     folder: folderId ? folder : undefined,
-    isMissing: Boolean(folderId) && Boolean(error as AxiosError | null),
+    /** It was deleted, or is closed to the reader. */
+    isMissing: Boolean(folderId) && isError,
   };
 };
 

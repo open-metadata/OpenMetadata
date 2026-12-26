@@ -35,6 +35,7 @@ import {
   DENIED_EVERY_OPERATION,
 } from '../../../../test/browser/fixtures/personas';
 import { worker } from '../../../../test/browser/msw';
+import { networkIdle } from '../../../../test/browser/network';
 import { suiteTimeout } from '../../../../test/browser/timeouts';
 
 const METRIC_ID = 'b2f7c1de-0000-4000-8000-000000000001';
@@ -181,6 +182,27 @@ describe('An article as Markdown', suiteTimeout(120_000), () => {
     await expect
       .poll(() => drafts.saves.at(-1)?.content, AUTOSAVE_WAIT)
       .toContain(`data-id="${METRIC_ID}"`);
+  });
+
+  test('looking at it changes nothing, also when a name in the text is found', async () => {
+    let lookups = 0;
+    worker.use(
+      http.get('/api/v1/metrics/name/late_rate', () => {
+        lookups++;
+
+        return HttpResponse.json(METRIC);
+      })
+    );
+    const { drafts } = await open('<p>::metric{fqn="late_rate"}</p>');
+
+    await expect.poll(() => lookups).toBeGreaterThan(0);
+
+    await networkIdle();
+
+    await expect
+      .element(articleBody())
+      .toHaveTextContent('::metric{fqn="late_rate"}');
+    expect(drafts.saves).toHaveLength(0);
   });
 
   test('what it cannot read is reported with its line and kept', async () => {

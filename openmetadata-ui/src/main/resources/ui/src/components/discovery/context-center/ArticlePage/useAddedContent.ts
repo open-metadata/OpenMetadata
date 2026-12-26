@@ -13,7 +13,8 @@
 import { closeHistory } from '@tiptap/pm/history';
 import type { EditorState } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
-import { useMemo, useRef } from 'react';
+import type { Editor } from '@tiptap/core';
+import { RefObject, useMemo, useRef } from 'react';
 import { useEntityAttachment } from '../../../common/EntityDescription/EntityAttachmentProvider/EntityAttachmentProvider';
 import { getPastedMarkdown, pasteMarkdown } from './pasteMarkdown.utils';
 import { fillCells } from './tableChanges.utils';
@@ -31,7 +32,10 @@ const isEmptyImage = ({ doc }: EditorState, position: number): boolean => {
 };
 
 /** Takes files that are dropped or pasted, and turns pasted Markdown into blocks. */
-export const useAddedContent = (isAllowed: () => boolean) => {
+export const useAddedContent = (
+  isAllowed: () => boolean,
+  editorRef: RefObject<Editor | null>
+) => {
   const isAllowedRef = useRef(isAllowed);
   isAllowedRef.current = isAllowed;
   const attachment = useEntityAttachment();
@@ -66,8 +70,8 @@ export const useAddedContent = (isAllowed: () => boolean) => {
       const { parent } = view.state.selection.$from;
       const canAdd = isAllowedRef.current() && !parent.type.spec.code;
       const markdown = canAdd ? getPastedMarkdown(data) : undefined;
-      if (markdown !== undefined) {
-        void pasteMarkdown(view, markdown);
+      if (markdown !== undefined && editorRef.current) {
+        void pasteMarkdown(editorRef.current, markdown);
       }
 
       return markdown !== undefined;
@@ -100,5 +104,5 @@ export const useAddedContent = (isAllowed: () => boolean) => {
         return addFile(view, dataTransfer, at);
       },
     };
-  }, []);
+  }, [editorRef]);
 };

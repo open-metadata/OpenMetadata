@@ -44,6 +44,10 @@ class ArticleMarkdownTest {
             "<ol start=\"4\"><li><p>a</p></li><li><p>b</p></li></ol>",
             "4. a\n5. b"),
         new Block(
+            "numbered list with a start that is no number",
+            "<ol start=\"abc\"><li><p>a</p></li></ol>",
+            "1. a"),
+        new Block(
             "nested list", "<ul><li><p>a</p><ol><li><p>b</p></li></ol></li></ul>", "- a\n  1. b"),
         new Block(
             "to-do",

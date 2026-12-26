@@ -12,6 +12,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.resources.feeds.MessageParser;
 import org.openmetadata.service.resources.feeds.MessageParser.EntityLink;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.WebsocketNotificationHandler;
@@ -30,6 +31,7 @@ public class AccessRequests {
    * because that would confirm what they are not allowed to see.
    */
   public void send(String entityType, String fqn, EntityReference asker, String reason) {
+    requireNoMention(reason);
     try {
       EntityInterface entity =
           Entity.getEntityByName(entityType, fqn, REQUEST_FIELDS, Include.NON_DELETED);
@@ -41,6 +43,16 @@ public class AccessRequests {
       }
     } catch (EntityNotFoundException e) {
       LOG.debug("Access requested to a {} that does not exist", entityType);
+    }
+  }
+
+  /**
+   * Whoever a message mentions gets it with the name of the entity it is about, so the asker could
+   * have that sent to anyone. Checked before the entity is looked up, or the refusal would tell.
+   */
+  private static void requireNoMention(String reason) {
+    if (!MessageParser.getEntityLinks(reason).isEmpty()) {
+      throw new IllegalArgumentException("The reason can't mention people or link to assets");
     }
   }
 

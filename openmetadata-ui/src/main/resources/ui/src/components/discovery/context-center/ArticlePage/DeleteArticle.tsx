@@ -39,7 +39,11 @@ const DeleteArticle: FC<DeleteArticleProps> = ({ article, onClose }) => {
   const navigate = useNavigate();
   const [isDeleting, setIsDeleting] = useState(false);
   const { fullyQualifiedName: parent } = article;
-  const { data: subArticleCount = 0, isLoading: isCounting } = useQuery({
+  const {
+    data: subArticleCount = 0,
+    isError: isCountUnknown,
+    isLoading: isCounting,
+  } = useQuery({
     queryKey: [...CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY, 'count', parent],
     queryFn: () => getArticleCount({ parent }),
   });
@@ -92,6 +96,7 @@ const DeleteArticle: FC<DeleteArticleProps> = ({ article, onClose }) => {
           `${t('message.delete-article-with-sub-articles', {
             count: subArticleCount,
           })} `}
+        {isCountUnknown && `${t('message.sub-articles-not-counted')} `}
         {t('message.delete-article-moves-to-archive')}
       </p>
       <div className={ARTICLE_DIALOG.actions}>

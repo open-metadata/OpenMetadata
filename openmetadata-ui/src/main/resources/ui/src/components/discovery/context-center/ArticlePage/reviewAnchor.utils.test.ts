@@ -91,10 +91,6 @@ describe('locateAnchor', () => {
     const without = docOf('Something entirely different: dob.');
 
     expect(locateAnchor(without, anchor)).toBeUndefined();
-    expect(locateAnchor(without, anchor, { isAnyContext: true })).toEqual({
-      from: 31,
-      to: 34,
-    });
   });
 
   it('finds words of which only the text on one side changed', () => {

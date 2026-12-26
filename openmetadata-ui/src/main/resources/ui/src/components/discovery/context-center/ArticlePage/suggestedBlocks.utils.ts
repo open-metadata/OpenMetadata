@@ -89,7 +89,10 @@ export const findBlocks = (
     .sort((left, right) => right.score - left.score);
   const size = blocks.reduce((total, { nodeSize }) => total + nodeSize, 0);
 
-  return best && size > 0
+  // The same blocks elsewhere are not the ones that were accepted.
+  const isSamePlace = best?.score * 2 >= prefix.length;
+
+  return isSamePlace && size > 0
     ? { from: best.from, to: best.from + size }
     : undefined;
 };

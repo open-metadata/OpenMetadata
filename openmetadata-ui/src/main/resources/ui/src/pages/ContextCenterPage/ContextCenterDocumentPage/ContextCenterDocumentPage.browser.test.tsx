@@ -348,6 +348,29 @@ describe('Context Center document page', suiteTimeout(90_000), () => {
     await networkIdle();
   });
 
+  test('text that could not be loaded says so and loads when asked again', async () => {
+    let isBroken = true;
+    await openDocument(policy());
+    worker.use(
+      http.get(`${FILES_API}/:id/text`, () =>
+        isBroken
+          ? HttpResponse.json({ code: 400 }, { status: 400 })
+          : HttpResponse.text(TEXT)
+      )
+    );
+    await userEvent.click(tab('Text agents read'));
+    const failed = page.getByTestId('document-text-failed');
+
+    await expect.element(failed).toHaveTextContent('Something went wrong');
+
+    isBroken = false;
+    await userEvent.click(failed.getByRole('button', { name: 'Reload' }));
+
+    await expect
+      .element(page.getByTestId('document-text'))
+      .toHaveTextContent('Orders ship within two days.');
+  });
+
   test('a failed file shows its preview, the reason and Process file', async () => {
     await openDocument(
       policy({

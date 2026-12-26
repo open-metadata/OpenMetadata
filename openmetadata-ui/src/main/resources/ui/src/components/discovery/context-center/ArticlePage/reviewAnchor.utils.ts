@@ -144,11 +144,6 @@ export const followRange = (editor: Editor, range: TextRange) => {
   };
 };
 
-interface LocateOptions {
-  /** Also finds words whose surroundings changed, such as those of a change to take back. */
-  isAnyContext?: boolean;
-}
-
 /**
  * Finds the words of a comment or suggestion. The text around them decides between equal ones and
  * has to be at least half of what it was: the same words elsewhere are not the ones that were
@@ -157,8 +152,7 @@ interface LocateOptions {
  */
 export const locateAnchor = (
   doc: DocumentNode,
-  { quote, prefix = '', suffix = '' }: Anchor,
-  { isAnyContext = false }: LocateOptions = {}
+  { quote, prefix = '', suffix = '' }: Anchor
 ): TextRange | undefined => {
   const content = readText(doc);
   const starts = quote
@@ -173,8 +167,7 @@ export const locateAnchor = (
     }))
     .sort((left, right) => right.score - left.score);
   const [best, next] = scored;
-  const isSamePlace =
-    isAnyContext || best?.score * 2 >= prefix.length + suffix.length;
+  const isSamePlace = best?.score * 2 >= prefix.length + suffix.length;
   const isCertain = Boolean(best) && isSamePlace && best.score !== next?.score;
 
   return isCertain ? toRange(content, best.start, quote.length) : undefined;

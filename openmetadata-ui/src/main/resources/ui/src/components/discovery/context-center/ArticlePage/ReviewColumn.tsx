@@ -30,11 +30,15 @@ import NoReviews from './NoReviews';
 import ReviewCard, { ReviewActions } from './ReviewCard';
 import ReviewComposer from './ReviewComposer';
 import { scrollToReview } from './scrollToReview.utils';
+import ReviewsNotLoaded from './ReviewsNotLoaded';
+import { ReviewsLoadState } from './useArticleReviews';
 import { NEW_CARD_ID, useCardPlaces } from './useCardPlaces';
 
 interface ReviewColumnProps extends ReviewActions {
   editor: Editor | null;
   reviews: InlineReview[];
+  loadState: ReviewsLoadState;
+  onReload: () => void;
   selectedId?: string;
   canDecide: boolean;
   isEditor: boolean;
@@ -50,6 +54,8 @@ interface ReviewColumnProps extends ReviewActions {
 const ReviewColumn: FC<ReviewColumnProps> = ({
   editor,
   reviews,
+  loadState,
+  onReload,
   selectedId,
   canDecide,
   isEditor,
@@ -102,6 +108,7 @@ const ReviewColumn: FC<ReviewColumnProps> = ({
       ref={columnRef}
       style={{ minHeight: height }} // style-guard-allow: as tall as its measured cards
     >
+      {loadState === 'failed' && <ReviewsNotLoaded onRetry={onReload} />}
       {changes.length > 0 && (
         <div className={REVIEW_STYLES.bar}>
           <button
@@ -152,7 +159,7 @@ const ReviewColumn: FC<ReviewColumnProps> = ({
           />
         </article>
       ))}
-      {reviews.length === 0 && !composing && (
+      {loadState === 'loaded' && reviews.length === 0 && !composing && (
         <NoReviews onCompose={onComposeOnArticle} />
       )}
     </aside>

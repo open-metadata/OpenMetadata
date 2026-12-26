@@ -503,9 +503,9 @@ describe(
 
     const createFromMenu = async () => {
       const server = await openAiArticle();
-      await userEvent.hover(page.getByTestId('ask-sub-panel-item-articles'));
-      await userEvent.click(page.getByTestId('menu-articles-add'));
-      await userEvent.click(page.getByTestId('menu-articles-add-new-article'));
+      const parent = `menu-page-${article.displayName}`;
+      await userEvent.hover(page.getByTestId(parent));
+      await userEvent.click(page.getByTestId(`${parent}-add`));
 
       await expect.poll(() => server.creates.length).toBe(1);
       await expect.element(aiTitle()).toHaveValue('');

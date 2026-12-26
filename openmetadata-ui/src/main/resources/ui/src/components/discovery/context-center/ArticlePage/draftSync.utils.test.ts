@@ -74,6 +74,8 @@ class FakeServer implements DraftServer {
     }
     this.published = this.draft.content;
     this.draft = undefined;
+
+    return this.toDraft();
   };
 
   public discard = async () => {
@@ -453,6 +455,22 @@ describe('DraftSync', () => {
 
     expect(server.published).toBe('Refunds take three days.');
     expect(sync.getSnapshot().hasDraft).toBe(false);
+  });
+
+  it('knows what is left after a publish without asking again', async () => {
+    const server = new FakeServer();
+    const sync = await open(server);
+    sync.change('Refunds take three days.');
+    server.load = async () => {
+      throw unreachable;
+    };
+
+    await expect(sync.publish()).resolves.toBeUndefined();
+
+    expect(sync.getSnapshot()).toMatchObject({
+      hasDraft: false,
+      saveState: 'saved',
+    });
   });
 
   it('does not publish over text that was changed elsewhere', async () => {

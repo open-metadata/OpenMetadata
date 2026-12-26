@@ -40,6 +40,7 @@ final class ArticleMarkdown {
   private static final String LANGUAGE = "language-";
   private static final String ARTICLE_BLOCKS = "div[data-type~=^(rule|agents|query|catalog-item)$]";
   private static final Pattern HTML = Pattern.compile("^\\s*<[a-zA-Z]");
+  private static final Pattern LIST_START = Pattern.compile("\\d{1,9}");
   private static final Pattern LIST = Pattern.compile("^(- |\\d+\\. )");
   private static final Pattern PADDED = Pattern.compile("^(\\s*)(.*?)(\\s*)$", Pattern.DOTALL);
   private static final Set<String> BLOCKS =
@@ -144,7 +145,9 @@ final class ArticleMarkdown {
 
   private String list(Element list) {
     List<Element> items = list.children().stream().filter(item -> item.nameIs("li")).toList();
-    int first = list.hasAttr("start") ? Integer.parseInt(list.attr("start")) : 1;
+    // A draft is stored as it was sent, so this can be anything.
+    int first =
+        LIST_START.matcher(list.attr("start")).matches() ? Integer.parseInt(list.attr("start")) : 1;
     return IntStream.range(0, items.size())
         .mapToObj(
             index -> listItem(items.get(index), list.nameIs("ol") ? (first + index) + ". " : "- "))

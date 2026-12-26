@@ -13,6 +13,8 @@
 
 import { FC, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import MissingFolder from '../../../components/discovery/context-center/EmptyList/MissingFolder';
+import contextCenterClassBase from '../../../utils/ContextCenterClassBase';
 import DocumentTitle from '../../../components/common/DocumentTitle/DocumentTitle';
 import PermissionPlaceholder from '../../../components/common/EmptyPlaceholder/PermissionPlaceholder';
 import { useReviewAgent } from '../../../components/discovery/context-center/ArticlePage/useReviewAgent';
@@ -42,7 +44,7 @@ const ContextCenterNewArticlePage: FC = () => {
   const { canCreate } = getDerivedPermissionFlags(
     permissions?.[ResourceEntity.KNOWLEDGE_PAGE] ?? DEFAULT_ENTITY_PERMISSION
   );
-  const { page: container, placement, scope } = useArticlesScope();
+  const { isMissing, page: container, placement, scope } = useArticlesScope();
   const [ownDomain, setOwnDomain] = useState<EntityReference | undefined>(
     () => {
       const { activeDomainEntityRef, userDomains } = useDomainStore.getState();
@@ -86,6 +88,20 @@ const ContextCenterNewArticlePage: FC = () => {
     return (
       <main className="tw:relative tw:h-full">
         <PermissionPlaceholder />
+      </main>
+    );
+  }
+
+  if (isMissing) {
+    return (
+      <main className={NEW_ARTICLE_STYLES.page}>
+        <DocumentTitle title={t('label.start-an-article')} />
+        <div className={NEW_ARTICLE_STYLES.content}>
+          <MissingFolder
+            listLabel={t('label.view-all-article-plural')}
+            listPath={contextCenterClassBase.getArticlesListPath()}
+          />
+        </div>
       </main>
     );
   }

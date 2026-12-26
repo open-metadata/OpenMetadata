@@ -135,9 +135,11 @@ export const useMarkdownSource = ({
   useEffect(() => lookUp(missing));
 
   const hadMissingRef = useRef(false);
+  /** Reading alone never changes the article, also when a name it lacks turns up. */
+  const hasWrittenRef = useRef(false);
   useEffect(() => {
     // A name was found, so what stood there as text can become its block.
-    if (hadMissingRef.current && editor.isEditable) {
+    if (hadMissingRef.current && hasWrittenRef.current && editor.isEditable) {
       replaceDocument(editor, keepWidths(editor.state.doc, read(source).doc));
     }
     hadMissingRef.current = missing.length > 0;
@@ -149,6 +151,7 @@ export const useMarkdownSource = ({
   }, [missing]);
 
   const change = (next: string) => {
+    hasWrittenRef.current = true;
     setTyped(next);
     replaceDocument(editor, keepWidths(editor.state.doc, read(next).doc));
   };

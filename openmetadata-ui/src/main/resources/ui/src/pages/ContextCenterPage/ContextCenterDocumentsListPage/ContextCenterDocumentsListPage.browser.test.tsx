@@ -136,6 +136,26 @@ describe('Context Center documents list', suiteTimeout(90_000), () => {
     await expect.element(page.getByRole('dialog')).toBeVisible();
   });
 
+  test('a link to a folder that is gone says so and leads to every document', async () => {
+    const file = makeContextFile(1);
+    await openList(
+      { files: [file], folders: [] },
+      `${LIST_URL}?folder=${reports.id}`
+    );
+    const missing = page.getByTestId('missing-folder');
+
+    await expect
+      .element(missing)
+      .toHaveTextContent('Couldn’t open this folder');
+    await expect.element(emptyList()).not.toBeInTheDocument();
+
+    await userEvent.click(
+      missing.getByRole('link', { name: 'View all documents' })
+    );
+
+    await expect.poll(shownRowIds).toEqual([rowId(file)]);
+  });
+
   test('a search the open folder hides offers to leave the folder', async () => {
     const inside = makeContextFile(1, { name: 'sales.txt' }, reports);
     const wanted = makeContextFile(2, { name: 'churn.txt' });

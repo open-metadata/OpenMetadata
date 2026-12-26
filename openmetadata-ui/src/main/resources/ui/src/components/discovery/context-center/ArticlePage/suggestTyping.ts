@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { Extension } from '@tiptap/core';
+import { Editor, Extension } from '@tiptap/core';
 import {
   EditorState,
   Plugin,
@@ -19,6 +19,7 @@ import {
   Transaction,
 } from '@tiptap/pm/state';
 import { EditorView } from '@tiptap/pm/view';
+import { BeforeComposing, findComposedText } from './composedInput.utils';
 import { reviewMarksKey } from './reviewMarks';
 import {
   eraseText,
@@ -41,6 +42,21 @@ export interface SuggestTypingOptions {
   onTypedEarly: (text: string) => void;
 }
 
+interface SuggestTypingStorage {
+  /** Set while an input method writes in the text, until its words are a suggestion. */
+  before?: BeforeComposing;
+}
+
+declare module '@tiptap/core' {
+  interface Storage {
+    suggestTyping: SuggestTypingStorage;
+  }
+}
+
+/** Whether the text holds words of an input method for a moment, which are not part of it. */
+export const holdsComposedText = ({ storage }: Editor): boolean =>
+  storage.suggestTyping?.before !== undefined;
+
 /** Marks a change of the text itself, such as an accepted suggestion, as allowed in any mode. */
 export const allowTextChange = (transaction: Transaction): Transaction =>
   transaction.setMeta(TEXT_CHANGE, true);
@@ -61,11 +77,31 @@ export const showTypedChange = (view: EditorView, typing?: TypedChange) => {
 const getSelection = ({ doc, selection }: EditorState) =>
   keepToOneBlock(doc, selection);
 
-const type = (view: EditorView, text: string) =>
-  showTypedChange(
-    view,
-    typeText(getTypedChange(view.state), getSelection(view.state), text)
-  );
+const type = (
+  view: EditorView,
+  text: string,
+  place = getSelection(view.state)
+) => showTypedChange(view, typeText(getTypedChange(view.state), place, text));
+
+/** Takes what an input method wrote out of the text again and gives it to be suggested. */
+const takeComposed = (view: EditorView, before: BeforeComposing) => {
+  const { doc, tr } = view.state;
+  const composed = findComposedText(before, doc);
+  if (composed) {
+    const { replaced, end } = composed;
+    tr.replace(
+      replaced.from,
+      end,
+      before.doc.slice(replaced.from, replaced.to)
+    );
+    tr.setSelection(
+      TextSelection.create(tr.doc, before.selection.from, before.selection.to)
+    );
+    view.dispatch(allowTextChange(tr).setMeta('addToHistory', false));
+  }
+
+  return composed;
+};
 
 const getEraseUnit = (event: KeyboardEvent): EraseUnit => {
   if (event.metaKey) {
@@ -123,23 +159,81 @@ const changeByKey = (
  * Turns typing into a suggestion. The text itself cannot change in this mode, whatever tries to:
  * a key, a shortcut, a paste or another extension.
  */
-export const SuggestTyping = Extension.create<SuggestTypingOptions>({
+export const SuggestTyping = Extension.create<
+  SuggestTypingOptions,
+  SuggestTypingStorage
+>({
   name: 'suggestTyping',
   // Before the shortcuts and Markdown rules of the other extensions.
   priority: 1000,
 
+  addStorage: () => ({}),
+
   addProseMirrorPlugins() {
     const { isSuggesting, onNewBlock, isOpeningBlock, onTypedEarly } =
       this.options;
+    const { storage } = this;
+    let settling: ReturnType<typeof setTimeout> | undefined;
+
+    /**
+     * An input method needs its unfinished letters to stay in the text. They are let in, and once
+     * it is done they are taken out and suggested.
+     */
+    const hold = ({ state }: EditorView) => {
+      clearTimeout(settling);
+      const isUnchanged = storage.before?.doc === state.doc;
+      if (isSuggesting() && (!storage.before || isUnchanged)) {
+        storage.before = { doc: state.doc, selection: getSelection(state) };
+      }
+    };
+    const settle = (view: EditorView) => {
+      clearTimeout(settling);
+      const { before } = storage;
+      storage.before = undefined;
+      const composed =
+        before && !view.isDestroyed ? takeComposed(view, before) : undefined;
+      if (composed && isOpeningBlock()) {
+        onTypedEarly(composed.text);
+      } else if (composed) {
+        type(
+          view,
+          composed.text,
+          keepToOneBlock(view.state.doc, composed.replaced)
+        );
+      }
+    };
 
     return [
       new Plugin({
-        filterTransaction: (transaction) =>
-          !transaction.docChanged ||
-          !isSuggesting() ||
-          transaction.getMeta(TEXT_CHANGE) === true,
+        filterTransaction: (transaction) => {
+          const isComposed =
+            storage.before !== undefined &&
+            transaction.getMeta('composition') !== undefined;
+          if (isComposed) {
+            transaction.setMeta('addToHistory', false);
+          }
+
+          return (
+            !transaction.docChanged ||
+            !isSuggesting() ||
+            isComposed ||
+            transaction.getMeta(TEXT_CHANGE) === true
+          );
+        },
         props: {
+          handleDOMEvents: {
+            compositionstart: hold,
+            compositionupdate: hold,
+            // The editor reads the last letters right after this event.
+            compositionend: (view) => {
+              settling = setTimeout(() => settle(view));
+            },
+            blur: settle,
+          },
           handleTextInput: (view, _from, _to, text) => {
+            if (storage.before) {
+              return false;
+            }
             const isSlash =
               text === '/' &&
               isEmptyLine(view.state) &&
@@ -155,6 +249,11 @@ export const SuggestTyping = Extension.create<SuggestTypingOptions>({
             return isSuggesting();
           },
           handleKeyDown: (view, event) => {
+            // The key belongs to the input method until it is done.
+            if (storage.before && view.composing) {
+              return false;
+            }
+            settle(view);
             const isHandled = isSuggesting() && CHANGING_KEYS.has(event.key);
             if (isHandled && !isOpeningBlock()) {
               changeByKey(view, event, onNewBlock);
