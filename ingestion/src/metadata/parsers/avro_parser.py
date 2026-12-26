@@ -28,6 +28,16 @@ logger = ingestion_logger()
 
 RECORD_DATATYPE_NAME = "RECORD"
 
+# Faithful tree expansion of shared record types grows with the number
+# of paths through the type graph, so cap the field models created by
+# re-expanding a record type already expanded once in this schema.
+# First expansions are not charged, so large schemas with many distinct
+# record types are unaffected.
+# ADR:2026-12-25-avro-record-reexpansion-caps-at-5000-fields
+MAX_REEXPANDED_FIELDS = 5000
+_SEEN_RECORDS_KEY = ("__seen_records__",)
+_REEXPANDED_FIELDS_KEY = ("__reexpanded_fields__",)
+
 
 def _parse_array_children(
     arr_item: Schema,
@@ -235,6 +245,9 @@ def parse_avro_schema(schema: str, cls: type[BaseModel] = FieldModel) -> list[Fi
     """
     try:
         parsed_schema = avroschema.parse(schema)
+        if not isinstance(parsed_schema, RecordSchema):
+            logger.warning("Unable to parse the avro schema: top-level schema is not a record")
+            return None
         models = [
             cls(
                 name=parsed_schema.name,
@@ -256,20 +269,44 @@ def parse_avro_schema(schema: str, cls: type[BaseModel] = FieldModel) -> list[Fi
 
 
 def get_avro_fields(
-    parsed_schema: Schema,
+    parsed_schema: RecordSchema,
     cls: type[BaseModel] = FieldModel,
     already_parsed: dict | None = None,
 ) -> list[FieldModel | Column] | None:
     """
     Recursively convert the parsed schema into required models
     """
-    field_models = []
-
-    if parsed_schema.name in already_parsed:
-        if already_parsed[parsed_schema.name] == parsed_schema.type:
+    if already_parsed is None:
+        already_parsed = {}
+    # Path-scoped, so sibling reuse expands but cycles still stop.
+    record_key = parsed_schema.fullname
+    if record_key in already_parsed:
+        return None
+    seen_records = already_parsed.setdefault(_SEEN_RECORDS_KEY, set())
+    if record_key in seen_records:
+        reexpanded = already_parsed.get(_REEXPANDED_FIELDS_KEY, 0) + len(parsed_schema.fields)
+        if reexpanded > MAX_REEXPANDED_FIELDS:
+            if already_parsed.get(_REEXPANDED_FIELDS_KEY, 0) <= MAX_REEXPANDED_FIELDS:
+                logger.debug("Avro record re-expansion cap reached, leaving deeper records unexpanded")
+            already_parsed[_REEXPANDED_FIELDS_KEY] = reexpanded
             return None
+        already_parsed[_REEXPANDED_FIELDS_KEY] = reexpanded
     else:
-        already_parsed.update({parsed_schema.name: parsed_schema.type})
+        seen_records.add(record_key)
+    already_parsed[record_key] = parsed_schema.type
+
+    try:
+        return _get_avro_field_models(parsed_schema, cls, already_parsed)
+    finally:
+        already_parsed.pop(record_key, None)
+
+
+def _get_avro_field_models(
+    parsed_schema: RecordSchema,
+    cls: type[BaseModel],
+    already_parsed: dict,
+) -> list[FieldModel | Column]:
+    field_models = []
 
     for field in parsed_schema.fields:
         try:
