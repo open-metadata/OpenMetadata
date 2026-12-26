@@ -378,7 +378,7 @@ public class PIIMasker {
         .anyMatch(PIIMasker::hasDirectPiiSensitiveTag);
   }
 
-  private static boolean hasDirectPiiSensitiveTag(Column column) {
+  static boolean hasDirectPiiSensitiveTag(Column column) {
     return listOrEmpty(column.getTags()).stream()
         .map(TagLabel::getTagFQN)
         .anyMatch(SENSITIVE_PII_TAG::equals);
@@ -569,11 +569,11 @@ public class PIIMasker {
         .anyMatch(SENSITIVE_PII_TAG::equals);
   }
 
-  private static boolean hasPiiSensitiveTag(Column column) {
+  static boolean hasPiiSensitiveTag(Column column) {
     return ColumnUtil.getAllTags(column).stream().anyMatch(SENSITIVE_PII_TAG::equals);
   }
 
-  private static boolean hasPiiSensitiveTag(Table table) {
+  static boolean hasPiiSensitiveTag(Table table) {
     return listOrEmpty(table.getTags()).stream()
         .map(TagLabel::getTagFQN)
         .anyMatch(SENSITIVE_PII_TAG::equals);
