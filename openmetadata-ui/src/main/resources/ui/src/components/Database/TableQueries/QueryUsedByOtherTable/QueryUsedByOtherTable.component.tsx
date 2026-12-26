@@ -135,8 +135,15 @@ const QueryUsedByOtherTable = ({
   const [selectedOptions, setSelectedOptions] = useState(initialOptions);
 
   useEffect(() => {
-    setSelectedOptions(initialOptions);
-  }, [initialOptions]);
+    // Re-seed the picker from the saved tables every time edit mode is
+    // (re-)entered. Keying on `isEditMode` is required because Cancel does not
+    // change the `query` object, so `initialOptions` keeps its identity and the
+    // reset would otherwise never re-fire — leaving cancelled picks in the
+    // picker.
+    if (isEditMode) {
+      setSelectedOptions(initialOptions);
+    }
+  }, [initialOptions, isEditMode]);
 
   const selectList = (
     <Box

@@ -21,9 +21,15 @@ import {
 import { MemoryRouter } from 'react-router-dom';
 import { act } from 'react-test-renderer';
 import { Query } from '../../../generated/entity/data/query';
+import { EntityReference } from '../../../generated/type/entityReference';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
+import { SchemaEditorProps } from '../SchemaEditor/SchemaEditor.interface';
 import QueryCard from './QueryCard';
-import { QueryCardProp } from './TableQueries.interface';
+import { QueryCardExtraOptionProps } from './QueryCardExtraOption/QueryCardExtraOption.interface';
+import {
+  QueryCardProp,
+  QueryUsedByOtherTableProps,
+} from './TableQueries.interface';
 
 const mockQueryData = {
   query: `SELECT
@@ -62,15 +68,47 @@ ORDER BY order_day ASC;`,
   checksum: '0232b0368458aadb29230ccc531462c9',
 } as Query;
 
-jest.mock('../SchemaEditor/SchemaEditor', () => {
-  return jest.fn().mockReturnValue(<p>SchemaEditor</p>);
-});
-jest.mock('./QueryCardExtraOption/QueryCardExtraOption.component', () => {
-  return jest.fn().mockReturnValue(<>QueryCardExtraOption</>);
-});
-jest.mock('./QueryUsedByOtherTable/QueryUsedByOtherTable.component', () => {
-  return jest.fn().mockReturnValue(<>QueryUsedByOtherTable</>);
-});
+const mockQueryUsedIn: EntityReference[] = [
+  {
+    id: '6bd26d1a-777c-407d-bede-fada48f31390',
+    type: 'table',
+    name: 'dim_api_client',
+    fullyQualifiedName: 'sample_data.ecommerce_db.shopify.dim_api_client',
+  },
+  {
+    id: '9021248e-fa10-4549-b4ed-d41b116ca4c7',
+    type: 'table',
+    name: 'dim_product_variant',
+    fullyQualifiedName: 'sample_data.ecommerce_db.shopify.dim_product_variant',
+  },
+];
+const mockQueryWithUsedIn = {
+  ...mockQueryData,
+  queryUsedIn: mockQueryUsedIn,
+} as Query;
+
+const mockSchemaEditor = jest
+  .fn()
+  .mockImplementation(() => <p>SchemaEditor</p>);
+const mockQueryCardExtraOption = jest
+  .fn()
+  .mockImplementation(() => <>QueryCardExtraOption</>);
+const mockQueryUsedByOtherTable = jest
+  .fn()
+  .mockImplementation(() => <>QueryUsedByOtherTable</>);
+
+jest.mock(
+  '../SchemaEditor/SchemaEditor',
+  () => (props: SchemaEditorProps) => mockSchemaEditor(props)
+);
+jest.mock(
+  './QueryCardExtraOption/QueryCardExtraOption.component',
+  () => (props: QueryCardExtraOptionProps) => mockQueryCardExtraOption(props)
+);
+jest.mock(
+  './QueryUsedByOtherTable/QueryUsedByOtherTable.component',
+  () => (props: QueryUsedByOtherTableProps) => mockQueryUsedByOtherTable(props)
+);
 const mockOnCopyToClipBoard = jest.fn();
 jest.mock('../../../hooks/useClipBoard', () => ({
   ...jest.requireActual('../../../hooks/useClipBoard'),
@@ -168,5 +206,115 @@ describe('Test QueryCard Component', () => {
     );
 
     expect(await screen.findByText('label.runs-for 4.1s')).toBeInTheDocument();
+  });
+
+  it('Cancel exits edit mode', async () => {
+    render(<QueryCard {...mockProps} query={mockQueryWithUsedIn} />, {
+      wrapper: MemoryRouter,
+    });
+
+    act(() => {
+      mockQueryCardExtraOption.mock.calls[0][0].onEditClick(true);
+    });
+
+    expect(await screen.findByTestId('save-query-btn')).toBeInTheDocument();
+    expect(await screen.findByTestId('cancel-query-btn')).toBeInTheDocument();
+
+    const cancelBtn = await screen.findByTestId('cancel-query-btn');
+    await act(async () => {
+      fireEvent.click(cancelBtn);
+    });
+
+    expect(screen.queryByTestId('save-query-btn')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('cancel-query-btn')).not.toBeInTheDocument();
+  });
+
+  it('Saving after editing the "Query used in" picker commits the picked tables', async () => {
+    const onQueryUpdate = jest.fn().mockResolvedValue(undefined);
+    render(
+      <QueryCard
+        {...mockProps}
+        query={mockQueryWithUsedIn}
+        onQueryUpdate={onQueryUpdate}
+      />,
+      { wrapper: MemoryRouter }
+    );
+
+    // Enter edit mode and pick a different set of tables in the picker.
+    act(() => {
+      mockQueryCardExtraOption.mock.calls[0][0].onEditClick(true);
+    });
+    const newPick: EntityReference[] = [
+      {
+        id: 'new-table',
+        type: 'table',
+        name: 'orders',
+        fullyQualifiedName: 'sample_data.ecommerce_db.shopify.orders',
+      },
+    ];
+    act(() => {
+      mockQueryUsedByOtherTable.mock.calls[
+        mockQueryUsedByOtherTable.mock.calls.length - 1
+      ][0].onChange(newPick);
+    });
+
+    const saveBtn = await screen.findByTestId('save-query-btn');
+    await act(async () => {
+      fireEvent.click(saveBtn);
+    });
+
+    expect(onQueryUpdate).toHaveBeenCalledTimes(1);
+    expect(onQueryUpdate.mock.calls[0][0].queryUsedIn).toEqual(newPick);
+  });
+
+  it('Cancel discards picker edits so a later save does not commit them', async () => {
+    const onQueryUpdate = jest.fn().mockResolvedValue(undefined);
+    render(
+      <QueryCard
+        {...mockProps}
+        query={mockQueryWithUsedIn}
+        onQueryUpdate={onQueryUpdate}
+      />,
+      { wrapper: MemoryRouter }
+    );
+
+    // Enter edit mode and reduce the "Query used in" selection to one table.
+    act(() => {
+      mockQueryCardExtraOption.mock.calls[0][0].onEditClick(true);
+    });
+    const cancelledPick = mockQueryUsedIn.slice(0, 1);
+    act(() => {
+      mockQueryUsedByOtherTable.mock.calls[
+        mockQueryUsedByOtherTable.mock.calls.length - 1
+      ][0].onChange(cancelledPick);
+    });
+
+    // Cancel — the picker draft must be discarded, not retained.
+    const cancelBtn = await screen.findByTestId('cancel-query-btn');
+    await act(async () => {
+      fireEvent.click(cancelBtn);
+    });
+
+    // Re-enter edit mode and edit ONLY the SQL (do not touch the picker).
+    act(() => {
+      mockQueryCardExtraOption.mock.calls[
+        mockQueryCardExtraOption.mock.calls.length - 1
+      ][0].onEditClick(true);
+    });
+    act(() => {
+      mockSchemaEditor.mock.calls[
+        mockSchemaEditor.mock.calls.length - 1
+      ][0].onChange('SELECT 1; -- unrelated sql tweak');
+    });
+
+    // Save the SQL-only edit.
+    const saveBtn = await screen.findByTestId('save-query-btn');
+    await act(async () => {
+      fireEvent.click(saveBtn);
+    });
+
+    // The save must carry the saved tables, not the cancelled pick.
+    expect(onQueryUpdate).toHaveBeenCalledTimes(1);
+    expect(onQueryUpdate.mock.calls[0][0].queryUsedIn).toEqual(mockQueryUsedIn);
   });
 });

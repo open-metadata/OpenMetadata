@@ -131,4 +131,58 @@ describe('QueryUsedByOtherTable test', () => {
 
     expect(lastProps.value).toEqual(picked);
   });
+
+  it('Re-entering edit mode resets the picker to the saved tables after a cancel', async () => {
+    const { rerender } = render(
+      <QueryUsedByOtherTable {...mockProps} isEditMode={false} />,
+      { wrapper: MemoryRouter }
+    );
+
+    // Enter edit mode: the picker is preseeded with the saved tables.
+    rerender(<QueryUsedByOtherTable {...mockProps} isEditMode />);
+    const usedIn = MOCK_QUERIES[0].queryUsedIn ?? [];
+
+    let lastProps =
+      mockDataAssetSelect.mock.calls[
+        mockDataAssetSelect.mock.calls.length - 1
+      ][0];
+
+    expect(
+      lastProps.value.map((option: { value?: string }) => option.value)
+    ).toEqual(usedIn.map((t) => t.fullyQualifiedName));
+
+    // Simulate the user editing the selection down to a single table.
+    const picked = [
+      {
+        displayName: 'orders',
+        value: 'db.orders',
+        reference: { id: 'orders-id', type: 'table' },
+      },
+    ];
+    act(() => {
+      mockDataAssetSelect.mock.calls[
+        mockDataAssetSelect.mock.calls.length - 1
+      ][0].onChange(picked);
+    });
+    lastProps =
+      mockDataAssetSelect.mock.calls[
+        mockDataAssetSelect.mock.calls.length - 1
+      ][0];
+
+    expect(lastProps.value).toEqual(picked);
+
+    // Cancel (leave edit mode) then re-enter edit mode.
+    rerender(<QueryUsedByOtherTable {...mockProps} isEditMode={false} />);
+    rerender(<QueryUsedByOtherTable {...mockProps} isEditMode />);
+
+    // The picker must be reset to the saved tables, not the cancelled pick.
+    lastProps =
+      mockDataAssetSelect.mock.calls[
+        mockDataAssetSelect.mock.calls.length - 1
+      ][0];
+
+    expect(
+      lastProps.value.map((option: { value?: string }) => option.value)
+    ).toEqual(usedIn.map((t) => t.fullyQualifiedName));
+  });
 });
