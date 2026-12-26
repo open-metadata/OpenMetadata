@@ -488,17 +488,6 @@ UPDATE context_memory
 SET json = jsonb_set(json::jsonb, '{entityStatus}', '"Approved"'::jsonb)
 WHERE json::jsonb ->> 'entityStatus' IS NULL;
 
-UPDATE entity_extension
-SET json = (json::jsonb - 'status') || jsonb_build_object(
-  'entityStatus',
-  CASE json::jsonb ->> 'status'
-    WHEN 'Draft' THEN 'Draft'
-    WHEN 'Archived' THEN 'Archived'
-    ELSE 'Approved'
-  END)
-WHERE jsonSchema = 'contextMemory'
-  AND json::jsonb -> 'status' IS NOT NULL;
-
 -- Landing-page widgets: re-point the six panels whose widget was replaced, and drop the five
 -- whose widget was retired.
 --
@@ -813,25 +802,6 @@ WHERE entityType = 'appMarketPlaceDefinition'
       ELSE false END
     ELSE false END;
 
--- successful_sent_change_events: an event that holds its entity as an object
-UPDATE successful_sent_change_events
-SET json = json #- '{entity,eventSubscriptions}'
-WHERE json ->> 'entityType' = 'appMarketPlaceDefinition'
-  AND CASE WHEN jsonb_typeof(json -> 'entity') = 'object'
-    THEN json -> 'entity' -> 'eventSubscriptions' IS NOT NULL
-    ELSE false END;
-
--- successful_sent_change_events: an event that holds its entity as a string of JSON
-UPDATE successful_sent_change_events
-SET json = jsonb_set(json, '{entity}',
-  to_jsonb(((json ->> 'entity')::jsonb - 'eventSubscriptions')::text))
-WHERE json ->> 'entityType' = 'appMarketPlaceDefinition'
-  AND CASE WHEN jsonb_typeof(json -> 'entity') = 'string'
-    THEN CASE WHEN (json ->> 'entity') LIKE '{%'
-      THEN (json ->> 'entity')::jsonb -> 'eventSubscriptions' IS NOT NULL
-      ELSE false END
-    ELSE false END;
-
 -- consumers_dlq: an event that holds its entity as an object
 UPDATE consumers_dlq
 SET json = json #- '{changeEvent,entity,eventSubscriptions}'
@@ -900,25 +870,6 @@ UPDATE change_event
 SET json = jsonb_set(json, '{entity}',
   to_jsonb(((json ->> 'entity')::jsonb - 'authenticationMechanism')::text))
 WHERE entityType IN ('user')
-  AND CASE WHEN jsonb_typeof(json -> 'entity') = 'string'
-    THEN CASE WHEN (json ->> 'entity') LIKE '{%'
-      THEN (json ->> 'entity')::jsonb -> 'authenticationMechanism' IS NOT NULL
-      ELSE false END
-    ELSE false END;
-
--- successful_sent_change_events: an event that holds its entity as an object
-UPDATE successful_sent_change_events
-SET json = json #- '{entity,authenticationMechanism}'
-WHERE json ->> 'entityType' IN ('user')
-  AND CASE WHEN jsonb_typeof(json -> 'entity') = 'object'
-    THEN json -> 'entity' -> 'authenticationMechanism' IS NOT NULL
-    ELSE false END;
-
--- successful_sent_change_events: an event that holds its entity as a string of JSON
-UPDATE successful_sent_change_events
-SET json = jsonb_set(json, '{entity}',
-  to_jsonb(((json ->> 'entity')::jsonb - 'authenticationMechanism')::text))
-WHERE json ->> 'entityType' IN ('user')
   AND CASE WHEN jsonb_typeof(json -> 'entity') = 'string'
     THEN CASE WHEN (json ->> 'entity') LIKE '{%'
       THEN (json ->> 'entity')::jsonb -> 'authenticationMechanism' IS NOT NULL

@@ -63,6 +63,8 @@ import org.openmetadata.service.migration.utils.v210.MicroStrategyChartRename;
 import org.openmetadata.service.migration.utils.v210.MigrationUtil;
 import org.openmetadata.service.migration.utils.v210.ODCSCustomPropertiesMigration;
 import org.openmetadata.service.migration.utils.v210.OntologyRolesMigration;
+import org.openmetadata.service.migration.utils.v210.RetiredVersionFieldMigration;
+import org.openmetadata.service.migration.utils.v210.SentChangeEventMigration;
 import org.openmetadata.service.migration.utils.v210.ServiceLineagePipelineHopRepairMigration;
 import org.openmetadata.service.migration.utils.v210.TaskFieldPathMigration;
 import org.openmetadata.service.migration.utils.v210.UnsupportedNotificationTemplates;
@@ -78,6 +80,18 @@ public class Migration extends MigrationProcessImpl {
     // First, so no later step loads an entity still typed DeltaLake:
     // ADR:2026-10-13-a-removed-connector-is-retired-in-the-first-data-migration-step
     retireDeltaLakeServices(handle, POSTGRES, this::getPipelineServiceClient);
+    // Not in the SQL scripts: finding version snapshots by type there reads the whole history.
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        RetiredVersionFieldMigration.STEP_NAME,
+        () -> RetiredVersionFieldMigration.migrate(handle, POSTGRES));
+    // Also covers the 2.0.8 removal of authenticationMechanism, so the table is read only once.
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        SentChangeEventMigration.STEP_NAME,
+        () -> SentChangeEventMigration.migrate(handle, POSTGRES));
     ODCSCustomPropertiesMigration.migrate(handle, POSTGRES);
     // The cutover re-reads the archived legacy thread snapshot and re-inserts every legacy
     // thread/reply/mention with INSERT ... ON CONFLICT DO NOTHING. That guards against duplicates

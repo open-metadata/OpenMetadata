@@ -16,6 +16,7 @@ import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.migration.utils.MigrationFile;
+import org.openmetadata.service.migration.utils.v210.RetiredVersionFieldMigration;
 
 @Execution(ExecutionMode.CONCURRENT)
 class GlossaryOntologyCleanupMigrationIT {
@@ -47,9 +48,10 @@ class GlossaryOntologyCleanupMigrationIT {
         handle -> {
           createFixture(handle, dialect);
           List<String> statements = cleanupStatements(dialect);
-          assertEquals(8, statements.size());
+          assertEquals(6, statements.size());
           statements.forEach(handle::execute);
           statements.forEach(handle::execute);
+          RetiredVersionFieldMigration.migrate(handle, dialect);
 
           assertTerm(handle, "glossary_term_entity", "glossaryTerm");
           assertTerm(handle, "entity_extension", "glossaryTerm");
@@ -91,7 +93,7 @@ class GlossaryOntologyCleanupMigrationIT {
             dialect)
         .stream()
         .dropWhile(statement -> !statement.contains("UPDATE glossary_entity SET json = "))
-        .limit(8)
+        .limit(6)
         .toList();
   }
 
@@ -101,6 +103,7 @@ class GlossaryOntologyCleanupMigrationIT {
         List.of(
             "glossary_entity",
             "glossary_term_entity",
+            "context_memory",
             "entity_extension",
             "ontology_change_set_entity")) {
       handle.execute(

@@ -1174,8 +1174,6 @@ DELETE FROM ontology_change_set_entity WHERE JSON_EXTRACT(json, '$.ontology.id')
 -- Retire unreleased glossary ontology fields without changing released term relations or identity.
 UPDATE glossary_entity SET json = JSON_REMOVE(json, '$.ontologyConfiguration') WHERE JSON_CONTAINS_PATH(json, 'one', '$.ontologyConfiguration');
 UPDATE glossary_term_entity SET json = JSON_REMOVE(json, '$.attributes', '$.effectiveAttributes', '$.realizedIn', '$.conceptType', '$.ontologySource', '$.sourceMemoryIds') WHERE JSON_CONTAINS_PATH(json, 'one', '$.attributes', '$.effectiveAttributes', '$.realizedIn', '$.conceptType', '$.ontologySource', '$.sourceMemoryIds');
-UPDATE entity_extension SET json = JSON_REMOVE(json, '$.ontologyConfiguration') WHERE jsonSchema = 'glossary' AND JSON_CONTAINS_PATH(json, 'one', '$.ontologyConfiguration');
-UPDATE entity_extension SET json = JSON_REMOVE(json, '$.attributes', '$.effectiveAttributes', '$.realizedIn', '$.conceptType', '$.ontologySource', '$.sourceMemoryIds') WHERE jsonSchema = 'glossaryTerm' AND JSON_CONTAINS_PATH(json, 'one', '$.attributes', '$.effectiveAttributes', '$.realizedIn', '$.conceptType', '$.ontologySource', '$.sourceMemoryIds');
 DELETE FROM entity_relationship WHERE fromEntity = 'glossaryTerm'
   AND (relation = 26 OR (relation = 27 AND toEntity = 'contextMemory'));
 
