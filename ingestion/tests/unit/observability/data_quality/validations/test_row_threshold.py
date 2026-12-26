@@ -489,3 +489,28 @@ def test_in_set_folds_row_count_into_one_query(
     if compute_passed_failed_row_count:
         assert result.failedRows == 70
         assert result.passedRows == 10
+
+
+@pytest.mark.parametrize(
+    "forbidden_regex,expected_failed",
+    [
+        ("^z", 0),  # matches nothing; the 10 NULL nicknames are not violations
+        ("^Johnny", 10),  # only the 10 "Johnny d" rows; NULLs add nothing
+    ],
+)
+def test_not_match_regex_does_not_count_nulls_as_violations(create_sqlite_table, forbidden_regex, expected_failed):
+    """NULL violates neither regex test, so it must not inflate the forbidden-match count"""
+    validator = ColumnValuesToNotMatchRegexValidator(
+        create_sqlite_table,
+        test_case=build_test_case(
+            [TestCaseParameterValue(name="forbiddenRegex", value=forbidden_regex)],
+            compute_passed_failed_row_count=True,
+        ),
+        execution_date=EXECUTION_DATE.timestamp(),
+    )
+
+    result = validator.run_validation()
+
+    assert result.failedRows == expected_failed
+    assert result.passedRows == 80 - expected_failed
+    assert result.testCaseStatus == (TestCaseStatus.Success if expected_failed == 0 else TestCaseStatus.Failed)

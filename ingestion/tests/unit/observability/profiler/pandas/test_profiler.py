@@ -423,3 +423,17 @@ class ProfilerTest(TestCase):
         for metric in column_metrics:
             if metric.metric_type is not MetricTypes.Table and metric.column.name == "id":
                 assert all(metric_filter.count(m.name()) for m in metric.metrics)
+
+
+def test_not_regex_count_pandas_does_not_count_nulls():
+    """NULLs must not be stringified to "None"/"nan" and counted as forbidden matches"""
+    import pandas as pd
+
+    from metadata.profiler.metrics.static.not_regexp_match_count import NotRegexCount
+
+    df = pd.DataFrame({"nickname": [None, float("nan"), "Johnny", "alice"]})
+    column = Column("nickname", String)
+
+    assert NotRegexCount.update_accumulator(0, df, column, "^N") == 0
+    assert NotRegexCount.update_accumulator(0, df, column, "^nan$") == 0
+    assert NotRegexCount.update_accumulator(0, df, column, "^Johnny") == 1

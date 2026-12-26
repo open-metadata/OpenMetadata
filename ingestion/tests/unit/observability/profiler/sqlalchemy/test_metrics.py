@@ -1012,6 +1012,18 @@ class MetricsTest(TestCase):
 
                 assert res.get(User.name.name)[Metrics.notLikeCount.name] == expected
 
+        # NULL nicknames match no forbidden pattern, so they must not be counted
+        not_like = add_props(expression="z%")(Metrics.notLikeCount.value)
+        res = (
+            Profiler(
+                not_like,
+                profiler_interface=self.sqa_profiler_interface,
+            )
+            .compute_metrics()
+            ._column_results
+        )
+        assert res.get(User.nickname.name)[Metrics.notLikeCount.name] == 0
+
     def test_median(self):
         """
         Check MEDIAN
