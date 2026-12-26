@@ -57,7 +57,6 @@ import org.openmetadata.schema.api.governance.EntityLifecycleStages;
 import org.openmetadata.schema.api.governance.EntityTypeLifecycle;
 import org.openmetadata.schema.api.governance.StageTransition;
 import org.openmetadata.schema.entity.Type;
-import org.openmetadata.schema.entity.type.Category;
 import org.openmetadata.schema.entity.type.CustomProperty;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.Include;
@@ -128,20 +127,7 @@ public class TypeResource extends EntityResource<Type, TypeRepository> {
           type.withId(UUID.randomUUID()).withUpdatedBy(ADMIN_USER_NAME).withUpdatedAt(now);
           LOG.debug("Loading type {}", type.getName());
           try {
-            Fields fields = getFields(PROPERTIES_FIELD);
-            try {
-              Type storedType = repository.getByName(null, type.getName(), fields);
-              type.setId(storedType.getId());
-              // If entity type already exists, then carry forward custom properties
-              if (storedType.getCategory().equals(Category.Entity)) {
-                type.setCustomProperties(storedType.getCustomProperties());
-              }
-            } catch (Exception e) {
-              LOG.debug(
-                  "Type '{}' not found. Proceeding to add new type entity in database.",
-                  type.getName());
-            }
-            this.repository.createOrUpdate(null, type, ADMIN_USER_NAME);
+            this.repository.seed(type);
             this.repository.addToRegistry(type);
           } catch (Exception e) {
             SeedDataGate.getInstance().recordSeedFailure();
