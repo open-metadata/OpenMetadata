@@ -16,7 +16,7 @@ import json
 import re
 import traceback
 from abc import ABC, abstractmethod
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import closing
 from typing import Annotated, Any, cast
 
@@ -71,27 +71,118 @@ from metadata.readers.dataframe.reader_factory import SupportedTypes
 from metadata.readers.models import ConfigSource
 from metadata.utils import fqn
 from metadata.utils.datalake.datalake_utils import (
-    DataFrameColumnParser,
-    fetch_dataframe_first_chunk,
+    infer_file_columns,
 )
 from metadata.utils.entity_reference import require_entity_reference_id
 from metadata.utils.helpers import retry_with_docker_host
 from metadata.utils.logger import ingestion_logger
 from metadata.utils.path_pattern import (
+    MAX_SAMPLE_FILES,
     detect_hive_partitions,
     extract_static_prefix,
     group_files_by_table,
     infer_structure_format,
     pattern_to_regex,
+    pick_sample_keys,
+    sample_key_candidates,
+    sample_key_groups,
 )
 from metadata.utils.schema_inference import NO_LIMITS, InferenceLimits, InferenceReport
 from metadata.utils.storage_metadata_config import (
     StorageMetadataConfigException,
     get_manifest,
 )
-from metadata.utils.storage_utils import DEFAULT_EXCLUDE_SEGMENTS
+from metadata.utils.storage_utils import DEFAULT_EXCLUDE_SEGMENTS, is_excluded_artifact
 
 logger = ingestion_logger()
+
+
+def _fallback_samples(keys: Iterable[str]) -> tuple[list[str], list[str]]:
+    """Keep extensionless parts ahead of ambiguous exports, excluding logs and other known formats."""
+    parts, other = [], []
+    for key in keys:
+        leaf = key.rsplit(KEY_SEPARATOR, 1)[-1].lower().removesuffix(".gz")
+        if "." not in leaf and leaf.startswith("part-"):
+            parts.append(key)
+        # Rotated and compressed logs (debug.log.1.gz, debug.LOG.zip) can contain valid JSON.
+        elif {"log", "ndjson"}.isdisjoint(leaf.split(".")[1:]) and infer_structure_format(key) is None:
+            other.append(key)
+    return parts, other
+
+
+def iter_schema_sample_keys(
+    source: "StorageServiceSource",
+    bucket_name: str,
+    prefix: str,
+    structure_format: str | None,
+    fetch_batch: Callable[[str | None], tuple[Iterable[tuple[str | None, int | None]], str | None]],
+    max_batches: int,
+) -> Iterable[str]:
+    """Select samples from bounded listing batches and fetch later batches only on demand."""
+    continuation = None
+    found_samples = False
+    seen_format_match = False
+    deferred: list[str] = []
+    try:
+        for _ in range(max_batches):
+            objects, continuation = fetch_batch(continuation)
+            eligible: list[str] = []
+            empty: list[str] = []
+            for key, size in objects:
+                if not key or key.endswith(KEY_SEPARATOR) or is_excluded_artifact(key):
+                    continue
+                if size == 0:
+                    empty.append(key)
+                else:
+                    eligible.append(key)
+
+            # Empty exports identify the format even though they cannot supply columns.
+            # Once a match exists, a later log must not define the table's schema.
+            exact, compatible = sample_key_groups(eligible, structure_format)
+            seen_format_match = seen_format_match or bool(
+                exact or compatible or sample_key_candidates(empty, structure_format, allow_fallback=False)
+            )
+            if seen_format_match:
+                matched = set(exact + compatible)
+                parts, other = _fallback_samples(key for key in eligible if key not in matched)
+                samples = pick_sample_keys(exact, compatible, parts)
+                # A custom suffix can be an export or a sidecar. Try stronger candidates across batches first.
+                if other and len(samples) < MAX_SAMPLE_FILES:
+                    deferred.extend(pick_sample_keys(other)[: MAX_SAMPLE_FILES - len(samples)])
+            else:
+                samples = pick_sample_keys(eligible)
+            if samples:
+                found_samples = True
+                yield from samples
+            if not continuation:
+                break
+        if deferred:
+            found_samples = True
+            yield from deferred
+        # A successful read stops the iterator before this point. An unregistered bucket
+        # can be deleted recursively even when the child is protected individually.
+        if continuation or found_samples:
+            service = getattr(source.context.get(), "objectstore_service")  # noqa: B009
+            source._required_sample_fqns.add(fqn._build(service, bucket_name))
+            child = fqn._build(service, bucket_name, prefix.strip(KEY_SEPARATOR))
+            if continuation:
+                source._required_sample_fqns.add(child)
+                source.status.warning(
+                    f"{bucket_name}/{prefix.rstrip(KEY_SEPARATOR)}",
+                    f"Stopped schema sampling after {max_batches} listing batches while more objects remained.",
+                )
+            else:
+                # The listing confirmed this prefix exists, even though its samples yielded no columns.
+                source._protected_sample_fqns.add(child)
+    except Exception:
+        logger.debug(traceback.format_exc())
+        source._listing_incomplete = True
+        logger.warning("Error when trying to list objects in bucket %s at prefix %s", bucket_name, prefix)
+        return
+
+    if not found_samples:
+        logger.warning("No sample files found in %s with %s extension", prefix, structure_format)
+
 
 KEY_SEPARATOR = "/"
 OPENMETADATA_TEMPLATE_FILE_NAME = "openmetadata.json"
@@ -205,6 +296,8 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
 
     topology = StorageServiceTopology()
     container_source_state = PerSourceState(set)
+    _required_sample_fqns = PerSourceState(set)
+    _protected_sample_fqns = PerSourceState(set)
 
     global_manifest: ManifestMetadataConfig | None
 
@@ -478,15 +571,21 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
 
     def mark_containers_as_deleted(self) -> Iterable[Either[DeleteEntity]]:
         """Mark containers missing from this run as deleted, unless a listing was incomplete"""
-        if self.source_config.markDeletedContainers and self._listing_incomplete:
-            logger.warning(
-                "Skipping container deletion because a bucket listing failed; the container source state is incomplete."
-            )
-        elif self.source_config.markDeletedContainers:
+        if not self.source_config.markDeletedContainers:
+            return
+        if self._listing_incomplete:
+            logger.warning("Skipping container deletion because a bucket listing failed or stopped early.")
+        elif not self._required_sample_fqns.issubset(self.container_source_state):
+            logger.warning("Skipping container deletion because a sampled bucket or capped prefix was not registered.")
+        else:
+            # Protection must not count as registration for a capped sample of the same prefix.
+            live_fqns = self.container_source_state
+            if self._protected_sample_fqns:
+                live_fqns = live_fqns | self._protected_sample_fqns
             yield from delete_entity_from_source(
                 metadata=self.metadata,
                 entity_type=Container,
-                entity_source_state=self.container_source_state,
+                entity_source_state=live_fqns,
                 recursive=self.source_config.markDeletedContainers,
                 params={"service": self.context.get().objectstore_service},
             )
@@ -550,8 +649,8 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
         limits: InferenceLimits = NO_LIMITS,
         report: InferenceReport | None = None,
     ) -> list[TableColumn]:
-        """Extract Column related metadata from s3"""
-        data_structure_details, raw_data = fetch_dataframe_first_chunk(
+        """Use the same bounded file inference as the data lake table source."""
+        return infer_file_columns(
             config_source=config_source,
             client=client,
             file_fqn=DatalakeTableSchemaWrapper(
@@ -560,20 +659,10 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
                 file_extension=SupportedTypes(metadata_entry.structureFormat),
                 separator=metadata_entry.separator,
             ),
-            fetch_raw_data=True,
             session=session,
+            limits=limits,
+            report=report,
         )
-        if data_structure_details:
-            data_structure_details = next(data_structure_details)
-            column_parser = DataFrameColumnParser.create(
-                data_structure_details,
-                SupportedTypes(metadata_entry.structureFormat),
-                raw_data=raw_data,
-                limits=limits,
-                report=report,
-            )
-            return column_parser.get_columns()
-        return []
 
     @staticmethod
     def _partition_columns_to_table_columns(
@@ -610,7 +699,7 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
     def _get_columns_from_samples(
         self,
         container_name: str,
-        sample_keys: list[str],
+        sample_keys: Iterable[str],
         metadata_entry: MetadataEntry,
         config_source: ConfigSource,
         client: Any,
@@ -619,7 +708,9 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
         """Partition columns plus the columns of the first sample file that yields any"""
         extracted_cols: list[TableColumn] = []
         read_errors: list[Exception] = []
+        attempted_keys: list[str] = []
         for sample_key in sample_keys:
+            attempted_keys.append(sample_key)
             inference_report = InferenceReport()
             try:
                 extracted_cols = (
@@ -643,13 +734,13 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
             inference_report.emit(self.status, f"{container_name}/{sample_key}", self.inference_limits)
             if extracted_cols:
                 break
-        if read_errors and len(read_errors) == len(sample_keys):
+        if read_errors and len(read_errors) == len(attempted_keys):
             # every sample failed to parse: surface it the way a single-file read failure always was
             raise read_errors[-1]
         if not extracted_cols:
             self.status.warning(
                 f"{container_name}/{metadata_entry.dataPath.strip(KEY_SEPARATOR)}",
-                f"No columns could be inferred from the sampled files {sample_keys}; they may be empty",
+                f"No columns could be inferred from the sampled files {attempted_keys}; they may be empty",
             )
         partition_cols = self._partition_columns_to_table_columns(metadata_entry.partitionColumns)
         return partition_cols + extracted_cols

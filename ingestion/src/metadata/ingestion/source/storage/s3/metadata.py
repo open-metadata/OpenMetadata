@@ -12,10 +12,11 @@
 
 import json
 import traceback
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from copy import deepcopy
 from datetime import datetime, timedelta
 from enum import Enum
+from itertools import chain
 from urllib.parse import quote, urlparse
 
 from pydantic import ValidationError
@@ -60,6 +61,7 @@ from metadata.ingestion.source.storage.storage_service import (
     KEY_SEPARATOR,
     OPENMETADATA_TEMPLATE_FILE_NAME,
     StorageServiceSource,
+    iter_schema_sample_keys,
 )
 from metadata.readers.archive import (
     ArchiveEntry,
@@ -74,7 +76,6 @@ from metadata.readers.file.config_source_factory import get_reader
 from metadata.utils import fqn
 from metadata.utils.filters import filter_by_container
 from metadata.utils.logger import ingestion_logger
-from metadata.utils.path_pattern import pick_sample_keys, sample_key_candidates
 from metadata.utils.s3_utils import list_s3_objects
 from metadata.utils.schema_inference import InferenceReport
 from metadata.utils.storage_utils import COLD_STORAGE_CLASSES, is_excluded_artifact
@@ -82,6 +83,8 @@ from metadata.utils.storage_utils import COLD_STORAGE_CLASSES, is_excluded_artif
 logger = ingestion_logger()
 
 S3_CLIENT_ROOT_RESPONSE = "Contents"
+# ADR:2026-12-13-s3-schema-sampling-caps-listing-fallback
+MAX_SCHEMA_SAMPLE_PAGES = 3
 
 WILD_CARD = "*"
 
@@ -375,12 +378,20 @@ class S3Source(StorageServiceSource):
         if not metadata_entry.structureFormat:
             return None
 
-        sample_keys = self._get_sample_file_paths(bucket_name=bucket_name, metadata_entry=metadata_entry)
-        if sample_keys:
+        sample_keys = iter(self._get_sample_file_paths(bucket_name=bucket_name, metadata_entry=metadata_entry))
+        first_sample = next(sample_keys, None)
+        if first_sample is not None:
+            attempted_keys: list[str] = []
+
+            def track_samples(keys: Iterable[str]) -> Iterator[str]:
+                for key in keys:
+                    attempted_keys.append(key)
+                    yield key
+
             try:
                 columns = self._get_columns_from_samples(
                     container_name=bucket_name,
-                    sample_keys=sample_keys,
+                    sample_keys=track_samples(chain((first_sample,), sample_keys)),
                     metadata_entry=metadata_entry,
                     config_source=S3Config(securityConfig=self.service_connection.awsConfig),
                     client=self.s3_client,
@@ -390,7 +401,7 @@ class S3Source(StorageServiceSource):
                 self.status.failed(
                     error=StackTraceError(
                         name=f"{bucket_name}/{metadata_entry.dataPath}",
-                        error=f"Error extracting columns from [{bucket_name}] files {sample_keys} due to: [{err}]",
+                        error=f"Error extracting columns from [{bucket_name}] files {attempted_keys} due to: [{err}]",
                         stackTrace=traceback.format_exc(),
                     )
                 )
@@ -763,52 +774,33 @@ class S3Source(StorageServiceSource):
 
         return full_path
 
-    def _get_sample_file_paths(self, bucket_name: str, metadata_entry: MetadataEntry) -> list[str]:
-        """
-        Given a bucket and a metadata entry, returns a few random non-empty
-        file keys to infer the schema from, or an empty list if no suitable
-        file exists.
-
-        Spark/Delta artifacts (``_SUCCESS``, ``_SUCCESS.crc``,
-        ``_delta_log``, ``_temporary``, ``_spark_metadata``, ``.tmp``,
-        ``_committed_*``, ``_started_*``) are always skipped — these
-        sentinel files are commonly 0-byte or non-parquet and would
-        crash the schema-inference readers (see Issue #24823).
-
-        The entry's ``structureFormat`` (if set) is used to prefer a
-        matching extension so a ``.parquet`` table is not sampled from
-        a neighbouring ``.csv`` or ``.crc`` file.
-        """
+    def _get_sample_file_paths(self, bucket_name: str, metadata_entry: MetadataEntry) -> Iterable[str]:
         prefix = self._get_sample_file_prefix(metadata_entry=metadata_entry)
         if not prefix:
-            return []
+            return
 
-        # this will look only in the first 1000 files under that path
-        # (default for list_objects_v2). Pagination would incur unwanted costs.
-        try:
-            response = self.s3_client.list_objects_v2(Bucket=bucket_name, Prefix=prefix)
-            all_keys = [
-                entry["Key"]
-                for entry in response.get(S3_CLIENT_ROOT_RESPONSE, []) or []
+        def fetch_batch(token: str | None) -> tuple[Iterable[tuple[str | None, int | None]], str | None]:
+            request = {"Bucket": bucket_name, "Prefix": prefix}
+            if token is not None:
+                request["ContinuationToken"] = token
+            response = self.s3_client.list_objects_v2(**request)
+            objects = (
+                (entry.get("Key"), entry.get("Size"))
+                for entry in (response.get(S3_CLIENT_ROOT_RESPONSE) or [])
                 if entry
-                and entry.get("Key")
-                and entry.get("Size") != 0
-                and not entry.get("Key").endswith("/")
-                and not is_excluded_artifact(entry.get("Key"))
-            ]
-            candidate_keys = sample_key_candidates(all_keys, metadata_entry.structureFormat)
+            )
+            next_token = response.get("NextContinuationToken") if response.get("IsTruncated") else None
+            if response.get("IsTruncated") and not next_token:
+                self._listing_incomplete = True
+                self.status.warning(
+                    f"{bucket_name}/{prefix.rstrip(KEY_SEPARATOR)}",
+                    "S3 returned a truncated listing without a continuation token. Skipping stale container deletion.",
+                )
+            return objects, next_token
 
-            if candidate_keys:
-                result_keys = pick_sample_keys(candidate_keys)
-                logger.info("Files %s were picked to infer data structure from.", result_keys)
-                return result_keys
-            logger.warning("No sample files found in %s with %s extension", prefix, metadata_entry.structureFormat)
-            return []  # noqa: TRY300
-        except Exception:
-            logger.debug(traceback.format_exc())
-            self._listing_incomplete = True
-            logger.warning("Error when trying to list objects in S3 bucket %s at prefix %s", bucket_name, prefix)
-            return []
+        yield from iter_schema_sample_keys(
+            self, bucket_name, prefix, metadata_entry.structureFormat, fetch_batch, MAX_SCHEMA_SAMPLE_PAGES
+        )
 
     def get_aws_bucket_region(self, bucket_name: str) -> str:
         """

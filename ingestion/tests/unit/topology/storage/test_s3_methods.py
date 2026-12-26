@@ -18,16 +18,23 @@ without needing a running OpenMetadata server.
 """
 
 import datetime
-from unittest.mock import Mock, patch
+from io import BytesIO
+from types import SimpleNamespace
+from unittest.mock import Mock, call, patch
+from uuid import UUID
 
 import pandas as pd
 import pytest
 from botocore.exceptions import ClientError
 
+from metadata.generated.schema.entity.data.container import Container
 from metadata.generated.schema.metadataIngestion.storage.containerMetadataConfig import (
     MetadataEntry,
 )
+from metadata.generated.schema.type.basic import FullyQualifiedEntityName
+from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.ingestion.api.status import Status
+from metadata.ingestion.models.delete_entity import DeleteEntity
 from metadata.ingestion.source.storage.s3.metadata import (
     S3BucketResponse,
     S3ContainerDetails,
@@ -49,6 +56,9 @@ def _make_s3_source():
     source.source_config = Mock()
     source.source_config.containerFilterPattern = None
     source.context.get.return_value.objectstore_service = "s3_service"
+    source._listing_incomplete = False
+    source._required_sample_fqns = set()
+    source._protected_sample_fqns = set()
 
     # Bind real methods to the mock
     source.list_keys = S3Source.list_keys.__get__(source)
@@ -240,7 +250,7 @@ class TestGetSampleFilePath:
         }
         entry = MetadataEntry(dataPath="data", structureFormat="parquet")
 
-        result = source._get_sample_file_paths("bucket", entry)
+        result = list(source._get_sample_file_paths("bucket", entry))
 
         assert sorted(result) == ["data/file1.parquet", "data/file2.parquet"]
 
@@ -254,7 +264,7 @@ class TestGetSampleFilePath:
         }
         entry = MetadataEntry(dataPath="data", structureFormat="parquet")
 
-        result = source._get_sample_file_paths("bucket", entry)
+        result = list(source._get_sample_file_paths("bucket", entry))
 
         assert result == ["data/file.parquet"]
 
@@ -268,7 +278,7 @@ class TestGetSampleFilePath:
         }
         entry = MetadataEntry(dataPath="data", structureFormat="parquet")
 
-        result = source._get_sample_file_paths("bucket", entry)
+        result = list(source._get_sample_file_paths("bucket", entry))
 
         assert result == ["data/file.parquet"]
 
@@ -282,7 +292,7 @@ class TestGetSampleFilePath:
         }
         entry = MetadataEntry(dataPath="data", structureFormat="parquet")
 
-        result = source._get_sample_file_paths("bucket", entry)
+        result = list(source._get_sample_file_paths("bucket", entry))
 
         assert result == ["data/file.parquet"]
 
@@ -291,20 +301,20 @@ class TestGetSampleFilePath:
         source.s3_client.list_objects_v2.return_value = {"Contents": [{"Key": "data/"}]}
         entry = MetadataEntry(dataPath="data", structureFormat="parquet")
 
-        assert source._get_sample_file_paths("bucket", entry) == []
+        assert list(source._get_sample_file_paths("bucket", entry)) == []
 
     def test_returns_none_for_unstructured_entry(self):
         source = _make_s3_source()
         entry = MetadataEntry(dataPath="images")
 
-        assert source._get_sample_file_paths("bucket", entry) == []
+        assert list(source._get_sample_file_paths("bucket", entry)) == []
 
     def test_returns_none_on_s3_error(self):
         source = _make_s3_source()
         source.s3_client.list_objects_v2.side_effect = Exception("Access Denied")
         entry = MetadataEntry(dataPath="data", structureFormat="parquet")
 
-        assert source._get_sample_file_paths("bucket", entry) == []
+        assert list(source._get_sample_file_paths("bucket", entry)) == []
 
     def test_skips_empty_files(self):
         source = _make_s3_source()
@@ -316,7 +326,7 @@ class TestGetSampleFilePath:
         }
         entry = MetadataEntry(dataPath="data", structureFormat="json")
 
-        assert source._get_sample_file_paths("bucket", entry) == ["data/full.json.gz"]
+        assert list(source._get_sample_file_paths("bucket", entry)) == ["data/full.json.gz"]
 
     def test_caps_the_number_of_samples(self):
         source = _make_s3_source()
@@ -324,18 +334,218 @@ class TestGetSampleFilePath:
         source.s3_client.list_objects_v2.return_value = {"Contents": [{"Key": key, "Size": 10} for key in keys]}
         entry = MetadataEntry(dataPath="data", structureFormat="parquet")
 
-        result = source._get_sample_file_paths("bucket", entry)
+        result = list(source._get_sample_file_paths("bucket", entry))
 
         assert len(result) == MAX_SAMPLE_FILES
         assert set(result) <= set(keys)
+
+    @pytest.mark.parametrize(
+        "first_size, expected",
+        [(0, ["data/full.json.gz"]), (20, ["data/first.json", "data/full.json.gz"])],
+    )
+    def test_skips_unrelated_page_and_resumes_matching_exports(self, first_size, expected):
+        source = _make_s3_source()
+        entry = MetadataEntry(dataPath="data", structureFormat="json")
+        source.s3_client.list_objects_v2.side_effect = [
+            {
+                "Contents": [{"Key": "data/first.json", "Size": first_size}],
+                "IsTruncated": True,
+                "NextContinuationToken": "two",
+            },
+            {"Contents": [{"Key": "data/events.log"}], "IsTruncated": True, "NextContinuationToken": "three"},
+            {"Contents": [{"Key": "data/full.json.gz"}]},
+        ]
+
+        assert list(source._get_sample_file_paths("bucket", entry)) == expected
+
+    @pytest.mark.parametrize("filename", ["part-00000", "export.data", "other.custom.gz", "events.ndjson"])
+    def test_fallback_survives_zero_byte_match(self, filename):
+        source = _make_s3_source()
+        entry = MetadataEntry(dataPath="data", structureFormat="json")
+        source.s3_client.list_objects_v2.return_value = {
+            "Contents": [
+                {"Key": "data/empty.json", "Size": 0},
+                {"Key": "data/debug.log", "Size": 20},
+                {"Key": "data/debug.LOG.GZ", "Size": 20},
+                {"Key": "data/debug.LOG.zip", "Size": 20},
+                {"Key": "data/debug.log.1.gz", "Size": 20},
+                {"Key": "data/other.csv", "Size": 20},
+                {"Key": f"data/{filename}", "Size": 75},
+            ]
+        }
+
+        assert list(source._get_sample_file_paths("bucket", entry)) == [f"data/{filename}"]
+
+    def test_truncated_page_without_token_protects_unseen_container(self):
+        source = _make_s3_source()
+        source.status = Status()
+        source.s3_client.list_objects_v2.return_value = {"Contents": [], "IsTruncated": True}
+        entry = MetadataEntry(dataPath="data", structureFormat="json")
+        source.source_config.markDeletedContainers = True
+        source.container_source_state = {"s3_service.bucket"}
+        source.metadata = Mock()
+
+        assert list(source._get_sample_file_paths("bucket", entry)) == []
+
+        assert list(S3Source.mark_containers_as_deleted(source)) == []
+        source.metadata.delete_stale_entities.assert_not_called()
+        assert source.s3_client.list_objects_v2.call_count == 1
+
+    def test_later_registration_cannot_mask_an_unresolved_capped_prefix(self):
+        source = _make_s3_source()
+        source.status = Status()
+        source.source_config.markDeletedContainers = True
+        source.container_source_state = {"s3_service.bucket"}
+        source.metadata = Mock()
+        source.s3_client.list_objects_v2.side_effect = [
+            {
+                "Contents": [{"Key": f"{prefix}/{i}/part.json.gz", "Size": 20}],
+                "IsTruncated": True,
+                "NextContinuationToken": f"{prefix}-{i}",
+            }
+            for prefix in ("first", "second")
+            for i in range(3)
+        ]
+        for name in ("first", "second"):
+            entry = MetadataEntry(dataPath=name, structureFormat="json")
+            assert len(list(source._get_sample_file_paths("bucket", entry))) == 3
+        source.container_source_state.add("s3_service.bucket.second")
+
+        assert list(S3Source.mark_containers_as_deleted(source)) == []
+        source.metadata.delete_stale_entities.assert_not_called()
+
+    def test_ranked_fallback_shares_one_sample_budget(self):
+        source = _make_s3_source()
+        entry = MetadataEntry(dataPath="data", structureFormat="json")
+        keys = ["data/empty.json", "data/empty.json.gz", "data/debug.log", *(f"data/part-{i}" for i in range(10))]
+        source.s3_client.list_objects_v2.return_value = {"Contents": [{"Key": key, "Size": 20} for key in keys]}
+
+        samples = list(source._get_sample_file_paths("bucket", entry))
+
+        assert len(samples) == MAX_SAMPLE_FILES
+        assert samples[:2] == ["data/empty.json", "data/empty.json.gz"]
+        assert samples[-1].startswith("data/part-")
+
+
+@pytest.fixture
+def s3_json_source():
+    """Use the real JSON reader, container registration and reconciliation with an in-memory transport."""
+    source = S3Source.__new__(S3Source)
+    source.s3_client = Mock()
+    source.source_config = SimpleNamespace(markDeletedContainers=True)
+    source.service_connection = SimpleNamespace(awsConfig=None, consoleEndpointURL="https://storage.example")
+    source.context.get().objectstore_service = "synthetic"
+    source.session = None
+    source.inference_limits = NO_LIMITS
+    source.status = Status()
+    source._listing_incomplete = False
+    source.metadata = Mock()
+    source.metadata.es_search_from_fqn.return_value = []
+    source.metadata.get_by_id.return_value = SimpleNamespace(
+        fullyQualifiedName=SimpleNamespace(root="synthetic.bucket")
+    )
+    source.container_source_state.add("synthetic.bucket")
+    return source
+
+
+@pytest.mark.parametrize("scenario", ["same-page", "next-page", "healthy"])
+def test_s3_custom_export_and_healthy_request_counts(s3_json_source, scenario):
+    source = s3_json_source
+    payload = b'{"order_id": 42, "amount": 12.50}\n'
+    marker = {"Key": "orders/empty.json", "Size": 0}
+    export = {"Key": "orders/export.data", "Size": len(payload)}
+    expected_key = export["Key"]
+    if scenario == "next-page":
+        source.s3_client.list_objects_v2.side_effect = [
+            {"Contents": [marker], "IsTruncated": True, "NextContinuationToken": "two"},
+            {"Contents": [export]},
+        ]
+    elif scenario == "healthy":
+        expected_key = "orders/real.json"
+        source.s3_client.list_objects_v2.return_value = {
+            "Contents": [export, {"Key": expected_key, "Size": len(payload)}],
+            "IsTruncated": True,
+            "NextContinuationToken": "unused",
+        }
+    else:
+        source.s3_client.list_objects_v2.return_value = {"Contents": [marker, export]}
+    source.s3_client.get_object.side_effect = lambda **_: {"Body": BytesIO(payload)}
+    entry = MetadataEntry(dataPath="orders", structureFormat="json")
+    (details,) = source._generate_structured_containers(
+        S3BucketResponse(Name="bucket"), [entry], parent=EntityReference(id=UUID(int=1), type="container")
+    )
+    list(source.yield_create_container_requests(details))
+    list(source.mark_containers_as_deleted())
+
+    assert [column.name.root for column in details.data_model.columns] == ["order_id", "amount"]
+    assert source.s3_client.list_objects_v2.call_count == (2 if scenario == "next-page" else 1)
+    assert [request.kwargs["Key"] for request in source.s3_client.get_object.call_args_list] == [expected_key] * 2
+    source.metadata.delete_stale_entities.assert_called_once()
+    assert source.metadata.delete_stale_entities.call_args.kwargs["live_fqns"] == {
+        "synthetic.bucket",
+        "synthetic.bucket.orders",
+    }
+
+
+@pytest.mark.parametrize("payload", [b"[]", b"invalid"], ids=["empty", "invalid"])
+def test_s3_unresolved_custom_export_allows_unrelated_cleanup(s3_json_source, payload):
+    source = s3_json_source
+    source.s3_client.list_objects_v2.return_value = {
+        "Contents": [{"Key": "orders/empty.json", "Size": 0}, {"Key": "orders/export.data", "Size": len(payload)}]
+    }
+    source.s3_client.get_object.side_effect = lambda **_: {"Body": BytesIO(payload)}
+    entry = MetadataEntry(dataPath="orders", structureFormat="json")
+    source.container_source_state.add("synthetic.other")
+    # An older server returns None, so the connector computes the stale candidates locally.
+    source.metadata.delete_stale_entities.return_value = None
+    source.metadata.list_all_entities.return_value = [
+        Container.model_construct(fullyQualifiedName=FullyQualifiedEntityName(root=name))
+        for name in ("synthetic.bucket", "synthetic.bucket.orders", "synthetic.other", "synthetic.other.orders")
+    ]
+
+    assert source._generate_container_details(S3BucketResponse(Name="bucket"), entry) is None
+    results = list(source.mark_containers_as_deleted())
+
+    assert all(not result.left for result in results)
+    stale = [
+        result.right.entity.fullyQualifiedName.root for result in results if isinstance(result.right, DeleteEntity)
+    ]
+    assert stale == ["synthetic.other.orders"]
+    source.metadata.delete_stale_entities.assert_called_once()
+    assert source.metadata.delete_stale_entities.call_args.kwargs["live_fqns"] == {
+        "synthetic.bucket",
+        "synthetic.bucket.orders",
+        "synthetic.other",
+    }
+    assert source.container_source_state == {"synthetic.bucket", "synthetic.other"}
+    assert source.s3_client.list_objects_v2.call_count == 1
+    assert source.s3_client.get_object.call_count == 2
+
+
+def test_s3_complete_listing_cannot_satisfy_a_capped_prefix_registration(s3_json_source):
+    source = s3_json_source
+    entry = MetadataEntry(dataPath="orders", structureFormat="json")
+    page = {"Contents": [{"Key": "orders/part.json", "Size": 2}]}
+    source.s3_client.list_objects_v2.side_effect = [
+        page,
+        *[dict(page, IsTruncated=True, NextContinuationToken=str(i)) for i in range(3)],
+    ]
+    source.s3_client.get_object.side_effect = lambda **_: {"Body": BytesIO(b"[]")}
+
+    for _ in range(2):
+        assert source._generate_container_details(S3BucketResponse(Name="bucket"), entry) is None
+
+    list(source.mark_containers_as_deleted())
+    source.metadata.delete_stale_entities.assert_not_called()
+    assert source.s3_client.list_objects_v2.call_count == 4
 
 
 class TestGetColumnsFromSamples:
     """StorageServiceSource._get_columns_from_samples — reads the first sample that yields columns."""
 
     @staticmethod
-    def _columns(sample_keys, readable_keys):
-        source = _make_s3_source()
+    def _columns(sample_keys, readable_keys, source=None):
+        source = source if source is not None else _make_s3_source()
         source.status = Status()
         source.inference_limits = NO_LIMITS
         source._get_columns_from_samples = S3Source._get_columns_from_samples.__get__(source)
@@ -349,7 +559,7 @@ class TestGetColumnsFromSamples:
             return (iter([frame]), None) if file_fqn.key in readable_keys else (None, None)
 
         with patch(
-            "metadata.ingestion.source.storage.storage_service.fetch_dataframe_first_chunk",
+            "metadata.utils.datalake.datalake_utils.fetch_dataframe_first_chunk",
             side_effect=read_first_chunk,
         ):
             columns = source._get_columns_from_samples(
@@ -366,6 +576,67 @@ class TestGetColumnsFromSamples:
 
         assert [column.name.root for column in columns] == ["id", "name"]
         assert status.warnings == []
+
+    def test_reads_later_page_when_first_samples_decompress_to_empty(self):
+        source = _make_s3_source()
+        entry = MetadataEntry(dataPath="dim_branch", structureFormat="json")
+        full = "dim_branch/year=2026/full.json.gz"
+        source.s3_client.list_objects_v2.side_effect = [
+            {
+                "Contents": [{"Key": f"dim_branch/year=2021/empty-{i}.json.gz", "Size": 20} for i in range(1000)],
+                "IsTruncated": True,
+                "NextContinuationToken": "page-two",
+            },
+            {"Contents": [{"Key": full, "Size": 75}]},
+        ]
+
+        columns, status = self._columns(source._get_sample_file_paths("bucket", entry), {full}, source)
+
+        assert [column.name.root for column in columns] == ["id", "name"]
+        assert status.warnings == []
+        assert source.s3_client.list_objects_v2.call_args_list == [
+            call(Bucket="bucket", Prefix="dim_branch/"),
+            call(Bucket="bucket", Prefix="dim_branch/", ContinuationToken="page-two"),
+        ]
+
+    def test_does_not_list_further_if_first_page_yields_columns(self):
+        source = _make_s3_source()
+        entry = MetadataEntry(dataPath="dim_branch", structureFormat="json")
+        full = "dim_branch/full.json.gz"
+        source.s3_client.list_objects_v2.return_value = {
+            "Contents": [{"Key": full, "Size": 75}],
+            "IsTruncated": True,
+            "NextContinuationToken": "unneeded",
+        }
+
+        columns, status = self._columns(source._get_sample_file_paths("bucket", entry), {full}, source)
+
+        assert [column.name.root for column in columns] == ["id", "name"]
+        assert status.warnings == []
+        source.s3_client.list_objects_v2.assert_called_once_with(Bucket="bucket", Prefix="dim_branch/")
+
+    def test_bounded_listing_warns_if_all_samples_are_empty(self):
+        source = _make_s3_source()
+        entry = MetadataEntry(dataPath="dim_branch", structureFormat="json")
+        source.s3_client.list_objects_v2.side_effect = [
+            {
+                "Contents": [{"Key": f"dim_branch/empty-{page}.json.gz", "Size": 20}],
+                "IsTruncated": True,
+                "NextContinuationToken": str(page),
+            }
+            for page in range(1, 5)
+        ]
+
+        columns, status = self._columns(source._get_sample_file_paths("bucket", entry), set(), source)
+
+        assert columns == []
+        assert list(status.warnings[0]) == ["bucket/dim_branch"]
+        assert source.s3_client.list_objects_v2.call_count == 3
+        source.source_config.markDeletedContainers = True
+        source.container_source_state = {"s3_service.bucket", "s3_service.other.dim_branch"}
+        source.metadata = Mock()
+        assert list(S3Source.mark_containers_as_deleted(source)) == []
+        source.metadata.delete_stale_entities.assert_not_called()
 
     def test_warns_when_no_sample_yields_columns(self):
         columns, status = self._columns(["dim_branch/a.json", "dim_branch/b.json"], set())
@@ -645,6 +916,35 @@ class TestGenerateContainerDetails:
 
         assert result is None
         source.status.failed.assert_called_once()
+
+    @patch("metadata.ingestion.source.storage.s3.metadata.S3Config")
+    def test_reports_only_samples_consumed_before_extraction_fails(self, _):
+        source = self._bind()
+        first = "data/older/first.parquet"
+        second = "data/newer/second.parquet"
+
+        def sample_keys():
+            yield first
+            yield second
+            pytest.fail("diagnostics must not exhaust the remaining samples")
+
+        def fail_after_two_samples(*, sample_keys, **_):
+            assert next(sample_keys) == first
+            assert next(sample_keys) == second
+            raise ValueError("Parse error")
+
+        source._get_sample_file_paths.return_value = sample_keys()
+        source._get_columns_from_samples.side_effect = fail_after_two_samples
+        entry = MetadataEntry(dataPath="data", structureFormat="parquet")
+        bucket = S3BucketResponse(Name="bucket")
+
+        assert source._generate_container_details(bucket, entry) is None
+
+        source.status.failed.assert_called_once()
+        error = source.status.failed.call_args.kwargs["error"]
+        assert error.name == "bucket/data"
+        assert f"files {[first, second]}" in error.error
+        assert "Parse error" in error.error
 
     @patch("metadata.ingestion.source.storage.s3.metadata.S3Config")
     def test_returns_none_when_no_columns(self, _):

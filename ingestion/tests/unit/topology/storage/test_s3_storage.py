@@ -344,7 +344,7 @@ class StorageUnitTest(TestCase):
     #  Most of the parsing support are covered in test_datalake unit tests related to the Data lake implementation
     def test_extract_column_definitions(self):
         with patch(
-            "metadata.ingestion.source.storage.storage_service.fetch_dataframe_first_chunk",
+            "metadata.utils.datalake.datalake_utils.fetch_dataframe_first_chunk",
             return_value=(
                 iter(
                     [
@@ -388,7 +388,7 @@ class StorageUnitTest(TestCase):
     def test_extract_column_definitions_propagates_session(self):
         sentinel_session = object()
         with patch(
-            "metadata.ingestion.source.storage.storage_service.fetch_dataframe_first_chunk",
+            "metadata.utils.datalake.datalake_utils.fetch_dataframe_first_chunk",
             return_value=(None, None),
         ) as mock_fetch:
             self.object_store_source.extract_column_definitions(
@@ -444,13 +444,15 @@ class StorageUnitTest(TestCase):
     def test_get_sample_file_path_returns_none_when_prefix_has_no_files(self):
         self.object_store_source._get_sample_file_prefix = lambda metadata_entry: "/transactions"
         with patch.object(self.object_store_source.s3_client, "list_objects_v2", return_value={}) as list_objects:
-            result = self.object_store_source._get_sample_file_paths(
-                bucket_name="test_bucket",
-                metadata_entry=MetadataEntry(
-                    dataPath="invalid_path",
-                    structureFormat="csv",
-                    isPartitioned=False,
-                ),
+            result = list(
+                self.object_store_source._get_sample_file_paths(
+                    bucket_name="test_bucket",
+                    metadata_entry=MetadataEntry(
+                        dataPath="invalid_path",
+                        structureFormat="csv",
+                        isPartitioned=False,
+                    ),
+                )
             )
 
         self.assertEqual(result, [])
@@ -464,13 +466,15 @@ class StorageUnitTest(TestCase):
         prefix_exits = lambda bucket_name, prefix: True  # noqa: E731, F841
         self.object_store_source.s3_client.list_objects_v2 = lambda Bucket, Prefix: MOCK_S3_OBJECT_FILE_PATHS  # noqa: N803
 
-        candidate = self.object_store_source._get_sample_file_paths(
-            bucket_name="test_bucket",
-            metadata_entry=MetadataEntry(
-                dataPath="/transactions",
-                structureFormat="csv",
-                isPartitioned=False,
-            ),
+        candidate = list(
+            self.object_store_source._get_sample_file_paths(
+                bucket_name="test_bucket",
+                metadata_entry=MetadataEntry(
+                    dataPath="/transactions",
+                    structureFormat="csv",
+                    isPartitioned=False,
+                ),
+            )
         )
         self.assertEqual(
             sorted(candidate),
@@ -484,13 +488,15 @@ class StorageUnitTest(TestCase):
             MOCK_S3_OBJECT_FILE_PATHS_WITH_SUCCESS
         )
 
-        candidate = self.object_store_source._get_sample_file_paths(
-            bucket_name="test_bucket",
-            metadata_entry=MetadataEntry(
-                dataPath="/transactions",
-                structureFormat="csv",
-                isPartitioned=False,
-            ),
+        candidate = list(
+            self.object_store_source._get_sample_file_paths(
+                bucket_name="test_bucket",
+                metadata_entry=MetadataEntry(
+                    dataPath="/transactions",
+                    structureFormat="csv",
+                    isPartitioned=False,
+                ),
+            )
         )
         # _SUCCESS file should not be in the candidates
         self.assertEqual(
@@ -546,7 +552,7 @@ class TestStorageSchemaInferenceLimits:
 
     def _payload(self, source: S3Source) -> Column:
         with patch(
-            "metadata.ingestion.source.storage.storage_service.fetch_dataframe_first_chunk",
+            "metadata.utils.datalake.datalake_utils.fetch_dataframe_first_chunk",
             return_value=(iter([pd.DataFrame.from_records(self.RECORDS)]), None),
         ):
             columns = source._get_columns(

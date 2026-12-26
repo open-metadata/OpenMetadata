@@ -68,9 +68,8 @@ from metadata.readers.file.base import ReadException
 from metadata.readers.file.config_source_factory import get_reader
 from metadata.utils import fqn
 from metadata.utils.datalake.datalake_utils import (
-    DataFrameColumnParser,
-    fetch_dataframe_first_chunk,
     get_file_format_type,
+    infer_file_columns,
 )
 from metadata.utils.filters import filter_by_database, filter_by_schema, filter_by_table
 from metadata.utils.logger import ingestion_logger
@@ -269,8 +268,8 @@ class DatalakeSource(DatabaseServiceSource):
         schema_name = self.context.get().database_schema
         try:
             table_constraints = None
-            # The helper's legacy annotation omits the tuple returned when raw data is requested.
-            data_frame, raw_data = fetch_dataframe_first_chunk(  # pyright: ignore[reportGeneralTypeIssues]
+            inference_report = InferenceReport()
+            columns = infer_file_columns(
                 config_source=self.config_source,
                 client=self.client.client,
                 file_fqn=DatalakeTableSchemaWrapper(
@@ -281,24 +280,11 @@ class DatalakeSource(DatabaseServiceSource):
                     separator=separator,
                     escapechar=self.service_connection.csvEscapeChar or None,
                 ),
-                fetch_raw_data=True,
                 session=getattr(self.client, "session", None),
+                limits=self.inference_limits,
+                report=inference_report,
             )
-            if data_frame:
-                data_frame = next(data_frame)
-                inference_report = InferenceReport()
-                column_parser = DataFrameColumnParser.create(
-                    data_frame,
-                    table_extension,
-                    raw_data=raw_data,
-                    limits=self.inference_limits,
-                    report=inference_report,
-                )
-                columns = column_parser.get_columns()
-                inference_report.emit(self.status, f"{schema_name}/{table_name}", self.inference_limits)
-            else:
-                # If no data_frame (due to unsupported type), ignore
-                columns = None
+            inference_report.emit(self.status, f"{schema_name}/{table_name}", self.inference_limits)
             if columns:
                 display_name = None
                 if len(table_name) > 256:
