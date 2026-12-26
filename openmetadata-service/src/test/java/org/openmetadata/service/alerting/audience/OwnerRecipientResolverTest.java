@@ -14,9 +14,13 @@
 package org.openmetadata.service.alerting.audience;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.when;
 
 import java.util.List;
 import java.util.Set;
@@ -24,6 +28,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
+import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.events.SubscriptionDestination;
 import org.openmetadata.schema.entity.events.SubscriptionDestination.SubscriptionType;
@@ -37,6 +42,8 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.alerting.channel.Channels;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 
 /**
  * A conversation or a task has no owners of its own. Its owners are its creator, unless a bot, and
@@ -126,6 +133,90 @@ class OwnerRecipientResolverTest {
   }
 
   @Test
+  void entityEventWithNullOwnersFallsBackToStoredOwners() {
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+      stubUsers(entityMock, STEWARD);
+      stubTableClass(entityMock);
+      stubTableSupportingOwners(entityMock);
+      stubStoredTableOwners(entityMock, STEWARD);
+
+      ChangeEvent event = tableEvent(new Table().withId(TABLE_ID));
+
+      assertEquals(
+          Set.of(STEWARD.getEmail()), emailsOf(owners.resolve(event, null, email(), directory())));
+    }
+  }
+
+  @Test
+  void entityEventWithOwnersDoesNotReadThemFromTheStore() {
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+      stubUsers(entityMock, STEWARD);
+      stubTableClass(entityMock);
+
+      ChangeEvent event =
+          tableEvent(new Table().withId(TABLE_ID).withOwners(List.of(ref(STEWARD))));
+
+      assertEquals(
+          Set.of(STEWARD.getEmail()), emailsOf(owners.resolve(event, null, email(), directory())));
+
+      entityMock.verify(
+          () ->
+              Entity.getEntityOrNull(
+                  eq(Entity.TABLE),
+                  eq(TABLE_ID),
+                  eq(Entity.FIELD_OWNERS),
+                  any(RelationIncludes.class)),
+          never());
+    }
+  }
+
+  @Test
+  void entityEventWithNullOwnersAndDeletedEntityResolvesNoOneWithoutFailing() {
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+      stubTableClass(entityMock);
+      stubTableSupportingOwners(entityMock);
+      entityMock
+          .when(
+              () ->
+                  Entity.getEntityOrNull(
+                      eq(Entity.TABLE),
+                      eq(TABLE_ID),
+                      eq(Entity.FIELD_OWNERS),
+                      any(RelationIncludes.class)))
+          .thenReturn(null);
+
+      ChangeEvent event = tableEvent(new Table().withId(TABLE_ID));
+
+      Recipients recipients = owners.resolve(event, null, email(), directory());
+      assertTrue(recipients.found().isEmpty());
+      assertTrue(recipients.failures().isEmpty());
+    }
+  }
+
+  @Test
+  void entityEventWithNullOwnersAndTypeWithoutOwnersResolvesNoOneWithoutReadingTheStore() {
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+      entityMock.when(() -> Entity.getEntityClassFromType(Entity.USER)).thenReturn(User.class);
+      EntityRepository<EntityInterface<?>> repository = mock(EntityRepository.class);
+      when(repository.isSupportsOwners()).thenReturn(false);
+      entityMock.when(() -> Entity.getEntityRepository(Entity.USER)).thenReturn(repository);
+
+      ChangeEvent event =
+          new ChangeEvent()
+              .withId(UUID.randomUUID())
+              .withEntityType(Entity.USER)
+              .withEntity(JsonUtils.pojoToJson(new User().withId(UUID.randomUUID())));
+
+      Recipients recipients = owners.resolve(event, null, email(), directory());
+      assertTrue(recipients.found().isEmpty());
+      assertTrue(recipients.failures().isEmpty());
+
+      entityMock.verify(
+          () -> Entity.getEntityOrNull(any(), any(), any(), any(RelationIncludes.class)), never());
+    }
+  }
+
+  @Test
   void storedTaskReachesTheSamePeopleAsItsEvent() {
     try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
       stubUsers(entityMock, CREATOR, STEWARD);
@@ -165,6 +256,35 @@ class OwnerRecipientResolverTest {
                 Entity.getEntity(
                     eq(Entity.TABLE), eq(TABLE_ID), eq("owners"), eq(Include.NON_DELETED)))
         .thenReturn(new Table().withId(TABLE_ID).withOwners(List.of(ref(owner))));
+  }
+
+  private static void stubTableClass(MockedStatic<Entity> entityMock) {
+    entityMock.when(() -> Entity.getEntityClassFromType(Entity.TABLE)).thenReturn(Table.class);
+  }
+
+  private static void stubTableSupportingOwners(MockedStatic<Entity> entityMock) {
+    EntityRepository<EntityInterface<?>> repository = mock(EntityRepository.class);
+    when(repository.isSupportsOwners()).thenReturn(true);
+    entityMock.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(repository);
+  }
+
+  private static void stubStoredTableOwners(MockedStatic<Entity> entityMock, User owner) {
+    entityMock
+        .when(
+            () ->
+                Entity.getEntityOrNull(
+                    eq(Entity.TABLE),
+                    eq(TABLE_ID),
+                    eq(Entity.FIELD_OWNERS),
+                    any(RelationIncludes.class)))
+        .thenReturn(new Table().withId(TABLE_ID).withOwners(List.of(ref(owner))));
+  }
+
+  private static ChangeEvent tableEvent(Table table) {
+    return new ChangeEvent()
+        .withId(UUID.randomUUID())
+        .withEntityType(Entity.TABLE)
+        .withEntity(JsonUtils.pojoToJson(table));
   }
 
   private static Task task(User creator, EntityReference about) {
