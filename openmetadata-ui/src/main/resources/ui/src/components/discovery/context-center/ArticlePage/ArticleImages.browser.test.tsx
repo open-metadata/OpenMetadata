@@ -250,6 +250,17 @@ describe('Pictures in an article', suiteTimeout(120_000), () => {
     await networkIdle();
   });
 
+  test('the description of a picture is written when editing, and only read when suggesting', async () => {
+    await openArticle(ADMIN, ARTICLE);
+    const description = text().getByRole('textbox', { name: 'Description' });
+
+    await expect.element(description).not.toHaveAttribute('readonly');
+
+    await pickMode('Suggesting');
+
+    await expect.element(description).toHaveAttribute('readonly');
+  });
+
   test('a picture can be suggested', async () => {
     const { reviewed } = await openArticle(ADMIN, ARTICLE, [], serveUploads);
     await pickMode('Suggesting');

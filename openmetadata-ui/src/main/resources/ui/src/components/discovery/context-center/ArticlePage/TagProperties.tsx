@@ -13,6 +13,7 @@
 import { ArticleTag } from '@openmetadata/ui-core-components/icons';
 import { FC } from 'react';
 import { useTranslation } from 'react-i18next';
+import { TagLabel } from '../../../../generated/type/tagLabel';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { getTierTags } from '../../../../utils/TablePureUtils';
 import { getFilterTags } from '../../../../utils/TableTags/TableTags.utils';
@@ -23,6 +24,11 @@ import { ArticlePropertyProps } from './ArticlePage.types';
 import { replaceTags, replaceTier } from './articleProperties.utils';
 import PropertyChips from './PropertyChips';
 import PropertyItem from './PropertyItem';
+
+const toChip = (tag: TagLabel) => ({
+  key: tag.tagFQN,
+  name: getEntityName(tag),
+});
 
 export const TagsProperty: FC<ArticlePropertyProps> = ({
   article: { tags = [] },
@@ -55,7 +61,7 @@ export const TagsProperty: FC<ArticlePropertyProps> = ({
             )
           : undefined
       }>
-      <PropertyChips Icon={ArticleTag} names={shown.map(getEntityName)} />
+      <PropertyChips Icon={ArticleTag} values={shown.map(toChip)} />
     </PropertyItem>
   );
 };
@@ -89,7 +95,7 @@ export const TermsProperty: FC<ArticlePropertyProps> = ({
             )
           : undefined
       }>
-      <PropertyChips names={shown.map(getEntityName)} />
+      <PropertyChips values={shown.map(toChip)} />
     </PropertyItem>
   );
 };
@@ -121,7 +127,7 @@ export const TierProperty: FC<ArticlePropertyProps> = ({
             )
           : undefined
       }>
-      <PropertyChips Icon={ArticleTag} names={[getEntityName(tier)]} />
+      <PropertyChips Icon={ArticleTag} values={tier ? [toChip(tier)] : []} />
     </PropertyItem>
   );
 };

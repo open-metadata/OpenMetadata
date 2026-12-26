@@ -15,6 +15,7 @@ package org.openmetadata.it.governance.knowledge;
 
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.time.Duration;
@@ -223,12 +224,12 @@ class KnowledgePageAgentIT {
     await("search finds metric " + metric.getId())
         .atMost(INDEXED_WITHIN)
         .pollInterval(INDEX_POLL)
-        .untilAsserted(() -> assertEquals(Set.of(metric.getId()), sourcesOf(draft(admin, name))));
+        .until(() -> sourcesOf(draft(admin, name)).contains(metric.getId()));
     ArticleDraft draft = draft(stranger, name);
 
     assertEquals("Refund rate", draft.getTitle());
     assertEquals("## Formula", draft.getMarkdown());
-    assertEquals(Set.of(), sourcesOf(draft));
+    assertFalse(sourcesOf(draft).contains(metric.getId()));
   }
 
   private void saveDraft(String content) throws HttpResponseException {

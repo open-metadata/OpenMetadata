@@ -21,10 +21,12 @@ import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.entity.teams.Role;
 
-/** An agent is not told the folder of an article its caller may open when the folder is closed to them. */
+/** An agent is not told the folder of what its caller may open when the folder is closed to them. */
 @ExtendWith(TestNamespaceExtension.class)
 class McpSearchArticleFolderIT extends McpTestBase {
   private static final String PAGES = "contextCenter/pages";
+  private static final String FOLDERS = "contextCenter/drive/folders";
+  private static final String FILES = "contextCenter/drive/files";
   private static final Duration INDEXED_WITHIN = Duration.ofSeconds(60);
   private static final Duration INDEX_POLL = Duration.ofSeconds(1);
 
@@ -58,7 +60,7 @@ class McpSearchArticleFolderIT extends McpTestBase {
                 "pageType", "Article",
                 "page", Map.of(),
                 "parent", Map.of("id", folder.path("id").asText(), "type", "page")));
-    patch(PAGES + "/" + article.path("id").asText(), "[{\"op\":\"remove\",\"path\":\"/domains\"}]");
+    removeDomains(PAGES, article);
     String member = createMember(ns.shortPrefix("member"), finance);
     Map<String, Object> search =
         McpTestUtils.createToolCallRequest(
@@ -78,9 +80,53 @@ class McpSearchArticleFolderIT extends McpTestBase {
     JsonNode found = hitOf(article, executeMcpRequest(search, "Bearer " + tokenFor(member)));
     assertThat(found.path("displayName").asText()).isEqualTo(articleTitle);
     assertThat(found.has("parent")).isFalse();
-    assertThat(detailsOf(article, "Bearer " + tokenFor(member)))
+    assertThat(detailsOf("page", article, "Bearer " + tokenFor(member)))
         .contains(articleTitle)
         .doesNotContain(folder.path("id").asText(), folderTitle);
+  }
+
+  @Test
+  void aDocumentFolderOfAnotherDomainIsNotNamed(TestNamespace ns) throws Exception {
+    Assumptions.assumeTrue(
+        !OssTestServer.isExternalMode(),
+        "Signs the caller's token with the harness key, which a deployed cluster rejects");
+    String folderTitle = "Returns " + ns.shortPrefix("folder");
+    JsonNode folder =
+        post(
+            FOLDERS,
+            Map.of(
+                "name", ns.shortPrefix("folder"),
+                "displayName", folderTitle,
+                "domains", List.of(createDomain(ns.shortPrefix("retail")))),
+            JsonNode.class);
+    String folderFqn = folder.path("fullyQualifiedName").asText();
+    JsonNode subFolder =
+        post(FOLDERS, Map.of("name", ns.shortPrefix("sub"), "parent", folderFqn), JsonNode.class);
+    JsonNode file =
+        post(
+            FILES,
+            Map.of("name", ns.shortPrefix("file"), "fileType", "PDF", "folder", folderFqn),
+            JsonNode.class);
+    removeDomains(FOLDERS, subFolder);
+    removeDomains(FILES, file);
+    String member = createMember(ns.shortPrefix("member"), createDomain(ns.shortPrefix("finance")));
+
+    assertFolderIsHidden("folder", subFolder, folder, member);
+    assertFolderIsHidden("contextFile", file, folder, member);
+  }
+
+  /** An admin is told the folder, so its absence for the member is the masking. */
+  private void assertFolderIsHidden(
+      String entityType, JsonNode entity, JsonNode folder, String member) throws Exception {
+    String[] folderNames = {folder.path("id").asText(), folder.path("displayName").asText()};
+    assertThat(detailsOf(entityType, entity, authToken)).contains(folderNames);
+    assertThat(detailsOf(entityType, entity, "Bearer " + tokenFor(member)))
+        .contains(entity.path("name").asText())
+        .doesNotContain(folderNames);
+  }
+
+  private static void removeDomains(String path, JsonNode entity) throws Exception {
+    patch(path + "/" + entity.path("id").asText(), "[{\"op\":\"remove\",\"path\":\"/domains\"}]");
   }
 
   private static String createDomain(String name) throws Exception {
@@ -114,11 +160,11 @@ class McpSearchArticleFolderIT extends McpTestBase {
     return name;
   }
 
-  private String detailsOf(JsonNode article, String token) throws Exception {
+  private String detailsOf(String entityType, JsonNode entity, String token) throws Exception {
     Map<String, Object> details =
         McpTestUtils.createToolCallRequest(
             "get_entity_details",
-            Map.of("entityType", "page", "fqn", article.path("fullyQualifiedName").asText()));
+            Map.of("entityType", entityType, "fqn", entity.path("fullyQualifiedName").asText()));
     return executeMcpRequest(details, token).toString();
   }
 

@@ -14,12 +14,13 @@ import { useQuery } from '@tanstack/react-query';
 import { EntityType } from '../../../../enums/entity.enum';
 import { KnowledgePage } from '../../../../interface/knowledge-center.interface';
 import { getOpenReviewCounts } from '../../../../rest/inlineReviewAPI';
+import { useReadOnReturn } from '../useReadOnReturn';
 
 /** The open comments and suggestions of the listed articles, by article id. */
 export const useOpenReviewCounts = (articles: KnowledgePage[]) => {
   const ids = articles.map(({ id }) => id);
 
-  return useQuery({
+  const { data, refetch } = useQuery({
     queryKey: ['openReviewCounts', ids],
     queryFn: () => getOpenReviewCounts(EntityType.KNOWLEDGE_PAGE, ids),
     enabled: ids.length > 0,
@@ -27,5 +28,9 @@ export const useOpenReviewCounts = (articles: KnowledgePage[]) => {
       Object.fromEntries(
         counts.map(({ entityId, count }) => [entityId, count])
       ),
-  }).data;
+  });
+  // Comments are answered on the article's page, while the list stays mounted behind it.
+  useReadOnReturn(() => ids.length > 0 && refetch());
+
+  return data;
 };

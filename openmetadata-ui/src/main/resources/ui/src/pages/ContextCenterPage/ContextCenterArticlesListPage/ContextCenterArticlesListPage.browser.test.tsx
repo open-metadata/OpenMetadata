@@ -199,6 +199,27 @@ describe(
       ).toHaveLength(0);
     });
 
+    test('a row counts again when the list is returned to', async () => {
+      const busy = makeArticle(1);
+      const reviewCounts = [{ entityId: busy.id, count: 3 }];
+      await openList([busy], { reviewCounts });
+
+      await expect
+        .element(row(busy).getByText('Comments 3'))
+        .toBeInTheDocument();
+
+      await userEvent.click(page.getByTestId('ask-sub-panel-item-documents'));
+
+      await expect.poll(currentUrl).toBe('/context-center/documents');
+
+      reviewCounts[0].count = 2;
+      await userEvent.click(page.getByTestId('ask-sub-panel-item-articles'));
+
+      await expect
+        .element(row(busy).getByText('Comments 2'))
+        .toBeInTheDocument();
+    });
+
     test('a row names every folder above the article, the article it is under, and its status', async () => {
       const country = makeInside(policies, 2, {
         ...makeFolderPage(2, { displayName: 'Country' }),
@@ -306,6 +327,20 @@ describe(
       await userEvent.click(page.getByTestId('undo-archive'));
 
       await expect.poll(shownTitles).toContain(guide.displayName);
+    });
+
+    test('archiving the last page with its sub-articles goes back a page', async () => {
+      const articles = many(25, (i) => makeArticle(i));
+      const guide = makeArticle(26);
+      const chapter = makeInside(guide, 27);
+      await openList([...articles, guide, chapter]);
+      await userEvent.click(page.getByRole('button', { name: 'Page 2' }));
+      await pick(guide);
+      await userEvent.click(page.getByTestId('bulk-archive-articles'));
+
+      await expect
+        .poll(shownTitles)
+        .toEqual(articles.map(({ displayName }) => displayName));
     });
 
     test('views narrow the list to what waits for review, is owned or is followed', async () => {

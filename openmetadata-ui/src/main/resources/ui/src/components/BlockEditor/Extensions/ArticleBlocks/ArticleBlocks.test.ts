@@ -34,6 +34,20 @@ describe('ArticleBlocks', () => {
     expect(save(block)).toContain(block);
   });
 
+  it('reads a query whose SQL is not in a pre', () => {
+    expect(save('<div data-type="query">SELECT 1</div>')).toContain(
+      'data-type="query"><pre>SELECT 1</pre></div>'
+    );
+  });
+
+  it('reads a file whose upload state cannot be understood', () => {
+    expect(
+      save(
+        '<div data-type="file-attachment" data-url="/a.png" data-temp-file="{"></div><p>After</p>'
+      )
+    ).toMatch(/data-url="\/a\.png".*<p>After<\/p>/);
+  });
+
   it('gives a rule with an unknown level the strictest one', () => {
     expect(
       save('<div data-type="rule" data-level="maybe">Text</div>')

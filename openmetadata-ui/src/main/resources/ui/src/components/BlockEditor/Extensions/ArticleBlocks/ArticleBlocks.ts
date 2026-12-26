@@ -106,7 +106,8 @@ export const VerifiedQuery = Node.create({
     return [
       {
         tag: 'div[data-type="query"]',
-        contentElement: 'pre',
+        // Text from elsewhere may lack the pre, and a selector that finds nothing would throw.
+        contentElement: (dom) => dom.querySelector('pre') ?? dom,
         preserveWhitespace: 'full',
       },
     ];

@@ -165,14 +165,15 @@ const ArticleContent: FC<ArticleContentProps> = ({
               onReviewSelect={onReviewSelect}
               onUndoDecision={reviewing.undoLast}
             />
-            <SuggestedBlocks
-              marks={reviewing.marks}
-              newBlock={reviewing.newBlock}
-              onAccept={(id) => reviewing.accept([id])}
-              onReject={reviewing.reject}
-              onSelect={onReviewSelect}
-            />
           </CatalogPickerContext.Provider>
+          {/* Outside, as what someone suggested is read and not changed. */}
+          <SuggestedBlocks
+            marks={reviewing.marks}
+            newBlock={reviewing.newBlock}
+            onAccept={(id) => reviewing.accept([id])}
+            onReject={reviewing.reject}
+            onSelect={onReviewSelect}
+          />
         </EntityAttachmentProvider>
       </div>
       {editor && !isBehind && (

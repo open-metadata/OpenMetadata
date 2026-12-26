@@ -88,9 +88,9 @@ export const replaceDataAssets = (
 const MOST_PEOPLE = 4;
 
 /** Who is shown, and who is only counted: the last place goes to the count when they do not fit. */
-export const splitPeople = (names: string[]) => {
+export const splitPeople = <Person>(people: Person[]) => {
   const shown =
-    names.length > MOST_PEOPLE ? names.slice(0, MOST_PEOPLE - 1) : names;
+    people.length > MOST_PEOPLE ? people.slice(0, MOST_PEOPLE - 1) : people;
 
-  return { shown, rest: names.slice(shown.length) };
+  return { shown, rest: people.slice(shown.length) };
 };

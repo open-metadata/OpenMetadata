@@ -12,6 +12,7 @@
  */
 
 import { EntityReference } from '../../../../generated/entity/type';
+import { EntityStatus } from '../../../../generated/entity/data/page';
 import type { CATALOG_ASSETS } from './catalogItem.constants';
 
 export const CATALOG_KINDS = [
@@ -50,7 +51,7 @@ export interface CatalogItemFacts {
   tier?: string;
   certification?: { name: string; fqn: string };
   /** How far a glossary term is with its approval. */
-  status?: string;
+  status?: EntityStatus;
   tests?: { passed: number; total: number };
   lineage?: { upstream: LineageSide; downstream: LineageSide };
 }

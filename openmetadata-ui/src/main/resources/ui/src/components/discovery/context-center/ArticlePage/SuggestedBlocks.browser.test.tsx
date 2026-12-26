@@ -285,6 +285,24 @@ describe('New blocks in Suggesting mode', suiteTimeout(120_000), () => {
     await networkIdle();
   });
 
+  test('a suggestion with blocks that are not well formed can still be rejected', async () => {
+    const { reviewed } = await openArticle(ADMIN, ARTICLE, [
+      suggestScope({
+        replacement:
+          '<div data-type="query">SELECT 1</div><div data-type="file-attachment" data-temp-file="{"></div>',
+      }),
+    ]);
+
+    await expect.element(suggested()).toHaveTextContent('SELECT 1');
+
+    await userEvent.click(
+      suggested().getByRole('button', { name: 'Reject change' })
+    );
+
+    await expect.poll(() => reviewed.decisions.length).toBe(1);
+    await expect.element(suggested()).not.toBeInTheDocument();
+  });
+
   test('rejecting leaves the text alone, and Viewing hides the block', async () => {
     const { drafts, reviewed } = await openArticle(ADMIN, ARTICLE, [
       suggestScope(),

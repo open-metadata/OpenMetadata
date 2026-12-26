@@ -70,7 +70,7 @@ const ArchivedArticles: FC<ArchivedArticlesProps> = ({
   const { articles, page, total } = list;
   const selection = useArticleSelection(articles);
   const { selected } = selection;
-  const archive = useArticleArchive((removedIds) => {
+  const archive = useArticleArchive(articles, (removedIds) => {
     selection.clear();
     setToDelete([]);
     void list.reload(removedIds);
