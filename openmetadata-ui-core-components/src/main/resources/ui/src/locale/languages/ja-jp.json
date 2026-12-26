@@ -22,6 +22,7 @@
     "loading": "読み込み中…",
     "next-page": "次のページへ",
     "no-data-found": "データが見つかりません",
+    "no-entity-found": "{{entity}}が見つかりません",
     "none-selected": "未選択",
     "ok": "OK",
     "open-menu": "メニューを開く",

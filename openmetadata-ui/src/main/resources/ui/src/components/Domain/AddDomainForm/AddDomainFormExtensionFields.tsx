@@ -28,13 +28,11 @@ import {
   TimePickerValue,
 } from '@openmetadata/ui-core-components';
 import { Users01 } from '@openmetadata/ui-core-components/icons';
-import { debounce } from 'lodash';
 import { DateTime } from 'luxon';
 import {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type ComponentProps,
   type ReactNode,
@@ -55,6 +53,7 @@ import {
 } from '../../../generated/entity/type';
 import { IntakeFormField } from '../../../generated/governance/intakeForm';
 import { useGridEditController } from '../../../hooks/useGridEditController';
+import { useSearchPicker } from '../../../hooks/useSearchPicker';
 import { searchQuery } from '../../../rest/searchAPI';
 import { getRandomColor } from '../../../utils/ColorUtils';
 import {
@@ -813,51 +812,14 @@ const ReferenceExtensionField = ({
   name,
   requiredMessage,
 }: ExtensionFieldProps) => {
-  const [options, setOptions] = useState<DomainFormSelectItem[]>([]);
-  const isMounted = useRef(true);
-  const requestId = useRef(0);
+  const { t } = useTranslation();
   const isMulti = definition.propertyType.name === 'entityReferenceList';
-  const fetchOptions = useCallback(
-    async (searchText = '') => {
-      const currentRequestId = ++requestId.current;
-
-      try {
-        const nextOptions = await fetchExtensionReferenceOptions(
-          definition,
-          searchText
-        );
-        if (isMounted.current && currentRequestId === requestId.current) {
-          setOptions(nextOptions);
-        }
-      } catch {
-        if (isMounted.current && currentRequestId === requestId.current) {
-          setOptions([]);
-        }
-      }
-    },
-    [definition]
+  const picker = useSearchPicker(
+    'extension-reference',
+    (searchText: string) =>
+      fetchExtensionReferenceOptions(definition, searchText),
+    { scope: getCustomPropertyReferenceSearchIndex(definition) }
   );
-  const debouncedSearch = useMemo(
-    () => debounce((value: string) => void fetchOptions(value), 250),
-    [fetchOptions]
-  );
-  const handleSearchChange = useCallback(
-    (value: string) => {
-      requestId.current++;
-      debouncedSearch(value);
-    },
-    [debouncedSearch]
-  );
-
-  useEffect(() => {
-    isMounted.current = true;
-
-    return () => {
-      isMounted.current = false;
-      requestId.current++;
-      debouncedSearch.cancel();
-    };
-  }, [debouncedSearch]);
 
   const field: FieldProp = {
     id: `root/${name.replace('.', '/')}`,
@@ -866,11 +828,12 @@ const ReferenceExtensionField = ({
     placeholder: label,
     props: {
       'data-testid': dataTestId,
-      filterOption: () => true,
+      entityLabel: t('label.entity-plural'),
+      isLoading: picker.isFetching,
       multiple: isMulti,
-      onFocus: () => void fetchOptions(),
-      onSearchChange: handleSearchChange,
-      options,
+      onFocus: picker.onFocus,
+      onSearchChange: picker.onSearchChange,
+      options: picker.options,
     },
     required: isRequired,
     rules: { required: isRequired ? requiredMessage : false },

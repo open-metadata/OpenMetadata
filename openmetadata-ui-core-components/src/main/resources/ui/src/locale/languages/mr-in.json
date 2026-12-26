@@ -22,6 +22,7 @@
     "loading": "लोड होत आहे…",
     "next-page": "पुढील पृष्ठावर जा",
     "no-data-found": "डेटा आढळला नाही",
+    "no-entity-found": "{{entity}} आढळले नाही",
     "none-selected": "काहीही निवडलेले नाही",
     "ok": "ठीक आहे",
     "open-menu": "मेनू उघडा",

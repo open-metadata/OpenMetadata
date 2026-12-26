@@ -22,6 +22,7 @@
     "loading": "در حال بارگذاری…",
     "next-page": "رفتن به صفحه بعد",
     "no-data-found": "داده‌ای یافت نشد",
+    "no-entity-found": "{{entity}} یافت نشد",
     "none-selected": "هیچ‌کدام انتخاب نشده",
     "ok": "باشه",
     "open-menu": "باز کردن منو",

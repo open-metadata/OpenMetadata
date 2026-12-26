@@ -12,7 +12,7 @@
  */
 import { FilterSelect } from '@openmetadata/ui-core-components';
 import { debounce } from 'lodash';
-import { FC, useEffect, useMemo, useRef } from 'react';
+import { FC, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { NULL_OPTION_KEY } from '../../../constants/AdvancedSearch.constants';
 import type { SearchDropdownProps } from '../../SearchDropdown/SearchDropdown.interface';
@@ -52,9 +52,13 @@ const FilterSelectDropdown: FC<SearchDropdownProps> = ({
   // every keystroke. A keystroke still pending on close must not fire either.
   const onSearchRef = useRef(onSearch);
   onSearchRef.current = onSearch;
+  // Covers the debounce: until it fires the caller has not started loading,
+  // and the previous options would read as results of the typed text.
+  const [isSearchPending, setIsSearchPending] = useState(false);
   const debouncedSearch = useMemo(
     () =>
       debounce((value: string, key: string) => {
+        setIsSearchPending(false);
         onSearchRef.current(value, key);
       }, 500),
     []
@@ -86,7 +90,7 @@ const FilterSelectDropdown: FC<SearchDropdownProps> = ({
       data-testid={`search-dropdown-${searchKey}`}
       helperText={helperText}
       hideCounts={hideCounts ?? false}
-      isLoading={isSuggestionsLoading}
+      isLoading={isSuggestionsLoading || isSearchPending}
       label={label}
       nullOption={nullOption}
       options={options.map((option) => ({
@@ -110,9 +114,13 @@ const FilterSelectDropdown: FC<SearchDropdownProps> = ({
           onGetInitialOptions?.(searchKey);
         } else {
           debouncedSearch.cancel();
+          setIsSearchPending(false);
         }
       }}
-      onSearch={(value) => debouncedSearch(value, searchKey)}
+      onSearch={(value) => {
+        setIsSearchPending(true);
+        debouncedSearch(value, searchKey);
+      }}
     />
   );
 };

@@ -70,6 +70,7 @@ jest.mock('@openmetadata/ui-core-components', () => {
 
   const Autocomplete = ({
     items = [],
+    isLoading,
     selectedItems,
     onItemInserted,
     onItemCleared,
@@ -78,6 +79,7 @@ jest.mock('@openmetadata/ui-core-components', () => {
     placeholder,
   }: {
     items?: MockItem[];
+    isLoading?: boolean;
     label?: string;
     onItemCleared?: (key: string) => void;
     onItemInserted?: (key: string) => void;
@@ -127,7 +129,8 @@ jest.mock('@openmetadata/ui-core-components', () => {
             </button>
           </span>
         ))}
-        {open && items.length > 0 && (
+        {isLoading && <div role="status" />}
+        {open && !isLoading && items.length > 0 && (
           <select multiple id={listboxId} size={items.length}>
             {items.map((item) => (
               <option
@@ -292,6 +295,37 @@ describe('TagSuggestion', () => {
     expect(
       screen.getByText('PII | Personally Identifiable Information')
     ).toBeInTheDocument();
+  });
+
+  it('replaces the options with the loading state until the search answers', async () => {
+    render(<TagSuggestion onChange={mockOnChange} />);
+    const input = screen.getByRole('combobox');
+    fireEvent.mouseDown(input);
+
+    expect(
+      await screen.findByTestId('tag-option-PersonalData.Personal')
+    ).toBeInTheDocument();
+
+    let answerSearch: () => void = () => undefined;
+    mockGetTags.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answerSearch = () =>
+          resolve({ data: [MOCK_TAG_OPTIONS[2]], paging: { total: 1 } });
+      })
+    );
+    fireEvent.change(input, { target: { value: 'Sensitive' } });
+
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('tag-option-PersonalData.Personal')
+    ).not.toBeInTheDocument();
+
+    answerSearch();
+
+    expect(
+      await screen.findByText('Sensitive | Sensitive Data')
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
   it('should handle empty search results', async () => {

@@ -69,6 +69,7 @@ const OMSelectWidget: FC<SelectWidgetProps> = ({
 
     return [];
   });
+  const [isSearching, setIsSearching] = useState(false);
   const requestIdRef = useRef(0);
   const defaultOptionsRef = useRef<SelectItemType[]>(staticItems);
   const fieldKey = typeof field === 'string' ? field : JSON.stringify(field);
@@ -81,16 +82,23 @@ const OMSelectWidget: FC<SelectWidgetProps> = ({
       // Guard against out-of-order responses: only the latest request may set items, otherwise a slow earlier fetch
       // overwrites newer results.
       const requestId = ++requestIdRef.current;
-      const result = await asyncFetch(search);
-      if (requestId === requestIdRef.current) {
-        const mapped = (result.values as ListItem[]).map((item) => ({
-          id: String(item.value),
-          label: String(item.title ?? item.value),
-        }));
-        if (search === '') {
-          defaultOptionsRef.current = mapped;
+      setIsSearching(true);
+      try {
+        const result = await asyncFetch(search);
+        if (requestId === requestIdRef.current) {
+          const mapped = (result.values as ListItem[]).map((item) => ({
+            id: String(item.value),
+            label: String(item.title ?? item.value),
+          }));
+          if (search === '') {
+            defaultOptionsRef.current = mapped;
+          }
+          setItems(mapped);
         }
-        setItems(mapped);
+      } finally {
+        if (requestId === requestIdRef.current) {
+          setIsSearching(false);
+        }
       }
     },
     [asyncFetch]
@@ -122,6 +130,7 @@ const OMSelectWidget: FC<SelectWidgetProps> = ({
           // arrive.
           allowsEmptyCollection
           isDisabled={readonly}
+          isLoading={isSearching}
           items={isAsync ? items : filteredItems}
           placeholder={placeholder}
           popoverClassName={QUERY_BUILDER_POPOVER_CLASS}

@@ -11,9 +11,10 @@
  *  limitations under the License.
  */
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { createPersona } from '../../../../../../rest/PersonaAPI';
+import { renderWithQueryClient } from '../../../../../../test/unit/test-utils';
 import {
   showErrorToast,
   showSuccessToast,
@@ -117,7 +118,9 @@ const mockOnCancel = jest.fn();
 const mockOnCreated = jest.fn();
 
 const renderForm = () =>
-  render(<PersonaAddForm onCancel={mockOnCancel} onCreated={mockOnCreated} />);
+  renderWithQueryClient(
+    <PersonaAddForm onCancel={mockOnCancel} onCreated={mockOnCreated} />
+  );
 
 const fillName = (name: string) =>
   fireEvent.change(screen.getByTestId('persona-name-input'), {

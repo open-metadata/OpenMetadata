@@ -22,6 +22,7 @@
     "loading": "加载中…",
     "next-page": "转到下一页",
     "no-data-found": "未找到数据",
+    "no-entity-found": "未找到{{entity}}",
     "none-selected": "未选择",
     "ok": "确定",
     "open-menu": "打开菜单",

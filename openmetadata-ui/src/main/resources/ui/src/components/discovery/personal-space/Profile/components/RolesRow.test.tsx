@@ -11,22 +11,10 @@
  *  limitations under the License.
  */
 
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { ReactNode } from 'react';
 
 let mockIsAdmin: boolean | undefined;
-
-jest.mock('lodash', () => ({
-  ...jest.requireActual('lodash'),
-  debounce: (fn: (...args: unknown[]) => unknown) =>
-    Object.assign(fn, { cancel: jest.fn() }),
-}));
 
 jest.mock('../../../../../rest/rolesAPIV1', () => ({
   searchRoles: jest.fn().mockResolvedValue([]),
@@ -89,13 +77,24 @@ jest.mock('@openmetadata/ui-core-components', () => ({
   Box: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   Autocomplete: Object.assign(
     ({
+      items,
+      isLoading,
+      onFocus,
       onItemInserted,
       onSearchChange,
     }: {
+      items: Array<{ id: string; label: string }>;
+      isLoading?: boolean;
+      onFocus?: () => void;
       onItemInserted: (...args: unknown[]) => void;
       onSearchChange?: (...args: unknown[]) => void;
     }) => (
       <>
+        {isLoading ? (
+          <div role="status" />
+        ) : (
+          items.map((item) => <span key={item.id}>{item.label}</span>)
+        )}
         <button
           data-testid="add-role"
           type="button"
@@ -106,6 +105,7 @@ jest.mock('@openmetadata/ui-core-components', () => ({
           aria-label="roles-search-input"
           data-testid="roles-search-input"
           onChange={(e) => onSearchChange?.(e.target.value)}
+          onFocus={onFocus}
         />
       </>
     ),
@@ -119,6 +119,7 @@ jest.mock('react-i18next', () => ({
 
 import { User } from '../../../../../generated/entity/teams/user';
 import { searchRoles } from '../../../../../rest/rolesAPIV1';
+import { renderWithQueryClient } from '../../../../../test/unit/test-utils';
 import RolesRow from './RolesRow';
 
 const mockSearchRoles = searchRoles as jest.Mock;
@@ -130,7 +131,7 @@ describe('RolesRow', () => {
 
   it('renders the roles chips and is editable for admins', async () => {
     await act(async () => {
-      render(
+      renderWithQueryClient(
         <RolesRow
           updateUserDetails={jest.fn()}
           userData={
@@ -152,7 +153,7 @@ describe('RolesRow', () => {
     const updateUserDetails = jest.fn().mockResolvedValue(undefined);
 
     await act(async () => {
-      render(
+      renderWithQueryClient(
         <RolesRow
           updateUserDetails={updateUserDetails}
           userData={
@@ -195,7 +196,7 @@ describe('RolesRow', () => {
 
   it('calls the roles search API with the typed query', async () => {
     await act(async () => {
-      render(
+      renderWithQueryClient(
         <RolesRow
           updateUserDetails={jest.fn()}
           userData={
@@ -211,11 +212,13 @@ describe('RolesRow', () => {
     });
 
     mockSearchRoles.mockClear();
+    fireEvent.focus(screen.getByTestId('roles-search-input'));
 
     await act(async () => {
       fireEvent.change(screen.getByTestId('roles-search-input'), {
         target: { value: 'kjqhs' },
       });
+      jest.advanceTimersByTime(250);
     });
 
     await waitFor(() =>
@@ -227,7 +230,7 @@ describe('RolesRow', () => {
     const updateUserDetails = jest.fn().mockResolvedValue(undefined);
 
     await act(async () => {
-      render(
+      renderWithQueryClient(
         <RolesRow
           showAdminRole={false}
           updateUserDetails={updateUserDetails}
@@ -264,5 +267,40 @@ describe('RolesRow', () => {
         'roles'
       )
     );
+  });
+
+  it('shows loading instead of the previous roles until the search answers', async () => {
+    mockSearchRoles.mockResolvedValueOnce([{ id: 'r1', name: 'Steward' }]);
+    renderWithQueryClient(
+      <RolesRow
+        updateUserDetails={jest.fn()}
+        userData={
+          { name: 'harsh', roles: [], isAdmin: false } as unknown as User
+        }
+      />
+    );
+    const input = screen.getByTestId('roles-search-input');
+    fireEvent.focus(input);
+
+    expect(await screen.findByText('Steward')).toBeInTheDocument();
+
+    let answerSearch: () => void = () => undefined;
+    mockSearchRoles.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answerSearch = () => resolve([{ id: 'r3', name: 'Auditor' }]);
+      })
+    );
+    fireEvent.change(input, { target: { value: 'aud' } });
+
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(screen.queryByText('Steward')).not.toBeInTheDocument();
+
+    await act(async () => {
+      jest.advanceTimersByTime(250);
+    });
+    await act(async () => answerSearch());
+
+    expect(await screen.findByText('Auditor')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 });

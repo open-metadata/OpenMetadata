@@ -32,16 +32,16 @@ import {
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import { compare } from 'fast-json-patch';
-import { debounce, isEmpty, toLower, uniqBy } from 'lodash';
+import { isEmpty, toLower } from 'lodash';
 import React, {
   FC,
+  Key,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from 'react';
-import { useFilter } from 'react-aria';
 import { useTranslation } from 'react-i18next';
 import { TERM_ADMIN } from '../../../../../../constants/constants';
 import { NO_PERMISSION_FOR_ACTION } from '../../../../../../constants/HelperTextUtil';
@@ -51,15 +51,17 @@ import { EntityType } from '../../../../../../enums/entity.enum';
 import { Bot, ProviderType } from '../../../../../../generated/entity/bot';
 import { Role } from '../../../../../../generated/entity/teams/role';
 import { User } from '../../../../../../generated/entity/teams/user';
+import { EntityReference } from '../../../../../../generated/entity/type';
 import { Include } from '../../../../../../generated/type/include';
 import { useAuth } from '../../../../../../hooks/authHooks';
 import { useEntityPermissions } from '../../../../../../hooks/useEntityPermissions/useEntityPermissions';
+import { useRoleSearch } from '../../../../../../hooks/useRoleSearch';
+import { SearchPicker } from '../../../../../../hooks/useSearchPicker';
 import {
   getBotByName,
   restoreBot,
   updateBotDetail,
 } from '../../../../../../rest/botsAPI';
-import { searchRoles } from '../../../../../../rest/rolesAPIV1';
 import {
   getAuthMechanismForBotUser,
   getUserByName,
@@ -349,16 +351,14 @@ const BotDescriptionSection: FC<BotDescriptionSectionProps> = ({
 interface BotRolesSectionProps {
   botUserData: User;
   isAdminUser: boolean;
-  roles: Role[];
   selectedRoleItems: SelectItemType[];
   roleItems: SelectItemType[];
-  isRolesLoading: boolean;
+  rolePicker: SearchPicker<Role>;
   isRolesEdit: boolean;
   setIsRolesEdit: (v: boolean) => void;
-  setSelectedRoles: React.Dispatch<React.SetStateAction<string[]>>;
+  onRoleInserted: (key: Key) => void;
+  onRoleCleared: (key: Key) => void;
   handleRolesChange: () => void;
-  debouncedFetchRoles: (query?: string) => void;
-  contains: (s: string, filterText: string) => boolean;
 }
 
 const BotRolesSection: FC<BotRolesSectionProps> = ({
@@ -366,13 +366,12 @@ const BotRolesSection: FC<BotRolesSectionProps> = ({
   isAdminUser,
   roleItems,
   selectedRoleItems,
-  isRolesLoading,
+  rolePicker,
   isRolesEdit,
   setIsRolesEdit,
-  setSelectedRoles,
+  onRoleInserted,
+  onRoleCleared,
   handleRolesChange,
-  debouncedFetchRoles,
-  contains,
 }) => {
   const { t } = useTranslation();
 
@@ -424,27 +423,21 @@ const BotRolesSection: FC<BotRolesSectionProps> = ({
           {isRolesEdit ? (
             <Box className="tw:mt-2.5 tw:max-w-lg">
               <Autocomplete
-                aria-busy={isRolesLoading}
+                aria-label={t('label.role-plural')}
                 data-testid="select-role"
-                filterOption={(item, filterText) =>
-                  contains(item.label || '', filterText) ||
-                  contains(String(item.id), filterText)
-                }
+                entityLabel={t('label.role-plural')}
+                filterOption={() => true}
+                isLoading={rolePicker.isFetching}
                 items={roleItems}
                 maxVisibleItems={5}
                 placeholder={t('label.search-entity', {
                   entity: t('label.role-lowercase-plural'),
                 })}
                 selectedItems={selectedRoleItems}
-                onItemCleared={(key) =>
-                  setSelectedRoles((prev) =>
-                    prev.filter((id) => id !== String(key))
-                  )
-                }
-                onItemInserted={(key) =>
-                  setSelectedRoles((prev) => [...prev, String(key)])
-                }
-                onSearchChange={debouncedFetchRoles}>
+                onFocus={rolePicker.onFocus}
+                onItemCleared={onRoleCleared}
+                onItemInserted={onRoleInserted}
+                onSearchChange={rolePicker.onSearchChange}>
                 {(item) => (
                   <Autocomplete.Item id={item.id} key={item.id}>
                     {item.label}
@@ -525,7 +518,6 @@ const BotDetailPanel: FC<BotDetailPanelProps> = ({
 }) => {
   const { t } = useTranslation();
   const { isAdminUser } = useAuth();
-  const { contains } = useFilter({ sensitivity: 'base' });
   const { getResourceLimit } = useLimitStore();
 
   const [botData, setBotData] = useState<Bot | null>(null);
@@ -540,11 +532,12 @@ const BotDetailPanel: FC<BotDetailPanelProps> = ({
   const [renameValue, setRenameValue] = useState('');
   const [isSavingRename, setIsSavingRename] = useState(false);
 
-  const [roles, setRoles] = useState<Role[]>([]);
   const [selectedRoles, setSelectedRoles] = useState<string[]>([]);
-  const [isRolesLoading, setIsRolesLoading] = useState(false);
+  // The roles behind the selection, so chips and the save payload keep their
+  // names after a search replaces the options; bounded by the selection.
+  const [pickedRoles, setPickedRoles] = useState<EntityReference[]>([]);
   const [isRolesEdit, setIsRolesEdit] = useState(false);
-  const selectedRolesRef = useRef<string[]>([]);
+  const rolePicker = useRoleSearch(true);
 
   const { canEditAll, canDelete } = useEntityPermissions(
     ResourceEntity.BOT,
@@ -581,6 +574,7 @@ const BotDetailPanel: FC<BotDetailPanelProps> = ({
         defaultRoles.push(toLower(TERM_ADMIN));
       }
       setSelectedRoles(defaultRoles);
+      setPickedRoles(user.roles ?? []);
     } catch (error) {
       showErrorToast(error as AxiosError);
     } finally {
@@ -588,37 +582,36 @@ const BotDetailPanel: FC<BotDetailPanelProps> = ({
     }
   }, [fqn]);
 
-  const fetchRoles = useCallback(async (query = '') => {
-    setIsRolesLoading(true);
-    try {
-      const data = await searchRoles(query);
-      setRoles((prev) => {
-        const selected = prev.filter((r) =>
-          selectedRolesRef.current.includes(r.id)
-        );
-
-        return uniqBy([...selected, ...data], 'id');
-      });
-    } catch (error) {
-      showErrorToast(error as AxiosError);
-    } finally {
-      setIsRolesLoading(false);
-    }
-  }, []);
-
-  const debouncedFetchRoles = useMemo(
-    () => debounce(fetchRoles, 300),
-    [fetchRoles]
-  );
-
   useEffect(() => {
     fetchData();
-    fetchRoles();
-  }, [fetchData, fetchRoles]);
+  }, [fetchData]);
 
-  useEffect(() => {
-    selectedRolesRef.current = selectedRoles;
-  }, [selectedRoles]);
+  const handleRoleInserted = useCallback(
+    (key: Key) => {
+      const role = rolePicker.options.find((r) => r.id === key);
+      // No role for the Admin item, which is not a role but must still be selectable.
+      if (role) {
+        setPickedRoles((prev) => [
+          ...prev.filter((r) => r.id !== role.id),
+          {
+            id: role.id,
+            type: EntityType.ROLE,
+            name: role.name,
+            displayName: role.displayName,
+          },
+        ]);
+      }
+      setSelectedRoles((prev) =>
+        prev.includes(String(key)) ? prev : [...prev, String(key)]
+      );
+    },
+    [rolePicker.options]
+  );
+
+  const handleRoleCleared = useCallback((key: Key) => {
+    setPickedRoles((prev) => prev.filter((r) => r.id !== key));
+    setSelectedRoles((prev) => prev.filter((id) => id !== String(key)));
+  }, []);
 
   const handleSaveDescription = useCallback(async () => {
     if (!botData || !descEditorRef.current) {
@@ -724,17 +717,17 @@ const BotDetailPanel: FC<BotDetailPanelProps> = ({
 
     handleUpdateUserDetails({
       roles: updatedRoles.map((roleId) => {
-        const role = roles.find((r) => r.id === roleId);
+        const role = pickedRoles.find((r) => r.id === roleId);
 
         return { id: roleId, type: 'role', name: role?.name ?? '' };
       }),
       isAdmin,
     });
     setIsRolesEdit(false);
-  }, [selectedRoles, roles, handleUpdateUserDetails]);
+  }, [selectedRoles, pickedRoles, handleUpdateUserDetails]);
 
   const roleItems = useMemo<SelectItemType[]>(() => {
-    const items = roles.map((role) => ({
+    const items = rolePicker.options.map((role) => ({
       id: role.id,
       label: getEntityName(role),
     }));
@@ -747,18 +740,18 @@ const BotDetailPanel: FC<BotDetailPanelProps> = ({
     }
 
     return items;
-  }, [roles, botUserData, t]);
+  }, [rolePicker.options, botUserData, t]);
 
   const selectedRoleItems = useMemo<SelectItemType[]>(
     () =>
       selectedRoles.map((id) => {
-        const match = roleItems.find((r) => r.id === id);
+        const role = pickedRoles.find((r) => r.id === id);
         const fallbackLabel =
           id === toLower(TERM_ADMIN) ? t('label.admin-superuser') : id;
 
-        return { id, label: match?.label || fallbackLabel };
+        return { id, label: role ? getEntityName(role) : fallbackLabel };
       }),
-    [selectedRoles, roleItems, t]
+    [selectedRoles, pickedRoles, t]
   );
 
   useDetailHeaderInjection({
@@ -829,17 +822,15 @@ const BotDetailPanel: FC<BotDetailPanelProps> = ({
 
       <BotRolesSection
         botUserData={botUserData}
-        contains={contains}
-        debouncedFetchRoles={debouncedFetchRoles}
         handleRolesChange={handleRolesChange}
         isAdminUser={Boolean(isAdminUser) && !botData.deleted}
         isRolesEdit={isRolesEdit}
-        isRolesLoading={isRolesLoading}
         roleItems={roleItems}
-        roles={roles}
+        rolePicker={rolePicker}
         selectedRoleItems={selectedRoleItems}
         setIsRolesEdit={setIsRolesEdit}
-        setSelectedRoles={setSelectedRoles}
+        onRoleCleared={handleRoleCleared}
+        onRoleInserted={handleRoleInserted}
       />
     </Box>
   );

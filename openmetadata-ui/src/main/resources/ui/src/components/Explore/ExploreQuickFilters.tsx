@@ -537,6 +537,10 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
   // reports every keystroke, so debounce here before hitting aggregations.
   const getFilterOptionsRef = useRef(getFilterOptions);
   getFilterOptionsRef.current = getFilterOptions;
+  // Covers the debounce, so the open filter shows loading from the keystroke
+  // instead of offering the previous search's options.
+  const [isSearchPending, setIsSearchPending] = useState(false);
+  const isFilterLoading = isOptionsLoading || isSearchPending;
   const debouncedSearch = useMemo(
     () =>
       debounce(
@@ -546,14 +550,16 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
           fieldSearchIndex?: SearchIndex,
           fieldSearchKey?: string,
           sourceFields?: string
-        ) =>
+        ) => {
+          setIsSearchPending(false);
           getFilterOptionsRef.current(
             value,
             key,
             fieldSearchIndex,
             fieldSearchKey,
             sourceFields
-          ),
+          );
+        },
         500
       ),
     []
@@ -627,7 +633,7 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
             emptyState={t('message.no-data-available')}
             helperText={helperText}
             hideCounts={field.hideCounts ?? false}
-            isLoading={isOptionsLoading}
+            isLoading={isFilterLoading}
             key={field.key}
             label={label}
             nullOption={nullOption}
@@ -659,17 +665,19 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
                 // Drop any keystroke still pending so it can't fetch into the
                 // next opened field's shared options state.
                 debouncedSearch.cancel();
+                setIsSearchPending(false);
               }
             }}
-            onSearch={(value) =>
+            onSearch={(value) => {
+              setIsSearchPending(true);
               debouncedSearch(
                 value,
                 field.key,
                 field.searchIndex,
                 field.searchKey,
                 getQuickFilterSourceFields(field)
-              )
-            }
+              );
+            }}
           />
         );
       })}

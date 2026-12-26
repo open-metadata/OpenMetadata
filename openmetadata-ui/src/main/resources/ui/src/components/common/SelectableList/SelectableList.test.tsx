@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { act, render, screen } from '@testing-library/react';
+import Searchbar from '../SearchBarComponent/SearchBar.component';
 import { SelectableList } from './SelectableList.component';
 
 const mockFetchOptions = jest
@@ -227,6 +228,53 @@ describe('SelectableList Component Test', () => {
     const removeIcon = screen.queryAllByTestId('remove-owner');
 
     expect(removeIcon).toHaveLength(1);
+  });
+
+  it('shows loading instead of the previous options from the keystroke until the search answers', async () => {
+    const fetchOptions = jest.fn().mockResolvedValueOnce({
+      data: [{ displayName: 'alice', id: '1', name: 'alice' }],
+      paging: { total: 1 },
+    });
+    render(
+      <SelectableList
+        fetchOptions={fetchOptions}
+        selectedItems={[]}
+        onCancel={mockOnCancel}
+        onUpdate={mockOnUpdate}
+      />
+    );
+
+    expect(await screen.findByText('alice')).toBeInTheDocument();
+
+    let answerSearch: () => void = () => undefined;
+    fetchOptions.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answerSearch = () =>
+          resolve({
+            data: [{ displayName: 'bob', id: '2', name: 'bob' }],
+            paging: { total: 1 },
+          });
+      })
+    );
+    const { onSearch } = (Searchbar as unknown as jest.Mock).mock.calls.at(
+      -1
+    )[0];
+    act(() => onSearch('bo'));
+
+    expect(fetchOptions).not.toHaveBeenCalledWith('bo');
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(screen.queryByText('alice')).not.toBeInTheDocument();
+
+    await act(async () => {
+      jest.advanceTimersByTime(500);
+    });
+
+    expect(fetchOptions).toHaveBeenLastCalledWith('bo');
+
+    await act(async () => answerSearch());
+
+    expect(screen.getByText('bob')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
   it('should keep the list body at its full height while empty so the popover is placed at its final size', async () => {

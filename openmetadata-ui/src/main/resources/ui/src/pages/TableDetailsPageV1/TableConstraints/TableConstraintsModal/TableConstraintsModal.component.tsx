@@ -139,6 +139,7 @@ interface ForeignKeyRowProps {
   columnItems: SelectItem[];
   relationshipItems: SelectItem[];
   relatedColumns: SelectItem[];
+  isSearching: boolean;
   onSearch: (text: string) => void;
   onRemove: (index: number) => void;
 }
@@ -149,6 +150,7 @@ const ForeignKeyRow = ({
   columnItems,
   relationshipItems,
   relatedColumns,
+  isSearching,
   onSearch,
   onRemove,
 }: ForeignKeyRowProps) => {
@@ -224,8 +226,10 @@ const ForeignKeyRow = ({
             // Results arrive after typing; keep the popup open meanwhile.
             allowsEmptyCollection
             data-testid={`${index}-related-column-select`}
+            entityLabel={t('label.column-plural')}
             hint={fieldState.error?.message}
             isInvalid={fieldState.invalid}
+            isLoading={isSearching}
             items={
               field.value &&
               !relatedColumns.some((column) => column.id === field.value)
@@ -286,6 +290,7 @@ const TableConstraintsModal = ({
   });
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [relatedColumns, setRelatedColumns] = useState<SelectItem[]>([]);
+  const [isSearchingColumns, setIsSearchingColumns] = useState(false);
   const constraintType = form.watch('constraintType');
 
   const columnItems = useMemo(
@@ -346,6 +351,8 @@ const TableConstraintsModal = ({
             entity: t('label.suggestion-lowercase-plural'),
           })
         );
+      } finally {
+        setIsSearchingColumns(false);
       }
     },
     [tableDetails?.service?.name, t]
@@ -357,6 +364,11 @@ const TableConstraintsModal = ({
   );
 
   useEffect(() => () => debounceFetcher.cancel(), [debounceFetcher]);
+
+  const handleRelatedColumnSearch = (text: string) => {
+    setIsSearchingColumns(true);
+    debounceFetcher(text);
+  };
 
   useEffect(() => {
     form.reset(toConstraintFormValues(constraint));
@@ -424,11 +436,12 @@ const TableConstraintsModal = ({
           columnItems={columnItems}
           form={form}
           index={index}
+          isSearching={isSearchingColumns}
           key={item.id}
           relatedColumns={relatedColumns}
           relationshipItems={relationshipItems}
           onRemove={remove}
-          onSearch={debounceFetcher}
+          onSearch={handleRelatedColumnSearch}
         />
       ))}
       <Button

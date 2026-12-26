@@ -43,7 +43,6 @@ const ClassicSingleSelect = ({
   selectedKey,
   testId,
 }: ClassicSingleSelectProps) => {
-  const { t } = useTranslation();
   const [search, setSearch] = useState('');
   // Select.ComboBox gets controlled `items`, so react-aria skips its defaultFilter;
   // local filtering has to happen here when there is no server-side search.
@@ -76,8 +75,8 @@ const ClassicSingleSelect = ({
         aria-label={filter.label}
         className="tw:min-w-0 tw:flex-1"
         data-testid={testId}
-        emptyState={filter.isLoading ? t('label.loading') : undefined}
         fontSize="sm"
+        isLoading={filter.isLoading}
         items={visibleItems}
         menuTrigger="focus"
         placeholder={filter.label}
@@ -126,6 +125,7 @@ const ClassicMultipleSelect = ({
       data-testid={testId}
       filterOption={filter.onSearch ? () => true : undefined}
       icon={null}
+      isLoading={filter.isLoading}
       items={items}
       placeholder={filter.label}
       selectedItems={selectedItems}

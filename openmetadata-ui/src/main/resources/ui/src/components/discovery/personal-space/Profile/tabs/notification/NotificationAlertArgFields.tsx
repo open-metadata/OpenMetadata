@@ -68,22 +68,27 @@ function AlertAsyncAutocomplete({
   const [asyncItemMap, setAsyncItemMap] = useState<Map<string, SelectItemType>>(
     () => new Map()
   );
-  const asyncItems = useMemo(
-    () => Array.from(asyncItemMap.values()),
-    [asyncItemMap]
+  const [resultIds, setResultIds] = useState<string[]>([]);
+  const [isSearching, setIsSearching] = useState(false);
+  const latestSearch = useRef(0);
+  const resultItems = useMemo(
+    () =>
+      resultIds
+        .map((id) => asyncItemMap.get(id))
+        .filter((item): item is SelectItemType => Boolean(item)),
+    [asyncItemMap, resultIds]
   );
   const didSeedRef = useRef(false);
 
   const selectedItems = useMemo(
-    () =>
-      value.map(
-        (id) => asyncItems.find((item) => item.id === id) ?? { id, label: id }
-      ),
-    [value, asyncItems]
+    () => value.map((id) => asyncItemMap.get(id) ?? { id, label: id }),
+    [value, asyncItemMap]
   );
 
   const loadItems = useCallback(
-    async (request: Promise<{ value: string; label: string }[]>) => {
+    async (
+      request: Promise<{ value: string; label: string }[]>
+    ): Promise<SelectItemType[]> => {
       try {
         const results = await request;
         const fetched = results.map((item) => ({
@@ -93,7 +98,7 @@ function AlertAsyncAutocomplete({
           ),
         }));
         if (fetched.length === 0) {
-          return;
+          return fetched;
         }
         setAsyncItemMap((prev) => {
           const next = new Map(prev);
@@ -111,15 +116,26 @@ function AlertAsyncAutocomplete({
 
           return next;
         });
+
+        return fetched;
       } catch {
         // Error handled by the API function
+        return [];
       }
     },
     []
   );
 
   const loadAsync = useCallback(
-    (search: string) => loadItems(api(search)),
+    async (search: string) => {
+      const request = ++latestSearch.current;
+      setIsSearching(true);
+      const fetched = await loadItems(api(search));
+      if (request === latestSearch.current) {
+        setResultIds(fetched.map((item) => item.id));
+        setIsSearching(false);
+      }
+    },
     [api, loadItems]
   );
 
@@ -167,7 +183,8 @@ function AlertAsyncAutocomplete({
       <Autocomplete
         filterOption={() => true}
         isDisabled={isDisabled}
-        items={asyncItems}
+        isLoading={isSearching}
+        items={resultItems}
         placeholder={placeholder}
         selectedItems={selectedItems}
         onItemCleared={handleItemCleared}
