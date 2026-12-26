@@ -42,17 +42,22 @@ const params = {
   action: '',
 };
 
+const mockFullPermission = {
+  Create: true,
+  Delete: true,
+  ViewAll: true,
+  EditAll: true,
+  EditDescription: true,
+  EditDisplayName: true,
+  EditCustomFields: true,
+};
+const mockGetEntityPermissionByFqn = jest
+  .fn()
+  .mockReturnValue(mockFullPermission);
+
 jest.mock('../../context/PermissionProvider/PermissionProvider', () => ({
-  usePermissionProvider: jest.fn().mockReturnValue({
-    getEntityPermissionByFqn: jest.fn().mockReturnValue({
-      Create: true,
-      Delete: true,
-      ViewAll: true,
-      EditAll: true,
-      EditDescription: true,
-      EditDisplayName: true,
-      EditCustomFields: true,
-    }),
+  usePermissionProvider: jest.fn().mockImplementation(() => ({
+    getEntityPermissionByFqn: mockGetEntityPermissionByFqn,
     permissions: {
       glossaryTerm: {
         Create: true,
@@ -73,7 +78,7 @@ jest.mock('../../context/PermissionProvider/PermissionProvider', () => ({
         EditCustomFields: true,
       },
     },
-  }),
+  })),
 }));
 
 jest.mock('../../utils/PermissionsUtils', () => ({
@@ -104,7 +109,20 @@ jest.mock('./GlossaryDetails/GlossaryDetails.component', () => {
 });
 
 jest.mock('./GlossaryTerms/GlossaryTermsV1.component', () => {
-  return jest.fn().mockReturnValue(<>Glossary-Term component</>);
+  const { useGenericContext } = jest.requireActual(
+    '../Customization/GenericProvider/GenericContext'
+  );
+
+  return jest.fn().mockImplementation(() => {
+    const { permissions } = useGenericContext();
+
+    return (
+      <>
+        Glossary-Term component
+        <span data-testid="term-edit-all">{`EditAll:${permissions.EditAll}`}</span>
+      </>
+    );
+  });
 });
 
 jest.mock('../common/TitleBreadcrumb/TitleBreadcrumb.component', () => {
@@ -143,9 +161,11 @@ jest.mock('./GlossaryTermDrawer/GlossaryTermDrawer', () =>
     ))
 );
 
+let mockActiveGlossary: { id: string } = mockedGlossaryTerms[0];
+
 jest.mock('./useGlossary.store', () => ({
   useGlossaryStore: jest.fn().mockImplementation(() => ({
-    activeGlossary: mockedGlossaryTerms[0],
+    activeGlossary: mockActiveGlossary,
     updateActiveGlossary: jest.fn(),
     setGlossaryFunctionRef: mockSetGlossaryFunctionRef,
     termsLoading: false,
@@ -339,5 +359,88 @@ describe('Test Glossary component', () => {
         queryByText(container, 'canCreateProperty:false')
       ).not.toBeInTheDocument();
     });
+  });
+});
+
+describe('Glossary term permission', () => {
+  const otherTerm = {
+    ...mockedGlossaryTerms[0],
+    id: 'other-term-id',
+    fullyQualifiedName: 'Business Glossary.Other',
+  };
+
+  afterEach(() => {
+    mockActiveGlossary = mockedGlossaryTerms[0];
+    mockGetEntityPermissionByFqn.mockReset();
+    mockGetEntityPermissionByFqn.mockReturnValue(mockFullPermission);
+  });
+
+  it('does not ask for a term permission while the page still holds the glossary', async () => {
+    // The URL already points at a term, but the term has not loaded yet.
+    mockActiveGlossary = mockedGlossaries[0];
+    const { container, rerender } = render(
+      <GlossaryV1
+        {...mockProps}
+        isGlossaryActive={false}
+        selectedData={mockedGlossaries[0]}
+      />,
+      { wrapper: MemoryRouter }
+    );
+
+    expect(mockGetEntityPermissionByFqn).not.toHaveBeenCalled();
+
+    mockActiveGlossary = mockedGlossaryTerms[0];
+    rerender(
+      <GlossaryV1
+        {...mockProps}
+        isGlossaryActive={false}
+        selectedData={mockedGlossaryTerms[0]}
+      />
+    );
+
+    expect(await findByText(container, 'EditAll:true')).toBeInTheDocument();
+    expect(mockGetEntityPermissionByFqn).toHaveBeenCalledTimes(1);
+    expect(mockGetEntityPermissionByFqn).toHaveBeenCalledWith(
+      'glossaryTerm',
+      mockedGlossaryTerms[0].fullyQualifiedName
+    );
+  });
+
+  it('keeps the newest term permission when an older request finishes later', async () => {
+    let resolveFirst: (value: typeof mockFullPermission) => void = jest.fn();
+    mockGetEntityPermissionByFqn
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveFirst = resolve;
+        })
+      )
+      .mockResolvedValueOnce(mockFullPermission);
+
+    const { container, rerender } = render(
+      <GlossaryV1
+        {...mockProps}
+        isGlossaryActive={false}
+        selectedData={mockedGlossaryTerms[0]}
+      />,
+      { wrapper: MemoryRouter }
+    );
+
+    mockActiveGlossary = otherTerm;
+    rerender(
+      <GlossaryV1
+        {...mockProps}
+        isGlossaryActive={false}
+        selectedData={otherTerm}
+      />
+    );
+
+    expect(await findByText(container, 'EditAll:true')).toBeInTheDocument();
+
+    await act(async () => {
+      resolveFirst({ ...mockFullPermission, EditAll: false });
+    });
+
+    expect(await findByText(container, 'EditAll:true')).toBeInTheDocument();
+    expect(queryByText(container, 'EditAll:false')).not.toBeInTheDocument();
   });
 });

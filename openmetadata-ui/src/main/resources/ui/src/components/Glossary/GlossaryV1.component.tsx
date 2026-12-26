@@ -14,7 +14,7 @@
 import { AxiosError } from 'axios';
 import { compare } from 'fast-json-patch';
 import { cloneDeep, isEmpty } from 'lodash';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { withActivityFeed } from '../../components/AppRouter/withActivityFeed';
@@ -72,6 +72,13 @@ const getActiveGlossaryPermission = (
   glossaryPermission: OperationPermission,
   glossaryTermPermission: OperationPermission
 ) => (isGlossaryActive ? glossaryPermission : glossaryTermPermission);
+
+// The URL switches to a term before the term loads, so for a moment the page still holds the
+// glossary. A term always has a glossary reference; a glossary has none.
+const isSelectedDataForActiveView = (
+  isGlossaryActive: boolean,
+  selectedData?: Glossary | GlossaryTerm
+) => isGlossaryActive !== Boolean((selectedData as GlossaryTerm)?.glossary);
 
 const getActiveGlossaryEntityType = (isGlossaryActive: boolean) =>
   isGlossaryActive ? EntityType.GLOSSARY : EntityType.GLOSSARY_TERM;
@@ -146,13 +153,18 @@ const GlossaryV1 = ({
 
   const { id, fullyQualifiedName } = activeGlossary ?? {};
 
-  const fetchGlossaryPermission = async () => {
+  // Only the newest permission request may set state: an older one can finish later.
+  const latestPermissionRequest = useRef(0);
+
+  const fetchGlossaryPermission = async (requestId: number) => {
     try {
       const response = await getEntityPermissionByFqn(
         ResourceEntity.GLOSSARY,
         selectedData?.fullyQualifiedName as string
       );
-      setGlossaryPermission(response);
+      if (requestId === latestPermissionRequest.current) {
+        setGlossaryPermission(response);
+      }
 
       return response;
     } catch (error) {
@@ -162,13 +174,15 @@ const GlossaryV1 = ({
     }
   };
 
-  const fetchGlossaryTermPermission = async () => {
+  const fetchGlossaryTermPermission = async (requestId: number) => {
     try {
       const response = await getEntityPermissionByFqn(
         ResourceEntity.GLOSSARY_TERM,
         selectedData?.fullyQualifiedName as string
       );
-      setGlossaryTermPermission(response);
+      if (requestId === latestPermissionRequest.current) {
+        setGlossaryTermPermission(response);
+      }
 
       return response;
     } catch (error) {
@@ -348,6 +362,8 @@ const GlossaryV1 = ({
   };
 
   const initPermissions = async () => {
+    const requestId = latestPermissionRequest.current + 1;
+    latestPermissionRequest.current = requestId;
     setIsPermissionLoading(true);
     const permissionFetch = isGlossaryActive
       ? fetchGlossaryPermission
@@ -361,10 +377,12 @@ const GlossaryV1 = ({
 
         return permission;
       } else {
-        return await permissionFetch();
+        return await permissionFetch(requestId);
       }
     } finally {
-      setIsPermissionLoading(false);
+      if (requestId === latestPermissionRequest.current) {
+        setIsPermissionLoading(false);
+      }
     }
   };
 
@@ -380,7 +398,10 @@ const GlossaryV1 = ({
   };
 
   useEffect(() => {
-    if (id && !action) {
+    const isWaitingForEntity =
+      !isVersionsView &&
+      !isSelectedDataForActiveView(isGlossaryActive, selectedData);
+    if (id && !action && !isWaitingForEntity) {
       // Clear terms when switching entities
       setGlossaryChildTerms([]);
       initializeGlossary();
