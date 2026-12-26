@@ -213,6 +213,21 @@ class KnowledgePageAgentIT {
   }
 
   @Test
+  void aReaderAsksTheAgentOnlyWithTheRightToSuggest(TestNamespace ns) throws Exception {
+    LLMClientHolder.setForTesting(new ScriptedModel(SUGGESTED));
+    RestClient reader = reader(ns);
+    RestClient commenter = denied(MetadataOperation.SUGGEST, ns);
+    InlineReview theirs = comment(commenter);
+
+    assertEquals("5 days", askAgent(reader, comment(reader)).getReplacement());
+    HttpResponseException refused =
+        assertThrows(HttpResponseException.class, () -> askAgent(commenter, theirs));
+
+    assertEquals(FORBIDDEN, refused.getStatusCode(), refused.getMessage());
+    assertEquals(3, admin.get(path(), List.class).size());
+  }
+
+  @Test
   void aCommentIsGivenToTheAgentOnlyByItsAuthor(TestNamespace ns) throws Exception {
     LLMClientHolder.setForTesting(new ScriptedModel(SUGGESTED));
     InlineReview comment = comment(admin);
@@ -349,14 +364,14 @@ class KnowledgePageAgentIT {
   }
 
   private static RestClient reader(TestNamespace ns) {
+    return denied(MetadataOperation.EDIT_DESCRIPTION, ns);
+  }
+
+  private static RestClient denied(MetadataOperation operation, TestNamespace ns) {
     return client(
         RestrictedCallers.of(
             DenyPolicyPrincipals.userDeniedWhen(
-                ns.shortPrefix("denied"),
-                Entity.PAGE,
-                MetadataOperation.EDIT_DESCRIPTION,
-                "true",
-                ns)));
+                ns.shortPrefix(operation.value()), Entity.PAGE, operation, "true", ns)));
   }
 
   private static Domain createDomain(TestNamespace ns) {

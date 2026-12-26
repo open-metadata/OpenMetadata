@@ -1252,6 +1252,10 @@ describe(
         await expect
           .element(toolbar().getByRole('button', { name: 'Comment' }))
           .toBeVisible();
+
+        // By now the page knows there is an agent.
+        await networkIdle();
+
         expect(toolbar().getByRole('button').elements()).toHaveLength(1);
 
         await userEvent.click(
