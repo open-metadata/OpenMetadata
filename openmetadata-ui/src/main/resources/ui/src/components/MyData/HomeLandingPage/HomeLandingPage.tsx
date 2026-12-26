@@ -229,6 +229,15 @@ const HomeLandingPage = ({ footerSlot }: HomeLandingPageProps) => {
               ) : (
                 <TopicCollapseContext.Provider value={collapseValue}>
                   <div dir="ltr">
+                    {/*
+                     * react-grid-layout places cards with top/left until it
+                     * mounts, then swaps to a translate transform. Under a
+                     * transform transition that swap slides every card down
+                     * from the grid's top edge, so a card that settles below
+                     * the fold is briefly on screen and its DeferredWidget
+                     * fetches early. This grid neither drags nor resizes, so
+                     * keeping top/left costs nothing (#40369).
+                     */}
                     <ReactGridLayout
                       cols={columns}
                       containerPadding={[0, 0]}
@@ -239,7 +248,8 @@ const HomeLandingPage = ({ footerSlot }: HomeLandingPageProps) => {
                         customizeMyDataPageClassBase.landingPageWidgetMargin,
                         customizeMyDataPageClassBase.landingPageWidgetMargin,
                       ]}
-                      rowHeight={rowHeight}>
+                      rowHeight={rowHeight}
+                      useCSSTransforms={false}>
                       {widgets}
                     </ReactGridLayout>
                   </div>
