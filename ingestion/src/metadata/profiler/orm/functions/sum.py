@@ -13,6 +13,7 @@
 Define Sum function
 """
 
+from sqlalchemy import Integer, Numeric
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.functions import GenericFunction
 
@@ -25,10 +26,30 @@ class SumFn(GenericFunction):
     inherit_cache = CACHE
 
 
+def _is_fractional(element) -> bool:
+    """True when the summed values can carry a fractional part.
+
+    The widening casts below exist so integer sums do not overflow; applying
+    them to float/decimal values would truncate every value before adding.
+    The summed expression carries the column type; SumFn itself stays untyped
+    (except LARGEINT) so result conversion is unchanged. Count expressions
+    (CASE ... 1 ELSE 0) are Integer-typed and keep the casts.
+
+    Fractional values get a plain SUM rather than a per-dialect scale-preserving
+    decimal cast: the right precision and scale differ per dialect, and each
+    engine's own SUM already returns the column type's sum.
+    """
+    clauses = element.clauses.clauses
+    type_ = clauses[0].type if clauses else None
+    return isinstance(type_, Numeric) and not isinstance(type_, Integer)
+
+
 @compiles(SumFn)
 def _(element, compiler, **kw):
     """Cast to BIGINT to address overflow error from summing 32-bit int in most database dialects, #8430"""
     proc = compiler.process(element.clauses, **kw)
+    if _is_fractional(element):
+        return f"SUM({proc})"
     return f"SUM(CAST({proc} AS BIGINT))"
 
 
@@ -36,6 +57,8 @@ def _(element, compiler, **kw):
 def _(element, compiler, **kw):
     """Cast to Decimal to address overflow error from summing 32-bit int in most database dialects"""
     proc = compiler.process(element.clauses, **kw)
+    if _is_fractional(element):
+        return f"SUM({proc})"
     return f"SUM(CAST({proc} AS Decimal(38,0)))"
 
 
@@ -43,8 +66,14 @@ def _(element, compiler, **kw):
 @compiles(SumFn, Dialects.Trino)
 @compiles(SumFn, Dialects.Presto)
 def _(element, compiler, **kw):
-    """Cast to DECIMAL to address cannot cast nan to bigint"""
+    """Cast to DECIMAL to address cannot cast nan to bigint.
+
+    Fractional values skip the cast, so a float column holding NaN sums to NaN;
+    the profiler's null filter reports that as no value instead of a total.
+    """
     proc = compiler.process(element.clauses, **kw)
+    if _is_fractional(element):
+        return f"COALESCE(SUM({proc}),0)"
     return f"COALESCE(SUM(CAST({proc} AS DECIMAL)),0)"
 
 
@@ -90,6 +119,8 @@ def _(element, compiler, **kw):
 def _(element, compiler, **kw):
     """MSSQL SUM on an int column overflows past int range, so cast to decimal"""
     proc = compiler.process(element.clauses, **kw)
+    if _is_fractional(element):
+        return f"SUM({proc})"
     return f"SUM(CAST({proc} AS decimal))"
 
 
@@ -104,6 +135,8 @@ def _(element, compiler, **kw):
 def _(element, compiler, **kw):
     """Impala casting.  Default BIGINT isn't big enough for some sums"""
     proc = compiler.process(element.clauses, **kw)
+    if _is_fractional(element):
+        return f"SUM({proc})"
     return f"SUM(CAST({proc} AS DOUBLE))"
 
 
@@ -111,7 +144,10 @@ def _(element, compiler, **kw):
 @compiles(SumFn, Dialects.Db2)
 def _(element, compiler, **kw):
     """Handle the case for DB2 where it requires to type cast the variables"""
-    proc = compiler.process(element.clauses, **kw).replace("?", "CAST(? AS INT)")
+    proc = compiler.process(element.clauses, **kw)
+    if _is_fractional(element):
+        return f"SUM({proc})"
+    proc = proc.replace("?", "CAST(? AS INT)")
     return f"SUM(CAST({proc} AS BIGINT))"
 
 
@@ -119,6 +155,8 @@ def _(element, compiler, **kw):
 def _(element, compiler, **kw):
     """Informix"""
     proc = compiler.process(element.clauses, **kw)
+    if _is_fractional(element):
+        return f"SUM({proc})"
     return f"SUM(CAST({proc} AS DECIMAL(32,4)))"
 
 
@@ -126,4 +164,6 @@ def _(element, compiler, **kw):
 def _(element, compiler, **kw):
     """Handle case where column type is INTEGER but SUM returns a NUMBER"""
     proc = compiler.process(element.clauses, **kw)
+    if _is_fractional(element):
+        return f"SUM({proc})"
     return f"SUM(accurateCastOrNull({proc},'BIGINT'))"

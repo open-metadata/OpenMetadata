@@ -23,6 +23,7 @@ import time
 import traceback
 from collections import defaultdict
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import Column, inspect, text
@@ -496,7 +497,7 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
     def _validate_nulls(row: dict[str, Any]) -> dict[str, Any]:
         """Detect if we are computing NaNs and replace them with None"""
         for k, v in row.items():
-            if isinstance(v, float) and math.isnan(v):
+            if (isinstance(v, float) and math.isnan(v)) or (isinstance(v, Decimal) and not v.is_finite()):
                 logger.warning("NaN data detected and will be cast to null in OpenMetadata to maintain database parity")
                 row[k] = None
         return row
