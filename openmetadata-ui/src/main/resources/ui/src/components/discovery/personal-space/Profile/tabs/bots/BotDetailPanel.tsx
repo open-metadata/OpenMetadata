@@ -503,7 +503,7 @@ const BotRolesSection: FC<BotRolesSectionProps> = ({
 interface BotDetailPanelProps {
   fqn: string;
   onNavigate: (view: BotsView, options?: SettingsNavigateOptions) => void;
-  onRename?: (newDisplayName: string) => void;
+  onNameChange?: (fqn: string, name: string) => void;
   onSetHeaderActions?: (actions: React.ReactNode) => void;
   onSetHeaderTitleInput?: (titleInput: React.ReactNode) => void;
   onSetHeaderTitleSuffix?: (titleSuffix: React.ReactNode) => void;
@@ -512,7 +512,7 @@ interface BotDetailPanelProps {
 const BotDetailPanel: FC<BotDetailPanelProps> = ({
   fqn,
   onNavigate,
-  onRename,
+  onNameChange,
   onSetHeaderActions,
   onSetHeaderTitleInput,
   onSetHeaderTitleSuffix,
@@ -532,6 +532,16 @@ const BotDetailPanel: FC<BotDetailPanelProps> = ({
   const [isRenaming, setIsRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState('');
   const [isSavingRename, setIsSavingRename] = useState(false);
+  const [savedName, setSavedName] = useState<string>();
+
+  useEffect(() => {
+    if (botData) {
+      // A refresh can still return the old display name after a successful rename.
+      const name =
+        savedName ?? (botData.displayName?.trim() || botData.name || fqn);
+      onNameChange?.(fqn, name);
+    }
+  }, [botData, fqn, onNameChange, savedName]);
 
   const [selectedRoles, setSelectedRoles] = useState<string[]>([]);
   // The roles behind the selection, so chips and the save payload keep their
@@ -645,14 +655,14 @@ const BotDetailPanel: FC<BotDetailPanelProps> = ({
     try {
       await updateBotDetail(botData.id, compare(botData, updated));
       setIsRenaming(false);
-      onRename?.(renameValue.trim());
+      setSavedName(updated.displayName);
       await fetchData();
     } catch (error) {
       showErrorToast(error as AxiosError);
     } finally {
       setIsSavingRename(false);
     }
-  }, [botData, renameValue, fetchData, onRename]);
+  }, [botData, renameValue, fetchData]);
 
   const handleTokenUpdate = useCallback(async () => {
     if (!botUserData) {
