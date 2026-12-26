@@ -10,6 +10,7 @@ import static org.mockito.Mockito.mockStatic;
 
 import jakarta.ws.rs.BadRequestException;
 import java.util.List;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
@@ -243,6 +244,25 @@ class SourceCapabilitiesTest {
             SubscriptionCategory.OWNERS,
             SubscriptionCategory.MENTIONS),
         of(AlertType.NOTIFICATION, List.of("task", "announcement"), null).getRecipientCategories());
+  }
+
+  @Test
+  void tasksAndAnnouncementsAreScopedLikeAssets() {
+    List<String> scoping =
+        List.of(
+            "filterByOwnerName",
+            "filterByFqn",
+            "filterByEventType",
+            "filterByUpdaterName",
+            "filterByDomain",
+            "filterByUpdaterIsBot");
+
+    assertEquals(
+        Stream.concat(scoping.stream(), Stream.of("filterByMentionedName")).toList(),
+        names(of(AlertType.NOTIFICATION, List.of(Entity.TASK), null).getFilters()));
+    assertEquals(
+        scoping,
+        names(of(AlertType.NOTIFICATION, List.of(Entity.ANNOUNCEMENT), null).getFilters()));
   }
 
   @Test

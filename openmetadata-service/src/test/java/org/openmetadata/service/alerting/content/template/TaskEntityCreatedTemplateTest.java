@@ -26,10 +26,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.entity.data.DataContract;
@@ -141,6 +143,84 @@ class TaskEntityCreatedTemplateTest {
     assertFalse(out.contains(INCOMPLETE_WARNING), out);
     assertTrue(out.contains("@Data Steward"), out);
     assertFalse(out.contains("/task/TASK-00761"), () -> "the broken singular route: " + out);
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void approvalTask_saysWhatIsNeededAndWhatIsBeingApproved() throws Exception {
+    Map<String, Object> task = new LinkedHashMap<>(approvalTask());
+    Map<String, Object> about = new LinkedHashMap<>((Map<String, Object>) task.get("about"));
+    about.put(
+        "description",
+        "One row per claim event. " + "x".repeat(470) + " <a href=\"/wiki\">wiki</a>");
+    task.put("about", about);
+
+    String out = render(templateBody, task);
+
+    assertTrue(out.contains("waiting for an assignee to approve or reject it"), out);
+    assertTrue(out.contains("Table description:</strong><blockquote>One row per claim"), out);
+    // Cutting it could cut through its markup, which hides everything that comes after.
+    assertTrue(out.contains("<a href=\"/wiki\">wiki</a></blockquote>"), out);
+    assertFalse(
+        out.contains("Approval required for"), () -> "the generated text adds nothing: " + out);
+  }
+
+  @Test
+  void approvalWithNobodyAssigned_doesNotSayItWaitsForAnAssignee() throws Exception {
+    Map<String, Object> task = new LinkedHashMap<>(approvalTask());
+    task.put("assignees", List.of());
+
+    String out = render(templateBody, task);
+
+    assertFalse(out.contains("Action needed"), out);
+  }
+
+  @Test
+  void dataAccessTask_saysItNeedsAnAnswer() throws Exception {
+    Map<String, Object> task = new LinkedHashMap<>(approvalTask());
+    task.put("category", "DataAccess");
+
+    String out = render(templateBody, task);
+
+    assertTrue(out.contains("waiting for an assignee to approve or reject it"), out);
+  }
+
+  @Test
+  void incidentTask_keepsItsOwnDescriptionAndAsksForNoApproval() throws Exception {
+    Map<String, Object> task = new LinkedHashMap<>(approvalTask());
+    task.put("category", "Incident");
+    task.put("description", "Row count dropped to zero");
+    task.put(
+        "about", Map.of("type", "table", "name", "Claims", "description", "One row per claim"));
+
+    String out = render(templateBody, task);
+
+    assertTrue(out.contains("<blockquote>Row count dropped to zero</blockquote>"), out);
+    assertFalse(out.contains("One row per claim"), out);
+    assertFalse(out.contains("Action needed"), out);
+  }
+
+  record People(int assignees, String shown, String hidden) {}
+
+  private static Stream<People> peopleListedOrCounted() {
+    return Stream.of(
+        new People(5, "@reviewer4", "5 people"), new People(6, "6 people", "@reviewer0"));
+  }
+
+  @ParameterizedTest
+  @MethodSource("peopleListedOrCounted")
+  void moreThanFiveAssignees_areCountedNotListed(People people) throws Exception {
+    Map<String, Object> task = new LinkedHashMap<>(approvalTask());
+    task.put(
+        "assignees",
+        IntStream.range(0, people.assignees())
+            .mapToObj(i -> Map.of("name", "reviewer" + i))
+            .toList());
+
+    String out = render(templateBody, task);
+
+    assertTrue(out.contains(people.shown()), out);
+    assertFalse(out.contains(people.hidden()), out);
   }
 
   @ParameterizedTest

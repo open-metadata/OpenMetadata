@@ -598,6 +598,8 @@ public class CreateTask implements TaskListener {
             .withId(entity.getId())
             .withType(Entity.getEntityTypeFromObject(entity))
             .withName(entity.getName())
+            .withDisplayName(entity.getDisplayName())
+            .withDescription(entity.getDescription())
             .withFullyQualifiedName(entity.getFullyQualifiedName());
 
     // Build createdBy reference

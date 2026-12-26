@@ -8,8 +8,10 @@ import java.net.URLEncoder;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 import org.awaitility.Awaitility;
@@ -22,6 +24,7 @@ import org.openmetadata.sdk.network.HttpMethod;
  */
 public final class ChangeEventLog {
   private static final String EVENTS_WINDOW = "/v1/events?%s=%s&limit=1000&timestamp=%d&endTs=%d";
+  private static final String CREATED = "entityCreated";
   private static final String UPDATED = "entityUpdated";
   private static final String DELETED = "entityDeleted";
   private static final String HARD_DELETED_EVENT = "entityDeleted";
@@ -74,6 +77,23 @@ public final class ChangeEventLog {
                     .filter(event -> changes(event, field))
                     .toList(),
             updates -> updates.size() >= count);
+  }
+
+  /**
+   * Waits until the creation of each of {@code ids} since {@code since} is recorded. An event
+   * recorded after this returns comes after all of them.
+   */
+  public static void awaitCreated(String entityType, Set<UUID> ids, long since) {
+    Awaitility.await("the created events of " + entityType + " " + ids)
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofMillis(500))
+        .until(() -> createdSince(entityType, since).containsAll(ids));
+  }
+
+  private static Set<UUID> createdSince(String entityType, long since) {
+    return events(CREATED, entityType, since).stream()
+        .map(event -> UUID.fromString(event.path("entityId").asText()))
+        .collect(Collectors.toSet());
   }
 
   /** All updates for this entity, including events without a field change. */

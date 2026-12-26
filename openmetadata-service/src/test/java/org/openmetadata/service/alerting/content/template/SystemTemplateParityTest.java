@@ -109,6 +109,8 @@ class SystemTemplateParityTest {
           "followers",
           "assignees",
           "comments",
+          "status",
+          "reviewVotes",
           "assets",
           "certification",
           "testCaseResult",

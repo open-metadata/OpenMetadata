@@ -16,9 +16,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** A local HTTP endpoint that records every request the alert pipeline sends to it. */
-final class RecordingReceiver implements AutoCloseable {
+public final class RecordingReceiver implements AutoCloseable {
 
-  record Received(
+  public record Received(
       String path,
       String query,
       String method,
@@ -36,7 +36,7 @@ final class RecordingReceiver implements AutoCloseable {
   private final Map<String, Duration> delayByPath = new ConcurrentHashMap<>();
   private final AtomicInteger inFlight = new AtomicInteger();
 
-  RecordingReceiver() throws IOException {
+  public RecordingReceiver() throws IOException {
     server = HttpServer.create(new InetSocketAddress(0), 0);
     server.createContext("/", this::record);
     server.setExecutor(Executors.newCachedThreadPool());
@@ -62,7 +62,7 @@ final class RecordingReceiver implements AutoCloseable {
   }
 
   // The name, not 127.0.0.1: outgoing requests to a loopback address are refused by the server.
-  String url(String path) {
+  public String url(String path) {
     return "http://localhost:" + port() + path;
   }
 
@@ -70,7 +70,7 @@ final class RecordingReceiver implements AutoCloseable {
     return server.getAddress().getPort();
   }
 
-  List<Received> received() {
+  public List<Received> received() {
     return List.copyOf(received);
   }
 
