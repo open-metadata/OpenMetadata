@@ -81,7 +81,11 @@ const type = (
   view: EditorView,
   text: string,
   place = getSelection(view.state)
-) => showTypedChange(view, typeText(getTypedChange(view.state), place, text));
+) => {
+  if (place) {
+    showTypedChange(view, typeText(getTypedChange(view.state), place, text));
+  }
+};
 
 /** Takes what an input method wrote out of the text again and gives it to be suggested. */
 const takeComposed = (view: EditorView, before: BeforeComposing) => {
@@ -111,17 +115,21 @@ const getEraseUnit = (event: KeyboardEvent): EraseUnit => {
   return event.altKey || event.ctrlKey ? 'word' : 'character';
 };
 
-const erase = (view: EditorView, event: KeyboardEvent) =>
-  showTypedChange(
-    view,
-    eraseText(
-      view.state.doc,
-      getTypedChange(view.state),
-      getSelection(view.state),
-      getEraseUnit(event),
-      event.key === 'Delete'
-    )
-  );
+const erase = (view: EditorView, event: KeyboardEvent) => {
+  const selection = getSelection(view.state);
+  if (selection) {
+    showTypedChange(
+      view,
+      eraseText(
+        view.state.doc,
+        getTypedChange(view.state),
+        selection,
+        getEraseUnit(event),
+        event.key === 'Delete'
+      )
+    );
+  }
+};
 
 const isEmptyLine = ({ selection: { $from } }: EditorState) =>
   $from.depth === 1 &&
@@ -182,8 +190,9 @@ export const SuggestTyping = Extension.create<
     const hold = ({ state }: EditorView) => {
       clearTimeout(settling);
       const isUnchanged = storage.before?.doc === state.doc;
-      if (isSuggesting() && (!storage.before || isUnchanged)) {
-        storage.before = { doc: state.doc, selection: getSelection(state) };
+      const selection = getSelection(state);
+      if (isSuggesting() && selection && (!storage.before || isUnchanged)) {
+        storage.before = { doc: state.doc, selection };
       }
     };
     const settle = (view: EditorView) => {

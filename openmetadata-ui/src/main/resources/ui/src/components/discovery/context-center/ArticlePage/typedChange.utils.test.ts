@@ -18,6 +18,7 @@ import {
   getReplaceable,
   hasCursorLeft,
   keepToOneBlock,
+  leaveOutSent,
   typeText,
 } from './typedChange.utils';
 
@@ -161,5 +162,47 @@ it('keeps a selection over several blocks to the first', () => {
   expect(keepToOneBlock(doc, { from: 10, to: 17 })).toEqual({
     from: 10,
     to: 13,
+  });
+});
+
+it('keeps a selection of everything to the words of the first block', () => {
+  expect(keepToOneBlock(doc, { from: 0, to: doc.content.size })).toEqual({
+    from: 1,
+    to: 13,
+  });
+});
+
+it('finds no words between two blocks', () => {
+  expect(keepToOneBlock(doc, at(14))).toBeUndefined();
+});
+
+describe('leaveOutSent', () => {
+  const sent = { from: 10, to: 13, replacement: 'year' };
+
+  it('leaves words typed on as a change after the one that was sent', () => {
+    expect(leaveOutSent(sent, { ...sent, replacement: 'year only' })).toEqual({
+      ...at(13),
+      replacement: ' only',
+    });
+  });
+
+  it('leaves words erased on, on the side they were erased', () => {
+    const removal = { ...sent, replacement: '' };
+
+    expect(leaveOutSent(removal, { ...removal, from: 6 })).toEqual({
+      from: 6,
+      to: 10,
+      replacement: '',
+    });
+    expect(leaveOutSent(sent, { ...sent, to: 14 })).toEqual({
+      from: 13,
+      to: 14,
+      replacement: '',
+    });
+  });
+
+  it('is nothing when words that were sent are taken back', () => {
+    expect(leaveOutSent(sent, { ...sent, replacement: 'yea' })).toBeUndefined();
+    expect(leaveOutSent(sent, undefined)).toBeUndefined();
   });
 });

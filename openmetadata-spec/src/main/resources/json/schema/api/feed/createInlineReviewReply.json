@@ -8,7 +8,10 @@
   "properties": {
     "message": {
       "description": "The reply.",
-      "$ref": "../../type/basic.json#/definitions/nonBlankMarkdown"
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 10000,
+      "pattern": "^[\\s\\S]*\\S[\\s\\S]*$"
     }
   },
   "required": [

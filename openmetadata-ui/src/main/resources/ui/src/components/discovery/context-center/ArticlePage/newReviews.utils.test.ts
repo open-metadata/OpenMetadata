@@ -72,4 +72,38 @@ describe('findNewReviews', () => {
       findNewReviews(`Take ${old} or ${old} days.`, `Take ${old} days.`, read)
     ).toHaveLength(1);
   });
+
+  it('leaves out one that was there before when its words are edited', () => {
+    const edits = [
+      ['{--five--}{++three++}', '{--five days--}{++three++}'],
+      ['{--five--}', '{--five days--}'],
+      ['{==five==}{>>Ann: Sure?<<}', '{==five days==}{>>Ann: Sure?<<}'],
+      ['{==five==}{>>Ann: Sure?<<}', '{==five==}{>>Ann: Really sure?<<}'],
+    ];
+
+    expect(
+      edits.flatMap(([before, now]) =>
+        findNewReviews(`Take ${now}.`, `Take ${before}.`, read)
+      )
+    ).toEqual([]);
+  });
+
+  it('keeps a new one written where another was taken out', () => {
+    const now = [
+      '{--days--}',
+      '{--five--}{++two++}',
+      '{==five==}{>>Is this right?<<}',
+    ];
+    const before = [
+      '{--five--}',
+      '{--five--}{++three++}',
+      '{==five==}{>>Ann: Sure?<<}',
+    ];
+
+    expect(
+      now.flatMap((markup, index) =>
+        findNewReviews(`Take ${markup}.`, `Take ${before[index]}.`, read)
+      )
+    ).toHaveLength(3);
+  });
 });

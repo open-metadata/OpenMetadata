@@ -43,6 +43,7 @@ import org.openmetadata.schema.entity.data.Folder;
 import org.openmetadata.schema.entity.data.ProcessingStatus;
 import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.teams.Role;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.test.util.RestClient;
@@ -207,6 +208,31 @@ class ContextFileDomainIT {
     String read = FILES + "/" + file.getId();
     assertTrue(admin.get(read, String.class).contains(closed.getId().toString()));
     assertFalse(member.get(read, String.class).contains(closed.getId().toString()));
+  }
+
+  @Test
+  void theAnswerToAMoveDoesNotNameTheFolderItsEditorMayNotOpen(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    Domain finance = createDomain(ns, "finance");
+    Folder closed = createFolder(admin, ns.prefix("reports"), null, null);
+    Folder shared = createFolder(admin, ns.prefix("shared"), null, null);
+    RestClient owner = domainOnlyUser(ns, "owner", finance);
+    EntityReference self = owner.get("v1/users/loggedInUser", User.class).getEntityReference();
+    ContextFile file =
+        admin.create(
+            FILES, file(ns.prefix("may"), closed).withOwners(List.of(self)), ContextFile.class);
+    setDomain(admin, closed, createDomain(ns, "retail"));
+
+    ContextFile moved =
+        owner.update(
+            FILES + "/" + file.getId() + "/move",
+            new MoveContextFileRequest().withFolder(shared.getEntityReference()),
+            ContextFile.class);
+
+    assertEquals(shared.getId(), moved.getFolder().getId());
+    assertFalse(JsonUtils.pojoToJson(moved).contains(closed.getId().toString()));
+    assertTrue(
+        admin.get(FILES + "/" + file.getId(), String.class).contains(closed.getId().toString()));
   }
 
   private static Domain createDomain(TestNamespace ns, String name) {

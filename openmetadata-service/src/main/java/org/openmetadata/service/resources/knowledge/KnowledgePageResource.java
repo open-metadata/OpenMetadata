@@ -43,6 +43,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.schema.api.VoteRequest;
@@ -53,23 +54,28 @@ import org.openmetadata.schema.entity.data.Page;
 import org.openmetadata.schema.entity.data.PageHierarchy;
 import org.openmetadata.schema.entity.data.PageType;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.authoring.AccessRequests;
 import org.openmetadata.service.authoring.ArticleMarkdownService;
 import org.openmetadata.service.context.center.MemoryExtractionState;
 import org.openmetadata.service.context.center.PageContextProcessingEngineHolder;
+import org.openmetadata.service.events.ChangeEventHandler;
 import org.openmetadata.service.jdbi3.DaoListFilter;
 import org.openmetadata.service.jdbi3.Filter;
 import org.openmetadata.service.jdbi3.KnowledgePageRepository;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.resources.Collection;
+import org.openmetadata.service.resources.ContainedEntityView;
 import org.openmetadata.service.resources.EntityResource;
 import org.openmetadata.service.resources.SingleReferenceField;
 import org.openmetadata.service.resources.context.MemoryExtractionAccess;
@@ -94,6 +100,16 @@ import org.openmetadata.service.util.EntityUtil;
 public class KnowledgePageResource extends EntityResource<Page, KnowledgePageRepository> {
   private static final SingleReferenceField<Page> PARENT =
       new SingleReferenceField<>("parent", Page::getParent, Page::setParent);
+  private static final ReferenceListField<Page> RELATED_ENTITIES =
+      new ReferenceListField<>(
+          KnowledgePageRepository.RELATED_ENTITIES,
+          Page::getRelatedEntities,
+          Page::setRelatedEntities);
+
+  /** For callers that read a page past this resource. */
+  public static final ContainedEntityView<Page> VIEW =
+      new ContainedEntityView<>(Page.class, PARENT, RELATED_ENTITIES);
+
   public static final String INVALID_ENTITY_MSG =
       "Given Entity Type : %s does not support Knowledge Pages.";
   public static final Set<String> EXCLUDED_ENTITIES = Set.of(USER, BOT, TEST_SUITE, TEST_CASE);
@@ -129,11 +145,7 @@ public class KnowledgePageResource extends EntityResource<Page, KnowledgePageRep
 
   @Override
   protected List<ReferenceListField<Page>> viewFilteredReferenceFields() {
-    return List.of(
-        new ReferenceListField<>(
-            KnowledgePageRepository.RELATED_ENTITIES,
-            Page::getRelatedEntities,
-            Page::setRelatedEntities));
+    return List.of(RELATED_ENTITIES);
   }
 
   @Override
@@ -880,9 +892,12 @@ public class KnowledgePageResource extends EntityResource<Page, KnowledgePageRep
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.EDIT_ALL);
     authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
-    return repository
-        .addKnowledgePageUsage(uriInfo, securityContext.getUserPrincipal().getName(), id, entityIds)
-        .toResponse();
+    return usageResponse(
+        securityContext,
+        repository
+            .addKnowledgePageUsage(
+                uriInfo, securityContext.getUserPrincipal().getName(), id, entityIds)
+            .toResponse());
   }
 
   @DELETE
@@ -910,10 +925,45 @@ public class KnowledgePageResource extends EntityResource<Page, KnowledgePageRep
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.EDIT_ALL);
     authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
-    return repository
-        .removeKnowledgePageUsedIn(
-            uriInfo, securityContext.getUserPrincipal().getName(), id, entityIds)
-        .toResponse();
+    return usageResponse(
+        securityContext,
+        repository
+            .removeKnowledgePageUsedIn(
+                uriInfo, securityContext.getUserPrincipal().getName(), id, entityIds)
+            .toResponse());
+  }
+
+  /** The change names the linked assets before and after, and the caller may not view them all. */
+  private Response usageResponse(SecurityContext securityContext, Response written) {
+    ChangeEvent event = (ChangeEvent) written.getEntity();
+    FieldChange change = event.getChangeDescription().getFieldsUpdated().getFirst();
+    List<EntityReference> before = referencesOf(change.getOldValue());
+    List<EntityReference> after = referencesOf(change.getNewValue());
+    Set<UUID> hidden =
+        viewPermissionFilter.hiddenIds(
+            securityContext, Stream.concat(before.stream(), after.stream()).toList());
+    FieldChange shownChange =
+        new FieldChange()
+            .withName(change.getName())
+            .withOldValue(without(hidden, before))
+            .withNewValue(without(hidden, after));
+    ChangeEvent shown =
+        ChangeEventHandler.copyChangeEvent(event)
+            .withEntity(
+                VIEW.visibleTo(securityContext, viewPermissionFilter, (Page) event.getEntity()))
+            .withChangeDescription(
+                new ChangeDescription()
+                    .withPreviousVersion(event.getPreviousVersion())
+                    .withFieldsUpdated(List.of(shownChange)));
+    return showing(written, shown);
+  }
+
+  private static List<EntityReference> referencesOf(Object value) {
+    return value == null ? List.of() : JsonUtils.convertObjects(value, EntityReference.class);
+  }
+
+  private static List<EntityReference> without(Set<UUID> hidden, List<EntityReference> references) {
+    return references.stream().filter(reference -> !hidden.contains(reference.getId())).toList();
   }
 
   @POST
@@ -956,10 +1006,13 @@ public class KnowledgePageResource extends EntityResource<Page, KnowledgePageRep
         getInternal(uriInfo, securityContext, id, Entity.FIELD_OWNERS, Include.NON_DELETED),
         securityContext);
     PageContextProcessingEngineHolder.get().requestExtraction(id);
+    EntityUtil.Fields fields = getFields(EXTRACTION_RESPONSE_FIELDS);
     return addHref(
         uriInfo,
-        repository.get(
-            uriInfo, id, getFields(EXTRACTION_RESPONSE_FIELDS), Include.NON_DELETED, false));
+        retainViewableReferences(
+            securityContext,
+            fields,
+            repository.get(uriInfo, id, fields, Include.NON_DELETED, false)));
   }
 
   @PUT

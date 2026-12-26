@@ -92,6 +92,14 @@ class AIContextFinderTest {
             Map.of("textToLLMContext", "rich context", "description", "plain")));
     assertEquals("plain", AIContextFinder.content(Map.of("description", "plain")));
     assertEquals(
+        "Refunds & fees | metricCode: SUM(x <b AND c> 5)",
+        AIContextFinder.content(
+            Map.of(
+                "entityType",
+                "metric",
+                "textToLLMContext",
+                "Refunds &amp; fees | metricCode: SUM(x <b AND c> 5)")));
+    assertEquals(
         "<p>:::rule{level=\"never\"}\nJoin where a <b.x AND c> 0.\n:::</p>",
         AIContextFinder.content(
             Map.of(

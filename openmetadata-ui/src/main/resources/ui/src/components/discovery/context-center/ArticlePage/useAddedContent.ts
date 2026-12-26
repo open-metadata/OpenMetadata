@@ -31,6 +31,16 @@ const isEmptyImage = ({ doc }: EditorState, position: number): boolean => {
   );
 };
 
+/**
+ * Office programs add a picture of what was copied, which nobody wants in place of the words. A
+ * file copied from a folder comes with its name, which is not what was copied.
+ */
+const hasWords = (data: DataTransfer | null): boolean => {
+  const words = data?.getData('text/plain').trim();
+
+  return Boolean(words) && words !== data?.files[0]?.name;
+};
+
 /** Takes files that are dropped or pasted, and turns pasted Markdown into blocks. */
 export const useAddedContent = (
   isAllowed: () => boolean,
@@ -91,7 +101,8 @@ export const useAddedContent = (
     return {
       handlePaste: (view: EditorView, { clipboardData }: ClipboardEvent) =>
         addCells(view, clipboardData) ||
-        addFile(view, clipboardData, view.state.selection.from) ||
+        (!hasWords(clipboardData) &&
+          addFile(view, clipboardData, view.state.selection.from)) ||
         addMarkdown(view, clipboardData),
       handleDrop: (
         view: EditorView,

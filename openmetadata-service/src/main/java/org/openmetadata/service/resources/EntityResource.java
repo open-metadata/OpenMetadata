@@ -519,7 +519,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
     return shown;
   }
 
-  private static Response showing(Response response, Object callerView) {
+  protected static Response showing(Response response, Object callerView) {
     return Response.fromResponse(response)
         .entity(RecordedEntity.shownAs(callerView, response.getEntity()))
         .build();

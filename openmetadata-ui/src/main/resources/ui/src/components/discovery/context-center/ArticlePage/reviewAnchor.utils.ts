@@ -28,7 +28,7 @@ const CONTEXT_LENGTH = 40;
 export const BLOCK_BREAK = '\n';
 
 /** Stands for something in the text that is not text, such as an image or a catalog item. */
-const NOT_TEXT = '\uFFFC';
+export const NOT_TEXT = '\uFFFC';
 
 export interface TextRange {
   from: number;

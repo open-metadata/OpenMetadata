@@ -46,6 +46,9 @@ public final class InlineReviewService {
   private static final Set<InlineReviewStatus> SUGGESTION_STATUSES =
       Set.of(InlineReviewStatus.OPEN, InlineReviewStatus.ACCEPTED, InlineReviewStatus.REJECTED);
 
+  /** A thread is stored as one row, and an article is read with all of its threads. */
+  private static final int MAX_REPLIES = 500;
+
   private final CollectionDAO daoCollection;
   private final ContentDraftService drafts;
   private final Clock clock;
@@ -159,6 +162,10 @@ public final class InlineReviewService {
           InlineReviewRows rows = rows(transaction, authored);
           InlineReview review = findAll(rows, entityId, List.of(reviewId), author).getFirst();
           List<InlineReviewReply> replies = new ArrayList<>(review.getReplies());
+          if (replies.size() >= MAX_REPLIES) {
+            throw new IllegalArgumentException(
+                "This thread has " + MAX_REPLIES + " replies. Start a new one.");
+          }
           replies.add(
               new InlineReviewReply()
                   .withId(UUID.randomUUID())

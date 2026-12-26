@@ -42,6 +42,7 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.SharedResourceLocks;
+import org.openmetadata.schema.api.data.CreateMetric;
 import org.openmetadata.schema.api.data.CreatePage;
 import org.openmetadata.schema.api.domains.CreateDataProduct;
 import org.openmetadata.schema.api.domains.CreateDomain;
@@ -49,12 +50,15 @@ import org.openmetadata.schema.api.feed.CreateConversation;
 import org.openmetadata.schema.api.tasks.CreateTask;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.data.Article;
+import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.data.Page;
 import org.openmetadata.schema.entity.data.PageHierarchy;
 import org.openmetadata.schema.entity.data.PageType;
 import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.teams.Role;
+import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.TaskCategory;
 import org.openmetadata.schema.type.TaskEntityType;
@@ -327,6 +331,40 @@ class KnowledgePageDomainIT {
   }
 
   @Test
+  void linkingAnAssetDoesNotNameTheOnesItsEditorMayNotOpen(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    Metric hidden = createMetric(ns, "hidden", List.of(createDomain(ns, "retail")));
+    Metric shown = createMetric(ns, "shown", List.of());
+    RestClient owner = domainOnlyUser(ns, "owner", List.of(createDomain(ns, "finance")));
+    EntityReference self = owner.get("v1/users/loggedInUser", User.class).getEntityReference();
+    Page article =
+        admin.create(
+            PAGES,
+            article(ns.prefix("refunds"), null)
+                .withOwners(List.of(self))
+                .withRelatedEntities(List.of(hidden.getEntityReference())),
+            Page.class);
+
+    String answer =
+        JsonUtils.pojoToJson(
+            owner.update(
+                PAGES + "/" + article.getId() + "/usage",
+                List.of(shown.getEntityReference()),
+                ChangeEvent.class));
+
+    assertTrue(answer.contains(shown.getId().toString()), answer);
+    assertFalse(answer.contains(hidden.getId().toString()), answer);
+    assertEquals(
+        Set.of(hidden.getId(), shown.getId()),
+        admin
+            .getById(PAGES, article.getId(), "relatedEntities", Page.class)
+            .getRelatedEntities()
+            .stream()
+            .map(EntityReference::getId)
+            .collect(Collectors.toSet()));
+  }
+
+  @Test
   void searchAndTheSortedListDoNotNameTheFolderItsReaderMayNotOpen(TestNamespace ns)
       throws Exception {
     RestClient admin = RestClient.admin();
@@ -411,6 +449,18 @@ class KnowledgePageDomainIT {
                 .withName(ns.prefix(name))
                 .withDescription("Knowledge page domain test")
                 .withDomains(List.of(domain.getFullyQualifiedName())));
+  }
+
+  private static Metric createMetric(TestNamespace ns, String name, List<Domain> domains)
+      throws HttpResponseException {
+    return RestClient.admin()
+        .create(
+            "v1/metrics",
+            new CreateMetric()
+                .withName(ns.prefix(name))
+                .withDescription("Article domain test")
+                .withDomains(domains.stream().map(Domain::getFullyQualifiedName).toList()),
+            Metric.class);
   }
 
   private static Domain createDomain(TestNamespace ns, String name) {

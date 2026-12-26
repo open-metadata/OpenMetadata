@@ -24,6 +24,7 @@ import {
   openArticle,
   pickMode,
 } from '../../../../test/browser/app-mode/articlePage';
+import { makeSuggestion } from '../../../../test/browser/fixtures/inlineReviews';
 import { makeArticle } from '../../../../test/browser/fixtures/knowledgePages';
 import {
   ADMIN,
@@ -60,6 +61,29 @@ const serveUploads = () =>
       () => new HttpResponse(PNG, { headers: { 'Content-Type': 'image/png' } })
     )
   );
+
+/** Uploads are answered once `finish` is called. */
+const holdUploads = () => {
+  let finish = () => {};
+  const uploaded = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const serve = () => {
+    serveUploads();
+    worker.use(
+      http.post('/api/v1/attachments/upload', async () => {
+        await uploaded;
+
+        return HttpResponse.json(
+          { id: ASSET_ID, url: ASSET_URL },
+          { status: 201 }
+        );
+      })
+    );
+  };
+
+  return { finish, serve };
+};
 
 const refuseUploads = () =>
   worker.use(
@@ -124,25 +148,34 @@ describe('Pictures in an article', suiteTimeout(120_000), () => {
     await networkIdle();
   });
 
-  test('words typed while a picture uploads are saved without the unfinished picture', async () => {
-    let finish = () => {};
-    const uploaded = new Promise<void>((resolve) => {
-      finish = resolve;
-    });
-    const serveSlowly = () => {
-      serveUploads();
-      worker.use(
-        http.post('/api/v1/attachments/upload', async () => {
-          await uploaded;
-
-          return HttpResponse.json(
-            { id: ASSET_ID, url: ASSET_URL },
-            { status: 201 }
-          );
+  test('words copied with a picture of them are pasted as words', async () => {
+    const { drafts } = await openArticle(ADMIN, ARTICLE, [], serveUploads);
+    await userEvent.click(text().getByText('Before.'));
+    await moveCursor('{End}');
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', ' Copied cells');
+    clipboardData.items.add(picture());
+    text()
+      .element()
+      .dispatchEvent(
+        new ClipboardEvent('paste', {
+          bubbles: true,
+          cancelable: true,
+          clipboardData,
         })
       );
-    };
-    const { drafts } = await openArticle(ADMIN, ARTICLE, [], serveSlowly);
+
+    await expect
+      .poll(() => drafts.saves.at(-1)?.content, AUTOSAVE_WAIT)
+      .toContain('Copied cells');
+    expect(drafts.saves.at(-1)?.content).not.toContain(ASSET_URL);
+
+    await networkIdle();
+  });
+
+  test('words typed while a picture uploads are saved without the unfinished picture', async () => {
+    const { finish, serve } = holdUploads();
+    const { drafts } = await openArticle(ADMIN, ARTICLE, [], serve);
     await dropOn(text().getByText('Drop an image'));
     await userEvent.click(text().getByText('Before.'));
     await moveCursor('{End}');
@@ -160,6 +193,30 @@ describe('Pictures in an article', suiteTimeout(120_000), () => {
     await expect
       .poll(() => drafts.saves.at(-1)?.content, AUTOSAVE_WAIT)
       .toContain(`data-url="${ASSET_URL}"`);
+
+    await networkIdle();
+  });
+
+  test('a suggestion accepted while a picture uploads leaves out the unfinished picture', async () => {
+    const { finish, serve } = holdUploads();
+    const { reviewed } = await openArticle(
+      ADMIN,
+      ARTICLE,
+      [makeSuggestion(1, 'After.', 'Later.')],
+      serve
+    );
+    await dropOn(text().getByText('Drop an image'));
+    await userEvent.click(text().getByRole('button', { name: 'Accept' }));
+
+    await expect.poll(() => reviewed.decisions.length).toBe(1);
+    expect(reviewed.decisions[0].draft?.content).toContain('<p>Later.</p>');
+    expect(reviewed.decisions[0].draft?.content).not.toContain(
+      'data-uploading'
+    );
+
+    finish();
+
+    await expect.element(images()).toBeVisible();
 
     await networkIdle();
   });

@@ -84,6 +84,7 @@ import org.openmetadata.service.util.RestUtil;
 @Repository
 public class ConversationRepository {
   public static final String COLLECTION_PATH = "/v1/conversations/";
+  public static final int MAX_MESSAGE_LENGTH = 10_000;
   public static final int MAX_ROOT_PAGE_SIZE = 100;
   public static final int MAX_REPLY_PAGE_SIZE = 100;
   public static final int EMBEDDED_REPLY_LIMIT = 3;
@@ -1503,8 +1504,8 @@ public class ConversationRepository {
     if (message == null || message.isBlank()) {
       throw BadRequestException.of("message must not be blank");
     }
-    if (message.length() > 10_000) {
-      throw BadRequestException.of("message must be at most 10000 characters");
+    if (message.length() > MAX_MESSAGE_LENGTH) {
+      throw BadRequestException.of("message must be at most " + MAX_MESSAGE_LENGTH + " characters");
     }
   }
 

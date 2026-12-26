@@ -96,6 +96,29 @@ describe('Archived articles', suiteTimeout(120_000), () => {
     expect(server.current(OLD_RULES.id)?.deleted).toBe(false);
   });
 
+  test('an article restored here is in the Articles list that was open before', async () => {
+    await openArchive([LIVE, OLD_RULES]);
+    const menuItem = (key: string) =>
+      page.getByTestId(`ask-sub-panel-item-${key}`);
+    const listed = ({ id }: KnowledgePage) =>
+      page.getByTestId(`article-row-${id}`);
+    await userEvent.click(menuItem('articles'));
+
+    await expect.element(listed(LIVE)).toBeVisible();
+    await expect.element(listed(OLD_RULES)).not.toBeInTheDocument();
+
+    await userEvent.click(menuItem('archive'));
+    await userEvent.click(row(OLD_RULES).getByTestId('restore-article'));
+
+    await expect.element(row(OLD_RULES)).not.toBeInTheDocument();
+
+    await userEvent.click(menuItem('articles'));
+
+    await expect.element(listed(OLD_RULES)).toBeVisible();
+
+    await networkIdle();
+  });
+
   test('switches between archived articles and documents', async () => {
     const file = makeContextFile(1, { deleted: true });
     await openArchive([OLD_RULES], ADMIN, [file]);
@@ -110,6 +133,33 @@ describe('Archived articles', suiteTimeout(120_000), () => {
     await userEvent.click(kinds.getByRole('tab', { name: 'Articles' }));
 
     await expect.element(row(OLD_RULES)).toBeVisible();
+  });
+
+  test('a document archived elsewhere is there when the archive is opened again', async () => {
+    const files = [makeContextFile(1, { deleted: true })];
+    await openArchive([LIVE], ADMIN, files);
+    await userEvent.click(
+      page.getByTestId('archive-kinds').getByRole('tab', { name: 'Documents' })
+    );
+    const added = makeContextFile(2, { deleted: true });
+    const shown = page.getByTestId(`archive-row-${added.id}`);
+
+    await expect
+      .element(page.getByTestId(`archive-row-${files[0].id}`))
+      .toBeVisible();
+
+    await userEvent.click(page.getByTestId('ask-sub-panel-item-articles'));
+
+    await expect
+      .element(page.getByTestId(`article-row-${LIVE.id}`))
+      .toBeVisible();
+
+    files.push(added);
+    await userEvent.click(page.getByTestId('ask-sub-panel-item-archive'));
+
+    await expect.element(shown).toBeVisible();
+
+    await networkIdle();
   });
 
   test('picked articles are deleted for good only after asking', async () => {

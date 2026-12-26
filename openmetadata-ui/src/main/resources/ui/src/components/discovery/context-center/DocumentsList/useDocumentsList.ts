@@ -10,9 +10,10 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { useCallback } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { SearchIndex } from '../../../../enums/search.enum';
 import { ContextFile } from '../../../../generated/entity/data/contextFile';
+import { useContextCenterMenuStore } from '../../../../hooks/useContextCenterMenuStore';
 import { CursorPageParams } from '../../../../hooks/useCursorPagedList';
 import { useReloadablePagedList } from '../../../../hooks/useReloadablePagedList';
 import { ExploreQuickFilterField } from '../../../../interface/quickFilter.interface';
@@ -23,6 +24,7 @@ import {
   fetchSearchPage,
   SearchPageRequest,
 } from '../../../../utils/SearchPagedList.utils';
+import { useReadOnReturn } from '../useReadOnReturn';
 
 export interface DocumentsListFilters {
   folderId?: string;
@@ -75,6 +77,17 @@ export const useDocumentsList = ({
   );
 
   const { rows, ...list } = useReloadablePagedList(fetchPage);
+  useReadOnReturn(list.refresh);
+
+  const { reload } = list;
+  const uploadCount = useContextCenterMenuStore((state) => state.uploadCount);
+  const shownUploadCount = useRef(uploadCount);
+  useEffect(() => {
+    if (shownUploadCount.current !== uploadCount) {
+      shownUploadCount.current = uploadCount;
+      void reload();
+    }
+  }, [reload, uploadCount]);
 
   return {
     ...list,

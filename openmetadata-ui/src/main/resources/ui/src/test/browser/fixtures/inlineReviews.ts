@@ -67,6 +67,8 @@ export interface ReviewsServer {
   setOffline: (isOffline: boolean) => void;
   /** Keeps failing writes waiting for their failure until the returned function is called. */
   holdFailures: () => () => void;
+  /** Keeps new comments and suggestions waiting to be stored until the returned function is called. */
+  holdCreates: () => () => void;
   /** Answers every new comment and suggestion with this status. */
   refuseCreates: (status: number) => void;
   /** Answers decisions the way the server does when the text changed in the meantime. */
@@ -87,6 +89,7 @@ export const serveInlineReviews = (
   let reviews = initial;
   let isOffline = false;
   let failure = Promise.resolve();
+  let storing = Promise.resolve();
   let isRefusing = false;
   let createRefusal: number | undefined;
   let decidedElsewhere: string | undefined;
@@ -134,8 +137,10 @@ export const serveInlineReviews = (
       }
       const create = (await request.json()) as CreateInlineReview;
       creates.push(create);
+      const index = creates.length;
+      await storing;
       const created: InlineReview = {
-        ...makeComment(100 + creates.length, create.anchor.quote),
+        ...makeComment(100 + index, create.anchor.quote),
         message: undefined,
         ...create,
       };
@@ -210,6 +215,14 @@ export const serveInlineReviews = (
     holdFailures: () => {
       let release = () => undefined as void;
       failure = new Promise((resolve) => {
+        release = resolve;
+      });
+
+      return () => release();
+    },
+    holdCreates: () => {
+      let release = () => undefined as void;
+      storing = new Promise((resolve) => {
         release = resolve;
       });
 

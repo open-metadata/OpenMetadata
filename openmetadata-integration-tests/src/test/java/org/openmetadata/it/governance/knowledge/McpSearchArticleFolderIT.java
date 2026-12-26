@@ -21,7 +21,7 @@ import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.entity.teams.Role;
 
-/** search_metadata does not name the folder of an article its caller may open when the folder is not. */
+/** An agent is not told the folder of an article its caller may open when the folder is closed to them. */
 @ExtendWith(TestNamespaceExtension.class)
 class McpSearchArticleFolderIT extends McpTestBase {
   private static final String PAGES = "contextCenter/pages";
@@ -41,10 +41,12 @@ class McpSearchArticleFolderIT extends McpTestBase {
     String retail = createDomain(ns.shortPrefix("retail"));
     String finance = createDomain(ns.shortPrefix("finance"));
     String articleTitle = "Refunds " + ns.shortPrefix("article");
+    String folderTitle = "Returns " + ns.shortPrefix("folder");
     JsonNode folder =
         createPage(
             Map.of(
                 "name", ns.shortPrefix("folder"),
+                "displayName", folderTitle,
                 "pageType", "Folder",
                 "page", Map.of(),
                 "domains", List.of(retail)));
@@ -71,11 +73,15 @@ class McpSearchArticleFolderIT extends McpTestBase {
         .untilAsserted(
             () ->
                 assertThat(hitOf(article, executeMcpRequest(search)).path("parent"))
-                    .isEqualTo(folder.path("name")));
+                    .extracting(JsonNode::asText)
+                    .isEqualTo(folderTitle));
 
     JsonNode found = hitOf(article, executeMcpRequest(search, "Bearer " + tokenFor(member)));
     assertThat(found.path("displayName").asText()).isEqualTo(articleTitle);
     assertThat(found.has("parent")).isFalse();
+    assertThat(detailsOf(article, "Bearer " + tokenFor(member)))
+        .contains(articleTitle)
+        .doesNotContain(folder.path("id").asText(), folderTitle);
   }
 
   private static String createDomain(String name) throws Exception {
@@ -107,6 +113,14 @@ class McpSearchArticleFolderIT extends McpTestBase {
             List.of(domain)),
         JsonNode.class);
     return name;
+  }
+
+  private String detailsOf(JsonNode article, String token) throws Exception {
+    Map<String, Object> details =
+        McpTestUtils.createToolCallRequest(
+            "get_entity_details",
+            Map.of("entityType", "page", "fqn", article.path("fullyQualifiedName").asText()));
+    return executeMcpRequest(details, token).toString();
   }
 
   private static JsonNode hitOf(JsonNode article, JsonNode response) throws Exception {

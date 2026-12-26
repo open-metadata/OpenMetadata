@@ -27,6 +27,7 @@ import {
   getCursorOffset,
   getOffsetPaging,
 } from '../../../../utils/SearchPagedList.utils';
+import { useReadOnReturn } from '../useReadOnReturn';
 import { getArticlesSearch } from './articlesFilter.utils';
 import { ArticlesView } from './articlesView.utils';
 
@@ -118,6 +119,7 @@ export const useArticlesList = ({
   );
 
   const { rows, ...list } = useReloadablePagedList(fetchPage, pageSizeOptions);
+  useReadOnReturn(list.refresh);
 
   return {
     ...list,

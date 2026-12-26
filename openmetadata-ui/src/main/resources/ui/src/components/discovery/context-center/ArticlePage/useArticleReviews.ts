@@ -30,6 +30,7 @@ import {
   postInlineReview,
   postInlineReviewReply,
 } from '../../../../rest/inlineReviewAPI';
+import { stripPendingUploadNodes } from '../../../../utils/BlockEditorPureUtils';
 import { formatServerContent } from '../../../../utils/BlockEditorUtils';
 import { showErrorToast, showSuccessToast } from '../../../../utils/ToastUtils';
 import { DraftSync, isAlreadyDecided } from './draftSync.utils';
@@ -42,6 +43,7 @@ import {
   BLOCK_BREAK,
   isOnWholeArticle,
   locateAnchor,
+  NOT_TEXT,
   TextRange,
 } from './reviewAnchor.utils';
 import { reviewMarksKey } from './reviewMarks';
@@ -131,7 +133,12 @@ const toUndo = (
   const { id, anchor, replacementType } = review;
   const added = findAccepted(editor, review, place);
   if (!addsBlocks({ replacementType })) {
-    return added && { id, ...added, text: anchor.quote };
+    const content = place?.removed;
+    const isKnown = content || !anchor.quote.includes(NOT_TEXT);
+
+    return added && isKnown
+      ? { id, ...added, content, text: anchor.quote }
+      : undefined;
   }
   // The blocks took the place of an empty line, or were all the text there is.
   const needsLine =
@@ -298,10 +305,13 @@ export const useArticleReviews = (
       const ids = changes.map(({ id }) => id);
       const replaced = replaceText(editor, changes);
       changes.forEach((change) =>
-        acceptedPlaces.add(change.id, replaced.places.get(change))
+        acceptedPlaces.add(change.id, {
+          range: replaced.places.get(change),
+          removed: replaced.removed.get(change),
+        })
       );
       await sync.commit(
-        formatServerContent(editor.getHTML()),
+        formatServerContent(stripPendingUploadNodes(editor.getHTML())),
         async (draft) => {
           const result = await decideInlineReviews(TYPE, articleId, {
             ids,

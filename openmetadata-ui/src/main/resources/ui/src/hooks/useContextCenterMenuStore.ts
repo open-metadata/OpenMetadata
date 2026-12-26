@@ -22,6 +22,8 @@ interface ContextCenterMenuStore {
   expandedKeys: Record<ContextCenterMenuTreeName, string[]>;
   /** The folder the next upload goes to; unset uploads to the top level. */
   uploadFolderFqn?: string;
+  /** Goes up with every upload started from the menu, for the list that shows the files. */
+  uploadCount: number;
   /** Where the article folder being named will go; set while its dialog is open. */
   articleFolderPlacement?: PagePlacement;
   /** The title last typed on an article page; the menu shows it before search has the new name. */
@@ -35,6 +37,7 @@ interface ContextCenterMenuStore {
   /** Opens the given levels without closing any other. */
   expandKeys: (tree: ContextCenterMenuTreeName, keys: string[]) => void;
   setUploadFolderFqn: (folderFqn?: string) => void;
+  countUpload: () => void;
   setArticleFolderPlacement: (placement?: PagePlacement) => void;
   setTypedTitle: (fqn: string, title: string) => void;
   clearTypedTitle: () => void;
@@ -47,6 +50,7 @@ export const useContextCenterMenuStore = create<ContextCenterMenuStore>()(
     openTrees: { articles: false, documents: false },
     expandedKeys: { articles: [], documents: [] },
     uploadFolderFqn: undefined,
+    uploadCount: 0,
     articleFolderPlacement: undefined,
     typedTitle: undefined,
     openArticleFqn: undefined,
@@ -76,6 +80,9 @@ export const useContextCenterMenuStore = create<ContextCenterMenuStore>()(
       }),
 
     setUploadFolderFqn: (uploadFolderFqn) => set({ uploadFolderFqn }),
+
+    countUpload: () =>
+      set(({ uploadCount }) => ({ uploadCount: uploadCount + 1 })),
 
     setArticleFolderPlacement: (articleFolderPlacement) =>
       set({ articleFolderPlacement }),

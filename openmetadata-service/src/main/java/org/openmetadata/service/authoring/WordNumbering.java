@@ -19,7 +19,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
 import org.apache.poi.xwpf.usermodel.XWPFDocument;
-import org.apache.poi.xwpf.usermodel.XWPFNum;
 import org.apache.poi.xwpf.usermodel.XWPFNumbering;
 import org.apache.poi.xwpf.usermodel.XWPFParagraph;
 import org.apache.poi.xwpf.usermodel.XWPFStyle;
@@ -77,16 +76,17 @@ record WordNumbering(XWPFDocument document) {
     return document.getStyles() == null || id == null ? null : document.getStyles().getStyle(id);
   }
 
+  /** A damaged file can name a list it doesn't define. */
   private boolean isBulleted(BigInteger list, int depth) {
     XWPFNumbering numbering = document.getNumbering();
-    XWPFNum number = numbering == null ? null : numbering.getNum(list);
-    return number != null
-        && numbering
-            .getAbstractNum(number.getCTNum().getAbstractNumId().getVal())
-            .getCTAbstractNum()
-            .getLvlList()
-            .stream()
-            .filter(level -> level.getIlvl().intValue() == depth && level.isSetNumFmt())
-            .anyMatch(level -> level.getNumFmt().getVal() == STNumberFormat.BULLET);
+    return Optional.ofNullable(numbering)
+        .map(lists -> lists.getNum(list))
+        .map(number -> number.getCTNum().getAbstractNumId())
+        .map(definition -> numbering.getAbstractNum(definition.getVal()))
+        .map(definition -> definition.getCTAbstractNum().getLvlList())
+        .orElse(List.of())
+        .stream()
+        .filter(level -> level.getIlvl().intValue() == depth && level.isSetNumFmt())
+        .anyMatch(level -> level.getNumFmt().getVal() == STNumberFormat.BULLET);
   }
 }

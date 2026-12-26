@@ -2,9 +2,9 @@ package org.openmetadata.service.authoring;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+import static org.openmetadata.service.jdbi3.ConversationRepository.MAX_MESSAGE_LENGTH;
 
 import java.util.List;
-import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.feed.CreateConversation;
@@ -79,15 +79,24 @@ public class AccessRequests {
     CreateConversation request =
         new CreateConversation()
             .withAbout(new EntityLink(entityType, entity.getFullyQualifiedName()).getLinkString())
-            .withMessage(mention(deciders) + " " + reason);
+            .withMessage(mention(deciders, MAX_MESSAGE_LENGTH - reason.length()) + reason);
     WebsocketNotificationHandler.notifyMentioned(
         Entity.getConversationRepository().createUnchecked(asker, request));
   }
 
-  private static String mention(List<EntityReference> deciders) {
-    return deciders.stream()
-        .map(decider -> new EntityLink(decider.getType(), decider.getFullyQualifiedName()))
-        .map(EntityLink::getLinkString)
-        .collect(Collectors.joining(" "));
+  /**
+   * Mentions as many as fit. A message refused for its length would lose the request, and would
+   * tell the asker that the entity exists.
+   */
+  static String mention(List<EntityReference> deciders, int room) {
+    StringBuilder mentions = new StringBuilder();
+    for (EntityReference decider : deciders) {
+      String mention =
+          new EntityLink(decider.getType(), decider.getFullyQualifiedName()).getLinkString() + " ";
+      if (mentions.length() + mention.length() <= room) {
+        mentions.append(mention);
+      }
+    }
+    return mentions.toString();
   }
 }
