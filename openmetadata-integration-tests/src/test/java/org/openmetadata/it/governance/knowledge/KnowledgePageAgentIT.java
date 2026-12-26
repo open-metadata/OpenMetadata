@@ -163,6 +163,19 @@ class KnowledgePageAgentIT {
   }
 
   @Test
+  void readersDoNotSeeTheAnswerOfAnAgentThatReadADraftDiscardedSince(TestNamespace ns)
+      throws Exception {
+    InlineReview comment = comment(admin);
+    saveDraft("Refunds take five days. Not on holidays.");
+    LLMClientHolder.setForTesting(new ScriptedModel(SUGGESTED, this::discardDraft));
+
+    askAgent(admin, comment);
+
+    assertEquals(2, admin.get(path(), List.class).size());
+    assertEquals(1, reader(ns).get(path(), List.class).size());
+  }
+
+  @Test
   void whatTheAgentSaysAboutAWholeDraftIsKeptButNotShownToReaders(TestNamespace ns)
       throws Exception {
     LLMClientHolder.setForTesting(new ScriptedModel(REVIEWED));
@@ -294,6 +307,10 @@ class KnowledgePageAgentIT {
         admin.rawPost(draftPath() + "/publish", new PublishContentDraft().withRevision(revision))) {
       assertEquals(OK, published.getStatus(), published.readEntity(String.class));
     }
+  }
+
+  private void discardDraft() {
+    admin.rawDelete(draftPath()).close();
   }
 
   private String draftPath() {

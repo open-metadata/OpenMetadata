@@ -171,6 +171,7 @@ export const useCursorPagedList = <T>(
     } catch (error) {
       if (!isStale()) {
         setIsLoading(false);
+        setHasFailed(items.length === 0);
         showErrorToast(error as AxiosError);
       }
 

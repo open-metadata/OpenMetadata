@@ -284,9 +284,6 @@ const ContextCenterDashboardPage: FC = () => {
       queryClient.invalidateQueries({
         queryKey: CONTEXT_CENTER_DOCUMENTS_COUNT_QUERY_KEY,
       });
-      queryClient.invalidateQueries({
-        queryKey: CONTEXT_CENTER_MENU_DOCUMENTS_QUERY_KEY,
-      });
       setDocuments((prev) => [...newFiles, ...prev]);
       setDocumentsCount((prev) => prev + newFiles.length);
     },
