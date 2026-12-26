@@ -375,13 +375,13 @@ public class OpenSearchDataInsightAggregatorManager implements DataInsightAggreg
       List<FieldValue> teamValues =
           teamArray.stream().map(FieldValue::of).collect(Collectors.toList());
 
+      String teamField =
+          DataInsightChartRepository.USES_OWNER_FIELD_FOR_TEAM_FILTER.contains(
+                  dataInsightChartName.value())
+              ? DataInsightChartRepository.DATA_OWNER
+              : DataInsightChartRepository.DATA_TEAM;
       Query teamQuery =
-          Query.of(
-              q ->
-                  q.terms(
-                      t ->
-                          t.field(DataInsightChartRepository.DATA_TEAM)
-                              .terms(tv -> tv.value(teamValues))));
+          Query.of(q -> q.terms(t -> t.field(teamField).terms(tv -> tv.value(teamValues))));
       boolQueryBuilder.must(teamQuery);
     }
 
