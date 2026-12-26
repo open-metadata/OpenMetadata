@@ -569,3 +569,24 @@ def test_row_count_error_rolls_back_and_recovers(validator_class):
         physical.metadata.create_all(engine)
         session.execute(physical.insert(), {"amount": 1})
         assert validator._run_row_count() == 1
+
+
+def test_nested_column_is_quoted_in_physical_table_rule():
+    from databricks.sqlalchemy.base import DatabricksDialect
+    from sqlalchemy import Column, MetaData, Table
+
+    from metadata.profiler.processor.runner import QueryRunner
+
+    physical = Table("users", MetaData(), Column("address"))
+    session = Mock()
+    session.connection.return_value.dialect = DatabricksDialect()
+    session.connection.return_value.get_execution_options.return_value = {}
+    validator = TestCompileSqlExpressionSandbox._validator(
+        SQAValidator, "SELECT {{ column_name }} FROM {{ table_name }}"
+    )
+    validator.runner = QueryRunner(session, None, physical)
+    validator.test_case.entityLink.root = "<#E::table::service.db.schema.users::columns::address.postal code>"
+
+    sql, _ = validator.compile_sql_expression(validator.get_column_name(), validator.get_table_name())
+
+    assert sql == "SELECT `address`.`postal code` FROM users"

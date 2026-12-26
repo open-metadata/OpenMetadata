@@ -255,6 +255,7 @@ class TestSQARowSamplerMixin:
         mock_runner = MagicMock()
         mock_col = MagicMock()
         mock_col.name = "test_col"
+        mock_col.info = {}
         mock_inspect = MagicMock()
         mock_inspect.c = [mock_col]
 
@@ -287,6 +288,7 @@ class TestSQARowSamplerMixin:
         mock_runner = MagicMock()
         mock_col = MagicMock()
         mock_col.name = "test_col"
+        mock_col.info = {}
         mock_inspect = MagicMock()
         mock_inspect.c = [mock_col]
 
@@ -318,6 +320,7 @@ class TestSQARowSamplerMixin:
         mock_runner = MagicMock()
         mock_col = MagicMock()
         mock_col.name = "id"
+        mock_col.info = {}
         mock_inspect = MagicMock()
         mock_inspect.c = [mock_col]
 

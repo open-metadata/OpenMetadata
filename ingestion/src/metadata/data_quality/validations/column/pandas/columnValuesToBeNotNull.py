@@ -172,7 +172,8 @@ class ColumnValuesToBeNotNullValidator(
         return self._compute_row_count(self.runner, column)
 
     def filter(self):
-        return f"{self.get_column().name}.isnull()"
+        column = self.get_column()
+        return lambda df: df[column.name].isnull()
 
     def fetch_failed_rows_sample(self):
         cols, rows = self._get_failed_rows_sample()

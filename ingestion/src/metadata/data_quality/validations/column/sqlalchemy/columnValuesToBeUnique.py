@@ -16,7 +16,7 @@ Validator for column values to be unique test case
 import logging
 from typing import cast
 
-from sqlalchemy import Column, case, func, inspect, select
+from sqlalchemy import Column, case, func, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from metadata.data_quality.validations.base_test_handler import (
@@ -149,10 +149,8 @@ class ColumnValuesToBeUniqueValidator(
         Returns:
             List[DimensionResult]: Top N dimensions plus "Others" with accurate unique count
         """
-        if hasattr(self.runner.dataset, "__table__"):
-            table = self.runner.dataset.__table__
-        else:
-            table = self.runner.dataset
+        dataset = self.runner.dataset
+        table = getattr(dataset, "__table__", dataset)
 
         dialect = self.runner._session.get_bind().dialect.name
 
@@ -210,10 +208,7 @@ class ColumnValuesToBeUniqueValidator(
 
     def filter(self):
         self.runner = cast(QueryRunner, self.runner)  # noqa: TC006
-        col = self.get_column_from_list(
-            self.test_case.entityLink.root,
-            inspect(self.runner.dataset).c,
-        )
+        col = cast("Column", self.get_column())
         filters = [
             (
                 col,

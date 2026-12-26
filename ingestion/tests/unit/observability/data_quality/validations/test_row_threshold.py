@@ -44,6 +44,7 @@ from metadata.generated.schema.tests.basic import TestCaseStatus
 from metadata.generated.schema.tests.testCase import TestCase, TestCaseParameterValue
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.profiler.metrics.registry import Metrics
+from metadata.profiler.processor.runner import QueryRunner
 
 EXECUTION_DATE = datetime.strptime("2021-07-03", "%Y-%m-%d")
 ENTITY_LINK = "<#E::table::service.db.users::columns::nickname>"
@@ -69,8 +70,8 @@ def build_validator(validator_class, parameter_values, compute_passed_failed_row
     A set validator parses its values in the column's declared type, so the runner declares the
     table; nothing is ever queried.
     """
-    runner = MagicMock()
-    runner.dataset = Table("users", MetaData(), Column("nickname", String), Column("age", Integer))
+    table = Table("users", MetaData(), Column("nickname", String), Column("age", Integer))
+    runner = QueryRunner(session=MagicMock(), dataset=table, raw_dataset=table)
     return validator_class(runner, build_test_case(parameter_values, compute_passed_failed_row_count), EXECUTION_DATE)
 
 

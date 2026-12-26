@@ -16,8 +16,6 @@ SQA validator for column value to be at expected location test case
 from collections.abc import Iterator
 from typing import cast
 
-from sqlalchemy import Column, inspect
-
 from metadata.data_quality.validations.column.base.columnValuesToBeAtExpectedLocation import (
     BaseColumnValuesToBeAtExpectedLocationValidator,
 )
@@ -36,11 +34,9 @@ class ColumnValuesToBeAtExpectedLocationValidator(BaseColumnValuesToBeAtExpected
     def _fetch_data(self, columns: list[str]) -> Iterator:
         """Fetch data from the runner object"""
         self.runner = cast(QueryRunner, self.runner)  # noqa: TC006
-        inspection = inspect(self.runner.dataset)
-        table_columns: list[Column] = inspection.c if inspection is not None else []
-        cols = [col for col in table_columns if col.name in columns]
-        for col in cols:
-            col.key = col.name
-
-        for row in self.runner.yield_from_sample(*cols):
-            yield row._mapping
+        reference = self._reference_name
+        names = list(dict.fromkeys(columns))
+        selected = [self.get_column() if name == reference else self.get_column(name) for name in names]
+        # SQL aliases are local to the sample. The location check indexes by the configured names.
+        for row in self.runner.yield_from_sample(*selected):
+            yield dict(zip(names, row, strict=True))

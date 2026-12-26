@@ -12,5 +12,6 @@ ServiceSpec = DefaultDatabaseSpec(
     lineage_source_class=AthenaLineageSource,
     usage_source_class=AthenaUsageSource,
     profiler_class=AthenaProfilerInterface,
+    test_suite_class="metadata.data_quality.interface.sqlalchemy.athena.test_suite_interface.AthenaTestSuiteInterface",
     connection_class=AthenaConnection,  # pyright: ignore[reportArgumentType]
 )

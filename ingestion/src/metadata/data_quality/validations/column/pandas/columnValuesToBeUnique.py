@@ -199,10 +199,11 @@ class ColumnValuesToBeUniqueValidator(
         return dimension_results
 
     def filter(self):
-        vcs = [df[self.get_column().name].value_counts() for df in self.runner]
+        column = self.get_column()
+        vcs = [df[column.name].value_counts() for df in self.runner]
         sums = sum(vcs)
         non_unique = sums[sums > 1].index.tolist()
-        return f"{self.get_column().name}.isin({non_unique})"
+        return lambda df: df[column.name].isin(non_unique)
 
     def fetch_failed_rows_sample(self):
         cols, rows = self._get_failed_rows_sample()

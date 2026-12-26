@@ -16,7 +16,6 @@ for the profiler
 from sqlalchemy import inspect, or_, text
 
 from metadata.profiler.orm.registry import FLOAT_SET
-from metadata.profiler.processor.handle_partition import RANDOM_LABEL
 from metadata.sampler.sqlalchemy.sampler import SQASampler
 
 
@@ -35,7 +34,7 @@ class TrinoSampler(SQASampler):
         super().__init__(*args, **kwargs)
 
     def _base_sample_query(self, selectable, column, label=None):
-        sqa_columns = [col for col in inspect(self.raw_dataset).c if col.name != RANDOM_LABEL]
+        sqa_columns = inspect(self.raw_dataset, raiseerr=True).c
         entity = selectable if column is None else column
         with self.get_client() as client:
             # Column names are reflected from the source, so they are untrusted.
