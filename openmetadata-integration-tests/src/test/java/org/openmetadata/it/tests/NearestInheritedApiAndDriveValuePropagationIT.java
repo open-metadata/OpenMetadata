@@ -359,6 +359,54 @@ public class NearestInheritedApiAndDriveValuePropagationIT {
         "the reconcile of the service finished without being sent to the retry queue");
   }
 
+  @Test
+  void aDeletedSpreadsheetKeepsTheDomainOfItsDeletedDirectoryAfterAServiceDomainChange(
+      final TestNamespace ns) throws Exception {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final DriveService service =
+        ns.trackRoot(Entity.DRIVE_SERVICE, DriveServiceTestFactory.createGoogleDrive(ns, "drive"));
+    final Domain directoryDomain = createDomain(client, ns, "deleted_dir_domain");
+    final Domain serviceDomain = createDomain(client, ns, "deleted_dir_service_domain");
+    final Directory directory =
+        client
+            .directories()
+            .create(
+                new CreateDirectory()
+                    .withName("owned")
+                    .withService(service.getFullyQualifiedName())
+                    .withDomains(List.of(directoryDomain.getFullyQualifiedName())));
+    final Spreadsheet spreadsheet =
+        client
+            .spreadsheets()
+            .create(
+                new CreateSpreadsheet()
+                    .withName("removed_sheet")
+                    .withService(service.getFullyQualifiedName())
+                    .withParent(directory.getEntityReference()));
+    final Spreadsheet atServiceRoot =
+        client
+            .spreadsheets()
+            .create(
+                new CreateSpreadsheet()
+                    .withName("root_sheet")
+                    .withService(service.getFullyQualifiedName()));
+    client.directories().delete(directory.getId().toString(), Map.of("recursive", "true"));
+
+    final String serviceId = service.getId().toString();
+    client
+        .driveServices()
+        .update(
+            serviceId,
+            client
+                .driveServices()
+                .get(serviceId, DOMAINS)
+                .withDomains(List.of(serviceDomain.getEntityReference())));
+
+    awaitEntry(Entity.SPREADSHEET, atServiceRoot.getId(), DOMAINS, ids(serviceDomain));
+    awaitEntry(Entity.DIRECTORY, directory.getId(), DOMAINS, ids(directoryDomain));
+    assertEntryStays(Entity.SPREADSHEET, spreadsheet.getId(), DOMAINS, ids(directoryDomain));
+  }
+
   /** The search retry rows of one entity; the queue API cannot filter by entity. */
   private static int queuedRetries(final String entityId, final String entityFqn) {
     return TestSuiteBootstrap.getJdbi()
