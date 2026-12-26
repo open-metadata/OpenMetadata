@@ -59,10 +59,12 @@ final class ODCSFreshness {
 
   static boolean isSameFrequency(RefreshFrequency first, RefreshFrequency second) {
     return Objects.equals(first.getInterval(), second.getInterval())
-        && first.getUnit() == second.getUnit();
+        && Objects.equals(first.getUnit(), second.getUnit());
   }
 
   static String describe(RefreshFrequency frequency) {
-    return String.format("%d %s(s)", frequency.getInterval(), frequency.getUnit().value());
+    return frequency.getUnit() == null
+        ? String.format("%d", frequency.getInterval())
+        : String.format("%d %s(s)", frequency.getInterval(), frequency.getUnit().value());
   }
 }

@@ -51,6 +51,19 @@ class ODCSSlaMapperTest {
     assertEquals("UPDATED_AT", sla.getColumnName());
   }
 
+  @Test
+  void freshnessWithoutUnitBecomesRefreshFrequencyWithNullUnit() {
+    ODCSImportIssues issues = new ODCSImportIssues();
+
+    ContractSLA sla =
+        ODCSSlaMapper.toContractSla(
+            List.of(new ODCSSlaProperty().withProperty("freshness").withValue("2")), issues);
+
+    assertEquals(2, sla.getRefreshFrequency().getInterval());
+    assertNull(sla.getRefreshFrequency().getUnit());
+    assertTrue(issues.toList().isEmpty());
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {"minute", "minutes", "mins", "m", " MINUTES "})
   void minuteFreshnessRetainsItsValueAndColumn(String unit) {
