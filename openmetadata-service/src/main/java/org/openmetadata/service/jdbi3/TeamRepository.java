@@ -857,13 +857,53 @@ public class TeamRepository extends EntityRepository<Team> {
   }
 
   @Override
+  protected DeleteLifecycle beginDeleteLifecycle(
+      Team entity, String deletedBy, boolean hardDelete) {
+    DeleteLifecycle parentLifecycle = super.beginDeleteLifecycle(entity, deletedBy, hardDelete);
+    // Evict the cached `owners` snapshot on every asset this team owns. Runs before the OWNS edges
+    // are removed by cleanup()/deleteAll (hard) or the team is marked soft-deleted, while the rows
+    // still exist. Without it a deleted team keeps showing as an owner — and keeps granting
+    // owner-level access on single-entity NON_DELETED reads — until the entity TTL. Each child team
+    // deleted through the cascade fans out itself. See EntityRepository#getOwners. The list is
+    // captured here and re-evicted in close() — after the delete commits — to close the window a
+    // racing reader has to repopulate the cache from the still-visible row after the 500 ms
+    // EntityCacheRepair fires, which matters on a recursive team delete that outlasts the repair.
+    List<CollectionDAO.EntityRelationshipRecord> ownedAssets =
+        EntityRepository.invalidateCacheForReferencersOf(
+            daoCollection, entity.getId(), Entity.TEAM, Relationship.OWNS);
+    return () -> {
+      try (parentLifecycle) {
+        // Team has no delete-lifecycle close work of its own; the parent closes first then the
+        // captured owned-asset caches are re-evicted after the delete commits.
+      } finally {
+        EntityRepository.invalidateCachesForReferencedEntities(ownedAssets);
+      }
+    };
+  }
+
+  @Override
   protected void postUpdate(Team original, Team updated) {
     super.postUpdate(original, updated);
     // The resolved graph stores each team's name, which is what inAnyTeam() and matchTeam() match
     // on. The updater invalidates for membership, roles, policies and ancestry; a rename does not
     // pass through it.
-    if (!Objects.equals(original.getName(), updated.getName())) {
+    boolean nameChanged = !Objects.equals(original.getName(), updated.getName());
+    if (nameChanged) {
       SubjectCache.invalidateAll();
+    }
+    // A name/displayName change rewrites the owner reference embedded in every owned asset's
+    // cached `owners` snapshot. Fan out so the next read rebuilds with the new values instead of
+    // serving the frozen snapshot (old team FQN/displayName) until the entity TTL. The OWNS edges
+    // reference the team by id, and invalidations are deferred to post-commit when a flush scope
+    // is open. The incremental-change check covers a name or displayName undo within the session
+    // consolidation window: revert() rebases `original` to the pre-session value, so the `original`
+    // vs `updated` comparison alone misses the intermediate edit and leaves assets that read it
+    // serving the stale value until TTL. See EntityRepository#getOwners.
+    if (nameChanged
+        || !Objects.equals(original.getDisplayName(), updated.getDisplayName())
+        || EntityRepository.hasDisplayNameOrNameChange(updated.getIncrementalChangeDescription())) {
+      EntityRepository.invalidateCacheForReferencersOf(
+          daoCollection, updated.getId(), Entity.TEAM, Relationship.OWNS);
     }
   }
 

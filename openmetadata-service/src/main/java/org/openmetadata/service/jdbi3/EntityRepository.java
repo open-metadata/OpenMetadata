@@ -4534,6 +4534,127 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   /**
+   * Fan out cache invalidation to every entity that references {@code fromId} on the FROM side of
+   * {@code relationship}. Mirrors {@code DomainRepository.invalidateDomainReferencers} and {@link
+   * #invalidateCacheForTaggedEntities}: when an owner (User/Team, FROM of {@link Relationship#OWNS})
+   * or a Domain (FROM of {@link Relationship#HAS}) is renamed, soft-deleted or hard-deleted, the
+   * {@code owners}/{@code domains} snapshots cached on the owned entities freeze the pre-change
+   * reference and keep being served on the NON_DELETED cache-hit path — including references to a
+   * deleted owner — diverging from the DB path which filters deleted referencers. This evicts
+   * those snapshots so the next read rebuilds from the DB.
+   *
+   * <p>{@code fromId}/{@code fromEntity} identify the relationship's FROM endpoint (the owner/domain
+   * that changed); the owned assets live on the TO side and are enumerated with {@code findTo}.
+   * Each one is routed through {@link #invalidateCacheForEntity}, which drops the entity hash, the
+   * read bundle, and the {@code owners}/{@code domains} relationship fields together, so the
+   * invariant backing {@link #getOwners} ("cache stores non-deleted data") is restored.
+   *
+   * <p>Hard delete removes the relationship rows in {@code cleanup} (via {@code deleteAll}); this
+   * must run <em>before</em> that, while the rows still exist. {@code beginDeleteLifecycle} is the
+   * safe hook — it opens before any row removal, for both soft and hard delete. The asset
+   * invalidations are deferred by {@link #deferOrInvalidateRedisL2} when a flush deferral scope is
+   * open (a pooled connection is held), so they never fire inline inside the transaction; they run
+   * post-commit on the request thread. Note that {@code USER}/{@code DOMAIN} sit in {@link
+   * #UNCACHED_ENTITY_TYPES}, so {@code deferOrInvalidateRedisL2} short-circuits for the changed
+   * owner's own entity — this fan-out targets the owned assets (cacheable types), so it is unaffected
+   * by that gate.
+   *
+   * <p>Returns the captured referencers so a delete hook can call {@link
+   * #invalidateCachesForReferencedEntities} again from {@code DeleteLifecycle.close()} — the close
+   * runs after the row-removal transaction commits, so a second eviction there drops any stale
+   * snapshot a concurrent reader reloaded from the still-visible row during the delete window.
+   * Without that second pass a delete that outlasts the fixed {@link
+   * EntityCacheRepair#REPAIR_DELAY_MS} (e.g. a recursive team delete) can leave a stale reference
+   * cached until the entity TTL; the rename/{@code postUpdate} path discards the return value
+   * because its first eviction is already deferred to its {@code flushInOneTransaction} drain,
+   * which runs post-commit.
+   *
+   * @param collectionDAO the caller-supplied {@link CollectionDAO} (the repository's own
+   *     {@code daoCollection}); avoids a static singleton lookup inside this method
+   */
+  public static List<CoreRelationshipDAOs.EntityRelationshipRecord> invalidateCacheForReferencersOf(
+      CollectionDAO collectionDAO, UUID fromId, String fromEntity, Relationship relationship) {
+    List<CoreRelationshipDAOs.EntityRelationshipRecord> referencers = List.of();
+    // Capture referencers while the relationship rows still exist, then route each one through
+    // {@link #invalidateCacheForEntity}. {@link #invalidateCacheForReferencedEntity} also
+    // schedules a delayed {@link EntityCacheRepair} pass that re-evicts any reader that
+    // re-populated the cache from the still-visible DB row during the delete window.
+    if (collectionDAO != null && fromId != null && fromEntity != null && relationship != null) {
+      referencers = fanOutReferencerCaches(collectionDAO, fromId, fromEntity, relationship);
+    }
+    return referencers;
+  }
+
+  private static List<CoreRelationshipDAOs.EntityRelationshipRecord> fanOutReferencerCaches(
+      CollectionDAO collectionDAO, UUID fromId, String fromEntity, Relationship relationship) {
+    List<CoreRelationshipDAOs.EntityRelationshipRecord> referencers = List.of();
+    try {
+      referencers =
+          collectionDAO.relationshipDAO().findTo(fromId, fromEntity, relationship.ordinal());
+      invalidateCachesForReferencedEntities(referencers);
+      if (!referencers.isEmpty()) {
+        LOG.debug(
+            "Fanned out cache invalidation to {} referencer(s) of {} {} ({})",
+            referencers.size(),
+            fromEntity,
+            fromId,
+            relationship);
+      }
+    } catch (RuntimeException e) {
+      LOG.warn(
+          "Failed to fan out cache invalidation for referencers of {} {} ({})",
+          fromEntity,
+          fromId,
+          relationship,
+          e);
+    }
+    return referencers;
+  }
+
+  /**
+   * Re-run the per-referencer cache eviction over a list captured by {@link
+   * #invalidateCacheForReferencersOf}. Used from {@code DeleteLifecycle.close()} to evict again
+   * <em>after</em> the delete transaction commits — a reader that slipped in after the first
+   * eviction (or after the fixed-delay {@link EntityCacheRepair} backstop fired) could have
+   * re-populated the cache from the still-visible DB row; clearing once more, now that the DB no
+   * longer returns the deleted owner/domain, guarantees the next read rebuilds from fresh state.
+   * Mirrors the post-commit re-{@code invalidate(entityInterface)} in {@link #cleanup(String,
+   * EntityInterface)}.
+   */
+  public static void invalidateCachesForReferencedEntities(
+      List<CoreRelationshipDAOs.EntityRelationshipRecord> referencers) {
+    if (referencers != null && !referencers.isEmpty()) {
+      for (CoreRelationshipDAOs.EntityRelationshipRecord record : referencers) {
+        invalidateCacheForReferencedEntity(record);
+      }
+    }
+  }
+
+  /**
+   * True when {@code changeDescription} records a {@code displayName} or {@code name} change. {@code
+   * postUpdate} receives {@code original} rebased onto the pre-session version by session
+   * consolidation ({@code revert()}), so when the same actor patches one of these fields from A to
+   * B and back to A within the consolidation window, a guard comparing {@code original} vs {@code
+   * updated} sees no difference and skips the fan-out — even though an asset read between the edits
+   * cached the intermediate B and stays serving it until the entity TTL. The {@code
+   * incrementalChangeDescription} (captured before the revert) still carries the per-request
+   * change, so a guard that also checks it via this helper closes that window. Mirrors the {@code
+   * wasRenamedInSession} consolidation-aware check on {@link EntityUpdater}.
+   */
+  public static boolean hasDisplayNameOrNameChange(final ChangeDescription changeDescription) {
+    return changeDescription != null
+        && Stream.of(
+                listOrEmpty(changeDescription.getFieldsAdded()),
+                listOrEmpty(changeDescription.getFieldsUpdated()),
+                listOrEmpty(changeDescription.getFieldsDeleted()))
+            .flatMap(List::stream)
+            .anyMatch(
+                fc ->
+                    FIELD_DISPLAY_NAME.equals(fc.getName())
+                        || Entity.FIELD_NAME.equals(fc.getName()));
+  }
+
+  /**
    * Drop cached entity JSON, bundle, and relationship caches for every entity that carries the
    * given tag FQN. The {@code tag_usage} table only stores {@code targetFQNHash}, so we cannot
    * cheaply derive (type, id, fqn) from it; we lean on the search index instead — the same source
