@@ -18,7 +18,9 @@ import {
   KnowledgePage,
   PageType,
 } from '../../../../interface/knowledge-center.interface';
+import { ContextFile } from '../../../../generated/entity/data/contextFile';
 import { serveShellChrome } from '../../../../test/browser/app-mode/appMode';
+import { makeContextFile } from '../../../../test/browser/fixtures/contextFiles';
 import {
   makeArticle,
   servePages,
@@ -49,14 +51,22 @@ const emptyList = () => page.getByTestId('empty-list');
 const row = ({ id }: KnowledgePage) =>
   page.getByTestId(`archived-article-${id}`);
 
-const openArchive = async (pages: KnowledgePage[], persona = ADMIN) => {
+const openArchive = async (
+  pages: KnowledgePage[],
+  persona = ADMIN,
+  files: ContextFile[] = []
+) => {
   serveShellChrome();
   servePersona(persona as Persona);
   const server = servePages(pages);
   worker.use(
     http.get('/api/v1/users/:id', () => HttpResponse.json(persona.user)),
-    http.get('/api/v1/contextCenter/drive/:kind', () =>
-      HttpResponse.json(EMPTY_LIST)
+    http.get('/api/v1/contextCenter/drive/:kind', ({ params }) =>
+      HttpResponse.json(
+        params.kind === 'files'
+          ? { data: files, paging: { total: files.length } }
+          : EMPTY_LIST
+      )
     )
   );
   await renderAiApp('/context-center/archive', persona.user);
@@ -84,6 +94,22 @@ describe('Archived articles', suiteTimeout(120_000), () => {
     await expect.element(row(OLD_RULES)).not.toBeInTheDocument();
     await expect.element(row(OLD_RATES)).toBeVisible();
     expect(server.current(OLD_RULES.id)?.deleted).toBe(false);
+  });
+
+  test('switches between archived articles and documents', async () => {
+    const file = makeContextFile(1, { deleted: true });
+    await openArchive([OLD_RULES], ADMIN, [file]);
+    const kinds = page.getByTestId('archive-kinds');
+    await userEvent.click(kinds.getByRole('tab', { name: 'Documents' }));
+
+    await expect
+      .element(page.getByTestId(`archive-row-${file.id}`))
+      .toBeVisible();
+    await expect.element(archive()).not.toBeInTheDocument();
+
+    await userEvent.click(kinds.getByRole('tab', { name: 'Articles' }));
+
+    await expect.element(row(OLD_RULES)).toBeVisible();
   });
 
   test('picked articles are deleted for good only after asking', async () => {

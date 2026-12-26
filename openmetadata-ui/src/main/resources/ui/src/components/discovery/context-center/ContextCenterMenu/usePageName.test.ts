@@ -46,6 +46,15 @@ describe('usePageName', () => {
     expect(result.current).toBe('Renamed elsewhere');
   });
 
+  it('keeps the typed title when another page without a title is in the menu', () => {
+    const open = renderHook(() => usePageName(page('refunds', 'Refunds')));
+    typeTitle('refunds', 'Refund rules');
+
+    renderHook(() => usePageName(page('limits')));
+
+    expect(open.result.current).toBe('Refund rules');
+  });
+
   it('calls an article without a title untitled', () => {
     const { result } = renderHook(() => usePageName(page('refunds', '')));
 

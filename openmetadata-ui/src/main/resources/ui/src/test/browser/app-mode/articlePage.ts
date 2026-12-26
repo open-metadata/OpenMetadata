@@ -13,7 +13,7 @@
 
 import { http, HttpResponse } from 'msw';
 import { expect } from 'vitest';
-import { page, userEvent } from 'vitest/browser';
+import { Locator, page, userEvent } from 'vitest/browser';
 import { InlineReview } from '../../../generated/entity/feed/inlineReview';
 import { KnowledgePage } from '../../../interface/knowledge-center.interface';
 import { servePickers } from '../entity-matrix/entityMatrix';
@@ -130,4 +130,11 @@ export const typeInArticle = async (text: string) => {
   await userEvent.click(articleBody());
   await moveCursor('{End}');
   await userEvent.keyboard(text);
+};
+
+/** Both clicks come before anything the first one asked for is back. */
+export const clickTwice = (target: Locator) => {
+  const element = target.element() as HTMLElement;
+  element.click();
+  element.click();
 };

@@ -5644,7 +5644,6 @@
     "delete-message-question-mark": "Удалить сообщение?",
     "delete-metric-children-message": "Все дочерние метрики под «{{metricName}}» также будут {{deleteType}} удалены.",
     "delete-metrics-warning": "Выбранные метрики вместе с дочерними метриками будут удалены с возможностью восстановления. Такие метрики можно восстановить позже.",
-    "delete-named-question": "Удалить «{{name}}»?",
     "delete-persona-context-rule-confirmation": "Удалить это правило контекста ИИ?",
     "delete-scim-token": "Удалить токен SCIM",
     "delete-team-message": "Все команды под «{{teamName}}» также будут {{deleteType}} удалены.",

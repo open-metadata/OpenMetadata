@@ -23,7 +23,7 @@ import {
 } from '@openmetadata/ui-core-components/icons';
 import type { Editor } from '@tiptap/core';
 import classNames from 'classnames';
-import { FC, RefObject, useCallback, useRef, useState } from 'react';
+import { FC, RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ARTICLE_STYLES, BLOCK_MENU_STYLES } from './ArticlePage.styles';
 import { TURN_INTO } from './blocks.constants';
@@ -33,7 +33,7 @@ import {
   BlockType,
   deleteBlock,
   duplicateBlock,
-  getBlock,
+  getBlockFrom,
   getBlockType,
   getBlockWords,
   isTextBlock,
@@ -43,7 +43,7 @@ import {
 import { ComposeKind } from './ArticlePage.types';
 import { TextRange } from './reviewAnchor.utils';
 import { useReviewAgent } from './useReviewAgent';
-import { useCloseOutside } from './useCloseOutside';
+import { useActionsMenu } from './useActionsMenu';
 import { useBlockHandle } from './useBlockHandle';
 
 interface BlockHandleProps {
@@ -62,21 +62,24 @@ const BlockHandle: FC<BlockHandleProps> = ({
   const { t } = useTranslation();
   const { place, isPointed, moveTo } = useBlockHandle(editor, documentRef);
   const agent = useReviewAgent();
-  const [isOpen, setIsOpen] = useState(false);
-  const handleRef = useRef<HTMLDivElement>(null);
+  const { isOpen, close, containerRef, buttonProps, menuProps } =
+    useActionsMenu();
 
-  const close = useCallback(() => setIsOpen(false), []);
-  useCloseOutside(handleRef, isOpen, close);
-
-  const block = place && getBlock(editor.state.doc, place.from + 1);
+  const block = place && getBlockFrom(editor.state.doc, place.from);
   if (!place || !block) {
     return null;
   }
 
   const run = (action: (target: Block) => void) => () => {
     action(block);
-    setIsOpen(false);
+    close();
   };
+  /** The menu held the focus, which goes on in the text. */
+  const change = (action: (target: Block) => void) =>
+    run((target) => {
+      action(target);
+      editor.view.focus();
+    });
   const move = (by: -1 | 1) => () => moveTo(moveBlock(editor, block, by));
   const compose = (kind: ComposeKind) =>
     run((target) => {
@@ -96,7 +99,7 @@ const BlockHandle: FC<BlockHandleProps> = ({
         'tw:transition-opacity tw:duration-[120ms] tw:focus-within:opacity-100 tw:hover:opacity-100',
         isOpen || isPointed ? 'tw:z-20 tw:opacity-100' : 'tw:opacity-0'
       )}
-      ref={handleRef}
+      ref={containerRef}
       style={{ top: place.top }} // style-guard-allow: beside the block under the pointer
     >
       <button
@@ -107,30 +110,21 @@ const BlockHandle: FC<BlockHandleProps> = ({
         <ArticleAdd size={18} />
       </button>
       <button
-        aria-expanded={isOpen}
-        aria-haspopup="menu"
+        {...buttonProps}
         aria-label={t('label.block-action-plural')}
         className={
           isOpen
             ? BLOCK_MENU_STYLES.handleButtonOn
             : BLOCK_MENU_STYLES.handleButton
         }
-        type="button"
-        onClick={() => setIsOpen(!isOpen)}>
+        type="button">
         <ArticleGrip size={18} />
       </button>
       {isOpen && (
         <div
+          {...menuProps}
           aria-label={t('label.block-action-plural')}
-          className={`${ARTICLE_STYLES.menu} ${BLOCK_MENU_STYLES.actions}`}
-          role="menu"
-          tabIndex={-1}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape') {
-              event.stopPropagation();
-              setIsOpen(false);
-            }
-          }}>
+          className={`${ARTICLE_STYLES.menu} ${BLOCK_MENU_STYLES.actions}`}>
           {isTextBlock(block) && (
             <>
               <div className={BLOCK_MENU_STYLES.turnInto}>
@@ -177,7 +171,7 @@ const BlockHandle: FC<BlockHandleProps> = ({
             className={BLOCK_MENU_STYLES.item}
             role="menuitem"
             type="button"
-            onClick={run((target) => duplicateBlock(editor, target))}>
+            onClick={change((target) => duplicateBlock(editor, target))}>
             <ArticleDuplicate size={17} />
             {t('label.duplicate')}
           </button>
@@ -201,7 +195,7 @@ const BlockHandle: FC<BlockHandleProps> = ({
             className={BLOCK_MENU_STYLES.item}
             role="menuitem"
             type="button"
-            onClick={run((target) => deleteBlock(editor, target))}>
+            onClick={change((target) => deleteBlock(editor, target))}>
             <ArticleDelete size={17} />
             {t('label.delete')}
           </button>

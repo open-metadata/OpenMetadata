@@ -5644,7 +5644,6 @@
     "delete-message-question-mark": "Bericht verwijderen?",
     "delete-metric-children-message": "De onderliggende metrics onder \"{{metricName}}\" worden ook {{deleteType}} verwijderd.",
     "delete-metrics-warning": "Hiermee worden de geselecteerde metrics samen met hun onderliggende metrics tijdelijk verwijderd. Tijdelijk verwijderde metrics kunnen later worden hersteld.",
-    "delete-named-question": "“{{name}}” verwijderen?",
     "delete-persona-context-rule-confirmation": "Deze AI-contextregel verwijderen?",
     "delete-scim-token": "SCIM-token verwijderen",
     "delete-team-message": "De teams onder \"{{teamName}}\" zullen ook permanent {{deleteType}} worden verwijderd.",

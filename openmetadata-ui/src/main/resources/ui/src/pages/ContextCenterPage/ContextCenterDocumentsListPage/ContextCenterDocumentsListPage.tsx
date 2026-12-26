@@ -78,11 +78,10 @@ const useDocumentPermissions = () => {
   const knowledge =
     permissions?.[ResourceEntity.KNOWLEDGE_PAGE] ?? DEFAULT_ENTITY_PERMISSION;
 
-  return {
-    canCreate: knowledge.Create,
-    canDelete: knowledge.Delete,
-    canEdit: getDerivedPermissionFlags(knowledge).canEditAll,
-  };
+  const { canCreate, canDelete, canEditAll } =
+    getDerivedPermissionFlags(knowledge);
+
+  return { canCreate, canDelete, canEdit: canEditAll };
 };
 
 const DocumentsList: FC = () => {

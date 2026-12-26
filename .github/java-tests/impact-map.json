@@ -1428,12 +1428,16 @@
         "openmetadata-spec/src/main/resources/json/schema/type/contentDraft.json",
         "openmetadata-spec/src/main/resources/json/schema/entity/feed/inlineReview.json",
         "openmetadata-spec/src/main/resources/json/schema/api/feed/*InlineReview*.json",
-        "openmetadata-spec/src/main/resources/json/schema/api/feed/inlineReviewDecision.json"
+        "openmetadata-spec/src/main/resources/json/schema/api/feed/inlineReviewDecision.json",
+        "openmetadata-spec/src/main/resources/json/schema/api/feed/createAccessRequest.json",
+        "openmetadata-spec/src/main/resources/json/schema/api/feed/openReviewCount.json",
+        "openmetadata-spec/src/main/resources/json/schema/api/feed/reviewAgent.json"
       ],
       "tests": [
         "*DocStore*IT",
         "*Knowledge*IT",
         "*Learning*IT",
+        "org/openmetadata/it/governance/knowledge/**",
         "org/openmetadata/it/knowledge/**"
       ]
     },

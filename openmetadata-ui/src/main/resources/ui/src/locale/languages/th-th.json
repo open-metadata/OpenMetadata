@@ -5644,7 +5644,6 @@
     "delete-message-question-mark": "ลบข้อความ?",
     "delete-metric-children-message": "เมตริกย่อยใด ๆ ที่อยู่ภายใต้ \"{{metricName}}\" จะถูก {{deleteType}} ลบด้วย",
     "delete-metrics-warning": "การดำเนินการนี้จะลบเมตริกที่เลือกพร้อมเมตริกย่อยแบบชั่วคราว เมตริกที่ถูกลบแบบชั่วคราวสามารถกู้คืนได้ในภายหลัง",
-    "delete-named-question": "ลบ “{{name}}” หรือไม่",
     "delete-persona-context-rule-confirmation": "ลบกฎบริบท AI นี้หรือไม่?",
     "delete-scim-token": "ลบโทเค็น SCIM",
     "delete-team-message": "ทีมใด ๆ ที่อยู่ภายใต้ \"{{teamName}}\" จะถูก {{deleteType}} ลบด้วย",

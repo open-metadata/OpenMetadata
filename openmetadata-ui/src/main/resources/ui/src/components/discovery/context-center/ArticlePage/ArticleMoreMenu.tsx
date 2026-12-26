@@ -17,7 +17,7 @@ import {
   ArticleFollow,
   ArticleMore,
 } from '@openmetadata/ui-core-components/icons';
-import { FC, useCallback, useRef, useState } from 'react';
+import { FC, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ComposeOnArticle } from './useArticleComment';
 import { useClipboard } from '../../../../hooks/useClipBoard';
@@ -31,7 +31,7 @@ import {
 } from './ArticlePage.styles';
 import { ArticleSocialActions } from './ArticlePage.types';
 import DeleteArticle from './DeleteArticle';
-import { useCloseOutside } from './useCloseOutside';
+import { useActionsMenu } from './useActionsMenu';
 
 interface ArticleMoreMenuProps {
   article: KnowledgePage;
@@ -49,12 +49,9 @@ const ArticleMoreMenu: FC<ArticleMoreMenuProps> = ({
   onComposeOnArticle,
 }) => {
   const { t } = useTranslation();
-  const [isOpen, setIsOpen] = useState(false);
+  const { isOpen, closeToButton, containerRef, buttonProps, menuProps } =
+    useActionsMenu();
   const [isDeleting, setIsDeleting] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const buttonRef = useRef<HTMLButtonElement>(null);
-  const close = useCallback(() => setIsOpen(false), []);
-  useCloseOutside(menuRef, isOpen, close);
 
   const link = `${
     globalThis.location.origin
@@ -63,37 +60,25 @@ const ArticleMoreMenu: FC<ArticleMoreMenuProps> = ({
     showSuccessToast(t('message.link-copied'))
   );
   const run = (action: () => unknown) => () => {
-    close();
-    buttonRef.current?.focus();
+    closeToButton();
     void action();
   };
 
   return (
     // Its own layer, so the menu covers the controls that float over the text.
-    <div className="tw:relative tw:z-50" ref={menuRef}>
+    <div className="tw:relative tw:z-50" ref={containerRef}>
       <button
-        aria-expanded={isOpen}
-        aria-haspopup="menu"
+        {...buttonProps}
         aria-label={t('label.more-actions')}
         className={ARTICLE_BUTTON.icon}
-        ref={buttonRef}
-        type="button"
-        onClick={() => setIsOpen(!isOpen)}>
+        type="button">
         <ArticleMore size={18} />
       </button>
       {isOpen && (
         <div
+          {...menuProps}
           aria-label={t('label.more-actions')}
-          className={`${ARTICLE_STYLES.menu} tw:top-[42px] tw:right-0 tw:w-[210px] tw:p-1.5`}
-          role="menu"
-          tabIndex={-1}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape') {
-              event.preventDefault();
-              close();
-              buttonRef.current?.focus();
-            }
-          }}>
+          className={`${ARTICLE_STYLES.menu} tw:top-[42px] tw:right-0 tw:w-[210px] tw:p-1.5`}>
           <button
             className={BLOCK_MENU_STYLES.item}
             role="menuitem"

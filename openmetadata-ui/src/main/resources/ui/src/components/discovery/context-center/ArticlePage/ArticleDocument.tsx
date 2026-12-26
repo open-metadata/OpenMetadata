@@ -50,7 +50,7 @@ interface ArticleDocumentProps {
   canDelete: boolean;
   canRestore: boolean;
   onArticleChange: ArticleChange;
-  onPublish: () => void;
+  onPublish: () => Promise<void>;
   onRestored: () => void;
   onRetrySave: () => void;
   onTitleChange: (title: string) => void;
@@ -74,7 +74,10 @@ const ArticleDocument: FC<ArticleDocumentProps> = ({
   onTitleChange,
 }) => {
   const { t } = useTranslation();
-  const { mode, modes, setMode } = useArticleMode(Boolean(sync));
+  const { mode, modes, setMode } = useArticleMode(
+    Boolean(sync),
+    article.deleted
+  );
   const scrollerRef = useRef<HTMLDivElement>(null);
   const social = useArticleSocial(article, onArticleChange);
   const [isMaximized, setIsMaximized] = useMaximized();

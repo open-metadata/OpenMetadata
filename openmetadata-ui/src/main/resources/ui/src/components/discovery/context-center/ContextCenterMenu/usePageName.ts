@@ -27,7 +27,8 @@ export const usePageName = (page: PageHierarchy) => {
     (state) => state.clearTypedTitle
   );
   // Once the menu's own data has the title, that data leads again, so a later rename shows.
-  const isTypedTitleSaved = typedTitle?.trim() === page.displayName;
+  const isTypedTitleSaved =
+    typedTitle !== undefined && typedTitle.trim() === page.displayName;
   useEffect(() => {
     if (isTypedTitleSaved) {
       clearTypedTitle();

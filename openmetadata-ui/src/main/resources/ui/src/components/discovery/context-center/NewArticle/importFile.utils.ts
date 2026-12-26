@@ -12,7 +12,7 @@
  */
 
 import { readWordDocument } from '../../../../rest/articleStartAPI';
-import { ImportedFile } from './NewArticle.types';
+import { ArticleSource } from './NewArticle.types';
 import { readWebArchive } from './webArchive.utils';
 
 const FRONT_MATTER = /^---\n([\s\S]*?)\n---[ \t]*(?:\n|$)/;
@@ -29,7 +29,7 @@ const unquote = (value = '') => value.trim().replace(/^(["'])(.*)\1$/, '$2');
 export const readMarkdownFile = (
   fileName: string,
   source: string
-): ImportedFile => {
+): ArticleSource => {
   const text = source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
   const [frontMatter = '', fields = ''] = FRONT_MATTER.exec(text) ?? [];
   const body = text.slice(frontMatter.length);
@@ -40,7 +40,6 @@ export const readMarkdownFile = (
     title: title || headingText?.trim() || getBaseName(fileName),
     text: title ? body : body.slice(heading.length),
     format: 'markdown',
-    omittedPictures: 0,
   };
 };
 
@@ -57,7 +56,7 @@ const lowerHeadings = (body: HTMLElement) =>
 export const readConfluenceFile = (
   fileName: string,
   source: string
-): ImportedFile => {
+): ArticleSource => {
   const html = readWebArchive(source);
   if (html === undefined) {
     throw new UnreadableFileError(fileName);
@@ -79,18 +78,18 @@ export const readConfluenceFile = (
   };
 };
 
-const readWordFile = async (file: File): Promise<ImportedFile> => {
+const readWordFile = async (file: File): Promise<ArticleSource> => {
   const { title, content, omittedPictures } = await readWordDocument(file);
 
   return {
     title: title || getBaseName(file.name),
     text: content,
     format: 'html',
-    omittedPictures: omittedPictures ?? 0,
+    omittedPictures,
   };
 };
 
-export const readImportedFile = async (file: File): Promise<ImportedFile> => {
+export const readImportedFile = async (file: File): Promise<ArticleSource> => {
   const extension = file.name.toLowerCase().split('.').pop();
   switch (extension) {
     case 'md':

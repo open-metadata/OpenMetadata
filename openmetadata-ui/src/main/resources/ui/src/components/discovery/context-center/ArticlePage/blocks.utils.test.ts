@@ -20,6 +20,7 @@ import {
   deleteBlock,
   duplicateBlock,
   getBlock,
+  getBlockFrom,
   getBlockType,
   getBlockWords,
   getSlashCommand,
@@ -63,6 +64,35 @@ describe('blocks of an article', () => {
     const { doc } = createEditor('<p>One</p>').state;
 
     expect(getBlock(doc, doc.content.size + 1)).toBeUndefined();
+  });
+
+  it.each([
+    ['a divider', '<hr>'],
+    [
+      'a picture',
+      '<div data-type="file-attachment" data-url="https://x.y/a.png" data-is-image="true"></div>',
+    ],
+    [
+      'a live item',
+      '<div data-type="catalog-item" data-kind="metric" data-id="m-1"></div>',
+    ],
+  ])('deletes %s and not the block after it', (_, html) => {
+    const editor = createEditor(`<p>One</p>${html}<p>Two</p>`);
+    const block = getBlockFrom(editor.state.doc, 5);
+
+    expect(block?.node.isLeaf).toBe(true);
+
+    block && deleteBlock(editor, block);
+
+    expect(stored(editor)).toBe(TWO);
+  });
+
+  it('finds a block of text, a list item and nothing by where they start', () => {
+    const { doc } = createEditor(`<p>One</p>${LIST}`).state;
+
+    expect(getBlockFrom(doc, 0)).toMatchObject({ from: 0, to: 5 });
+    expect(getBlockFrom(doc, 6)?.node.type.name).toBe('listItem');
+    expect(getBlockFrom(doc, doc.content.size)).toBeUndefined();
   });
 
   it.each<[BlockType, string]>([

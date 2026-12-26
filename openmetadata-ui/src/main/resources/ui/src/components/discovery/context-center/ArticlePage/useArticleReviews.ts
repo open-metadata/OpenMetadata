@@ -54,6 +54,7 @@ import {
   readBlocks,
 } from './suggestedBlocks.utils';
 import { useDecisionHistory } from './useDecisionHistory';
+import { usePendingIds } from './usePendingIds';
 
 const TYPE = EntityType.KNOWLEDGE_PAGE;
 
@@ -190,6 +191,7 @@ export const useArticleReviews = (
 
   const decisions = useDecisionHistory(editor);
   const acceptedPlaces = useAcceptedPlaces(editor);
+  const pending = usePendingIds();
 
   /** Says why a decision was refused. One that came too late also shows what was decided. */
   const showRefusal = useCallback(
@@ -353,18 +355,22 @@ export const useArticleReviews = (
       const ids = placed.map(({ id }) => id);
       const nextId = getCardAfter(ids);
       try {
-        await decideWithText(Status.Accepted, placed);
+        await pending.run(ids, () => decideWithText(Status.Accepted, placed));
         showDecided(ids, nextId);
       } catch (error) {
         void showRefusal(error);
       }
     },
-    [decideWithText, getCardAfter, showDecided, showRefusal]
+    [decideWithText, getCardAfter, pending, showDecided, showRefusal]
   );
 
   /** Accepts suggestions by their marks, together with some that were only just sent. */
   const accept = useCallback(
-    async (ids: string[], sent: PlacedReview[] = []) => {
+    async (requested: string[], sent: PlacedReview[] = []) => {
+      const ids = pending.leaveOut(requested);
+      if (requested.length > 0 && ids.length + sent.length === 0) {
+        return;
+      }
       const ranges = editor && reviewMarksKey.getState(editor.state)?.ranges;
       const marked = openReviews.flatMap((review) => {
         const range = ids.includes(review.id) && ranges?.get(review.id);
@@ -380,20 +386,23 @@ export const useArticleReviews = (
         showErrorToast(t('message.suggested-words-not-found'));
       }
     },
-    [acceptAt, editor, openReviews, t]
+    [acceptAt, editor, openReviews, pending, t]
   );
 
   const close = useCallback(
     async (id: string, status: Status.Rejected | Status.Resolved) => {
+      if (pending.leaveOut([id]).length === 0) {
+        return;
+      }
       const nextId = getCardAfter([id]);
       try {
-        await decide([id], status);
+        await pending.run([id], () => decide([id], status));
         showDecided([id], nextId);
       } catch (error) {
         void showRefusal(error);
       }
     },
-    [decide, getCardAfter, showDecided, showRefusal]
+    [decide, getCardAfter, pending, showDecided, showRefusal]
   );
 
   /** Puts the old words back; returns the reviews whose new words are still there to be replaced. */

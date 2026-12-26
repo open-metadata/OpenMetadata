@@ -5644,7 +5644,6 @@
     "delete-message-question-mark": "Supprimer le Message ?",
     "delete-metric-children-message": "Toute métrique enfant sous \"{{metricName}}\" sera {{deleteType}} supprimée aussi.",
     "delete-metrics-warning": "Cette action supprimera temporairement les métriques sélectionnées ainsi que leurs métriques enfants. Les métriques supprimées temporairement peuvent être restaurées ultérieurement.",
-    "delete-named-question": "Supprimer « {{name}} » ?",
     "delete-persona-context-rule-confirmation": "Supprimer cette règle de contexte IA ?",
     "delete-scim-token": "Supprimer le jeton SCIM",
     "delete-team-message": "N'importe quelle équipe sous \"{{teamName}}\" sera {{deleteType}} supprimée aussi.",

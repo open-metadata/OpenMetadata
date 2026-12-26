@@ -5644,7 +5644,6 @@
     "delete-message-question-mark": "संदेश मिटवा?",
     "delete-metric-children-message": "\"{{metricName}}\" अंतर्गत कोणतेही उप-मेट्रिक्स {{deleteType}} देखील हटवले जातील.",
     "delete-metrics-warning": "यामुळे निवडलेले मेट्रिक्स त्यांच्या उप-मेट्रिक्ससह तात्पुरते हटवले जातील. तात्पुरते हटवलेले मेट्रिक्स नंतर पुनर्संचयित करता येतात.",
-    "delete-named-question": "“{{name}}” हटवायचे?",
     "delete-persona-context-rule-confirmation": "हा AI संदर्भ नियम हटवायचा?",
     "delete-scim-token": "SCIM टोकन हटवा",
     "delete-team-message": "\"{{teamName}}\" अंतर्गत कोणतीही टीम {{deleteType}} देखील मिटवली जाईल.",

@@ -1022,7 +1022,7 @@ public class AIContextBuilder {
         .withName(term.getName())
         .withDisplayName(term.getDisplayName())
         .withFullyQualifiedName(term.getFullyQualifiedName())
-        .withContent(unescapeRichText(term.getDescription()));
+        .withContent(PromptText.forContentRead(term.getDescription()));
   }
 
   /**
@@ -1462,7 +1462,7 @@ public class AIContextBuilder {
                 .withFullyQualifiedName(page.getFullyQualifiedName())
                 .withContent(
                     page.getPageType() == PageType.QUICK_LINK
-                        ? unescapeRichText(page.getDescription())
+                        ? PromptText.forContentRead(page.getDescription())
                         : PromptText.forBudgetedArticleRead(
                             new ArticleMarkdownService(new ViewPermissionFilter(authorizer))
                                 .forAgents(securityContext, page.getDescription())));

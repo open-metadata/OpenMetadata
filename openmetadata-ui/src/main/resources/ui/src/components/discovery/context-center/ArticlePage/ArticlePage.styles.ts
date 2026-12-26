@@ -31,9 +31,6 @@ const ON = 'tw:border-transparent tw:bg-article-tint tw:text-article-brand';
 const MAIN =
   'tw:border-article-action tw:bg-article-action tw:text-white tw:hover:bg-article-action_hover';
 
-const REMOVE =
-  'tw:border-transparent tw:bg-error-solid tw:text-white tw:hover:bg-error-solid_hover';
-
 const MEDIUM = 'tw:h-9 tw:px-[13px] tw:text-[14px]/[21px]';
 const SMALL = 'tw:h-8 tw:px-[11px] tw:text-[13px]/[19.5px]';
 
@@ -93,7 +90,6 @@ export const ARTICLE_BUTTON = {
   neutral: `${BUTTON} ${MEDIUM} ${NEUTRAL}`,
   neutralSmall: `${BUTTON} ${SMALL} ${NEUTRAL}`,
   main: `${BUTTON} ${MEDIUM} ${MAIN}`,
-  remove: `${BUTTON} ${MEDIUM} ${REMOVE}`,
   mainSmall: `${BUTTON} ${SMALL} ${MAIN}`,
   quiet: `${BUTTON} ${MEDIUM} ${QUIET}`,
   quietOn: `${BUTTON} ${MEDIUM} ${ON}`,
@@ -154,17 +150,6 @@ export const ARTICLE_SOCIAL = {
   voteAgainst: `${SOCIAL} tw:bg-article-comment tw:text-article-text`,
   follow: `${SOCIAL} ${SOCIAL_FOLLOW} ${SOCIAL_OFF}`,
   followOn: `${SOCIAL} ${SOCIAL_FOLLOW} ${SOCIAL_ON}`,
-} as const;
-
-const DIALOG_SIZE =
-  'tw:m-auto tw:w-[440px] tw:max-w-[calc(100%-40px)] tw:rounded-[14px] tw:p-[22px] tw:normal-nums';
-
-/** A question asked over the page. */
-export const ARTICLE_DIALOG = {
-  frame: `${DIALOG_SIZE} tw:border tw:border-article-line tw:bg-article-panel tw:text-article-text tw:shadow-article tw:backdrop:bg-black/55`,
-  title: 'tw:text-[17px]/[1.4] tw:font-semibold tw:wrap-anywhere',
-  text: 'tw:mt-2 tw:mb-5 tw:text-[14px]/[1.55] tw:text-article-text-secondary',
-  actions: 'tw:flex tw:justify-end tw:gap-2.5',
 } as const;
 
 const TAG_APPROVED =

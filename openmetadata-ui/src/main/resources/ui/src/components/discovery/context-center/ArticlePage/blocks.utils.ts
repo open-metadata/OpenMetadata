@@ -121,6 +121,18 @@ export const getBlock = (
   return node ? { node, from, to: from + node.nodeSize } : undefined;
 };
 
+/** The block that starts at a position. A picture, divider or live item has no place inside it. */
+export const getBlockFrom = (
+  doc: DocumentNode,
+  from: number
+): Block | undefined => {
+  const node = from < doc.content.size ? doc.nodeAt(from) : null;
+
+  return node?.isBlock && node.isLeaf
+    ? { node, from, to: from + node.nodeSize }
+    : getBlock(doc, from + 1);
+};
+
 /** Changes the kind of the block with the cursor and keeps its words. */
 export const turnInto = (editor: Editor, position: number, type: BlockType) =>
   MAKE[type](

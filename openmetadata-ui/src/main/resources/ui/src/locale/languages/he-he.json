@@ -5644,7 +5644,6 @@
     "delete-message-question-mark": "מחיקת ההודעה?",
     "delete-metric-children-message": "כל מדדי הצאצא מתחת ל-\"{{metricName}}\" יימחקו {{deleteType}}.",
     "delete-metrics-warning": "פעולה זו תמחק באופן זמני את המדדים שנבחרו יחד עם מדדי הצאצא שלהם. ניתן לשחזר מדדים שנמחקו באופן זמני מאוחר יותר.",
-    "delete-named-question": "למחוק את “{{name}}”?",
     "delete-persona-context-rule-confirmation": "למחוק את כלל ההקשר של הבינה המלאכותית?",
     "delete-scim-token": "מחק אסימון SCIM",
     "delete-team-message": "כל הצוותים מתחת ל-\"{{teamName}}\" יימחקו {{deleteType}}.",

@@ -16,12 +16,22 @@ import { ArticleMode } from './ArticlePage.types';
 
 const EDITOR_MODES: ArticleMode[] = ['editing', 'suggesting', 'viewing'];
 const READER_MODES: ArticleMode[] = ['suggesting', 'viewing'];
+const ARCHIVED_MODES: ArticleMode[] = ['viewing'];
 
-/** How the article is being used; someone without edit rights is never offered Editing. */
-export const useArticleMode = (canEdit: boolean) => {
+/**
+ * How the article is being used. Someone without edit rights is never offered Editing, and an
+ * archived article can only be read.
+ */
+export const useArticleMode = (canEdit: boolean, isArchived = false) => {
   const [mode, setMode] = useState<ArticleMode>(
     canEdit ? 'editing' : 'viewing'
   );
 
-  return { mode, modes: canEdit ? EDITOR_MODES : READER_MODES, setMode };
+  const writingModes = canEdit ? EDITOR_MODES : READER_MODES;
+
+  return {
+    mode: isArchived ? 'viewing' : mode,
+    modes: isArchived ? ARCHIVED_MODES : writingModes,
+    setMode,
+  };
 };

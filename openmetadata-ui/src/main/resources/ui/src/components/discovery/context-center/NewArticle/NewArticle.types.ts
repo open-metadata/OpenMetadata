@@ -20,10 +20,8 @@ export interface ArticleSource {
   title?: string;
   text: string;
   format: ArticleFormat;
-}
-
-export interface ImportedFile extends ArticleSource {
-  omittedPictures: number;
+  /** Pictures of the original that the text does not have. */
+  omittedPictures?: number;
 }
 
 export interface ArticleTemplate {

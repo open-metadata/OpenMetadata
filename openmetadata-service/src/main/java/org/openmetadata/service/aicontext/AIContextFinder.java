@@ -264,6 +264,7 @@ public class AIContextFinder {
     if (nullOrEmpty(content)) {
       content = asString(hit.get("description"));
     }
+    content = PromptText.forContentRead(content);
     return content == null || content.length() <= MAX_CONTENT_CHARS
         ? content
         : content.substring(0, MAX_CONTENT_CHARS) + "…";

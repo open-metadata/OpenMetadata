@@ -14,7 +14,10 @@
 /** What stands at the end of an article: the articles under it, and the way to add one. */
 import { beforeEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import { openArticle } from '../../../../test/browser/app-mode/articlePage';
+import {
+  clickTwice,
+  openArticle,
+} from '../../../../test/browser/app-mode/articlePage';
 import { serveNoContentDrafts } from '../../../../test/browser/fixtures/contentDrafts';
 import {
   childOf,
@@ -58,6 +61,20 @@ describe('The articles under an article', suiteTimeout(120_000), () => {
     await expect.element(title()).toHaveValue('Refund Exceptions');
 
     await networkIdle();
+  });
+
+  test('two quick clicks add one', async () => {
+    const { pages } = await openArticle(ADMIN, ARTICLE, [], undefined, [
+      EXCEPTIONS,
+    ]);
+    serveNoContentDrafts();
+    clickTwice(add());
+
+    await expect.element(title()).toHaveValue('');
+
+    await networkIdle();
+
+    expect(pages.creates).toHaveLength(1);
   });
 
   test('adds a new one under the article', async () => {

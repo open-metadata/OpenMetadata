@@ -140,7 +140,10 @@ public record AgentEditor(LLMCompletionClient model) {
   }
 
   private static String articleOf(String html) {
-    String article = ArticleMarkdown.write(ArticleMarkdown.parse(html), item -> Optional.empty());
+    String article =
+        ArticleMarkdown.isMarkdown(html)
+            ? html
+            : ArticleMarkdown.write(ArticleMarkdown.parse(html), item -> Optional.empty());
     return article.substring(0, Math.min(article.length(), MAX_TEXT_LENGTH));
   }
 }

@@ -37,6 +37,7 @@ import {
 } from '../../../test/browser/fixtures/personas';
 import { EMPTY_LIST, worker } from '../../../test/browser/msw';
 import { networkIdle } from '../../../test/browser/network';
+import { withToasts } from '../../../test/browser/session';
 import { renderAiApp } from '../../../test/browser/renderWithApp';
 import { scaled, suiteTimeout } from '../../../test/browser/timeouts';
 
@@ -105,7 +106,7 @@ const open = async ({
     ),
     http.get('/api/v1/users/:id', () => HttpResponse.json(persona.user))
   );
-  await renderAiApp(`${NEW_ARTICLE_URL}${search}`, persona.user);
+  await renderAiApp(`${NEW_ARTICLE_URL}${search}`, persona.user, withToasts());
 
   return { drafts, server };
 };
@@ -290,7 +291,14 @@ describe('The New article page', suiteTimeout(120_000), () => {
       .element(page.getByRole('dialog', { name: 'Import from Notion' }))
       .toBeVisible();
 
-    await chooseFile('export.md', '# Refunds\n\n- Five days');
+    await chooseFile(
+      'export.md',
+      '# Refunds\n\n- Five days\n\n![Flow](images/flow.png)'
+    );
+
+    await expect
+      .element(page.getByText('1 picture was left out', { exact: false }))
+      .toBeVisible();
 
     await expect.element(title()).toHaveValue('Refunds');
     await expect
