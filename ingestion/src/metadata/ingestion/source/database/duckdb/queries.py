@@ -11,9 +11,10 @@
 """
 SQL used by the DuckDB connector.
 
-Every reflection query is scoped to ``current_database()``: one DuckDB file is one
-OpenMetadata database, and catalogs attached to the same connection (another file,
-``system``, ``temp``) must not leak into it.
+Every reflection query is scoped to ``current_database()``: one DuckDB catalog is one
+OpenMetadata database, and the other catalogs on the same connection (an attached file or
+Iceberg catalog, ``system``, ``temp``) must not leak into it. For an attached catalog the
+connection makes that catalog its current database first.
 """
 
 import textwrap
@@ -51,6 +52,18 @@ DUCKDB_COLUMNS = text(
     ORDER BY column_index
     """
 )
+
+# DESCRIBE in the shape of DUCKDB_COLUMNS, for relations duckdb_columns() does not list.
+DUCKDB_DESCRIBED_COLUMNS = """
+    SELECT
+        column_name,
+        column_type AS data_type,
+        "null" = 'YES' AS is_nullable,
+        "default" AS column_default,
+        row_number() OVER () AS ordinal_position,
+        NULL AS comment
+    FROM (DESCRIBE {relation})
+"""
 
 DUCKDB_VIEW_DEFINITION = text(
     """
@@ -90,7 +103,7 @@ DUCKDB_CONSTRAINTS = text(
     """
 )
 
-DUCKDB_CURRENT_DATABASE = text("SELECT current_database()")
+DUCKDB_DATABASE_NAMES = text("SELECT database_name FROM duckdb_databases() WHERE NOT internal ORDER BY database_oid")
 
 DUCKDB_QUERY_LOG_TABLE = "main.duckdb_query_log"
 

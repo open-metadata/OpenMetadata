@@ -15,7 +15,12 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from ingestion.tests.unit.source.database.duckdb._fixtures import DUCKDB_TEST_CONFIG, SHOP_DDL, create_database
+from ingestion.tests.unit.source.database.duckdb._fixtures import (
+    DUCKDB_TEST_CONFIG,
+    OTHER_DDL,
+    SHOP_DDL,
+    create_database,
+)
 from metadata.generated.schema.entity.data.table import Constraint, DataType, TableType
 from metadata.ingestion.api.steps import InvalidSourceException
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
@@ -164,3 +169,55 @@ def test_foreign_keys_point_at_the_referenced_table(source):
     assert [(fk["constrained_columns"], fk["referred_table"], fk["referred_columns"]) for fk in foreign_keys] == [
         (["customer_id"], "customers", ["id"])
     ]
+
+
+@pytest.fixture
+def other_db(tmp_path: Path) -> Path:
+    return create_database(tmp_path / "other.duckdb", OTHER_DDL)
+
+
+def attached_source(path: Path, other: Path, **connection) -> DuckDBSource:
+    return create_source(path, attachedCatalogs=[{"alias": "other", "path": str(other)}], **connection)
+
+
+def test_each_attached_catalog_is_a_database_with_its_own_tables(shop_db, other_db):
+    source = attached_source(shop_db, other_db)
+
+    tables = {
+        database: [table.name for table in source.query_table_names_and_types("main")]
+        for database in source.get_database_names()
+    }
+
+    assert tables == {"shop": ["customers", "orders"], "other": ["customers", "only_in_other"]}
+
+
+def test_a_table_is_read_from_its_own_catalog_when_another_has_one_of_the_same_name(shop_db, other_db):
+    source = attached_source(shop_db, other_db, database="other")
+    assert list(source.get_database_names()) == ["other"]
+
+    columns, _, _ = source.get_columns_and_constraints("main", "customers", "other", source.inspector)
+
+    assert [model_str(column.name) for column in columns] == ["shadow"]
+    assert source.get_table_description("main", "customers", source.inspector) == "Belongs to another catalog"
+
+
+def test_a_foreign_key_names_the_database_of_its_table(shop_db, other_db):
+    source = attached_source(shop_db, other_db, database="shop")
+    list(source.get_database_names())
+
+    _, _, foreign_keys = source.get_columns_and_constraints("main", "orders", "shop", source.inspector)
+
+    assert [(fk["referred_database"], fk["referred_table"]) for fk in foreign_keys] == [("shop", "customers")]
+
+
+def test_database_filter_pattern_applies_to_attached_catalogs(shop_db, other_db):
+    config = source_config(shop_db, attachedCatalogs=[{"alias": "other", "path": str(other_db)}])
+    config["sourceConfig"]["config"]["databaseFilterPattern"] = {"excludes": ["^other$"]}
+    source = DuckDBSource.create(config, MagicMock(spec=OpenMetadata))
+    source.context.get().upsert("database_service", "local_duckdb")
+
+    assert list(source.get_database_names()) == ["shop"]
+
+
+def test_an_in_memory_database_is_left_out_when_catalogs_are_attached(other_db):
+    assert list(attached_source(Path(":memory:"), other_db).get_database_names()) == ["other"]

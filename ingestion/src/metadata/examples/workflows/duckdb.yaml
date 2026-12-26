@@ -6,6 +6,16 @@ source:
       type: DuckDB
       databaseFilePath: /path/to/warehouse.duckdb
       # databaseName: warehouse  # defaults to the DuckDB catalog name (the file name without extension)
+      # attachedCatalogs:  # each one is ingested as a database named after its alias
+      #   - alias: archive
+      #     path: /path/to/archive.duckdb
+      #   - alias: lake
+      #     catalogType: Iceberg
+      #     path: warehouse
+      #     endpoint: http://catalog:8181/catalog
+      #     oauth2ClientId: openmetadata
+      #     oauth2ClientSecret: <secret>
+      #     oauth2ServerUri: http://idp/realms/platform/protocol/openid-connect/token
   sourceConfig:
     config:
       type: DatabaseMetadata
