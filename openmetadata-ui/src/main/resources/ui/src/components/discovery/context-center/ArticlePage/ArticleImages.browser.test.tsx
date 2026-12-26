@@ -197,6 +197,21 @@ describe('Pictures in an article', suiteTimeout(120_000), () => {
     await networkIdle();
   });
 
+  test('a picture that is still uploading when suggesting starts is saved once it is there', async () => {
+    const { finish, serve } = holdUploads();
+    const { drafts } = await openArticle(ADMIN, ARTICLE, [], serve);
+    await dropOn(text().getByText('Drop an image'));
+    await pickMode('Suggesting');
+    finish();
+
+    await expect
+      .poll(() => drafts.saves.at(-1)?.content, AUTOSAVE_WAIT)
+      .toContain(`data-url="${ASSET_URL}"`);
+    await expect.element(images()).toBeVisible();
+
+    await networkIdle();
+  });
+
   test('a suggestion accepted while a picture uploads leaves out the unfinished picture', async () => {
     const { finish, serve } = holdUploads();
     const { reviewed } = await openArticle(

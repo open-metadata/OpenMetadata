@@ -1170,6 +1170,13 @@ public class KnowledgePageRepository extends EntityRepository<Page> {
     }
   }
 
+  /** A folder has no text of its own, so a search by meaning would give agents an empty hit. */
+  @Override
+  public boolean isVectorEmbeddable(EntityInterface<?> entity) {
+    return !(entity instanceof Page page && PageType.FOLDER.equals(page.getPageType()))
+        && super.isVectorEmbeddable(entity);
+  }
+
   @Override
   protected void postCreate(Page entity) {
     super.postCreate(entity);
@@ -1198,7 +1205,8 @@ public class KnowledgePageRepository extends EntityRepository<Page> {
 
   // Memory cleanup runs in these hooks while the page -> memory MENTIONED_IN edges still exist; a
   // hard delete's cleanup() removes them before postDelete. Archiving keeps the memories, restoring
-  // brings them back, and a permanent delete releases them.
+  // brings them back, and a permanent delete releases them. They run for every page of the subtree,
+  // whose search documents have no field naming all their ancestors, so each page archives its own.
   @Override
   @Transaction
   protected void softDeleteAdditionalChildren(UUID pageId, String deletedBy) {
@@ -1206,18 +1214,17 @@ public class KnowledgePageRepository extends EntityRepository<Page> {
     PostCommitActionQueue.runOrDefer(() -> deleteFromSearch(find(pageId, Include.ALL), false));
   }
 
-  // Both hooks run for every page of an archived or restored subtree. The subtree's search
-  // documents have no field naming all their ancestors, so each page updates its own.
+  // The bulk restore has written the page's search documents by now, with its owners, domains and
+  // tags. The page read here has none of those, so indexing it again would take them away.
   @Override
   @Transaction
   protected void restoreAdditionalChildren(UUID pageId, String restoredBy) {
     memorySourceLifecycle().restoreExtractedMemories(pageId, KNOWLEDGE_PAGE_ENTITY);
-    PostCommitActionQueue.runOrDefer(() -> resumeRestored(find(pageId, Include.ALL)));
+    PostCommitActionQueue.runOrDefer(() -> resumeExtraction(find(pageId, Include.ALL)));
   }
 
   /** Archiving cancelled the extraction a page was waiting for, and nothing else starts it again. */
-  private void resumeRestored(Page restored) {
-    restoreFromSearch(restored);
+  private void resumeExtraction(Page restored) {
     if (PageContextProcessingEngine.isInFlight(restored)) {
       schedulePillExtraction(restored.getId());
     }
@@ -1230,9 +1237,9 @@ public class KnowledgePageRepository extends EntityRepository<Page> {
   }
 
   /**
-   * A permanent delete releases a page's memories, but a memory a person decided (its release was refused) keeps its source edge until
-   * cleanup() runs. Capture such memories while that edge stands, and reindex them once cleanup has
-   * committed, so the search document no longer names the deleted page. A refresh inside {@link
+   * A permanent delete releases a page's memories, but a memory a person decided (its release was
+   * refused) keeps its source edge until cleanup() runs. Capture such memories while that edge
+   * stands, and reindex them once cleanup has committed, so the search document no longer names the deleted page. A refresh inside {@link
    * #hardDeleteAdditionalChildren} would re-embed the page before the edge is gone.
    */
   @Override

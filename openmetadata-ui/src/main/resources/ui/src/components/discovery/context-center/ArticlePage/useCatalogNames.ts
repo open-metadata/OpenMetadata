@@ -16,6 +16,7 @@ import { Node } from '@tiptap/pm/model';
 import { uniqBy } from 'lodash';
 import { useEffect, useMemo, useState } from 'react';
 import { getCatalogItemId } from '../../../../rest/catalogItemAPI';
+import { isMissingOrClosed } from '../../../../utils/APIUtils';
 import { CatalogItemFacts } from '../../../BlockEditor/Extensions/ArticleBlocks/catalogItem.types';
 import {
   getCatalogItemQuery,
@@ -60,7 +61,7 @@ export const useCatalogNames = (doc?: Node) => {
     })),
     combine: (results) => ({
       ids: results.map(({ data }) => data),
-      isDone: results.map(({ isFetched }) => isFetched),
+      isMissing: results.map(({ error }) => isMissingOrClosed(error)),
     }),
   });
 
@@ -83,7 +84,7 @@ export const useCatalogNames = (doc?: Node) => {
   /** Whether a name was looked up and is not in the catalog. */
   const isUnknown = (fqn: string) =>
     asked.some(
-      (reference, index) => reference.fqn === fqn && found.isDone[index]
+      (reference, index) => reference.fqn === fqn && found.isMissing[index]
     );
 
   const lookUp = (references: CatalogReference[]) => {

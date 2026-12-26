@@ -339,6 +339,7 @@
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/Asset*",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/Entity*",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/SingleReferenceField*",
+        "openmetadata-service/src/main/java/org/openmetadata/service/resources/ContainedEntity*",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/Collection*",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/filters/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/mapper/**",

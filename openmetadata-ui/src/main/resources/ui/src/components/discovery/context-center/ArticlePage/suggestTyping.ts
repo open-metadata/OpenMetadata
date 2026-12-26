@@ -19,6 +19,7 @@ import {
   Transaction,
 } from '@tiptap/pm/state';
 import { EditorView } from '@tiptap/pm/view';
+import { ENDS_UPLOAD } from '../../../common/EntityDescription/EntityAttachmentProvider/EntityAttachmentProvider.constants';
 import { BeforeComposing, findComposedText } from './composedInput.utils';
 import { reviewMarksKey } from './reviewMarks';
 import {
@@ -31,6 +32,11 @@ import {
 } from './typedChange.utils';
 
 const TEXT_CHANGE = 'articleTextChange';
+
+/** Tiptap sets it on a change that is not an edit: loading the text. */
+export const LOADS_TEXT = 'preventUpdate';
+/** Changes that nobody makes by typing, so they go through in every mode. */
+const ALLOWED_CHANGES = [TEXT_CHANGE, LOADS_TEXT, ENDS_UPLOAD];
 
 export interface SuggestTypingOptions {
   isSuggesting: () => boolean;
@@ -164,8 +170,8 @@ const changeByKey = (
 };
 
 /**
- * Turns typing into a suggestion. The text itself cannot change in this mode, whatever tries to:
- * a key, a shortcut, a paste or another extension.
+ * Turns typing into a suggestion. The text itself cannot be edited in this mode, whatever tries to:
+ * a key, a shortcut, a paste or another extension. Loading it and ending an upload are no edits.
  */
 export const SuggestTyping = Extension.create<
   SuggestTypingOptions,
@@ -226,7 +232,7 @@ export const SuggestTyping = Extension.create<
             !transaction.docChanged ||
             !isSuggesting() ||
             isComposed ||
-            transaction.getMeta(TEXT_CHANGE) === true
+            ALLOWED_CHANGES.some((key) => transaction.getMeta(key) === true)
           );
         },
         props: {

@@ -31,7 +31,6 @@ import {
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
-import cryptoRandomString from 'crypto-random-string-with-promisify-polyfill';
 import { FC, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -66,7 +65,6 @@ import { useCurrentUserPreferences } from '../../../hooks/currentUserStore/useCu
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useIsAiMode } from '../../../hooks/useAppMode';
 import {
-  CreateKnowledgePage,
   KnowledgePage,
   PageType,
   QuickLink,
@@ -75,19 +73,14 @@ import {
 import { queryClient } from '../../../queryClient';
 import { listContextFiles, listFolders } from '../../../rest/assetAPI';
 import { getListContextMemories } from '../../../rest/contextMemoryAPI';
-import {
-  getListKnowledgePages,
-  postKnowledgePage,
-} from '../../../rest/knowledgeCenterAPI';
+import { getListKnowledgePages } from '../../../rest/knowledgeCenterAPI';
 import contextCenterClassBase from '../../../utils/ContextCenterClassBase';
 import {
   createArticleKnowledgePage,
+  createQuickLinkKnowledgePage,
   getMemoryCitations,
 } from '../../../utils/ContextCenterPureUtils';
-import {
-  CONTEXT_CENTER_ARTICLES_COUNT_QUERY_KEY,
-  CONTEXT_CENTER_DOCUMENTS_COUNT_QUERY_KEY,
-} from '../../../utils/ContextCenterQueryKeys';
+import { CONTEXT_CENTER_DOCUMENTS_COUNT_QUERY_KEY } from '../../../utils/ContextCenterQueryKeys';
 import { getShortRelativeTime } from '../../../utils/date-time/DateTimeUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
@@ -157,27 +150,10 @@ const ContextCenterDashboardPage: FC = () => {
   const handleAddQuickLink = useCallback(
     async (formData: QuickLinkFormModalFormData) => {
       try {
-        const tags = [
-          ...(formData.tags ?? []),
-          ...(formData.glossaryTerms ?? []),
-        ];
-        const data: CreateKnowledgePage = {
-          description: formData.description,
-          displayName: formData.displayName ?? '',
-          name: `${PageType.QUICK_LINK}_${cryptoRandomString({
-            length: 8,
-            type: 'alphanumeric',
-          })}`,
-          owners: [{ id: currentUser?.id ?? '', type: 'user' }],
-          page: { url: formData.url },
-          pageType: PageType.QUICK_LINK,
-          relatedEntities: formData?.relatedEntities,
-          tags,
-        };
-        const articleData = await postKnowledgePage(data);
-        queryClient.invalidateQueries({
-          queryKey: CONTEXT_CENTER_ARTICLES_COUNT_QUERY_KEY,
-        });
+        const articleData = await createQuickLinkKnowledgePage(
+          formData,
+          currentUser?.id
+        );
         showSuccessToast(
           t('message.entity-saved-successfully', {
             entity: t('label.quick-link'),

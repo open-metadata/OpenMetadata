@@ -28,6 +28,7 @@ import { EntityType } from '../../../../enums/entity.enum';
 import { showErrorToast } from '../../../../utils/ToastUtils';
 import { FileType } from '../../../BlockEditor/BlockEditor.interface';
 import imageClassBase from '../../../BlockEditor/Extensions/image/ImageClassBase';
+import { ENDS_UPLOAD } from './EntityAttachmentProvider.constants';
 
 export interface EntityAttachmentType {
   entityType: EntityType;
@@ -119,7 +120,7 @@ export const EntityAttachmentProvider = ({
       if (tempNodePos !== -1) {
         // Remove the temporary node on error
         currentTr.delete(tempNodePos, tempNodePos + 1);
-        view.dispatch(currentTr);
+        view.dispatch(currentTr.setMeta(ENDS_UPLOAD, true));
       }
 
       const hasErrorMessage =
@@ -228,7 +229,7 @@ export const EntityAttachmentProvider = ({
 
         // Replace the temporary node with the final node at the correct position
         currentTr.replaceWith(tempNodePos, tempNodePos + 1, finalNode);
-        view.dispatch(currentTr);
+        view.dispatch(currentTr.setMeta(ENDS_UPLOAD, true));
       } catch (error) {
         handleUploadError(view, file, error, showInlineAlert);
       }

@@ -15,6 +15,7 @@ package org.openmetadata.service.authoring;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
@@ -178,7 +179,7 @@ final class ArticleMarkdown {
   private String callout(Element callout) {
     String type = callout.attr("data-calloutType");
     return "> [!"
-        + (type.isEmpty() ? "NOTE" : type.toUpperCase())
+        + (type.isEmpty() ? "NOTE" : type.toUpperCase(Locale.ROOT))
         + "]\n"
         + quoted(blocks(callout));
   }

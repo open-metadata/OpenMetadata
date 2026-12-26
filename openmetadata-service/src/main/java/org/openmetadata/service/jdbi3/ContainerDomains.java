@@ -190,7 +190,10 @@ final class ContainerDomains {
             Collectors.groupingBy(
                 EntityReference::getType,
                 Collectors.mapping(EntityReference::getId, Collectors.toList())))
-        .forEach((type, ids) -> storeMove(type, ids, before, after));
+        .forEach(
+            (type, ids) ->
+                Lists.partition(ids, WRITE_BATCH_SIZE)
+                    .forEach(batch -> storeMove(type, batch, before, after)));
     LineageDomainRollups.move(
         items.stream().map(item -> new DomainMove(item, before, after)).toList());
     items.forEach(

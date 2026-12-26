@@ -21,7 +21,7 @@ jest.mock('../utils/NewArticle.utils', () => ({
   removeArticleIfUntouched: jest.fn(),
 }));
 
-const NEW_ARTICLE = { id: 'new-id', fqn: 'new' };
+const NEW_ARTICLE = { id: 'new-id', fqn: 'new', ownersAndDomains: [] };
 
 const open = (fqn: string, isEnabled = true) =>
   renderHook((props) => useNewArticleCleanup(props.fqn, props.isEnabled), {

@@ -15,6 +15,13 @@ import { PagePlacement } from '../interface/knowledge-center.interface';
 
 export type ContextCenterMenuTreeName = 'articles' | 'documents';
 
+export interface NewArticle {
+  id: string;
+  fqn: string;
+  /** The ids of the owners and domains it was created with. */
+  ownersAndDomains: string[];
+}
+
 interface ContextCenterMenuStore {
   /** Whether the Articles and Documents menu items show their tree. */
   openTrees: Record<ContextCenterMenuTreeName, boolean>;
@@ -31,7 +38,7 @@ interface ContextCenterMenuStore {
   /** The article page on screen. */
   openArticleFqn?: string;
   /** The article created last from here; it is removed if it is left untouched. */
-  newArticle?: { id: string; fqn: string };
+  newArticle?: NewArticle;
   setTreeOpen: (tree: ContextCenterMenuTreeName, isOpen: boolean) => void;
   setExpandedKeys: (tree: ContextCenterMenuTreeName, keys: string[]) => void;
   /** Opens the given levels without closing any other. */
@@ -42,7 +49,7 @@ interface ContextCenterMenuStore {
   setTypedTitle: (fqn: string, title: string) => void;
   clearTypedTitle: () => void;
   setOpenArticleFqn: (fqn?: string) => void;
-  setNewArticle: (article?: { id: string; fqn: string }) => void;
+  setNewArticle: (article?: NewArticle) => void;
 }
 
 export const useContextCenterMenuStore = create<ContextCenterMenuStore>()(

@@ -28,6 +28,7 @@ import Loader from '../../../common/Loader/Loader';
 import BlockedArticle from '../../../KnowledgeCenter/KnowledgePageDetailComponent/BlockedArticle';
 import ArticleDocument from './ArticleDocument';
 import { formatVersion } from './ArticlePage.utils';
+import QuickLinkPage from './QuickLinkPage';
 import { useArticle } from './useArticle';
 import { useArticleDraft } from './useArticleDraft';
 
@@ -59,6 +60,7 @@ const ArticlePage: FC<{ fqn: string }> = ({ fqn }) => {
 
   const {
     article,
+    quickLink,
     title,
     changeArticle,
     changeTitle,
@@ -139,6 +141,10 @@ const ArticlePage: FC<{ fqn: string }> = ({ fqn }) => {
         />
       </div>
     );
+  }
+
+  if (quickLink) {
+    return <QuickLinkPage quickLink={quickLink} />;
   }
 
   if (!article || (canEditText && !sync)) {

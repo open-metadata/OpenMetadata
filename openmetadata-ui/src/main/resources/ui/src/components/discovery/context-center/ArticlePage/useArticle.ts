@@ -24,7 +24,10 @@ import {
 import { ResourceEntity } from '../../../../enums/permissions.enum';
 import { Include } from '../../../../generated/type/include';
 import { useEntityPermissions } from '../../../../hooks/useEntityPermissions/useEntityPermissions';
-import { KnowledgePage } from '../../../../interface/knowledge-center.interface';
+import {
+  KnowledgePage,
+  PageType,
+} from '../../../../interface/knowledge-center.interface';
 import {
   getKnowledgePageByFqn,
   patchKnowledgePage,
@@ -169,8 +172,12 @@ export const useArticle = ({
     [article, saveTitle]
   );
 
+  const isQuickLink = article?.pageType === PageType.QUICK_LINK;
+
   return {
-    article,
+    article: isQuickLink ? undefined : article,
+    /** What the name belongs to when it is a quick link, which has no text to edit. */
+    quickLink: isQuickLink ? article : undefined,
     title,
     changeArticle,
     changeTitle,
