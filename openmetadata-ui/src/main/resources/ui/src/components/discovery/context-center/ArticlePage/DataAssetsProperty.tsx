@@ -66,10 +66,10 @@ const DataAssetsProperty: FC<ArticlePropertyProps> = ({
       }>
       <PropertyChips
         Icon={ArticleDataAsset}
-        names={current.map(
-          ({ reference }) =>
-            reference.fullyQualifiedName ?? getEntityName(reference)
-        )}
+        values={current.map(({ reference }) => ({
+          key: reference.id,
+          name: reference.fullyQualifiedName ?? getEntityName(reference),
+        }))}
       />
     </PropertyItem>
   );

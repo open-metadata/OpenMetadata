@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { EntityStatus } from '../../../../generated/entity/data/page';
 import { AxiosError } from 'axios';
 import { TFunction } from 'i18next';
 import { uniqBy } from 'lodash';
@@ -52,7 +53,7 @@ interface CatalogEntity {
   owners?: EntityReference[];
   tags?: TagLabel[];
   certification?: AssetCertification;
-  entityStatus?: string;
+  entityStatus?: EntityStatus;
   testSuite?: TestSuite;
 }
 

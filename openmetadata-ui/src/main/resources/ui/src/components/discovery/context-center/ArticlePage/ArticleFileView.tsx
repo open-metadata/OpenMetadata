@@ -12,8 +12,9 @@
  */
 
 import { NodeViewProps, NodeViewWrapper } from '@tiptap/react';
-import { FC } from 'react';
+import { FC, useContext } from 'react';
 import { useTranslation } from 'react-i18next';
+import { CatalogPickerContext } from '../../../BlockEditor/Extensions/ArticleBlocks/catalogPicker.context';
 import FileNodeView from '../../../BlockEditor/Extensions/File/FileNodeView';
 import { useEntityAttachment } from '../../../common/EntityDescription/EntityAttachmentProvider/EntityAttachmentProvider';
 import { ARTICLE_FRAME } from './ArticlePage.styles';
@@ -22,7 +23,9 @@ import { ARTICLE_FRAME } from './ArticlePage.styles';
 const ArticleFileView: FC<NodeViewProps> = (props) => {
   const { t } = useTranslation();
   const { allowImageUpload } = useEntityAttachment();
-  const { node, editor, updateAttributes } = props;
+  // Someone who suggests has an editor too, but cannot change what is in the text.
+  const { canPick } = useContext(CatalogPickerContext);
+  const { node, updateAttributes } = props;
 
   return node.attrs.isImage ? (
     <NodeViewWrapper className={ARTICLE_FRAME.image}>
@@ -42,7 +45,7 @@ const ArticleFileView: FC<NodeViewProps> = (props) => {
         aria-label={t('label.description')}
         className={ARTICLE_FRAME.imageDescription}
         placeholder={t('message.describe-the-image')}
-        readOnly={!editor.isEditable}
+        readOnly={!canPick}
         value={node.attrs.alt ?? ''}
         onChange={(event) =>
           updateAttributes({ alt: event.target.value || null })

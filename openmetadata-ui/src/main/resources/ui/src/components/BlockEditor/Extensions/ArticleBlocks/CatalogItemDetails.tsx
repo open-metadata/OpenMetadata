@@ -23,9 +23,10 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { EntityType } from '../../../../enums/entity.enum';
 import { EntityReference } from '../../../../generated/entity/type';
-import { EntityStatus } from '../../../../generated/entity/data/glossaryTerm';
+import { EntityStatus } from '../../../../generated/entity/data/page';
 import { getRandomColor } from '../../../../utils/ColorUtils';
 import { getInitials } from '../../../discovery/context-center/ArticlePage/ArticlePage.utils';
+import { ARTICLE_STATUS_LABELS } from '../../../discovery/context-center/ArticlesList/ArticlesList.constants';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import ProfilePicture from '../../../common/ProfilePicture/ProfilePicture';
 import {
@@ -62,7 +63,7 @@ const ItemTag: FC<{ facts: CatalogItemFacts }> = ({ facts }) => {
     const isApproved = facts.status === EntityStatus.Approved;
     tag = (
       <span className={isApproved ? CATALOG_CARD.approved : CATALOG_CARD.info}>
-        {facts.status}
+        {t(ARTICLE_STATUS_LABELS[facts.status] ?? facts.status)}
       </span>
     );
   }

@@ -24,13 +24,16 @@ import { splitPeople } from './articleProperties.utils';
 const PropertyPeople: FC<{ people?: EntityReference[] }> = ({
   people = [],
 }) => {
-  const { shown, rest } = splitPeople(people.map(getEntityName));
+  const { shown, rest } = splitPeople(
+    people.map((person) => ({ id: person.id, name: getEntityName(person) }))
+  );
+  const restNames = rest.map(({ name }) => name).join(', ');
 
   return (
     <>
       <span className={ARTICLE_PROPERTY.people}>
-        {shown.map((name) => (
-          <Tooltip excludeTriggerFromTabOrder key={name} title={name}>
+        {shown.map(({ id, name }) => (
+          <Tooltip excludeTriggerFromTabOrder key={id} title={name}>
             <span
               className={ARTICLE_PROPERTY.person}
               style={{ backgroundColor: getRandomColor(name).color }} // style-guard-allow: everyone has a colour of their own
@@ -41,15 +44,15 @@ const PropertyPeople: FC<{ people?: EntityReference[] }> = ({
           </Tooltip>
         ))}
         {rest.length > 0 && (
-          <Tooltip excludeTriggerFromTabOrder title={rest.join(', ')}>
+          <Tooltip excludeTriggerFromTabOrder title={restNames}>
             <span className={ARTICLE_PROPERTY.morePeople}>
               <span aria-hidden="true">{`+${rest.length}`}</span>
-              <span className="tw:sr-only">{rest.join(', ')}</span>
+              <span className="tw:sr-only">{restNames}</span>
             </span>
           </Tooltip>
         )}
       </span>
-      {people.length === 1 && <span>{shown[0]}</span>}
+      {people.length === 1 && <span>{shown[0].name}</span>}
     </>
   );
 };

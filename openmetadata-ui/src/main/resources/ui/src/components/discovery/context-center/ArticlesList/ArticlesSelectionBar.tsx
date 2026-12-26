@@ -35,6 +35,8 @@ import { useArticleBulkActions } from './useArticleBulkActions';
 
 interface ArticlesSelectionBarProps {
   folderFqn?: string;
+  /** What the list shows, selected or not. */
+  listed: KnowledgePage[];
   selected: KnowledgePage[];
   onClear: () => void;
   onChanged: (removedIds: string[], returnedIds?: string[]) => void;
@@ -43,6 +45,7 @@ interface ArticlesSelectionBarProps {
 /** What can be done to the selected articles, as far as the person may change every one of them. */
 const ArticlesSelectionBar: FC<ArticlesSelectionBarProps> = ({
   folderFqn,
+  listed,
   selected,
   onClear,
   onChanged,
@@ -63,7 +66,10 @@ const ArticlesSelectionBar: FC<ArticlesSelectionBarProps> = ({
     selected,
     onChanged,
   });
-  const { archive, isApplying: isArchiving } = useArticleArchive(onChanged);
+  const { archive, isApplying: isArchiving } = useArticleArchive(
+    listed,
+    onChanged
+  );
   const isBusy = isApplying || isArchiving;
   const canDelete = fqns.every((fqn) => flagsByFqn[fqn]?.canDelete);
   const canMove = fqns.every((fqn) => flagsByFqn[fqn]?.canEditAll);

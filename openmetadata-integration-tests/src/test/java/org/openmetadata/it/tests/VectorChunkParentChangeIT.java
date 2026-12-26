@@ -241,10 +241,6 @@ class VectorChunkParentChangeIT {
     awaitVectorSearchAgreesWithThePermissionCheck(fixture.audience(), Set.of(fixture.ownValue()));
   }
 
-  /**
-   * A sub-domain inherits its parent domain's owners. Its {@code parent.id} is not in the static
-   * domain mapping, so the listing must match it the way the update-by-query does.
-   */
   /** Restoring an article restores what is under it, whose chunks are written more than once. */
   @Test
   void aSubArticleRestoredWithItsParentKeepsItsDomainInItsChunks(TestNamespace ns)
@@ -268,6 +264,10 @@ class VectorChunkParentChangeIT {
         .until(() -> hasChunks(child) && heldNames(child).contains(domainFqn));
   }
 
+  /**
+   * A sub-domain inherits its parent domain's owners. Its {@code parent.id} is not in the static
+   * domain mapping, so the listing must match it the way the update-by-query does.
+   */
   @Test
   void aDomainOwnerChangeReachesItsSubDomainsChunks(TestNamespace ns) throws Exception {
     String caller = user(ns, "subdomain_caller", "!isOwner()", List.of());

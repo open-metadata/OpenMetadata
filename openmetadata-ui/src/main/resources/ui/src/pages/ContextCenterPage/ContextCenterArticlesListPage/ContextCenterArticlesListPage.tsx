@@ -204,6 +204,7 @@ const ContextCenterArticlesListPage: FC = () => {
           isSelecting && (
             <ArticlesSelectionBar
               folderFqn={folder?.fullyQualifiedName}
+              listed={list.articles}
               selected={selection.selected}
               onChanged={handleArticlesChanged}
               onClear={selection.clear}

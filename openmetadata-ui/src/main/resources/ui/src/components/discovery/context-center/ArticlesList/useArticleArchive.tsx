@@ -22,7 +22,7 @@ import {
 import { refreshArticleCountAndMenu } from '../../../../utils/ContextCenterPureUtils';
 import { removeFromKnowledgeCenterRecentViewed } from '../../../../utils/KnowledgePageUtils';
 import { showErrorToast, showSuccessToast } from '../../../../utils/ToastUtils';
-import { getTopmostArticles } from './articleChanges.utils';
+import { getIdsInside, getTopmostArticles } from './articleChanges.utils';
 
 /** Long enough to notice that the wrong articles were picked. */
 const UNDO_TIMEOUT_MS = 9000;
@@ -32,6 +32,8 @@ const UNDO_TIMEOUT_MS = 9000;
  * sub-articles along. One that fails does not stop the others.
  */
 export const useArticleArchive = (
+  /** What the list shows; sub-articles among it leave and return with their article. */
+  listed: KnowledgePage[],
   /** Reads the list again, without the articles that left it and with those that came back. */
   onChanged: (removedIds: string[], returnedIds?: string[]) => void
 ) => {
@@ -61,10 +63,7 @@ export const useArticleArchive = (
 
   const undo = async (archived: KnowledgePage[]) => {
     const restored = await applyToAll(archived, restoreKnowledgePage);
-    onChanged(
-      [],
-      restored.map(({ id }) => id)
-    );
+    onChanged([], getIdsInside(listed, restored));
   };
 
   /** The undo is a restore, which asks for more rights than archiving. */
@@ -94,7 +93,7 @@ export const useArticleArchive = (
         { timeout: UNDO_TIMEOUT_MS }
       );
     }
-    onChanged(archived.map(({ id }) => id));
+    onChanged(getIdsInside(listed, archived));
   };
 
   const restore = async (articles: KnowledgePage[]) => {
@@ -104,7 +103,7 @@ export const useArticleArchive = (
         t('message.articles-restored', { count: restored.length })
       );
     }
-    onChanged(restored.map(({ id }) => id));
+    onChanged(getIdsInside(listed, restored));
   };
 
   const deleteForever = async (articles: KnowledgePage[]) => {
@@ -116,7 +115,7 @@ export const useArticleArchive = (
         t('message.articles-deleted-forever', { count: deleted.length })
       );
     }
-    onChanged(deleted.map(({ id }) => id));
+    onChanged(getIdsInside(listed, deleted));
   };
 
   return { archive, deleteForever, isApplying, restore };

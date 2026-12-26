@@ -18,6 +18,7 @@
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { ReplacementType } from '../../../../generated/entity/feed/inlineReview';
 import {
   articleBody,
   AUTOSAVE_WAIT,
@@ -25,6 +26,7 @@ import {
   pickMode,
   typeInArticle,
 } from '../../../../test/browser/app-mode/articlePage';
+import { makeSuggestion } from '../../../../test/browser/fixtures/inlineReviews';
 import { makeArticle } from '../../../../test/browser/fixtures/knowledgePages';
 import {
   ADMIN,
@@ -368,6 +370,26 @@ describe('What a catalog block shows', suiteTimeout(120_000), () => {
     ['table', AI_APPLICATION, 'aiApplication'],
     ['metric', METRIC, ''],
   ];
+
+  test('an editor cannot change what a suggested block shows', async () => {
+    const suggestion = makeSuggestion(1, '', withItem('table'), {
+      anchor: { quote: '', prefix: '\nBefore.', suffix: '' },
+      replacementType: ReplacementType.Blocks,
+    });
+    await openArticle(
+      ADMIN,
+      makeArticle(1, { description: '<p>Before.</p>' }),
+      [suggestion],
+      () => void serveCatalog(CATALOG)
+    );
+
+    await expect
+      .element(card().getByRole('link', { name: 'Open consumers' }))
+      .toBeVisible();
+    await expect
+      .element(card().getByRole('button', { name: 'Choose another' }))
+      .not.toBeInTheDocument();
+  });
 
   test('test results come with the table they are about', async () => {
     await open(withItem('quality'), ADMIN, CATALOG, () =>

@@ -15,15 +15,16 @@ import { FC, SVGProps } from 'react';
 import { ARTICLE_PROPERTY } from './ArticlePage.styles';
 
 interface PropertyChipsProps {
-  names: string[];
+  /** Two values can have the same name, so each has a key of its own. */
+  values: { key: string; name: string }[];
   Icon?: FC<SVGProps<SVGSVGElement> & { size?: number }>;
 }
 
 /** The values of a property, one chip each. */
-const PropertyChips: FC<PropertyChipsProps> = ({ names, Icon }) => (
+const PropertyChips: FC<PropertyChipsProps> = ({ values, Icon }) => (
   <>
-    {names.map((name) => (
-      <span className={ARTICLE_PROPERTY.chip} key={name}>
+    {values.map(({ key, name }) => (
+      <span className={ARTICLE_PROPERTY.chip} key={key}>
         {Icon && <Icon className="tw:flex-none" size={13} />}
         {name}
       </span>

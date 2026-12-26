@@ -92,7 +92,12 @@ const DataProductsProperty: FC<ArticlePropertyProps> = ({
             )
           : undefined
       }>
-      <PropertyChips names={dataProducts.map(getEntityName)} />
+      <PropertyChips
+        values={dataProducts.map((product) => ({
+          key: product.id,
+          name: getEntityName(product),
+        }))}
+      />
     </PropertyItem>
   );
 };
