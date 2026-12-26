@@ -5,7 +5,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.it.factories.ClassificationTestFactory.createClassificationWithTag;
+import static org.openmetadata.it.factories.ClassificationTestFactory.manualClassificationLabel;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -45,10 +50,12 @@ import org.openmetadata.schema.type.DataModelType;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.api.BulkOperationResult;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
+import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.resources.datamodels.DashboardDataModelResource;
 
 /**
@@ -1112,5 +1119,53 @@ public class DashboardDataModelResourceIT
     assertEquals(fqn, updated.getFullyQualifiedName());
     assertEquals(2, columnFqns.size());
     assertTrue(columnFqns.stream().allMatch(f -> f.startsWith(fqn + ".")), columnFqns::toString);
+  }
+
+  @Test
+  void searchColumns_tagFilterReturnsMatchesAcrossPages(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String tagFqn =
+        createClassificationWithTag(client, ns.prefix("ModelColTagFilter"), "Sensitive");
+    List<Column> columns = new ArrayList<>();
+    for (int i = 0; i < 60; i++) {
+      columns.add(
+          new Column().withName(String.format("col_%02d", i)).withDataType(ColumnDataType.INT));
+    }
+    columns.get(58).withTags(List.of(manualClassificationLabel(tagFqn)));
+    DashboardDataModel dataModel =
+        createEntity(
+            createMinimalRequest(ns).withName(ns.prefix("model_tag_filter")).withColumns(columns));
+    String encodedTag = URLEncoder.encode(tagFqn, StandardCharsets.UTF_8);
+
+    JsonNode firstPage = searchDataModelColumns(client, dataModel, "limit=50&offset=0");
+    assertEquals(60, firstPage.path("paging").path("total").asInt());
+
+    JsonNode filtered =
+        searchDataModelColumns(
+            client, dataModel, "limit=50&offset=0&fields=tags&tags=" + encodedTag);
+    assertEquals(1, filtered.path("paging").path("total").asInt());
+    assertEquals("col_58", filtered.path("data").get(0).path("name").asText());
+    assertEquals(tagFqn, filtered.path("data").get(0).path("tags").get(0).path("tagFQN").asText());
+
+    JsonNode glossaryAndTag =
+        searchDataModelColumns(
+            client,
+            dataModel,
+            "limit=50&offset=0&tags=" + encodedTag + "&glossaryTerms=" + encodedTag + "Missing");
+    assertEquals(0, glossaryAndTag.path("paging").path("total").asInt());
+  }
+
+  private JsonNode searchDataModelColumns(
+      OpenMetadataClient client, DashboardDataModel dataModel, String queryParams) {
+    String encodedFqn =
+        URLEncoder.encode(dataModel.getFullyQualifiedName(), StandardCharsets.UTF_8);
+    String response =
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/dashboard/datamodels/name/" + encodedFqn + "/columns/search?" + queryParams,
+                null);
+    return JsonUtils.readTree(response);
   }
 }

@@ -47,6 +47,8 @@ describe('useTreeTagFilter', () => {
       'glossaryOnly',
       'untagged',
     ]);
+    expect(result.current.hasTagFilter).toBe(false);
+    expect(result.current.tagFilterParams).toEqual({});
   });
 
   it('should prune to rows matching the single active column filter', () => {
@@ -91,5 +93,10 @@ describe('useTreeTagFilter', () => {
     });
 
     expect(names(result.current.filteredData)).toEqual(['both']);
+    expect(result.current.hasTagFilter).toBe(true);
+    expect(result.current.tagFilterParams).toEqual({
+      tags: CLASSIFICATION_TAG,
+      glossaryTerms: GLOSSARY_TAG,
+    });
   });
 });

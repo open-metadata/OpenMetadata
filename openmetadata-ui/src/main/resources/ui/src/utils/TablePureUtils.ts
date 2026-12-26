@@ -52,6 +52,7 @@ import {
   TagSource,
   type TagLabel,
 } from '../generated/type/tagLabel';
+import type { ColumnSortBy } from '../interface/table.interface';
 import { extractApiEndpointFields } from './APIEndpoints/APIEndpointFieldUtils';
 import { extractContainerColumns } from './ContainerDetailPureUtils';
 import EntityLink from './EntityLink';
@@ -634,17 +635,20 @@ export const getColumnPageForFqn = <
     name?: string;
     displayName?: string;
     ordinalPosition?: number;
+    dataType?: string;
     fullyQualifiedName?: string;
     children?: T[];
   }
 >(
   columns: T[],
   targetFqn: string,
-  sortBy: 'name' | 'displayName' | 'ordinalPosition',
+  sortBy: ColumnSortBy,
   sortOrder: 'asc' | 'desc',
   pageSize: number
 ): number | undefined => {
   const direction = sortOrder === 'desc' ? -1 : 1;
+  const byName = (a: T, b: T) =>
+    compareNullsLast(a.name, b.name, compareCaseInsensitive);
   const compareColumns = (a: T, b: T): number => {
     if (sortBy === 'ordinalPosition') {
       return compareNullsLast(
@@ -653,9 +657,8 @@ export const getColumnPageForFqn = <
         (x, y) => x - y
       );
     }
-    const byName = compareNullsLast(a.name, b.name, compareCaseInsensitive);
     if (sortBy === 'name') {
-      return byName;
+      return byName(a, b);
     }
 
     return (
@@ -663,10 +666,20 @@ export const getColumnPageForFqn = <
         shownColumnName(a),
         shownColumnName(b),
         compareCaseInsensitive
-      ) || byName
+      ) || byName(a, b)
     );
   };
-  const sorted = [...columns].sort((a, b) => direction * compareColumns(a, b));
+  const compareByDataType = (a: T, b: T): number =>
+    compareNullsLast(
+      a.dataType,
+      b.dataType,
+      (x, y) => direction * compareCaseInsensitive(x, y)
+    ) || byName(a, b);
+  const sorted = [...columns].sort(
+    sortBy === 'dataType'
+      ? compareByDataType
+      : (a, b) => direction * compareColumns(a, b)
+  );
   const index = sorted.findIndex((column) =>
     findFieldByFQN([column], targetFqn)
   );

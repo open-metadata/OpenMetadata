@@ -12,8 +12,8 @@
  */
 
 import { TagsData } from 'Models';
-import { TagLabel } from '../../generated/type/tagLabel';
-import { getFilteredTagsData } from './TableTags.utils';
+import { TagLabel, TagSource } from '../../generated/type/tagLabel';
+import { getFilteredTagsData, getTagFilterOptions } from './TableTags.utils';
 
 const tag = (tagFQN: string): TagLabel => ({ tagFQN } as TagLabel);
 
@@ -142,5 +142,29 @@ describe('getFilteredTagsData', () => {
     getFilteredTagsData(data, ['PII.Sensitive']);
 
     expect(data[0].children).toHaveLength(2);
+  });
+});
+
+describe('getTagFilterOptions', () => {
+  it('groups each distinct tag once by source, nested fields included', () => {
+    const pii = { tagFQN: 'PII.Sensitive', source: TagSource.Classification };
+    const revenue = { tagFQN: 'Business.Revenue', source: TagSource.Glossary };
+    const data: TagsData[] = [
+      { fullyQualifiedName: 'a', tags: [pii as TagLabel] },
+      {
+        fullyQualifiedName: 'b',
+        tags: [pii as TagLabel],
+        children: [{ fullyQualifiedName: 'b.c', tags: [revenue as TagLabel] }],
+      },
+    ];
+
+    expect(getTagFilterOptions(data)).toEqual({
+      [TagSource.Classification]: [
+        { text: pii.tagFQN, value: pii.tagFQN, source: pii.source },
+      ],
+      [TagSource.Glossary]: [
+        { text: revenue.tagFQN, value: revenue.tagFQN, source: revenue.source },
+      ],
+    });
   });
 });

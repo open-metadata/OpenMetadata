@@ -20,13 +20,8 @@ import {
   Select,
   Typography,
 } from '@openmetadata/ui-core-components';
-import {
-  ChevronCollapseVertical,
-  Edit01,
-  Sort,
-} from '@openmetadata/ui-core-components/icons';
+import { Edit01, Sort } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
-import classNames from 'classnames';
 import { groupBy, isEmpty, isUndefined, omit } from 'lodash';
 import { EntityTags, TagFilterOptions } from 'Models';
 import {
@@ -74,6 +69,7 @@ import { useFqnDeepLink } from '../../../hooks/useFqnDeepLink';
 import { useSub } from '../../../hooks/usePubSub';
 import { useScrollToElement } from '../../../hooks/useScrollToElement';
 import { useTableFilters } from '../../../hooks/useTableFilters';
+import { ColumnSortBy } from '../../../interface/table.interface';
 import {
   getTableColumnsByFQN,
   searchTableColumnsByFQN,
@@ -96,7 +92,10 @@ import {
   highlightSearchText,
   renderHighlightedText,
 } from '../../../utils/EntitySearchUtils';
-import { toChildFieldSortBy } from '../../../utils/EntitySortUtils';
+import {
+  toChildFieldSortBy,
+  toTableSortOrder,
+} from '../../../utils/EntitySortUtils';
 import { getEntityColumnFQN } from '../../../utils/FeedUtilsPure';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { getEntityDetailsUrl } from '../../../utils/RouterUtils';
@@ -137,6 +136,7 @@ import { getCustomPropertyColumns } from './ColumnCustomPropertyCell.utils';
 import { TableCellRendered } from './SchemaTable.interface';
 import {
   getColumnFilterParams,
+  getDataTypeFilterOptions,
   getLastPage,
   SchemaColumnFilter,
 } from './SchemaTable.utils';
@@ -161,7 +161,7 @@ const SchemaTable = () => {
   );
   // The tenant default only picks the starting order; the Sort menu still
   // changes it for this view without saving.
-  const [sortBy, setSortBy] = useState<'name' | 'ordinalPosition'>(() =>
+  const [sortBy, setSortBy] = useState<ColumnSortBy>(() =>
     defaultColumnOrder === DefaultColumnOrder.SourceOrder
       ? 'ordinalPosition'
       : 'name'
@@ -172,6 +172,7 @@ const SchemaTable = () => {
       tags: [],
       glossaryTerms: [],
       missingDescription: false,
+      dataTypes: [],
     });
 
   const {
@@ -296,7 +297,7 @@ const SchemaTable = () => {
     async (
       searchQuery: string,
       page = 1,
-      columnSortBy?: 'name' | 'ordinalPosition',
+      columnSortBy?: ColumnSortBy,
       columnSortOrder?: 'asc' | 'desc'
     ) => {
       // The customize page previews this table without a route FQN, so there
@@ -365,7 +366,7 @@ const SchemaTable = () => {
   const fetchTableColumns = useCallback(
     async (
       page = 1,
-      columnSortBy?: 'name' | 'ordinalPosition',
+      columnSortBy?: ColumnSortBy,
       columnSortOrder?: 'asc' | 'desc'
     ) => {
       // The customize page previews this table without a route FQN, so there
@@ -432,12 +433,16 @@ const SchemaTable = () => {
         (tableFilters?.[TABLE_COLUMNS_KEYS.GLOSSARY] as string[]) ?? [];
       const descriptionFilter =
         (tableFilters?.[TABLE_COLUMNS_KEYS.DESCRIPTION] as string[]) ?? [];
+      const dataTypes =
+        (tableFilters?.[TABLE_COLUMNS_KEYS.DATA_TYPE_DISPLAY] as string[]) ??
+        [];
       setActiveColumnFilter({
         tags,
         glossaryTerms,
         missingDescription: descriptionFilter.includes(
           MISSING_DESCRIPTION_FILTER_VALUE
         ),
+        dataTypes,
       });
       handlePageChange(INITIAL_PAGING_VALUE, {
         cursorType: null,
@@ -850,7 +855,7 @@ const SchemaTable = () => {
 
   const handleSortMenuClick = useCallback(
     (key: Key) => {
-      const newSortBy = key as 'name' | 'ordinalPosition';
+      const newSortBy = key as ColumnSortBy;
       if (newSortBy !== sortBy) {
         setSortBy(newSortBy);
         setSortOrder('asc'); // Reset to ascending when changing sort field
@@ -864,6 +869,41 @@ const SchemaTable = () => {
     setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
     handlePageChange(1);
   }, [handlePageChange]);
+
+  const handleHeaderSort = useCallback(
+    (headerSortBy: ColumnSortBy) => {
+      if (sortBy === headerSortBy) {
+        handleColumnHeaderSortToggle();
+      } else {
+        handleSortMenuClick(headerSortBy);
+      }
+    },
+    [sortBy, handleSortMenuClick, handleColumnHeaderSortToggle]
+  );
+
+  const handleTableChange = useCallback<
+    NonNullable<TableProps<Column>['onChange']>
+  >(
+    (pagination, tableFilters, sorter, extra) => {
+      if (extra.action === 'sort') {
+        const { columnKey } = Array.isArray(sorter) ? sorter[0] : sorter;
+        handleHeaderSort(
+          columnKey === TABLE_COLUMNS_KEYS.DATA_TYPE_DISPLAY
+            ? 'dataType'
+            : 'name'
+        );
+      } else {
+        handleColumnFilterChange(pagination, tableFilters, sorter, extra);
+      }
+    },
+    [handleColumnFilterChange, handleHeaderSort]
+  );
+
+  const dataTypeFilterOptions = useMemo(
+    () =>
+      getDataTypeFilterOptions([...(table?.columns ?? []), ...tableColumns]),
+    [table?.columns, tableColumns]
+  );
 
   const renderDisplayName = useCallback(
     (name: Column['name'], record: Column) => {
@@ -962,30 +1002,9 @@ const SchemaTable = () => {
   const columns: ColumnsType<Column> = useMemo(
     () => [
       {
-        title: (
-          <Button
-            className={classNames(
-              sortBy === 'name' && 'tw:*:data-icon:text-utility-brand-600'
-            )}
-            color="tertiary"
-            data-testid="name-column-header"
-            iconTrailing={
-              <ChevronCollapseVertical
-                className={classNames(
-                  'tw:transition-transform',
-                  sortOrder === 'desc' && 'tw:rotate-180'
-                )}
-                data-icon="trailing"
-                data-testid="sort-indicator"
-              />
-            }
-            onClick={handleColumnHeaderSortToggle}>
-            <Typography
-              className={sortBy === 'name' ? 'text-primary font-medium' : ''}>
-              {t('label.name')}
-            </Typography>
-          </Button>
-        ),
+        title: t('label.name'),
+        sorter: true,
+        sortOrder: sortBy === 'name' ? toTableSortOrder(sortOrder) : null,
         dataIndex: TABLE_COLUMNS_KEYS.NAME,
         key: TABLE_COLUMNS_KEYS.NAME,
         width: 200,
@@ -998,10 +1017,18 @@ const SchemaTable = () => {
       },
       {
         title: t('label.type'),
+        sorter: true,
+        sortOrder: sortBy === 'dataType' ? toTableSortOrder(sortOrder) : null,
         dataIndex: TABLE_COLUMNS_KEYS.DATA_TYPE_DISPLAY,
         key: TABLE_COLUMNS_KEYS.DATA_TYPE_DISPLAY,
         width: 150,
         render: renderDataTypeDisplay,
+        filterIcon: columnFilterIcon,
+        filters: dataTypeFilterOptions,
+        filterDropdown: ColumnFilter,
+        filteredValue: activeColumnFilter.dataTypes.length
+          ? activeColumnFilter.dataTypes
+          : null,
       },
       {
         title: t('label.description'),
@@ -1095,7 +1122,7 @@ const SchemaTable = () => {
       activeColumnFilter,
       sortBy,
       sortOrder,
-      handleColumnHeaderSortToggle,
+      dataTypeFilterOptions,
       customPropertyColumns,
     ]
   );
@@ -1265,7 +1292,7 @@ const SchemaTable = () => {
           searchProps={searchProps}
           size="middle"
           staticVisibleColumns={COMMON_STATIC_TABLE_VISIBLE_COLUMNS}
-          onChange={handleColumnFilterChange}
+          onChange={handleTableChange}
         />
       </Grid.Item>
       {editColumn && (

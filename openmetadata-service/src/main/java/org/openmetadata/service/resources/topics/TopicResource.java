@@ -64,6 +64,9 @@ import org.openmetadata.schema.type.api.BulkDeleteStaleRequest;
 import org.openmetadata.schema.type.topic.TopicSampleData;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.ChildFieldFilter;
+import org.openmetadata.service.jdbi3.ChildFieldPageReader;
+import org.openmetadata.service.jdbi3.ChildFieldSearch;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.TopicRepository;
 import org.openmetadata.service.limits.Limits;
@@ -201,8 +204,9 @@ public class TopicResource extends EntityResource<Topic, TopicRepository> {
       operationId = "searchTopicSchemaFieldsByFQN",
       summary = "Search schema fields of a topic by fully qualified name",
       description =
-          "Search schema fields, including nested ones, by name, display name or description "
-              + "with server-side pagination. Matches are returned in schema order.",
+          "Search schema fields, including nested ones, by name, display name or description, "
+              + "optionally filtered by tags and glossary terms, with server-side pagination. "
+              + "Matches are returned in schema order.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -258,7 +262,17 @@ public class TopicResource extends EntityResource<Topic, TopicRepository> {
                       allowableValues = {"asc", "desc"}))
           @QueryParam("sortOrder")
           @DefaultValue("asc")
-          String sortOrder) {
+          String sortOrder,
+      @Parameter(
+              description = "Filter by classification tags on the field (comma-separated tag FQNs)",
+              example = "PII.Sensitive,PersonalData.Email")
+          @QueryParam("tags")
+          String tags,
+      @Parameter(
+              description = "Filter by glossary terms on the field (comma-separated term FQNs)",
+              example = "Business.CustomerData,Business.Revenue")
+          @QueryParam("glossaryTerms")
+          String glossaryTerms) {
     authorizer.authorize(
         securityContext,
         new OperationContext(entityType, MetadataOperation.VIEW_BASIC),
@@ -266,8 +280,14 @@ public class TopicResource extends EntityResource<Topic, TopicRepository> {
     ResultList<Field> page =
         repository.searchSchemaFieldsByFQN(
             fqn,
-            new TopicRepository.SchemaFieldSearch(
-                query, limit, offset, fieldsParam, include, schemaFieldSortBy(sortBy), sortOrder));
+            new ChildFieldSearch(
+                query,
+                limit,
+                offset,
+                fieldsParam,
+                include,
+                new ChildFieldPageReader.ChildSort(schemaFieldSortBy(sortBy), sortOrder),
+                ChildFieldFilter.fromQueryParams(tags, glossaryTerms, null, null)));
     TopicSchemaFieldList result = new TopicSchemaFieldList();
     result.setData(new ArrayList<>(page.getData()));
     result.setPaging(page.getPaging());

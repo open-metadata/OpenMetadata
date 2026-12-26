@@ -335,6 +335,7 @@ export interface SearchTableColumnsParams extends GetTableColumnsParams {
   tags?: string; // Comma-separated classification tag FQNs to filter columns by
   glossaryTerms?: string; // Comma-separated glossary term FQNs to filter columns by
   hasDescription?: boolean; // true: described columns; false: columns with an empty description
+  dataTypes?: string; // Comma-separated column dataType values to filter columns by
 }
 
 export const searchTableColumnsById = async (
