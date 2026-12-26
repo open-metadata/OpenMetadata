@@ -59,9 +59,12 @@ import { EditorContentRef } from '../../../../../common/RichTextEditor/RichTextE
 import RichTextEditorPreviewerV1 from '../../../../../common/RichTextEditor/RichTextEditorPreviewerV1';
 import SubCategoryGrid from './customize/SubCategoryGrid';
 import PersonaCustomizeGrid from './PersonaCustomizeGrid';
-import type { PersonaDetailTab } from './Personas.types';
+import type { PersonaDetailTab, PersonaView } from './Personas.types';
 import { viewToSubPath } from './Personas.utils';
 import PersonaUsersTab from './PersonaUsersTab';
+import { PREBUILT_PERSONA_FIELDS } from './prebuiltPersona.constants';
+import { isPrebuiltPersona } from './prebuiltPersona.utils';
+import PrebuiltPersonaDetail from './PrebuiltPersonaDetail';
 
 interface PersonaDetailProps {
   fqn: string;
@@ -72,6 +75,9 @@ interface PersonaDetailProps {
   onSelectCategory: (category: string) => void;
   onDeleted: () => void;
   onRename: (name: string) => void;
+  onNavigate: (view: PersonaView) => void;
+  /** Reports the persona on screen; the header differs for prebuilt ones. */
+  onLoaded: (persona: Persona) => void;
   onSetHeaderActions: (actions: React.ReactNode) => void;
   onSetHeaderTitleInput: (titleInput: React.ReactNode) => void;
   onSetHeaderTitleSuffix: (titleSuffix: React.ReactNode) => void;
@@ -85,6 +91,8 @@ const PersonaDetail: FC<PersonaDetailProps> = ({
   onSelectCategory,
   onDeleted,
   onRename,
+  onNavigate,
+  onLoaded,
   onSetHeaderActions,
   onSetHeaderTitleInput,
   onSetHeaderTitleSuffix,
@@ -123,7 +131,7 @@ const PersonaDetail: FC<PersonaDetailProps> = ({
     const requestId = ++fetchRequestIdRef.current;
     setIsLoading(true);
     try {
-      const data = await getPersonaByName(fqn);
+      const data = await getPersonaByName(fqn, PREBUILT_PERSONA_FIELDS);
       // Drop the response when a later fqn change has superseded this request,
       // so persona A's data can never land after the prop has moved to persona B.
       if (fetchRequestIdRef.current !== requestId) {
@@ -150,6 +158,22 @@ const PersonaDetail: FC<PersonaDetailProps> = ({
     void fetchPersona();
   }, [fetchPersona]);
 
+  const refreshPersona = useCallback(async () => {
+    try {
+      setPersona(await getPersonaByName(fqn, PREBUILT_PERSONA_FIELDS));
+    } catch (error) {
+      showErrorToast(error as AxiosError);
+    }
+  }, [fqn]);
+
+  useEffect(() => {
+    if (persona) {
+      onLoaded(persona);
+    }
+  }, [persona, onLoaded]);
+
+  const isPrebuilt = isPrebuiltPersona(persona);
+
   // Discard persona-specific editing state when the persona changes. The
   // parent re-mounts this component per fqn (key={fqn}); this guard also makes
   // a no-key re-render safe, so an open rename/edit session for persona A can
@@ -166,9 +190,13 @@ const PersonaDetail: FC<PersonaDetailProps> = ({
         return false;
       }
       const diff = compare(persona, { ...persona, ...data });
+      if (diff.length === 0) {
+        return true;
+      }
       try {
         const response = await updatePersona(persona.id, diff);
-        setPersona(response);
+        // The update response leaves out the derived team list.
+        setPersona({ ...response, teams: persona.teams });
 
         return true;
       } catch (error) {
@@ -355,10 +383,15 @@ const PersonaDetail: FC<PersonaDetailProps> = ({
   ]);
 
   useEffect(() => {
+    // PrebuiltPersonaDetail sets its own header.
+    if (isPrebuilt) {
+      return;
+    }
     onSetHeaderTitleInput(titleInputNode);
     onSetHeaderTitleSuffix(renameSuffix);
     onSetHeaderActions(actionsNode);
   }, [
+    isPrebuilt,
     titleInputNode,
     renameSuffix,
     actionsNode,
@@ -406,6 +439,21 @@ const PersonaDetail: FC<PersonaDetailProps> = ({
 
   if (!persona) {
     return null;
+  }
+
+  if (isPrebuilt) {
+    return (
+      <PrebuiltPersonaDetail
+        canEdit={canEditAll}
+        persona={persona}
+        onNavigate={onNavigate}
+        onPatch={patchPersona}
+        onRefresh={refreshPersona}
+        onSetHeaderActions={onSetHeaderActions}
+        onSetHeaderTitleSuffix={onSetHeaderTitleSuffix}
+        onToggleDefault={handleToggleDefault}
+      />
+    );
   }
 
   const descriptionPreview = persona.description ? (

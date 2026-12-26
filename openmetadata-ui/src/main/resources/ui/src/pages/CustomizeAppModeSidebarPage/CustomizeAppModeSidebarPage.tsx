@@ -47,6 +47,7 @@ import {
   buildSubNavs,
   MORE_NAV_KEY,
 } from '../../components/platform/ai-shell/Sidebar/navConfig';
+import { withPinnedSubNavItems } from '../../components/platform/ai-shell/Sidebar/sidebarCustomization';
 import { FQN_SEPARATOR_CHAR } from '../../constants/char.constants';
 import { ClientErrors } from '../../enums/Axios.enum';
 import { EntityType } from '../../enums/entity.enum';
@@ -86,12 +87,8 @@ const CustomizeAppModeSidebarPage = () => {
   const navigate = useNavigate();
   const { fqn: personaFqn } = useFqn();
   const modules = useAllAppModules();
-  const items = useMemo(() => buildMainNavItems(modules), [modules]);
+  const moduleItems = useMemo(() => buildMainNavItems(modules), [modules]);
   const subNavs = useMemo(() => buildSubNavs(modules), [modules]);
-  const subNavRows = useMemo(
-    () => getSidebarSubNavRows(items, subNavs),
-    [items, subNavs]
-  );
 
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -109,6 +106,15 @@ const CustomizeAppModeSidebarPage = () => {
         | NavigationItem[]
         | null,
     [docStoreDocument]
+  );
+  // Pinned sub-nav items are part of the editable list, so saving here keeps them.
+  const items = useMemo(
+    () => withPinnedSubNavItems(moduleItems, subNavs, storedNavigation),
+    [moduleItems, subNavs, storedNavigation]
+  );
+  const subNavRows = useMemo(
+    () => getSidebarSubNavRows(items, subNavs, treeData),
+    [items, subNavs, treeData]
   );
 
   const baseline = useMemo(
@@ -165,16 +171,21 @@ const CustomizeAppModeSidebarPage = () => {
 
       const stored = (doc.data?.[APP_MODE_SIDEBAR_CUSTOMIZATION_KEY] ??
         null) as NavigationItem[] | null;
+      const loadedItems = withPinnedSubNavItems(moduleItems, subNavs, stored);
       setTreeData(
-        getSidebarTreeData(items, stored, APP_MODE_SIDEBAR_VISIBLE_ITEM_COUNT)
+        getSidebarTreeData(
+          loadedItems,
+          stored,
+          APP_MODE_SIDEBAR_VISIBLE_ITEM_COUNT
+        )
       );
-      setHiddenKeys(getSidebarHiddenKeys(items, stored));
+      setHiddenKeys(getSidebarHiddenKeys(loadedItems, stored));
     } catch (error) {
       showErrorToast(error as AxiosError);
     } finally {
       setIsLoading(false);
     }
-  }, [personaFqn, items]);
+  }, [personaFqn, moduleItems, subNavs]);
 
   useEffect(() => {
     initialize();
@@ -254,11 +265,12 @@ const CustomizeAppModeSidebarPage = () => {
   }, [docStoreDocument, items, treeData, hiddenKeys, subNavs, t]);
 
   const handleReset = useCallback(() => {
+    // Reset drops pins too: the default sidebar is the modules alone.
     setTreeData(
-      getSidebarTreeData(items, null, APP_MODE_SIDEBAR_VISIBLE_ITEM_COUNT)
+      getSidebarTreeData(moduleItems, null, APP_MODE_SIDEBAR_VISIBLE_ITEM_COUNT)
     );
-    setHiddenKeys(getSidebarHiddenKeys(items, null));
-  }, [items]);
+    setHiddenKeys(getSidebarHiddenKeys(moduleItems, null));
+  }, [moduleItems]);
 
   const handleCancel = useCallback(() => {
     navigate(getSettingsLink(getPersonaDetailsPath(personaFqn)));

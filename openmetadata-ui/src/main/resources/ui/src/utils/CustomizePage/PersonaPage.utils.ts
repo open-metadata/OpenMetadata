@@ -11,7 +11,21 @@
  *  limitations under the License.
  */
 
-import { isUndefined, omit, omitBy } from 'lodash';
+import {
+  get,
+  isEmpty,
+  isEqual,
+  isNil,
+  isPlainObject,
+  isUndefined,
+  keyBy,
+  map,
+  mapValues,
+  omit,
+  omitBy,
+  pick,
+  sortBy,
+} from 'lodash';
 import {
   DEFAULT_LANDING_PAGE,
   DEFAULT_PAGE_VIEW_MODE,
@@ -80,6 +94,131 @@ export const normalizePersonaDocument = (document: Document): Document => {
     data: {
       ...document.data,
       pages,
+    },
+  };
+};
+
+// An entry that sets nothing, or a page's view to the default one, is the same
+// as no entry.
+const toComparablePreferences = (preferences: PersonaPreferences[] = []) =>
+  preferences
+    .map(({ personaName: _name, defaultViewModes, ...rest }) => {
+      const viewModes = omitBy(
+        defaultViewModes,
+        (view) => isNil(view) || view === DEFAULT_PAGE_VIEW_MODE
+      );
+
+      return {
+        ...omitBy(rest, isNil),
+        ...(isEmpty(viewModes) ? {} : { defaultViewModes: viewModes }),
+      };
+    })
+    .filter((entry) => !isEmpty(omit(entry, 'personaId')));
+
+// Page order and unset keys do not change what a member sees.
+const toComparableData = (document?: Document) => ({
+  ...omitBy(document?.data, isNil),
+  personaPreferences: toComparablePreferences(
+    document?.data?.personaPreferences
+  ),
+  pages: sortBy((document?.data?.pages ?? []) as Page[], 'pageType'),
+});
+
+/** Whether two layout documents show a member the same app. */
+export const hasSameLayoutData = (first?: Document, second?: Document) =>
+  isEqual(toComparableData(first), toComparableData(second));
+
+type LayoutPart = Record<string, unknown>;
+
+/**
+ * With `isSparse`, a missing part is the same as an empty one, so both sides can
+ * add to it. Without it, a missing part is one that was removed, such as a page.
+ */
+const mergePart = (
+  base: unknown,
+  changed: unknown,
+  latest: unknown,
+  isSparse = false
+): unknown => {
+  if (isEqual(base, changed)) {
+    return latest;
+  }
+  const parts = [base, changed, latest].map((part) =>
+    isSparse ? part ?? {} : part
+  );
+  if (!parts.every(isPlainObject)) {
+    return changed;
+  }
+  const [from, to, onto] = parts as LayoutPart[];
+  const merged = omitBy(
+    mapValues({ ...onto, ...from, ...to }, (_, key) =>
+      mergePart(
+        from[key],
+        to[key],
+        onto[key],
+        isSparse || key === 'personaPreferences'
+      )
+    ),
+    isUndefined
+  );
+
+  return isSparse && isEmpty(merged) ? undefined : merged;
+};
+
+const toKeyedData = (document: Document): LayoutPart => {
+  // The editors leave `undefined` keys that are gone once stored; without this
+  // they would count as edits.
+  const data: Document['data'] = JSON.parse(
+    JSON.stringify(normalizePersonaDocument(document).data ?? {})
+  );
+
+  return {
+    ...data,
+    pages: keyBy(data.pages as Page[] | undefined, 'pageType'),
+    personaPreferences: keyBy(
+      data.personaPreferences as PersonaPreferences[] | undefined,
+      'personaId'
+    ),
+  };
+};
+
+/**
+ * Carries the edits made between `base` and `draft` over to `latest`, so saving
+ * them keeps what others saved meanwhile. Where both changed the same setting,
+ * the draft wins.
+ */
+export const rebasePersonaDocument = (
+  base: Document,
+  draft: Document,
+  latest: Document
+): Document => {
+  const baseData = toKeyedData(base);
+  const draftData = toKeyedData(draft);
+  const { pages, personaPreferences, ...rest } = mergePart(
+    baseData,
+    draftData,
+    toKeyedData(latest)
+  ) as LayoutPart;
+  // The ids of an entry removed in the draft or in `latest` did not survive the
+  // merge, though settings changed on the other side did.
+  const preferences = map(
+    personaPreferences as Record<string, PersonaPreferences> | undefined,
+    (entry, personaId) => ({
+      ...pick(
+        get(draftData.personaPreferences, personaId) ??
+          get(baseData.personaPreferences, personaId),
+        ['personaId', 'personaName']
+      ),
+      ...entry,
+    })
+  );
+
+  return {
+    ...latest,
+    data: {
+      ...rest,
+      pages: Object.values(pages as LayoutPart),
+      ...(isEmpty(preferences) ? {} : { personaPreferences: preferences }),
     },
   };
 };

@@ -129,6 +129,25 @@ describe('CustomPropertiesTabLayoutSection', () => {
     expect(getSelectedSize('window')).toBe('label.large');
   });
 
+  it('shows the cards without letting them change when there is no onChange', async () => {
+    mockType([createProperty('owner_team', 'string')]);
+    renderWithQueryClient(
+      <DndProvider backend={HTML5Backend}>
+        <CustomPropertiesTabLayoutSection
+          entityType="table"
+          propertyLayout={[]}
+        />
+      </DndProvider>
+    );
+
+    const editor = await screen.findByTestId('custom-property-layout-editor');
+
+    expect(editor.closest('[inert]')).toBeInTheDocument();
+    expect(
+      screen.queryByText('message.custom-property-layout-hint')
+    ).not.toBeInTheDocument();
+  });
+
   it('reports the whole layout when a card is resized', async () => {
     mockType([
       createProperty('owner_team', 'string'),

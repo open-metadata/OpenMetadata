@@ -143,6 +143,35 @@ describe('AI sidebar customize page', suiteTimeout(180_000), () => {
     await expect.element(subItemSwitch('Governance')).toBeChecked();
   });
 
+  test('keeps a sub-menu item pinned to the top level when saving', async () => {
+    const store = serveDocStore(PERSONA, {
+      [APP_MODE_SIDEBAR_CUSTOMIZATION_KEY]: [
+        'govern.glossary',
+        'govern',
+        'explore',
+      ].map((id) => ({ id, pageId: id, title: id, isHidden: false })),
+    });
+    serveEntity<Persona>('personas', PERSONA);
+    await openSidebarEditor();
+
+    expect(topLevelRows()[0].key).toBe('govern.glossary');
+
+    await userEvent.click(page.getByTestId('ask-sidebar-switch-explore'));
+    await userEvent.click(page.getByTestId('save-button'));
+
+    await expect.poll(() => store.patches.length).toBe(1);
+
+    const saved = store.current()?.data[APP_MODE_SIDEBAR_CUSTOMIZATION_KEY] as
+      | NavigationItem[]
+      | undefined;
+
+    expect(saved?.[0]).toMatchObject({
+      id: 'govern.glossary',
+      isHidden: false,
+    });
+    expect(saved?.find(({ id }) => id === 'explore')?.isHidden).toBe(true);
+  });
+
   // React Aria starts a keyboard drag only from a row's `slot="drag"` button.
   test('reorders modules with the keyboard through the drag handle', async () => {
     const store = serveDocStore(PERSONA);

@@ -33,6 +33,7 @@ import org.openmetadata.schema.entity.teams.Persona;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.PersonaContextDefinition;
+import org.openmetadata.schema.type.ProviderType;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.schema.type.personaContext.ContextRule;
@@ -57,6 +58,7 @@ public class PersonaRepository extends EntityRepository<Persona> {
   static final String FIELD_CONTEXT_DEFINITION = "contextDefinition";
   static final String FIELD_USERS = "users";
   private static final String FIELD_USER_COUNT = "userCount";
+  private static final String FIELD_TEAMS = "teams";
   private static final int DEFAULT_MAX_ASSETS = 200;
   private static final int MAX_RULES = 25;
   private static final int MAX_PROJECTED_RULES = 2 * MAX_RULES;
@@ -114,12 +116,14 @@ public class PersonaRepository extends EntityRepository<Persona> {
     supportsSearch = false;
     fieldFetchers.put(FIELD_USERS, this::fetchAndSetUsers);
     fieldFetchers.put(FIELD_USER_COUNT, this::fetchAndSetUserCounts);
+    fieldFetchers.put(FIELD_TEAMS, this::fetchAndSetTeams);
   }
 
   @Override
   public void setFields(Persona persona, Fields fields, RelationIncludes relationIncludes) {
     persona.setUsers(fields.contains(FIELD_USERS) ? getUsers(persona) : persona.getUsers());
     fetchAndSetUserCounts(List.of(persona), fields);
+    fetchAndSetTeams(List.of(persona), fields);
   }
 
   @Override
@@ -128,11 +132,13 @@ public class PersonaRepository extends EntityRepository<Persona> {
         fields.contains(FIELD_CONTEXT_DEFINITION) ? persona.getContextDefinition() : null);
     persona.setUsers(fields.contains(FIELD_USERS) ? persona.getUsers() : null);
     persona.setUserCount(fields.contains(FIELD_USER_COUNT) ? persona.getUserCount() : null);
+    persona.setTeams(fields.contains(FIELD_TEAMS) ? persona.getTeams() : null);
   }
 
   @Override
   public void prepare(Persona persona, boolean update) {
     persona.setUserCount(null);
+    persona.setTeams(null);
     validateUsers(persona.getUsers());
     validateContextDefinition(persona.getContextDefinition(), contextRuleLimit(persona, update));
     validateChangedFilters(persona, update);
@@ -240,7 +246,7 @@ public class PersonaRepository extends EntityRepository<Persona> {
 
   @Override
   protected List<String> getFieldsStrippedFromStorageJson() {
-    return List.of(FIELD_USERS, FIELD_USER_COUNT);
+    return List.of(FIELD_USERS, FIELD_USER_COUNT, FIELD_TEAMS);
   }
 
   @Override
@@ -292,6 +298,35 @@ public class PersonaRepository extends EntityRepository<Persona> {
       Map<UUID, Integer> byId = new HashMap<>();
       counts.forEach(count -> byId.put(count.personaId(), count.userCount()));
       personas.forEach(persona -> persona.setUserCount(byId.getOrDefault(persona.getId(), 0)));
+    }
+  }
+
+  private void fetchAndSetTeams(List<Persona> personas, Fields fields) {
+    if (fields.contains(FIELD_TEAMS) && !nullOrEmpty(personas)) {
+      List<String> personaIds =
+          personas.stream().map(persona -> persona.getId().toString()).distinct().toList();
+      List<CollectionDAO.EntityRelationshipObject> records =
+          daoCollection
+              .relationshipDAO()
+              .findFromBatch(personaIds, Relationship.HAS.ordinal(), Entity.TEAM, PERSONA);
+      Map<UUID, EntityReference> teamsById =
+          batchResolveRefs(
+              Entity.TEAM,
+              records.stream()
+                  .map(teamPersona -> UUID.fromString(teamPersona.getFromId()))
+                  .toList());
+      Map<UUID, List<EntityReference>> teamsByPersona = new HashMap<>();
+      records.stream()
+          .filter(teamPersona -> teamsById.containsKey(UUID.fromString(teamPersona.getFromId())))
+          .forEach(
+              teamPersona ->
+                  teamsByPersona
+                      .computeIfAbsent(
+                          UUID.fromString(teamPersona.getToId()), id -> new ArrayList<>())
+                      .add(teamsById.get(UUID.fromString(teamPersona.getFromId()))));
+      personas.forEach(
+          persona ->
+              persona.setTeams(teamsByPersona.getOrDefault(persona.getId(), new ArrayList<>())));
     }
   }
 
@@ -556,6 +591,15 @@ public class PersonaRepository extends EntityRepository<Persona> {
     SubjectCache.invalidateUserContexts(affectedUsers);
   }
 
+  /** The provider marks what ships with the product; a persona marked by a client could never be deleted. */
+  static void validateNotMadeSystem(Persona original, Persona updated) {
+    if (ProviderType.SYSTEM.equals(updated.getProvider())
+        && !ProviderType.SYSTEM.equals(original.getProvider())) {
+      throw new IllegalArgumentException(
+          String.format("Persona [%s] can not be given the system provider.", original.getName()));
+    }
+  }
+
   /** Handles entity updated from PUT and POST operation. */
   public class PersonaUpdater extends EntityUpdater {
     public PersonaUpdater(Persona original, Persona updated, Operation operation) {
@@ -564,6 +608,8 @@ public class PersonaRepository extends EntityRepository<Persona> {
 
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
+      restrictSystemProviderChange(updated::setProvider);
+      validateNotMadeSystem(original, updated);
       compareAndUpdate("users", () -> updateUsers(original, updated, consolidatingChanges));
       compareAndUpdate("default", () -> updateDefault(original, updated));
       compareAndUpdate(

@@ -33,6 +33,7 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.*;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -45,6 +46,7 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.PersonaContext;
 import org.openmetadata.schema.type.PersonaContextDefinition;
+import org.openmetadata.schema.type.ProviderType;
 import org.openmetadata.schema.type.personaContext.ContextRule;
 import org.openmetadata.schema.type.personaContext.PersonaContextCacheState;
 import org.openmetadata.schema.type.personaContext.PersonaContextStatus;
@@ -52,6 +54,7 @@ import org.openmetadata.schema.type.personaContext.RuleResult;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.aicontext.AIContextMarkdown;
 import org.openmetadata.service.aicontext.PersonaContextAccess;
 import org.openmetadata.service.aicontext.PersonaContextBuilder;
@@ -83,6 +86,7 @@ public class PersonaResource extends EntityResource<Persona, PersonaRepository> 
   public Persona addHref(UriInfo uriInfo, Persona persona) {
     super.addHref(uriInfo, persona);
     Entity.withHref(uriInfo, persona.getUsers());
+    Entity.withHref(uriInfo, persona.getTeams());
     return persona;
   }
 
@@ -91,9 +95,14 @@ public class PersonaResource extends EntityResource<Persona, PersonaRepository> 
   }
 
   @Override
+  public void initialize(OpenMetadataApplicationConfig config) throws IOException {
+    repository.initSeedDataFromResourcesOnStartup();
+  }
+
+  @Override
   protected List<MetadataOperation> getEntitySpecificOperations() {
     addViewOperation(FIELDS, MetadataOperation.VIEW_BASIC);
-    addViewOperation("userCount", MetadataOperation.VIEW_BASIC);
+    addViewOperation("userCount,teams", MetadataOperation.VIEW_BASIC);
     return listOf(MetadataOperation.EDIT_ALL);
   }
 
@@ -192,9 +201,26 @@ public class PersonaResource extends EntityResource<Persona, PersonaRepository> 
               description = "Returns list of personas after this cursor",
               schema = @Schema(type = "string"))
           @QueryParam("after")
-          String after) {
+          String after,
+      @Parameter(
+              description =
+                  "Returns only personas with this provider. `system` lists the prebuilt personas.",
+              schema = @Schema(implementation = ProviderType.class))
+          @QueryParam("provider")
+          ProviderType provider,
+      @Parameter(
+              description =
+                  "Leaves out personas with this provider. `system` lists the user-created personas.",
+              schema = @Schema(implementation = ProviderType.class))
+          @QueryParam("excludeProvider")
+          ProviderType excludeProvider) {
+    ListFilter filter =
+        new ListFilter(null)
+            .addQueryParam("provider", provider == null ? null : provider.value())
+            .addQueryParam(
+                "excludeProvider", excludeProvider == null ? null : excludeProvider.value());
     return super.listInternal(
-        uriInfo, securityContext, fieldsParam, new ListFilter(null), limitParam, before, after);
+        uriInfo, securityContext, fieldsParam, filter, limitParam, before, after);
   }
 
   @GET

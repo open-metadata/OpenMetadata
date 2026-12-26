@@ -23,7 +23,11 @@ import {
   filterSubNavConfig,
   getDefaultSidebarNavigation,
   getHiddenSubNavItemIds,
+  getPinnableSubNavItems,
+  isSubNavReplacedByPins,
   MainNavNode,
+  resolveActiveNavKey,
+  withPinnedSubNavItems,
 } from './sidebarCustomization';
 
 const Icon = (() => null) as unknown as IconComponent;
@@ -286,5 +290,143 @@ describe('applySubNavVisibility', () => {
         new Set(['govern.glossary', 'govern.tags'])
       )
     ).toEqual([{ type: 'more', children: [] }]);
+  });
+});
+
+describe('pinned sub-nav items', () => {
+  const marketplace: SubNavConfig = {
+    key: 'marketplace',
+    titleKey: 'label.data-marketplace',
+    rootPath: '/data-marketplace',
+    sections: [
+      {
+        items: [
+          {
+            key: 'domains',
+            labelKey: 'label.domain-plural',
+            path: '/domain',
+            icon: Icon,
+          },
+          {
+            key: 'data-products',
+            labelKey: 'label.data-product-plural',
+            path: '/dataProduct',
+            icon: Icon,
+          },
+          { key: 'no-icon', labelKey: 'label.x', path: '/x' },
+          {
+            key: 'admin-only',
+            labelKey: 'label.y',
+            path: '/y',
+            icon: Icon,
+            requiredPermission: { resource: 'all', operation: 'All' },
+          },
+        ],
+      },
+    ],
+  } as SubNavConfig;
+  const subNavs = { marketplace };
+  const base = makeItems(['home', 'marketplace']);
+
+  const stored = (ids: string[], hidden: string[] = []): NavigationItem[] =>
+    ids.map((id) => ({
+      id,
+      pageId: id,
+      title: id,
+      isHidden: hidden.includes(id),
+    }));
+
+  it('only offers items with a path and icon that need no permission', () => {
+    expect(getPinnableSubNavItems(subNavs).map((item) => item.key)).toEqual([
+      'marketplace.domains',
+      'marketplace.data-products',
+    ]);
+  });
+
+  it('adds only the pinned items the persona placed, never auto-appending the rest', () => {
+    const navItems = withPinnedSubNavItems(
+      base,
+      subNavs,
+      stored(['home', 'marketplace.domains', 'marketplace'])
+    );
+
+    expect(navItems.map((item) => item.key)).toEqual([
+      'home',
+      'marketplace',
+      'marketplace.domains',
+    ]);
+    expect(withPinnedSubNavItems(base, subNavs, null)).toBe(base);
+  });
+
+  it('renders pins at the top level and drops unknown ids', () => {
+    const customization = stored([
+      'home',
+      'marketplace.domains',
+      'marketplace.data-access-requests',
+      'marketplace',
+    ]);
+    const nodes = applySidebarCustomization(
+      withPinnedSubNavItems(base, subNavs, customization),
+      customization,
+      VISIBLE
+    );
+
+    expect(itemKeys(nodes)).toEqual([
+      'home',
+      'marketplace.domains',
+      'marketplace',
+    ]);
+  });
+
+  it('marks the most specific pinned item active, then the module, then a matching item', () => {
+    const customization = stored(
+      ['home', 'marketplace.domains', 'marketplace'],
+      ['marketplace']
+    );
+    const nodes = applySidebarCustomization(
+      withPinnedSubNavItems(base, subNavs, customization),
+      customization,
+      VISIBLE
+    );
+
+    expect(resolveActiveNavKey(nodes, 'marketplace', '/domain/finance')).toBe(
+      'marketplace.domains'
+    );
+    expect(resolveActiveNavKey(nodes, 'home', '/my-data')).toBe('home');
+    expect(resolveActiveNavKey(nodes, 'marketplace', '/home')).toBe('home');
+    expect(resolveActiveNavKey(nodes, 'marketplace', '/elsewhere')).toBe(
+      'marketplace'
+    );
+  });
+
+  it('keeps the sub-panel closed only when the module is hidden and replaced by pins', () => {
+    const pinnedOnly = stored(
+      ['home', 'marketplace.domains', 'marketplace'],
+      ['marketplace']
+    );
+    const build = (customization: NavigationItem[]) =>
+      applySidebarCustomization(
+        withPinnedSubNavItems(base, subNavs, customization),
+        customization,
+        VISIBLE
+      );
+
+    expect(
+      isSubNavReplacedByPins(build(pinnedOnly), 'marketplace', marketplace)
+    ).toBe(true);
+    expect(
+      isSubNavReplacedByPins(
+        build(stored(['home', 'marketplace.domains', 'marketplace'])),
+        'marketplace',
+        marketplace
+      )
+    ).toBe(false);
+    expect(
+      isSubNavReplacedByPins(
+        build(stored(['home', 'marketplace'], ['marketplace'])),
+        'marketplace',
+        marketplace
+      )
+    ).toBe(false);
   });
 });

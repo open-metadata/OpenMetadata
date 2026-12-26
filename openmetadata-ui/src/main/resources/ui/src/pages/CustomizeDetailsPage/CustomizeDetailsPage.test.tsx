@@ -73,7 +73,11 @@ jest.mock(
 
 jest.mock(
   '../../components/Customization/CustomizeTabWidget/CustomizeTabWidget',
-  () => ({ CustomizeTabWidget: () => null })
+  () => ({
+    CustomizeTabWidget: ({ isReadOnly }: { isReadOnly?: boolean }) => (
+      <div data-read-only={String(isReadOnly)} data-testid="tab-widget" />
+    ),
+  })
 );
 
 jest.mock(
@@ -103,9 +107,10 @@ const mockStore = (currentPage: Page) =>
     updateCurrentPage: mockUpdateCurrentPage,
   });
 
-const renderPage = () =>
+const renderPage = (embeddedMode?: 'edit' | 'preview') =>
   render(
     <CustomizeDetailsPage
+      embeddedMode={embeddedMode}
       initialPageData={savedPage}
       personaDetails={{ name: 'analyst', displayName: 'Analyst' } as Persona}
       onSaveLayout={mockOnSaveLayout}
@@ -173,4 +178,23 @@ describe('CustomizeDetailsPage entity header', () => {
 
     expect(screen.getByTestId('save-page')).toBeDisabled();
   });
+
+  it.each([
+    ['edit', true],
+    ['preview', false],
+  ] as const)(
+    'embedded in %s, header edits are %s and the bar is not shown',
+    (mode, isEditable) => {
+      renderPage(mode);
+
+      fireEvent.click(screen.getByTestId('apply-header'));
+
+      expect(mockUpdateCurrentPage).toHaveBeenCalledTimes(isEditable ? 1 : 0);
+      expect(screen.getByTestId('tab-widget')).toHaveAttribute(
+        'data-read-only',
+        String(!isEditable)
+      );
+      expect(screen.queryByTestId('save-page')).toBeNull();
+    }
+  );
 });

@@ -76,6 +76,7 @@ export const UserTeamSelectableList = ({
   triggerDataTestId = 'edit-owner',
   triggerClassName,
   options,
+  teamsHint,
 }: UserSelectDropdownProps) => {
   const { t } = useTranslation();
   // What the picker selects: the preview header, its tags and the dialog name.
@@ -520,6 +521,7 @@ export const UserTeamSelectableList = ({
             </Tabs.Item>
           </Tabs.List>
           <Tabs.Panel data-testid="owner-select-teams-panel" id="teams">
+            {teamsHint}
             <SelectableList
               customTagRenderer={TeamListItemRenderer}
               fetchOptions={fetchTeamOptions}

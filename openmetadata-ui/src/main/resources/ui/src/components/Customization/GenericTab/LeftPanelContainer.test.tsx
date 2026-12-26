@@ -19,6 +19,8 @@ import { LeftPanelContainer } from './LeftPanelContainer';
 const mockGridProps: {
   current?: {
     children?: ReactNode;
+    isDraggable?: boolean;
+    isResizable?: boolean;
     layout?: Layout[];
     onLayoutChange?: (layout: Layout[]) => void;
   };
@@ -31,7 +33,20 @@ jest.mock('../../../utils/CustomizePage/CustomizePageDispatchUtils', () => ({
 }));
 
 jest.mock('../GenericWidget/GenericWidget', () => ({
-  GenericWidget: () => null,
+  GenericWidget: ({
+    handleRemoveWidget,
+    handleWidgetConfigChange,
+  }: {
+    handleRemoveWidget?: unknown;
+    handleWidgetConfigChange?: unknown;
+  }) => (
+    <div
+      data-editable={String(
+        Boolean(handleRemoveWidget || handleWidgetConfigChange)
+      )}
+      data-testid="generic-widget"
+    />
+  ),
 }));
 
 jest.mock('react-grid-layout', () => ({
@@ -98,6 +113,29 @@ describe('LeftPanelContainer', () => {
     expect(screen.getByTestId('react-grid-layout')).toHaveAttribute(
       'data-container-padding',
       '0,0'
+    );
+  });
+
+  it.each([
+    ['editable', jest.fn(), true],
+    ['read-only without onUpdate', undefined, false],
+  ])('is %s', async (_, onUpdate, isEditable) => {
+    render(
+      <LeftPanelContainer
+        isEditView
+        layout={[{ i: 'KnowledgePanel.Tags', x: 0, y: 0, w: 1, h: 2 }]}
+        type={PageType.Table}
+        onUpdate={onUpdate}
+      />
+    );
+
+    expect(mockGridProps.current).toMatchObject({
+      isDraggable: isEditable,
+      isResizable: isEditable,
+    });
+    expect(await screen.findByTestId('generic-widget')).toHaveAttribute(
+      'data-editable',
+      String(isEditable)
     );
   });
 

@@ -33,6 +33,7 @@ import './sidebar.less';
 import {
   applySubNavVisibility,
   filterSubNavConfig,
+  isSubNavReplacedByPins,
 } from './sidebarCustomization';
 import SubPanel from './SubPanel';
 import SubRail from './SubRail';
@@ -55,9 +56,11 @@ const Sidebar = () => {
 
   // Apply the selected persona's sidebar customization (order + visibility +
   // top-level/More split) to the module-derived nav items.
-  const { nodes: customizedNodes, hiddenSubNavIds } =
-    useCustomizedMainNav(mainNavItems);
   const subNavs = useMemo(() => buildSubNavs(modules), [modules]);
+  const { nodes: customizedNodes, hiddenSubNavIds } = useCustomizedMainNav(
+    mainNavItems,
+    subNavs
+  );
   const mainNavNodes = useMemo(
     () => applySubNavVisibility(customizedNodes, subNavs, hiddenSubNavIds),
     [customizedNodes, subNavs, hiddenSubNavIds]
@@ -74,10 +77,15 @@ const Sidebar = () => {
       ? modules.find((m) => m.id === activeModuleId)
       : undefined;
 
-    return activeModule?.subNav
+    return activeModule?.subNav &&
+      !isSubNavReplacedByPins(
+        mainNavNodes,
+        activeModule.id,
+        activeModule.subNav
+      )
       ? filterSubNavConfig(activeModule.subNav, hiddenSubNavIds)
       : null;
-  }, [activeModuleId, modules, hiddenSubNavIds]);
+  }, [activeModuleId, modules, hiddenSubNavIds, mainNavNodes]);
 
   const inSubMode = activeSubNav !== null;
 

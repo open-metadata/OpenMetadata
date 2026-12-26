@@ -47,7 +47,7 @@ describe('useCustomizedMainNav', () => {
   it('returns default nodes when no persona is selected (no fetch)', () => {
     mockUseApplicationStore.mockReturnValue({ selectedPersona: undefined });
 
-    const { result } = renderHook(() => useCustomizedMainNav(items));
+    const { result } = renderHook(() => useCustomizedMainNav(items, {}));
 
     expect(mockGetDocumentByFQN).not.toHaveBeenCalled();
     // With 3 items and a default visible count, the overflow sits under More.
@@ -70,7 +70,7 @@ describe('useCustomizedMainNav', () => {
       },
     });
 
-    const { result } = renderHook(() => useCustomizedMainNav(items));
+    const { result } = renderHook(() => useCustomizedMainNav(items, {}));
 
     await waitFor(() =>
       expect(mockGetDocumentByFQN).toHaveBeenCalledWith('persona.p1')
@@ -88,13 +88,47 @@ describe('useCustomizedMainNav', () => {
     });
   });
 
+  it('renders the sub-nav items the persona pinned', async () => {
+    mockUseApplicationStore.mockReturnValue({
+      selectedPersona: { fullyQualifiedName: 'p1' },
+    });
+    mockGetDocumentByFQN.mockResolvedValue({
+      data: {
+        askCollateSidebar: [
+          { id: 'b.x', pageId: 'b.x', title: 'label.x', isHidden: false },
+          { id: 'b', pageId: 'b', title: 'label.b', isHidden: true },
+        ],
+      },
+    });
+    const subNavs = {
+      b: {
+        key: 'b',
+        titleKey: 'label.b',
+        rootPath: '/b',
+        sections: [
+          {
+            items: [
+              { key: 'x', labelKey: 'label.x', path: '/b/x', icon: Icon },
+            ],
+          },
+        ],
+      },
+    };
+
+    const { result } = renderHook(() => useCustomizedMainNav(items, subNavs));
+
+    await waitFor(() =>
+      expect(nodeKeys(result.current.nodes)).toEqual(['b.x', 'a', 'c'])
+    );
+  });
+
   it('re-fetches when the customization-changed event fires', async () => {
     mockUseApplicationStore.mockReturnValue({
       selectedPersona: { fullyQualifiedName: 'p1' },
     });
     mockGetDocumentByFQN.mockResolvedValue({ data: {} });
 
-    renderHook(() => useCustomizedMainNav(items));
+    renderHook(() => useCustomizedMainNav(items, {}));
 
     await waitFor(() => expect(mockGetDocumentByFQN).toHaveBeenCalledTimes(1));
 

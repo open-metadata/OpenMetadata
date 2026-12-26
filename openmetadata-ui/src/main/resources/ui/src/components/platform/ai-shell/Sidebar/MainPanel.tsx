@@ -42,7 +42,7 @@ export interface MainPanelProps {
 const MainPanel: React.FC<MainPanelProps> = ({ onCollapse, nodes }) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const activeItemKey = useActiveNavKey();
+  const activeItemKey = useActiveNavKey(nodes);
   const headerSlots = useAppModeSidebarHeader();
   const footerSlots = useAppModeSidebarMainFooter();
   const recentSlots = useAppModeSidebarRecent();
@@ -86,6 +86,7 @@ const MainPanel: React.FC<MainPanelProps> = ({ onCollapse, nodes }) => {
           if (node.type === 'more') {
             return (
               <MoreNavPopover
+                activeKey={activeItemKey}
                 items={node.children}
                 key="more"
                 variant="panel"

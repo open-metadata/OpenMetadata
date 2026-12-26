@@ -218,6 +218,31 @@ describe('CustomizeMyData component', () => {
     expect(screen.queryByText('KnowledgePanel.RecentlyViewed')).toBeNull();
   });
 
+  it('renders only the page when embedded, and reports its layout', async () => {
+    const onLayoutChange = jest.fn();
+    await act(async () => {
+      render(
+        <CustomizeMyData
+          {...mockProps}
+          embeddedMode="edit"
+          onLayoutChange={onLayoutChange}
+        />
+      );
+    });
+
+    expect(screen.queryByTestId('customizable-page-header')).toBeNull();
+    expect(screen.queryByTestId('navigation-blocker')).toBeNull();
+    expect(screen.queryByTestId('save-button')).toBeNull();
+    expect(screen.getByText('KnowledgePanel.ActivityFeed')).toBeInTheDocument();
+    expect(onLayoutChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({ i: 'KnowledgePanel.ActivityFeed' }),
+    ]);
+
+    fireEvent.click(screen.getByTestId('add-widget-button'));
+
+    expect(screen.getByText('CustomiseHomeModal')).toBeInTheDocument();
+  });
+
   it('should call onSaveLayout on reset', async () => {
     await act(async () => {
       render(<CustomizeMyData {...mockProps} />);

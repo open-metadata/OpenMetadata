@@ -35,19 +35,31 @@ jest.mock(
   () => {
     return jest
       .fn()
-      .mockImplementation(({ afterDeleteAction, onEditDisplayName }) => (
-        <div>
-          ManageButton.component
-          <button data-testid="delete-btn" onClick={afterDeleteAction}>
-            Delete
-          </button>
-          <button
-            data-testid="display-name-btn"
-            onClick={() => onEditDisplayName({ displayName: 'Updated Name' })}>
-            Update Display Name
-          </button>
-        </div>
-      ));
+      .mockImplementation(
+        ({
+          afterDeleteAction,
+          canDelete,
+          editDisplayNamePermission,
+          onEditDisplayName,
+        }) => (
+          <div
+            data-can-delete={canDelete}
+            data-can-rename={editDisplayNamePermission}
+            data-testid="manage-button">
+            ManageButton.component
+            <button data-testid="delete-btn" onClick={afterDeleteAction}>
+              Delete
+            </button>
+            <button
+              data-testid="display-name-btn"
+              onClick={() =>
+                onEditDisplayName({ displayName: 'Updated Name' })
+              }>
+              Update Display Name
+            </button>
+          </div>
+        )
+      );
   }
 );
 jest.mock(
@@ -202,6 +214,35 @@ describe('PersonaDetailsPage', () => {
       await screen.findByTestId('no-data-placeholder')
     ).toBeInTheDocument();
   });
+
+  it.each([
+    [undefined, true],
+    ['system', false],
+  ])(
+    'with provider %s, delete, rename and description edits are %s',
+    async (provider, isAllowed) => {
+      (getPersonaByName as jest.Mock).mockResolvedValueOnce({
+        ...mockPersona,
+        provider,
+      });
+      render(<PersonaDetailsPage />, { wrapper: MemoryRouter });
+
+      const manageButton = await screen.findByTestId('manage-button');
+
+      expect(manageButton).toHaveAttribute(
+        'data-can-delete',
+        String(isAllowed)
+      );
+      expect(manageButton).toHaveAttribute(
+        'data-can-rename',
+        String(isAllowed)
+      );
+      expect(Description).toHaveBeenLastCalledWith(
+        expect.objectContaining({ hasEditAccess: isAllowed }),
+        expect.anything()
+      );
+    }
+  );
 
   it('handleAfterDeleteAction should call after delete', async () => {
     render(<PersonaDetailsPage />, { wrapper: MemoryRouter });

@@ -13,6 +13,7 @@
 
 import { TAB_LABEL_MAP } from '../../constants/Customize.constants';
 import { EntityTabs } from '../../enums/entity.enum';
+import { Tab } from '../../generated/system/ui/page';
 import i18n from '../i18next/LocalUtil';
 import { getOwnHandler } from '../RecordUtils';
 
@@ -21,3 +22,10 @@ export const getTabLabelFromId = (tab: EntityTabs): string => {
 
   return labelKey ? i18n.t(labelKey) : tab;
 };
+
+/** The tab a page opens on: the first editable one, or the first a member sees. */
+export const getInitialTabKey = (
+  tabs: Tab[],
+  isReadOnly: boolean
+): string | undefined =>
+  (isReadOnly ? tabs[0] : tabs.find((tab) => tab.editable))?.id;

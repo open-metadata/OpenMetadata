@@ -63,7 +63,9 @@ const HashProbe = () => {
   const { state } = useSettingsHash();
 
   return (
-    <span data-testid="hash-probe">{`${state.tab}|${state.subPath}`}</span>
+    <span data-list-type={state.params.type} data-testid="hash-probe">
+      {`${state.tab}|${state.subPath}`}
+    </span>
   );
 };
 
@@ -172,6 +174,17 @@ describe('PersonaFullscreenPortal', () => {
       expect(screen.getByTestId('hash-probe')).toHaveTextContent(expectedHash);
     }
   );
+
+  it('opens the custom list from the personas crumb', async () => {
+    renderAt('#personas/p1/customize/LandingPage');
+
+    fireEvent.click(await screen.findByTestId('crumb-personas'));
+
+    expect(screen.getByTestId('hash-probe')).toHaveAttribute(
+      'data-list-type',
+      'custom'
+    );
+  });
 
   it('re-opens the profile modal and hides itself when leaving', async () => {
     renderAt('#personas/p1/customize/LandingPage');

@@ -14,7 +14,7 @@ import { AxiosResponse } from 'axios';
 import { Operation } from 'fast-json-patch';
 import { PagingResponse } from 'Models';
 import { CreatePersona } from '../generated/api/teams/createPersona';
-import { Persona } from '../generated/entity/teams/persona';
+import { Persona, ProviderType } from '../generated/entity/teams/persona';
 import { EntityHistory } from '../generated/type/entityHistory';
 import {
   CacheState,
@@ -32,6 +32,8 @@ interface GetPersonasParams {
   limit?: number;
   before?: string;
   after?: string;
+  provider?: ProviderType;
+  excludeProvider?: ProviderType;
 }
 
 export const getAllPersonas = async (params: GetPersonasParams) => {

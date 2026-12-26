@@ -11,12 +11,32 @@
  *  limitations under the License.
  */
 
+import { PageType } from '../../../../../../generated/system/ui/page';
+
 /** The sub-views rendered inside the Personas settings panel. */
 export type PersonaView =
   | { type: 'landing' }
   | { type: 'add' }
   | { type: 'detail'; fqn: string; name: string }
-  | { type: 'customize'; fqn: string; name: string; category: string };
+  | { type: 'customize'; fqn: string; name: string; category: string }
+  | {
+      type: 'app';
+      fqn: string;
+      name: string;
+      mode: PersonaAppMode;
+      /** Sidebar item whose page is open, e.g. `home` or `marketplace.domains`. */
+      page: string;
+      /** Set while the details page of this type is open from `page`. */
+      pageType?: PageType;
+    };
+
+export type PersonaAppView = Extract<PersonaView, { type: 'app' }>;
+
+/** The visual customize mode either edits the layout or shows it as a member sees it. */
+export type PersonaAppMode = 'edit' | 'preview';
+
+/** Lists on the landing view, selected via the `?type=` hash param. */
+export type PersonaListType = 'custom' | 'prebuilt';
 
 /** Detail-page tabs, selected via the `?tab=` hash param. */
 export type PersonaDetailTab = 'customize-ui' | 'users';

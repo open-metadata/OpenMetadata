@@ -55,6 +55,7 @@ function CustomizeGlossaryTermDetailPage({
   personaDetails,
   onSaveLayout,
   isGlossary,
+  embeddedMode,
 }: Readonly<CustomizeMyDataProps>) {
   const { t } = useTranslation();
   const { currentPage, currentPageType, getPage } = useCustomizeStore();
@@ -90,6 +91,20 @@ function CustomizeGlossaryTermDetailPage({
     return null;
   }
 
+  const pageBody = (
+    <>
+      <Grid.Item className="layout-column" span={24}>
+        <GlossaryHeaderWidget isGlossary={isGlossary} />
+      </Grid.Item>
+      {/* It will render cols inside the row */}
+      <CustomizeTabWidget isReadOnly={embeddedMode === 'preview'} />
+    </>
+  );
+
+  if (embeddedMode) {
+    return <Grid rowGap="5">{pageBody}</Grid>;
+  }
+
   return (
     <NavigationBlocker enabled={!disableSave} onConfirm={handleSave}>
       <PageLayoutV1
@@ -108,11 +123,7 @@ function CustomizeGlossaryTermDetailPage({
               onSave={handleSave}
             />
           </Grid.Item>
-          <Grid.Item className="layout-column" span={24}>
-            <GlossaryHeaderWidget isGlossary={isGlossary} />
-          </Grid.Item>
-          {/* It will render cols inside the row */}
-          <CustomizeTabWidget />
+          {pageBody}
         </Grid>
       </PageLayoutV1>
     </NavigationBlocker>

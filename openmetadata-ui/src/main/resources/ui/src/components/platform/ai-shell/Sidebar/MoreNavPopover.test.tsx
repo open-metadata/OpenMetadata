@@ -19,23 +19,11 @@ import { MainNavItem } from './navConfig';
 
 const mockNavigate = jest.fn();
 
-// The active key comes from the app-module registry (empty under test), so the
-// hook is stubbed and driven per case.
-let mockActiveKey: string | null = null;
-
-jest.mock('./useActiveNavKey', () => ({
-  useActiveNavKey: () => mockActiveKey,
-}));
-
 jest.mock('react-router-dom', () => ({
   ...jest.requireActual('react-router-dom'),
   useNavigate: () => mockNavigate,
 }));
 
-// `useActiveNavKey` derives its result from real `aiModules` prefixes
-// (which don't map 1:1 to module ids, e.g. governance's prefix is
-// `/glossary`) — stub with predictable id-as-path modules so the
-// "active trigger" test below has a deterministic route to assert on.
 const StubIcon = () => <svg data-testid="stub-icon" />;
 
 const buildItems = (): MainNavItem[] => [
@@ -59,7 +47,6 @@ const renderAt = (ui: ReactElement, path = '/conversations') =>
 describe('MoreNavPopover', () => {
   beforeEach(() => {
     mockNavigate.mockClear();
-    mockActiveKey = null;
   });
 
   it('renders nothing when there are no overflow items', () => {
@@ -140,10 +127,12 @@ describe('MoreNavPopover', () => {
   });
 
   it('marks the trigger active when an overflow item is the active nav key', () => {
-    mockActiveKey = 'governance';
-
     renderAt(
-      <MoreNavPopover items={buildItems()} variant="panel" />,
+      <MoreNavPopover
+        activeKey="governance"
+        items={buildItems()}
+        variant="panel"
+      />,
       '/governance'
     );
 

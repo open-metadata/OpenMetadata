@@ -25,7 +25,10 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { GRID_PAGE_SIZE_OPTIONS } from '../../../../../../constants/constants';
 import { TabSpecificField } from '../../../../../../enums/entity.enum';
-import { Persona } from '../../../../../../generated/entity/teams/persona';
+import {
+  Persona,
+  ProviderType,
+} from '../../../../../../generated/entity/teams/persona';
 import { Paging } from '../../../../../../generated/type/paging';
 import { useHashPagingParams } from '../../../../../../hooks/useSettingsHash';
 import { getAllPersonas } from '../../../../../../rest/PersonaAPI';
@@ -89,6 +92,7 @@ const PersonasLanding = ({ onNavigate }: PersonasLandingProps) => {
       const { data, paging: nextPaging } = await getAllPersonas({
         limit: pageSize,
         fields: TabSpecificField.USERS,
+        excludeProvider: ProviderType.System,
         after: pagingParam?.after,
         before: pagingParam?.before,
       });
@@ -126,7 +130,11 @@ const PersonasLanding = ({ onNavigate }: PersonasLandingProps) => {
         remember: cacheCursor,
         fetchPaging: async (cursor) =>
           (
-            await getAllPersonas({ limit: pageSize, after: cursor })
+            await getAllPersonas({
+              limit: pageSize,
+              after: cursor,
+              excludeProvider: ProviderType.System,
+            })
           ).paging,
         isStale,
       });

@@ -1,0 +1,158 @@
+{
+  "name": "MarketplaceConsumer",
+  "displayName": "Marketplace consumer layout",
+  "description": "Sidebar and Home layout of the Marketplace consumer persona.",
+  "entityType": "Page",
+  "fullyQualifiedName": "persona.MarketplaceConsumer",
+  "data": {
+    "askCollateSidebar": [
+      {
+        "id": "chat",
+        "pageId": "chat",
+        "title": "label.new-chat",
+        "isHidden": false
+      },
+      {
+        "id": "home",
+        "pageId": "home",
+        "title": "label.home",
+        "isHidden": false
+      },
+      {
+        "id": "marketplace.domains",
+        "pageId": "marketplace.domains",
+        "title": "label.domain-plural",
+        "isHidden": false
+      },
+      {
+        "id": "marketplace.data-products",
+        "pageId": "marketplace.data-products",
+        "title": "label.data-product-plural",
+        "isHidden": false
+      },
+      {
+        "id": "marketplace.data-access-requests",
+        "pageId": "marketplace.data-access-requests",
+        "title": "label.data-access-request-plural",
+        "isHidden": false
+      },
+      {
+        "id": "explore",
+        "pageId": "explore",
+        "title": "explore",
+        "isHidden": true
+      },
+      {
+        "id": "lineage",
+        "pageId": "lineage",
+        "title": "lineage",
+        "isHidden": true
+      },
+      {
+        "id": "entity",
+        "pageId": "entity",
+        "title": "entity",
+        "isHidden": true
+      },
+      {
+        "id": "connections",
+        "pageId": "connections",
+        "title": "connections",
+        "isHidden": true
+      },
+      {
+        "id": "observability",
+        "pageId": "observability",
+        "title": "observability",
+        "isHidden": true
+      },
+      {
+        "id": "govern",
+        "pageId": "govern",
+        "title": "govern",
+        "isHidden": true
+      },
+      {
+        "id": "context-center",
+        "pageId": "context-center",
+        "title": "context-center",
+        "isHidden": true
+      },
+      {
+        "id": "marketplace",
+        "pageId": "marketplace",
+        "title": "marketplace",
+        "isHidden": true
+      },
+      {
+        "id": "personal-space",
+        "pageId": "personal-space",
+        "title": "personal-space",
+        "isHidden": true
+      },
+      {
+        "id": "dashboards",
+        "pageId": "dashboards",
+        "title": "dashboards",
+        "isHidden": true
+      },
+      {
+        "id": "ai-studio",
+        "pageId": "ai-studio",
+        "title": "ai-studio",
+        "isHidden": true
+      },
+      {
+        "id": "automations",
+        "pageId": "automations",
+        "title": "automations",
+        "isHidden": true
+      },
+      {
+        "id": "governance",
+        "pageId": "governance",
+        "title": "governance",
+        "isHidden": true
+      },
+      {
+        "id": "ai-registry",
+        "pageId": "ai-registry",
+        "title": "ai-registry",
+        "isHidden": true
+      },
+      {
+        "id": "more",
+        "pageId": "more",
+        "title": "label.more",
+        "isHidden": true,
+        "children": []
+      }
+    ],
+    "navigation": null,
+    "pages": [
+      {
+        "pageType": "LandingPage",
+        "entityType": "Page",
+        "layout": [
+          {
+            "i": "KnowledgePanel.Domains",
+            "x": 0,
+            "y": 0,
+            "w": 1,
+            "h": 3,
+            "static": false
+          },
+          {
+            "i": "KnowledgePanel.DataProducts",
+            "x": 1,
+            "y": 0,
+            "w": 1,
+            "h": 3,
+            "static": false
+          }
+        ]
+      }
+    ],
+    "personaPreferences": []
+  }
+}

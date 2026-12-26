@@ -21,6 +21,7 @@ import {
 import {
   getPersonaPage,
   normalizePersonaDocument,
+  rebasePersonaDocument,
   resolvePersonaLandingPage,
   resolvePersonaViewMode,
   updatePersonaAppLayout,
@@ -119,6 +120,162 @@ describe('PersonaPage utilities', () => {
     expect(withDashboard.data.pages).toEqual([tablePage, dashboardPage]);
     expect(withReplacement.data.pages).toEqual([tablePage, replacement]);
     expect(withoutTable.data.pages).toEqual([replacement]);
+  });
+});
+
+describe('rebasePersonaDocument', () => {
+  const withData = (data: Document['data']): Document => ({
+    ...createDocument([]),
+    data,
+  });
+  const base = withData({
+    navigation: null,
+    askCollateSidebar: [{ id: 'home' }, { id: 'explore' }],
+    pages: [tablePage, dashboardPage],
+    personaPreferences: [
+      { personaId: 'p1', defaultLandingPage: '/explore', defaultViewModes: {} },
+    ],
+  });
+
+  it.each([
+    ['both add a first view', undefined, { domains: PageViewMode.Tree }],
+    ['one clears a view', { domains: PageViewMode.Tree }, undefined],
+  ])('keeps a list view saved meanwhile when %s', (_, before, after) => {
+    const withViews = (defaultViewModes?: object) =>
+      withData({
+        pages: [],
+        personaPreferences: defaultViewModes
+          ? [{ personaId: 'p1', personaName: 'steward', defaultViewModes }]
+          : [],
+      });
+    const theirs = { dataProducts: PageViewMode.Card };
+
+    expect(
+      rebasePersonaDocument(
+        withViews(before),
+        withViews(after),
+        withViews({ ...before, ...theirs })
+      ).data.personaPreferences
+    ).toEqual([
+      expect.objectContaining({ defaultViewModes: { ...after, ...theirs } }),
+    ]);
+  });
+
+  it('keeps a complete entry when the layout was reset meanwhile', () => {
+    const withViews = (defaultViewModes: object) =>
+      withData({
+        pages: [],
+        personaPreferences: [
+          { personaId: 'p1', personaName: 'steward', defaultViewModes },
+        ],
+      });
+
+    expect(
+      rebasePersonaDocument(
+        withViews({ domains: PageViewMode.Tree }),
+        withViews({
+          domains: PageViewMode.Tree,
+          dataProducts: PageViewMode.Card,
+        }),
+        withData({ pages: [], personaPreferences: [] })
+      ).data.personaPreferences
+    ).toEqual([
+      {
+        personaId: 'p1',
+        personaName: 'steward',
+        defaultViewModes: { dataProducts: PageViewMode.Card },
+      },
+    ]);
+  });
+
+  it('keeps a complete entry when the draft removed one that was changed meanwhile', () => {
+    const entry = {
+      personaId: 'p1',
+      personaName: 'steward',
+      defaultLandingPage: '/explore',
+    };
+    const defaultViewModes = { domains: PageViewMode.Tree };
+
+    expect(
+      rebasePersonaDocument(
+        withData({ pages: [], personaPreferences: [entry] }),
+        withData({ pages: [], personaPreferences: [] }),
+        withData({
+          pages: [],
+          personaPreferences: [{ ...entry, defaultViewModes }],
+        })
+      ).data.personaPreferences
+    ).toEqual([{ personaId: 'p1', personaName: 'steward', defaultViewModes }]);
+  });
+
+  it('does not take unset keys or invalid pages for edits', () => {
+    const draft = withData({
+      ...base.data,
+      pages: [{ ...tablePage, layout: undefined }, dashboardPage],
+    });
+    const theirs = { ...tablePage, tabs: [] };
+
+    expect(
+      rebasePersonaDocument(
+        base,
+        draft,
+        withData({ ...base.data, pages: [null, theirs, dashboardPage] })
+      ).data.pages
+    ).toEqual([theirs, dashboardPage]);
+  });
+
+  it('keeps both the edits and what was saved meanwhile', () => {
+    const landingPage = { pageType: PageType.LandingPage, layout: [] };
+    const draft = withData({
+      ...base.data,
+      askCollateSidebar: [{ id: 'home' }],
+      pages: [dashboardPage],
+      personaPreferences: [
+        {
+          personaId: 'p1',
+          defaultLandingPage: '/explore',
+          defaultViewModes: { domains: PageViewMode.Tree },
+        },
+      ],
+    });
+    const latest = {
+      ...withData({
+        ...base.data,
+        pages: [tablePage, { ...dashboardPage, tabs: [] }, landingPage],
+        personaPreferences: [
+          { personaId: 'p1', defaultLandingPage: '/glossary' },
+        ],
+      }),
+      version: 0.3,
+    };
+
+    const rebased = rebasePersonaDocument(base, draft, latest as Document);
+
+    expect(rebased).toMatchObject({ version: 0.3 });
+    expect(rebased.data).toEqual({
+      navigation: null,
+      askCollateSidebar: [{ id: 'home' }],
+      pages: [{ ...dashboardPage, tabs: [] }, landingPage],
+      personaPreferences: [
+        {
+          personaId: 'p1',
+          defaultLandingPage: '/glossary',
+          defaultViewModes: { domains: PageViewMode.Tree },
+        },
+      ],
+    });
+  });
+
+  it('keeps the edit when both changed the same setting', () => {
+    const draft = withData({ ...base.data, askCollateSidebar: [] });
+    const latest = withData({
+      ...base.data,
+      askCollateSidebar: [{ id: 'explore' }],
+    });
+
+    expect(
+      rebasePersonaDocument(base, draft, latest).data.askCollateSidebar
+    ).toEqual([]);
   });
 });
 

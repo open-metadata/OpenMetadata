@@ -254,6 +254,7 @@ test.describe(
         await page.getByTestId('ask-ai-user-menu-trigger').click();
         await page.getByTestId('ask-user-menu-settings').click();
         await page.getByTestId('profile-nav-personas').click();
+        await page.getByTestId('persona-tab-custom').click();
         await expect(page.getByTestId('personas-landing')).toBeVisible();
         await page.getByTestId('add-persona-button').click();
         await expect(page.getByTestId('add-persona-container')).toBeVisible();
@@ -619,6 +620,7 @@ test.describe(
       createdPersonaNames.push(createdPersonaName);
 
       await page.goto('/#personas');
+      await page.getByTestId('persona-tab-custom').click();
       await expect(page.getByTestId('personas-landing')).toBeVisible();
       await page.getByTestId('add-persona-button').click();
 

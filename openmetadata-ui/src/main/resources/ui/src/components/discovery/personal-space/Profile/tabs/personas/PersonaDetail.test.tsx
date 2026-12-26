@@ -156,7 +156,19 @@ jest.mock(
       )
 );
 
+jest.mock(
+  './PrebuiltPersonaDetail',
+  () =>
+    ({ canEdit, persona }: { canEdit: boolean; persona: { name: string } }) =>
+      (
+        <div data-can-edit={String(canEdit)} data-testid="prebuilt-detail">
+          {persona.name}
+        </div>
+      )
+);
+
 jest.mock('@openmetadata/ui-core-components/icons', () => ({
+  ShoppingBag01: () => <span />,
   Check: () => <span />,
   CheckCircle: () => <span />,
   Copy01: () => <span />,
@@ -307,6 +319,8 @@ const mockOnTabChange = jest.fn();
 const mockOnSelectCategory = jest.fn();
 const mockOnDeleted = jest.fn();
 const mockOnRename = jest.fn();
+const mockOnLoaded = jest.fn();
+const mockOnNavigate = jest.fn();
 
 // Renders PersonaDetail with the header nodes it injects via onSetHeader*.
 const Harness = ({
@@ -334,6 +348,8 @@ const Harness = ({
         fqn={fqn}
         subCategory={subCategory}
         onDeleted={mockOnDeleted}
+        onLoaded={mockOnLoaded}
+        onNavigate={mockOnNavigate}
         onRename={mockOnRename}
         onSelectCategory={mockOnSelectCategory}
         onSetHeaderActions={setActions}
@@ -373,11 +389,33 @@ describe('PersonaDetail', () => {
   it('loads the persona by fqn and reports its display name', async () => {
     await renderDetail();
 
-    expect(getPersonaByName).toHaveBeenCalledWith('analyst');
+    expect(getPersonaByName).toHaveBeenCalledWith(
+      'analyst',
+      'users,teams,contextDefinition'
+    );
+    expect(mockOnLoaded).toHaveBeenCalledWith(PERSONA);
     expect(mockOnRename).toHaveBeenCalledWith('Analyst');
     expect(screen.getByTestId('description-preview')).toHaveTextContent(
       'Original description'
     );
+  });
+
+  it('shows the prebuilt page, with no rename or delete, for a shipped persona', async () => {
+    (getPersonaByName as jest.Mock).mockResolvedValueOnce({
+      ...PERSONA,
+      provider: 'system',
+    });
+    render(<Harness />);
+
+    expect(await screen.findByTestId('prebuilt-detail')).toHaveAttribute(
+      'data-can-edit',
+      'true'
+    );
+    expect(
+      screen.queryByTestId('persona-detail-container')
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId('rename-persona-btn')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('delete-persona-btn')).not.toBeInTheDocument();
   });
 
   it('renders nothing but a toast when the persona fails to load', async () => {

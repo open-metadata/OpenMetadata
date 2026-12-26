@@ -13,10 +13,14 @@
 
 import { PageType } from '../../../../../../generated/system/ui/page';
 import { safeDecodeURIComponent } from '../../../../../../utils/SettingsHashUtils';
-import type { PersonaView } from './Personas.types';
+import type { PersonaAppView, PersonaView } from './Personas.types';
 
 const PATH_ADD = 'add';
 const PATH_CUSTOMIZE = 'customize';
+const PATH_APP = 'app';
+const PAGE_TYPES = new Set<string>(Object.values(PageType));
+
+export const PERSONA_APP_HOME_PAGE = 'home';
 
 /**
  * Map the hash sub-path (everything after `#personas/`) to a view.
@@ -25,6 +29,7 @@ const PATH_CUSTOMIZE = 'customize';
  *   'add'                       → add
  *   '<fqn>'                     → detail
  *   '<fqn>/customize/<category>'→ customize
+ *   '<fqn>/app/<mode>/<page>[/<pageType>]' → app
  *
  * The FQN is URL-encoded in the hash (`viewToSubPath`), so it never contains
  * a `/` and the `/customize/` marker is an unambiguous split point; it is
@@ -49,6 +54,21 @@ export function hashSubPathToView(subPath: string): PersonaView {
     return { type: 'customize', fqn, name: fqn, category };
   }
 
+  const [encodedFqn, app, mode, page, pageType] = subPath.split('/');
+
+  if (app === PATH_APP) {
+    const appFqn = safeDecodeURIComponent(encodedFqn);
+
+    return {
+      type: 'app',
+      fqn: appFqn,
+      name: appFqn,
+      mode: mode === 'preview' ? 'preview' : 'edit',
+      page: page || PERSONA_APP_HOME_PAGE,
+      ...(PAGE_TYPES.has(pageType) ? { pageType: pageType as PageType } : {}),
+    };
+  }
+
   const fqn = safeDecodeURIComponent(subPath);
 
   return { type: 'detail', fqn, name: fqn };
@@ -67,6 +87,14 @@ export function viewToSubPath(view: PersonaView): string | undefined {
       return `${encodeURIComponent(view.fqn)}/${PATH_CUSTOMIZE}/${
         view.category
       }`;
+    case 'app':
+      return [
+        encodeURIComponent(view.fqn),
+        PATH_APP,
+        view.mode,
+        view.page,
+        ...(view.pageType ? [view.pageType] : []),
+      ].join('/');
     default:
       return undefined;
   }
@@ -86,6 +114,16 @@ const FULLSCREEN_CATEGORIES = new Set<string>([
  */
 export function isFullscreenPersonaCategory(category: string): boolean {
   return FULLSCREEN_CATEGORIES.has(category) || category.includes('/');
+}
+
+/** The open persona and page while the hash points at the visual customize mode. */
+export function hashToPersonaAppView(
+  tab: string | null,
+  subPath: string
+): PersonaAppView | undefined {
+  const view = tab === 'personas' ? hashSubPathToView(subPath) : undefined;
+
+  return view?.type === 'app' ? view : undefined;
 }
 
 export function isFullscreenPersonaHash(

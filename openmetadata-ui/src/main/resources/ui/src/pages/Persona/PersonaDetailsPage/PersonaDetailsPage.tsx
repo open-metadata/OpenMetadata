@@ -37,6 +37,7 @@ import Loader from '../../../components/common/Loader/Loader';
 import { ManageButtonItemLabel } from '../../../components/common/ManageButtonContentItem/ManageButtonContentItem.component';
 import TitleBreadcrumb from '../../../components/common/TitleBreadcrumb/TitleBreadcrumb.component';
 import { UserSelectableList } from '../../../components/common/UserSelectableList/UserSelectableList.component';
+import { isPrebuiltPersona } from '../../../components/discovery/personal-space/Profile/tabs/personas/prebuiltPersona.utils';
 import EntityHeaderTitle from '../../../components/Entity/EntityHeaderTitle/EntityHeaderTitle.component';
 import PageLayoutV1 from '../../../components/PageLayoutV1/PageLayoutV1';
 import { CustomizeUI } from '../../../components/Settings/Persona/CustomizeUI/CustomizeUI';
@@ -104,6 +105,10 @@ export const PersonaDetailsPage = () => {
       showErrorToast(permissionsError as AxiosError);
     }
   }, [permissionsError]);
+
+  // A prebuilt persona keeps the name and description it ships with.
+  const isPrebuilt = isPrebuiltPersona(personaDetails);
+  const canEditDetails = canEditDescription && !isPrebuilt;
 
   const breadcrumb = useMemo(() => {
     const breadcrumbList = [
@@ -369,10 +374,10 @@ export const PersonaDetailsPage = () => {
             <ManageButton
               afterDeleteAction={handleAfterDeleteAction}
               allowSoftDelete={false}
-              canDelete={canEditAll || hasDeletePermission}
+              canDelete={!isPrebuilt && (canEditAll || hasDeletePermission)}
               deleted={false}
               displayName={getEntityName(personaDetails)}
-              editDisplayNamePermission={canEditDescription}
+              editDisplayNamePermission={canEditDetails}
               entityFQN={personaDetails.fullyQualifiedName}
               entityId={personaDetails.id}
               entityName={personaDetails.name}
@@ -389,7 +394,7 @@ export const PersonaDetailsPage = () => {
             description={personaDetails.description}
             entityName={personaDetails.name}
             entityType={EntityType.PERSONA}
-            hasEditAccess={canEditDescription}
+            hasEditAccess={canEditDetails}
             showCommentsIcon={false}
             onDescriptionUpdate={async (description) => {
               await handlePersonaUpdate({ description });

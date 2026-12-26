@@ -419,13 +419,35 @@ describe('isSameDetailsPageLayout', () => {
     expect(isSameDetailsPageLayout(saved, remounted)).toBe(true);
   });
 
-  it('reports a moved widget', () => {
-    const moved = buildPage([
-      saved.tabs?.[0].layout[0],
-      { i: 'KnowledgePanel.Tags', x: 6, y: 3, w: 2, h: 2 },
-    ]);
+  // The default Domain tab as shipped: each side widget starts before the one
+  // above it ends, so the grid pushes them down as soon as it mounts.
+  const sideWidgets = (positions: Record<string, number>) =>
+    buildPage(
+      Object.entries(positions).map(([key, y]) => ({
+        i: `KnowledgePanel.${key}`,
+        x: 6,
+        y,
+        w: 2,
+        h: 1.5,
+      }))
+    );
 
-    expect(isSameDetailsPageLayout(saved, moved)).toBe(false);
+  it('ignores the rows the grid moves overlapping widgets to on mount', () => {
+    expect(
+      isSameDetailsPageLayout(
+        sideWidgets({ Owners: 0, Tier: 1, Certification: 2 }),
+        sideWidgets({ Owners: 0, Tier: 1.5, Certification: 3 })
+      )
+    ).toBe(true);
+  });
+
+  it('reports a moved widget', () => {
+    expect(
+      isSameDetailsPageLayout(
+        sideWidgets({ Owners: 0, Tier: 1, Certification: 2 }),
+        sideWidgets({ Owners: 0, Tier: 3, Certification: 1.5 })
+      )
+    ).toBe(false);
   });
 
   it('reports reordered left panel widgets', () => {

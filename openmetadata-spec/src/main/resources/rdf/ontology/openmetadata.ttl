@@ -2600,7 +2600,8 @@ om:ExtensionProperty a owl:Class ;
     schema:domainIncludes om:App, om:Bot, om:Classification, om:Glossary, om:GlossaryTerm, om:IngestionPipeline,
         om:MetadataService, om:Metric, om:MetricGroup, om:NotificationTemplate, om:Ontology,
         om:OntologyAxiom, om:OntologyChangeSet, om:OntologyConcept, om:OntologyProperty,
-        om:OntologyRelease, om:OntologyShape, om:Policy, om:RelationshipType, om:Role, om:Tag .
+        om:OntologyRelease, om:OntologyShape, om:Persona, om:Policy, om:RelationshipType, om:Role,
+        om:Tag .
 
 <http://rdfs.org/ns/void#entities> a rdf:Property ;
     om:projectionStatus om:Stored ;
@@ -6131,6 +6132,13 @@ om:teamType a rdf:Property ;
     rdfs:label "teamType" ;
     rdfs:comment "Team type. Set on om:Team. One of: Group, Department, Division, BusinessUnit, Organization." ;
     rdfs:domain om:Team ;
+    rdfs:range xsd:string .
+
+om:teams a rdf:Property ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "teams" ;
+    rdfs:comment "Teams whose default persona is this persona, so their members inherit it. Set on om:Persona. The value is the JSON of the referenced entities as a string, not a graph edge." ;
+    rdfs:domain om:Persona ;
     rdfs:range xsd:string .
 
 om:templateBody a rdf:Property ;

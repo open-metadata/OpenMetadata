@@ -24,6 +24,7 @@ import {
 import { noop, startCase } from 'lodash';
 import { useLayoutEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { INERT_PROPS } from '../../../constants/Inert.constants';
 import {
   DetailPageWidgetKeys,
   GlossaryTermDetailPageWidgetKeys,
@@ -57,6 +58,9 @@ import { useGlossaryStore } from '../../Glossary/useGlossary.store';
 import { GenericProvider } from '../GenericProvider/GenericProvider';
 
 const CONFIGURABLE_WIDGET_KEYS = [DetailPageWidgetKeys.CUSTOM_PROPERTIES];
+
+const getEditorProps = (isConfigurable: boolean) =>
+  isConfigurable ? {} : INERT_PROPS;
 
 export const GenericWidget = (props: WidgetCommonProps) => {
   const { t } = useTranslation();
@@ -164,13 +168,16 @@ export const GenericWidget = (props: WidgetCommonProps) => {
         align="center"
         className="tw:-mb-px tw:min-h-12 tw:rounded-xl tw:bg-quaternary tw:px-4 tw:py-2"
         gap={2}>
-        {/* Grid drag handle: react-grid-layout starts a drag on mousedown here. */}
-        <span
-          aria-hidden
-          className="drag-widget-icon tw:flex tw:shrink-0 tw:cursor-grab tw:rounded-md tw:border tw:border-secondary tw:bg-primary tw:p-1.5 tw:text-fg-quaternary tw:active:cursor-grabbing"
-          data-testid="drag-widget-button">
-          <DotsGrid className="tw:size-4" />
-        </span>
+        {/* Grid drag handle: react-grid-layout starts a drag on mousedown here.
+            A widget that cannot be removed is in a read-only grid. */}
+        {props.handleRemoveWidget && (
+          <span
+            aria-hidden
+            className="drag-widget-icon tw:flex tw:shrink-0 tw:cursor-grab tw:rounded-md tw:border tw:border-secondary tw:bg-primary tw:p-1.5 tw:text-fg-quaternary tw:active:cursor-grabbing"
+            data-testid="drag-widget-button">
+            <DotsGrid className="tw:size-4" />
+          </span>
+        )}
         <Typography
           className="tw:min-w-0 tw:text-primary"
           ellipsis={{ tooltip: true, excludeTriggerFromTabOrder: true }}
@@ -208,7 +215,9 @@ export const GenericWidget = (props: WidgetCommonProps) => {
         </Box>
       </Box>
       {isCustomPropertiesWidget ? (
-        <div className="tw:max-h-[calc(100%-48px)] tw:overflow-y-auto tw:p-4">
+        <div
+          className="tw:max-h-[calc(100%-48px)] tw:overflow-y-auto tw:p-4"
+          {...getEditorProps(isConfigurable)}>
           <CustomPropertiesWidgetEditor
             entityType={entityType}
             settings={customPropertiesSettings}

@@ -272,23 +272,17 @@ describe('CustomiseHomeModal Component', () => {
       expect(mockOnClose).toHaveBeenCalledTimes(1);
     });
 
-    it('should handle missing onBackgroundColorUpdate callback gracefully', () => {
-      const propsWithoutCallback = {
-        ...defaultProps,
-        onBackgroundColorUpdate: undefined,
-      };
+    it('leaves out the header theme when the header is not editable', () => {
+      render(
+        <CustomiseHomeModal
+          {...defaultProps}
+          onBackgroundColorUpdate={undefined}
+        />
+      );
 
-      render(<CustomiseHomeModal {...propsWithoutCallback} />);
-
-      // Change color first to trigger the condition
-      const colorChangeButton = screen.getByTestId('color-change-button');
-      fireEvent.click(colorChangeButton);
-
-      const applyButton = screen.getByTestId('apply-btn');
-
-      // Should not throw error when callback is undefined
-      expect(() => fireEvent.click(applyButton)).not.toThrow();
-      expect(mockOnClose).toHaveBeenCalledTimes(1);
+      expect(
+        screen.queryByTestId('color-change-button')
+      ).not.toBeInTheDocument();
     });
 
     it('should enable apply button when color is changed', () => {
