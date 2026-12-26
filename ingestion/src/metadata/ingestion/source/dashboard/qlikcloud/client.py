@@ -135,13 +135,14 @@ class QlikCloudClient:
             link = f"/v1/items?resourceType=app&limit={API_LIMIT}"
             while True:
                 resp_apps = self.client.get(link)
-                if resp_apps:
-                    resp = QlikAppResponse(**resp_apps)
-                    yield from resp.apps
-                    if resp.links and resp.links.next and resp.links.next.href:
-                        link = resp.links.next.href.replace(f"{self.config.hostPort}{API_VERSION}", "")
-                    else:
-                        break
+                if not resp_apps:
+                    break
+                resp = QlikAppResponse(**resp_apps)
+                yield from resp.apps or []
+                if resp.links and resp.links.next and resp.links.next.href:
+                    link = resp.links.next.href.replace(f"{self.config.hostPort}{API_VERSION}", "")
+                else:
+                    break
         except Exception:
             logger.debug(traceback.format_exc())
             logger.error("Failed to fetch the app list")
@@ -205,13 +206,14 @@ class QlikCloudClient:
             link = f"/v1/spaces?limit={API_LIMIT}"
             while True:
                 resp_spaces = self.client.get(link)
-                if resp_spaces:
-                    resp = QlikSpaceResponse(**resp_spaces)
-                    yield from resp.spaces
-                    if resp.links and resp.links.next and resp.links.next.href:
-                        link = resp.links.next.href.replace(f"{self.config.hostPort}{API_VERSION}", "")
-                    else:
-                        break
+                if not resp_spaces:
+                    break
+                resp = QlikSpaceResponse(**resp_spaces)
+                yield from resp.spaces or []
+                if resp.links and resp.links.next and resp.links.next.href:
+                    link = resp.links.next.href.replace(f"{self.config.hostPort}{API_VERSION}", "")
+                else:
+                    break
         except Exception:
             logger.debug(traceback.format_exc())
             logger.error("Failed to fetch the space list")
