@@ -22,6 +22,11 @@
       "description": "Type of the semantic relation between the glossary terms.",
       "$ref": "termRelation.json#/definitions/relationType"
     },
+    "authoredRelationType": {
+      "description": "Relation type as authored, before canonical storage may flip it to its inverse when reordering endpoints. Absent on rows written before this was recorded.",
+      "$comment": "No $ref to termRelation.json#/definitions/relationType: its default would mark every older row as authored. ADR:2026-12-21-term-relations-keep-their-authored-direction",
+      "type": "string"
+    },
     "provenance": {
       "description": "How this relation edge originated.",
       "$ref": "termRelation.json#/definitions/provenance"
