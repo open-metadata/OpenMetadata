@@ -390,7 +390,7 @@ public class LineageCountVisibilityIT {
 
   /**
    * The caller's upstream totals of {@code root}, on {@code getPaginationInfo} and on the
-   * entity-count page, count exactly the assets the page returns: {@code only}.
+   * entity-count page, count exactly the root and the assets the page returns: {@code only}.
    */
   private static void assertTotalsMatchThePage(
       OpenMetadataClient caller, Table root, Table only, String extra) {
@@ -420,8 +420,8 @@ public class LineageCountVisibilityIT {
             + ", admin pagination info "
             + counts(SdkClients.adminClient(), paginationInfo);
     assertEquals(List.of(only.getFullyQualifiedName()), page, where);
-    assertEquals(page.size(), info.totalUpstream(), where);
-    // The entity-count totals count the root too.
+    // Both totals count the root at depth 0.
+    assertEquals(page.size() + 1, info.totalUpstream(), where);
     assertEquals(page.size() + 1, pageInfo.totalUpstream(), where);
   }
 
@@ -494,10 +494,13 @@ public class LineageCountVisibilityIT {
             "pipecount_elsewhere_in",
             create -> create.withTags(List.of(piiSensitive())));
     Table elsewhereOut = table(ns, schema, "pipecount_elsewhere_out", UnaryOperator.identity());
+    // The root runs input → output; input is fed by the pipeline parent, which runs elsewhereIn →
+    // elsewhereOut. Only the inputs of the edges a pipeline runs are upstream of that pipeline.
     edgeVia(input.getEntityReference(), output.getEntityReference(), root);
-    edgeVia(parent.getEntityReference(), output.getEntityReference(), null);
+    edgeVia(parent.getEntityReference(), input.getEntityReference(), null);
     edgeVia(elsewhereIn.getEntityReference(), elsewhereOut.getEntityReference(), parent);
-    SearchDocs.awaitDoc(TABLE_INDEX, output.getId(), doc -> upstreamCount(doc) == 2);
+    SearchDocs.awaitDoc(TABLE_INDEX, output.getId(), doc -> upstreamCount(doc) == 1);
+    SearchDocs.awaitDoc(TABLE_INDEX, input.getId(), doc -> upstreamCount(doc) == 1);
     SearchDocs.awaitDoc(TABLE_INDEX, elsewhereOut.getId(), doc -> upstreamCount(doc) == 1);
     // The walk reads the parent pipeline's own document, which is in another index than the tables.
     awaitIndexed(PIPELINE_INDEX, root.getId());
@@ -505,16 +508,17 @@ public class LineageCountVisibilityIT {
     String path =
         "/v1/lineage/getPaginationInfo?fqn="
             + encodeURIComponent(root.getFullyQualifiedName())
-            + "&type=pipeline&upstreamDepth=2&downstreamDepth=0";
+            + "&type=pipeline&upstreamDepth=3&downstreamDepth=0";
 
     Counts all = counts(SdkClients.adminClient(), path);
     Counts seen = counts(restricted, path);
 
-    // The admin's count includes the hidden table, which only the pipeline-as-edge read reaches. A
-    // fixture that stopped reaching it would give the restricted caller 2 whatever the code does.
-    assertEquals(3, all.totalUpstream(), path + ": admin " + all + ", restricted " + seen);
-    // input and parent, which the walk from the root reads and the caller may view.
-    assertEquals(2, seen.totalUpstream(), path + ": admin " + all + ", restricted " + seen);
+    // The totals count the root. The admin's also counts the hidden table, which only the
+    // pipeline-as-edge read reaches. A fixture that stopped reaching it would give the restricted
+    // caller 3 whatever the code does.
+    assertEquals(4, all.totalUpstream(), path + ": admin " + all + ", restricted " + seen);
+    // The root, input and parent, which the walk from the root reads and the caller may view.
+    assertEquals(3, seen.totalUpstream(), path + ": admin " + all + ", restricted " + seen);
   }
 
   /** root → near → far and hiddenFar; hiddenFar is hidden from {@code restricted}. */
@@ -632,7 +636,7 @@ public class LineageCountVisibilityIT {
     assertEquals(Map.of(0, 1, 1, 2), entityCount.downstreamByDepth());
 
     Counts paginationInfo = counts(admin, paginationInfoPath(f, ""));
-    assertEquals(2, paginationInfo.totalUpstream());
+    assertEquals(3, paginationInfo.totalUpstream());
     assertEquals(3, paginationInfo.totalDownstream());
 
     assertPageNeighbours(admin, upstreamPage(f, 0, 1, ""), f, f.hiddenUp());

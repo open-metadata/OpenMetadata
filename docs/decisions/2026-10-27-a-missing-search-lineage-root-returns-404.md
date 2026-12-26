@@ -1,7 +1,7 @@
 # A missing search lineage root returns 404
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-27 (initial)
+- **Revisions:** v1 2026-10-27 (initial) · v2 2026-12-25 (references missing from the database too; counts)
 - **Deciders:** Pere Brull
 - **Guard:** `EsUtilsTest`, `OsUtilsTest`, `ESLineageGraphBuilderTest`,
   `OSLineageGraphBuilderTest`, `LineageBidirectionalIT`, `LineageBrokenReferenceIT`
@@ -25,3 +25,17 @@ document remains an operational search failure; it never claims the existing roo
 silently returns an incomplete graph. A root 404 means absent from the search index; it does not
 prove the asset is absent from the database. Clients that need that distinction must use the
 database-backed entity-by-name API. No schema, request parameter or successful response changes.
+
+## Amendment: references missing from the database too, and counts (v2, 2026-12-25)
+
+A hard delete removes the asset's own search document but leaves its edges on its children's
+documents, so a non-root reference with no document is routine, not an operational failure.
+
+- **A non-root reference the index has under neither its id nor its name is left out when its
+  entity is gone from the database.** Only when the entity still exists is the index out of step
+  with it, which stays an operational search failure as v1 has it.
+- **Counts leave an out-of-step parent out and log a warning; a page fails.** `getPaginationInfo`
+  backs the summary panel of every asset the parent feeds, so a single failed or queued index write
+  would otherwise show an error on each of them. A page listing assets (Impact Analysis, its export)
+  still fails rather than come back silently short
+  (ADR:2026-12-22-impact-analysis-counts-each-asset-once-from-one-cached-walk v3).

@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { IconPickerField } from './icon-picker-field';
 
@@ -29,5 +29,17 @@ describe('IconPickerField', () => {
     expect(screen.getByRole('button', { name: 'Select icon' })).toHaveStyle({
       backgroundColor: 'var(--color-entity-palette-amber, #FFB01A)',
     });
+  });
+
+  it('names the open picker after its field label', () => {
+    render(
+      <IconPickerField ariaLabel="Tag icon" items={[]} name="icon" value="" />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tag icon' }));
+
+    expect(
+      screen.getByRole('dialog', { name: 'Tag icon' })
+    ).toBeInTheDocument();
   });
 });

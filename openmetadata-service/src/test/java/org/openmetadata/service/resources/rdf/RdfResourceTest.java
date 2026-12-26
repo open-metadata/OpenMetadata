@@ -73,6 +73,7 @@ import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.agent.AgentSparqlAudit;
 import org.openmetadata.service.rdf.agent.AgentSparqlException;
 import org.openmetadata.service.rdf.extension.CustomOntologyRepository;
+import org.openmetadata.service.rdf.storage.AccessFilterExactness;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
@@ -218,7 +219,11 @@ class RdfResourceTest {
     ArgumentCaptor<AccessScope> scope = ArgumentCaptor.forClass(AccessScope.class);
     when(repository.executeAssertedSparqlQuery(
             any(), eq("application/sparql-results+json"), scope.capture()))
-        .thenReturn("{\"head\":{\"vars\":[\"s\"]},\"results\":{\"bindings\":[]}}");
+        .thenAnswer(
+            read -> {
+              AccessFilterExactness.report(true);
+              return "{\"head\":{\"vars\":[\"s\"]},\"results\":{\"bindings\":[]}}";
+            });
 
     Response response;
     try (MockedStatic<DefaultAuthorizer> subjects = callerIs(securityContext, "alice")) {

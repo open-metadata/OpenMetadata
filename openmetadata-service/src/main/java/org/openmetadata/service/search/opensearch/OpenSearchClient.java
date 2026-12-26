@@ -518,6 +518,16 @@ public class OpenSearchClient implements SearchClient {
   }
 
   @Override
+  public void invalidateLineageCacheAfterDelete() {
+    OSLineageGraphBuilder builder = lineageGraphBuilder;
+    if (builder != null) {
+      builder.invalidateLineageCacheAfterDelete();
+    } else {
+      RedisLineageGraphCache.invalidateEveryRootShared();
+    }
+  }
+
+  @Override
   public void invalidateLineageCache(String fqn) {
     OSLineageGraphBuilder builder = lineageGraphBuilder;
     if (builder != null) {
@@ -641,9 +651,7 @@ public class OpenSearchClient implements SearchClient {
               while (hasMoreResults) {
                 List<EntityReference> entities =
                     ReindexingUtil.findReferenceInElasticSearchAcrossAllIndexes(
-                        matchingKey,
-                        ReindexingUtil.escapeDoubleQuotes(sourceRef.getFullyQualifiedName()),
-                        from);
+                        matchingKey, sourceRef.getFullyQualifiedName(), from);
 
                 reindexEntities(entities);
 

@@ -16,6 +16,8 @@ package org.openmetadata.service.jdbi3;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
@@ -56,6 +58,7 @@ import org.openmetadata.schema.api.lineage.SearchLineageResult;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.*;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.lineage.NodeInformation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.search.IndexMapping;
@@ -1846,17 +1849,17 @@ class LineageRepositoryTest {
   private static SearchLineageResult entityCountPage(
       UUID rootId, String rootFqn, UUID neighbourId, String neighbourFqn) {
     Map<String, NodeInformation> nodes = new HashMap<>();
-    nodes.put(rootFqn, nodeInfo(rootId, rootFqn));
-    nodes.put(neighbourFqn, nodeInfo(neighbourId, neighbourFqn));
+    nodes.put(rootFqn, nodeInfo(Entity.TOPIC, rootId, rootFqn));
+    nodes.put(neighbourFqn, nodeInfo(Entity.TOPIC, neighbourId, neighbourFqn));
     Map<String, EsLineageData> edges = new HashMap<>();
-    edges.put("e1", lineageEdge(neighbourId, neighbourFqn, rootId, rootFqn));
+    edges.put("e1", lineageEdge(Entity.TOPIC, neighbourId, neighbourFqn, rootId, rootFqn));
     return new SearchLineageResult()
         .withNodes(nodes)
         .withUpstreamEdges(edges)
         .withDownstreamEdges(new HashMap<>());
   }
 
-  private static NodeInformation nodeInfo(UUID id, String fqn) {
+  private static NodeInformation nodeInfo(String type, UUID id, String fqn) {
     return new NodeInformation()
         .withEntity(
             new HashMap<>(
@@ -1864,25 +1867,73 @@ class LineageRepositoryTest {
                     "id",
                     id.toString(),
                     "entityType",
-                    Entity.TOPIC,
+                    type,
                     "fullyQualifiedName",
                     fqn,
                     "name",
                     fqn)));
   }
 
-  private static EsLineageData lineageEdge(UUID fromId, String fromFqn, UUID toId, String toFqn) {
+  private static EsLineageData lineageEdge(
+      String type, UUID fromId, String fromFqn, UUID toId, String toFqn) {
     return new EsLineageData()
         .withFromEntity(
-            new RelationshipRef()
-                .withId(fromId)
-                .withType(Entity.TOPIC)
-                .withFullyQualifiedName(fromFqn))
+            new RelationshipRef().withId(fromId).withType(type).withFullyQualifiedName(fromFqn))
         .withToEntity(
-            new RelationshipRef()
-                .withId(toId)
-                .withType(Entity.TOPIC)
-                .withFullyQualifiedName(toFqn));
+            new RelationshipRef().withId(toId).withType(type).withFullyQualifiedName(toFqn));
+  }
+
+  /**
+   * A filtered page keeps a listed asset's edge from a parent it does not list; an export that
+   * includes deleted assets reads that parent whether or not it is deleted.
+   */
+  @Test
+  void testExportByEntityCountCsvAsync_ReadsAnUnlistedDeletedParentWhenItIncludesDeleted()
+      throws Exception {
+    UUID rootId = UUID.randomUUID();
+    UUID childId = UUID.randomUUID();
+    UUID parentId = UUID.randomUUID();
+    String rootFqn = "db.schema.export_root";
+    String childFqn = "db.schema.listed_child";
+    String parentFqn = "db.schema.retired_parent";
+    Map<String, NodeInformation> nodes = new HashMap<>();
+    nodes.put(rootFqn, nodeInfo(Entity.TABLE, rootId, rootFqn));
+    nodes.put(childFqn, nodeInfo(Entity.TABLE, childId, childFqn));
+    Map<String, EsLineageData> edges = new HashMap<>();
+    edges.put(
+        "e1", lineageEdge(Entity.TABLE, parentId, parentFqn, childId, childFqn).withDocId("e1"));
+    when(searchRepository.searchLineageByEntityCount(any(), any()))
+        .thenReturn(
+            new SearchLineageResult()
+                .withNodes(nodes)
+                .withUpstreamEdges(new HashMap<>())
+                .withDownstreamEdges(edges));
+    when(storedTables.getAllowedFields()).thenReturn(Set.of(Entity.FIELD_OWNERS));
+    mockedEntity.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(storedTables);
+    Table retiredParent =
+        new Table()
+            .withId(parentId)
+            .withName("retired_parent")
+            .withFullyQualifiedName(parentFqn)
+            .withDeleted(true);
+    mockedEntity
+        .when(() -> Entity.getEntities(anyList(), anyString(), eq(Include.ALL)))
+        .thenReturn(List.of(retiredParent));
+    mockedEntity
+        .when(() -> Entity.getEntities(anyList(), anyString(), eq(Include.NON_DELETED)))
+        .thenReturn(List.of());
+
+    String withDeleted =
+        new LineageRepository()
+            .exportByEntityCountCsvAsync(
+                rootFqn, LineageDirection.DOWNSTREAM, 0, 10, 1, 1, null, true, "table", "*");
+    String withoutDeleted =
+        new LineageRepository()
+            .exportByEntityCountCsvAsync(
+                rootFqn, LineageDirection.DOWNSTREAM, 0, 10, 1, 1, null, false, "table", "*");
+
+    assertTrue(withDeleted.contains(parentFqn), withDeleted);
+    assertFalse(withoutDeleted.contains(parentFqn), withoutDeleted);
   }
 
   /** Guards ADR:2026-12-09-lineage-csv-export-columns-are-append-only. */

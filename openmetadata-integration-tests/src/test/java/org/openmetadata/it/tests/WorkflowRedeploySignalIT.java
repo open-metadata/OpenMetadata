@@ -59,7 +59,7 @@ public class WorkflowRedeploySignalIT {
   void entityCreatedWhileItsWorkflowRedeploysStillStartsTheWorkflow(TestNamespace ns)
       throws Exception {
     String marker = ns.prefix(MARKER);
-    ObjectNode request = stageWorkflowRequest(ns, marker);
+    ObjectNode request = stageWorkflowRequest(ns.prefix("redeployWorkflow"), marker);
     JsonNode workflow = JsonUtils.readTree(execute(HttpMethod.POST, WORKFLOWS_PATH, request));
     try {
       List<Domain> domains = createDomainsWhileRedeploying(ns, marker, request);
@@ -76,15 +76,14 @@ public class WorkflowRedeploySignalIT {
   @Test
   void suspendedWorkflowRedeployedTakesNoSignal(TestNamespace ns) throws Exception {
     String marker = ns.prefix(MARKER);
-    ObjectNode request = stageWorkflowRequest(ns, marker);
+    ObjectNode request = stageWorkflowRequest(ns.prefix("redeployWorkflow"), marker);
     JsonNode workflow = JsonUtils.readTree(execute(HttpMethod.POST, WORKFLOWS_PATH, request));
     try {
       changeWorkflowState(workflow, "suspend");
       List<Domain> whileSuspended = createDomainsWhileRedeploying(ns, marker, request);
+      awaitEarlierEventsHandled(ns);
 
       changeWorkflowState(workflow, "resume");
-      // One consumer handles the events in order: once this domain reaches the workflow, every
-      // event of the domains created while it was suspended has been handled too.
       awaitWorkflowSetDraft(List.of(createDomain(ns, marker + "resumed")));
       Map<String, EntityStatus> started =
           whileSuspended.stream()
@@ -131,6 +130,21 @@ public class WorkflowRedeploySignalIT {
     return domains;
   }
 
+  /**
+   * One consumer handles the events of every test in order, and can be well behind. Once this
+   * domain reaches its own active workflow, every event created before it has been handled too.
+   */
+  private static void awaitEarlierEventsHandled(TestNamespace ns) {
+    String marker = ns.prefix("handled");
+    ObjectNode request = stageWorkflowRequest(ns.prefix("activeWorkflow"), marker);
+    JsonNode workflow = JsonUtils.readTree(execute(HttpMethod.POST, WORKFLOWS_PATH, request));
+    try {
+      awaitWorkflowSetDraft(List.of(createDomain(ns, marker)));
+    } finally {
+      deleteWorkflow(workflow);
+    }
+  }
+
   private static void awaitWorkflowSetDraft(List<Domain> domains) {
     try {
       Awaitility.await("the workflow sets every marked domain to Draft")
@@ -152,7 +166,7 @@ public class WorkflowRedeploySignalIT {
   }
 
   /** Sets every marked domain to Draft; its trigger filter excludes all other domains. */
-  private static ObjectNode stageWorkflowRequest(TestNamespace ns, String marker) {
+  private static ObjectNode stageWorkflowRequest(String name, String marker) {
     JsonNodeFactory json = JsonNodeFactory.instance;
     ObjectNode trigger = json.objectNode().put("type", "eventBasedEntity");
     ObjectNode config = trigger.putObject("config");
@@ -184,7 +198,7 @@ public class WorkflowRedeploySignalIT {
     edges.addObject().put("from", "setDraft").put("to", "end");
 
     ObjectNode workflow = json.objectNode();
-    workflow.put("name", ns.prefix("redeployWorkflow"));
+    workflow.put("name", name);
     workflow.put("displayName", "Redeployed workflow");
     workflow.put("description", "Sets marked domains to Draft");
     workflow.set("trigger", trigger);

@@ -374,6 +374,11 @@ public interface SearchIndex {
   com.google.common.cache.Cache<String, Boolean> SERVICE_STYLE_PREFETCH_SUPPORT_CACHE =
       com.google.common.cache.CacheBuilder.newBuilder().maximumSize(256).build();
 
+  /** Whether documents of {@code entityType} carry lineage edges. */
+  static boolean carriesLineage(String entityType) {
+    return supportsLineagePrefetch(entityType);
+  }
+
   /**
    * Type-level marker check: builds the index for {@code entityType} with a {@code null} entity
    * (the same null-entity probe pattern used by {@code SearchIndexFactory#getReindexFieldsFor})

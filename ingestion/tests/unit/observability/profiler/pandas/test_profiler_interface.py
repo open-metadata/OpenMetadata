@@ -269,6 +269,8 @@ class PandasInterfaceTest(TestCase):
             all_metrics,
         )
 
+        assert None not in profile_results["columns"]
+
         column_profile = [
             ColumnProfile(**profile_results["columns"].get(col.name))
             for col in inspect(User).c

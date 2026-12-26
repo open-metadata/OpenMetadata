@@ -162,6 +162,14 @@ public final class CacheKeys {
     return ns + ":lineage:sgraph:{" + FullyQualifiedName.buildHash(fqn) + "}";
   }
 
+  /**
+   * Version stamp folded into every cached search-lineage field. Rotating it makes every cached
+   * variant of every root unreachable at once; the old fields expire with their hash.
+   */
+  public String searchLineageGraphVersion() {
+    return ns + ":lineage:sgver";
+  }
+
   /** Glob pattern matching all search-lineage graph hash keys in this keyspace. */
   public String searchLineageGraphPattern() {
     return ns + ":lineage:sgraph:*";

@@ -218,6 +218,22 @@ export const DOMAIN_HOVER_CARD_CONFIG: HoverCardConfig<Domain> = {
   ],
 };
 
+const ENTITY_STATUS_PRESENTATION: Record<EntityStatus, StatusPresentation> = {
+  [EntityStatus.Approved]: { status: 'success', labelKey: 'label.approved' },
+  [EntityStatus.InReview]: { status: 'brand', labelKey: 'label.in-review' },
+  [EntityStatus.Draft]: { status: 'gray', labelKey: 'label.draft' },
+  [EntityStatus.Rejected]: { status: 'error', labelKey: 'label.rejected' },
+  [EntityStatus.Deprecated]: {
+    status: 'warning',
+    labelKey: 'label.deprecated',
+  },
+  [EntityStatus.Archived]: { status: 'gray', labelKey: 'label.archived' },
+  [EntityStatus.Unprocessed]: {
+    status: 'gray',
+    labelKey: 'label.unprocessed',
+  },
+};
+
 const getDataProductSla = (sla: SlaDefinition | undefined, t: TFunction) =>
   sla?.dataFreshness
     ? t('label.fresh-within', {
@@ -233,12 +249,12 @@ export const DATA_PRODUCT_HOVER_CARD_CONFIG: HoverCardConfig<DataProduct> = {
     getGovernanceHoverCardView(dataProduct, EntityType.DATA_PRODUCT, fqn, t, {
       // A data product's FQN is its name alone; its place is its domain.
       path: (dataProduct.domains ?? []).map((domain) => getEntityName(domain)),
+      status: getMappedStatus(
+        ENTITY_STATUS_PRESENTATION,
+        dataProduct.entityStatus,
+        t
+      ),
       pills: [
-        {
-          id: 'lifecycle',
-          label: t('label.lifecycle-stage'),
-          value: toEnumLabel(dataProduct.lifecycleStage),
-        },
         {
           id: 'visibility',
           label: t('label.visibility'),
@@ -287,22 +303,6 @@ export const GLOSSARY_HOVER_CARD_CONFIG: HoverCardConfig<Glossary> = {
     }),
 };
 
-const GLOSSARY_TERM_STATUS: Record<EntityStatus, StatusPresentation> = {
-  [EntityStatus.Approved]: { status: 'success', labelKey: 'label.approved' },
-  [EntityStatus.InReview]: { status: 'brand', labelKey: 'label.in-review' },
-  [EntityStatus.Draft]: { status: 'gray', labelKey: 'label.draft' },
-  [EntityStatus.Rejected]: { status: 'error', labelKey: 'label.rejected' },
-  [EntityStatus.Deprecated]: {
-    status: 'warning',
-    labelKey: 'label.deprecated',
-  },
-  [EntityStatus.Archived]: { status: 'gray', labelKey: 'label.archived' },
-  [EntityStatus.Unprocessed]: {
-    status: 'gray',
-    labelKey: 'label.unprocessed',
-  },
-};
-
 /**
  * A term records no time for its status alone. Its last change dates the
  * status only when that change set it; any other edit would misdate it.
@@ -325,7 +325,7 @@ export const GLOSSARY_TERM_HOVER_CARD_CONFIG: HoverCardConfig<GlossaryTerm> = {
   toCard: (term, fqn, t) =>
     getGovernanceHoverCardView(term, EntityType.GLOSSARY_TERM, fqn, t, {
       status: getMappedStatus(
-        GLOSSARY_TERM_STATUS,
+        ENTITY_STATUS_PRESENTATION,
         term.entityStatus,
         t,
         getTermStatusTime(term)

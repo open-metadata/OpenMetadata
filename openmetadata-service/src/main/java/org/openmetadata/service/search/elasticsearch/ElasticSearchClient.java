@@ -536,6 +536,16 @@ public class ElasticSearchClient implements SearchClient {
   }
 
   @Override
+  public void invalidateLineageCacheAfterDelete() {
+    ESLineageGraphBuilder builder = lineageGraphBuilder;
+    if (builder != null) {
+      builder.invalidateLineageCacheAfterDelete();
+    } else {
+      RedisLineageGraphCache.invalidateEveryRootShared();
+    }
+  }
+
+  @Override
   public void invalidateLineageCache(String fqn) {
     ESLineageGraphBuilder builder = lineageGraphBuilder;
     if (builder != null) {
@@ -657,9 +667,7 @@ public class ElasticSearchClient implements SearchClient {
               while (hasMoreResults) {
                 List<EntityReference> entities =
                     ReindexingUtil.findReferenceInElasticSearchAcrossAllIndexes(
-                        matchingKey,
-                        ReindexingUtil.escapeDoubleQuotes(sourceRef.getFullyQualifiedName()),
-                        from);
+                        matchingKey, sourceRef.getFullyQualifiedName(), from);
 
                 reindexEntities(entities);
 

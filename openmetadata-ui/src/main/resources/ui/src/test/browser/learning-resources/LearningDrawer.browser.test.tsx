@@ -73,6 +73,9 @@ const openDrawer = async () => {
   await userEvent.click(icon);
 
   await expect.element(drawer()).toBeVisible();
+  await expect
+    .element(page.getByRole('dialog', { name: /Tutorials/ }))
+    .toBeVisible();
   // A press while the drawer slides in lands on a moving card and is dropped.
   await expect
     .poll(() => document.querySelectorAll('[data-entering]').length)

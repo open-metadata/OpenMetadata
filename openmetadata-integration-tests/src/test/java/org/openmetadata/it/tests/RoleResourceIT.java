@@ -26,6 +26,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.teams.CreateRole;
@@ -33,6 +34,7 @@ import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.ProviderType;
+import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.InvalidRequestException;
@@ -465,6 +467,53 @@ public class RoleResourceIT extends BaseEntityIT<Role, CreateRole> {
     assertNotNull(response);
     assertNotNull(response.getData());
     assertTrue(response.getData().size() >= 3);
+  }
+
+  @Test
+  void listingRolesLeavesOutLinkedEntitiesThatAreGone(TestNamespace ns) {
+    Role role =
+        createEntity(
+            new CreateRole()
+                .withName(ns.prefix("goneLinks"))
+                .withPolicies(
+                    List.of(dataStewardRole().getPolicies().getFirst().getFullyQualifiedName())));
+    String roleId = role.getId().toString();
+    linkToMissing("role", roleId, "policy", UUID.randomUUID().toString());
+    linkToMissing("team", UUID.randomUUID().toString(), "role", roleId);
+    linkToMissing("user", UUID.randomUUID().toString(), "role", roleId);
+
+    Role listed =
+        listEntities(new ListParams().setLimit(1000000).setFields("policies,teams,users"))
+            .getData()
+            .stream()
+            .filter(candidate -> candidate.getId().equals(role.getId()))
+            .findFirst()
+            .orElseThrow();
+
+    assertEquals(
+        List.of(role.getPolicies().getFirst().getId()),
+        listed.getPolicies().stream().map(EntityReference::getId).toList());
+    assertEquals(List.of(), listed.getTeams());
+    assertEquals(List.of(), listed.getUsers());
+  }
+
+  // Stands in for a hard delete that commits between reading the links and the linked entities. No
+  // API leaves such a link behind.
+  static void linkToMissing(String from, String fromId, String to, String toId) {
+    TestSuiteBootstrap.getJdbi()
+        .useHandle(
+            handle ->
+                handle
+                    .createUpdate(
+                        "INSERT INTO entity_relationship"
+                            + " (fromId, toId, fromEntity, toEntity, relation)"
+                            + " VALUES (:fromId, :toId, :from, :to, :has)")
+                    .bind("fromId", fromId)
+                    .bind("toId", toId)
+                    .bind("from", from)
+                    .bind("to", to)
+                    .bind("has", Relationship.HAS.ordinal())
+                    .execute());
   }
 
   @Test

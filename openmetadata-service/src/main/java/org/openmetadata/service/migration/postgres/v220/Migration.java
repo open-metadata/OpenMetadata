@@ -22,6 +22,7 @@ import org.openmetadata.service.migration.utils.v220.AIApplicationUsesBackfill;
 import org.openmetadata.service.migration.utils.v220.DisplayNameSortKeys;
 import org.openmetadata.service.migration.utils.v220.FileColumnSearchSettingsMigration;
 import org.openmetadata.service.migration.utils.v220.LLMModelTypeBackfill;
+import org.openmetadata.service.migration.utils.v220.MigratedIncidentStateIdMerge;
 import org.openmetadata.service.migration.utils.v220.OntologyShapePolicyRules;
 import org.openmetadata.service.migration.utils.v220.PersonalDateRecognizerMigration;
 import org.openmetadata.service.migration.utils.v220.RbacPreferencesMigration;
@@ -81,5 +82,10 @@ public class Migration extends MigrationProcessImpl {
         getVersion(),
         PersonalDateRecognizerMigration.EMPTY_ENTITIES_STEP_NAME,
         () -> PersonalDateRecognizerMigration.migrateEmptyEntities(handle, POSTGRES));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        MigratedIncidentStateIdMerge.STEP_NAME,
+        () -> MigratedIncidentStateIdMerge.migrate(handle, POSTGRES));
   }
 }

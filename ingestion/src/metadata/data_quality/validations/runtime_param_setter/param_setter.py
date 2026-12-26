@@ -13,9 +13,21 @@
 from abc import ABC, abstractmethod
 
 from pydantic import BaseModel
+from sqlalchemy import literal
 
 from metadata.generated.schema.entity.data.table import Table
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
+from metadata.ingestion.ometa.utils import model_str
+from metadata.utils.logger import test_suite_logger
+
+logger = test_suite_logger()
+
+
+def _compile_with_literals(clause, dialect) -> str:
+    """Inline the values. Some dialects escape `%` as `%%` for their driver, but this SQL runs without parameters."""
+    compiled = str(clause.compile(dialect=dialect, compile_kwargs={"literal_binds": True}))
+    doubles_percents = "%%" in str(literal("%").compile(dialect=dialect, compile_kwargs={"literal_binds": True}))
+    return compiled.replace("%%", "%") if doubles_percents else compiled
 
 
 class RuntimeParameterSetter(ABC):
@@ -40,3 +52,21 @@ class RuntimeParameterSetter(ABC):
     @abstractmethod
     def get_parameters(self, test_case) -> BaseModel:
         raise NotImplementedError
+
+    def compile_partition_filter(self, use_dialect: bool = True) -> str:
+        """Render the sampler's partition filter as SQL, in its dialect when `use_dialect`.
+
+        A dialect that cannot render it falls back to the default one.
+        """
+        where_clause = self.sampler.get_partitioned_query().whereclause
+        compiled = None
+        if use_dialect:
+            try:
+                compiled = _compile_with_literals(where_clause, self.sampler.connection.dialect)
+            except Exception as exc:
+                logger.warning(
+                    "Could not compile the partition filter for %s in its dialect, using the default one: %s",
+                    model_str(self.table_entity.fullyQualifiedName),
+                    exc,
+                )
+        return compiled or _compile_with_literals(where_clause, None)

@@ -172,6 +172,7 @@ class SystemMetricsComputer(Protocol):
         session: Session,
         query,
         operation,
+        params: dict[str, object] | None = None,
     ) -> list[QueryResult]:
         """get query results either from cache or from the database
 
@@ -179,11 +180,12 @@ class SystemMetricsComputer(Protocol):
             session (Session): session
             query (_type_): query
             operation (_type_): operation
+            params: bound query parameters
 
         Returns:
             List[QueryResult]:
         """
-        cursor = session.execute(text(query))
+        cursor = session.execute(text(query), params)
         results = [
             QueryResult(
                 database_name=row.database,

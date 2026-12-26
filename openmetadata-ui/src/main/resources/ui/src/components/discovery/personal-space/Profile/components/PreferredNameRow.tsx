@@ -46,6 +46,7 @@ const PreferredNameRow: React.FC<PreferredNameRowProps> = ({
       isSaveDisabled={!draft.trim() || draft.trim() === displayName}
       renderEdit={() => (
         <Input
+          aria-label={title ?? t('label.preferred-name')}
           data-testid="preferred-name-input"
           size="sm"
           value={draft}

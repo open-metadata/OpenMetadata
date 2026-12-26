@@ -1,9 +1,12 @@
 import json
 import uuid
-from unittest.mock import create_autospec
+from unittest.mock import Mock, create_autospec
 
 import pytest
 from dirty_equals import HasAttributes, IsInstance, IsListOrTuple
+from sqlalchemy import Column as SAColumn
+from sqlalchemy import select, text
+from sqlalchemy.engine import make_url
 
 from metadata.data_quality.validations.models import (
     TableDiffRuntimeParameters,
@@ -18,7 +21,12 @@ from metadata.generated.schema.entity.data.table import (
     ColumnName,
     Constraint,
     DataType,
+    PartitionIntervalTypes,
+    PartitionProfilerConfig,
     Table,
+)
+from metadata.generated.schema.entity.services.connections.database.mysqlConnection import (
+    MysqlConnection,
 )
 from metadata.generated.schema.entity.services.connections.database.postgresConnection import (
     PostgresConnection,
@@ -36,6 +44,7 @@ from metadata.generated.schema.type.basic import FullyQualifiedEntityName
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.sampler.sampler_interface import SamplerInterface
+from metadata.sampler.sqlalchemy.sampler import SQASampler
 
 
 @pytest.fixture
@@ -405,3 +414,101 @@ class TestResolvedConnection:
         for table in (params.table1, params.table2):
             assert table.privateKey.get_secret_value() == "resolved-key"
             assert table.passPhrase.get_secret_value() == "resolved-passphrase"
+
+
+class TestPartitionFilterDialect:
+    """data_diff runs the partition filter on both tables, so only a diff within one engine gets its dialect."""
+
+    @pytest.fixture
+    def service_connection_config(self) -> MysqlConnection:
+        return MysqlConnection.model_construct()
+
+    @pytest.fixture
+    def sampler(self) -> SamplerInterface:
+        mock = create_autospec(SQASampler, instance=True)
+        mock.partition_details = PartitionProfilerConfig(
+            enablePartitioning=True,
+            partitionIntervalType=PartitionIntervalTypes.COLUMN_VALUE,
+            partitionColumnName="Event_Date",
+            partitionValues=["2024-01-01"],
+        )
+        mock.get_partitioned_query.return_value = select(SAColumn("id")).where(
+            SAColumn("Event_Date").in_(["2024-01-01"])
+        )
+        mock.connection = Mock(dialect=make_url("mysql+pymysql://").get_dialect()())
+        return mock
+
+    @pytest.fixture
+    def service1(self, service_connection_config: MysqlConnection) -> DatabaseService:
+        return DatabaseService.model_construct(
+            id=uuid.uuid4(),
+            name="TestService1",
+            fullyQualifiedName="TestService1",
+            serviceType=DatabaseServiceType.Mysql,
+            connection=DatabaseConnection(config=service_connection_config),
+        )
+
+    @pytest.mark.parametrize(
+        "service2_type,same_service,service2_url,value,expected",
+        [
+            (DatabaseServiceType.Mysql, False, None, "2024-01-01", "(`Event_Date` IN ('2024-01-01'))"),
+            (DatabaseServiceType.Postgres, False, None, "2024-01-01", "(\"Event_Date\" IN ('2024-01-01'))"),
+            (DatabaseServiceType.Mysql, True, "mysql://other/db", "2024-01-01", "(`Event_Date` IN ('2024-01-01'))"),
+            (DatabaseServiceType.Mysql, True, "postgresql://other", "2024-01-01", "(\"Event_Date\" IN ('2024-01-01'))"),
+            (DatabaseServiceType.Mysql, False, None, "100%", "(`Event_Date` IN ('100%'))"),
+        ],
+    )
+    def test_partition_filter_uses_the_dialect_only_within_one_engine(
+        self,
+        setter: TableDiffParamsSetter,
+        sampler: SamplerInterface,
+        table1: Table,
+        table2: Table,
+        service2: DatabaseService,
+        parameter_values: list[TestCaseParameterValue],
+        service2_type: DatabaseServiceType,
+        same_service: bool,
+        service2_url: str | None,
+        value: str,
+        expected: str,
+    ) -> None:
+        service2.serviceType = service2_type
+        if same_service:
+            table2.service = table1.service
+        sampler.get_partitioned_query.return_value = select(SAColumn("id")).where(SAColumn("Event_Date").in_([value]))
+        overrides = [TestCaseParameterValue(name="service2Url", value=service2_url)] if service2_url else []
+        test_case = TestCase.model_construct(
+            parameterValues=[
+                *parameter_values,
+                *overrides,
+                TestCaseParameterValue(name="keyColumns", value=json.dumps(["id"])),
+            ],
+        )
+
+        assert setter.get_parameters(test_case).whereClause == expected
+
+    @pytest.mark.parametrize(
+        "url,predicate,expected",
+        [
+            (
+                "bigquery://",
+                SAColumn("a%b").in_(["1%", "x%%y"]) & text("2 % 2 = 0"),
+                "`a%b` IN ('1%', 'x%%y') AND 2 % 2 = 0",
+            ),
+            ("bigquery://", SAColumn("a%%b").in_(["1"]), "`a%%b` IN ('1')"),
+            (
+                "mysql+pymysql://",
+                SAColumn("a%b").in_(["1%", "x%%y"]) & text("2 % 2 = 0"),
+                "`a%b` IN ('1%', 'x%%y') AND 2 % 2 = 0",
+            ),
+        ],
+    )
+    def test_partition_filter_keeps_the_percent_signs_of_values_names_and_text(
+        self, setter: TableDiffParamsSetter, sampler: SamplerInterface, url: str, predicate, expected: str
+    ) -> None:
+        """Built with its driver, as create_engine does, the dialect escapes `%` in values, names and text alike."""
+        dialect_cls = make_url(url).get_dialect()
+        sampler.connection = Mock(dialect=dialect_cls(dbapi=dialect_cls.import_dbapi()))
+        sampler.get_partitioned_query.return_value = select(SAColumn("id")).where(predicate)
+
+        assert setter.compile_partition_filter() == expected

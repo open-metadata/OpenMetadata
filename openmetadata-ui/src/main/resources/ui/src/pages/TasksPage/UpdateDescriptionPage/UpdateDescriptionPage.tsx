@@ -128,7 +128,8 @@ const UpdateDescription = () => {
       query,
       setOptions,
     };
-    fetchOptions(data);
+
+    return fetchOptions(data);
   };
 
   const getTaskAbout = () => {

@@ -35,7 +35,7 @@ jobs:
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         with:
           java-version: '21'
-          distribution: temurin
+          distribution: corretto
       - name: Restore Maven dependencies
         uses: ./.github/actions/hydrate-maven-cache
       - name: Build and pack backend image

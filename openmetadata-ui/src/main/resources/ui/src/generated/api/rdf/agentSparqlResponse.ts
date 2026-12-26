@@ -34,7 +34,13 @@ export interface Metadata {
 }
 
 export interface Completeness {
-    reason?: CompletenessReason;
+    /**
+     * False when the caller's access filter could not list the caller's access exactly, for
+     * example the members of a large team, so the answer may leave out rows the caller can see;
+     * it never adds rows the caller cannot see. Absent when the filter was exact.
+     */
+    accessFilterExact?: boolean;
+    reason?:            CompletenessReason;
     /**
      * Completeness is judged against the submitted query, including its own LIMIT and OFFSET.
      */
@@ -55,7 +61,8 @@ export enum RelativeTo {
 
 /**
  * COMPLETE: every row the submitted query selects is returned. TRUNCATED: the server row
- * limit cut the result. UNKNOWN: completeness could not be established.
+ * limit cut the result. UNKNOWN: completeness could not be established, for example when
+ * accessFilterExact is false and the server row limit did not cut the result.
  */
 export enum CompletenessStatus {
     Complete = "COMPLETE",

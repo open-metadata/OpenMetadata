@@ -14,19 +14,33 @@ Mixin class containing ingestion pipeline specific methods
 To be used by OpenMetadata class
 """
 
+from collections.abc import Callable
+from uuid import UUID
+
+from pydantic import TypeAdapter
+from requests import HTTPError
+
+from metadata.generated.schema.api.services.ingestionPipelines.lookupIngestionPipelineCheckpoints import (
+    LookupIngestionPipelineCheckpoints,
+)
 from metadata.generated.schema.entity.services.ingestionPipelines.ingestionPipeline import (
     IngestionPipeline,
     PipelineStatus,
+)
+from metadata.generated.schema.entity.services.ingestionPipelines.ingestionPipelineCheckpoint import (
+    IngestionPipelineCheckpoint,
 )
 from metadata.generated.schema.entity.services.ingestionPipelines.pipelineServiceClientResponse import (
     PipelineServiceClientResponse,
 )
 from metadata.ingestion.api.parser import parse_ingestion_pipeline_config_gracefully
 from metadata.ingestion.ometa.client import REST
-from metadata.ingestion.ometa.utils import quote
+from metadata.ingestion.ometa.utils import model_str, quote
 from metadata.utils.logger import ometa_logger
 
 logger = ometa_logger()
+
+_CHECKPOINT_LOOKUP_RESPONSE = TypeAdapter(dict[UUID, IngestionPipelineCheckpoint])
 
 
 class OMetaIngestionPipelineMixin:
@@ -37,6 +51,7 @@ class OMetaIngestionPipelineMixin:
     """
 
     client: REST
+    get_suffix: Callable[..., str]
 
     def create_or_update_pipeline_status(
         self, ingestion_pipeline_fqn: str, pipeline_status: PipelineStatus, *, retries: int | None = None
@@ -154,3 +169,39 @@ class OMetaIngestionPipelineMixin:
         except Exception as e:
             logger.error(f"Failed to extract pipeline ID from FQN {ingestion_pipeline_fqn}: {e}")
         return None
+
+    def _checkpoint_path(self, fqn: str, run_id: UUID) -> str:
+        return f"{self.get_suffix(IngestionPipeline)}/{quote(fqn)}/checkpoints/{run_id}"
+
+    def lookup_checkpoints(
+        self, fqn: str, run_id: str, entity_ids: list[str]
+    ) -> dict[UUID, IngestionPipelineCheckpoint]:
+        requested_run = UUID(run_id)
+        request = LookupIngestionPipelineCheckpoints.model_validate({"entityIds": entity_ids})
+        requested = dict.fromkeys(model_str(entity_id) for entity_id in request.entityIds)
+        response = self.client.post(
+            f"{self._checkpoint_path(fqn, requested_run)}/lookup",
+            json={"entityIds": list(requested)},
+            timeout=(3, 5),
+            retries=0,
+        )
+        result = _CHECKPOINT_LOOKUP_RESPONSE.validate_python(response)
+        if any(
+            str(key) not in requested or model_str(value.runId) != str(requested_run) for key, value in result.items()
+        ):
+            raise ValueError("Checkpoint response does not match the requested entities and run")
+        return result
+
+    def put_checkpoint(self, fqn: str, run_id: str, entity_id: str, checkpoint: IngestionPipelineCheckpoint) -> None:
+        response = self.client._request(
+            "PUT",
+            f"{self._checkpoint_path(fqn, UUID(run_id))}/{UUID(entity_id)}",
+            json=checkpoint.model_dump(mode="json"),
+            timeout=(3, 5),
+            retries=0,
+            raw=True,
+        )
+        if response is None:
+            raise HTTPError("Checkpoint write returned no HTTP response")
+        if not 200 <= response.status_code < 300:
+            raise HTTPError(f"Checkpoint write returned HTTP {response.status_code}", response=response)

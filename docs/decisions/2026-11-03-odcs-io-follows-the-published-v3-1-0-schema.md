@@ -5,7 +5,7 @@
   require string availability fields)
 - **Deciders:** OpenMetadata maintainers
 - **Guard:** `ODCSConverterTest`, `ODCSSlaMapperTest`, `ODCSLenientReaderTest`,
-  `ODCSCustomPropertiesMigrationTest`, `ODCSCustomPropertiesMigrationIT`, `DataContractResourceIT`; reviewer
+  `ODCSCustomPropertiesMigrationTest`, `ODCSCustomPropertiesMigrationIT`, `DataContractOdcsImportIT`, `DataContractOdcsExportIT`; reviewer
 - **Related:** [#33493](https://github.com/open-metadata/OpenMetadata/issues/33493),
   [#36877](https://github.com/open-metadata/OpenMetadata/pull/36877)
 

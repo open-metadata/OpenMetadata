@@ -16,12 +16,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -100,7 +103,7 @@ class RedisLineageGraphCacheTest {
 
     CacheKeys keys = new CacheKeys(KEYSPACE);
     String hashKey = keys.searchLineageGraphHash("svc.db.wide");
-    String field = RedisLineageGraphCache.fieldForKey(key);
+    String field = RedisLineageGraphCache.versionedField(provider, keys, key);
     String stored = provider.hget(hashKey, field).orElseThrow();
     assertTrue(
         CacheValueCodec.isCompressed(stored),
@@ -208,6 +211,26 @@ class RedisLineageGraphCacheTest {
     assertEquals(0L, cache.size());
   }
 
+  /** A deleted asset may sit in any root's cached page, so a delete drops every root at once. */
+  @Test
+  void invalidateEveryRootDropsEveryCachedVariantOfEveryRoot() {
+    LineageCacheKey orders =
+        LineageCacheKey.fromRequest(
+            new SearchLineageRequest().withFqn("svc.db.orders").withDownstreamDepth(1));
+    LineageCacheKey customers =
+        LineageCacheKey.fromRequest(
+            new SearchLineageRequest().withFqn("svc.db.customers").withUpstreamDepth(2));
+    cache.put(orders, createResult(2));
+    cache.put(customers, createResult(3));
+
+    cache.invalidateEveryRoot();
+
+    assertFalse(cache.get(orders).isPresent());
+    assertFalse(cache.get(customers).isPresent());
+    cache.put(orders, createResult(2));
+    assertTrue(cache.get(orders).isPresent(), "a variant cached after the delete is read again");
+  }
+
   @Test
   void invalidatorAdapterDropsRootHashThroughCacheBundle() {
     LineageCacheKey key =
@@ -237,7 +260,7 @@ class RedisLineageGraphCacheTest {
             new SearchLineageRequest().withFqn("svc.db.corrupt").withUpstreamDepth(1));
     CacheKeys keys = new CacheKeys(KEYSPACE);
     String hashKey = keys.searchLineageGraphHash("svc.db.corrupt");
-    String field = RedisLineageGraphCache.fieldForKey(key);
+    String field = RedisLineageGraphCache.versionedField(provider, keys, key);
     provider.hset(hashKey, Map.of(field, "om:gz1:not-valid-base64!!!"));
 
     assertFalse(cache.get(key).isPresent());
@@ -324,13 +347,16 @@ class RedisLineageGraphCacheTest {
             new SearchLineageRequest().withFqn("svc.db.orders").withDownstreamDepth(2));
     CacheKeys keys = new CacheKeys(KEYSPACE);
     String hashKey = keys.searchLineageGraphHash("svc.db.orders");
-    String field = RedisLineageGraphCache.fieldForKey(key);
 
+    // Without the version stamp the variant cannot be named, so its whole root goes.
     outageCache.invalidate(key);
-    verify(unavailable).hdel(hashKey, field);
+    verify(unavailable).del(hashKey);
 
     outageCache.invalidateIfGraphContains("svc.db.orders");
-    verify(unavailable).del(hashKey);
+    verify(unavailable, times(2)).del(hashKey);
+
+    outageCache.invalidateEveryRoot();
+    verify(unavailable).set(eq(keys.searchLineageGraphVersion()), anyString(), any());
 
     outageCache.invalidateAll();
     verify(unavailable, never()).scanDelete(anyString());

@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-10-26 (initial) · v2 2026-10-27 (contract PUTs authorize before prepare)
 - **Deciders:** Vishnu Jain
-- **Guard:** `DataContractTestSuiteOwnershipTest`, `DataContractResourceIT`
+- **Guard:** `DataContractTestSuiteOwnershipTest`, `DataContractTestSuiteIT`
   (`testUpdateReleasesAnotherContractsTestSuite`, `testHardDeleteLeavesAnotherContractsTestSuite`,
   `testPutRestoringASoftDeletedContractKeepsItsOwnSuite`,
   `testNoOpPatchStoresTheReleasedContractsOwnSuite`, `testForbiddenPutLeavesTheContractsTestSuite`,

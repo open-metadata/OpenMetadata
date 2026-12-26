@@ -94,11 +94,29 @@ describe('CustomizeColumnUtils', () => {
   });
 
   describe('getReorderedColumns', () => {
+    it('should keep a column in place when another one shares its label', () => {
+      const columns = [
+        { title: 'Tags', key: 'tags' },
+        { title: 'Owner', key: 'owners' },
+      ];
+
+      expect(
+        getReorderedColumns(
+          [
+            { label: 'Tags', value: 'tags' },
+            { label: 'Owner', value: 'owners' },
+            { label: 'Tags', value: 'columnCustomProperty.Tags' },
+          ],
+          columns
+        )
+      ).toEqual(columns);
+    });
+
     it('should reorder columns based on updatedColumnDropdownList', () => {
       const updatedColumnDropdownList = [
-        { label: 'Column 3' },
-        { label: 'Column 1' },
-        { label: 'Column 2' },
+        { label: 'Column 3', value: 'col3' },
+        { label: 'Column 1', value: 'col1' },
+        { label: 'Column 2', value: 'col2' },
       ];
 
       const propsColumns = [
@@ -122,9 +140,9 @@ describe('CustomizeColumnUtils', () => {
 
     it('should handle columns in the same order if the dropdown list matches the initial order', () => {
       const updatedColumnDropdownList = [
-        { label: 'Column 1' },
-        { label: 'Column 2' },
-        { label: 'Column 3' },
+        { label: 'Column 1', value: 'col1' },
+        { label: 'Column 2', value: 'col2' },
+        { label: 'Column 3', value: 'col3' },
       ];
 
       const propsColumns = [
@@ -178,8 +196,8 @@ describe('CustomizeColumnUtils', () => {
 
     it('should handle missing columns in updatedColumnDropdownList', () => {
       const updatedColumnDropdownList = [
-        { label: 'Column 3' },
-        { label: 'Column 2' },
+        { label: 'Column 3', value: 'col3' },
+        { label: 'Column 2', value: 'col2' },
       ];
 
       const propsColumns = [

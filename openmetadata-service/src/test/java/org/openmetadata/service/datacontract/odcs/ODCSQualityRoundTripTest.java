@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.entity.data.DataContract;
 import org.openmetadata.schema.entity.datacontract.odcs.ODCSQualityRule;
@@ -479,6 +480,35 @@ class ODCSQualityRoundTripTest {
       assertEquals(7, actual.path("mustBe").asInt(), version);
       assertFalse(actual.has("mustBeBetween"), version);
     }
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @CsvSource(
+      delimiter = '|',
+      value = {"integer bounds | [10, 90]", "decimal bounds | [10.0, 90.0]"})
+  void mustNotBeBetweenBoundsSurviveImportAndExport(String kind, String bounds) throws Exception {
+    ObjectNode source = source("orders");
+    ((ObjectNode) source.at("/schema/0"))
+        .withArray("quality")
+        .addObject()
+        .put("type", "library")
+        .put("metric", "rowCount")
+        .set("mustNotBeBetween", JSON.readTree(bounds));
+    DataContract contract = imported(source);
+
+    JsonNode exported =
+        declaration(
+            exporter.export(contract, "v3.1.0", ODCSExportContext.EMPTY).requireValid(),
+            "v3.1.0",
+            "/schema/0/quality/0");
+
+    assertEquals(
+        List.of(10.0, 90.0), contract.getOdcsQualityRules().getFirst().getMustNotBeBetween());
+    assertEquals(
+        List.of(10.0, 90.0),
+        List.of(
+            exported.at("/mustNotBeBetween/0").asDouble(),
+            exported.at("/mustNotBeBetween/1").asDouble()));
   }
 
   @Test
