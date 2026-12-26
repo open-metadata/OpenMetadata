@@ -63,6 +63,7 @@ export const useCursorPagedList = <T>(
   const [pageSize, onPageSizeChange] = usePageSizeState(pageSizeOptions);
   const [isLoading, setIsLoading] = useState(true);
   const [hasFailed, setHasFailed] = useState(false);
+  const [hasJumpFailed, setHasJumpFailed] = useState(false);
   // Only the latest request may write state: a slow earlier response (e.g. the
   // list before a filter flipped) must not overwrite the newer one.
   const latestRequest = useRef(0);
@@ -83,6 +84,7 @@ export const useCursorPagedList = <T>(
       const requestId = ++latestRequest.current;
       setIsLoading(true);
       setHasFailed(false);
+      setHasJumpFailed(false);
       try {
         const response = await fetchPage({ ...cursor, limit: pageSize });
         if (requestId === latestRequest.current) {
@@ -171,7 +173,7 @@ export const useCursorPagedList = <T>(
     } catch (error) {
       if (!isStale()) {
         setIsLoading(false);
-        setHasFailed(items.length === 0);
+        setHasJumpFailed(true);
         showErrorToast(error as AxiosError);
       }
 
@@ -182,8 +184,11 @@ export const useCursorPagedList = <T>(
   return {
     items,
     isLoading,
-    /** The latest load failed, so an empty `items` does not mean the list is empty. */
-    hasFailed,
+    /**
+     * The latest load failed, so an empty `items` does not mean the list is empty. A failed jump to
+     * another page leaves the rows that are shown as they are.
+     */
+    hasFailed: hasFailed || (hasJumpFailed && items.length === 0),
     page,
     pageSize,
     total: paging.total ?? 0,

@@ -271,4 +271,34 @@ describe('useCursorPagedList', () => {
 
     expect(result.current.showPagination).toBe(false);
   });
+
+  it('keeps the rows of a load that ends after a jump to another page failed', async () => {
+    const { result } = renderHook(() => useCursorPagedList(fetchPage));
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    fetchPage.mockResolvedValueOnce({
+      data: [],
+      paging: { total: 40, after: 'next' },
+    });
+    await act(async () => result.current.onPageChange(2));
+    let answerFirstPage: (page: unknown) => void = jest.fn();
+    fetchPage.mockRejectedValue(new Error('offline')).mockReturnValueOnce(
+      new Promise((resolve) => {
+        answerFirstPage = resolve;
+      })
+    );
+
+    await act(async () => {
+      void result.current.onPageChange(1);
+      await result.current.onPageChange(4);
+    });
+
+    expect(result.current.hasFailed).toBe(true);
+
+    await act(async () =>
+      answerFirstPage({ data: ['a'], paging: { total: 40 } })
+    );
+
+    expect(result.current.items).toEqual(['a']);
+    expect(result.current.hasFailed).toBe(false);
+  });
 });
