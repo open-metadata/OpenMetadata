@@ -6632,7 +6632,7 @@
     "ontology-iri-chain-per-line": "One IRI per line; the order is the property chain order.",
     "ontology-iri-per-line": "หนึ่ง IRI ต่อบรรทัด โดยคงลำดับของสายโซ่คุณสมบัติไว้",
     "ontology-iri-picker-hint": "Search by name, or paste a full IRI and choose Add.",
-    "ontology-layer-tooltip": "L1: แนวคิดพื้นฐานที่ใช้ร่วมกันข้ามโดเมน L2: โดเมนธุรกิจ เช่น ร้านขายยา L3: เฉพาะแอปพลิเคชันหรือทีมเดียว",
+    "ontology-layer-tooltip": "ป้ายกำกับการจำแนกประเภทสำหรับจัดระเบียบออนโทโลยี (L1: พื้นฐาน, L2: อุตสาหกรรม, L3: องค์กร/โดเมน ค่าเริ่มต้นคือ L3) ไม่มีผลต่อพฤติกรรมการสร้างโมเดล สิทธิ์ โหมดข้อมูล หรือคิวรีข้อมูลสด",
     "ontology-library-customize-help": "เลือกหรือยกเลิกโมดูลทางซ้ายเพื่อปรับแต่งเนื้อหาก่อนติดตั้ง",
     "ontology-library-description": "ออนโทโลยีสำเร็จรูปที่สอดคล้องกับมาตรฐาน ติดตั้งได้ทันที หรือเลือกโมดูลก่อน",
     "ontology-library-install-cancelled": "ยกเลิกการติดตั้งแล้ว ติดตั้งอีกครั้งเพื่อทำต่อจากจุดที่หยุดไว้",

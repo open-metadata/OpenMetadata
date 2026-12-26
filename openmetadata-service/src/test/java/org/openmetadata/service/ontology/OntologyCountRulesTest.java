@@ -274,6 +274,37 @@ class OntologyCountRulesTest {
   }
 
   @Test
+  void aColumnProfileWrittenShortlyAfterTheTableProfileStillCountsExact() {
+    final var world = new World();
+    world.columnProfiles.get(ORDERS_FQN + ".id").withTimestamp(PROFILED_AT + 3_000L);
+    world
+        .columnProfiles
+        .get(ORDERS_FQN + ".customer_id")
+        .withTimestamp(PROFILED_AT + OntologyCountRules.MAX_PROFILE_RUN_GAP_MS);
+    assertExact(100, world.records(ORDER));
+    assertExact(100, world.links());
+  }
+
+  @Test
+  void aColumnProfileBeyondTheSameRunWindowCountsNothing() {
+    final var world = new World();
+    world
+        .columnProfiles
+        .get(ORDERS_FQN + ".id")
+        .withTimestamp(PROFILED_AT + OntologyCountRules.MAX_PROFILE_RUN_GAP_MS + 1);
+    assertState(State.NOT_DERIVABLE, world.records(ORDER));
+    assertState(State.NOT_DERIVABLE, world.links());
+  }
+
+  @Test
+  void aColumnProfileWithoutATimestampCountsNothing() {
+    final var world = new World();
+    world.columnProfiles.get(ORDERS_FQN + ".id").withTimestamp(null);
+    assertState(State.NOT_DERIVABLE, world.records(ORDER));
+    assertState(State.NOT_DERIVABLE, world.links());
+  }
+
+  @Test
   void aRowFilterOnTheClassCountsNothing() {
     final var world = new World();
     world.subjectFilter = filter();

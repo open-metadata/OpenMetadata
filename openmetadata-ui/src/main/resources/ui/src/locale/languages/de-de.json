@@ -6632,7 +6632,7 @@
     "ontology-iri-chain-per-line": "Eine IRI pro Zeile; die Reihenfolge ist die Reihenfolge der Eigenschaftskette.",
     "ontology-iri-per-line": "Eine IRI pro Zeile; die Reihenfolge der Eigenschaftskette bleibt erhalten.",
     "ontology-iri-picker-hint": "Suchen Sie nach dem Namen, oder fügen Sie eine vollständige IRI ein und wählen Sie „Hinzufügen“.",
-    "ontology-layer-tooltip": "L1: grundlegende Konzepte, die domänenübergreifend geteilt werden. L2: ein Geschäftsbereich, etwa Pharmazie. L3: spezifisch für eine Anwendung oder ein Team.",
+    "ontology-layer-tooltip": "Klassifizierungslabel zur Organisation von Ontologien (L1: Basis/Grundlage, L2: Branche, L3: Unternehmen/Domäne; Standard: L3). Ändert weder Modellierungsverhalten noch Berechtigungen, den Datenmodus oder Live-Daten-Abfragen.",
     "ontology-library-customize-help": "Wählen Sie links die Module aus, um den Umfang vor der Installation anzupassen.",
     "ontology-library-description": "Vorgefertigte, standardkonforme Ontologien. Unverändert installieren oder zuerst Module auswählen.",
     "ontology-library-install-cancelled": "Die Installation wurde abgebrochen. Installieren Sie erneut, um dort fortzufahren, wo sie angehalten hat.",

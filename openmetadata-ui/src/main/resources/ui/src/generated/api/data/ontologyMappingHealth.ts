@@ -276,6 +276,7 @@ export enum EntryType {
     NoIdentityTable = "noIdentityTable",
     OutsideMappingSource = "outsideMappingSource",
     RelationColumnWithoutJoin = "relationColumnWithoutJoin",
+    RelationWithoutJoin = "relationWithoutJoin",
     SensitiveKeyColumn = "sensitiveKeyColumn",
     UnassignedBinding = "unassignedBinding",
 }

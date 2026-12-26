@@ -77,12 +77,35 @@ public final class OntologyMappingHealthRules {
   /** The identity binding of a class. {@code table} is null when the caller may not view it. */
   public record Identity(BindingRow row, Table table) {}
 
+  /**
+   * An OBJECT property whose domain class ({@code conceptId}) and range class both have an identity
+   * table. {@code targetIdentity.table()} is null when the caller may not view the target table.
+   * {@code hasBindingOrJoin} is true when a table binding of the domain class already joins to the
+   * target identity table on {@code property} or already binds {@code property} without a join
+   * (which {@link OntologyMappingHealthEntryType#RELATION_COLUMN_WITHOUT_JOIN} reports on that
+   * column).
+   */
+  public record MappedRelation(
+      UUID conceptId,
+      OntologyProperty property,
+      Identity targetIdentity,
+      boolean hasBindingOrJoin) {}
+
   /** The catalog state a page of bound tables is checked against. */
   public record Context(
       EntityReference mappingSource,
       Map<UUID, Identity> identities,
       Map<UUID, OntologyProperty> properties,
-      Map<UUID, Table> joinTargets) {}
+      Map<UUID, Table> joinTargets,
+      List<MappedRelation> relations) {
+    public Context(
+        final EntityReference mappingSource,
+        final Map<UUID, Identity> identities,
+        final Map<UUID, OntologyProperty> properties,
+        final Map<UUID, Table> joinTargets) {
+      this(mappingSource, identities, properties, joinTargets, List.of());
+    }
+  }
 
   /**
    * What the pages before this one settled: the classes already checked for an identity table,
@@ -103,9 +126,14 @@ public final class OntologyMappingHealthRules {
     final Set<UUID> settled = new HashSet<>(earlier.settledConcepts());
     for (final BoundTable bound : tables) {
       final UUID conceptId = bound.row().conceptId();
-      if (settled.add(conceptId) && !context.identities().containsKey(conceptId)) {
-        entries.add(
-            entry(OntologyMappingHealthEntryType.NO_IDENTITY_TABLE).withConcept(bound.concept()));
+      if (settled.add(conceptId)) {
+        final Identity identity = context.identities().get(conceptId);
+        if (identity == null) {
+          entries.add(
+              entry(OntologyMappingHealthEntryType.NO_IDENTITY_TABLE).withConcept(bound.concept()));
+        } else {
+          entries.addAll(unmappedRelationEntries(bound.concept(), identity, context.relations()));
+        }
       }
       entries.addAll(tableEntries(bound, context));
     }
@@ -116,6 +144,29 @@ public final class OntologyMappingHealthRules {
               .withDatabases(witnesses.stream().map(Table::getDatabase).toList()));
     }
     return new Page(entries, new Progress(settled, witnesses));
+  }
+
+  private static List<OntologyMappingHealthEntry> unmappedRelationEntries(
+      final EntityReference concept,
+      final Identity identity,
+      final List<MappedRelation> relations) {
+    final List<OntologyMappingHealthEntry> entries = new ArrayList<>();
+    for (final MappedRelation relation : listOrEmpty(relations)) {
+      if (concept.getId().equals(relation.conceptId()) && !relation.hasBindingOrJoin()) {
+        final OntologyMappingHealthEntry finding =
+            entry(OntologyMappingHealthEntryType.RELATION_WITHOUT_JOIN)
+                .withConcept(concept)
+                .withProperty(relation.property().getEntityReference());
+        if (identity.table() != null) {
+          finding.withAsset(identity.table().getEntityReference());
+        }
+        if (relation.targetIdentity().table() != null) {
+          finding.withRelatedAsset(relation.targetIdentity().table().getEntityReference());
+        }
+        entries.add(finding);
+      }
+    }
+    return entries;
   }
 
   /** Reported on each page that finds a database no earlier page found, once two are known. */
