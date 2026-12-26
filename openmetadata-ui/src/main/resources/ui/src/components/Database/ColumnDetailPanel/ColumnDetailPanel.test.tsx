@@ -542,6 +542,49 @@ describe('ColumnDetailPanel', () => {
     });
   });
 
+  describe('Name subtitle', () => {
+    const encodedColumn: Column = {
+      ...mockColumn,
+      name: 'Order Total__reserved__x0b__USD',
+      fullyQualifiedName:
+        'test_db.test_schema.test_table."Order Total__reserved__x0b__USD"',
+    };
+
+    it('shows the readable stored name when the display name differs from it', async () => {
+      const column = { ...encodedColumn, displayName: 'Total' };
+      (getColumnByFQN as jest.Mock).mockResolvedValueOnce(column);
+
+      const { findByTestId } = render(
+        <ColumnDetailPanel
+          {...mockProps}
+          allColumns={[column]}
+          column={column}
+        />
+      );
+
+      expect(await findByTestId('entity-name')).toHaveTextContent(
+        'Order Total USD'
+      );
+    });
+
+    it('hides the stored name when the display name equals its readable form', async () => {
+      const column = { ...encodedColumn, displayName: 'Order Total USD' };
+      (getColumnByFQN as jest.Mock).mockResolvedValueOnce(column);
+
+      const { findByTestId, queryByTestId } = render(
+        <ColumnDetailPanel
+          {...mockProps}
+          allColumns={[column]}
+          column={column}
+        />
+      );
+
+      await findByTestId('description-section');
+
+      expect(queryByTestId('entity-name')).not.toBeInTheDocument();
+    });
+  });
+
   describe('Data Fetching', () => {
     it('should call getColumnByFQN with column FQN when panel opens', async () => {
       const mockGetColumnByFQN = getColumnByFQN as jest.Mock;

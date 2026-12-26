@@ -594,6 +594,29 @@ describe('Test EntityTable Component', () => {
     expect(screen.queryByTestId('column-display-name')).not.toBeInTheDocument();
   });
 
+  it('should not repeat a display name that reads the same as the column name', async () => {
+    (getTableColumnsByFQN as jest.Mock).mockResolvedValue({
+      data: [
+        {
+          ...mockColumns[0],
+          name: 'Order Total__reserved__x0b__USD',
+          displayName: 'Order Total USD',
+          fullyQualifiedName:
+            'service.db.schema.table."Order Total__reserved__x0b__USD"',
+        },
+      ],
+      paging: { total: 1 },
+    });
+    render(<SchemaTable />, {
+      wrapper: MemoryRouter,
+    });
+
+    const [columnName] = await screen.findAllByTestId('column-name');
+
+    expect(columnName.textContent).toBe('Order Total USD');
+    expect(screen.queryByTestId('column-display-name')).not.toBeInTheDocument();
+  });
+
   it('should render column name & displayName for column if both presents', async () => {
     (getTableColumnsByFQN as jest.Mock).mockResolvedValue({
       data: columnsWithDisplayName,
