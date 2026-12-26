@@ -526,8 +526,11 @@ def test_damaged_snapshot_does_not_block_other_scans(base_table, monkeypatch, un
     blocked = Future()
     processor._pending.add(blocked)
     first = make_record(client, list(events(1)))
+    fqn_type = type(base_table.fullyQualifiedName)
+    first_b_table = base_table.model_copy(update={"fullyQualifiedName": fqn_type(root="service.db.schema.table_b")})
+    first_b = first.model_copy(update={"entity": first_b_table})
     second = make_record(client, list(events(1)))
-    for record in (first, first, second):
+    for record in (first, first_b, second):
         assert processor.run(record).profile.tableProfile.rowCount == 1
     blocked.set_result(None)
     responses = []
@@ -537,9 +540,116 @@ def test_damaged_snapshot_does_not_block_other_scans(base_table, monkeypatch, un
     assert len(responses) == (1 if unreadable else 2)
     assert all(response.system_profile_scan.batch_count == 1 for response in responses)
     assert all(file.closed for file in files)
-    assert len(processor.status.failures) == 1
     if unreadable:
-        assert "2 pending" in processor.status.failures[0].error
+        assert [failure.name for failure in processor.status.failures] == [
+            base_table.fullyQualifiedName.root,
+            first_b_table.fullyQualifiedName.root,
+        ]
+    else:
+        assert len(processor.status.failures) == 1
+        assert processor.status.failures[0].name == base_table.fullyQualifiedName.root
+
+
+def test_unreadable_spool_reports_untracked_count_past_fqn_cap(base_table, monkeypatch):
+    class UnreadableFile(BytesIO):
+        def readline(self):
+            raise OSError("read failed")
+
+    monkeypatch.setattr("metadata.profiler.processor.processor.MAX_TRACKED_DEFERRED_FQNS", 1)
+    monkeypatch.setattr("metadata.profiler.processor.processor.TemporaryFile", UnreadableFile)
+    client = ProfileClient(base_table)
+    processor = create_processor(client)
+    blocked = Future()
+    processor._pending.add(blocked)
+    source_record = make_record(client, list(events(1)))
+    fqn_type = type(base_table.fullyQualifiedName)
+    tables = [
+        base_table.model_copy(update={"fullyQualifiedName": fqn_type(root=f"service.db.schema.t{i}")}) for i in range(3)
+    ]
+    for table in tables:
+        assert processor.run(source_record.model_copy(update={"entity": table})).profile.tableProfile.rowCount == 1
+    blocked.set_result(None)
+    assert not list(processor.drain_system_profiles(wait=True))
+    assert len(processor.status.failures) == 2
+    assert processor.status.failures[0].name == "service.db.schema.t0"
+    assert processor.status.failures[1].name == "System profile"
+    assert "2 additional pending scans" in processor.status.failures[1].error
+
+
+def test_close_waits_for_futures_added_after_close_starts(base_table):
+    client = ProfileClient(base_table)
+    record = make_record(client, list(events(1)))
+    runner = record.profiler_source.get_profiler_runner(base_table, None)
+    interface = runner.profiler_interface
+    disposals = []
+    original_dispose = interface.connection.pool.dispose
+    interface.connection.pool.dispose = lambda: (disposals.append(True), original_dispose())
+
+    first = Future()
+    second = Future()
+    interface.pending_staging.append(first)
+    interface.close()
+    assert not disposals
+
+    interface.pending_staging.append(second)
+    first.set_result(None)
+    assert not disposals
+
+    second.set_result(None)
+    assert disposals == [True]
+
+
+def test_process_deferred_system_returns_none_when_no_system_metrics(base_table):
+    client = ProfileClient(base_table)
+    record = make_record(client, list(events(1)), metrics=(RowCount,))
+    runner = record.profiler_source.get_profiler_runner(base_table, None)
+    try:
+        assert runner.process_deferred_system() is None
+    finally:
+        runner.close()
+
+
+def test_prior_ordinary_failure_does_not_mask_incomplete_deferred_scan(base_table):
+    client = ProfileClient(base_table)
+    record = make_record(client, list(events(1)), metrics=(System,))
+    runner = record.profiler_source.get_profiler_runner(base_table, None)
+    try:
+        runner.profiler_interface.status.failed_profiler("ordinary column metric failed")
+        runner.profiler_interface.get_all_metrics = lambda _metrics: {}
+        with pytest.raises(RuntimeError, match="Deferred system scan did not complete"):
+            runner.process_deferred_system()
+    finally:
+        runner.close()
+
+
+def test_inline_deferred_fallback_exception_preserves_ordinary_profile(base_table, monkeypatch):
+    blocked = Future()
+
+    def unavailable():
+        blocked.set_result(None)
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr("metadata.profiler.processor.processor.TemporaryFile", unavailable)
+    client = ProfileClient(base_table)
+    processor = create_processor(client)
+    processor._pending.add(blocked)
+    record = make_record(client, list(events(1)))
+    original_get_runner = record.profiler_source.get_profiler_runner
+
+    def get_runner_with_failing_deferred(entity, config):
+        runner = original_get_runner(entity, config)
+        runner.process_deferred_system = Mock(side_effect=RuntimeError("inline deferred scan boom"))
+        return runner
+
+    record.profiler_source.get_profiler_runner = get_runner_with_failing_deferred
+    response = processor.run(record)
+    assert response is not None
+    assert response.profile is not None
+    assert response.profile.tableProfile.rowCount == 1
+    assert response.system_profile_scan is None
+    assert len(processor.status.failures) == 1
+    assert processor.status.failures[0].name == base_table.fullyQualifiedName.root
+    assert "inline deferred scan boom" in processor.status.failures[0].error
 
 
 def test_failed_ordinary_processing_does_not_queue_a_scan(base_table):

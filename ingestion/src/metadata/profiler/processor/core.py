@@ -470,10 +470,11 @@ class Profiler(Generic[TMetric]):
         """Collect only the pending scan. Ordinary metrics already went to the sink."""
         metrics = self._prepare_system_metrics()
         if not metrics:
-            raise RuntimeError("No system metric available for deferred scan")
+            return None
+        failures_before = len(self.profiler_interface.status.failures)
         results = self.profiler_interface.get_all_metrics(metrics)
         if "system" not in results:
-            if not self.profiler_interface.status.failures:
+            if len(self.profiler_interface.status.failures) == failures_before:
                 raise RuntimeError("Deferred system scan did not complete")
             return None
         scan = results["system"]

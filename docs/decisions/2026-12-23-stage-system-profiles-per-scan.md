@@ -58,4 +58,5 @@ allowing ordinary profiling to continue across databases. It does not limit tabl
 file. At the limit or end of input, wait for a worker. If the file cannot be created or
 written, wait and run the scan inline. A permanently blocked worker can delay completion.
 Temporary files are local to one run. Report corrupt snapshots individually and report
-the pending count if an entire file becomes unreadable. Replay affected tables in a new run.
+affected tables (plus any remaining count past the bounded FQN tracker) if an entire file
+becomes unreadable. Replay affected tables in a new run.

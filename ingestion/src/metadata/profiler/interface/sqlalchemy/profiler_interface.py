@@ -405,7 +405,9 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
             dictionnary of results
         """
         logger.debug(
-            f"No implementation found for {runner.session.get_bind().dialect.name} for {metrics.name()} metric"
+            "No implementation found for %s for %s metric",
+            runner.session.get_bind().dialect.name,
+            metrics.name(),
         )
         return []
 
@@ -511,6 +513,28 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
                 row[k] = None
         return row
 
+    @staticmethod
+    def _record_metric_result(
+        profile_results: dict[str, Any],
+        profile: Any,
+        column: str | None,
+        metric_type: str,
+    ) -> None:
+        if metric_type != MetricTypes.System.value and not isinstance(profile, dict):
+            profile = dict()  # noqa: C408
+        if metric_type == MetricTypes.Table.value or (metric_type == MetricTypes.Custom.value and column is None):
+            profile_results["table"].update(profile)
+        elif metric_type == MetricTypes.System.value:
+            profile_results["system"] = profile
+        else:
+            profile_results["columns"][column].update(
+                {
+                    "name": column,
+                    "timestamp": int(datetime.now().timestamp() * 1000),
+                    **profile,
+                }
+            )
+
     # pylint: disable=use-dict-literal
     def get_all_metrics(
         self,
@@ -542,22 +566,7 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
                         logger.debug("Skipping failed %s metric already recorded in profiler status", requested_type)
                         system_failed |= requested_type == MetricTypes.System
                         continue
-                    if metric_type != MetricTypes.System.value and not isinstance(profile, dict):
-                        profile = dict()  # noqa: C408
-                    if metric_type == MetricTypes.Table.value:
-                        profile_results["table"].update(profile)
-                    elif metric_type == MetricTypes.System.value:
-                        profile_results["system"] = profile
-                    elif metric_type == MetricTypes.Custom.value and column is None:
-                        profile_results["table"].update(profile)
-                    else:
-                        profile_results["columns"][column].update(
-                            {
-                                "name": column,
-                                "timestamp": int(datetime.now().timestamp() * 1000),
-                                **profile,
-                            }
-                        )
+                    self._record_metric_result(profile_results, profile, column, metric_type)
                 except concurrent.futures.TimeoutError as exc:
                     if requested_type == MetricTypes.System and self.stage_system_profiles:
                         stop_staging.set()
@@ -567,7 +576,7 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
                             traceback.format_exc(),
                         )
                         continue
-                    raise TimeoutError(
+                    raise concurrent.futures.TimeoutError(
                         f"{requested_type.value} metric timed out after {self.timeout_seconds} seconds"
                     ) from exc
                 except Exception as exc:
@@ -581,7 +590,8 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
             stop_staging.set()
             staging = self.stage_system_profiles and MetricTypes.System in futures.values()
             pool.shutdown(wait=not staging, cancel_futures=True)
-            self.pending_staging.extend(future for future in futures if not future.done())
+            with self._staging_lock:
+                self.pending_staging.extend(future for future in futures if not future.done())
 
         if system_failed:
             profile_results.pop("system", None)
@@ -645,14 +655,23 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
         """Clean up session"""
         # The caller owns this session. Each worker closes its own thread-local session.
         self.session.close()
-        pending = iter(tuple(self.pending_staging))
         pool = self.connection.pool
+        disposed = False
 
         def dispose_when_idle(_completed: concurrent.futures.Future | None = None) -> None:
-            for future in pending:
-                if not future.done():
-                    future.add_done_callback(dispose_when_idle)
+            nonlocal disposed
+            next_pending: concurrent.futures.Future | None = None
+            with self._staging_lock:
+                if disposed:
                     return
+                self.pending_staging[:] = [future for future in self.pending_staging if not future.done()]
+                if self.pending_staging:
+                    next_pending = self.pending_staging[0]
+                else:
+                    disposed = True
+            if next_pending is not None:
+                next_pending.add_done_callback(dispose_when_idle)
+                return
             pool.dispose()
 
         dispose_when_idle()

@@ -35,6 +35,7 @@ from metadata.ingestion.api.parser import parse_workflow_config_gracefully
 from metadata.ingestion.api.step import Step  # noqa: TC001
 from metadata.ingestion.api.steps import Processor
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
+from metadata.ingestion.ometa.utils import model_str
 from metadata.profiler.api.models import ProfilerProcessorConfig, ProfilerResponse
 from metadata.profiler.constants import MAX_THREADS
 from metadata.profiler.processor.core import Profiler
@@ -51,6 +52,8 @@ logger = profiler_logger()
 
 # Each database source owns a connection configuration and a temporary file.
 MAX_DEFERRED_SOURCES = 50
+# Bound in-memory FQN tracking per spool file so unreadable-file errors name affected tables without unbounded memory.
+MAX_TRACKED_DEFERRED_FQNS = 1000
 
 
 class _DeferredScans:
@@ -61,6 +64,8 @@ class _DeferredScans:
         self.file = TemporaryFile()  # noqa: SIM115 - closed on drain or processor shutdown
         self.offset = 0
         self.count = 0
+        self.pending_fqns: deque[str] = deque()
+        self.last_popped_fqn: str | None = None
 
     def append(self, table: Table) -> None:
         end = self.file.seek(0, 2)
@@ -70,6 +75,9 @@ class _DeferredScans:
         except OSError:
             self.file.truncate(end)
             raise
+        if len(self.pending_fqns) == self.count and self.count < MAX_TRACKED_DEFERRED_FQNS:
+            fqn = model_str(table.fullyQualifiedName) if table.fullyQualifiedName else model_str(table.name)
+            self.pending_fqns.append(fqn)
         self.count += 1
 
     def pop(self) -> ProfilerSourceAndEntity:
@@ -79,6 +87,7 @@ class _DeferredScans:
             raise OSError("Unexpected end of deferred scan file")
         self.offset = self.file.tell()
         self.count -= 1
+        self.last_popped_fqn = self.pending_fqns.popleft() if self.pending_fqns else None
         table = Table.model_validate_json(line)
         return ProfilerSourceAndEntity.model_construct(profiler_source=self.source, entity=table)
 
@@ -148,6 +157,38 @@ class ProfilerProcessor(Processor):
             return False
         return True
 
+    def _record_unreadable_spool(self, scans: _DeferredScans, exc: Exception, stack_trace: str) -> None:
+        affected_fqns = list(scans.pending_fqns)
+        untracked = scans.count - len(affected_fqns)
+        scans.pending_fqns.clear()
+        scans.count = 0
+        if affected_fqns:
+            total = len(affected_fqns) + untracked
+            logger.error(
+                "Unreadable deferred scan file (%s); lost system scans for %d table(s): %s%s",
+                exc,
+                total,
+                ", ".join(affected_fqns[:10]),
+                f" (+{total - 10} more)" if total > 10 else "",
+            )
+            for fqn in affected_fqns:
+                self.status.failed(
+                    StackTraceError(
+                        name=fqn,
+                        error=f"Unreadable deferred scan file for {fqn}: {exc}",
+                        stackTrace=stack_trace,
+                    )
+                )
+        if untracked > 0:
+            qualifier = " additional" if affected_fqns else ""
+            self.status.failed(
+                StackTraceError(
+                    name="System profile",
+                    error=f"Unreadable deferred scan file with {untracked}{qualifier} pending scans: {exc}",
+                    stackTrace=stack_trace,
+                )
+            )
+
     def drain_system_profiles(self, *, wait: bool) -> Iterator[ProfilerResponse]:
         """Wait for capacity only at the source limit or when finishing the workflow."""
         while self._deferred:
@@ -161,16 +202,23 @@ class ProfilerProcessor(Processor):
             try:
                 record = scans.pop()
             except (OSError, ValueError) as exc:
+                stack_trace = "".join(traceback.format_tb(exc.__traceback__))
                 if scans.count == pending:
-                    error = f"Unreadable deferred scan file with {scans.count} pending scans: {exc}"
-                    scans.count = 0
+                    self._record_unreadable_spool(scans, exc, stack_trace)
                 else:
-                    error = "Invalid table snapshot in deferred system scan"
-                self.status.failed(
-                    StackTraceError(
-                        name="System profile", error=error, stackTrace="".join(traceback.format_tb(exc.__traceback__))
+                    fqn = scans.last_popped_fqn
+                    error = (
+                        f"Invalid table snapshot in deferred system scan for {fqn}: {exc}"
+                        if fqn
+                        else f"Invalid table snapshot in deferred system scan: {exc}"
                     )
-                )
+                    self.status.failed(
+                        StackTraceError(
+                            name=fqn or "System profile",
+                            error=error,
+                            stackTrace=stack_trace,
+                        )
+                    )
                 continue
             finally:
                 if not scans.count:
@@ -216,9 +264,20 @@ class ProfilerProcessor(Processor):
                     profiler_runner.defer_system = True
                 profile = profiler_runner.process()
                 if profiler_runner.defer_system and not self._defer_system(record):
-                    inline = profiler_runner.process_deferred_system()
-                    if inline is not None:
-                        profile.system_profile_scan = inline.system_profile_scan
+                    try:
+                        inline = profiler_runner.process_deferred_system()
+                    except Exception as exc:
+                        fqn = model_str(record.entity.fullyQualifiedName)
+                        self.status.failed(
+                            StackTraceError(
+                                name=fqn,
+                                error=f"Unexpected exception processing deferred system profile for {fqn}: {exc}",
+                                stackTrace=traceback.format_exc(),
+                            )
+                        )
+                    else:
+                        if inline is not None:
+                            profile.system_profile_scan = inline.system_profile_scan
                 if profile.profile is None and profile.system_profile_scan is None:
                     profile = None
         except Exception as exc:

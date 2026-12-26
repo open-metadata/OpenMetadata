@@ -14,6 +14,7 @@ Interfaces with database for all database engine
 supporting sqlalchemy abstraction layer
 """
 
+import threading
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
 from datetime import datetime, timezone
@@ -89,6 +90,7 @@ class ProfilerInterface(Root, ABC):
     ):
         """Required attribute for the interface"""
         self.pending_staging: list[Future] = []
+        self._staging_lock = threading.Lock()
         self._thread_count = thread_count
         self.table_entity = entity
         self.ometa_client = ometa_client
