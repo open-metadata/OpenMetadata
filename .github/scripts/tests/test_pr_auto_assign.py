@@ -44,7 +44,9 @@ def test_assigns_internal_authors_and_selected_external_reviewers():
     assert "per_page: 100" in script
     assert "reviewerByLogin" in script
     assert "pr.number % assignableReviewers.length" in script
-    assert "github.rest.issues.setAssignees" in script
+    assert "github.rest.issues.update({" in script
+    # Octokit has no `setAssignees`; calling it throws a TypeError.
+    assert "setAssignees" not in script
     assert "github.rest.issues.addAssignees" not in script
 
 
