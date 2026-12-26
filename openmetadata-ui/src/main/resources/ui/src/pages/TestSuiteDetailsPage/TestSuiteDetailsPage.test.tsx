@@ -20,6 +20,7 @@ import {
   addTestCasesToLogicalTestSuiteBulk,
   getListTestCaseBySearch,
   getTestSuiteByName,
+  restoreTestSuite,
   updateTestSuiteById,
 } from '../../rest/testAPI';
 import { renderWithQueryClient } from '../../test/unit/test-utils';
@@ -254,12 +255,13 @@ jest.mock(
       .mockImplementation(() => <div>EntitySummaryDetails.component</div>);
   }
 );
+const mockManageButton = jest
+  .fn()
+  .mockImplementation(() => <div>ManageButton.component</div>);
 jest.mock(
   '../../components/common/EntityPageInfos/ManageButton/ManageButton',
   () => {
-    return jest
-      .fn()
-      .mockImplementation(() => <div>ManageButton.component</div>);
+    return jest.fn().mockImplementation((props) => mockManageButton(props));
   }
 );
 jest.mock('../../components/common/EntityDescription/Description', () => {
@@ -509,6 +511,8 @@ describe('TestSuiteDetailsPage component', () => {
     });
     mockUpdateTestSuiteById.mockResolvedValue(mockTestSuite);
     mockAddTestCasesToLogicalTestSuiteBulk.mockResolvedValue({});
+    (restoreTestSuite as jest.Mock).mockResolvedValue(mockTestSuite);
+    mockManageButton.mockClear();
   });
 
   describe('Render & Initial State', () => {
@@ -1264,6 +1268,102 @@ describe('TestSuiteDetailsPage component', () => {
           }
         );
       });
+    });
+  });
+
+  describe('ManageButton restore wiring', () => {
+    it('should not force hard-delete-only and should wire restore props for an active test suite', async () => {
+      await act(async () => {
+        renderWithQueryClient(<TestSuiteDetailsPage />);
+      });
+
+      await waitFor(() => {
+        expect(mockManageButton).toHaveBeenCalled();
+      });
+
+      expect(mockManageButton).toHaveBeenCalledWith(
+        expect.objectContaining({
+          canDelete: true,
+          canRestore: true,
+          deleted: false,
+          entityType: 'testSuite',
+          onRestoreEntity: expect.any(Function),
+        })
+      );
+
+      const props = mockManageButton.mock.calls[0][0];
+
+      expect(props.allowSoftDelete).not.toBe(false);
+    });
+
+    it('should wire restore for a soft-deleted test suite', async () => {
+      mockGetTestSuiteByName.mockResolvedValue({
+        ...mockTestSuite,
+        deleted: true,
+      });
+
+      await act(async () => {
+        renderWithQueryClient(<TestSuiteDetailsPage />);
+      });
+
+      await waitFor(() => {
+        expect(mockManageButton).toHaveBeenCalled();
+      });
+
+      expect(mockManageButton).toHaveBeenCalledWith(
+        expect.objectContaining({
+          canDelete: true,
+          canRestore: true,
+          deleted: true,
+          onRestoreEntity: expect.any(Function),
+        })
+      );
+
+      const props = mockManageButton.mock.calls[0][0];
+
+      // A deleted suite must not offer soft-delete again (it is already
+      // soft-deleted); the modal should allow hard-delete only.
+      expect(props.allowSoftDelete).toBe(false);
+    });
+
+    it('should deny restore when EditAll is not granted', async () => {
+      setMockPermissions({
+        ...mockEntityPermissions,
+        EditAll: false,
+      });
+
+      await act(async () => {
+        renderWithQueryClient(<TestSuiteDetailsPage />);
+      });
+
+      await waitFor(() => {
+        expect(mockManageButton).toHaveBeenCalled();
+      });
+
+      expect(mockManageButton).toHaveBeenCalledWith(
+        expect.objectContaining({
+          canRestore: false,
+          onRestoreEntity: expect.any(Function),
+        })
+      );
+    });
+
+    it('should call restoreTestSuite when onRestoreEntity is invoked', async () => {
+      await act(async () => {
+        renderWithQueryClient(<TestSuiteDetailsPage />);
+      });
+
+      await waitFor(() => {
+        expect(mockManageButton).toHaveBeenCalled();
+      });
+
+      const props = mockManageButton.mock.calls[0][0];
+
+      await act(async () => {
+        await props.onRestoreEntity();
+      });
+
+      expect(restoreTestSuite).toHaveBeenCalledWith(mockTestSuite.id);
     });
   });
 });
