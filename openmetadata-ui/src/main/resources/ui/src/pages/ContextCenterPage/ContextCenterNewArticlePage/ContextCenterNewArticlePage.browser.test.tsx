@@ -233,6 +233,15 @@ describe('The New article page', suiteTimeout(120_000), () => {
     await networkIdle();
   });
 
+  test('a folder that is gone says so instead of offering to write in it', async () => {
+    await open({ search: '?folder=Gone' });
+
+    await expect
+      .element(page.getByTestId('missing-folder'), FIRST_LOAD)
+      .toHaveTextContent('Couldn’t open this folder');
+    await expect.element(template('blank')).not.toBeInTheDocument();
+  });
+
   test('a page exported from Notion becomes an article', async () => {
     await openReady();
     await userEvent.click(importButton('Notion'));

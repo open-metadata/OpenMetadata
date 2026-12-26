@@ -55,4 +55,20 @@ describe('readColumnWidths', () => {
   ])('reads %s', (_name, columns, cells, expected) => {
     expect(readCells(columns, cells)).toEqual(expected);
   });
+
+  it('counts the column of a cell that spans rows in the rows below it', () => {
+    const cells =
+      '<td rowspan="2" colspan="2"></td><td></td></tr><tr><td></td></tr><tr><td></td><td></td><td></td>';
+    const columns =
+      '<col style="width: 200px;"><col style="width: 80px;"><col style="width: 60px;">';
+
+    expect(readCells(columns, cells)).toEqual([
+      [200, 80],
+      [60],
+      [60],
+      [200],
+      [80],
+      [60],
+    ]);
+  });
 });

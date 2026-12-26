@@ -80,7 +80,12 @@ export const useDocumentText = (file: ContextFile, memory?: ContextMemory) => {
     file.headContentId,
   ];
   const isReadable = getDocumentPageState(file) === DocumentPageState.Processed;
-  const { data: text, isLoading } = useQuery({
+  const {
+    data: text,
+    isError: hasFailed,
+    isLoading,
+    refetch: reload,
+  } = useQuery({
     queryKey,
     queryFn: () => getContextFileText(file.id),
     enabled: isReadable,
@@ -109,5 +114,5 @@ export const useDocumentText = (file: ContextFile, memory?: ContextMemory) => {
     [passage, text]
   );
 
-  return { text, isLoading, isFindingPassage, passageRange };
+  return { text, hasFailed, isLoading, isFindingPassage, passageRange, reload };
 };

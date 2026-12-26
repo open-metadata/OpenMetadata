@@ -17,6 +17,7 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import jakarta.ws.rs.NotFoundException;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import org.openmetadata.schema.api.feed.CreateInlineReview;
 import org.openmetadata.schema.entity.feed.InlineReviewAnchor;
@@ -87,7 +88,8 @@ public record AgentEditor(LLMCompletionClient model) {
             request, passage.getQuote(), passage.getPrefix(), passage.getSuffix(), articleOf(html));
     List<Edit> edits =
         model.completeStructured(INSTRUCTIONS, JsonUtils.pojoToJson(question), Edit.class);
-    Edit edit = edits.isEmpty() ? new Edit(null, null) : edits.getFirst();
+    Edit edit =
+        edits.stream().filter(Objects::nonNull).findFirst().orElseGet(() -> new Edit(null, null));
     boolean isChange = isChange(edit.replacement(), passage);
     String unexplained = isChange ? request : NO_CHANGE;
     return onWords(

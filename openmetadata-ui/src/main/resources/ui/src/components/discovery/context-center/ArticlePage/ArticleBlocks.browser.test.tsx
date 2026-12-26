@@ -286,6 +286,36 @@ describe('Blocks of an article', suiteTimeout(120_000), () => {
         .toBeInTheDocument();
     });
 
+    test('Markdown goes where it was pasted when the cursor moved on meanwhile', async () => {
+      let answer: (() => void) | undefined;
+      const { drafts } = await openArticle(ADMIN, PASTE_INTO, [], () =>
+        worker.use(
+          http.get('/api/v1/metrics/name/late_rate', async () => {
+            await new Promise<void>((resolve) => {
+              answer = resolve;
+            });
+
+            return HttpResponse.json(PASTED_METRIC);
+          }),
+          http.get(`/api/v1/metrics/${PASTED_METRIC.id}`, () =>
+            HttpResponse.json(PASTED_METRIC)
+          )
+        )
+      );
+      await paste({ 'text/plain': '## Scope\n\n::metric{fqn="late_rate"}' });
+
+      await expect.poll(() => answer).toBeDefined();
+
+      await userEvent.click(articleBody().getByText('Before.'));
+      await moveCursor('{Home}');
+      await userEvent.keyboard('Just ');
+      answer?.();
+
+      await expect
+        .poll(() => drafts.saves.at(-1)?.content, AUTOSAVE_WAIT)
+        .toMatch(/^<p>Just Before\.<\/p><h2.*Scope/);
+    });
+
     test('text copied from a page keeps the formatting it brings', async () => {
       await openArticle(ADMIN, PASTE_INTO);
       await paste({

@@ -44,7 +44,8 @@ export interface LocalTextStore {
 export interface DraftServer {
   load: () => Promise<ContentDraft>;
   save: (request: SaveContentDraft) => Promise<ContentDraft>;
-  publish: (revision: string) => Promise<unknown>;
+  /** Answers with what is left: no draft, or this one while it waits for an approval. */
+  publish: (revision: string) => Promise<ContentDraft>;
   discard: () => Promise<void>;
   /** The text readers and agents get now. */
   loadPublished: () => Promise<string>;

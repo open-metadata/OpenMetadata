@@ -101,6 +101,20 @@ class KnowledgePageAccessRequestIT {
     assertEquals(BAD_REQUEST, askForAccess(asker, ns.prefix("nowhere"), tooLong));
   }
 
+  /** Whoever a message mentions is sent it, with the name of the article. */
+  @Test
+  void aReasonThatMentionsSomeoneIsRefusedWhetherTheArticleExistsOrNot(TestNamespace ns)
+      throws Exception {
+    User owner = createUser(ns, "owner", List.of());
+    Page article = createArticle(ns, createDomain(ns, "retail", null), owner);
+    User outsider = createOutsider(ns);
+    RestClient asker = clientFor(outsider);
+    String mention = "<#E::user::" + outsider.getFullyQualifiedName() + ">";
+
+    assertEquals(BAD_REQUEST, askForAccess(asker, article.getFullyQualifiedName(), mention));
+    assertEquals(BAD_REQUEST, askForAccess(asker, ns.prefix("nowhere"), mention));
+  }
+
   private static int askForAccess(RestClient asker, String fqn) {
     return askForAccess(asker, fqn, REASON);
   }

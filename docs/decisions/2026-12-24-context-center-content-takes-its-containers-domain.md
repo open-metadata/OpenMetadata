@@ -1,7 +1,7 @@
 # Context Center content is written into its container's domain
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-24 (initial) · v2 2026-12-25 (data product moves; names that cannot be checked) · v3 2026-12-25 (generated folder names)
+- **Revisions:** v1 2026-12-24 (initial) · v2 2026-12-25 (data product moves; names that cannot be checked) · v3 2026-12-25 (generated folder names) · v4 2026-12-25 (what is about moved contents)
 - **Deciders:** Sriharsha Chintalapani
 - **Guard:** `KnowledgePageDomainIT`, `ContextFileDomainIT`, `ContainerSearchNamesTest`
 - **Related:** ADR:2026-10-21-domain-moves-are-authorized-in-the-write-pipeline,
@@ -50,3 +50,9 @@ should ever be hidden by default.
 `displayName`. The name is part of the fully qualified name of everything inside, so a typed one would
 put `?`, `#` and `/` into the address of each article, and tell a reader who may not view the folder what
 it is called. Folders made through the API keep the name they are given.
+
+## Amendment (v4, 2026-12-25)
+**Tasks, announcements and conversations about moved contents follow them** to the new domain. Contents
+move without an update event of their own, which is what `DomainSyncHandler` acts on for every other
+domain change, so `ContainerDomains` asks for the same sync once the move is committed. It runs in the
+background, because a folder can hold thousands of articles.

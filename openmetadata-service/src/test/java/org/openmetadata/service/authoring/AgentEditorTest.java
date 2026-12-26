@@ -67,6 +67,7 @@ class AgentEditorTest {
   static Stream<Unchanged> answersThatChangeNothing() {
     return Stream.of(
         new Unchanged("[]", "I have no better words for this."),
+        new Unchanged("[null]", "I have no better words for this."),
         new Unchanged("[{\"reason\": \"It is fine\"}]", "It is fine"),
         new Unchanged(
             "[{\"replacement\": \"take five days\", \"reason\": \"It is fine\"}]", "It is fine"));

@@ -85,6 +85,26 @@ describe('replaceText', () => {
     expect(editor.getHTML()).toContain('<p>Always and only Hide address.');
   });
 
+  it('says where each new part is, also of those in one place', () => {
+    const editor = openEditor();
+    const always = { from: 1, to: 1, text: 'Always ' };
+    const only = { from: 1, to: 1, text: 'and only ' };
+    const { keep, places } = replaceText(editor, [always, only, ADDRESS, DOB]);
+    keep();
+    const wordsAt = (change: typeof ADDRESS) => {
+      const { from = 0, to = 0 } = places.get(change) ?? {};
+
+      return editor.state.doc.textBetween(from, to);
+    };
+
+    expect([always, only, ADDRESS, DOB].map(wordsAt)).toEqual([
+      'Always ',
+      'and only ',
+      'Hide address',
+      'dob, phone',
+    ]);
+  });
+
   it('puts blocks for one place there in order, after the words of the same step', () => {
     const editor = new Editor({
       element: document.createElement('div'),

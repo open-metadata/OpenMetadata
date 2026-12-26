@@ -138,6 +138,8 @@ export const useArticleReviewing = (
   return {
     openCount: openReviews.length + waiting.length + (typedReview ? 1 : 0),
     all: reviews.all,
+    loadState: reviews.loadState,
+    reload: reviews.reload,
     openReviews,
     add,
     shown,

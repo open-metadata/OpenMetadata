@@ -169,7 +169,7 @@ export class DraftSync {
         return;
       }
       try {
-        await this.server.publish(this.revision);
+        this.adopt(await this.server.publish(this.revision));
       } catch (error) {
         if (isRefusedAsOutdated(error)) {
           await this.askToChoose();
@@ -177,7 +177,6 @@ export class DraftSync {
 
         throw error;
       }
-      this.adopt(await this.server.load());
     });
     if (this.content !== this.sentContent) {
       this.saveSoon();

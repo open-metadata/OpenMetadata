@@ -12,9 +12,10 @@
  */
 
 import type { Editor } from '@tiptap/core';
+import { Fragment } from '@tiptap/pm/model';
 import { AxiosError } from 'axios';
 import { difference, partition, uniqBy, without } from 'lodash';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EntityType } from '../../../../enums/entity.enum';
 import { CreateInlineReview } from '../../../../generated/api/feed/createInlineReview';
@@ -44,6 +45,7 @@ import {
   TextRange,
 } from './reviewAnchor.utils';
 import { reviewMarksKey } from './reviewMarks';
+import { AcceptedPlace, useAcceptedPlaces } from './useAcceptedPlaces';
 import { getNextSuggestion, getSuggestionsInOrder } from './reviewOrder.utils';
 import {
   addsBlocks,
@@ -58,6 +60,8 @@ const TYPE = EntityType.KNOWLEDGE_PAGE;
 const isOpen = ({ status }: InlineReview) => status === Status.Open;
 
 type ReviewChange = TextReplacement & { id: string };
+
+export type ReviewsLoadState = 'loading' | 'loaded' | 'failed';
 
 /** Adds a comment or suggestion; its card opens, unless it was sent again in the background. */
 export type AddReview = (
@@ -86,25 +90,44 @@ const toChange = (
       }
     : { id, ...range, text: replacement };
 
-/** What takes an accepted suggestion out again, unless its words or blocks were changed since. */
-const toUndo = (
-  { schema, state }: Editor,
-  { id, anchor, replacement = '', replacementType }: InlineReview
-): ReviewChange | undefined => {
-  if (!addsBlocks({ replacementType })) {
-    const range = locateAnchor(
-      state.doc,
-      { ...anchor, quote: replacement },
-      { isAnyContext: true }
-    );
-
-    return range && { id, ...range, text: anchor.quote };
+/** Where accepted words or blocks are, unless they were changed since. */
+const findAccepted = (
+  { schema, state: { doc } }: Editor,
+  { anchor, replacement = '', replacementType }: InlineReview,
+  place?: AcceptedPlace
+): TextRange | undefined => {
+  const isBlocks = addsBlocks({ replacementType });
+  const blocks = isBlocks ? readBlocks(schema, replacement) : [];
+  if (place && !place.range) {
+    return undefined;
   }
-  const added = findBlocks(
-    state.doc,
-    readBlocks(schema, replacement),
-    anchor.prefix
-  );
+  if (place?.range) {
+    const { from, to } = place.range;
+    const isUnchanged = isBlocks
+      ? doc.slice(from, to).content.eq(Fragment.from(blocks))
+      : doc.textBetween(from, to) === replacement;
+
+    return isUnchanged ? place.range : undefined;
+  }
+
+  // Showing what someone else saved replaces the whole text, and every place in it.
+  return isBlocks
+    ? findBlocks(doc, blocks, anchor.prefix)
+    : locateAnchor(doc, { ...anchor, quote: replacement });
+};
+
+/** What takes an accepted suggestion out again. */
+const toUndo = (
+  editor: Editor,
+  review: InlineReview,
+  place?: AcceptedPlace
+): ReviewChange | undefined => {
+  const { schema, state } = editor;
+  const { id, anchor, replacementType } = review;
+  const added = findAccepted(editor, review, place);
+  if (!addsBlocks({ replacementType })) {
+    return added && { id, ...added, text: anchor.quote };
+  }
   // The blocks took the place of an empty line, or were all the text there is.
   const needsLine =
     anchor.prefix?.endsWith(BLOCK_BREAK) ||
@@ -131,25 +154,38 @@ export const useArticleReviews = (
   /** Decided a moment ago; their cards stay for a while so that the decision can be undone. */
   const [decidedIds, setDecidedIds] = useState<string[]>([]);
   const [selectedId, setSelectedId] = useState<string>();
+  const [loadState, setLoadState] = useState<ReviewsLoadState>('loading');
+  const shownArticleRef = useRef<string>();
 
-  useEffect(() => {
-    let isCurrent = true;
-    setReviews([]);
-    getInlineReviews(TYPE, articleId)
-      .then(
-        (loaded) =>
-          // One added while they were read may not be among them.
-          isCurrent &&
-          setReviews((added) => uniqBy([...loaded, ...added], 'id'))
-      )
-      .catch((error) => showErrorToast(error as AxiosError));
-
-    return () => {
-      isCurrent = false;
-    };
+  const load = useCallback(async () => {
+    setLoadState('loading');
+    let state: ReviewsLoadState = 'loaded';
+    let loaded: InlineReview[] = [];
+    try {
+      loaded = await getInlineReviews(TYPE, articleId);
+    } catch (error) {
+      state = 'failed';
+      showErrorToast(error as AxiosError);
+    }
+    if (shownArticleRef.current === articleId) {
+      // One added while they were read may not be among them.
+      setReviews((added) => uniqBy([...loaded, ...added], 'id'));
+      setLoadState(state);
+    }
   }, [articleId]);
 
+  useEffect(() => {
+    shownArticleRef.current = articleId;
+    setReviews([]);
+    void load();
+
+    return () => {
+      shownArticleRef.current = undefined;
+    };
+  }, [articleId, load]);
+
   const decisions = useDecisionHistory(editor);
+  const acceptedPlaces = useAcceptedPlaces(editor);
 
   /** Says why a decision was refused. One that came too late also shows what was decided. */
   const showRefusal = useCallback(
@@ -249,11 +285,15 @@ export const useArticleReviews = (
 
   /** Stores a decision together with the text it leaves, so that neither exists without the other. */
   const decideWithText = useCallback(
-    async (ids: string[], status: Status, changes: TextReplacement[]) => {
+    async (status: Status, changes: ReviewChange[]) => {
       if (!editor || !sync) {
         return;
       }
+      const ids = changes.map(({ id }) => id);
       const replaced = replaceText(editor, changes);
+      changes.forEach((change) =>
+        acceptedPlaces.add(change.id, replaced.places.get(change))
+      );
       await sync.commit(
         formatServerContent(editor.getHTML()),
         async (draft) => {
@@ -270,7 +310,7 @@ export const useArticleReviews = (
       );
       replaced.keep();
     },
-    [articleId, editor, replaceReviews, sync]
+    [acceptedPlaces, articleId, editor, replaceReviews, sync]
   );
 
   /**
@@ -309,7 +349,7 @@ export const useArticleReviews = (
       const ids = placed.map(({ id }) => id);
       const nextId = getCardAfter(ids);
       try {
-        await decideWithText(ids, Status.Accepted, placed);
+        await decideWithText(Status.Accepted, placed);
         showDecided(ids, nextId);
       } catch (error) {
         void showRefusal(error);
@@ -356,11 +396,14 @@ export const useArticleReviews = (
   const undoAccepted = useCallback(
     async (accepted: InlineReview[]): Promise<string[]> => {
       const placed = accepted.flatMap(
-        (review) => (editor && toUndo(editor, review)) ?? []
+        (review) =>
+          (editor && toUndo(editor, review, acceptedPlaces.get(review.id))) ??
+          []
       );
       const ids = placed.map(({ id }) => id);
       if (ids.length > 0) {
-        await decideWithText(ids, Status.Open, placed);
+        await decideWithText(Status.Open, placed);
+        acceptedPlaces.remove(ids);
       }
       if (ids.length < accepted.length) {
         showErrorToast(t('message.suggested-words-not-found'));
@@ -368,7 +411,7 @@ export const useArticleReviews = (
 
       return ids;
     },
-    [decideWithText, editor, t]
+    [acceptedPlaces, decideWithText, editor, t]
   );
 
   const undo = useCallback(
@@ -406,6 +449,8 @@ export const useArticleReviews = (
 
   return {
     all: reviews,
+    loadState,
+    reload: load,
     openReviews,
     shownReviews,
     selectedId,

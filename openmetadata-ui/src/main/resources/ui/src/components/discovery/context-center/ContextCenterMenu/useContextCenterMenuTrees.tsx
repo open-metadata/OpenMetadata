@@ -22,7 +22,6 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { usePermissionProvider } from '../../../../context/PermissionProvider/PermissionProvider';
 import { ResourceEntity } from '../../../../enums/permissions.enum';
 import { Folder } from '../../../../generated/entity/data/folder';
-import { useApplicationStore } from '../../../../hooks/useApplicationStore';
 import {
   ContextCenterMenuTreeName,
   useContextCenterMenuStore,
@@ -35,7 +34,6 @@ import {
   getActiveDocumentId,
   hasActiveDocumentsRow,
 } from '../../../../utils/ContextCenterMenuUtils';
-import { createArticleKnowledgePage } from '../../../../utils/ContextCenterPureUtils';
 import { CONTEXT_CENTER_MENU_DOCUMENTS_QUERY_KEY } from '../../../../utils/ContextCenterQueryKeys';
 import CreateFolderModal from '../../../ContextCenter/CreateFolderModal/CreateFolderModal.component';
 import { Intent } from '../../../platform/ai-shell/AppModule.types';
@@ -49,7 +47,6 @@ export const useContextCenterMenuTrees = (): Record<string, SubNavItemTree> => {
   const { t } = useTranslation();
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
-  const userId = useApplicationStore((state) => state.currentUser?.id ?? '');
   const queryClient = useQueryClient();
   const { permissions } = usePermissionProvider();
   const openTrees = useContextCenterMenuStore((state) => state.openTrees);
@@ -110,8 +107,8 @@ export const useContextCenterMenuTrees = (): Record<string, SubNavItemTree> => {
   );
 
   const handleNewArticle = useCallback(
-    () => void createArticleKnowledgePage(userId, navigate),
-    [navigate, userId]
+    () => navigate(contextCenterClassBase.getNewArticlePath()),
+    [navigate]
   );
 
   const handleNewArticleFolder = useCallback(() => {

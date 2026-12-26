@@ -13,6 +13,7 @@
 import { FC, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
+import MissingFolder from '../../../components/discovery/context-center/EmptyList/MissingFolder';
 import DocumentTitle from '../../../components/common/DocumentTitle/DocumentTitle';
 import ActiveArticlesFilters from '../../../components/discovery/context-center/ArticlesList/ActiveArticlesFilters';
 import { getArticleCrumbs } from '../../../components/discovery/context-center/ArticlesList/articlePlace.utils';
@@ -62,7 +63,7 @@ const ContextCenterArticlesListPage: FC = () => {
     getDerivedPermissionFlags(knowledge);
 
   const listPath = contextCenterClassBase.getArticlesListPath();
-  const { folder, label, page: parent, scope } = useArticlesScope();
+  const { folder, isMissing, label, page: parent, scope } = useArticlesScope();
   const parentPlaces = useArticlePlaces(
     useMemo(() => (parent ? [parent] : []), [parent])
   );
@@ -218,12 +219,22 @@ const ContextCenterArticlesListPage: FC = () => {
     </>
   );
 
-  const renderContent = () =>
-    list.isEmpty ? (
+  const renderContent = () => {
+    if (isMissing) {
+      return (
+        <MissingFolder
+          listLabel={t('label.view-all-article-plural')}
+          listPath={listPath}
+        />
+      );
+    }
+
+    return list.isEmpty ? (
       <div data-testid="articles-introduction">{renderNoneFound()}</div>
     ) : (
       renderList()
     );
+  };
 
   return (
     <div

@@ -37,6 +37,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.api.data.ImportedArticle;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTAbstractNum;
+import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTSdtContentBlock;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTStyle;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.STNumberFormat;
 
@@ -70,6 +71,14 @@ class WordDocumentTest {
                     .createHyperlinkRun("https://example.com/a")
                     .setText("guide"),
             "<p><a href=\"https://example.com/a\">guide</a></p>"),
+        new Text(
+            "content control around paragraphs",
+            WordDocumentTest::writeControlledParagraphs,
+            "<p>Owner</p><p>Finance</p><p>End</p>"),
+        new Text(
+            "content control in a line",
+            WordDocumentTest::writeControlledWords,
+            "<p>Owned by Finance</p>"),
         new Text(
             "nested list",
             WordDocumentTest::writeNestedList,
@@ -150,6 +159,20 @@ class WordDocumentTest {
     XWPFParagraph paragraph = document.createParagraph();
     paragraph.setStyle(styleId);
     paragraph.createRun().setText(text);
+  }
+
+  /** A template lets people fill in a part of the text through a content control. */
+  private static void writeControlledParagraphs(XWPFDocument document) {
+    CTSdtContentBlock control = document.getDocument().getBody().addNewSdt().addNewSdtContent();
+    control.addNewP().addNewR().addNewT().setStringValue("Owner");
+    control.addNewP().addNewR().addNewT().setStringValue("Finance");
+    document.createParagraph().createRun().setText("End");
+  }
+
+  private static void writeControlledWords(XWPFDocument document) {
+    XWPFParagraph paragraph = document.createParagraph();
+    paragraph.createRun().setText("Owned by ");
+    paragraph.getCTP().addNewSdt().addNewSdtContent().addNewR().addNewT().setStringValue("Finance");
   }
 
   private static void writeBoldItalic(XWPFDocument document) {

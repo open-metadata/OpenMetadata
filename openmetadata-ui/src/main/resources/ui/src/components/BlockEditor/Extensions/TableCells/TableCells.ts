@@ -13,7 +13,6 @@
 
 import TableCell from '@tiptap/extension-table-cell';
 import TableHeader from '@tiptap/extension-table-header';
-import { sumBy } from 'lodash';
 
 /** The width of a `<col>` in pixels, or 0 for one that takes what is left. */
 const getWidth = (column: HTMLTableColElement) => {
@@ -23,6 +22,31 @@ const getWidth = (column: HTMLTableColElement) => {
   return Number(width ?? 0);
 };
 
+/** Which column a cell starts in. One that spans rows takes its column in the rows below too. */
+const getFirstColumn = (cell: HTMLTableCellElement): number => {
+  const rows = [...(cell.closest('table')?.rows ?? [])];
+  // For each column, how many rows its last cell still covers.
+  let covered: number[] = [];
+  for (const row of rows) {
+    let column = 0;
+    for (const other of row.cells) {
+      while (covered[column] > 0) {
+        column++;
+      }
+      if (other === cell) {
+        return column;
+      }
+      for (let offset = 0; offset < other.colSpan; offset++) {
+        covered[column + offset] = other.rowSpan;
+      }
+      column += other.colSpan;
+    }
+    covered = Array.from(covered, (rowCount = 0) => Math.max(0, rowCount - 1));
+  }
+
+  return 0;
+};
+
 /**
  * The widths of the columns a cell is in. Tables are saved with them in the style of each `<col>`,
  * where Tiptap does not look, so a resized column was even again once the text was reopened.
@@ -30,16 +54,15 @@ const getWidth = (column: HTMLTableColElement) => {
 export const readColumnWidths = (element: HTMLElement): number[] | null => {
   const cell = element as HTMLTableCellElement;
   const own = cell.getAttribute('colwidth');
-  const siblings = [...(cell.parentElement?.children ?? [])];
-  const before = siblings.slice(0, siblings.indexOf(cell));
-  const start = sumBy(before as HTMLTableCellElement[], 'colSpan');
-  const columns =
-    cell
+  const columns = [
+    ...(cell
       .closest('table')
-      ?.querySelectorAll<HTMLTableColElement>(':scope > colgroup > col') ?? [];
+      ?.querySelectorAll<HTMLTableColElement>(':scope > colgroup > col') ?? []),
+  ].map(getWidth);
+  const start = columns.some(Boolean) ? getFirstColumn(cell) : 0;
   const widths = own
     ? own.split(',').map(Number)
-    : [...columns].slice(start, start + cell.colSpan).map(getWidth);
+    : columns.slice(start, start + cell.colSpan);
 
   return widths.some(Boolean) ? widths : null;
 };

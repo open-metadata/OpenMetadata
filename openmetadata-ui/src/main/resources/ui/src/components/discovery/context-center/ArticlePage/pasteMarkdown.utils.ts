@@ -10,9 +10,10 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import type { Editor } from '@tiptap/core';
 import { Slice } from '@tiptap/pm/model';
-import type { EditorView } from '@tiptap/pm/view';
 import { readNamedMarkdown } from './readNamedMarkdown.utils';
+import { followRange } from './reviewAnchor.utils';
 
 /** What VS Code adds when it copies plain text, together with the HTML that colours it. */
 const CODE_EDITOR_TYPE = 'vscode-editor-data';
@@ -27,16 +28,26 @@ export const getPastedMarkdown = (data: DataTransfer | null) => {
   return !hasFormatting && MARKDOWN.test(text) ? text : undefined;
 };
 
-/** Puts Markdown in the text as blocks. What names nothing in the catalog stays as text. */
-export const pasteMarkdown = async (view: EditorView, source: string) => {
-  const { content } = await readNamedMarkdown(view.state.schema, source);
+/**
+ * Puts Markdown in the text as blocks. What names nothing in the catalog stays as text. Looking
+ * the names up takes a moment, and it goes where it was pasted even when the cursor moved on.
+ */
+export const pasteMarkdown = async (editor: Editor, source: string) => {
+  const { from, to } = editor.state.selection;
+  const getPlace = followRange(editor, { from, to });
+  const { content } = await readNamedMarkdown(editor.schema, source);
+  const place = getPlace();
 
-  if (!view.isDestroyed) {
-    view.dispatch(
-      view.state.tr
-        .replaceSelection(Slice.maxOpen(content))
-        .setMeta('uiEvent', 'paste')
-        .scrollIntoView()
-    );
+  if (!editor.isDestroyed) {
+    const { selection, tr } = editor.state;
+    const slice = Slice.maxOpen(content);
+    const isAtCursor =
+      !place || (place.from === selection.from && place.to === selection.to);
+    if (isAtCursor) {
+      tr.replaceSelection(slice).scrollIntoView();
+    } else {
+      tr.replaceRange(place.from, place.to, slice);
+    }
+    editor.view.dispatch(tr.setMeta('uiEvent', 'paste'));
   }
 };

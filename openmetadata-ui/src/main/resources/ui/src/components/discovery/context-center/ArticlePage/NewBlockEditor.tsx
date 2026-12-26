@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import type { Editor } from '@tiptap/core';
 import { stripPendingUploadNodes } from '../../../../utils/BlockEditorPureUtils';
 import { EditorContent } from '@tiptap/react';
 import { FC, useEffect, useRef, useState } from 'react';
@@ -68,7 +69,8 @@ const NewBlockEditor: FC<NewBlockEditorProps> = ({
   const [isSending, setIsSending] = useState(false);
   const changeRef = useRef(onChange);
   changeRef.current = onChange;
-  const added = useAddedContent(() => true);
+  const editorRef = useRef<Editor | null>(null);
+  const added = useAddedContent(() => true, editorRef);
 
   const submit = async () => {
     setIsSending(true);
@@ -119,6 +121,8 @@ const NewBlockEditor: FC<NewBlockEditorProps> = ({
       },
     },
   });
+
+  editorRef.current = editor;
 
   useEffect(() => {
     editor?.commands.focus('end');

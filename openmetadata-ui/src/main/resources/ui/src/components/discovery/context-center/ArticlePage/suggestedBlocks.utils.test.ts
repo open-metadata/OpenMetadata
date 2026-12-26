@@ -88,6 +88,14 @@ describe('findBlocks', () => {
     });
   });
 
+  it('does not take the same blocks elsewhere for the ones that were deleted', () => {
+    const doc = docOf('<p>Something else entirely</p><h2>Scope</h2>');
+
+    expect(
+      findBlocks(doc, [heading], '\nMask every date of birth')
+    ).toBeUndefined();
+  });
+
   it('finds nothing once they were changed', () => {
     expect(findBlocks(docOf('<h2>Scopes</h2>'), [heading])).toBeUndefined();
   });

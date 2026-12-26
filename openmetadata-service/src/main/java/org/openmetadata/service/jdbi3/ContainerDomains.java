@@ -18,10 +18,14 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.events.lifecycle.handlers.DomainSyncHandler;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.security.ChangeActor;
+import org.openmetadata.service.util.AsyncService;
+import org.openmetadata.service.util.AsyncService.DatabaseOperation;
 import org.openmetadata.service.util.LineageDomainRollups;
 import org.openmetadata.service.util.LineageDomainRollups.DomainMove;
+import org.openmetadata.service.util.PostCommitActionQueue;
 
 /**
  * Keeps Context Center content in the domain of the folder or article that holds it. The domain is
@@ -105,8 +109,31 @@ final class ContainerDomains {
     if (!following.isEmpty()) {
       storeMove(following, move.before(), move.after());
       indexMove(following, move.before(), move.after());
+      PostCommitActionQueue.runOrDefer(() -> syncDependents(following));
     }
     return following;
+  }
+
+  /**
+   * The contents are moved without an update event of their own, which is what moves the tasks,
+   * announcements and conversations about an entity. A folder can hold thousands of articles, so
+   * nobody waits for it, and each gets the domains it holds by then. One deleted since has none to
+   * give, and nothing may be written as open to everyone for it.
+   */
+  private static void syncDependents(List<EntityReference> moved) {
+    AsyncService.getInstance()
+        .executeDatabaseTask(
+            DatabaseOperation.BULK_ASSET_OPERATION,
+            "domains of what is about " + moved.size() + " moved items",
+            () -> {
+              Map<UUID, List<EntityReference>> domains = LineageDomainRollups.domainsHeldBy(moved);
+              moved.stream()
+                  .filter(item -> domains.containsKey(item.getId()))
+                  .forEach(
+                      item ->
+                          DomainSyncHandler.syncDependents(
+                              item.getId(), item.getType(), domains.get(item.getId())));
+            });
   }
 
   // The write caches and returns updated, which still names the data products just detached.

@@ -25,7 +25,11 @@ import { useApplicationStore } from '../../../../hooks/useApplicationStore';
 import { showErrorToast } from '../../../../utils/ToastUtils';
 import { createAnchor } from './reviewAnchor.utils';
 import { isTypedInput, TYPING_ID } from './reviewMarks';
-import { getTypedChange, showTypedChange } from './suggestTyping';
+import {
+  getTypedChange,
+  holdsComposedText,
+  showTypedChange,
+} from './suggestTyping';
 import { hasCursorLeft, TypedChange } from './typedChange.utils';
 import { isRefusedForGood } from './unsentSuggestions.utils';
 import { AddReview } from './useArticleReviews';
@@ -183,7 +187,11 @@ export const useTypedSuggestion = (
         previous = current;
         setChange(current);
       }
-      if (current && hasCursorLeft(current, editor.state.selection)) {
+      const hasLeft =
+        !holdsComposedText(editor) &&
+        current !== undefined &&
+        hasCursorLeft(current, editor.state.selection);
+      if (hasLeft) {
         void finish();
       }
     };

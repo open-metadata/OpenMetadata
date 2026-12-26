@@ -29,7 +29,7 @@ import { ARTICLE_INPUT_RULES, getArticleExtensions } from './articleExtensions';
 import { ARTICLE_BODY } from './ArticlePage.styles';
 import { ArticleMode } from './ArticlePage.types';
 import { ReviewMarks, ReviewMarksInput, reviewMarksKey } from './reviewMarks';
-import { SuggestTyping } from './suggestTyping';
+import { holdsComposedText, SuggestTyping } from './suggestTyping';
 import { UndoDecision } from './undoDecision';
 import { useAddedContent } from './useAddedContent';
 import { useNewBlock } from './useNewBlock';
@@ -98,7 +98,8 @@ const ArticleBody: FC<ArticleBodyProps> = ({
     newBlock,
   };
 
-  const added = useAddedContent(() => modeRef.current === 'editing');
+  const editorRef = useRef<Editor | null>(null);
+  const added = useAddedContent(() => modeRef.current === 'editing', editorRef);
 
   const editor = useCustomEditor({
     ...EDITOR_OPTIONS,
@@ -124,9 +125,14 @@ const ArticleBody: FC<ArticleBodyProps> = ({
         onReject: (id) => handlersRef.current.onReviewReject(id),
       }),
     ],
-    onUpdate: ({ editor: updated }) =>
-      // A picture that is still uploading is part of the text once it is there.
-      onChange(formatServerContent(stripPendingUploadNodes(updated.getHTML()))),
+    onUpdate: ({ editor: updated }) => {
+      if (!holdsComposedText(updated)) {
+        // A picture that is still uploading is part of the text once it is there.
+        onChange(
+          formatServerContent(stripPendingUploadNodes(updated.getHTML()))
+        );
+      }
+    },
     editorProps: {
       ...added,
       attributes: () => ({
@@ -136,6 +142,8 @@ const ArticleBody: FC<ArticleBodyProps> = ({
       }),
     },
   });
+
+  editorRef.current = editor;
 
   useEffect(() => {
     // Later than this commit: setting content renders node views, which React does not allow here.

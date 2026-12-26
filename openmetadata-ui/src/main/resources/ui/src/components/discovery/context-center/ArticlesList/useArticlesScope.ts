@@ -33,7 +33,7 @@ export const useArticlesScope = () => {
     () => getArticlesListScope(searchParams),
     [searchParams]
   );
-  const { data } = useQuery({
+  const { data, isError } = useQuery({
     queryKey: [
       ...CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY,
       'scope',
@@ -58,6 +58,8 @@ export const useArticlesScope = () => {
   );
 
   return {
+    /** It was deleted, or is closed to the reader. */
+    isMissing: Boolean(scope.parent) && isError,
     folder: parentPage && isFolderPage(parentPage) ? parentPage : undefined,
     label: parentPage ? getKnowledgePageName(parentPage, t) : undefined,
     /** The page itself, whichever type it is. */

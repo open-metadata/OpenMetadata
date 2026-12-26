@@ -30,6 +30,7 @@ import org.apache.poi.xwpf.usermodel.XWPFHyperlink;
 import org.apache.poi.xwpf.usermodel.XWPFHyperlinkRun;
 import org.apache.poi.xwpf.usermodel.XWPFParagraph;
 import org.apache.poi.xwpf.usermodel.XWPFRun;
+import org.apache.poi.xwpf.usermodel.XWPFSDT;
 import org.apache.poi.xwpf.usermodel.XWPFStyle;
 import org.apache.poi.xwpf.usermodel.XWPFTable;
 import org.apache.poi.xwpf.usermodel.XWPFTableCell;
@@ -87,6 +88,8 @@ public final class WordDocument {
     } else if (block instanceof XWPFTable table) {
       lists.end();
       content.appendChild(table(table));
+    } else if (block instanceof XWPFSDT control) {
+      control.getContent().getText().lines().forEach(line -> addText(new Element("p").text(line)));
     }
   }
 
@@ -148,6 +151,8 @@ public final class WordDocument {
     for (IRunElement run : paragraph.getIRuns()) {
       if (run instanceof XWPFRun text) {
         addRun(text, target);
+      } else if (run instanceof XWPFSDT control) {
+        target.appendText(control.getContent().getText().strip());
       }
     }
     return target;

@@ -364,6 +364,9 @@ export const NO_REVIEWS_STYLES = {
   frame: 'tw:px-1 tw:pt-[58px] tw:pb-6',
   title: 'tw:mb-0 tw:text-[15px]/[1.4] tw:font-semibold tw:text-article-text',
   text: 'tw:mt-[3px] tw:text-[13px]/[1.55] tw:text-article-text-muted',
+  notLoaded: 'tw:flex tw:items-center tw:gap-2.5 tw:px-1 tw:py-2.5',
+  notLoadedText:
+    'tw:mb-0 tw:min-w-0 tw:flex-1 tw:text-[13px]/[1.55] tw:text-article-text-muted',
   actions:
     'tw:mt-4 tw:divide-y tw:divide-article-line tw:overflow-hidden tw:rounded-xl tw:border tw:border-article-line',
   action: [

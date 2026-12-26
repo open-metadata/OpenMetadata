@@ -15,8 +15,8 @@ import type { Editor } from '@tiptap/core';
 import type { Node } from '@tiptap/pm/model';
 import type { Transaction } from '@tiptap/pm/state';
 import { Mapping } from '@tiptap/pm/transform';
-import { groupBy } from 'lodash';
-import { getReplacementMarks, TextRange } from './reviewAnchor.utils';
+import { groupBy, sumBy } from 'lodash';
+import { getReplacementMarks, mapRange, TextRange } from './reviewAnchor.utils';
 import { allowTextChange } from './suggestTyping';
 
 export interface TextReplacement extends TextRange {
@@ -26,22 +26,29 @@ export interface TextReplacement extends TextRange {
 }
 
 export interface ReplacedText {
+  /** Where the new words or blocks of each change are. */
+  places: ReadonlyMap<TextReplacement, TextRange>;
   /** Ends the wait for the outcome; the new text stays. */
   keep: () => void;
   /** Puts the old text back, wherever it is after what was typed in the meantime. */
   revert: () => void;
 }
 
+interface JoinedBlocks extends TextReplacement {
+  parts: TextReplacement[];
+}
+
 /** Blocks for the same place go there together, in the order they were given. */
-const joinBlocks = (changes: TextReplacement[]): TextReplacement[] =>
+const joinBlocks = (changes: TextReplacement[]): JoinedBlocks[] =>
   Object.values(
     groupBy(
       changes.filter(({ blocks }) => blocks),
       'to'
     )
-  ).map((group) => ({
-    ...group[0],
-    blocks: group.flatMap(({ blocks = [] }) => blocks),
+  ).map((parts) => ({
+    ...parts[0],
+    blocks: parts.flatMap(({ blocks = [] }) => blocks),
+    parts,
   }));
 
 /** Words added where others are replaced go in after those, so they stay in front of them. */
@@ -65,15 +72,19 @@ export const leaveOutOverlapping = <T extends TextReplacement>(
       []
     );
 
+/** Returns where the blocks start. */
 const replaceBlocks = (
   transaction: Transaction,
   { from, to, blocks = [] }: TextReplacement
-) => {
+): number => {
   const start = transaction.mapping.map(from, -1);
   const end = transaction.mapping.map(to);
   // An empty line that got words in the same step is not replaced any more.
   const isWritten = end - start !== to - from;
-  transaction.replaceWith(isWritten ? end : start, end, blocks);
+  const place = isWritten ? end : start;
+  transaction.replaceWith(place, end, blocks);
+
+  return place;
 };
 
 /**
@@ -89,19 +100,46 @@ export const replaceText = (
     'addToHistory',
     false
   );
+  const added: Array<{
+    change: TextReplacement;
+    range: TextRange;
+    stepCount: number;
+  }> = [];
+  const addPlace = (change: TextReplacement, from: number, size: number) =>
+    added.push({
+      change,
+      range: { from, to: from + size },
+      stepCount: applied.steps.length,
+    });
   // Last first, so that no change moves the place of the next one.
   changes
     .filter(({ blocks }) => !blocks)
     // Of words added in the same place, the last go in first and end up behind the others.
     .reverse()
     .sort(byPlaceFromLast)
-    .forEach(({ from, to, text }) => {
+    .forEach((change) => {
+      const { from, to, text } = change;
       const marks = getReplacementMarks(applied.doc, { from, to });
       const words = text ? editor.schema.text(text, marks) : [];
       applied.replaceWith(from, to, words);
+      addPlace(change, from, text.length);
     });
   const blockChanges = joinBlocks(changes).sort(byPlaceFromLast);
-  blockChanges.forEach((change) => replaceBlocks(applied, change));
+  blockChanges.forEach((joined) => {
+    let start = replaceBlocks(applied, joined);
+    joined.parts.forEach((part) => {
+      const size = sumBy(part.blocks, 'nodeSize');
+      addPlace(part, start, size);
+      start += size;
+    });
+  });
+  const places = new Map(
+    added.flatMap(({ change, range, stepCount }) => {
+      const place = mapRange(range, applied.mapping.slice(stepCount));
+
+      return place ? [[change, place] as const] : [];
+    })
+  );
   editor.view.dispatch(applied);
 
   const later = new Mapping();
@@ -111,6 +149,7 @@ export const replaceText = (
   editor.on('transaction', follow);
 
   return {
+    places,
     keep,
     revert: () => {
       keep();

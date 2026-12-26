@@ -130,9 +130,10 @@ export const useArticle = ({
     () =>
       debounce(async (page: KnowledgePage, displayName: string) => {
         try {
+          // Always sent: the title the page shows may differ from one that is still on its way.
           const saved = await patchKnowledgePage(
             page.id,
-            compare({ displayName: page.displayName }, { displayName })
+            compare({}, { displayName })
           );
           changeArticle(saved.id, () => ({
             displayName: saved.displayName,

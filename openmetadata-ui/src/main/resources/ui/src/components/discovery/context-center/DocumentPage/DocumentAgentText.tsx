@@ -11,10 +11,11 @@
  *  limitations under the License.
  */
 import { Typography } from '@openmetadata/ui-core-components';
-import { FC, useEffect, useRef } from 'react';
+import { FC, RefObject, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ContextMemory } from '../../../../generated/entity/context/contextMemory';
 import { ContextFile } from '../../../../generated/entity/data/contextFile';
+import SomethingWentWrongPlaceholder from '../../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import Loader from '../../../common/Loader/Loader';
 import {
   DocumentPageState,
@@ -36,47 +37,24 @@ interface DocumentAgentTextProps {
   selectedMemory?: ContextMemory;
 }
 
-const DocumentAgentText: FC<DocumentAgentTextProps> = ({
-  file,
-  selectedMemory,
+interface MarkedTextProps {
+  text: string;
+  passageRange: ReturnType<typeof useDocumentText>['passageRange'];
+  isPassageMissing: boolean;
+  markRef: RefObject<HTMLElement>;
+}
+
+const MarkedText: FC<MarkedTextProps> = ({
+  text,
+  passageRange,
+  isPassageMissing,
+  markRef,
 }) => {
   const { t } = useTranslation();
-  const markRef = useRef<HTMLElement>(null);
-  const { text, isLoading, isFindingPassage, passageRange } = useDocumentText(
-    file,
-    selectedMemory
-  );
-
-  useEffect(() => {
-    if (passageRange) {
-      markRef.current?.scrollIntoView({ block: 'center' });
-    }
-  }, [passageRange]);
-
-  const unreadMessageKey = UNREAD_MESSAGE_KEYS[getDocumentPageState(file)];
-
-  if (isLoading) {
-    return <Loader />;
-  }
-
-  if (unreadMessageKey || !text) {
-    return (
-      <Typography
-        as="p"
-        className="tw:p-8 tw:text-center"
-        color="secondary"
-        data-testid="document-text-unread">
-        {t(unreadMessageKey ?? 'message.document-text-empty')}
-      </Typography>
-    );
-  }
-
   const { before, marked, after, isTruncated } = getMarkedText(
     text,
     passageRange
   );
-  const isPassageMissing =
-    Boolean(selectedMemory) && !isFindingPassage && !passageRange;
 
   return (
     <div className="tw:h-full tw:overflow-auto tw:p-4">
@@ -114,6 +92,59 @@ const DocumentAgentText: FC<DocumentAgentTextProps> = ({
         </Typography>
       ) : null}
     </div>
+  );
+};
+
+const DocumentAgentText: FC<DocumentAgentTextProps> = ({
+  file,
+  selectedMemory,
+}) => {
+  const { t } = useTranslation();
+  const markRef = useRef<HTMLElement>(null);
+  const { text, hasFailed, isLoading, isFindingPassage, passageRange, reload } =
+    useDocumentText(file, selectedMemory);
+
+  useEffect(() => {
+    if (passageRange) {
+      markRef.current?.scrollIntoView({ block: 'center' });
+    }
+  }, [passageRange]);
+
+  const unreadMessageKey = UNREAD_MESSAGE_KEYS[getDocumentPageState(file)];
+
+  if (isLoading) {
+    return <Loader />;
+  }
+
+  if (hasFailed) {
+    return (
+      <div className="tw:relative tw:h-full" data-testid="document-text-failed">
+        <SomethingWentWrongPlaceholder onReload={() => void reload()} />
+      </div>
+    );
+  }
+
+  if (unreadMessageKey || !text) {
+    return (
+      <Typography
+        as="p"
+        className="tw:p-8 tw:text-center"
+        color="secondary"
+        data-testid="document-text-unread">
+        {t(unreadMessageKey ?? 'message.document-text-empty')}
+      </Typography>
+    );
+  }
+
+  return (
+    <MarkedText
+      isPassageMissing={
+        Boolean(selectedMemory) && !isFindingPassage && !passageRange
+      }
+      markRef={markRef}
+      passageRange={passageRange}
+      text={text}
+    />
   );
 };
 
