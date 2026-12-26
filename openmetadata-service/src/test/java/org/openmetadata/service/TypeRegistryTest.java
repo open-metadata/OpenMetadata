@@ -14,10 +14,14 @@
 package org.openmetadata.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -25,13 +29,28 @@ import static org.mockito.Mockito.when;
 
 import com.networknt.schema.Schema;
 import java.util.List;
+import java.util.UUID;
+import org.apache.commons.lang3.tuple.Triple;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.openmetadata.schema.entity.Type;
 import org.openmetadata.schema.entity.type.Category;
 import org.openmetadata.schema.entity.type.CustomProperty;
+import org.openmetadata.schema.settings.Settings;
+import org.openmetadata.schema.settings.SettingsType;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.config.StartupConfiguration;
+import org.openmetadata.service.jdbi3.AccessControlDAOs.TypeEntityDAO;
+import org.openmetadata.service.jdbi3.CollectionDAO;
+import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.FieldRelationshipDAO;
+import org.openmetadata.service.jdbi3.SystemRepository;
 import org.openmetadata.service.jdbi3.TypeRepository;
+import org.openmetadata.service.limits.Limits;
+import org.openmetadata.service.resources.types.TypeResource;
+import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.seeding.SeedDataGate;
 import org.openmetadata.service.util.EntityUtil;
 
 /**
@@ -62,6 +81,7 @@ class TypeRegistryTest {
     TypeRegistry.MISSING_CUSTOM_PROPERTIES.invalidateAll();
     TypeRegistry.RECENTLY_REFRESHED_TYPES.invalidateAll();
     Entity.setTypeRepository(null);
+    Entity.cleanup();
   }
 
   /**
@@ -160,6 +180,48 @@ class TypeRegistryTest {
     assertNotNull(
         TypeRegistry.instance().getSchema(ENTITY_TYPE, propertyName),
         "Next lookup must retry the database immediately, not wait out the coalescing window");
+  }
+
+  @Test
+  void typeResource_keepsCustomPropertiesWhenSeedingIsSkipped() {
+    final String fqn = TypeRegistry.getCustomPropertyFQN(ENTITY_TYPE, "owner");
+    final TypeEntityDAO typeDao = mock(TypeEntityDAO.class, CALLS_REAL_METHODS);
+    doReturn(tableTypeWith("owner").withId(UUID.randomUUID()))
+        .when(typeDao)
+        .findEntityByName(eq(ENTITY_TYPE), any());
+    doReturn(List.of(new EntityReference().withName(STRING_TYPE)))
+        .when(typeDao)
+        .findReferencesByFqns(eq(List.of(STRING_TYPE)), any());
+    final FieldRelationshipDAO propertyDao = mock(FieldRelationshipDAO.class);
+    when(propertyDao.listToByPrefix(eq(FQN_PREFIX_TABLE), any(), any(), anyInt()))
+        .thenReturn(
+            List.of(
+                Triple.of(fqn, STRING_TYPE, JsonUtils.pojoToJson(customPropertyNamed("owner")))));
+    final CollectionDAO collectionDao = mock(CollectionDAO.class);
+    when(collectionDao.typeEntityDAO()).thenReturn(typeDao);
+    when(collectionDao.fieldRelationshipDAO()).thenReturn(propertyDao);
+    Entity.setCollectionDAO(collectionDao);
+    new TypeRepository();
+    skipSeeding();
+
+    new TypeResource(mock(Authorizer.class), mock(Limits.class)).initialize(null);
+
+    assertNotNull(TypeRegistry.CUSTOM_PROPERTY_SCHEMAS.get(fqn));
+  }
+
+  private void skipSeeding() {
+    final SeedDataGate gate = SeedDataGate.getInstance();
+    final SystemRepository firstStart = mock(SystemRepository.class);
+    gate.configure(new StartupConfiguration(), firstStart);
+    gate.stampIfClean();
+    final ArgumentCaptor<Settings> stored = ArgumentCaptor.forClass(Settings.class);
+    verify(firstStart).updateSetting(stored.capture());
+    final SystemRepository secondStart = mock(SystemRepository.class);
+    when(secondStart.getConfigWithKey(SettingsType.STARTUP_CHECKSUMS.toString()))
+        .thenReturn(stored.getValue());
+    when(secondStart.hasRequiredSeedRows(any())).thenReturn(true);
+    gate.configure(new StartupConfiguration(), secondStart);
+    assertFalse(gate.shouldSeed(), "Precondition: the second start skips seeding");
   }
 
   private void seedBasePropertyType() {

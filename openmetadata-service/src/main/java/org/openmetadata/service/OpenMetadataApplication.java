@@ -184,6 +184,7 @@ import org.openmetadata.service.resources.filters.ETagResponseFilter;
 import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.resources.system.DiagnosticsResource;
 import org.openmetadata.service.resources.system.IndexResource;
+import org.openmetadata.service.resources.testsupport.TestSupportSearchResource;
 import org.openmetadata.service.search.SearchIndexRetryWorker;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.SearchRepositoryFactory;
@@ -1445,6 +1446,9 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
     }
 
     environment.jersey().register(new AuditLogResource(authorizer, auditLogRepository));
+    if (TestSupportSearchResource.isEnabled()) {
+      environment.jersey().register(new TestSupportSearchResource(authorizer));
+    }
     environment.jersey().register(new DiagnosticsResource(authorizer));
     environment.jersey().register(new CsvAsyncJobResource());
     environment.jersey().register(new CsvDocumentationResource());
