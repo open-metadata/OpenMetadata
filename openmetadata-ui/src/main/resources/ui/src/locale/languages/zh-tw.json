@@ -6632,7 +6632,7 @@
     "ontology-iri-chain-per-line": "One IRI per line; the order is the property chain order.",
     "ontology-iri-per-line": "每行一個 IRI；屬性鏈的順序將予以保留。",
     "ontology-iri-picker-hint": "Search by name, or paste a full IRI and choose Add.",
-    "ontology-layer-tooltip": "L1：跨領域共享的基礎概念。L2：某個業務領域，例如藥局。L3：特定於某個應用程式或團隊。",
+    "ontology-layer-tooltip": "用於組織本體的分類標籤（L1：上層/基礎，L2：產業，L3：企業/領域；預設為 L3）。不會改變建模行為、權限、資料模式或即時資料查詢。",
     "ontology-library-customize-help": "在左側選取或取消選取模組，以自訂要安裝的內容。",
     "ontology-library-description": "預先建置、符合標準的本體。可直接安裝，或先選擇模組。",
     "ontology-library-install-cancelled": "安裝已取消。再次安裝即可從中斷處繼續。",

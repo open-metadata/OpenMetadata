@@ -27,6 +27,7 @@ import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.BindingRow;
 import org.openmetadata.service.ontology.OntologyMappingHealthRules.BoundTable;
 import org.openmetadata.service.ontology.OntologyMappingHealthRules.Context;
 import org.openmetadata.service.ontology.OntologyMappingHealthRules.Identity;
+import org.openmetadata.service.ontology.OntologyMappingHealthRules.MappedRelation;
 import org.openmetadata.service.ontology.OntologyMappingHealthRules.Progress;
 
 class OntologyMappingHealthRulesTest {
@@ -376,6 +377,97 @@ class OntologyMappingHealthRulesTest {
         role,
         key,
         null);
+  }
+
+  @Test
+  void anUnmappedRelationBetweenTwoMappedClassesIsReportedOnce() {
+    final OntologyProperty deliveredTo = property("delivered To", OntologyPropertyKind.OBJECT);
+    final Table orders = table("orders", SALES, column("id", ColumnDataType.BIGINT));
+    final Table regions = table("regions", SALES, column("id", ColumnDataType.BIGINT));
+    final Identity orderIdentity =
+        new Identity(
+            row(ORDER, orders, OntologyBindingRole.IDENTITY, List.of(List.of("id"))), orders);
+    final Identity regionIdentity =
+        new Identity(
+            row(CUSTOMER, regions, OntologyBindingRole.IDENTITY, List.of(List.of("id"))), regions);
+    final var context =
+        new Context(
+            SALES,
+            Map.of(ORDER.getId(), orderIdentity),
+            Map.of(),
+            Map.of(),
+            List.of(new MappedRelation(ORDER.getId(), deliveredTo, regionIdentity, false)));
+
+    final var page =
+        check(
+            List.of(
+                new BoundTable(orderIdentity.row(), ORDER, orders),
+                bound(
+                    ORDER,
+                    row(
+                        ORDER,
+                        ADDRESSES,
+                        OntologyBindingRole.CONTRIBUTING,
+                        List.of(List.of("customer_id"))))),
+            context,
+            Progress.start());
+
+    assertEquals(List.of("relationWithoutJoin Order orders"), summary(page.entries()));
+    assertEquals(deliveredTo.getId(), page.entries().getFirst().getProperty().getId());
+    assertEquals(regions.getId(), page.entries().getFirst().getRelatedAsset().getId());
+  }
+
+  @Test
+  void aRelationWithAnExistingJoinOrBindingIsNotReportedAsRelationWithoutJoin() {
+    final OntologyProperty deliveredTo = property("delivered To", OntologyPropertyKind.OBJECT);
+    final Table orders = table("orders", SALES, column("id", ColumnDataType.BIGINT));
+    final Table regions = table("regions", SALES, column("id", ColumnDataType.BIGINT));
+    final Identity orderIdentity =
+        new Identity(
+            row(ORDER, orders, OntologyBindingRole.IDENTITY, List.of(List.of("id"))), orders);
+    final Identity regionIdentity =
+        new Identity(
+            row(CUSTOMER, regions, OntologyBindingRole.IDENTITY, List.of(List.of("id"))), regions);
+    final var context =
+        new Context(
+            SALES,
+            Map.of(ORDER.getId(), orderIdentity),
+            Map.of(),
+            Map.of(),
+            List.of(new MappedRelation(ORDER.getId(), deliveredTo, regionIdentity, true)));
+
+    final var page =
+        check(
+            List.of(new BoundTable(orderIdentity.row(), ORDER, orders)), context, Progress.start());
+
+    assertEquals(List.of(), page.entries());
+  }
+
+  @Test
+  void anUnmappedRelationWithAHiddenTargetTableOmitsTheTargetTable() {
+    final OntologyProperty deliveredTo = property("delivered To", OntologyPropertyKind.OBJECT);
+    final Table orders = table("orders", SALES, column("id", ColumnDataType.BIGINT));
+    final Table regions = table("regions", SALES, column("id", ColumnDataType.BIGINT));
+    final Identity orderIdentity =
+        new Identity(
+            row(ORDER, orders, OntologyBindingRole.IDENTITY, List.of(List.of("id"))), orders);
+    final Identity hiddenRegionIdentity =
+        new Identity(
+            row(CUSTOMER, regions, OntologyBindingRole.IDENTITY, List.of(List.of("id"))), null);
+    final var context =
+        new Context(
+            SALES,
+            Map.of(ORDER.getId(), orderIdentity),
+            Map.of(),
+            Map.of(),
+            List.of(new MappedRelation(ORDER.getId(), deliveredTo, hiddenRegionIdentity, false)));
+
+    final var page =
+        check(
+            List.of(new BoundTable(orderIdentity.row(), ORDER, orders)), context, Progress.start());
+
+    assertEquals(List.of("relationWithoutJoin Order orders"), summary(page.entries()));
+    assertNull(page.entries().getFirst().getRelatedAsset());
   }
 
   private static OntologyColumnBinding binding(
