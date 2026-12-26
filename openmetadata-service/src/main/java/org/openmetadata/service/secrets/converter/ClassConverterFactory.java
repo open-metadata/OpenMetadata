@@ -69,6 +69,7 @@ import org.openmetadata.schema.services.connections.database.DremioConnection;
 import org.openmetadata.schema.services.connections.database.GreenplumConnection;
 import org.openmetadata.schema.services.connections.database.HiveConnection;
 import org.openmetadata.schema.services.connections.database.InformixConnection;
+import org.openmetadata.schema.services.connections.database.IrisConnection;
 import org.openmetadata.schema.services.connections.database.MicrosoftAccessConnection;
 import org.openmetadata.schema.services.connections.database.MicrosoftFabricConnection;
 import org.openmetadata.schema.services.connections.database.MongoDBConnection;
@@ -250,6 +251,13 @@ public final class ClassConverterFactory {
               new NestedConfigClassConverter(
                   MatillionETLAuth.class,
                   Map.of("sslConfig", List.of(ValidateSSLClientConfig.class)))),
+          Map.entry(
+              IrisConnection.class,
+              new NestedConfigClassConverter(
+                  IrisConnection.class,
+                  Map.of(
+                      "authType", List.of(basicAuth.class),
+                      "sslConfig", List.of(ValidateSSLClientConfig.class)))),
           Map.entry(
               MicrosoftAccessConnection.class,
               new NestedConfigClassConverter(

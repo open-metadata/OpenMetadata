@@ -275,6 +275,8 @@ export interface ServiceConnection {
  *
  * Greenplum Database Connection Config
  *
+ * InterSystems IRIS Connection Config
+ *
  * Doris Database Connection Config
  *
  * StarRocks Database Connection Config
@@ -478,6 +480,10 @@ export interface AirflowConnectionObject {
      *
      * SSL/TLS certificate configuration for client authentication. Provide CA certificate,
      * client certificate, and private key for mutual TLS authentication.
+     *
+     * TLS to the InterSystems IRIS superserver. A CA certificate makes the connector verify the
+     * server's chain and host name; add a client certificate and key for client authentication.
+     * Leave empty to connect without TLS.
      *
      * SSL Configuration details. Provide the CA certificate to validate the Informix server
      * certificate. Paste the PEM content directly or upload the certificate file.
@@ -711,6 +717,9 @@ export interface AirflowConnectionObject {
      *
      * Host and port of the Cassandra service when using the `cassandra` connection scheme. Only
      * host when using the `cassandra+srv` scheme.
+     *
+     * Host and superserver port of the InterSystems IRIS instance, as host:port (default port
+     * 1972).
      *
      * Host and port of the Doris service.
      *
@@ -988,6 +997,9 @@ export interface AirflowConnectionObject {
      * Username to connect to Greenplum. This user should have privileges to read all the
      * metadata in Greenplum.
      *
+     * Username to connect to InterSystems IRIS. A login with SELECT on the target schemas is
+     * enough.
+     *
      * Username to connect to Doris. This user should have privileges to read all the metadata
      * in Doris.
      *
@@ -1142,6 +1154,9 @@ export interface AirflowConnectionObject {
      *
      * Choose how to authenticate with SAP SuccessFactors OData API.
      *
+     * Authentication to the InterSystems IRIS superserver. Basic authentication (username and
+     * password) is the only option.
+     *
      * Choose between Dremio Cloud (SaaS) or Dremio Software (self-hosted) authentication.
      *
      * Credential the service principal uses to obtain Microsoft Entra ID access tokens for the
@@ -1237,6 +1252,9 @@ export interface AirflowConnectionObject {
     /**
      * The Amazon QuickSight namespace that contains the dashboard IDs in this request ( To be
      * provided when identityType is `ANONYMOUS` )
+     *
+     * IRIS Namespace to connect to. One service connects to exactly one Namespace, and it
+     * becomes the Database name in OpenMetadata.
      */
     namespace?:    string;
     certificates?: QlikCertificatesBy;
@@ -3130,6 +3148,9 @@ export enum AuthProvider {
  *
  * Choose the ClickZetta authentication configuration.
  *
+ * Authentication to the InterSystems IRIS superserver. Basic authentication (username and
+ * password) is the only option.
+ *
  * Choose Auth Config Type.
  *
  * Choose between different authentication types for Databricks.
@@ -3742,6 +3763,10 @@ export enum CloudRegion {
  *
  * SSL/TLS certificate configuration for client authentication. Provide CA certificate,
  * client certificate, and private key for mutual TLS authentication.
+ *
+ * TLS to the InterSystems IRIS superserver. A CA certificate makes the connector verify the
+ * server's chain and host name; add a client certificate and key for client authentication.
+ * Leave empty to connect without TLS.
  *
  * The CA certificate that signed the certificate of the Dremio server. Used when Verify SSL
  * is 'validate'.
@@ -4725,6 +4750,10 @@ export enum SupersetConnectionScheme {
  * SSL/TLS certificate configuration for client authentication. Provide CA certificate,
  * client certificate, and private key for mutual TLS authentication.
  *
+ * TLS to the InterSystems IRIS superserver. A CA certificate makes the connector verify the
+ * server's chain and host name; add a client certificate and key for client authentication.
+ * Leave empty to connect without TLS.
+ *
  * The CA certificate that signed the certificate of the Dremio server. Used when Verify SSL
  * is 'validate'.
  *
@@ -5543,6 +5572,7 @@ export enum AirflowConnectionScheme {
     Impala = "impala",
     Impala4 = "impala4",
     Informix = "informix",
+    Iris = "iris",
     Mongodb = "mongodb",
     MongodbSrv = "mongodb+srv",
     MssqlPymssql = "mssql+pymssql",
@@ -5690,6 +5720,10 @@ export enum SpaceType {
  *
  * SSL/TLS certificate configuration for client authentication. Provide CA certificate,
  * client certificate, and private key for mutual TLS authentication.
+ *
+ * TLS to the InterSystems IRIS superserver. A CA certificate makes the connector verify the
+ * server's chain and host name; add a client certificate and key for client authentication.
+ * Leave empty to connect without TLS.
  *
  * The CA certificate that signed the certificate of the Dremio server. Used when Verify SSL
  * is 'validate'.
@@ -5980,6 +6014,7 @@ export enum AirflowConnectionType {
     Impala = "Impala",
     Informix = "Informix",
     Iomete = "Iomete",
+    Iris = "Iris",
     Kafka = "Kafka",
     KafkaConnect = "KafkaConnect",
     Kinesis = "Kinesis",

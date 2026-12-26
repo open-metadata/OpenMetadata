@@ -48,6 +48,7 @@ import greenplum from '../assets/img/service-icon-greenplum.webp';
 import hive from '../assets/img/service-icon-hive.webp';
 import ibmdb2 from '../assets/img/service-icon-ibmdb2.webp';
 import impala from '../assets/img/service-icon-impala.webp';
+import iris from '../assets/img/service-icon-iris.svg';
 import iomete from '../assets/img/service-icon-iomete.webp';
 import openMetadataLogo from '../assets/img/service-icon-logo-monogram-omd.webp';
 import mariadb from '../assets/img/service-icon-mariadb.webp';
@@ -156,6 +157,7 @@ const SERVICE_ICON_LOADERS: Record<string, string> = {
   bigtable: bigtable,
   hive: hive,
   impala: impala,
+  iris: iris,
   postgres: postgres,
   oracle: oracle,
   snowflake: snowflake,

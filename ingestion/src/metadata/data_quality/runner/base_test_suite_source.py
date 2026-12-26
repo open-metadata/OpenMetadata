@@ -47,7 +47,7 @@ from metadata.sampler.config import (
 from metadata.sampler.models import SampleConfig
 from metadata.sampler.partition import get_partition_details
 from metadata.sampler.sampler_config import DatabaseSamplerConfig
-from metadata.sampler.sampler_interface import SamplerInterface  # noqa: TC001
+from metadata.sampler.sampler_interface import SamplerInterface
 from metadata.utils.bigquery_utils import copy_service_config
 from metadata.utils.constants import SAMPLE_DATA_DEFAULT_COUNT
 from metadata.utils.logger import test_suite_logger
@@ -113,6 +113,13 @@ class BaseTestSuiteRunner:
 
         return config_copy  # noqa: RET504
 
+    def _get_sampler_class(self) -> type[SamplerInterface]:
+        return import_sampler_class(
+            ServiceType.Database,
+            source_type=self._interface_type,
+            source_config_type=self.service_conn_config.type.value,
+        )
+
     def create_data_quality_interface(self) -> TestSuiteInterface:
         """Create data quality interface
 
@@ -125,11 +132,7 @@ class BaseTestSuiteRunner:
             source_type=self._interface_type,
             source_config_type=self.service_conn_config.type.value,
         )
-        sampler_class = import_sampler_class(
-            ServiceType.Database,
-            source_type=self._interface_type,
-            source_config_type=self.service_conn_config.type.value,
-        )
+        sampler_class = self._get_sampler_class()
         default_sample_config = SampleConfig(
             profileSampleConfig=self.source_config.profileSampleConfig
             if self.source_config.profileSampleConfig
@@ -170,6 +173,10 @@ class BaseTestSuiteRunner:
             sample_data_config=self._get_sample_data_config(),
         )
         return self.interface
+
+    def is_skippable_sampling_error(self, exc: Exception) -> bool:
+        """Ask the sampler class that `create_data_quality_interface` would use whether `exc` is a skip of the table."""
+        return self._get_sampler_class().is_skippable_sampling_error(exc)
 
     def _get_sample_data_config(self) -> SampleDataIngestionConfig | None:
         """Fetch the global sample data ingestion config from the profiler settings."""
