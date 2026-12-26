@@ -303,6 +303,7 @@ export const useArticleReviews = (
         return;
       }
       const ids = changes.map(({ id }) => id);
+      const placesBefore = acceptedPlaces.copy(ids);
       const replaced = replaceText(editor, changes);
       changes.forEach((change) =>
         acceptedPlaces.add(change.id, {
@@ -322,7 +323,7 @@ export const useArticleReviews = (
 
           return result.draft;
         },
-        replaced.revert
+        () => acceptedPlaces.putBack(placesBefore, replaced.revert())
       );
       replaced.keep();
     },
@@ -437,13 +438,15 @@ export const useArticleReviews = (
     [acceptedPlaces, decideWithText, editor, t]
   );
 
+  /** False when it was refused, so that it can be tried again. */
   const undo = useCallback(
-    async (decided: InlineReview[]) => {
+    async (decided: InlineReview[]): Promise<boolean> => {
       const [accepted, others] = partition(
         decided,
         ({ status }) => status === Status.Accepted
       );
       const otherIds = others.map(({ id }) => id);
+      let isStored = false;
       try {
         const undone = await undoAccepted(accepted);
         if (otherIds.length > 0) {
@@ -453,9 +456,12 @@ export const useArticleReviews = (
         setDecidedIds((previous) => difference(previous, undone));
         setSelectedId(undefined);
         decisions.remove(undone);
+        isStored = true;
       } catch (error) {
         void showRefusal(error);
       }
+
+      return isStored;
     },
     [decide, decisions, showRefusal, undoAccepted]
   );
@@ -464,7 +470,9 @@ export const useArticleReviews = (
   const undoLastDecision = useCallback((): boolean => {
     const ids = decisions.takeLast();
     if (ids) {
-      void undo(reviews.filter(({ id }) => ids.includes(id)));
+      void undo(reviews.filter(({ id }) => ids.includes(id))).then(
+        (isStored) => !isStored && decisions.add(ids)
+      );
     }
 
     return Boolean(ids);

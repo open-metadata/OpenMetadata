@@ -37,6 +37,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import javax.imageio.ImageIO;
@@ -58,12 +59,14 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.auth.JwtAuthProvider;
+import org.openmetadata.it.util.EntityRulesUtil;
 import org.openmetadata.it.util.TestLane;
 import org.openmetadata.schema.api.data.ContextFilePassage;
 import org.openmetadata.schema.api.data.ContextFilePassages;
 import org.openmetadata.schema.api.data.CreateContextFile;
 import org.openmetadata.schema.api.data.CreateFolder;
 import org.openmetadata.schema.api.domains.CreateDomain;
+import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.context.MemoryShareConfig;
 import org.openmetadata.schema.entity.context.MemoryVisibility;
 import org.openmetadata.schema.entity.data.ContextFile;
@@ -100,6 +103,7 @@ class DriveFileUploadIT {
 
   private static final String S3_BUCKET = "test-bucket";
   private static final long TOKEN_TTL_SECONDS = 3600;
+  private static final String MAIL_DOMAIN = "@test.openmetadata.org";
   private static final String FILE_PATH = "v1/contextCenter/drive/files";
   private static final Duration EXTRACTION_TIMEOUT = Duration.ofSeconds(60);
   private static final Duration SEARCH_VISIBLE_TIMEOUT = Duration.ofSeconds(60);
@@ -741,6 +745,85 @@ class DriveFileUploadIT {
         rest.getById("v1/contextCenter/drive/files", file.getId(), "domains", ContextFile.class);
     assertEquals(
         List.of(domain.getId()), fetched.getDomains().stream().map(d -> d.getId()).toList());
+  }
+
+  /** The rule against several domains is switched off, which this serial class may do. */
+  @Test
+  void aMemberOfOneOfAFoldersDomainsUploadsIntoIt(TestNamespace ns) throws Exception {
+    Domain finance = createDomain(ns, "finance");
+    Domain retail = createDomain(ns, "retail");
+    Domain other = createDomain(ns, "other");
+    byte[] content = readFixture("/drive/sample-report.pdf");
+    boolean ruleWasEnabled = EntityRulesUtil.isMultiDomainRuleEnabled(SdkClients.adminClient());
+    EntityRulesUtil.toggleMultiDomainRule(SdkClients.adminClient(), false);
+    try {
+      Folder folder =
+          RestClient.admin()
+              .create(
+                  "v1/contextCenter/drive/folders",
+                  new CreateFolder()
+                      .withName(ns.prefix("shared"))
+                      .withDomains(
+                          List.of(finance.getFullyQualifiedName(), retail.getFullyQualifiedName())),
+                  Folder.class);
+
+      try (Response member = uploadAs(domainMember(ns, "member", finance), content, folder);
+          Response stranger = uploadAs(domainMember(ns, "stranger", other), content, folder)) {
+        String body = member.readEntity(String.class);
+        assertEquals(CREATED.getStatusCode(), member.getStatus(), body);
+        assertEquals(Response.Status.FORBIDDEN.getStatusCode(), stranger.getStatus());
+      }
+    } finally {
+      EntityRulesUtil.toggleMultiDomainRule(SdkClients.adminClient(), ruleWasEnabled);
+    }
+  }
+
+  private static Domain createDomain(TestNamespace ns, String name) throws HttpResponseException {
+    return RestClient.admin()
+        .create(
+            "v1/domains",
+            new CreateDomain()
+                .withName(ns.prefix(name))
+                .withDomainType(CreateDomain.DomainType.AGGREGATE)
+                .withDescription("upload target"),
+            Domain.class);
+  }
+
+  /** The name of a new user who may only touch what is in {@code domain}. */
+  private static String domainMember(TestNamespace ns, String name, Domain domain) {
+    String userName = ns.shortPrefix(name);
+    SdkClients.adminClient()
+        .users()
+        .create(
+            new CreateUser()
+                .withName(userName)
+                .withEmail(userName + MAIL_DOMAIN)
+                .withRoles(
+                    Stream.of("DomainOnlyAccessRole", "DataSteward")
+                        .map(role -> SdkClients.adminClient().roles().getByName(role).getId())
+                        .toList())
+                .withDomains(List.of(domain.getFullyQualifiedName())));
+    return userName;
+  }
+
+  private static Response uploadAs(String user, byte[] content, Folder folder) throws IOException {
+    try (FormDataMultiPart form = new FormDataMultiPart()) {
+      form.field("folder", folder.getFullyQualifiedName());
+      form.bodyPart(
+          new StreamDataBodyPart(
+              "file",
+              new ByteArrayInputStream(content),
+              UUID.randomUUID() + ".pdf",
+              MediaType.APPLICATION_OCTET_STREAM_TYPE));
+      return uploadTarget
+          .request()
+          .header(
+              "Authorization",
+              "Bearer "
+                  + JwtAuthProvider.tokenFor(
+                      user, user + MAIL_DOMAIN, new String[] {}, TOKEN_TTL_SECONDS))
+          .post(Entity.entity(form, form.getMediaType()));
+    }
   }
 
   @Test

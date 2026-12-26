@@ -71,8 +71,8 @@ export interface ReviewsServer {
   holdCreates: () => () => void;
   /** Answers every new comment and suggestion with this status. */
   refuseCreates: (status: number) => void;
-  /** Answers decisions the way the server does when the text changed in the meantime. */
-  refuseDecisions: () => void;
+  /** Answers decisions as when the text changed in the meantime, or with `status`, until called. */
+  refuseDecisions: (status?: number) => () => void;
   /** Rejects one as another person would, without this page knowing; deciding it again is refused. */
   rejectElsewhere: (id: string) => void;
 }
@@ -90,7 +90,7 @@ export const serveInlineReviews = (
   let isOffline = false;
   let failure = Promise.resolve();
   let storing = Promise.resolve();
-  let isRefusing = false;
+  let decisionRefusal: number | undefined;
   let createRefusal: number | undefined;
   let decidedElsewhere: string | undefined;
   let failedCount = 0;
@@ -170,10 +170,13 @@ export const serveInlineReviews = (
       return HttpResponse.json(reviews.find(({ id }) => id === params.id));
     }),
     http.put(`${path}/decisions`, async ({ request }) => {
-      if (isRefusing) {
+      if (decisionRefusal) {
         failedCount += 1;
 
-        return HttpResponse.json({ code: 412 }, { status: 412 });
+        return HttpResponse.json(
+          { code: decisionRefusal, message: 'Not stored' },
+          { status: decisionRefusal }
+        );
       }
       const decision = (await request.json()) as DecideInlineReviews;
       const isDecided = reviews.some(
@@ -237,8 +240,12 @@ export const serveInlineReviews = (
         review.id === id ? { ...review, status: Status.Rejected } : review
       );
     },
-    refuseDecisions: () => {
-      isRefusing = true;
+    refuseDecisions: (status = 412) => {
+      decisionRefusal = status;
+
+      return () => {
+        decisionRefusal = undefined;
+      };
     },
   };
 };

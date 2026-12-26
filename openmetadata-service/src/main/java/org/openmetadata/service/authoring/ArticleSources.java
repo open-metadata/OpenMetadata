@@ -28,6 +28,7 @@ import org.openmetadata.schema.search.SearchRequest;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.sdk.exception.SearchException;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.security.DefaultAuthorizer;
@@ -59,7 +60,7 @@ public record ArticleSources(ViewPermissionFilter filter) {
     if (!words.isEmpty()) {
       try {
         found = visible(reader, search(words, reader));
-      } catch (IOException unavailable) {
+      } catch (IOException | SearchException unavailable) {
         LOG.warn("An article is drafted without sources: {}", unavailable.getMessage());
       }
     }

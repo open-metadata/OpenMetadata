@@ -31,8 +31,14 @@ import org.openmetadata.service.security.ViewPermissionFilter;
 
 /** An article as agents read it: its published text, without drafts, comments or suggestions. */
 public record ArticleMarkdownService(ViewPermissionFilter filter) {
-  /** A value YAML reads as the same text without quotes. */
-  private static final Pattern PLAIN = Pattern.compile("[\\w(][\\w ().,/&'-]*");
+  /**
+   * Text that YAML reads as it is without quotes, in a list too. A number, or a word such as {@code
+   * no} or {@code null}, would be read as a value.
+   */
+  private static final Pattern PLAIN =
+      Pattern.compile(
+          "(?!(?:true|false|yes|no|on|off|y|n|null)$)[a-z_(][\\w ()./&'-]*",
+          Pattern.CASE_INSENSITIVE);
 
   /** {@code article} holds only the owners and data assets the reader may see. */
   public String write(SecurityContext reader, Page article) {

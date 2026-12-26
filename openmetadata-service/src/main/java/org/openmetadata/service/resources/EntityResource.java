@@ -1606,12 +1606,26 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
   }
 
   public Response create(UriInfo uriInfo, SecurityContext securityContext, T entity) {
+    authorizeCreate(securityContext, entity);
+    return createAuthorized(uriInfo, securityContext, entity);
+  }
+
+  /**
+   * {@code entity} must be as the request describes it: once the repository has prepared it, it can
+   * hold domains of its container, which the caller did not ask for.
+   */
+  protected final void authorizeCreate(SecurityContext securityContext, T entity) {
     OperationContext operationContext = new OperationContext(entityType, CREATE);
     CreateResourceContext<T> createResourceContext =
         new CreateResourceContext<>(entityType, entity);
     limits.enforceLimits(securityContext, createResourceContext, operationContext);
     authorizer.authorize(securityContext, operationContext, createResourceContext);
     authorizeCreateOrUpdate(securityContext, entity, null);
+  }
+
+  /** Stores what {@link #authorizeCreate} has allowed. */
+  protected final Response createAuthorized(
+      UriInfo uriInfo, SecurityContext securityContext, T entity) {
     String impersonatedBy = ImpersonationContext.getImpersonatedBy();
     T createdEntity =
         addHref(

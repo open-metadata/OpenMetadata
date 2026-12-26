@@ -633,6 +633,7 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
       file.setOwners(
           List.of(Entity.getEntityReferenceByName(Entity.USER, user, Include.NON_DELETED)));
     }
+    authorizeCreate(securityContext, file);
     // prepareInternal validates the name (incl. archived namesakes) before we stream to storage,
     // so a duplicate upload fails fast without a wasted object-store write.
     repository.prepareInternal(file, false);
@@ -662,7 +663,7 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
         repository.getAssetRepository().create(asset);
         assetPersisted = true;
 
-        Response createResponse = create(uriInfo, securityContext, file);
+        Response createResponse = createAuthorized(uriInfo, securityContext, file);
         createdFile = (ContextFile) createResponse.getEntity();
 
         repository
