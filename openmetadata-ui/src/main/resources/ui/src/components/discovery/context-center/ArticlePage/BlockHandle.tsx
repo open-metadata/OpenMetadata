@@ -26,6 +26,7 @@ import classNames from 'classnames';
 import { FC, RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ARTICLE_STYLES, BLOCK_MENU_STYLES } from './ArticlePage.styles';
+import { ComposeKind } from './ArticlePage.types';
 import { TURN_INTO } from './blocks.constants';
 import {
   addBlockBelow,
@@ -40,11 +41,10 @@ import {
   moveBlock,
   turnInto,
 } from './blocks.utils';
-import { ComposeKind } from './ArticlePage.types';
 import { TextRange } from './reviewAnchor.utils';
-import { useReviewAgent } from './useReviewAgent';
 import { useActionsMenu } from './useActionsMenu';
 import { useBlockHandle } from './useBlockHandle';
+import { useReviewAgent } from './useReviewAgent';
 
 interface BlockHandleProps {
   editor: Editor;

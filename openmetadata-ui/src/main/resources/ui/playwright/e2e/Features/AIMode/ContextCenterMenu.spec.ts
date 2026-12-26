@@ -21,8 +21,8 @@
 
 import { DOMAIN_TAGS } from '../../../constant/config';
 import { expect, test } from '../../../support/fixtures/userPages';
-import { getDefaultAdminAPIContext, uuid } from '../../../utils/common';
 import { okJson } from '../../../utils/apiResponse';
+import { getDefaultAdminAPIContext, uuid } from '../../../utils/common';
 import { deleteArticleByFqn } from '../../../utils/ContextCenterUtil';
 import { waitForSearchIndexed } from '../../../utils/polling';
 import { enableAiAppMode } from '../../Utils/appMode';

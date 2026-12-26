@@ -11,8 +11,8 @@
  *  limitations under the License.
  */
 
-import { useQuery } from '@tanstack/react-query';
 import { ArticleDuplicate } from '@openmetadata/ui-core-components/icons';
+import { useQuery } from '@tanstack/react-query';
 import type { Editor } from '@tiptap/core';
 import { AxiosError } from 'axios';
 import { FC, useState } from 'react';

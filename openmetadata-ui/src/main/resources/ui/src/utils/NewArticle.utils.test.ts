@@ -11,15 +11,15 @@
  *  limitations under the License.
  */
 
+import { createLocalTextStore } from '../components/discovery/context-center/ArticlePage/localTextStore.utils';
 import { LabelType, State, TagSource } from '../generated/type/tagLabel';
+import { useApplicationStore } from '../hooks/useApplicationStore';
+import { useArticleDraftStore } from '../hooks/useArticleDraftStore';
+import { useContextCenterMenuStore } from '../hooks/useContextCenterMenuStore';
 import {
   KnowledgePage,
   PageType,
 } from '../interface/knowledge-center.interface';
-import { createLocalTextStore } from '../components/discovery/context-center/ArticlePage/localTextStore.utils';
-import { useApplicationStore } from '../hooks/useApplicationStore';
-import { useArticleDraftStore } from '../hooks/useArticleDraftStore';
-import { useContextCenterMenuStore } from '../hooks/useContextCenterMenuStore';
 import { getContentDraft } from '../rest/contentDraftAPI';
 import { getInlineReviews } from '../rest/inlineReviewAPI';
 import {

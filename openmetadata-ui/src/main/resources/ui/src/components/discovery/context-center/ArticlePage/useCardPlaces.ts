@@ -14,7 +14,7 @@
 import type { Editor } from '@tiptap/core';
 import { RefObject, useCallback, useLayoutEffect, useState } from 'react';
 import { TextRange } from './reviewAnchor.utils';
-import { PlacedCards, placeCards } from './reviewCards.utils';
+import { placeCards, PlacedCards } from './reviewCards.utils';
 import { reviewMarksKey } from './reviewMarks';
 
 /** The card of the comment or suggestion being written. */

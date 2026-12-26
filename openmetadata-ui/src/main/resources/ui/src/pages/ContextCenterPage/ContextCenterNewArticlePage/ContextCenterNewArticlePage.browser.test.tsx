@@ -37,8 +37,8 @@ import {
 } from '../../../test/browser/fixtures/personas';
 import { EMPTY_LIST, worker } from '../../../test/browser/msw';
 import { networkIdle } from '../../../test/browser/network';
-import { withToasts } from '../../../test/browser/session';
 import { renderAiApp } from '../../../test/browser/renderWithApp';
+import { withToasts } from '../../../test/browser/session';
 import { scaled, suiteTimeout } from '../../../test/browser/timeouts';
 
 const NEW_ARTICLE_URL = '/context-center/new-article';

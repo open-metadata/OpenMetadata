@@ -10,8 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { FC, useMemo } from 'react';
 import { Schema } from '@tiptap/pm/model';
+import { FC, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { HISTORY_STYLES } from './ArticlePage.styles';
 import { compareDocuments } from './documentDiff.utils';

@@ -13,8 +13,8 @@
 
 import { FC, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Anchor, Kind } from '../../../../generated/entity/feed/inlineReview';
 import { CreateInlineReview } from '../../../../generated/api/feed/createInlineReview';
+import { Anchor, Kind } from '../../../../generated/entity/feed/inlineReview';
 import { useApplicationStore } from '../../../../hooks/useApplicationStore';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import {
@@ -23,8 +23,8 @@ import {
   REVIEW_STYLES,
 } from './ArticlePage.styles';
 import { ComposeKind } from './ArticlePage.types';
-import ReviewAvatar from './ReviewAvatar';
 import { isOnWholeArticle } from './reviewAnchor.utils';
+import ReviewAvatar from './ReviewAvatar';
 import { useReviewAgent } from './useReviewAgent';
 
 interface ComposerWords {

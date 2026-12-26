@@ -11,7 +11,6 @@
  *  limitations under the License.
  */
 
-import { getEncodedFqn } from '../../../../utils/StringUtils';
 import { AxiosError } from 'axios';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { EntityType } from '../../../../enums/entity.enum';
@@ -23,6 +22,7 @@ import {
   saveContentDraft,
 } from '../../../../rest/contentDraftAPI';
 import { getKnowledgePageByFqn } from '../../../../rest/knowledgeCenterAPI';
+import { getEncodedFqn } from '../../../../utils/StringUtils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
 import { DraftServer, DraftSnapshot } from './draftSync.types';
 import { DraftSync } from './draftSync.utils';

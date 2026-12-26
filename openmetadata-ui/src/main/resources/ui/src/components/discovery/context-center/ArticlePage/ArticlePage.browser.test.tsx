@@ -22,9 +22,9 @@ import { Kind, Status } from '../../../../generated/entity/feed/inlineReview';
 import { Operation } from '../../../../generated/entity/policies/policy';
 import {
   articleBody,
-  clickTwice,
   articleMode,
   AUTOSAVE_WAIT,
+  clickTwice,
   goToArticle,
   moveCursor,
   openArticle,

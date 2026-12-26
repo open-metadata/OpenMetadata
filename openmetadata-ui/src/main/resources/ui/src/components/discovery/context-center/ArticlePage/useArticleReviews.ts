@@ -47,7 +47,6 @@ import {
   TextRange,
 } from './reviewAnchor.utils';
 import { reviewMarksKey } from './reviewMarks';
-import { AcceptedPlace, useAcceptedPlaces } from './useAcceptedPlaces';
 import { getNextSuggestion, getSuggestionsInOrder } from './reviewOrder.utils';
 import {
   addsBlocks,
@@ -55,6 +54,7 @@ import {
   getBlocksPlace,
   readBlocks,
 } from './suggestedBlocks.utils';
+import { AcceptedPlace, useAcceptedPlaces } from './useAcceptedPlaces';
 import { useDecisionHistory } from './useDecisionHistory';
 import { usePendingIds } from './usePendingIds';
 

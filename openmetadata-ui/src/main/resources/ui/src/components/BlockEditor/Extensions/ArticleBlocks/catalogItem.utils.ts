@@ -11,14 +11,14 @@
  *  limitations under the License.
  */
 
-import { EntityStatus } from '../../../../generated/entity/data/page';
 import { AxiosError } from 'axios';
 import { TFunction } from 'i18next';
 import { uniqBy } from 'lodash';
 import { EntityType } from '../../../../enums/entity.enum';
+import { EntityStatus } from '../../../../generated/entity/data/page';
+import { EntityReference } from '../../../../generated/entity/type';
 import { TestSuite } from '../../../../generated/tests/testCase';
 import { AssetCertification } from '../../../../generated/type/assetCertification';
-import { EntityReference } from '../../../../generated/entity/type';
 import { TagLabel } from '../../../../generated/type/tagLabel';
 import {
   EdgeDetails,

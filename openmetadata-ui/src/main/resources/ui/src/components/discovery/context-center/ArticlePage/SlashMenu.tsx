@@ -23,7 +23,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ARTICLE_STYLES, BLOCK_MENU_STYLES } from './ArticlePage.styles';
-import { BLOCK_MENU, BlockMenuItem } from './blocks.constants';
+import { BlockMenuItem, BLOCK_MENU } from './blocks.constants';
 import { getSlashCommand, insertBlock } from './blocks.utils';
 
 interface SlashMenuProps {

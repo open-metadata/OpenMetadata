@@ -30,8 +30,8 @@ import {
   servePickers,
   setSelected,
 } from '../../../test/browser/entity-matrix/entityMatrix';
-import { DATA_PRODUCTS, DOMAINS } from '../../../test/browser/fixtures/domains';
 import { serveNoContentDrafts } from '../../../test/browser/fixtures/contentDrafts';
+import { DATA_PRODUCTS, DOMAINS } from '../../../test/browser/fixtures/domains';
 import {
   makeArticle,
   makeFolderPage,

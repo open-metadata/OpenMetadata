@@ -19,12 +19,12 @@ import { KnowledgePage } from '../../../../interface/knowledge-center.interface'
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import withSuspenseFallback from '../../../AppRouter/withSuspenseFallback';
 import ArchivedNote from './ArchivedNote';
+import { ArticleChange, ArticleSocialActions } from './ArticlePage.types';
 import {
   formatVersion,
   getDataAssets,
   hasWrittenText,
 } from './ArticlePage.utils';
-import { ArticleChange, ArticleSocialActions } from './ArticlePage.types';
 import ArticleSocial from './ArticleSocial';
 import ArticleStatus from './ArticleStatus';
 import ArticleStatusLine from './ArticleStatusLine';

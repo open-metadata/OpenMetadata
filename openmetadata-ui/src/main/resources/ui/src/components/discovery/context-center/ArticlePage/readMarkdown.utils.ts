@@ -16,9 +16,9 @@ import { escape } from 'lodash';
 import { Marked, RendererExtension, Token, Tokens } from 'marked';
 import { EntityType } from '../../../../enums/entity.enum';
 import {
-  CATALOG_KINDS,
   CatalogItemKey,
   CatalogKind,
+  CATALOG_KINDS,
 } from '../../../BlockEditor/Extensions/ArticleBlocks/catalogItem.types';
 import {
   getItemType,

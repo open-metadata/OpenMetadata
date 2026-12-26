@@ -11,7 +11,6 @@
  *  limitations under the License.
  */
 
-import { useQueryClient } from '@tanstack/react-query';
 import {
   Box,
   Button,
@@ -30,6 +29,7 @@ import {
   Stars01,
   UploadCloud01,
 } from '@openmetadata/ui-core-components/icons';
+import { useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
 import { FC, useCallback, useEffect, useMemo, useState } from 'react';
