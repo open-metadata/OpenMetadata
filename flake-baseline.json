@@ -1,14 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-25T03:20:20Z",
+  "generatedAt": "2026-12-26T03:20:13Z",
   "window": 10,
   "threshold": 2,
   "runs": [
-    {
-      "runId": "49702785335",
-      "sourceSha": "e4b5d9ab65f3ce01f8925add64736b3d60719d7a",
-      "recordedAt": "2026-12-16T03:06:43Z"
-    },
     {
       "runId": "49960493957",
       "sourceSha": "3c3778d2633aec82c56c40b5f5c0d26895ef1fae",
@@ -53,6 +48,11 @@
       "runId": "51710442179",
       "sourceSha": "a07acbd7137554695a67249989347ca1e83f0d40",
       "recordedAt": "2026-12-25T03:20:20Z"
+    },
+    {
+      "runId": "51884761712",
+      "sourceSha": "98652e9b5b12c87fcdf67e82eee490190160b5c0",
+      "recordedAt": "2026-12-26T03:20:13Z"
     }
   ],
   "entries": {
@@ -94,6 +94,16 @@
       "file": "Features/ContextCenterDocument.spec.ts",
       "title": "Context Center - Documents Page \u203a Folder pagination \u203a scrolling the bulk \"Move\" dropdown loads the next page and reveals the page-2 folder",
       "lastSeenSha": "14ef24471dcc0c4ad9f35005368fb5ecff81754f",
+      "hardFailure": false
+    },
+    "chromium :: Features/CuratedAssets.spec.ts :: Curated Assets Widget \u203a Complex nested groups": {
+      "observations": [
+        "51884761712"
+      ],
+      "project": "chromium",
+      "file": "Features/CuratedAssets.spec.ts",
+      "title": "Curated Assets Widget \u203a Complex nested groups",
+      "lastSeenSha": "98652e9b5b12c87fcdf67e82eee490190160b5c0",
       "hardFailure": false
     },
     "chromium :: Pages/CustomProperties.spec.ts :: Add update and delete custom properties for pipeline \u203a Create custom property and configure search for Pipeline": {
