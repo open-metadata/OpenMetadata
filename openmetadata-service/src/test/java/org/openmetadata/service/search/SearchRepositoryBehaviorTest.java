@@ -1489,18 +1489,100 @@ class SearchRepositoryBehaviorTest {
         List.of(new EntityReference().withId(testCaseId).withType(Entity.TEST_CASE)), listed);
   }
 
-  /**
-   * A replayed reviewer change hands the refresh of its test cases' chunks to the retry row the
-   * replay holds, which counts an attempt for a refresh that failed and none for one that was not
-   * run, instead of queueing the change again under that row with its attempts reset.
-   */
-  @Test
-  void aReplayedReviewerChangeReportsItsTestCaseChunkRefreshToTheHeldRow() throws Exception {
+  @ParameterizedTest
+  @ValueSource(strings = {Entity.GLOSSARY, Entity.GLOSSARY_TERM})
+  void aGlossaryOrTermReviewerChangeListsTheTermsBelowItWhenTheRefreshRuns(String entityType)
+      throws Exception {
     final ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
     setPrivateField(repository, "childChunkAccess", chunkAccess);
     vectorSearchOn(repository);
-    final UUID suiteId = UUID.randomUUID();
-    final EntityInterface<?> suite = mockEntity(Entity.TEST_SUITE, suiteId, "orders.testSuite");
+    final UUID parentId = UUID.randomUUID();
+    final UUID termId = UUID.randomUUID();
+    final EntityInterface<?> parent = mockEntity(entityType, parentId, "Finance");
+    final SearchRepository spied = spy(repository);
+    doReturn(List.of(termId.toString()))
+        .when(spied)
+        .glossaryTermIdsBelow(parentId, entityType, "", 500);
+
+    spied.refreshDependentChunkAccess(
+        entityType,
+        parent,
+        changeDescription(
+            List.of(), List.of(new FieldChange().withName(Entity.FIELD_REVIEWERS)), List.of()));
+
+    final ArgumentCaptor<ChildChunkAccessRefresh.Refresh> scheduled =
+        ArgumentCaptor.forClass(ChildChunkAccessRefresh.Refresh.class);
+    verify(chunkAccess).schedule(scheduled.capture());
+    final List<EntityReference> listed = new ArrayList<>();
+    scheduled.getValue().listings().getFirst().pages().forEachPage(500, listed::addAll);
+    assertEquals(
+        List.of(new EntityReference().withId(termId).withType(Entity.GLOSSARY_TERM)), listed);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {Entity.GLOSSARY, Entity.GLOSSARY_TERM})
+  void aHardDeletedGlossaryOrTermHasNoTermsBelowItToList(String entityType) {
+    final UUID parentId = UUID.randomUUID();
+    try (MockedStatic<Entity> entities = mockStatic(Entity.class, Mockito.CALLS_REAL_METHODS)) {
+      entities
+          .when(() -> Entity.getEntityReferenceById(entityType, parentId, Include.ALL))
+          .thenThrow(EntityNotFoundException.byMessage("gone"));
+
+      assertEquals(List.of(), repository.glossaryTermIdsBelow(parentId, entityType, "", 500));
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {Entity.GLOSSARY, Entity.GLOSSARY_TERM})
+  void aGlossaryOrTermChangeOtherThanReviewersSchedulesNoDependentRefresh(String entityType)
+      throws Exception {
+    final ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    vectorSearchOn(repository);
+
+    repository.refreshDependentChunkAccess(
+        entityType,
+        mockEntity(entityType, UUID.randomUUID(), "Finance"),
+        changeDescription(
+            List.of(),
+            List.of(
+                new FieldChange().withName(Entity.FIELD_OWNERS),
+                new FieldChange().withName(Entity.FIELD_DESCRIPTION)),
+            List.of()));
+
+    verify(chunkAccess, never()).schedule(any());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {Entity.TABLE, Entity.DOMAIN, Entity.DATA_PRODUCT})
+  void aReviewerChangeOfAnEntityWhoseChildrenDoNotInheritReviewersSchedulesNothing(
+      String entityType) throws Exception {
+    final ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    vectorSearchOn(repository);
+
+    repository.refreshDependentChunkAccess(
+        entityType,
+        mockEntity(entityType, UUID.randomUUID(), "orders"),
+        changeDescription(
+            List.of(), List.of(new FieldChange().withName(Entity.FIELD_REVIEWERS)), List.of()));
+
+    verify(chunkAccess, never()).schedule(any());
+  }
+
+  /**
+   * A replayed reviewer change hands the refresh of its dependents' chunks to the retry row the
+   * replay holds, which counts an attempt for a refresh that failed and none for one that was not
+   * run, instead of queueing the change again under that row with its attempts reset.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {Entity.TEST_SUITE, Entity.GLOSSARY, Entity.GLOSSARY_TERM})
+  void aReplayedReviewerChangeReportsItsDependentChunkRefreshToTheHeldRow(String entityType)
+      throws Exception {
+    final ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    vectorSearchOn(repository);
+    final EntityInterface<?> parent = mockEntity(entityType, UUID.randomUUID(), "parent");
     final List<String> reports = new ArrayList<>();
     final InheritedReferenceReconciler.ReplayClaim claim =
         new InheritedReferenceReconciler.ReplayClaim() {
@@ -1527,20 +1609,20 @@ class SearchRepositoryBehaviorTest {
 
     try (MockedStatic<SearchIndexRetryQueue> retryQueue = mockStatic(SearchIndexRetryQueue.class)) {
       repository.propagateEntityAfterRetry(
-          suite,
+          parent,
           changeDescription(
               List.of(), List.of(), List.of(new FieldChange().withName(Entity.FIELD_REVIEWERS))),
           claim);
       final ArgumentCaptor<ChildChunkAccessRefresh.Refresh> scheduled =
           ArgumentCaptor.forClass(ChildChunkAccessRefresh.Refresh.class);
       verify(chunkAccess, atLeastOnce()).schedule(scheduled.capture());
-      final ChildChunkAccessRefresh.Refresh testCases =
+      final ChildChunkAccessRefresh.Refresh dependents =
           scheduled.getAllValues().stream()
               .filter(refresh -> !refresh.listings().isEmpty())
               .findFirst()
               .orElseThrow();
-      testCases.requeue().run();
-      testCases.released().run();
+      dependents.requeue().run();
+      dependents.released().run();
       retryQueue.verifyNoInteractions();
     }
 

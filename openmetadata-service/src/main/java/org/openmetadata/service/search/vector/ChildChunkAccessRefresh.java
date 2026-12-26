@@ -395,7 +395,10 @@ public final class ChildChunkAccessRefresh {
         .anyMatch(name -> name != null && test.test(name));
   }
 
-  /** Whether {@code change} touches the reviewers, which a test suite's test cases inherit. */
+  /**
+   * Whether {@code change} touches the reviewers, which a test suite's test cases and the glossary
+   * terms below a glossary or term inherit.
+   */
   public static boolean changesReviewers(ChangeDescription change) {
     return changes(change, Entity.FIELD_REVIEWERS::equals);
   }
