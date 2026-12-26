@@ -33,6 +33,7 @@ import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.context.ContextMemory;
 import org.openmetadata.schema.entity.context.ContextMemorySourceType;
 import org.openmetadata.schema.entity.context.ContextMemoryStatus;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.Relationship;
@@ -56,6 +57,7 @@ import org.openmetadata.service.resources.context.ContextMemoryWriteAccess;
 import org.openmetadata.service.search.vector.ContextMemoryBodyTextContributor;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.ImpersonationContext;
+import org.openmetadata.service.security.SecurityUtil;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
@@ -746,13 +748,30 @@ public class ContextMemoryRepository extends EntityRepository<ContextMemory> {
    * standard framework path so omitting owners no longer silently replaces previously set owners.
    */
   private void setCreatorAsDefaultOwner(ContextMemory entity, boolean update) {
-    if (update || !nullOrEmpty(entity.getOwners())) {
-      return;
+    if (!update && nullOrEmpty(entity.getOwners())) {
+      EntityReference creator = creatorOf(entity.getUpdatedBy());
+      if (creator != null) {
+        entity.setOwners(List.of(creator));
+      }
     }
-    entity.setOwners(
-        List.of(
-            Entity.getEntityReferenceByName(
-                Entity.USER, entity.getUpdatedBy(), Include.NON_DELETED)));
+  }
+
+  /**
+   * The user a new memory belongs to, or null for the system writer when no user has its name:
+   * extraction writes as {@code admin}, and an install whose admin principals are SSO accounts has
+   * no such user. Any other writer must be a user. See
+   * ADR:2026-12-21-the-system-writer-needs-no-user.
+   */
+  private static EntityReference creatorOf(String writer) {
+    EntityReference creator;
+    if (SecurityUtil.sameIdentifier(writer, Entity.ADMIN_USER_NAME)) {
+      User account =
+          Entity.findEntityByNameOrNull(Entity.USER, Entity.ADMIN_USER_NAME, Include.NON_DELETED);
+      creator = account == null ? null : account.getEntityReference();
+    } else {
+      creator = Entity.getEntityReferenceByName(Entity.USER, writer, Include.NON_DELETED);
+    }
+    return creator;
   }
 
   private static void prepareLifecycle(ContextMemory memory, boolean update) {
