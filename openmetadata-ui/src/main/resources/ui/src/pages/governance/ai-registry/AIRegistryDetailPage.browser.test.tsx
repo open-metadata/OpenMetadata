@@ -18,6 +18,7 @@ import { AI_APP_MODE } from '../../../constants/appMode.constants';
 import { Operation } from '../../../generated/entity/policies/policy';
 import { TaskCategory, TaskType } from '../../../generated/entity/tasks/task';
 import { useAppModeStore } from '../../../hooks/useAppMode';
+import { DOMAINS, serveDomains } from '../../../test/browser/fixtures/domains';
 import { named } from '../../../test/browser/fixtures/entities';
 import { serveSearch } from '../../../test/browser/fixtures/paging';
 import {
@@ -42,9 +43,12 @@ it('titles an AI-mode asset once in its own header, without the Classic registry
   );
   await renderApp(`/ai-registry/aiSkill/${skill.fullyQualifiedName}`);
 
-  const assetTitle = page.getByRole('heading', { level: 1 });
+  const assetTitle = page.getByRole('heading', {
+    name: skill.displayName,
+    level: 2,
+  });
 
-  await expect.element(assetTitle).toHaveTextContent(skill.displayName);
+  await expect.element(assetTitle).toBeVisible();
   expect(assetTitle.elements()).toHaveLength(1);
   await expect
     .element(page.getByRole('heading', { name: 'AI Registry', exact: true }))
@@ -60,11 +64,14 @@ it('titles an AI-mode asset once in its own header, without the Classic registry
     .element(page.getByRole('tab', { name: 'Skill Definition' }))
     .toBeVisible();
 
-  for (const name of ['Description', 'Data Products']) {
-    await expect
-      .element(page.getByRole('heading', { level: 2, name, exact: true }))
-      .toBeVisible();
-  }
+  await expect
+    .element(
+      page.getByRole('heading', { level: 2, name: 'Description', exact: true })
+    )
+    .toBeVisible();
+  await expect
+    .element(page.getByTestId('KnowledgePanel.DataProducts'))
+    .toHaveTextContent('Data Products');
 
   const searchLabel = 'Search AI assets, skills, agents, models…';
   await page.getByRole('button', { name: searchLabel }).click();
@@ -155,7 +162,7 @@ it('opens a discoverable skill after a wildcard 403 without exposing its package
     .element(page.getByRole('heading', { name: skill.displayName }))
     .toBeVisible();
   await expect
-    .element(page.getByRole('link', { name: table.fullyQualifiedName }))
+    .element(page.getByRole('link', { name: table.displayName }))
     .toBeVisible();
   await expect
     .element(page.getByRole('link', { name: agent.displayName }))
@@ -373,8 +380,13 @@ it('keeps permitted catalog edits available without opening the masked skill pac
   await page.getByRole('button', { name: 'Actions', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
   const dialog = page.getByRole('dialog');
+
+  await expect
+    .element(dialog.getByRole('button', { name: /Asset Type/i }))
+    .toHaveTextContent(/AI Skill/);
+
   await dialog
-    .getByRole('textbox', { name: 'Display Name' })
+    .getByRole('textbox', { name: 'Name', exact: true })
     .fill('Seasonal forecast');
   await dialog.getByRole('button', { name: 'Continue' }).click();
 
@@ -386,7 +398,7 @@ it('keeps permitted catalog edits available without opening the masked skill pac
   await dialog.getByRole('button', { name: 'Save', exact: true }).click();
 
   await expect
-    .element(page.getByRole('heading', { name: 'Seasonal forecast', level: 1 }))
+    .element(page.getByRole('heading', { name: 'Seasonal forecast', level: 2 }))
     .toBeVisible();
   expect(writes).toEqual([
     [{ op: 'replace', path: '/displayName', value: 'Seasonal forecast' }],
@@ -499,9 +511,7 @@ it('shows only the skill relationships returned for the reader and selected revi
   await expect
     .element(page.getByText('release-2', { exact: true }))
     .toBeVisible();
-  await expect
-    .element(page.getByText(/2 files · entry SKILL.md/i))
-    .toBeVisible();
+  await expect.element(page.getByText(/2 files · SKILL.md/i)).toBeVisible();
 
   await page.getByRole('tab', { name: /^Files/i }).click();
 
@@ -650,16 +660,23 @@ it('opens the selected run’s data and checks, performance and current contract
 
   await userEvent.keyboard('{Escape}');
 
-  await expect
-    .element(page.getByRole('link', { name: 'first-orders' }))
-    .toBeVisible();
-
-  await page.getByRole('button', { name: 'second', exact: true }).click();
-
+  // Newest run first, so the later "second" run opens on arrival.
   await expect
     .element(page.getByRole('link', { name: 'second-orders' }))
-    .toHaveAttribute('href', '/table/sales.second-orders');
-  await expect.element(page.getByText('second audit')).toBeVisible();
+    .toBeVisible();
+
+  await page.getByRole('option', { name: /first/ }).click();
+
+  await expect
+    .element(page.getByRole('link', { name: 'first-orders' }))
+    .toHaveAttribute('href', '/table/sales.first-orders');
+  await expect.element(page.getByText('first audit')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Previous run' }).click();
+
+  await expect
+    .element(page.getByRole('option', { name: /second/ }))
+    .toHaveAttribute('aria-selected', 'true');
 
   await page.getByRole('tab', { name: 'Performance' }).click();
 
@@ -741,4 +758,87 @@ it('follows a skill and soft deletes it only after confirmation', async () => {
   await expect
     .element(page.getByTestId('__location'))
     .toHaveTextContent(/^\/ai-registry$/);
+});
+
+it('adds a domain from the header picker with one versioned patch', async () => {
+  const skill = {
+    ...named('forecast', 1),
+    fullyQualifiedName: 'forecast',
+    instructions: 'Use the warehouse.',
+    version: 1.2,
+  };
+  let saved: Record<string, unknown> = skill;
+  const writes: Array<{ version: string | null; body: unknown }> = [];
+  serveDomains();
+  worker.use(
+    http.get('/api/v1/aiSkills/name/:fqn', () => HttpResponse.json(saved)),
+    http.patch('/api/v1/aiSkills/:id', async ({ request }) => {
+      writes.push({
+        version: request.headers.get('If-Match'),
+        body: await request.json(),
+      });
+      saved = { ...skill, domains: [DOMAINS[0]], version: 1.3 };
+
+      return HttpResponse.json(saved);
+    })
+  );
+  await renderApp('/ai-registry/aiSkill/forecast');
+  await page.getByRole('button', { name: 'Add Domains' }).click();
+  await page.getByText(DOMAINS[0].displayName ?? '').click();
+  await page.getByRole('button', { name: /^Apply/ }).click();
+
+  await expect
+    .element(
+      page
+        .getByTestId('header-property-domains')
+        .getByText(DOMAINS[0].displayName ?? '')
+    )
+    .toBeVisible();
+  expect(writes).toHaveLength(1);
+  expect(writes[0].version).toBe('W/"1.2"');
+  expect(writes[0].body).toEqual([
+    {
+      op: 'add',
+      path: '/domains',
+      value: [
+        expect.objectContaining({
+          id: DOMAINS[0].id,
+          type: 'domain',
+          fullyQualifiedName: DOMAINS[0].fullyQualifiedName,
+        }),
+      ],
+    },
+  ]);
+});
+
+it('lists an MCP server’s tools with their category, risk and calls', async () => {
+  const server = {
+    ...named('tickets', 1),
+    serverType: 'Custom',
+    tools: [
+      {
+        name: 'classify_ticket',
+        displayName: 'Classify ticket',
+        description: 'Sorts a support ticket by topic.',
+        toolCategory: 'DataOperation',
+        riskLevel: 'High',
+        usageCount: 1812,
+      },
+      { name: 'draft_reply' },
+    ],
+  };
+  worker.use(
+    http.get('/api/v1/mcpServers/name/:fqn', () => HttpResponse.json(server))
+  );
+  await renderApp('/ai-registry/mcpServer/tickets/tools');
+  const tools = page.getByRole('grid', { name: 'Tools' });
+  const classify = tools.getByRole('row', { name: /Classify ticket/ });
+
+  await expect.element(classify).toHaveTextContent('Sorts a support ticket');
+  await expect.element(classify).toHaveTextContent('Data');
+  await expect.element(classify).toHaveTextContent('High');
+  await expect.element(classify).toHaveTextContent('1,812');
+  await expect
+    .element(tools.getByRole('row', { name: /draft_reply/ }))
+    .toHaveTextContent('—');
 });

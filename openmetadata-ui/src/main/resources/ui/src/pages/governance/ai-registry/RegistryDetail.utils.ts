@@ -11,13 +11,18 @@
  *  limitations under the License.
  */
 
-import type { AISkill } from '../../../generated/entity/ai/aiSkill';
+import type {
+  AISkill,
+  AISkillFile,
+} from '../../../generated/entity/ai/aiSkill';
 import type { LlmModel } from '../../../generated/entity/ai/llmModel';
 import type { PromptTemplate } from '../../../generated/entity/ai/promptTemplate';
 import type { RegistryAsset } from '../../../rest/aiRegistryAPI';
+import { t } from '../../../utils/i18next/LocalUtil';
 import {
   applicationSections,
   milliseconds,
+  money,
   percentage,
 } from './RegistryApplicationDetail.utils';
 import {
@@ -38,6 +43,15 @@ function modelSections(asset: LlmModel): RegistrySection[] {
   const blocks: RegistryBlock[] = [
     {
       title: 'label.model-details',
+      layout: 'fields',
+      rowEditors: {
+        'label.model-type': 'modelType',
+        'label.base-model': 'baseModel',
+        'label.provider': 'modelProvider',
+        'label.provider-model-id': 'providerModelId',
+        'label.version': 'modelVersion',
+        'label.capabilities': 'capabilities',
+      },
       rows: [
         ['label.model-type', asset.modelType],
         ['label.base-model', asset.baseModel],
@@ -45,13 +59,14 @@ function modelSections(asset: LlmModel): RegistrySection[] {
         ['label.provider-model-id', asset.providerModelId],
         ['label.version', asset.modelVersion],
         ['label.llm-service', asset.service ? [asset.service] : undefined],
-        ['label.capabilities', asset.capabilities],
+        ['label.capabilities', asset.capabilities ?? []],
       ],
     },
   ];
   if (spec) {
     blocks.push({
       title: 'label.specification',
+      layout: 'fields',
       rows: [
         ['label.context-window', spec.contextWindow],
         ['maxOutputTokens', spec.maxOutputTokens],
@@ -64,16 +79,43 @@ function modelSections(asset: LlmModel): RegistrySection[] {
   if (deploy) {
     blocks.push({
       title: 'label.deployment',
+      layout: 'fields',
+      rowEditors: {
+        'label.deployment-type': 'deploymentInfo.deploymentType',
+        'label.region': 'deploymentInfo.region',
+        'label.endpoint': 'deploymentInfo.endpoint',
+      },
       rows: [
         ['label.deployment-type', deploy.deploymentType],
         ['label.region', deploy.region],
-        ['availabilityZones', deploy.availabilityZones],
+        ['label.availability-zone-plural', deploy.availabilityZones ?? []],
         ['label.endpoint', deploy.endpoint],
       ],
     });
   }
   if (cost) {
-    blocks.push({ title: 'label.cost', rows: Object.entries(cost) });
+    blocks.push({
+      title: 'label.cost',
+      layout: 'metrics',
+      rows: [
+        [
+          'label.input-cost-per-1k-tokens',
+          money(cost.inputCostPer1kTokens, cost.currency),
+        ],
+        [
+          'label.output-cost-per-1k-tokens',
+          money(cost.outputCostPer1kTokens, cost.currency),
+        ],
+        [
+          'label.estimated-tokens-per-month',
+          cost.estimatedMonthlyUsage?.toLocaleString(),
+        ],
+        [
+          'label.estimated-cost-per-month',
+          money(cost.estimatedMonthlyCost, cost.currency),
+        ],
+      ],
+    });
   }
   const sections: RegistrySection[] = [
     { id: 'model', label: 'label.model-details', blocks },
@@ -115,19 +157,28 @@ function modelSections(asset: LlmModel): RegistrySection[] {
   ];
 }
 
+function requiredLabel(required?: boolean) {
+  if (required == null) {
+    return undefined;
+  }
+
+  return t(required ? 'label.yes' : 'label.no');
+}
+
 function promptSections(asset: PromptTemplate): RegistrySection[] {
   const m = asset.metrics;
   const blocks: RegistryBlock[] = [
     {
       title: 'label.template',
+      layout: 'fields',
+      rowEditors: {
+        'label.template-type': 'templateType',
+        'label.version': 'templateVersion',
+      },
       rows: [
-        ['label.type', asset.templateType],
+        ['label.template-type', asset.templateType],
         ['label.version', asset.templateVersion],
-        [
-          'label.parent',
-          asset.parentTemplate ? [asset.parentTemplate] : undefined,
-        ],
-        ['label.variable-plural', asset.variables?.length],
+        ['label.parent', asset.parentTemplate ? [asset.parentTemplate] : []],
       ],
     },
     {
@@ -144,18 +195,16 @@ function promptSections(asset: PromptTemplate): RegistrySection[] {
       title: 'label.variable-plural',
       columns: [
         'label.name',
-        'label.type',
+        'label.description',
         'label.required',
         'label.default',
-        'label.description',
       ],
       records:
         asset.variables?.map((v) => [
           v.name,
-          v.dataType,
-          v.required == null ? undefined : String(v.required),
-          v.defaultValue,
           v.description,
+          requiredLabel(v.required),
+          v.defaultValue,
         ]) ?? [],
     },
   ];
@@ -188,26 +237,31 @@ function promptSections(asset: PromptTemplate): RegistrySection[] {
   ];
 }
 
-function skillFileBlocks(asset: AISkill): RegistryBlock[] {
-  const files: RegistryBlock[] = (asset.files ?? []).map((file) => ({
-    title: file.path,
-    content: file.content,
-    rows: [
-      ['label.type', file.kind],
-      ['label.size', file.sizeBytes],
-    ],
-  }));
-  const manifest = files.find((file) => file.title === 'SKILL.md');
-
+export function getSkillFiles(asset: AISkill): AISkillFile[] {
+  const files = [...(asset.files ?? [])];
+  const manifest = files.findIndex((file) => file.path === 'SKILL.md');
   if (asset.instructions) {
-    if (manifest) {
-      manifest.content = asset.instructions;
+    const entry = {
+      ...files[manifest],
+      path: 'SKILL.md',
+      kind: files[manifest]?.kind ?? 'Instructions',
+      content: asset.instructions,
+    };
+    if (manifest >= 0) {
+      files[manifest] = entry;
     } else {
-      files.unshift({ title: 'SKILL.md', content: asset.instructions });
+      files.unshift(entry);
     }
   }
 
   return files;
+}
+
+function skillFileBlocks(asset: AISkill): RegistryBlock[] {
+  return getSkillFiles(asset).map((file) => ({
+    title: file.path,
+    content: file.content,
+  }));
 }
 
 function skillSourceLocation(source: AISkill['source']) {
@@ -221,22 +275,15 @@ function skillSourceLocation(source: AISkill['source']) {
   return source?.repo || source?.path || source?.type;
 }
 
-function skillSections(
+function skillDefinitionRows(
   asset: AISkill,
+  files: RegistryBlock[],
   metadataOnly: boolean
-): RegistrySection[] {
+): RegistryRow[] {
   const { source } = asset;
-  const consumers = asset.usedByAgents ?? [];
-  const editable = source?.type !== 'Git';
-  const location = skillSourceLocation(source);
-  const files = metadataOnly ? [] : skillFileBlocks(asset);
   const rows: RegistryRow[] = [
-    ['label.allowed-tools', asset.allowedTools],
-    ['label.data-referenced', asset.dataSources ?? []],
-    ['label.loaded-by', consumers],
     ['label.runtime', asset.runtime],
-    ['label.source', location],
-    ['label.source-revision', source?.ref],
+    ['label.license', source?.license],
   ];
   if (!metadataOnly) {
     rows.push([
@@ -247,14 +294,35 @@ function skillSections(
       },
     ]);
   }
-  rows.push(['label.license', source?.license]);
+  rows.push(
+    ['label.source-revision', source?.ref],
+    ['label.source', skillSourceLocation(source)],
+    ['label.allowed-tools', asset.allowedTools ?? []],
+    ['label.data-referenced', asset.dataSources ?? []],
+    ['label.loaded-by', asset.usedByAgents ?? []]
+  );
+
+  return rows;
+}
+
+function skillSections(
+  asset: AISkill,
+  metadataOnly: boolean
+): RegistrySection[] {
+  const { source } = asset;
+  const consumers = asset.usedByAgents ?? [];
+  const editable = source?.type !== 'Git';
+  const files = metadataOnly ? [] : skillFileBlocks(asset);
+  const rows = skillDefinitionRows(asset, files, metadataOnly);
   const blocks: RegistryBlock[] = [
     {
       title: 'label.skill-definition',
       subtitle: 'message.skill-definition-description',
       annotation: editable ? undefined : 'label.skill-source-git',
+      layout: 'fields',
       rowEditors: editable
         ? {
+            'label.license': 'source.license',
             'label.loaded-by': 'usedByAgents',
             'label.data-referenced': 'dataSources',
             'label.runtime': 'runtime',

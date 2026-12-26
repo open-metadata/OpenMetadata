@@ -23,11 +23,7 @@ import {
   waitForRegistryReviewTask,
 } from '../../utils/aiRegistryReview';
 import { deleteFixtureEntity, okJson } from '../../utils/apiResponse';
-import {
-  chooseSelectOption,
-  getWorkerAdminAPIContext,
-  uuid,
-} from '../../utils/common';
+import { getWorkerAdminAPIContext, uuid } from '../../utils/common';
 import { waitForSearchIndexed } from '../../utils/polling';
 import { switchToAiModeViaSidebarSwitcher } from '../Utils/appMode';
 
@@ -81,16 +77,11 @@ test(
 
       await test.step('Register a draft with a named owner and reviewer', async () => {
         await page.goto('/ai-registry');
+        await page.getByRole('button', { name: 'Add', exact: true }).click();
         await page
-          .getByRole('button', { name: /^Register (?:an )?AI asset$/i })
+          .getByRole('menuitem', { name: 'AI Skill', exact: true })
           .click();
         const form = page.getByTestId('registry-asset-form');
-        const assetType = form.getByRole('button', { name: /Asset type/i });
-        await chooseSelectOption(
-          assetType,
-          page.getByRole('option', { name: 'AI Skill', exact: true }),
-          assetType.filter({ hasText: 'AI Skill' })
-        );
         await form
           .getByRole('textbox', { name: 'Name', exact: true })
           .fill(skill);
@@ -287,17 +278,15 @@ test(
         { matchBy: 'nameOrDisplayName' }
       );
       await page.goto('/ai-registry');
+      await page.getByRole('button', { name: 'Add', exact: true }).click();
       await page
-        .getByRole('button', { name: /^Register (?:an )?AI asset$/i })
+        .getByRole('menuitem', { name: 'Prompt Template', exact: true })
         .click();
       const form = page.getByTestId('registry-asset-form');
+      await expect(
+        form.getByRole('button', { name: /Asset type/i })
+      ).toHaveText(/Prompt Template/);
       await form.getByRole('textbox', { name: 'Name', exact: true }).fill(name);
-      const assetType = form.getByRole('button', { name: /Asset type/i });
-      await chooseSelectOption(
-        assetType,
-        page.getByRole('option', { name: 'Prompt Template', exact: true }),
-        assetType.filter({ hasText: 'Prompt Template' })
-      );
       const next = form.getByRole('button', { name: 'Continue', exact: true });
       await next.click();
       await form

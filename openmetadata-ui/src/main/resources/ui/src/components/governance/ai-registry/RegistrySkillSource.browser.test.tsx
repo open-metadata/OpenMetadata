@@ -38,6 +38,12 @@ const choose = (file: File) =>
   userEvent.upload(page.getByTestId('skill-package-input'), file);
 
 async function openSource() {
+  // Continue from Basics checks that no skill already uses the name.
+  worker.use(
+    http.get('/api/v1/aiSkills/name/:fqn', () =>
+      HttpResponse.json({ message: 'not found' }, { status: 404 })
+    )
+  );
   await renderApp('/ai-registry', undefined, {
     router: (
       <RegistryAssetForm type="aiSkill" onClose={vi.fn()} onSaved={vi.fn()} />
@@ -61,7 +67,7 @@ describe('Skill package intake', suiteTimeout(90_000), () => {
       '\uFEFF---\r\nname: contract-review\r\ndescription: Review agreements\r\nlicense: MIT\r\nallowed-tools: [search, read]\r\n---\r\n# Review ⚖️\r\n';
     const content = 'café\r\n';
     await openSource();
-    await page.getByText('Upload .zip / .skill', { exact: true }).click();
+    await page.getByText('Upload a file', { exact: true }).click();
 
     await expect.element(next()).toBeDisabled();
 
@@ -77,12 +83,12 @@ describe('Skill package intake', suiteTimeout(90_000), () => {
 
     await next().click();
 
-    expect(
-      page
-        .getByRole('definition')
-        .elements()
-        .map((cell) => cell.textContent)
-    ).toEqual(['—', 'Uploaded · skill.zip', 'Yes', 'search, read', '—', '—']);
+    await expect
+      .element(page.getByText('Uploaded · skill.zip', { exact: true }))
+      .toBeVisible();
+    await expect
+      .element(page.getByText('search, read', { exact: true }))
+      .toBeVisible();
 
     await page.getByRole('button', { name: 'Save as draft' }).click();
 
@@ -91,6 +97,7 @@ describe('Skill package intake', suiteTimeout(90_000), () => {
       .toEqual([
         {
           name: 'contract-review',
+          displayName: 'contract-review',
           description: 'Review agreements',
           instructions,
           allowedTools: ['search', 'read'],
@@ -112,7 +119,7 @@ describe('Skill package intake', suiteTimeout(90_000), () => {
     await openSource();
     const instructions = page.getByRole('textbox', { name: 'Instructions' });
     await instructions.fill('Keep these draft instructions');
-    await page.getByText('Upload .zip / .skill', { exact: true }).click();
+    await page.getByText('Upload a file', { exact: true }).click();
     await choose(await archive({ 'sub/SKILL.md': 'nested' }));
 
     await expect.element(page.getByRole('alert')).toHaveTextContent(/SKILL.md/);
@@ -126,13 +133,13 @@ describe('Skill package intake', suiteTimeout(90_000), () => {
       .toHaveTextContent(/data\/a.bin/);
     await expect.element(next()).toBeDisabled();
 
-    await page.getByText('Write in AI Registry', { exact: true }).click();
+    await page.getByText('Write it here', { exact: true }).click();
 
     await expect
       .element(instructions)
       .toHaveValue('Keep these draft instructions');
 
-    await page.getByText('Upload .zip / .skill', { exact: true }).click();
+    await page.getByText('Upload a file', { exact: true }).click();
     await choose(
       await archive({ 'SKILL.md': 'Only instructions' }, 'single.skill')
     );
@@ -141,12 +148,9 @@ describe('Skill package intake', suiteTimeout(90_000), () => {
 
     await next().click();
 
-    expect(
-      page
-        .getByRole('definition')
-        .elements()
-        .map((cell) => cell.textContent)
-    ).toEqual(['—', 'Uploaded · single.skill', 'No', '—', '—', '—']);
+    await expect
+      .element(page.getByText('Uploaded · single.skill', { exact: true }))
+      .toBeVisible();
   });
 });
 

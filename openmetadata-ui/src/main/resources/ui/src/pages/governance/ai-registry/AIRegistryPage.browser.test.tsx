@@ -30,6 +30,12 @@ import { worker } from '../../../test/browser/msw';
 import { renderApp } from '../../../test/browser/renderWithApp';
 import { formatDate } from '../../../utils/date-time/DateTimeUtils';
 
+const sorts = (queries: URL[]) =>
+  queries.map(
+    ({ searchParams }) =>
+      `${searchParams.get('sort_field')}:${searchParams.get('sort_order')}`
+  );
+
 it('retains the filtered registry URL across views and opens the selected skill and its package files', async () => {
   const skill = {
     ...named('skill', 1),
@@ -90,11 +96,22 @@ it('retains the filtered registry URL across views and opens the selected skill 
 
   await page.getByRole('tab', { name: 'Files' }).click();
 
-  await expect.element(page.getByText('references/guide.md')).toBeVisible();
+  await expect
+    .element(page.getByRole('option', { name: /SKILL\.md/ }))
+    .toHaveAttribute('aria-selected', 'true');
+  await expect
+    .element(page.getByText('Use the reporting schema.').last())
+    .toBeVisible();
+
+  await page.getByRole('option', { name: /guide\.md/ }).click();
+
+  await expect
+    .element(page.getByText('SQL Analyst/references/guide.md'))
+    .toBeVisible();
   await expect.element(page.getByText('Every report uses UTC.')).toBeVisible();
 });
 
-it.each([DEFAULT_APP_MODE, AI_APP_MODE])(
+it.each([DEFAULT_APP_MODE])(
   'searches only AI assets and opens a keyboard-selected result in %s mode',
   async (mode) => {
     useAppModeStore.getState().setMode(mode);
@@ -116,38 +133,22 @@ it.each([DEFAULT_APP_MODE, AI_APP_MODE])(
     worker.use(
       http.get('/api/v1/aiSkills/name/:fqn', () => HttpResponse.json(skill))
     );
-    await renderApp('/ai-registry/', undefined, {
+    await renderApp('/ai-registry/aiSkill/finance.reporting', undefined, {
       router: (
         <>
-          {mode === DEFAULT_APP_MODE && <NavBar />}
+          <NavBar />
           <AuthenticatedAppRouter />
         </>
       ),
     });
 
     await expect
-      .element(
-        page.getByRole('heading', {
-          name: mode === AI_APP_MODE ? 'All assets' : 'AI Registry',
-        })
-      )
+      .element(page.getByRole('heading', { name: skill.displayName }))
       .toBeVisible();
 
     const search = page.getByRole('combobox', {
       name: 'Search AI assets, skills, agents, models…',
     });
-
-    if (mode === AI_APP_MODE) {
-      await expect
-        .element(
-          page.getByRole('button', {
-            name: 'Search AI assets, skills, agents, models…',
-          })
-        )
-        .toHaveAccessibleName(/Search AI assets.*\((⌘K|Ctrl\+K)\)/);
-    } else {
-      await expect.element(search).toBeVisible();
-    }
 
     await userEvent.keyboard('{ControlOrMeta>}k{/ControlOrMeta}');
 
@@ -162,9 +163,9 @@ it.each([DEFAULT_APP_MODE, AI_APP_MODE])(
 
     await userEvent.keyboard('{Escape}');
 
-    await expect.element(search).toHaveValue('');
     await expect.element(option).not.toBeInTheDocument();
 
+    await userEvent.keyboard('{ControlOrMeta>}k{/ControlOrMeta}');
     await search.fill('reporting');
 
     await expect.element(option).toBeVisible();
@@ -194,7 +195,7 @@ it.each([DEFAULT_APP_MODE, AI_APP_MODE])(
   }
 );
 
-it('titles the AI-mode registry once in its page header and keeps the list toolbar without the Classic top bar', async () => {
+it('titles the AI-mode registry once in its page header with search, Add and sort, without the Classic top bar', async () => {
   useAppModeStore.getState().setMode(AI_APP_MODE);
   const skill = {
     ...named('forecast', 1),
@@ -204,10 +205,18 @@ it('titles the AI-mode registry once in its page header and keeps the list toolb
   const queries = serveSearch('aiSkill', [skill]);
   await renderApp('/ai-registry');
 
-  const title = page.getByRole('heading', { name: 'All assets', exact: true });
+  const title = page.getByRole('heading', { name: 'AI Registry', exact: true });
 
   await expect.element(title).toBeVisible();
   expect(title.elements()).toHaveLength(1);
+  await expect
+    .element(
+      page.getByText(
+        'Register, discover and govern every AI asset in one place.'
+      )
+    )
+    .toBeVisible();
+  await expect.poll(() => sorts(queries)).toContain('updatedAt:desc');
   await expect
     .element(
       page.getByRole('combobox', {
@@ -219,23 +228,83 @@ it('titles the AI-mode registry once in its page header and keeps the list toolb
     .element(page.getByRole('link', { name: skill.displayName }))
     .toBeVisible();
   await expect.element(page.getByText('1', { exact: true })).toBeVisible();
-  await expect
-    .element(page.getByRole('button', { name: 'Register an AI asset' }))
-    .toBeVisible();
 
-  await page
-    .getByPlaceholder('Search assets, skills, domains, data products…')
-    .fill('forecast');
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
+
+  await expect
+    .poll(() =>
+      page
+        .getByRole('menuitem')
+        .elements()
+        .map((item) => item.textContent)
+    )
+    .toEqual([
+      'AI agent',
+      'AI Application',
+      'LLM Model',
+      'MCP Server',
+      'Prompt Template',
+      'AI Skill',
+    ]);
+
+  await page.getByRole('menuitem', { name: 'AI agent' }).click();
+
+  const form = page.getByTestId('registry-asset-form');
+
+  await expect
+    .element(form.getByRole('button', { name: /Asset type/i }))
+    .toHaveTextContent(/Agent/);
+
+  await form.getByRole('button', { name: 'Close', exact: true }).click();
+
+  await page.getByPlaceholder('Search Assets').fill('forecast');
 
   await expect
     .poll(() => queries.at(-1)?.searchParams.get('q'))
     .toBe('forecast');
+
+  await page.getByRole('button', { name: 'Last Updated' }).click();
+  await page.getByRole('menuitemradio', { name: 'Name' }).click();
+
+  await expect
+    .element(page.getByTestId('__location'))
+    .toHaveTextContent('sort=name');
+  await expect.poll(() => sorts(queries)).toContain('displayName.keyword:asc');
 
   await page.getByLabelText('Status board', { exact: true }).click();
 
   await expect
     .element(page.getByTestId('__location'))
     .toHaveTextContent('view=board');
+});
+
+it('filters by several statuses and asset types at once', async () => {
+  const skill = { ...named('triage', 1), entityType: 'aiSkill' };
+  const queries = serveSearch('aiSkill', [skill]);
+  await renderApp('/ai-registry');
+
+  await page.getByRole('button', { name: 'All Statuses' }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'Draft' }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'Rejected' }).click();
+
+  await expect
+    .element(page.getByTestId('__location'))
+    .toHaveTextContent('status=Draft&status=Rejected');
+  await expect
+    .poll(() => queries.at(-1)?.searchParams.get('query_filter') ?? '')
+    .toMatch(/Draft.*Rejected/);
+
+  await userEvent.keyboard('{Escape}');
+  await page.getByRole('button', { name: 'All Asset Types' }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'AI Skill' }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'LLM Model' }).click();
+
+  await expect
+    .element(page.getByTestId('__location'))
+    .toHaveTextContent('type=aiSkill&type=llmModel');
+  await expect
+    .element(page.getByRole('button', { name: '2 selected' }).first())
+    .toBeVisible();
 });
 
 it('keeps the search, filters, view controls and card links usable on a phone', async () => {
@@ -255,19 +324,9 @@ it('keeps the search, filters, view controls and card links usable on a phone', 
     .element(page.getByRole('link', { name: asset.displayName }))
     .toBeVisible();
 
-  const filters = page.getByRole('button', { name: 'Filters', exact: true });
-
-  await expect.element(filters).toHaveAttribute('aria-expanded', 'true');
-
   await expect
-    .element(page.getByRole('button', { name: 'Any status' }))
+    .element(page.getByRole('button', { name: 'All Statuses' }))
     .toBeVisible();
-
-  await filters.click();
-
-  await expect
-    .element(page.getByRole('button', { name: 'Any status' }))
-    .not.toBeInTheDocument();
 
   await page.getByLabelText('Status board', { exact: true }).click();
 
@@ -280,7 +339,7 @@ it('keeps the search, filters, view controls and card links usable on a phone', 
 });
 
 it.each(['', '/files'])(
-  'shows one Classic registry top bar on an asset detail route ending in "%s"',
+  'keeps the app navbar, not a registry top bar, on an asset detail route ending in "%s"',
   async (suffix) => {
     const skill = {
       ...named('example', 1),
@@ -309,24 +368,14 @@ it.each(['', '/files'])(
       .element(page.getByRole('heading', { name: skill.displayName }))
       .toBeVisible();
 
-    const registryTitle = page.getByRole('heading', {
-      name: 'AI Registry',
-      exact: true,
-    });
-
-    await expect.element(registryTitle).toBeVisible();
-    expect(registryTitle.elements()).toHaveLength(1);
+    expect(document.querySelectorAll('.app-navbar-header')).toHaveLength(1);
     await expect
-      .element(
-        page.getByRole('combobox', {
-          name: 'Search AI assets, skills, agents, models…',
-        })
-      )
-      .toBeVisible();
+      .element(page.getByRole('heading', { name: 'AI Registry', exact: true }))
+      .not.toBeInTheDocument();
   }
 );
 
-it('shows and hides registry filters and clears the query without changing the view', async () => {
+it('shows the registry filters and clears the query without changing the view', async () => {
   serveSearch('aiSkill', [
     { ...named('registry-skill', 1), entityType: 'aiSkill' },
   ]);
@@ -334,17 +383,11 @@ it('shows and hides registry filters and clears the query without changing the v
     '/ai-registry?type=aiSkill&status=Approved&q=registry&view=cards'
   );
 
-  const filters = page.getByRole('button', { name: 'Filters', exact: true });
-  await filters.click();
-
   await expect
-    .element(page.getByRole('button', { name: 'Any domain' }))
-    .not.toBeInTheDocument();
-
-  await filters.click();
-
+    .element(page.getByRole('button', { name: 'All Domains' }))
+    .toBeVisible();
   await expect
-    .element(page.getByRole('button', { name: 'Any domain' }))
+    .element(page.getByRole('button', { name: 'All Data Products' }))
     .toBeVisible();
 
   await page.getByRole('button', { name: 'Clear all' }).click();
@@ -353,7 +396,7 @@ it('shows and hides registry filters and clears the query without changing the v
     .element(page.getByTestId('__location'))
     .toHaveTextContent('/ai-registry?view=cards');
   await expect
-    .element(page.getByRole('button', { name: 'Any status' }))
+    .element(page.getByRole('button', { name: 'All Statuses' }))
     .toBeVisible();
 });
 
@@ -438,13 +481,13 @@ it('shows the saved instructions, applications and data for each skill version',
 
   await expect.element(page.getByText(prior.instructions)).toBeVisible();
   await expect
-    .element(page.getByRole('link', { name: 'warehouse.sales.archived_table' }))
+    .element(page.getByRole('link', { name: 'archived_table' }))
     .toHaveAttribute('href', '/table/warehouse.sales.archived_table');
   await expect
     .element(page.getByRole('link', { name: 'Archived app' }))
     .toBeVisible();
   await expect
-    .element(page.getByRole('link', { name: 'warehouse.sales.current_table' }))
+    .element(page.getByRole('link', { name: 'current_table' }))
     .not.toBeInTheDocument();
   await expect
     .element(page.getByText('Read-only', { exact: true }))
@@ -456,7 +499,7 @@ it('shows the saved instructions, applications and data for each skill version',
   await page.getByRole('button', { name: 'Back to latest' }).click();
 
   await expect
-    .element(page.getByRole('link', { name: 'warehouse.sales.current_table' }))
+    .element(page.getByRole('link', { name: 'current_table' }))
     .toBeVisible();
   await expect
     .element(page.getByRole('link', { name: 'Current app' }))
@@ -690,19 +733,13 @@ it('shows referenced assets in the skill definition and consuming applications i
 
   await expect
     .element(page.getByRole('tab', { name: 'Custom Properties' }))
-    .toBeVisible();
+    .not.toBeInTheDocument();
   expect(
     page
       .getByRole('tab')
       .elements()
       .map((tab) => tab.textContent?.replace(/\d+$/, '').trim())
-  ).toEqual([
-    'Skill Definition',
-    'Files',
-    'Used By',
-    'Custom Properties',
-    'Activity Feeds & Tasks',
-  ]);
+  ).toEqual(['Skill Definition', 'Files', 'Used By', 'Activity Feeds & Tasks']);
 
   await page.getByRole('tab', { name: 'Skill Definition' }).click();
 
@@ -710,9 +747,7 @@ it('shows referenced assets in the skill definition and consuming applications i
     .element(page.getByText('Data referenced', { exact: true }))
     .toBeVisible();
   await expect
-    .element(
-      page.getByRole('link', { name: table.fullyQualifiedName, exact: true })
-    )
+    .element(page.getByRole('link', { name: table.name, exact: true }))
     .toHaveAttribute('href', '/table/warehouse.sales.orders');
   await expect
     .element(page.getByText('Loaded by', { exact: true }))
@@ -727,13 +762,91 @@ it('shows referenced assets in the skill definition and consuming applications i
 
     await expect.element(field).toBeVisible();
     expect(field.element().closest('dt')?.nextElementSibling?.textContent).toBe(
-      'None'
+      'Add'
     );
   }
+  await page.getByRole('button', { name: 'Add Data referenced' }).click();
+
+  await expect.element(page.getByRole('dialog')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Cancel' }).click();
   await page.getByRole('tab', { name: 'Used By' }).click();
 
   await expect
     .element(page.getByText('No data', { exact: true }))
     .toBeVisible();
   expect(lineageRequests).toBe(0);
+});
+
+it('puts board columns with assets first, keeps status order otherwise and flags risky assets on cards', async () => {
+  useAppModeStore.getState().setMode(AI_APP_MODE);
+  const risky = {
+    ...named('claims', 1),
+    displayName: 'Claims Reviewer',
+    entityType: 'aiApplication',
+    applicationType: 'Chatbot',
+    entityStatus: 'In Review',
+    developmentStage: 'Unauthorized',
+    description: '<p>Reviews insurance claims.</p>',
+    governanceMetadata: {
+      riskAssessment: { riskLevel: 'High' },
+      dataClassification: { accessesPII: true },
+    },
+  };
+  const quiet = {
+    ...named('notes', 2),
+    displayName: 'Meeting Notes',
+    entityType: 'aiApplication',
+    entityStatus: 'Approved',
+  };
+  serveSearch('aiApplication', [risky, quiet]);
+  await renderApp('/ai-registry?type=aiApplication&view=board');
+
+  await expect
+    .element(page.getByRole('region', { name: 'In Review, 1' }))
+    .toBeVisible();
+
+  const columns = Array.from(
+    document.querySelectorAll(
+      'section[aria-label$=", 0"], section[aria-label$=", 1"]'
+    )
+  ).map((column) => column.getAttribute('aria-label'));
+
+  expect(columns).toEqual([
+    'In Review, 1',
+    'Approved, 1',
+    'Unprocessed, 0',
+    'Draft, 0',
+    'Registered, 0',
+    'Rejected, 0',
+    'Shadow AI, 0',
+  ]);
+
+  await expect
+    .element(
+      page.getByRole('region', { name: 'Draft, 0' }).getByText('No assets')
+    )
+    .toBeVisible();
+
+  const card = page.getByRole('region', { name: 'In Review, 1' });
+
+  await expect
+    .element(card.getByText('AI Application · Chatbot'))
+    .toBeVisible();
+  await expect.element(card.getByText('High', { exact: true })).toBeVisible();
+  await expect.element(card.getByText('Yes', { exact: true })).toBeVisible();
+
+  await page.getByLabelText('Grid', { exact: true }).click();
+
+  await expect
+    .element(page.getByText('Reviews insurance claims.'))
+    .toBeVisible();
+  await expect.element(page.getByText('No description')).toBeVisible();
+  await expect
+    .element(page.getByText('High risk'))
+    .toHaveClass('tw:text-error-primary');
+  await expect.element(page.getByText('Uses PII')).toBeVisible();
+  await expect
+    .element(page.getByText('Unauthorized', { exact: true }))
+    .toHaveClass('tw:text-error-primary');
 });

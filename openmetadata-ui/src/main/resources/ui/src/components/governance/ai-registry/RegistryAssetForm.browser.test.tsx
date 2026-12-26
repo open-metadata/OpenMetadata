@@ -31,18 +31,43 @@ import { AIRegistryAssetForm } from '../../AIRegistry/AIRegistryAssetForm';
 import RegistryAssetActions from './RegistryAssetActions';
 import RegistryAssetForm from './RegistryAssetForm';
 
+// Basics checks the name against the catalog; a 404 means it is free.
+const serveFreeName = (collection: string) =>
+  http.get(`/api/v1/${collection}/name/:fqn`, () =>
+    HttpResponse.json({ message: 'Not found' }, { status: 404 })
+  );
+
+const next = () => page.getByRole('button', { name: 'Continue', exact: true });
+
+const openSection = (name: string) =>
+  page.getByRole('button', { name: new RegExp(`^${name}`) }).click();
+
+// Escape with no list open closes the dialog (and asks to discard), so only close a list that is still open.
+const closeList = async () => {
+  if (page.getByRole('combobox', { expanded: true }).elements().length) {
+    await userEvent.keyboard('{Escape}');
+  }
+};
+
+const pick = async (field: string, option: RegExp) => {
+  await page.getByRole('combobox', { name: field }).click();
+  await page.getByRole('option', { name: option }).click();
+  await closeList();
+};
+
 describe('AI registry intake', suiteTimeout(120_000), () => {
-  it('requires template content and lets a creator save a draft without reviewers', async () => {
+  it('requires the prompt and lets a creator save a draft without reviewers', async () => {
     const saves: unknown[] = [];
     const onSaved = vi.fn();
     worker.use(
+      serveFreeName('promptTemplates'),
       http.post('/api/v1/promptTemplates', async ({ request }) => {
         saves.push(await request.json());
 
         return HttpResponse.json(
           {
             id: 'prompt-id',
-            name: 'response',
+            name: 'customer_response',
             templateContent: '{{response}}',
           },
           { status: 201 }
@@ -60,48 +85,51 @@ describe('AI registry intake', suiteTimeout(120_000), () => {
     });
     await page
       .getByRole('textbox', { name: 'Name', exact: true })
-      .fill('response');
-    await page
-      .getByRole('textbox', { name: 'Display Name', exact: true })
       .fill('Customer response');
-    const next = page.getByRole('button', { name: 'Continue', exact: true });
-    await next.click();
-    await next.click();
 
     await expect
-      .element(page.getByText('Template content is required'))
+      .element(page.getByText('ID: customer_response', { exact: true }))
       .toBeVisible();
 
-    await page
-      .getByRole('textbox', { name: 'Template content' })
-      .fill('{{response}}');
-    await next.click();
+    await next().click();
+    await next().click();
 
     await expect
-      .element(page.getByRole('button', { name: 'Submit for review' }))
-      .toBeDisabled();
+      .element(page.getByText('Prompt is required', { exact: true }))
+      .toBeVisible();
+
+    await page.getByRole('textbox', { name: 'Prompt' }).fill('{{response}}');
+    await next().click();
+
     await expect
-      .element(page.getByRole('heading', { name: 'Customer response' }))
+      .element(page.getByText('Customer response', { exact: true }))
       .toBeVisible();
     await expect
-      .element(page.getByRole('textbox', { name: 'Display Name', exact: true }))
+      .element(page.getByRole('textbox', { name: 'Name', exact: true }))
       .not.toBeInTheDocument();
 
+    await page.getByRole('button', { name: 'Submit for review' }).click();
+
+    await expect
+      .element(page.getByText('Reviewers is required', { exact: true }))
+      .toBeVisible();
+
     await page
-      .getByRole('textbox', { name: 'Notes for the reviewer' })
+      .getByRole('textbox', { name: 'Note for the reviewers' })
       .fill('Send only if submitted.');
     await page.getByRole('button', { name: 'Save as draft' }).click();
 
     await expect.poll(() => onSaved.mock.calls.length).toBe(1);
     expect(onSaved).toHaveBeenCalledWith(
       'promptTemplate',
-      expect.objectContaining({ id: 'prompt-id', name: 'response' })
+      expect.objectContaining({ id: 'prompt-id', name: 'customer_response' })
     );
     expect(saves).toEqual([
       {
-        name: 'response',
+        name: 'customer_response',
         displayName: 'Customer response',
         templateContent: '{{response}}',
+        variables: [{ name: 'response', required: true }],
       },
     ]);
   });
@@ -117,6 +145,7 @@ describe('AI registry intake', suiteTimeout(120_000), () => {
         entityType: 'user',
       };
       worker.use(
+        serveFreeName('aiSkills'),
         http.get('/api/v1/search/query', () =>
           HttpResponse.json({
             hits: { total: { value: 1 }, hits: [{ _source: reviewer }] },
@@ -135,70 +164,54 @@ describe('AI registry intake', suiteTimeout(120_000), () => {
       await page
         .getByRole('textbox', { name: 'Name', exact: true })
         .fill('contract-triage');
-      const next = page.getByRole('button', { name: 'Continue', exact: true });
-      await next.click();
+      await next().click();
 
       await expect
-        .element(page.getByRole('textbox', { name: 'Source repository' }))
+        .element(page.getByRole('textbox', { name: 'Repository' }))
         .not.toBeInTheDocument();
 
-      await page.getByText('Git repository', { exact: true }).click();
+      const git = page.getByRole('radio', { name: 'Git repository' });
+      await git.click();
 
-      await expect
-        .element(
-          page.getByRole('radio', { name: 'Git repository', exact: true })
-        )
-        .toBeChecked();
+      await expect.element(git).toBeChecked();
 
       await page
-        .getByRole('textbox', { name: 'Source repository' })
+        .getByRole('textbox', { name: 'Repository' })
         .fill('https://example.org/contracts/');
-      await page
-        .getByRole('textbox', { name: 'Repository path' })
-        .fill('/triage/');
+      await page.getByRole('textbox', { name: 'Folder' }).fill('/triage/');
       await page
         .getByRole('textbox', { name: 'Branch, tag, or revision' })
         .fill('v2');
       await page
         .getByRole('textbox', { name: 'Instructions' })
         .fill('Read the contract.');
-      await page
-        .getByRole('textbox', { name: 'Allowed tools (one per line)' })
-        .fill('search_metadata\nrun_query');
-      await next.click();
+      await openSection('More details');
+      const tools = page.getByRole('combobox', { name: 'Allowed tools' });
+      await tools.fill('search_metadata');
+      await userEvent.keyboard('{Enter}');
+      await tools.fill('run_query');
+      await userEvent.keyboard('{Enter}');
+      await next().click();
 
-      expect(
-        page
-          .getByRole('term')
-          .elements()
-          .map((cell) => cell.textContent)
-      ).toEqual([
-        'Owners',
-        'Source',
-        'Runs scripts',
-        'Allowed tools',
-        'Data referenced',
-        'Loaded by',
-      ]);
-      expect(
-        page
-          .getByRole('definition')
-          .elements()
-          .map((cell) => cell.textContent)
-      ).toEqual([
-        '—',
-        'https://example.org/contracts/triage/ @ v2',
-        '—',
-        'search_metadata, run_query',
-        '—',
-        '—',
-      ]);
+      await expect
+        .element(
+          page.getByText('https://example.org/contracts/triage/ @ v2', {
+            exact: true,
+          })
+        )
+        .toBeVisible();
+      await expect
+        .element(page.getByText('search_metadata, run_query', { exact: true }))
+        .toBeVisible();
+      await expect
+        .element(page.getByText('contract-triage', { exact: true }))
+        .toBeVisible();
 
       const submit = page.getByRole('button', { name: 'Submit for review' });
+      await submit.click();
 
-      await expect.element(submit).toBeDisabled();
       await expect
-        .element(page.getByRole('heading', { name: 'contract-triage' }))
+        .element(page.getByText('Reviewers is required', { exact: true }))
         .toBeVisible();
       expect(
         submit.element().getBoundingClientRect().right
@@ -207,16 +220,16 @@ describe('AI registry intake', suiteTimeout(120_000), () => {
         submit.element().getBoundingClientRect().bottom
       ).toBeLessThanOrEqual(window.innerHeight);
 
-      await page.getByRole('combobox', { name: 'Reviewers' }).click();
-      await page.getByRole('option', { name: /Registry reviewer/ }).click();
-      await userEvent.keyboard('{Escape}');
+      await pick('Reviewers', /Registry reviewer/);
 
-      await expect.element(submit).toBeEnabled();
+      await expect
+        .element(page.getByText('Reviewers is required', { exact: true }))
+        .not.toBeInTheDocument();
 
       await page.getByRole('button', { name: 'Back', exact: true }).click();
 
       await expect
-        .element(page.getByRole('textbox', { name: 'Source repository' }))
+        .element(page.getByRole('textbox', { name: 'Repository' }))
         .toHaveValue('https://example.org/contracts/');
     } finally {
       await page.viewport(1440, 900);
@@ -245,6 +258,7 @@ describe('AI registry intake', suiteTimeout(120_000), () => {
     });
     const refusal = 'Rule [Data Product Domain Validation] validation failed';
     worker.use(
+      serveFreeName('promptTemplates'),
       http.get('/api/v1/system/settings/entityRulesSettings/*', () =>
         HttpResponse.json([
           {
@@ -301,8 +315,6 @@ describe('AI registry intake', suiteTimeout(120_000), () => {
       .element(products)
       .toHaveAttribute('placeholder', 'Select a domain to add data product.');
 
-    await products.click();
-    await userEvent.keyboard('{Escape}');
     await page.getByRole('combobox', { name: 'Domains' }).click();
 
     await expect
@@ -311,37 +323,31 @@ describe('AI registry intake', suiteTimeout(120_000), () => {
 
     answerDomainSearch();
     await page.getByRole('option', { name: /Automotive Market/ }).click();
-    await userEvent.keyboard('{Escape}');
-    await products.click();
-    await page.getByRole('option', { name: /Sales Order 360/ }).click();
-    await userEvent.keyboard('{Escape}');
+    await closeList();
+    await pick('Data Products', /Sales Order 360/);
 
     const selected = page.getByText('Sales Order 360', { exact: true });
 
     await expect.element(selected).toBeVisible();
 
-    const domains = page.getByRole('combobox', { name: 'Domains' });
     await page
       .getByRole('button', { name: /remove/i })
       .first()
       .click();
-    await userEvent.keyboard('{Escape}');
+    await closeList();
 
     await expect.element(selected).not.toBeInTheDocument();
 
-    await domains.click();
-    await page.getByRole('option', { name: /Automotive Market/ }).click();
-    await userEvent.keyboard('{Escape}');
+    await pick('Domains', /Automotive Market/);
 
     expect(productFilters.length).toBeGreaterThan(0);
     expect(
       productFilters.every((filter) => filter.includes('"automotive"'))
     ).toBe(true);
 
-    const next = page.getByRole('button', { name: 'Continue', exact: true });
-    await next.click();
-    await page.getByRole('textbox', { name: 'Template content' }).fill('Hi');
-    await next.click();
+    await next().click();
+    await page.getByRole('textbox', { name: 'Prompt' }).fill('Hi');
+    await next().click();
     await page.getByRole('button', { name: 'Save as draft' }).click();
 
     await expect.element(page.getByText(refusal)).toBeVisible();
@@ -377,15 +383,17 @@ describe('AI registry intake', suiteTimeout(120_000), () => {
         />
       ),
     });
-    const next = page.getByRole('button', { name: 'Continue', exact: true });
 
     await expect
       .element(page.getByRole('textbox', { name: 'Name', exact: true }))
-      .toBeDisabled();
+      .toHaveValue('existing');
+    await expect
+      .element(page.getByText('ID: existing', { exact: true }))
+      .toBeVisible();
 
-    await next.click();
-    await page.getByRole('textbox', { name: 'Template content' }).fill('After');
-    await next.click();
+    await next().click();
+    await page.getByRole('textbox', { name: 'Prompt' }).fill('After');
+    await next().click();
     await page.getByRole('button', { name: 'Save', exact: true }).click();
 
     await expect.poll(() => onSaved.mock.calls.length).toBe(1);
@@ -422,6 +430,7 @@ describe('AI registry intake', suiteTimeout(120_000), () => {
     const note = 'Scope is limited to the pilot.\nReview before rollout.';
     const onSaved = vi.fn();
     worker.use(
+      serveFreeName('aiSkills'),
       http.get('/api/v1/search/query', ({ request }) => {
         const params = new URL(request.url).searchParams;
         const sources: Record<string, object> = {
@@ -453,7 +462,8 @@ describe('AI registry intake', suiteTimeout(120_000), () => {
             : HttpResponse.json(
                 {
                   id: 'skill-id',
-                  name: 'triage',
+                  name: 'triage_skill',
+                  displayName: 'Triage Skill',
                   entityStatus: 'Draft',
                 },
                 { status: 202 }
@@ -472,63 +482,49 @@ describe('AI registry intake', suiteTimeout(120_000), () => {
     });
     await page
       .getByRole('textbox', { name: 'Name', exact: true })
-      .fill('triage');
-    await page
-      .getByRole('textbox', { name: 'Display Name' })
       .fill('Triage Skill');
-    await page.getByRole('combobox', { name: 'Owners' }).click();
-    await page.getByRole('option', { name: /AI reviewer/ }).click();
-    await userEvent.keyboard('{Escape}');
-    const next = page.getByRole('button', { name: 'Continue', exact: true });
-    await next.click();
+    await pick('Owners', /AI reviewer/);
+    await next().click();
     await page
       .getByRole('textbox', { name: 'Instructions' })
       .fill('Inspect the dataset.');
-    await page.getByRole('combobox', { name: 'Used by' }).click();
-    await page.getByRole('option', { name: /agent/ }).click();
-    await userEvent.keyboard('{Escape}');
-    await page.getByRole('combobox', { name: 'Data Assets' }).click();
-    await page.getByRole('option', { name: /orders/ }).click();
-    await userEvent.keyboard('{Escape}');
-    await next.click();
+    await openSection('More details');
+    await pick('Used by', /agent/);
+    await pick('Data Assets', /orders/);
+    await next().click();
 
-    expect(
-      page
-        .getByRole('definition')
-        .elements()
-        .map((cell) => cell.textContent)
-    ).toEqual(['AI reviewer', 'AI Registry', 'No', '—', 'orders', 'agent']);
+    for (const value of ['AI reviewer', 'Triage Skill', 'orders', 'agent']) {
+      await expect
+        .element(page.getByText(value, { exact: true }))
+        .toBeVisible();
+    }
 
-    await page.getByRole('combobox', { name: 'Reviewers' }).click();
-    await page.getByRole('option', { name: /AI reviewer/ }).click();
-    await userEvent.keyboard('{Escape}');
-
-    await expect
-      .element(page.getByRole('heading', { name: 'Triage Skill' }))
-      .toBeVisible();
-    await expect
-      .element(page.getByRole('textbox', { name: 'Display Name' }))
-      .not.toBeInTheDocument();
-
-    const submit = page.getByRole('button', { name: 'Submit for review' });
+    await pick('Reviewers', /AI reviewer/);
     await page
-      .getByRole('textbox', { name: 'Notes for the reviewer' })
+      .getByRole('textbox', { name: 'Note for the reviewers' })
       .fill(note);
-    await submit.click();
+    await page.getByRole('button', { name: 'Submit for review' }).click();
 
     await expect
-      .element(page.getByText(/The draft has been saved/))
+      .element(page.getByText(/We could not send it for review/))
       .toBeVisible();
 
-    await submit.click();
+    await page.getByRole('button', { name: 'Try Again' }).click();
 
-    await expect.poll(() => onSaved.mock.calls.length).toBe(1);
+    await expect
+      .element(page.getByText('Sent for review', { exact: true }))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole('button', { name: 'View AI skill' }))
+      .toBeVisible();
+    expect(onSaved).toHaveBeenCalledTimes(1);
     expect(onSaved).toHaveBeenCalledWith(
       'aiSkill',
       expect.objectContaining({ id: 'skill-id', entityStatus: 'Draft' })
     );
     expect(creates).toEqual([
       expect.objectContaining({
+        name: 'triage_skill',
         displayName: 'Triage Skill',
         usedByAgents: [
           expect.objectContaining({ id: 'app-id', type: 'aiApplication' }),
@@ -595,29 +591,34 @@ describe('AI registry intake', suiteTimeout(120_000), () => {
       await page
         .getByRole('textbox', { name: 'Name', exact: true })
         .fill('sample');
-      const next = page.getByRole('button', { name: 'Continue', exact: true });
-      await next.click();
+      await next().click();
       await page.getByRole('combobox', { name: label }).click();
       await page.getByRole('option', { name: /platform/ }).click();
       if (type === 'llmModel') {
-        await page.getByRole('textbox', { name: 'Base model' }).fill('base-v1');
+        await page.getByRole('textbox', { name: 'Base Model' }).fill('base-v1');
       } else {
         await page.getByRole('button', { name: /Server type/ }).click();
         await page
           .getByRole('option', { name: 'Database', exact: true })
           .click();
       }
-      await next.click();
+      await next().click();
       await page.getByRole('button', { name: 'Save as draft' }).click();
 
       await expect.poll(() => onSaved.mock.calls.length).toBe(1);
       expect(bodies).toEqual([
-        { name: 'sample', service: 'platform', ...specific },
+        {
+          name: 'sample',
+          displayName: 'sample',
+          service: 'platform',
+          ...specific,
+        },
       ]);
     }
   );
 
   it('keeps an application subtype and its presentation in sync without losing identity', async () => {
+    worker.use(serveFreeName('aiApplications'));
     await renderApp('/ai-registry', undefined, {
       router: (
         <RegistryAssetForm
@@ -630,25 +631,33 @@ describe('AI registry intake', suiteTimeout(120_000), () => {
     await page
       .getByRole('textbox', { name: 'Name', exact: true })
       .fill('copilot');
-    const subtype = page.getByRole('button', { name: /Application type/i });
+    const assetType = page.getByRole('button', { name: /Asset Type/ });
+    const subtype = page.getByRole('button', { name: /Application type/ });
     await subtype.click();
     await page.getByRole('option', { name: 'Agent', exact: true }).click();
 
+    await expect.element(assetType).toHaveTextContent('Agent');
     await expect
-      .element(page.getByRole('button', { name: /Agent Asset Type/i }))
+      .element(page.getByRole('heading', { name: 'Add agent' }))
       .toBeVisible();
+    await expect.element(subtype).not.toBeInTheDocument();
 
+    await assetType.click();
+    await page
+      .getByRole('option', { name: 'Application', exact: true })
+      .click();
     await subtype.click();
     await page.getByRole('option', { name: 'Copilot', exact: true }).click();
 
+    await expect.element(assetType).toHaveTextContent('Application');
     await expect
-      .element(page.getByRole('button', { name: /Application Asset Type/i }))
+      .element(page.getByRole('heading', { name: 'Add application' }))
       .toBeVisible();
 
-    await page.getByRole('button', { name: 'Continue', exact: true }).click();
+    await next().click();
 
     await expect
-      .element(page.getByRole('heading', { name: 'Data & deployment' }))
+      .element(page.getByRole('combobox', { name: 'Primary model' }))
       .toBeVisible();
 
     await page.getByRole('button', { name: 'Back' }).click();
@@ -656,12 +665,14 @@ describe('AI registry intake', suiteTimeout(120_000), () => {
     await expect
       .element(page.getByRole('textbox', { name: 'Name', exact: true }))
       .toHaveValue('copilot');
+    await expect.element(subtype).toHaveTextContent('Copilot');
   });
 
   it('registers an agent as an application subtype through the application collection', async () => {
     const onSaved = vi.fn();
     const bodies: unknown[] = [];
     worker.use(
+      serveFreeName('aiApplications'),
       http.post('/api/v1/aiApplications', async ({ request }) => {
         bodies.push(await request.json());
 
@@ -683,25 +694,23 @@ describe('AI registry intake', suiteTimeout(120_000), () => {
     await page
       .getByRole('textbox', { name: 'Name', exact: true })
       .fill('assistant');
-    await page.getByRole('button', { name: /Asset type/i }).click();
+    await page.getByRole('button', { name: /Asset Type/ }).click();
     await page.getByRole('option', { name: 'Agent', exact: true }).click();
-    const next = page.getByRole('button', { name: 'Continue', exact: true });
-    for (const heading of [
-      'Configuration',
-      'Data & deployment',
-      'Risk classification',
-      'Ready to submit',
+    for (const field of [
+      page.getByRole('combobox', { name: 'Primary model' }),
+      page.getByRole('switch', { name: /Uses personal data/ }),
+      page.getByRole('button', { name: 'Save as draft' }),
     ]) {
-      await next.click();
+      await next().click();
 
-      await expect
-        .element(page.getByRole('heading', { name: heading, exact: true }))
-        .toBeVisible();
+      await expect.element(field).toBeVisible();
     }
     await page.getByRole('button', { name: 'Save as draft' }).click();
 
     await expect.poll(() => onSaved.mock.calls.length).toBe(1);
-    expect(bodies).toEqual([{ name: 'assistant', applicationType: 'Agent' }]);
+    expect(bodies).toEqual([
+      { name: 'assistant', displayName: 'assistant', applicationType: 'Agent' },
+    ]);
   });
 
   it('lets a reviewer editor repair an in-review asset without repeating registration', async () => {
@@ -768,6 +777,19 @@ describe('AI registry intake', suiteTimeout(120_000), () => {
 
     await edit.click();
     const form = page.getByRole('dialog');
+
+    await expect
+      .element(form.getByRole('textbox', { name: 'Name', exact: true }))
+      .toBeDisabled();
+
+    const proceed = form.getByRole('button', { name: 'Continue', exact: true });
+    await proceed.click();
+
+    await expect
+      .element(form.getByRole('textbox', { name: 'Prompt' }))
+      .toBeDisabled();
+
+    await proceed.click();
     await form.getByRole('combobox', { name: 'Reviewers' }).click();
     const option = page.getByRole('option', { name: /reviewer/ });
 
@@ -775,14 +797,6 @@ describe('AI registry intake', suiteTimeout(120_000), () => {
 
     await option.click();
     await userEvent.keyboard('{Escape}');
-    const next = form.getByRole('button', { name: 'Continue', exact: true });
-    await next.click();
-
-    await expect
-      .element(form.getByRole('textbox', { name: 'Template content' }))
-      .toBeDisabled();
-
-    await next.click();
     const save = form.getByRole('button', { name: 'Save', exact: true });
     await save.click();
 

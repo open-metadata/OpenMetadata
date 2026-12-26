@@ -11,24 +11,21 @@
  *  limitations under the License.
  */
 
-import { FilterSelect } from '@openmetadata/ui-core-components';
-import { DataProduct, Globe01 } from '@openmetadata/ui-core-components/icons';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import ConnectionsFilterButton from '../../../components/integration/ConnectionsPage/ConnectionsFilterButton';
 import { AI_REGISTRY_ASSETS } from '../../../constants/aiRegistry.constants';
-import { useDebouncedValue } from '../../../hooks/common/useDebouncedValue';
 import { useDomainStore } from '../../../hooks/useDomainStore';
 import { postAggregateFieldOptions } from '../../../rest/miscAPI';
 
-import { singleFilterSelection } from './RegistryBrowse.utils';
-
-import { REGISTRY_FILTER_TRIGGER } from './RegistryPresentation.constants';
+// ponytail: the menu searches the first 100 values in the browser; search the server if a catalog outgrows it.
+const FACET_SIZE = 100;
 
 interface RegistryFacetProps {
   field: 'domains.fullyQualifiedName' | 'dataProducts.fullyQualifiedName';
-  value?: string;
-  onChange: (value?: string) => void;
+  value: string[];
+  onChange: (value: string[]) => void;
 }
 
 export default function RegistryFacet({
@@ -38,19 +35,17 @@ export default function RegistryFacet({
 }: RegistryFacetProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState('');
-  const query = useDebouncedValue(search, 250);
   const activeDomain = useDomainStore((state) => state.activeDomain);
   const options = useQuery({
-    queryKey: ['ai-registry-facet', field, query, activeDomain],
+    queryKey: ['ai-registry-facet', field, activeDomain],
     enabled: open,
     queryFn: async () => {
       const { data } = await postAggregateFieldOptions({
         index: AI_REGISTRY_ASSETS.map((asset) => asset.searchIndex).join(','),
         fieldName: field,
-        fieldValue: query,
+        fieldValue: '',
         query: '*',
-        size: 25,
+        size: FACET_SIZE,
       });
       const buckets =
         data.aggregations[`sterms#${field}`]?.buckets ??
@@ -60,39 +55,30 @@ export default function RegistryFacet({
       return buckets.map((bucket) => ({
         value: bucket.key,
         label: bucket.key,
-        count: bucket.doc_count,
+        supportingText: String(bucket.doc_count),
       }));
     },
   });
   const isDomain = field === 'domains.fullyQualifiedName';
+  const entity = isDomain
+    ? t('label.domain-plural')
+    : t('label.data-product-plural');
 
   return (
-    <FilterSelect
-      bordered
+    <ConnectionsFilterButton
+      multiple
       searchable
-      className={REGISTRY_FILTER_TRIGGER}
-      emptyState={
-        options.isError ? t('message.something-went-wrong') : undefined
-      }
+      emptyLabel={options.isError ? undefined : entity}
       isLoading={options.isFetching}
-      label={t('label.any-entity', {
-        entity: t(
-          isDomain ? 'label.domain-lowercase' : 'label.data-product-lowercase'
-        ),
-      })}
+      label={
+        isDomain
+          ? t('label.all-domain-plural')
+          : t('label.all-entity', { entity })
+      }
       options={options.data ?? []}
-      selectedValues={singleFilterSelection(value)}
-      selectionMode="single"
-      triggerIcon={isDomain ? Globe01 : DataProduct}
-      triggerVariant="button"
-      onChange={(values) => onChange(values[0])}
-      onOpenChange={(isOpen) => {
-        setOpen(isOpen);
-        if (!isOpen) {
-          setSearch('');
-        }
-      }}
-      onSearch={setSearch}
+      value={value}
+      onChange={onChange}
+      onOpenChange={(isOpen) => isOpen && setOpen(true)}
     />
   );
 }

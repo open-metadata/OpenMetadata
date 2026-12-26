@@ -14,11 +14,13 @@
 import {
   Badge,
   Box,
-  Card,
+  Button,
+  Dropdown,
+  PageHeader,
   PageLayout,
   PaginationCardWithControls,
 } from '@openmetadata/ui-core-components';
-import { CpuChip01 } from '@openmetadata/ui-core-components/icons';
+import { ChevronDown } from '@openmetadata/ui-core-components/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -27,23 +29,30 @@ import DocumentTitle from '../../../components/common/DocumentTitle/DocumentTitl
 import NoDataPlaceholder from '../../../components/common/EmptyPlaceholder/NoDataPlaceholder';
 import NoFilteredResultsPlaceholder from '../../../components/common/EmptyPlaceholder/NoFilteredResultsPlaceholder';
 import SomethingWentWrongPlaceholder from '../../../components/common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
+import HeaderBreadcrumb from '../../../components/common/HeaderBreadcrumb/HeaderBreadcrumb.component';
 import Loader from '../../../components/common/Loader/Loader';
-import { getRegistryBrowseLabel } from '../../../components/governance/ai-registry/aiRegistry.module';
+import Searchbar from '../../../components/common/SearchBarComponent/SearchBar.component';
 import RegistryAssetForm from '../../../components/governance/ai-registry/RegistryAssetForm';
+import { REGISTRY_TYPE_STYLES } from '../../../components/governance/ai-registry/RegistryAssetForm.constants';
 import { useRegistryCreateTypes } from '../../../hooks/governance/useRegistryCreateTypes';
 import { useIsAiMode } from '../../../hooks/useAppMode';
 import { useDomainStore } from '../../../hooks/useDomainStore';
+import type { RegistryAssetType } from '../../../rest/aiRegistryAPI';
 import { getAIRegistryDetailPath } from '../../../utils/RouterUtils';
-import RegistryAssetSearch from './RegistryAssetSearch';
 import RegistryFilterBar from './RegistryFilterBar';
-import { REGISTRY_PAGE_SIZE } from './RegistryPresentation.constants';
+import {
+  REGISTRY_ADD_OPTIONS,
+  REGISTRY_PAGE_SIZE,
+} from './RegistryPresentation.constants';
 import RegistryResults from './RegistryResults';
 
 import {
   readRegistryFilters,
   registryPageNumber,
+  registrySort,
   registryView,
 } from './RegistryBrowse.utils';
+import { registryBreadcrumbItems } from './RegistryPresentation.constants';
 import { fetchRegistryPage } from './RegistrySearch.utils';
 
 export default function AIRegistryPage() {
@@ -54,21 +63,19 @@ export default function AIRegistryPage() {
   const queryClient = useQueryClient();
   const activeDomain = useDomainStore((state) => state.activeDomain);
   const createTypes = useRegistryCreateTypes();
-  const [registering, setRegistering] = useState(false);
+  const [registering, setRegistering] = useState<RegistryAssetType | 'agent'>();
   const filters = readRegistryFilters(params);
   const page = registryPageNumber(params.get('page'));
   const view = registryView(params.get('view'));
+  const sort = registrySort(params.get('sort'));
   const search = params.get('q') ?? '';
-  const setParam = (key: string, value?: string) => {
+  const setParam = (key: string, value?: string | string[]) => {
     setParams(
       (current) => {
         const next = new URLSearchParams(current);
-        if (value) {
-          next.set(key, value);
-        } else {
-          next.delete(key);
-        }
-        if (key !== 'page' && key !== 'view') {
+        next.delete(key);
+        [value ?? []].flat().forEach((item) => item && next.append(key, item));
+        if (key !== 'page' && key !== 'view' && key !== 'sort') {
           next.delete('page');
         }
 
@@ -77,11 +84,14 @@ export default function AIRegistryPage() {
       { replace: key === 'q' }
     );
   };
-  const filtered = Boolean(search || Object.values(filters).some(Boolean));
+  const filtered = Boolean(
+    search || Object.values(filters).some((values) => values?.length)
+  );
   const clear = () => setParams(view === 'table' ? {} : { view });
   const result = useQuery({
-    queryKey: ['ai-registry-list', activeDomain, search, filters, page],
-    queryFn: ({ signal }) => fetchRegistryPage(filters, search, page, signal),
+    queryKey: ['ai-registry-list', activeDomain, search, filters, page, sort],
+    queryFn: ({ signal }) =>
+      fetchRegistryPage(filters, search, page, sort, signal),
   });
   const title = t('label.ai-registry');
   const total = result.data?.total;
@@ -116,9 +126,10 @@ export default function AIRegistryPage() {
 
   const registrationForm = registering && (
     <RegistryAssetForm
-      onClose={() => setRegistering(false)}
+      type={registering}
+      onClose={() => setRegistering(undefined)}
       onSaved={(type, asset) => {
-        setRegistering(false);
+        setRegistering(undefined);
         void queryClient.invalidateQueries({
           queryKey: ['ai-registry-list'],
         });
@@ -128,17 +139,55 @@ export default function AIRegistryPage() {
       }}
     />
   );
+  const searchBar = (
+    <Box className="tw:w-full tw:min-w-0 tw:sm:w-85">
+      <Searchbar
+        removeMargin
+        placeholder={t('label.search-entity', {
+          entity: t('label.asset-plural'),
+        })}
+        searchValue={search}
+        typingInterval={250}
+        onSearch={(value) => setParam('q', value)}
+      />
+    </Box>
+  );
+  const addOptions = REGISTRY_ADD_OPTIONS.filter(({ type }) =>
+    createTypes.includes(type === 'agent' ? 'aiApplication' : type)
+  );
+  const addButton = addOptions.length > 0 && (
+    <Dropdown.Root>
+      <Button color="primary" iconTrailing={ChevronDown} size="md">
+        {t('label.add')}
+      </Button>
+      <Dropdown.Popover className="tw:w-auto">
+        <Dropdown.Menu
+          aria-label={t('label.register-ai-asset')}
+          selectionMode="none"
+          onAction={(key) =>
+            setRegistering(key as RegistryAssetType | 'agent')
+          }>
+          {addOptions.map(({ type, labelKey }) => (
+            <Dropdown.Item
+              icon={REGISTRY_TYPE_STYLES[type].icon}
+              id={type}
+              key={type}
+              label={t(labelKey)}
+            />
+          ))}
+        </Dropdown.Menu>
+      </Dropdown.Popover>
+    </Dropdown.Root>
+  );
   const filterBar = (
     <RegistryFilterBar
-      canRegister={createTypes.length > 0}
       filtered={filtered}
       filters={filters}
-      search={search}
+      sort={sort}
       total={total}
       view={view}
       onClear={clear}
       onFilterChange={setParam}
-      onRegister={() => setRegistering(true)}
     />
   );
   const results = (
@@ -156,38 +205,48 @@ export default function AIRegistryPage() {
     </>
   );
 
-  // Classic takes its registry title and asset search from the NavBar's
-  // registry top bar; AI mode titles the page on the shell's own canvas and
-  // keeps the toolbar and results together on one surface card.
-  return isAiMode ? (
+  // Classic pages put the breadcrumb above a flat header, starting from Home;
+  // AI mode keeps it inside the gradient header.
+  const breadcrumb = (
+    <HeaderBreadcrumb
+      noMargin
+      items={registryBreadcrumbItems(isAiMode, title)}
+      showHome={!isAiMode}
+    />
+  );
+
+  const headerStyle = isAiMode
+    ? ({ breadcrumb, variant: 'gradient' } as const)
+    : ({ variant: 'flat' } as const);
+
+  return (
     <PageLayout>
       <DocumentTitle title={title} />
-      <PageLayout.PageHeader
-        actions={<RegistryAssetSearch asAction />}
-        badge={
-          <Badge color="brand" size="sm" type="color">
-            {t('label.beta')}
-          </Badge>
-        }
-        className="tw:mb-2"
-        icon={CpuChip01}
-        title={t(getRegistryBrowseLabel(filters.type))}
-        variant="gradient"
-      />
+      <PageLayout.Header>
+        {!isAiMode && <Box className="tw:mb-3">{breadcrumb}</Box>}
+        <PageHeader
+          actions={
+            <Box align="center" gap={3}>
+              {searchBar}
+              {addButton}
+            </Box>
+          }
+          badge={
+            <Badge color="brand" size="sm" type="color">
+              {t('label.beta')}
+            </Badge>
+          }
+          className="tw:mb-2"
+          subtitle={t('message.ai-registry-subtitle')}
+          title={title}
+          {...headerStyle}
+        />
+      </PageLayout.Header>
       <PageLayout.Content>
-        <Card className="tw:flex tw:min-h-full tw:flex-col">
+        <Box className="tw:min-h-full" direction="col">
           {filterBar}
           {results}
-        </Card>
-      </PageLayout.Content>
-      {registrationForm}
-    </PageLayout>
-  ) : (
-    <PageLayout className="tw:p-0!">
-      <DocumentTitle title={title} />
-      <PageLayout.Header>{filterBar}</PageLayout.Header>
-      <PageLayout.Content className="tw:flex tw:flex-col tw:bg-canvas tw:p-0!">
-        {results}
+        </Box>
       </PageLayout.Content>
       {registrationForm}
     </PageLayout>

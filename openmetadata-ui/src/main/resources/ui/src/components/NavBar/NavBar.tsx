@@ -13,7 +13,6 @@
 
 import {
   Alert,
-  Box,
   Button,
   ButtonUtility,
   Dot,
@@ -26,7 +25,6 @@ import {
   Bell01,
   ChevronDown,
   CollapsePanel,
-  DotsHorizontal,
   ExpandPanel,
   HelpCircle,
   RefreshCw01,
@@ -44,7 +42,7 @@ import {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { matchPath, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import {
   LAST_VERSION_FETCH_TIME_KEY,
   NOTIFICATION_READ_TIMER,
@@ -65,7 +63,6 @@ import useCustomLocation from '../../hooks/useCustomLocation/useCustomLocation';
 import { useDomainStore } from '../../hooks/useDomainStore';
 import { useSwitchActiveDomain } from '../../hooks/useSwitchActiveDomain';
 import { AsyncDeleteWebsocketResponse } from '../../interface/entity/asyncDelete.interface';
-import RegistryTopBar from '../../pages/governance/ai-registry/RegistryTopBar';
 import { getVersion } from '../../rest/miscAPI';
 import brandClassBase from '../../utils/BrandData/BrandClassBase';
 import {
@@ -118,9 +115,6 @@ const NavBar = () => {
   const [showVersionMissMatchAlert, setShowVersionMissMatchAlert] =
     useState(false);
   const location = useCustomLocation();
-  const registry = Boolean(
-    matchPath(`${ROUTES.AI_REGISTRY}/*`, location.pathname)
-  );
   const navigate = useNavigate();
   const {
     activeDomain,
@@ -609,9 +603,7 @@ const NavBar = () => {
     </Dropdown.Root>
   );
 
-  const utilityProps = registry
-    ? ({ color: 'secondary', size: 'xl' } as const)
-    : ({ size: 'lg' } as const);
+  const utilityProps = { size: 'lg' } as const;
   const notifications = (
     <PopoverTrigger onOpenChange={handleBellClick}>
       <ButtonUtility
@@ -672,51 +664,30 @@ const NavBar = () => {
 
   return (
     <>
-      {registry ? (
-        <RegistryTopBar>
-          {helpMenu}
-          {notifications}
-          <PopoverTrigger>
-            <ButtonUtility
-              icon={DotsHorizontal}
-              size="lg"
-              tooltip={t('label.more')}
-            />
-            <Popover placement="bottom end">
-              <Box align="center" className="tw:p-2" gap={2} wrap="wrap">
-                {domainScopeSelector}
-                {languageMenu}
-                <UserProfileIcon />
-              </Box>
-            </Popover>
-          </PopoverTrigger>
-        </RegistryTopBar>
-      ) : (
-        <header className="app-navbar-header" style={headerStyle}>
-          <div className="navbar-container">
-            <div className="flex-center gap-2">
-              {sidebarToggle}
-              {/* The home page used to own a search bar and a domain scope
+      <header className="app-navbar-header" style={headerStyle}>
+        <div className="navbar-container">
+          <div className="flex-center gap-2">
+            {sidebarToggle}
+            {/* The home page used to own a search bar and a domain scope
               control of its own, so the navbar suppressed its own pair there.
               HomeLandingPage renders neither, so suppressing them now leaves
               the home page with no way to search or to scope a domain at all. */}
-              {!isDataMarketplacePage && (
-                <>
-                  <GlobalSearchBar />
-                  {domainScopeSelector}
-                </>
-              )}
-            </div>
-
-            <div className="flex-center gap-5 nav-bar-side-items">
-              {languageMenu}
-              {notifications}
-              {helpMenu}
-              <UserProfileIcon />
-            </div>
+            {!isDataMarketplacePage && (
+              <>
+                <GlobalSearchBar />
+                {domainScopeSelector}
+              </>
+            )}
           </div>
-        </header>
-      )}
+
+          <div className="flex-center gap-5 nav-bar-side-items">
+            {languageMenu}
+            {notifications}
+            {helpMenu}
+            <UserProfileIcon />
+          </div>
+        </div>
+      </header>
       {versionMismatchAlert}
       {renderAlertCards}
     </>

@@ -15,6 +15,8 @@ import {
   buildRegistryFilter,
   classifyApplication,
   formatReviewCreatedAt,
+  readRegistryFilters,
+  registryIndexTypes,
 } from './RegistryBrowse.utils';
 
 import {
@@ -26,16 +28,16 @@ describe('registry search filters', () => {
   it('combines domain, data product, and lifecycle across the complete result set', () => {
     expect(
       buildRegistryFilter({
-        domain: 'Finance',
-        product: 'Revenue',
-        status: 'Archived',
+        domain: ['Finance'],
+        product: ['Revenue'],
+        status: ['Archived'],
       })
     ).toEqual({
       query: {
         bool: {
           filter: [
-            { term: { 'domains.fullyQualifiedName': 'Finance' } },
-            { term: { 'dataProducts.fullyQualifiedName': 'Revenue' } },
+            { terms: { 'domains.fullyQualifiedName': ['Finance'] } },
+            { terms: { 'dataProducts.fullyQualifiedName': ['Revenue'] } },
             {
               bool: {
                 should: [
@@ -48,6 +50,78 @@ describe('registry search filters', () => {
           ],
         },
       },
+    });
+  });
+
+  it('matches any of several picked statuses', () => {
+    expect(buildRegistryFilter({ status: ['Draft', 'Rejected'] })).toEqual({
+      query: {
+        bool: {
+          filter: [
+            {
+              bool: {
+                should: [
+                  registryStatusFilter('Draft'),
+                  registryStatusFilter('Rejected'),
+                ],
+                minimum_should_match: 1,
+              },
+            },
+          ],
+        },
+      },
+    });
+  });
+
+  it('splits agents from other applications only when one of the two is picked', () => {
+    const agents = {
+      terms: { 'applicationType.keyword': ['Agent', 'MultiAgent'] },
+    };
+
+    expect(
+      buildRegistryFilter({ type: ['agent', 'aiApplication'] })
+    ).toBeUndefined();
+    expect(
+      buildRegistryFilter({ type: ['aiApplication', 'llmModel'] })
+    ).toEqual({
+      query: { bool: { filter: [{ bool: { must_not: [agents] } }] } },
+    });
+    expect(buildRegistryFilter({ type: ['agent', 'llmModel'] })).toEqual({
+      query: {
+        bool: {
+          filter: [
+            {
+              bool: {
+                must_not: [
+                  {
+                    bool: {
+                      filter: [{ term: { entityType: 'aiApplication' } }],
+                      must_not: [agents],
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    });
+    expect([...registryIndexTypes(['agent', 'llmModel'])]).toEqual([
+      'aiApplication',
+      'llmModel',
+    ]);
+  });
+
+  it('reads repeated filter params and drops unknown asset types', () => {
+    expect(
+      readRegistryFilters(
+        new URLSearchParams('type=agent&type=bogus&type=llmModel&status=Draft')
+      )
+    ).toEqual({
+      domain: [],
+      product: [],
+      status: ['Draft'],
+      type: ['agent', 'llmModel'],
     });
   });
 

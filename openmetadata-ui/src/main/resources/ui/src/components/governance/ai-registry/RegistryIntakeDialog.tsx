@@ -18,123 +18,103 @@ import {
   ProgressSteps,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { ShieldTick } from '@openmetadata/ui-core-components/icons';
 import { ReactNode, useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import './RegistryAssetForm.css';
+import type { RegistryAssetType } from '../../../rest/aiRegistryAPI';
+import { REGISTRY_TYPE_STYLES } from './RegistryAssetForm.constants';
 
 export default function RegistryIntakeDialog({
+  kind,
   title,
   steps,
   step,
   busy,
-  registrationReview,
   onClose,
   footer,
   children,
-  message,
 }: {
+  kind: RegistryAssetType | 'agent';
   title: string;
+  /** Step labels; none on the screen shown after sending. */
   steps: string[];
   step: number;
   busy: boolean;
-  registrationReview: boolean;
   onClose: () => void;
-  footer: ReactNode;
+  footer?: ReactNode;
   children: ReactNode;
-  message?: string;
 }) {
   const { t } = useTranslation();
-  const heading = useRef<HTMLElement>(null);
+  const body = useRef<HTMLDivElement>(null);
   const previousStep = useRef(step);
-  const readyToSubmit = registrationReview && steps[step] === 'review';
-  const sectionTitle =
-    step === 0 ? 'label.identify-ai-asset' : `label.${steps[step]}`;
+  const { icon: Icon, className } = REGISTRY_TYPE_STYLES[kind];
   useLayoutEffect(() => {
     if (step !== previousStep.current) {
-      heading.current?.focus({ preventScroll: true });
-      heading.current?.closest('.registry-intake-body')?.scrollTo({ top: 0 });
+      // The pressed button unmounts; parking focus here stops react-aria moving it
+      // into the first field, which would open that field's search list.
+      body.current?.focus({ preventScroll: true });
+      body.current?.parentElement?.scrollTo({ top: 0 });
       previousStep.current = step;
     }
   }, [step]);
-  const onOpenChange = (open: boolean) => {
-    if (!open) {
-      onClose();
-    }
-  };
 
   return (
     <ModalOverlay
       isOpen
-      className="registry-intake-overlay"
       isDismissable={!busy}
-      onOpenChange={onOpenChange}>
+      onOpenChange={(open) => !open && onClose()}>
       <Modal>
         <Dialog
           showCloseButton
           aria-label={title}
           data-testid="registry-asset-form"
-          panelClassName="registry-intake-panel"
-          width={900}
+          dividers="scroll"
+          width={760}
           onClose={onClose}>
-          <Dialog.Header className="registry-intake-header">
-            <Box align="center" gap={3}>
-              <span className="registry-intake-shield">
-                <ShieldTick aria-hidden="true" />
-              </span>
-              <Box direction="col">
-                <Typography as="h2" size="text-md" weight="bold">
-                  {title}
-                </Typography>
-                <Typography color="secondary" size="text-xs">
-                  {t('message.registry-intake-description')}
-                </Typography>
+          <Dialog.Header>
+            <Box direction="col" gap={5}>
+              <Box align="center" gap={3}>
+                <span
+                  className={`tw:grid tw:size-10 tw:shrink-0 tw:place-items-center tw:rounded-lg ${className}`}>
+                  <Icon aria-hidden="true" className="tw:size-5" />
+                </span>
+                <Box className="tw:min-w-0" direction="col">
+                  <Typography
+                    as="h2"
+                    className="not-prose tw:m-0"
+                    size="text-md"
+                    weight="semibold">
+                    {title}
+                  </Typography>
+                  <Typography color="secondary" size="text-xs">
+                    {t(`message.registry-type-description-${kind}`)}
+                  </Typography>
+                </Box>
               </Box>
+              {steps.length > 0 && (
+                <ProgressSteps
+                  currentStep={step}
+                  labelPlacement="attach"
+                  size="sm"
+                  steps={steps.map((label) => ({
+                    id: label,
+                    title: t(`label.${label}`),
+                  }))}
+                  type="number"
+                />
+              )}
             </Box>
           </Dialog.Header>
-          <ProgressSteps
-            className="registry-intake-steps"
-            currentStep={step}
-            labelPlacement="attach"
-            size="sm"
-            steps={steps.map((label) => ({
-              id: label,
-              title: t(
-                registrationReview && label === 'review'
-                  ? 'label.submit-for-approval'
-                  : `label.${label}`
-              ),
-            }))}
-            type="number"
-          />
-          <Dialog.Content className="registry-intake-body">
-            <Box direction="col" gap={1}>
-              <Typography
-                as="h3"
-                ref={heading}
-                size="text-md"
-                tabIndex={-1}
-                weight="bold">
-                {t(readyToSubmit ? 'label.ready-to-submit' : sectionTitle)}
-              </Typography>
-              <Typography color="secondary" size="text-sm">
-                {t(
-                  readyToSubmit
-                    ? 'message.registry-review-assigned'
-                    : `message.registry-step-${steps[step]}`
-                )}
-              </Typography>
+          <Dialog.Content>
+            <Box
+              className="tw:outline-hidden"
+              direction="col"
+              gap={5}
+              ref={body}
+              tabIndex={-1}>
+              {children}
             </Box>
-            {children}
-            {message && (
-              <Typography aria-live="polite" color="secondary" size="text-sm">
-                {message}
-              </Typography>
-            )}
           </Dialog.Content>
-          <Dialog.Footer className="registry-intake-footer">
-            {footer}
-          </Dialog.Footer>
+          {footer && <Dialog.Footer>{footer}</Dialog.Footer>}
         </Dialog>
       </Modal>
     </ModalOverlay>

@@ -19,7 +19,6 @@ import {
 } from '@openmetadata/ui-core-components';
 import { Search } from '@openmetadata/ui-core-components/icons';
 import { useQuery } from '@tanstack/react-query';
-import classNames from 'classnames';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -37,23 +36,14 @@ import { getRegistryPresentation } from './RegistryPresentation.constants';
 
 const registryIndexes = AI_REGISTRY_ASSETS.map((asset) => asset.searchIndex);
 
-export default function RegistryAssetSearch({
-  asAction = false,
-}: {
-  asAction?: boolean;
-}) {
+export default function RegistryAssetSearch() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const field = useRef<HTMLDivElement | null>(null);
-  const attachField = useCallback(
-    (element: HTMLDivElement | null) => {
-      field.current = element;
-      if (asAction) {
-        element?.querySelector('input')?.focus();
-      }
-    },
-    [asAction]
-  );
+  const attachField = useCallback((element: HTMLDivElement | null) => {
+    field.current = element;
+    element?.querySelector('input')?.focus();
+  }, []);
   const [input, setInput] = useState('');
   const [open, setOpen] = useState(false);
   const query = useDebouncedValue(input.trim(), 250);
@@ -122,28 +112,18 @@ export default function RegistryAssetSearch({
       ) {
         event.preventDefault();
         event.stopPropagation();
-        if (asAction) {
-          setOpen(true);
-        }
+        setOpen(true);
         field.current?.querySelector('input')?.focus();
       }
     };
     document.addEventListener('keydown', focusSearch, true);
 
     return () => document.removeEventListener('keydown', focusSearch, true);
-  }, [asAction]);
+  }, []);
 
   const searchField = (
     <div
-      className={
-        asAction
-          ? 'tw:w-72 tw:max-w-full'
-          : classNames(
-              'tw:relative tw:ms-auto tw:max-w-90 tw:min-w-[min(100%,10rem)] tw:flex-1 tw:focus-within:z-10',
-              'tw:@max-md:min-w-24 tw:@max-[16rem]:min-w-37',
-              'tw:@max-md:focus-within:absolute tw:@max-[16rem]:focus-within:fixed tw:@max-md:focus-within:inset-x-3 tw:@max-md:focus-within:w-auto tw:@max-md:focus-within:max-w-none'
-            )
-      }
+      className="tw:w-72 tw:max-w-full"
       ref={attachField}
       onKeyDownCapture={(event) => {
         if (event.key === 'Escape') {
@@ -153,12 +133,6 @@ export default function RegistryAssetSearch({
       <Select.ComboBox
         allowsEmptyCollection={Boolean(input.trim())}
         aria-label={label}
-        className={classNames({
-          'tw:[&_input]:ps-9 tw:[&_input]:pe-11 tw:[&_input]:text-ellipsis tw:[&_input]:text-[13.5px] tw:@max-md:[&_input]:pe-0':
-            !asAction,
-          'tw:[&_[role=group]]:bg-utility-gray-100 tw:[&_[role=group]]:shadow-none':
-            !asAction,
-        })}
         emptyState={
           !ready || result.isFetching ? t('label.loading') : emptyState
         }
@@ -173,31 +147,15 @@ export default function RegistryAssetSearch({
         onBlur={() => setInput('')}
         onChange={(path) => {
           if (path) {
-            if (asAction) {
-              setOpen(false);
-            }
+            setOpen(false);
             navigate(String(path));
           }
         }}
         onInputChange={setInput}>
         {(item) => <Select.Item {...item} />}
       </Select.ComboBox>
-      {!asAction && (
-        <kbd
-          aria-hidden
-          className={classNames(
-            'tw:pointer-events-none tw:absolute tw:end-3 tw:top-1/2 tw:-translate-y-1/2 tw:@max-md:hidden',
-            'tw:rounded tw:border tw:border-secondary tw:bg-surface tw:px-1.5 tw:text-xs tw:text-tertiary'
-          )}>
-          {OPEN_SEARCH_SHORTCUT}
-        </kbd>
-      )}
     </div>
   );
-
-  if (!asAction) {
-    return searchField;
-  }
 
   return (
     <PopoverTrigger isOpen={open} onOpenChange={setOpen}>

@@ -133,6 +133,7 @@ function FieldEditor({
           />
         ) : (
           <RegistryAssetField
+            control={form.control}
             disabled={busy}
             domainFqns={selectedDomainFqns(form.getValues())}
             field={field}
