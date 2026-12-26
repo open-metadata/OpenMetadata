@@ -154,7 +154,7 @@ public final class SearchIndexRetryQueue {
     }
   }
 
-  /** A failed chunk refresh reported after its replay ended retains the attempt it came from. */
+  /** A chunk refresh that failed after its replay ended counts one attempt on the row it left. */
   static boolean enqueueRetry(
       CollectionDAO collectionDAO,
       SearchIndexRetryRecord record,
@@ -178,29 +178,6 @@ public final class SearchIndexRetryQueue {
       reportEnqueueFailure(Metrics.globalRegistry, record.getEntityId(), record.getEntityFqn(), e);
     }
     return exhausted;
-  }
-
-  static void enqueueDeferred(
-      final CollectionDAO collectionDAO, final SearchIndexRetryRecord record, final String status) {
-    try {
-      DeadlockRetry.run(
-          () ->
-              collectionDAO
-                  .searchIndexRetryQueueDAO()
-                  .enqueueDeferred(record, status, current -> deferredReason(record, current)));
-      Metrics.counter("search.retry.enqueued").increment();
-    } catch (RuntimeException e) {
-      reportEnqueueFailure(Metrics.globalRegistry, record.getEntityId(), record.getEntityFqn(), e);
-    }
-  }
-
-  private static String deferredReason(
-      final SearchIndexRetryRecord record, final SearchIndexRetryRecord current) {
-    final String reason = record.getFailureReason();
-    final String stored = current.getFailureReason();
-    return stored == null || stored.equals(reason)
-        ? reason
-        : mergePropagationContext(stored, reason);
   }
 
   private static void reportEnqueueFailure(

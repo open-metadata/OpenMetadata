@@ -32,6 +32,16 @@ public final class InlineChildChunkAccessRefresh {
         executor);
   }
 
+  /** A refresh that runs its changes on {@code executor} and lists no child, so each one ends. */
+  public static ChildChunkAccessRefresh listingNothing(final Executor executor) {
+    return new ChildChunkAccessRefresh(
+        () -> Mockito.mock(VectorIndexService.class),
+        (children, size, page) -> {},
+        (entities, operation, work) -> CompletableFuture.completedFuture(null),
+        (type, ids) -> List.of(),
+        executor);
+  }
+
   public static ChildChunkAccessRefresh recording(
       BiFunction<String, List<UUID>, List<? extends EntityInterface<?>>> loader,
       Consumer<List<? extends EntityInterface<?>>> written) {

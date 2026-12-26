@@ -19,6 +19,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -204,16 +205,26 @@ public final class ChildChunkAccessRefresh {
       return new Refresh(List.of(), children, List.of(), listings, requeue);
     }
 
-    /** As above, handing a change that was not run to {@code released}. */
+    /**
+     * As above, running {@code completed} once every child was listed and handing a change that was
+     * not run to {@code released}.
+     */
     public static Refresh ofListed(
-        List<Children> children, List<Listing> listings, Runnable requeue, Runnable released) {
-      return new Refresh(List.of(), children, List.of(), listings, requeue, () -> {}, released);
+        List<Children> children,
+        List<Listing> listings,
+        Runnable requeue,
+        Runnable completed,
+        Runnable released) {
+      return new Refresh(List.of(), children, List.of(), listings, requeue, completed, released);
     }
 
-    /** The entities themselves, handing a change that was not run to {@code released}. */
+    /**
+     * The entities themselves, running {@code completed} once they were refreshed and handing a
+     * change that was not run to {@code released}.
+     */
     public static Refresh ofEntities(
-        List<EntityReference> entities, Runnable requeue, Runnable released) {
-      return new Refresh(entities, List.of(), List.of(), List.of(), requeue, () -> {}, released);
+        List<EntityReference> entities, Runnable requeue, Runnable completed, Runnable released) {
+      return new Refresh(entities, List.of(), List.of(), List.of(), requeue, completed, released);
     }
 
     public static Refresh ofHeldNames(List<HeldName> heldNames, Runnable requeue) {
@@ -410,26 +421,38 @@ public final class ChildChunkAccessRefresh {
 
   /**
    * Queues the refresh. One the queue has no room for goes to the search retry queue instead, so
-   * the parent's write never waits for it or fails because of it.
+   * the parent's write never waits for it or fails because of it. An error of the executor, such as
+   * a refresh thread that cannot be started, is reported as a failure and thrown on.
    */
   public void schedule(Refresh refresh) {
     if (vectorService.get() != null && !refresh.isEmpty()) {
+      final ScheduledRefresh scheduled = new ScheduledRefresh(refresh);
       try {
-        executor.execute(new ScheduledRefresh(refresh));
-      } catch (RejectedExecutionException full) {
-        LOG.warn(
-            "Not refreshing the chunk access fields of {} now: the queue of {} changes is full or "
-                + "stopped; it goes to the search retry queue",
-            refresh.subject(),
-            MAX_QUEUED_PARENTS);
-        requeue(
-            refresh,
-            executor instanceof ExecutorService service && service.isShutdown()
-                ? STOPPED
-                : QUEUE_FULL);
+        executeOrRequeue(scheduled);
+      } catch (Error e) {
+        if (scheduled.take()) {
+          reportFailedBestEffort(refresh, e);
+        }
+        throw e;
       }
     } else {
       refresh.completed().run();
+    }
+  }
+
+  private void executeOrRequeue(final ScheduledRefresh scheduled) {
+    try {
+      executor.execute(scheduled);
+    } catch (RejectedExecutionException full) {
+      LOG.warn(
+          "Not refreshing the chunk access fields of {} now: the queue of {} changes is full or "
+              + "stopped; it goes to the search retry queue",
+          scheduled.refresh().subject(),
+          MAX_QUEUED_PARENTS);
+      scheduled.requeueUnlessTaken(
+          executor instanceof ExecutorService service && service.isShutdown()
+              ? STOPPED
+              : QUEUE_FULL);
     }
   }
 
@@ -439,15 +462,16 @@ public final class ChildChunkAccessRefresh {
    * them again on the next server; a change carried part way is rewritten again, which the
    * fingerprint check makes cheap. The one in progress reaches the retry queue on the refresh
    * thread, so this waits up to {@link #STOP_WAIT} for that thread to finish, which keeps the
-   * database open for it. A thread still running after that is logged and left: its
-   * change is queued if it ends later and the database is still open, and lost otherwise.
+   * database open for it. A thread still running after that is logged and left: its change is queued
+   * if it ends later and the database is still open. Otherwise a replayed change stays on its retry
+   * row, whose claim goes stale and is replayed, and any other change is lost.
    */
   public void close() {
     if (executor instanceof ExecutorService service) {
       service.shutdownNow().stream()
           .filter(ScheduledRefresh.class::isInstance)
           .map(ScheduledRefresh.class::cast)
-          .forEach(queued -> requeue(queued.refresh(), STOPPED));
+          .forEach(queued -> queued.requeueUnlessTaken(STOPPED));
       awaitRefreshThread(service);
     }
   }
@@ -465,9 +489,14 @@ public final class ChildChunkAccessRefresh {
     }
   }
 
-  /** A queued change, kept so that one still queued at a stop can go to the retry queue. */
+  /**
+   * A queued change, kept so that one still queued at a stop can go to the retry queue. Whoever
+   * takes it reports it: the refresh thread, a stop, or a schedule whose executor threw, which may
+   * still have kept the change.
+   */
   private final class ScheduledRefresh implements Runnable {
     private final Refresh refresh;
+    private final AtomicBoolean taken = new AtomicBoolean();
 
     ScheduledRefresh(Refresh refresh) {
       this.refresh = refresh;
@@ -477,9 +506,32 @@ public final class ChildChunkAccessRefresh {
       return refresh;
     }
 
+    boolean take() {
+      return taken.compareAndSet(false, true);
+    }
+
+    void requeueUnlessTaken(final String reason) {
+      if (take()) {
+        requeue(refresh, reason);
+      }
+    }
+
     @Override
     public void run() {
+      if (take()) {
+        refreshOrReportFailed(refresh);
+      }
+    }
+  }
+
+  // An error ends the task wherever it was thrown, also while another failure was handled, but a
+  // claim counting this refresh must still hear that it ended.
+  private void refreshOrReportFailed(final Refresh refresh) {
+    try {
       refreshOrRequeue(refresh);
+    } catch (Error e) {
+      reportFailedBestEffort(refresh, e);
+      throw e;
     }
   }
 
@@ -502,6 +554,14 @@ public final class ChildChunkAccessRefresh {
           e.getMessage(),
           e);
       requeue(refresh, FAILED);
+    }
+  }
+
+  private static void reportFailedBestEffort(Refresh refresh, Error cause) {
+    try {
+      requeue(refresh, FAILED);
+    } catch (Throwable reportFailure) {
+      cause.addSuppressed(reportFailure);
     }
   }
 
@@ -581,7 +641,6 @@ public final class ChildChunkAccessRefresh {
   }
 
   private static void requeue(Refresh refresh, String reason) {
-    Metrics.counter(MISSED_METRIC, "reason", reason).increment();
     final Runnable handBack = NOT_RUN.contains(reason) ? refresh.released() : refresh.requeue();
     try {
       handBack.run();
@@ -591,6 +650,8 @@ public final class ChildChunkAccessRefresh {
           refresh.subject(),
           e.getMessage());
     }
+    // Counted last: an error while counting must not keep the change from being handed back.
+    Metrics.counter(MISSED_METRIC, "reason", reason).increment();
   }
 
   /**

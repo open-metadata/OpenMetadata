@@ -3343,9 +3343,9 @@ public class SearchRepository {
    * tasks finish (ADR:2026-11-03-a-failed-background-propagation-is-replayed).
    *
    * @param claim the retry row the change was read from, which its chunk refreshes and reconcile
-   *     report to
-   * @return whether such a reconcile was queued and will report to {@code claim}; when not, the
-   *     replay is done once this returns
+   *     report to; each chunk refresh is counted on it before it is scheduled
+   * @return whether a reconcile was queued and will report to {@code claim}; when not, only the
+   *     chunk refreshes counted on it are left to report
    */
   boolean propagateEntityAfterRetry(
       final EntityInterface<?> entity,
@@ -4174,10 +4174,12 @@ public class SearchRepository {
   private Consumer<List<EntityReference>> nestedChunkRefresh(
       final InheritedReferenceReconciler.Reconcile reconcile) {
     return Entity.GLOSSARY_TERM.equals(reconcile.parentType())
-        ? page ->
-            childChunkAccess.schedule(
-                ChildChunkAccessRefresh.Refresh.ofEntities(
-                    page, reconcile::requeue, reconcile::released))
+        ? page -> {
+          final InheritedReferenceReconciler.ChunkRefreshReport report = reconcile.chunkRefresh();
+          childChunkAccess.schedule(
+              ChildChunkAccessRefresh.Refresh.ofEntities(
+                  page, report.failed(), report.completed(), report.released()));
+        }
         : page -> {};
   }
 
@@ -4196,8 +4198,9 @@ public class SearchRepository {
     }
   }
 
-  // A replay's refresh reports to the retry row it came from, which counts an attempt for a
-  // refresh that failed and none for one that was not run; a change of its own is queued again.
+  // A replay's refresh reports to the retry row it came from, which stays claimed until it reports
+  // and counts an attempt for a refresh that failed and none for one that was not run; a change of
+  // its own is queued again.
   private void scheduleChildChunkAccess(
       final EntityInterface<?> parent,
       final ChangeDescription changeDescription,
@@ -4213,8 +4216,15 @@ public class SearchRepository {
     childChunkAccess.schedule(
         claim == null
             ? ChildChunkAccessRefresh.Refresh.ofListed(withIndices, listings, requeue)
-            : ChildChunkAccessRefresh.Refresh.ofListed(
-                withIndices, listings, claim::requeue, claim::released));
+            : reportingTo(claim.chunkRefresh(), withIndices, listings));
+  }
+
+  private static ChildChunkAccessRefresh.Refresh reportingTo(
+      final InheritedReferenceReconciler.ChunkRefreshReport report,
+      final List<ChildChunkAccessRefresh.Children> children,
+      final List<ChildChunkAccessRefresh.Listing> listings) {
+    return ChildChunkAccessRefresh.Refresh.ofListed(
+        children, listings, report.failed(), report.completed(), report.released());
   }
 
   /**
