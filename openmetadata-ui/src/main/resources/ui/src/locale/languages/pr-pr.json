@@ -5049,6 +5049,7 @@
     "article-saved-at": "در {{time}} ذخیره شد. خوانندگان و عامل‌ها پس از انتشار آن را می‌بینند.",
     "article-saving": "روی این دستگاه نگه داشته شده است. در حال ذخیره.",
     "article-two-edits": "شخص دیگری همین متن را تغییر داده است. انتخاب کنید کدام نسخه بماند.",
+    "article-waits-for-approval": "برای تأیید فرستاده شد. خوانندگان و عامل‌ها متن جدید را پس از تأیید می‌بینند.",
     "articles-deleted-forever_few": "{{count}} مقاله برای همیشه حذف شد",
     "articles-deleted-forever_many": "{{count}} مقاله برای همیشه حذف شد",
     "articles-deleted-forever_one": "{{count}} مقاله برای همیشه حذف شد",

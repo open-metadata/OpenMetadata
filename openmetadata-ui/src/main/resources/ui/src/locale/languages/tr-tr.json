@@ -5049,6 +5049,7 @@
     "article-saved-at": "Kaydedilme saati: {{time}}. Okuyucular ve aracılar, siz yayınladıktan sonra görür.",
     "article-saving": "Bu cihazda tutuluyor. Şimdi kaydediliyor.",
     "article-two-edits": "Aynı metni başka biri de değiştirdi. Hangi sürümün korunacağını seçin.",
+    "article-waits-for-approval": "Onaya gönderildi. Okuyucular ve aracılar yeni metni onaylandıktan sonra görür.",
     "articles-deleted-forever_few": "{{count}} makale kalıcı olarak silindi",
     "articles-deleted-forever_many": "{{count}} makale kalıcı olarak silindi",
     "articles-deleted-forever_one": "{{count}} makale kalıcı olarak silindi",

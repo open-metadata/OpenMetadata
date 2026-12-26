@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.data.SaveContentDraft;
 import org.openmetadata.schema.api.feed.CreateInlineReview;
@@ -65,9 +66,10 @@ public final class InlineReviewService {
     return listed.stream().map(review -> DraftReviews.asSeenBy(review, reader)).toList();
   }
 
-  /** Entities with nothing open are left out. */
-  public List<OpenReviewCount> countOpen(String entityType, List<UUID> entityIds) {
-    return rows(daoCollection, AuthoredEntity.of(entityType)).countOpen(entityIds);
+  /** Counts what {@link #list} shows the reader. Entities with nothing open are left out. */
+  public List<OpenReviewCount> countOpen(
+      String entityType, List<UUID> entityIds, Predicate<UUID> isEditor) {
+    return rows(daoCollection, AuthoredEntity.of(entityType)).countOpen(entityIds, isEditor);
   }
 
   public InlineReview create(

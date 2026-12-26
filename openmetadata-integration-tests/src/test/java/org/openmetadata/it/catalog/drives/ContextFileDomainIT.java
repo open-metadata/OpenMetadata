@@ -14,8 +14,10 @@
 package org.openmetadata.it.catalog.drives;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import jakarta.ws.rs.core.Response;
 import java.util.List;
@@ -190,6 +192,21 @@ class ContextFileDomainIT {
     assertEquals(
         folder.getId(),
         admin.getById(FILES, open.getId(), "folder", ContextFile.class).getFolder().getId());
+  }
+
+  @Test
+  void theLastChangeDoesNotNameTheFolderItsReaderMayNotOpen(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    Domain finance = createDomain(ns, "finance");
+    Folder closed = createFolder(admin, ns.prefix("reports"), null, createDomain(ns, "retail"));
+    Folder shared = createFolder(admin, ns.prefix("shared"), null, finance);
+    ContextFile file = admin.create(FILES, file(ns.prefix("may"), closed), ContextFile.class);
+    assertEquals(OK, moveStatus(admin, file, shared));
+    RestClient member = domainOnlyUser(ns, "member", finance);
+
+    String read = FILES + "/" + file.getId();
+    assertTrue(admin.get(read, String.class).contains(closed.getId().toString()));
+    assertFalse(member.get(read, String.class).contains(closed.getId().toString()));
   }
 
   private static Domain createDomain(TestNamespace ns, String name) {

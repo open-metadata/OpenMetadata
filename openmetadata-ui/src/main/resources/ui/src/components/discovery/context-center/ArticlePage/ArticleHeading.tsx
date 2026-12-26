@@ -42,6 +42,8 @@ interface ArticleHeadingProps {
   hasDraft: boolean;
   /** Whether what this person may change can be changed now. */
   isEditing: boolean;
+  /** Whether the title cannot be changed now, whoever may do so. */
+  isTitleLocked: boolean;
   /** Whether nobody can set a property now: in Viewing, and on an older version. */
   arePropertiesLocked: boolean;
   /** The suggestions that were accepted into the draft. */
@@ -72,6 +74,7 @@ const ArticleHeading: FC<ArticleHeadingProps> = ({
   title,
   hasDraft,
   isEditing,
+  isTitleLocked,
   arePropertiesLocked,
   acceptedCount,
   canEditStatus,
@@ -92,7 +95,7 @@ const ArticleHeading: FC<ArticleHeadingProps> = ({
     <>
       <ArticleTitle
         isNew={hash.slice(1) === CREATE_PAGE_HASH}
-        isReadOnly={!canEditTitle || !isEditing}
+        isReadOnly={!canEditTitle || isTitleLocked}
         value={title}
         onChange={onTitleChange}
         onLeave={focusFirstBlock}

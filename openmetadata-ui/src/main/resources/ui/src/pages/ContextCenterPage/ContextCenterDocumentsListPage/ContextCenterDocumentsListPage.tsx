@@ -16,10 +16,18 @@ import {
   PaginationCardWithControls,
 } from '@openmetadata/ui-core-components';
 import classNames from 'classnames';
-import { FC, useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  FC,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  ReactNode,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import MissingFolder from '../../../components/discovery/context-center/EmptyList/MissingFolder';
+import SomethingWentWrongPlaceholder from '../../../components/common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import DocumentTitle from '../../../components/common/DocumentTitle/DocumentTitle';
 import ArticlesListToolbar from '../../../components/ContextCenter/ArticlesListToolbar/ArticlesListToolbar';
 import { useContextCenterPageLayout } from '../../../components/ContextCenter/ContextCenterLayout/useContextCenterPageLayout';
@@ -84,7 +92,7 @@ const DocumentsList: FC = () => {
   const pageLayoutClassNames = useContextCenterPageLayout();
   const { canCreate, canDelete, canEdit } = useDocumentPermissions();
   const folderId = searchParams.get(MENU_LIST_PARAMS.FOLDER) ?? undefined;
-  const { folder, isMissing } = useSelectedFolder(folderId);
+  const { folder, isMissing, retry } = useSelectedFolder(folderId);
   const moveTargets = useMoveTargets();
   const [searchText, setSearchText] = useState('');
   const debouncedSearchText = useDebouncedValue(
@@ -221,6 +229,28 @@ const DocumentsList: FC = () => {
     );
   };
 
+  /** Stands in for the list when the folder it is filtered to cannot be shown. */
+  const renderFolderProblem = () => {
+    let problem: ReactNode;
+    if (isMissing) {
+      problem = (
+        <MissingFolder
+          listLabel={t('label.view-all-document-plural')}
+          listPath={contextCenterClassBase.getDocumentsListPath()}
+        />
+      );
+    } else if (retry) {
+      problem = (
+        <div className="tw:relative tw:min-h-80 tw:flex-1">
+          <SomethingWentWrongPlaceholder onReload={retry} />
+        </div>
+      );
+    }
+
+    return problem;
+  };
+  const folderProblem = renderFolderProblem();
+
   return (
     <Box
       className="tw:h-full tw:w-full"
@@ -245,14 +275,9 @@ const DocumentsList: FC = () => {
             'tw:flex tw:flex-col tw:min-h-0',
             pageLayoutClassNames.content
           )}>
-          {isMissing && (
-            <MissingFolder
-              listLabel={t('label.view-all-document-plural')}
-              listPath={contextCenterClassBase.getDocumentsListPath()}
-            />
-          )}
-          {!isMissing && list.isEmpty && renderNoneFound()}
-          {!isMissing && !list.isEmpty && (
+          {folderProblem}
+          {!folderProblem && list.isEmpty && renderNoneFound()}
+          {!folderProblem && !list.isEmpty && (
             <>
               <ArticlesListToolbar
                 hasActiveFilters={list.hasActiveFilters}

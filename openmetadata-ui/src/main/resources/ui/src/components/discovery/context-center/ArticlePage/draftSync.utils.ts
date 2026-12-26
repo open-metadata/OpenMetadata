@@ -18,6 +18,7 @@ import {
   SaveContentDraft,
 } from '../../../../generated/api/data/saveContentDraft';
 import { ContentDraft } from '../../../../generated/type/contentDraft';
+import { isMissingOrClosed } from '../../../../utils/APIUtils';
 import {
   DraftSaveState,
   DraftServer,
@@ -31,16 +32,11 @@ const SAVE_AT_LEAST_EVERY_MS = 3000;
 const isRefusedAsOutdated = (error: unknown) =>
   (error as AxiosError).response?.status === HttpStatusCode.PreconditionFailed;
 
-/** The article is archived, deleted, or no longer theirs to edit; trying again does not help. */
-const isRefused = (error: unknown) =>
-  [HttpStatusCode.Forbidden, HttpStatusCode.NotFound].includes(
-    (error as AxiosError).response?.status ?? 0
-  );
-
 /** Only a request that got no answer is a lost connection. */
 const getUnsentState = (error: unknown): DraftSaveState => {
   let state: DraftSaveState = 'offline';
-  if (isRefused(error)) {
+  // Archived, deleted, or no longer theirs to edit: trying again does not help.
+  if (isMissingOrClosed(error)) {
     state = 'refused';
   } else if ((error as AxiosError).response) {
     state = 'failed';
@@ -162,14 +158,18 @@ export class DraftSync {
     );
   }
 
-  public async publish(): Promise<void> {
+  /** Whether readers have the text now. Otherwise it waits for an approval and is still a draft. */
+  public async publish(): Promise<boolean> {
+    let isPublished = true;
     await this.flush();
     await this.enqueue(async () => {
       if (!this.revision) {
         return;
       }
       try {
-        this.adopt(await this.server.publish(this.revision));
+        const left = await this.server.publish(this.revision);
+        isPublished = left.revision !== this.revision;
+        this.adopt(left);
       } catch (error) {
         if (isRefusedAsOutdated(error)) {
           await this.askToChoose();
@@ -181,6 +181,8 @@ export class DraftSync {
     if (this.content !== this.sentContent) {
       this.saveSoon();
     }
+
+    return isPublished;
   }
 
   /** Goes back to the published text. */
@@ -311,10 +313,21 @@ export class DraftSync {
       }
     } else if (!isRefusedAsOutdated(error)) {
       this.update({ saveState: isSent ? 'saved' : getUnsentState(error) });
-    } else if (isSent) {
-      this.replaceText(await this.server.load());
     } else {
-      await this.askToChoose();
+      await this.showNewer(isSent);
+    }
+  }
+
+  /** Shows what the server has instead, or that it could not be asked. */
+  private async showNewer(isSent: boolean) {
+    try {
+      if (isSent) {
+        this.replaceText(await this.server.load());
+      } else {
+        await this.askToChoose();
+      }
+    } catch (error) {
+      this.update({ saveState: isSent ? 'saved' : getUnsentState(error) });
     }
   }
 

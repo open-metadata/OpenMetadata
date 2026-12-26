@@ -15,8 +15,10 @@ package org.openmetadata.it.governance.knowledge;
 
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -302,6 +304,26 @@ class KnowledgePageDomainIT {
     assertEquals(
         folder.getId(),
         admin.getById(PAGES, open.getId(), "parent", Page.class).getParent().getId());
+  }
+
+  @Test
+  void neitherTheVersionsNorTheLastChangeNameAFolderItsReaderMayNotOpen(TestNamespace ns)
+      throws Exception {
+    RestClient admin = RestClient.admin();
+    Domain finance = createDomain(ns, "finance");
+    Page closed =
+        admin.create(PAGES, folder(ns.prefix("closed"), createDomain(ns, "retail")), Page.class);
+    Page shared = admin.create(PAGES, folder(ns.prefix("shared"), finance), Page.class);
+    Page open = admin.create(PAGES, article(ns.prefix("refunds"), closed), Page.class);
+    setDomains(admin, open, List.of());
+    move(admin, open, shared);
+    RestClient member = domainOnlyUser(ns, "member", List.of(finance));
+
+    for (String path : List.of("", "/versions", "/versions/0.1")) {
+      String read = PAGES + "/" + open.getId() + path;
+      assertTrue(admin.get(read, String.class).contains(closed.getId().toString()), read);
+      assertFalse(member.get(read, String.class).contains(closed.getId().toString()), read);
+    }
   }
 
   @Test

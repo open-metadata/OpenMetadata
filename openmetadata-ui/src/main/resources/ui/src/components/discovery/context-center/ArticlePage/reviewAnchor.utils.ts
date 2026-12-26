@@ -116,18 +116,24 @@ const toRange = (
   return { from: place, to: place };
 };
 
-/** Moves a place along with an edit; nothing is left of one whose words were deleted. */
+/**
+ * Moves a place along with an edit. Nothing is left of one whose words were deleted, or of a place
+ * between words when those on both sides were.
+ */
 export const mapRange = (
   { from, to }: TextRange,
   mapping: Mapping
 ): TextRange | undefined => {
-  const isGap = from === to;
-  const next = {
-    from: mapping.map(from, isGap ? -1 : 1),
-    to: mapping.map(to, -1),
-  };
+  let next: TextRange | undefined;
+  if (from === to) {
+    const { deletedAcross, pos } = mapping.mapResult(from, -1);
+    next = deletedAcross ? undefined : { from: pos, to: pos };
+  } else {
+    const words = { from: mapping.map(from, 1), to: mapping.map(to, -1) };
+    next = words.to > words.from ? words : undefined;
+  }
 
-  return isGap || next.to > next.from ? next : undefined;
+  return next;
 };
 
 /** Follows a place through edits; the result ends that and gives the place it has then. */

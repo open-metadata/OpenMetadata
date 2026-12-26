@@ -181,6 +181,46 @@ describe('The New article page', suiteTimeout(120_000), () => {
     await networkIdle();
   });
 
+  test('leaving while the agent writes makes no article and stays where the person went', async () => {
+    let isAsked = false;
+    let answer: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    worker.use(
+      http.post('/api/v1/articleStarts/agentDraft', async () => {
+        isAsked = true;
+        await answered;
+
+        return HttpResponse.json({
+          title: 'Refund rate',
+          markdown: 'Refunds over orders.',
+          sources: [],
+        });
+      })
+    );
+    const { server } = await openReady({ hasAgent: true });
+    await userEvent.fill(
+      page.getByLabelText('Describe the article'),
+      'how we count refunds'
+    );
+    await userEvent.click(page.getByRole('button', { name: 'Draft it' }));
+
+    await expect.poll(() => isAsked).toBe(true);
+
+    await userEvent.click(page.getByTestId('ask-sub-panel-item-documents'));
+
+    await expect
+      .element(page.getByTestId('context-center-documents-page'), FIRST_LOAD)
+      .toBeVisible();
+
+    answer();
+    await networkIdle();
+
+    expect(server.creates).toHaveLength(0);
+    await expect.element(title()).not.toBeInTheDocument();
+  });
+
   test('nobody is offered a draft where no agent can write one', async () => {
     await openReady();
 

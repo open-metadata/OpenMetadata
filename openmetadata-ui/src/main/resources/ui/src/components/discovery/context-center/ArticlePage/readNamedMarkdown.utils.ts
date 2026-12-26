@@ -38,13 +38,14 @@ const findNames = async (missing: CatalogReference[]) => {
   );
 };
 
-/** Reads Markdown as blocks. What names nothing in the catalog stays as text. */
+/** Reads Markdown, or a piece of it, as blocks. What names nothing in the catalog stays as text. */
 export const readNamedMarkdown = async (
   schema: Schema,
-  source: string
+  source: string,
+  isPiece = false
 ): Promise<Node> => {
   const read = (names: CatalogName[]) =>
-    createMarkdownReader({ schema, names, images: new Map() })(source);
+    createMarkdownReader({ schema, names, images: new Map() })(source, isPiece);
   const { doc, missing } = read([]);
 
   return missing.length > 0 ? read(await findNames(missing)).doc : doc;

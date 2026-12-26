@@ -41,7 +41,12 @@ const reports = makeFolder(1, { name: 'reports' });
 const policies = makeFolder(2, { name: 'policies' });
 const rowId = (file: { id: string }) => `document-row-${file.id}`;
 
-const openList = async (drive: ServeDriveOptions, url = LIST_URL) => {
+const openList = async (
+  drive: ServeDriveOptions,
+  url = LIST_URL,
+  /** Wins over the usual answers. */
+  serveMore?: () => void
+) => {
   serveShellChrome();
   servePersona(ADMIN);
   const served = serveDrive(drive);
@@ -54,6 +59,7 @@ const openList = async (drive: ServeDriveOptions, url = LIST_URL) => {
       HttpResponse.text(`content of ${params.id}`)
     )
   );
+  serveMore?.();
   await renderAiApp(url, ADMIN.user);
 
   await expect
@@ -154,6 +160,34 @@ describe('Context Center documents list', suiteTimeout(90_000), () => {
     );
 
     await expect.poll(shownRowIds).toEqual([rowId(file)]);
+  });
+
+  test('a folder that could not be loaded says so and loads when asked again', async () => {
+    const inside = makeContextFile(1, {}, reports);
+    let isBroken = true;
+    await openList(
+      { files: [inside], folders: [reports] },
+      `${LIST_URL}?folder=${reports.id}`,
+      () =>
+        worker.use(
+          http.get('/api/v1/contextCenter/drive/folders/:id', () =>
+            isBroken
+              ? HttpResponse.json({ code: 500 }, { status: 500 })
+              : undefined
+          )
+        )
+    );
+    const reload = page.getByRole('button', { name: 'Reload' });
+
+    await expect.element(reload, { timeout: scaled(30_000) }).toBeVisible();
+    await expect
+      .element(page.getByTestId('missing-folder'))
+      .not.toBeInTheDocument();
+
+    isBroken = false;
+    await userEvent.click(reload);
+
+    await expect.poll(shownRowIds).toEqual([rowId(inside)]);
   });
 
   test('a search the open folder hides offers to leave the folder', async () => {

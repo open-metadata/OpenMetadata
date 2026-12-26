@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -262,6 +263,8 @@ class KnowledgePageReviewIT {
 
     assertEquals(List.of("Refunds", "five days"), quotes(reader, article));
     assertEquals(List.of("Refunds", DRAFT_WORDS, DRAFT_WORDS), quotes(admin, article));
+    assertEquals(List.of(2), openCounts(reader, article));
+    assertEquals(List.of(3), openCounts(admin, article));
     assertEquals(NOT_FOUND, refused.getStatusCode(), refused.getMessage());
   }
 
@@ -345,18 +348,9 @@ class KnowledgePageReviewIT {
     create(admin, blocked, comment("Is this still true?"));
     RestClient reader = client(RestrictedCallers.of(RestrictedCallers.domainOnlyUser(ns, retail)));
 
-    List<OpenReviewCount> counts =
-        JsonUtils.readValue(
-            reader.get(
-                "v1/inlineReviews/page/openCounts?entityId="
-                    + readable.getId()
-                    + "&entityId="
-                    + blocked.getId(),
-                String.class),
-            new TypeReference<>() {});
-
-    assertEquals(
-        List.of(new OpenReviewCount().withEntityId(readable.getId()).withCount(2)), counts);
+    assertEquals(List.of(2), openCounts(reader, readable));
+    assertEquals(List.of(), openCounts(reader, blocked));
+    assertEquals(List.of(2), openCounts(reader, readable, blocked));
   }
 
   @ParameterizedTest
@@ -469,6 +463,20 @@ class KnowledgePageReviewIT {
 
   private static String draftPath(Page article) {
     return "v1/contentDrafts/page/" + article.getId();
+  }
+
+  /** One with nothing open, or that the caller may not read, is left out. */
+  private static List<Integer> openCounts(RestClient rest, Page... articles)
+      throws HttpResponseException {
+    String ids =
+        Arrays.stream(articles)
+            .map(article -> "entityId=" + article.getId())
+            .collect(Collectors.joining("&"));
+    List<OpenReviewCount> counts =
+        JsonUtils.readValue(
+            rest.get("v1/inlineReviews/page/openCounts?" + ids, String.class),
+            new TypeReference<>() {});
+    return counts.stream().map(OpenReviewCount::getCount).toList();
   }
 
   private static ContentDraft draft(RestClient rest, Page article) throws HttpResponseException {

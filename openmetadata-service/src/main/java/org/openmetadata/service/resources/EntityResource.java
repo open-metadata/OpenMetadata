@@ -440,34 +440,51 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       SecurityContext securityContext, Fields fields, List<T> entities) {}
 
   /**
-   * For {@link #retainViewableValues}: clears the one entity each of {@code entities} names through
-   * {@code getter}, such as its parent, where the caller may not view it.
+   * For {@link #retainViewableValues}: clears the one entity each of {@code entities} names in
+   * {@code field}, such as its parent, where the caller may not view it.
    */
   protected final void clearHiddenReference(
-      SecurityContext securityContext,
-      List<T> entities,
-      Function<T, EntityReference> getter,
-      BiConsumer<T, EntityReference> setter) {
+      SecurityContext securityContext, List<T> entities, SingleReferenceField<T> field) {
     Set<UUID> hidden =
         viewPermissionFilter.hiddenIds(
-            securityContext, entities.stream().map(getter).filter(Objects::nonNull).toList());
-    entities.stream()
-        .filter(entity -> getter.apply(entity) != null)
-        .filter(entity -> hidden.contains(getter.apply(entity).getId()))
-        .forEach(entity -> setter.accept(entity, null));
+            securityContext,
+            entities.stream().flatMap(entity -> field.namedBy(entity).stream()).toList());
+    if (!hidden.isEmpty()) {
+      entities.forEach(entity -> field.clear(entity, hidden));
+    }
   }
 
   /** For {@link #viewableValues}: a copy without that reference, or the entity when it is shown. */
   protected final T withoutHiddenReference(
-      SecurityContext securityContext,
-      T entity,
-      Function<T, EntityReference> getter,
-      BiConsumer<T, EntityReference> setter) {
+      SecurityContext securityContext, T entity, SingleReferenceField<T> field) {
+    return withoutReferences(
+        entity, field, viewPermissionFilter.hiddenIds(securityContext, field.namedBy(entity)));
+  }
+
+  /**
+   * For {@link #snapshotRedaction}. One request applies it to every version it returns, and most
+   * name the same entity, so each is checked once.
+   */
+  protected final Optional<UnaryOperator<T>> withoutHiddenReferenceInSnapshots(
+      SecurityContext securityContext, SingleReferenceField<T> field) {
+    Set<UUID> checked = new HashSet<>();
+    Set<UUID> hidden = new HashSet<>();
+    return Optional.of(
+        snapshot -> {
+          List<EntityReference> unchecked =
+              field.namedBy(snapshot).stream()
+                  .filter(reference -> checked.add(reference.getId()))
+                  .toList();
+          hidden.addAll(viewPermissionFilter.hiddenIds(securityContext, unchecked));
+          return withoutReferences(snapshot, field, hidden);
+        });
+  }
+
+  private T withoutReferences(T entity, SingleReferenceField<T> field, Set<UUID> hidden) {
     T shown = entity;
-    if (getter.apply(entity) != null) {
-      T copy = JsonUtils.deepCopy(entity, entityClass);
-      clearHiddenReference(securityContext, List.of(copy), getter, setter);
-      shown = getter.apply(copy) == null ? copy : entity;
+    if (field.namedBy(entity).stream().map(EntityReference::getId).anyMatch(hidden::contains)) {
+      shown = JsonUtils.deepCopy(entity, entityClass);
+      field.clear(shown, hidden);
     }
     return shown;
   }

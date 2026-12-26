@@ -28,6 +28,8 @@ export interface DraftsServer {
   saveElsewhere: (content: string) => void;
   /** Refuses every save from now on as a lost connection would, until called with false. */
   setOffline: (isOffline: boolean) => void;
+  /** Has a workflow hold what is published from now on until someone approves it. */
+  holdForApproval: () => void;
 }
 
 /** Answers with no unpublished text, comments or suggestions, for tests about something else. */
@@ -63,6 +65,7 @@ export const serveContentDraft = (article: KnowledgePage): DraftsServer => {
   let publishedText = article.description ?? '';
   let publishCount = 0;
   let isOffline = false;
+  let isHeld = false;
   let draft:
     | { content: string; base: string; startedAt: number; updatedAt: number }
     | undefined;
@@ -112,6 +115,9 @@ export const serveContentDraft = (article: KnowledgePage): DraftsServer => {
     http.post(`${path}/publish`, async ({ request }) => {
       const body = (await request.json()) as { revision: string };
       published.push(body.revision);
+      if (isHeld) {
+        return HttpResponse.json(current(), { status: 202 });
+      }
       publishedText = draft?.content ?? publishedText;
       publishCount += 1;
       draft = undefined;
@@ -132,6 +138,9 @@ export const serveContentDraft = (article: KnowledgePage): DraftsServer => {
     published,
     setOffline: (next) => {
       isOffline = next;
+    },
+    holdForApproval: () => {
+      isHeld = true;
     },
   };
 };

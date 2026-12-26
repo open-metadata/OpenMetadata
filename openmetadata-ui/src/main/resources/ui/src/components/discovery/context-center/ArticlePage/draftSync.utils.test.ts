@@ -324,6 +324,31 @@ describe('DraftSync', () => {
     expect(mine.getSnapshot().saveState).toBe('saved');
   });
 
+  it.each([
+    [unreachable, 'offline'],
+    [broken, 'failed'],
+    [gone, 'refused'],
+  ])(
+    'does not go on saying it saves when the other version cannot be read: %j',
+    async (failure, saveState) => {
+      const server = new FakeServer();
+      const local = createLocal();
+      const mine = await open(server, local);
+      const theirs = await open(server);
+      theirs.change('Theirs');
+      await theirs.flush();
+      server.load = async () => {
+        throw failure;
+      };
+      mine.change('Mine');
+
+      await expect(mine.flush()).rejects.toBe(outdated);
+
+      expect(mine.getSnapshot().saveState).toBe(saveState);
+      expect(local.read()?.content).toBe('Mine');
+    }
+  );
+
   it('takes the other version when that one is chosen', async () => {
     const server = new FakeServer();
     const mine = await open(server);
@@ -443,7 +468,7 @@ describe('DraftSync', () => {
     await jest.advanceTimersByTimeAsync(800);
 
     expect(sync.getSnapshot().saveState).toBe('saved');
-    await expect(sync.publish()).resolves.toBeUndefined();
+    await expect(sync.publish()).resolves.toBe(true);
   });
 
   it('publishes the latest text and leaves no draft', async () => {
@@ -457,6 +482,20 @@ describe('DraftSync', () => {
     expect(sync.getSnapshot().hasDraft).toBe(false);
   });
 
+  it('says when a publish waits for an approval, and keeps the draft', async () => {
+    const server = new FakeServer();
+    const sync = await open(server);
+    sync.change('Refunds take three days.');
+    server.publish = () => server.load();
+
+    await expect(sync.publish()).resolves.toBe(false);
+
+    expect(sync.getSnapshot()).toMatchObject({
+      hasDraft: true,
+      saveState: 'saved',
+    });
+  });
+
   it('knows what is left after a publish without asking again', async () => {
     const server = new FakeServer();
     const sync = await open(server);
@@ -465,7 +504,7 @@ describe('DraftSync', () => {
       throw unreachable;
     };
 
-    await expect(sync.publish()).resolves.toBeUndefined();
+    await expect(sync.publish()).resolves.toBe(true);
 
     expect(sync.getSnapshot()).toMatchObject({
       hasDraft: false,

@@ -69,6 +69,10 @@ const getShownText = (article: KnowledgePage, sync?: DraftSync) =>
 const isLocked = (isOlder: boolean, mode: ArticleMode, sync?: DraftSync) =>
   isOlder || (mode === 'viewing' && Boolean(sync));
 
+/** Editing is only there for whoever may edit the text; others change the title in any mode. */
+const isTitleLocked = (isOlder: boolean, mode: ArticleMode, sync?: DraftSync) =>
+  isOlder || (mode !== 'editing' && Boolean(sync));
+
 /** The title and the text, or an older version of the text to read. */
 const ArticleContent: FC<ArticleContentProps> = ({
   article,
@@ -120,6 +124,7 @@ const ArticleContent: FC<ArticleContentProps> = ({
         canRestore={canRestore}
         hasDraft={snapshot.hasDraft}
         isEditing={mode === 'editing' && !viewed}
+        isTitleLocked={isTitleLocked(Boolean(viewed), mode, sync)}
         social={social}
         title={title}
         viewedVersion={viewed?.version}

@@ -5049,6 +5049,7 @@
     "article-saved-at": "Salvo às {{time}}. Leitores e agentes verão depois que você publicar.",
     "article-saving": "Mantido neste dispositivo. Salvando agora.",
     "article-two-edits": "Outra pessoa alterou o mesmo texto. Escolha qual versão manter.",
+    "article-waits-for-approval": "Enviado para aprovação. Leitores e agentes verão o novo texto quando ele for aprovado.",
     "articles-deleted-forever_few": "{{count}} artigos excluídos permanentemente",
     "articles-deleted-forever_many": "{{count}} artigos excluídos permanentemente",
     "articles-deleted-forever_one": "{{count}} artigo excluído permanentemente",

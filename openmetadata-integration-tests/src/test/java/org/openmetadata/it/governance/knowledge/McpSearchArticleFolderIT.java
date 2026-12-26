@@ -1,4 +1,4 @@
-package org.openmetadata.it.tests.mcp;
+package org.openmetadata.it.governance.knowledge;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -13,6 +13,8 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.openmetadata.it.tests.mcp.McpTestBase;
+import org.openmetadata.it.tests.mcp.McpTestUtils;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;

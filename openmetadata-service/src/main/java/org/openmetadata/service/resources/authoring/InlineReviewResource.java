@@ -146,7 +146,10 @@ public class InlineReviewResource {
           @QueryParam("entityId")
           @Size(max = MAX_COUNTED)
           List<UUID> entityIds) {
-    return reviews.countOpen(entityType, access.readable(securityContext, entityType, entityIds));
+    return reviews.countOpen(
+        entityType,
+        access.readable(securityContext, entityType, entityIds),
+        id -> access.isEditor(securityContext, entityType, id));
   }
 
   @GET

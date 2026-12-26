@@ -16,6 +16,7 @@ import { DOMParser as BlockParser, Node } from '@tiptap/pm/model';
 import { EntityType } from '../../../../enums/entity.enum';
 import { getArticleExtensions } from './articleExtensions';
 import { CatalogName } from './articleMarkdown.types';
+import { writeFrontMatter } from './frontMatter.utils';
 import { createMarkdownReader } from './readMarkdown.utils';
 import { createMarkdownWriter, MarkdownNote } from './writeMarkdown.utils';
 
@@ -164,6 +165,10 @@ describe('an article as Markdown', () => {
       'text that looks like formatting',
       '<p>2 *3* 4 and `x` &amp;amp; &lt;b&gt;</p>',
     ],
+    [
+      'a mention',
+      '<p>Ask <a data-type="mention" data-id="u1" data-label="ana" href="/users/ana">@ana</a> first</p>',
+    ],
     ['text that looks like a suggestion', '<p>Use {--x--} here</p>'],
     [
       'code that looks like a comment',
@@ -229,6 +234,35 @@ describe('an article as Markdown', () => {
   it('leaves out what comes before the text', () => {
     expect(read('---\ntitle: A\n---\n\nText').doc.toJSON()).toEqual(
       toDoc('<p>Text</p>').toJSON()
+    );
+  });
+
+  it.each([
+    ['List<String> of names', '<p>List&lt;String&gt; of names</p>'],
+    [
+      '<tenant> and **bold**\n<b>not bold</b>',
+      '<p>&lt;tenant&gt; and <strong>bold</strong><br>&lt;b&gt;not bold&lt;/b&gt;</p>',
+    ],
+    ['Map<table> and <a>', '<p>Map&lt;table&gt; and &lt;a&gt;</p>'],
+    ['<div>\nText\n</div>', '<p>&lt;div&gt;<br>Text</p><p>&lt;/div&gt;</p>'],
+    ['a <!-- note --> b', '<p>a &lt;!-- note --&gt; b</p>'],
+    ['- <id>\n- b', '<ul><li><p>&lt;id&gt;</p></li><li><p>b</p></li></ul>'],
+  ])('keeps what is in angle brackets as text: %j', (source, html) => {
+    expect(read(source).doc.toJSON()).toEqual(toDoc(html).toJSON());
+  });
+
+  it('takes only its own front matter off a piece of Markdown', () => {
+    const own = writeFrontMatter({
+      title: 'A: b',
+      status: 'draft',
+      version: '0.1',
+      owner: '',
+      assets: [],
+    });
+
+    expect(read(`${own}Text`, true).doc.textContent).toBe('Text');
+    expect(read('---\nNote: keep\n---\nText', true).doc.textContent).toBe(
+      'Note: keepText'
     );
   });
 

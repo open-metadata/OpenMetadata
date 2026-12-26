@@ -88,7 +88,14 @@ const openList = async (
     url = LIST_URL,
     persona = ADMIN,
     reviewCounts = [],
-  }: { url?: string; persona?: Persona; reviewCounts?: OpenReviewCount[] } = {}
+    serveMore,
+  }: {
+    url?: string;
+    persona?: Persona;
+    reviewCounts?: OpenReviewCount[];
+    /** Wins over the usual answers. */
+    serveMore?: () => void;
+  } = {}
 ) => {
   serveShellChrome();
   servePersona(persona);
@@ -106,6 +113,7 @@ const openList = async (
       HttpResponse.json(EMPTY_LIST)
     )
   );
+  serveMore?.();
   await renderAiApp(url, persona.user, {
     wrap: (app) => (
       <>
@@ -480,6 +488,32 @@ describe(
       );
 
       await expect.element(row(article)).toBeVisible();
+    });
+
+    test('a folder that could not be loaded says so and loads when asked again', async () => {
+      let isBroken = true;
+      await openList([policies, makeArticle(1)], {
+        url: `${LIST_URL}?folder=${policies.fullyQualifiedName}`,
+        serveMore: () =>
+          worker.use(
+            http.get('/api/v1/contextCenter/pages/name/:fqn', () =>
+              isBroken
+                ? HttpResponse.json({ code: 500 }, { status: 500 })
+                : undefined
+            )
+          ),
+      });
+      const reload = page.getByRole('button', { name: 'Reload' });
+
+      await expect.element(reload, { timeout: scaled(30_000) }).toBeVisible();
+      await expect
+        .element(page.getByTestId('missing-folder'))
+        .not.toBeInTheDocument();
+
+      isBroken = false;
+      await userEvent.click(reload);
+
+      await expect.element(emptyList()).toHaveTextContent('Policies is empty');
     });
 
     test('an empty folder offers to write its first article', async () => {

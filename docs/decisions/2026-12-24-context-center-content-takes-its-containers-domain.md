@@ -1,7 +1,7 @@
 # Context Center content is written into its container's domain
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-24 (initial) · v2 2026-12-25 (data product moves; names that cannot be checked) · v3 2026-12-25 (generated folder names) · v4 2026-12-25 (what is about moved contents)
+- **Revisions:** v1 2026-12-24 (initial) · v2 2026-12-25 (data product moves; names that cannot be checked) · v3 2026-12-25 (generated folder names) · v4 2026-12-25 (what is about moved contents) · v5 2026-12-25 (versions and changes name no hidden container)
 - **Deciders:** Sriharsha Chintalapani
 - **Guard:** `KnowledgePageDomainIT`, `ContextFileDomainIT`, `ContainerSearchNamesTest`
 - **Related:** ADR:2026-10-21-domain-moves-are-authorized-in-the-write-pipeline,
@@ -56,3 +56,7 @@ it is called. Folders made through the API keep the name they are given.
 move without an update event of their own, which is what `DomainSyncHandler` acts on for every other
 domain change, so `ContainerDomains` asks for the same sync once the move is committed. It runs in the
 background, because a folder can hold thousands of articles.
+
+## Amendment (v5, 2026-12-25)
+A page, folder or file also does not name a container its reader may not open in the change that says
+where it was moved from and to. Neither do the stored versions of a page.

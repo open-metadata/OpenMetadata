@@ -20,6 +20,7 @@ import {
   getContextFileText,
   searchContextFilePassages,
 } from '../../../../rest/assetAPI';
+import { isLoadFailure } from '../../../../utils/APIUtils';
 import { CONTEXT_CENTER_DOCUMENT_QUERY_KEY } from '../../../../utils/ContextCenterQueryKeys';
 import {
   DocumentPageState,
@@ -36,10 +37,14 @@ export const useDocument = (id: string) => {
     () => [...CONTEXT_CENTER_DOCUMENT_QUERY_KEY, id],
     [id]
   );
-  const { data: file, isLoading } = useQuery<ContextFile, AxiosError>({
+  const {
+    data: file,
+    error,
+    isLoading,
+    refetch,
+  } = useQuery<ContextFile, AxiosError>({
     queryKey,
     queryFn: () => getContextFileById(id),
-    retry: false,
     refetchInterval: ({ state }) =>
       state.data &&
       getDocumentPageState(state.data) === DocumentPageState.Processing
@@ -68,7 +73,14 @@ export const useDocument = (id: string) => {
     [queryClient, queryKey]
   );
 
-  return { file, isLoading, setFile, setStoredFile };
+  return {
+    file,
+    isLoading,
+    /** Set when the file could not be read, to try that again. */
+    retry: isLoadFailure(error) && !file ? () => void refetch() : undefined,
+    setFile,
+    setStoredFile,
+  };
 };
 
 /** The text agents read from a file, and where the selected memory's passage sits in it. */

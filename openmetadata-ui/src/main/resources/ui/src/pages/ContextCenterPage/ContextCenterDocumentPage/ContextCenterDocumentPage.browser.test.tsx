@@ -392,6 +392,34 @@ describe('Context Center document page', suiteTimeout(90_000), () => {
       .toBeVisible();
   });
 
+  test('a file that could not be loaded says so and loads when asked again', async () => {
+    serveSurroundings();
+    serveDrive({ files: [policy()] });
+    let isBroken = true;
+    worker.use(
+      http.get(`${FILES_API}/:id/download`, () => HttpResponse.text('policy')),
+      http.get(`${FILES_API}/:id`, () =>
+        isBroken ? HttpResponse.json({ code: 500 }, { status: 500 }) : undefined
+      )
+    );
+    await renderAiApp(`/context-center/documents/${policy().id}`, ADMIN.user);
+    const reload = page.getByRole('button', { name: 'Reload' });
+
+    await expect.element(reload, { timeout: scaled(30_000) }).toBeVisible();
+    await expect
+      .element(page.getByTestId('document-unavailable'))
+      .not.toBeInTheDocument();
+
+    isBroken = false;
+    await userEvent.click(reload);
+
+    await expect
+      .element(page.getByTestId('context-center-document-page'))
+      .toBeVisible();
+
+    await networkIdle();
+  });
+
   test('a file the person cannot open is refused without its name', async () => {
     serveSurroundings();
     serveDrive();

@@ -32,6 +32,7 @@ import {
 import { ArticleChange } from './ArticlePage.types';
 import { isFolderPage } from '../../../../utils/ContextCenterMenuUtils';
 import { addToKnowledgeCenterRecentViewed } from '../../../../utils/KnowledgePageUtils';
+import { isMissingOrClosed } from '../../../../utils/APIUtils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
 
 const TITLE_SAVE_DELAY_MS = 800;
@@ -60,7 +61,9 @@ export const useArticle = ({
 }: UseArticleOptions) => {
   const [article, setArticle] = useState<KnowledgePage>();
   const [title, setTitle] = useState('');
-  const [isMissing, setIsMissing] = useState(false);
+  /** Why there is no article; a failed load can be tried again. */
+  const [problem, setProblem] = useState<'failed' | 'missing'>();
+  const [attempt, setAttempt] = useState(0);
   const {
     permissions,
     isLoading: isPermissionLoading,
@@ -92,13 +95,13 @@ export const useArticle = ({
         }
       } catch (error) {
         if (isCurrent) {
-          setIsMissing(true);
+          setProblem(isMissingOrClosed(error) ? 'missing' : 'failed');
           showErrorToast(error as AxiosError);
         }
       }
     };
     setArticle(undefined);
-    setIsMissing(false);
+    setProblem(undefined);
     if (hasViewAccess) {
       void load();
     }
@@ -106,14 +109,20 @@ export const useArticle = ({
     return () => {
       isCurrent = false;
     };
-  }, [fqn, hasViewAccess, onFolderOpened]);
+  }, [attempt, fqn, hasViewAccess, onFolderOpened]);
 
-  const reload = useCallback(async () => {
+  const retry = useCallback(() => setAttempt((count) => count + 1), []);
+
+  const reload = useCallback(async (): Promise<KnowledgePage | undefined> => {
+    let latest: KnowledgePage | undefined;
     try {
-      setArticle(await getKnowledgePageByFqn(getEncodedFqn(fqn), READ));
+      latest = await getKnowledgePageByFqn(getEncodedFqn(fqn), READ);
+      setArticle(latest);
     } catch (error) {
       showErrorToast(error as AxiosError);
     }
+
+    return latest;
   }, [fqn]);
 
   const changeArticle = useCallback<ArticleChange>(
@@ -166,7 +175,9 @@ export const useArticle = ({
     changeArticle,
     changeTitle,
     reload,
-    isMissing,
+    retry,
+    isMissing: problem === 'missing',
+    hasLoadFailed: problem === 'failed',
     isBlocked: !isPermissionLoading && !hasViewAccess,
     isRefused: !permissionError,
     canEditText: canEditDescription,

@@ -29,7 +29,7 @@ interface SuggestedBlocksProps {
 /** Fills the places the editor keeps in the text for suggested blocks. */
 const SuggestedBlocks: FC<SuggestedBlocksProps> = ({
   marks: { reviews, hosts, selectedId, canDecide },
-  newBlock: { takeEarly, change, submit, cancel },
+  newBlock: { isSending, takeEarly, change, submit, cancel },
   ...actions
 }) => (
   <>
@@ -42,6 +42,7 @@ const SuggestedBlocks: FC<SuggestedBlocksProps> = ({
           review.id === NEW_BLOCK_ID ? (
             <NewBlockEditor
               // A new one starts empty when the last was sent.
+              isSending={isSending}
               key={JSON.stringify(review.anchor)}
               takeEarly={takeEarly}
               onCancel={cancel}

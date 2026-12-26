@@ -12,7 +12,7 @@
  *  limitations under the License.
  */
 
-package org.openmetadata.it.tests;
+package org.openmetadata.it.governance.knowledge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;

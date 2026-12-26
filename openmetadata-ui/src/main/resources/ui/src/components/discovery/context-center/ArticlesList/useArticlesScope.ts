@@ -23,6 +23,7 @@ import {
 } from '../../../../utils/ContextCenterMenuUtils';
 import { CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY } from '../../../../utils/ContextCenterQueryKeys';
 import { getKnowledgePageName } from '../../../../utils/KnowledgePagePureUtils';
+import { isLoadFailure, isMissingOrClosed } from '../../../../utils/APIUtils';
 import { getEncodedFqn } from '../../../../utils/StringUtils';
 
 /** What the Articles list is filtered to from the menu: a folder, or an article with others under it. */
@@ -33,7 +34,7 @@ export const useArticlesScope = () => {
     () => getArticlesListScope(searchParams),
     [searchParams]
   );
-  const { data, isError } = useQuery({
+  const { data, error, refetch } = useQuery({
     queryKey: [
       ...CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY,
       'scope',
@@ -44,7 +45,6 @@ export const useArticlesScope = () => {
         fields: 'domains',
       }),
     enabled: Boolean(scope.parent),
-    retry: false,
   });
   const parentPage = scope.parent ? data : undefined;
 
@@ -59,7 +59,9 @@ export const useArticlesScope = () => {
 
   return {
     /** It was deleted, or is closed to the reader. */
-    isMissing: Boolean(scope.parent) && isError,
+    isMissing: Boolean(scope.parent) && isMissingOrClosed(error),
+    /** Set when it could not be read, to try that again. */
+    retry: isLoadFailure(error) && !data ? () => void refetch() : undefined,
     folder: parentPage && isFolderPage(parentPage) ? parentPage : undefined,
     label: parentPage ? getKnowledgePageName(parentPage, t) : undefined,
     /** The page itself, whichever type it is. */

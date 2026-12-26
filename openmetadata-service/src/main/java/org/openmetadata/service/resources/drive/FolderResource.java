@@ -44,6 +44,7 @@ import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.resources.EntityResource;
+import org.openmetadata.service.resources.SingleReferenceField;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.ViewOperations;
 import org.openmetadata.service.util.EntityUtil.Fields;
@@ -56,6 +57,8 @@ import org.openmetadata.service.util.EntityUtil.Fields;
 @Consumes(MediaType.APPLICATION_JSON)
 @Collection(name = "contextCenterDriveFolders")
 public class FolderResource extends EntityResource<Folder, FolderRepository> {
+  private static final SingleReferenceField<Folder> PARENT =
+      new SingleReferenceField<>("parent", Folder::getParent, Folder::setParent);
   public static final String COLLECTION_PATH = "v1/contextCenter/drive/folders/";
   public static final String FIELDS = "owners,tags,parent,children,domains,followers,childrenCount";
   private static final List<MetadataOperation> VIEW_BASIC_ONLY =
@@ -91,12 +94,12 @@ public class FolderResource extends EntityResource<Folder, FolderRepository> {
   @Override
   protected void retainViewableValues(
       SecurityContext securityContext, Fields fields, List<Folder> entities) {
-    clearHiddenReference(securityContext, entities, Folder::getParent, Folder::setParent);
+    clearHiddenReference(securityContext, entities, PARENT);
   }
 
   @Override
   protected Folder viewableValues(SecurityContext securityContext, Folder entity) {
-    return withoutHiddenReference(securityContext, entity, Folder::getParent, Folder::setParent);
+    return withoutHiddenReference(securityContext, entity, PARENT);
   }
 
   @Override
