@@ -6,12 +6,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.openmetadata.schema.tests.TestCase;
@@ -69,5 +76,35 @@ class TestCaseResultRepositoryTest {
     }
 
     assertEquals(List.of("test case", "newest result"), calls);
+  }
+
+  @Test
+  void syncingTheStatusOnlyComparesTheFieldsItChanges() throws ReflectiveOperationException {
+    // Comparing every field would validate the test case's inherited tags again, which can reject
+    // the result with a mutually exclusive tags error.
+    TestCaseResultRepository repository =
+        mock(TestCaseResultRepository.class, Mockito.CALLS_REAL_METHODS);
+    TestCaseRepository testCaseRepository = mock(TestCaseRepository.class);
+    Field field = TestCaseResultRepository.class.getDeclaredField("testCaseRepository");
+    field.setAccessible(true);
+    field.set(repository, testCaseRepository);
+    @SuppressWarnings("unchecked")
+    EntityRepository<TestCase>.EntityUpdater updater = mock(EntityRepository.EntityUpdater.class);
+    when(testCaseRepository.getUpdater(
+            any(), any(), eq(EntityRepository.Operation.PATCH), isNull(), eq(false)))
+        .thenReturn(updater);
+    doReturn(result(10)).when(repository).getLatestRecord(FQN);
+
+    try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class)) {
+      entity
+          .when(() -> Entity.getEntityByName(eq(Entity.TEST_CASE), eq(FQN), anyString(), any()))
+          .thenReturn(new TestCase());
+
+      repository.syncTestCaseStatus(result(10).withTestCaseFQN(FQN), OperationType.CREATE, false);
+    }
+
+    InOrder order = inOrder(updater);
+    order.verify(updater).setPatchedFields(Set.of("testCaseResult", "testCaseStatus"));
+    order.verify(updater).update();
   }
 }
