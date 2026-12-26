@@ -1,9 +1,9 @@
 # An OpenLineage field resolves through the stored columns, and a column it creates takes the connector's reserved-keyword name
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-01 (initial)
+- **Revisions:** v1 2026-11-01 (initial) · v2 2026-12-11 (every control character gets a keyword)
 - **Deciders:** ccurve1870
-- **Guard:** `OpenLineageMapperTest`, `OpenLineageColumnMapperTest`, `test_openlineage.py::test_get_column_lineage_uses_stored_fqn_of_special_column_names`, `OpenLineageLineageResolutionIT#columnLineage_reachesStoredColumnsOfSpecialFieldNames`
+- **Guard:** `OpenLineageMapperTest`, `OpenLineageColumnMapperTest`, `test_custom_basemodel_validation.py::test_every_control_character_is_stored_in_a_name_the_server_accepts`, `test_openlineage.py::test_get_column_lineage_uses_stored_fqn_of_special_column_names`, `OpenLineageLineageResolutionIT#columnLineage_reachesStoredColumnsOfSpecialFieldNames`
 - **Related:** #36788, #35969, #30211
 
 ## Context
@@ -39,3 +39,14 @@ not quoted.
   field path, so a field reaches the one that comes later in the table.
 - An event with column lineage reads the stored columns of its outputs and of each input it
   references, once per event.
+
+## Amendment
+
+v2 (2026-12-11): the keyword list covered only newline, carriage return and tab of the control
+characters #30211 refuses, so a table with any other control character in a column name, such as a
+vertical tab, was rejected whole. Every other character in `\x00`-`\x1f` is now stored as
+`__reserved__x<hh>__`, its code in two lower-case hex digits (`\x0b` is `__reserved__x0b__`), and
+decoded back on fetch. Newline, carriage return and tab keep their named keywords, so names stored
+before this still match. `OpenLineageColumnMapper.toStoredName` is left as it was, so an
+OpenLineage field holding one of these characters does not yet match its stored column; it
+takes the hex form when that case is reported.
