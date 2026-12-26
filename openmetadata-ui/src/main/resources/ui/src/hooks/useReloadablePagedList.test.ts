@@ -143,4 +143,39 @@ describe('useReloadablePagedList', () => {
     ]);
     expect(result.current.isLoading).toBe(false);
   });
+
+  it('says so, once, when the way back from an emptied page cannot be read', async () => {
+    let rowCount = 104;
+    let isOffline = false;
+    let requestCount = 0;
+    // Its cursors are kept for 100 pages, so page 103 is not reached without reading page 102.
+    const fetchPage = async ({ after }: CursorPageParams) => {
+      requestCount++;
+      const offset = Number(after ?? 0);
+      if (isOffline) {
+        throw new Error('offline');
+      }
+      // The connection goes once the emptied page was read.
+      isOffline = offset >= rowCount;
+
+      return {
+        data: isOffline ? [] : [{ id: `${offset + 1}` }],
+        paging: { total: rowCount, after: `${offset + 1}` },
+      };
+    };
+    const { result } = renderHook(() => useReloadablePagedList(fetchPage, [1]));
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    await act(async () => result.current.onPageChange(104));
+
+    expect(result.current.rows).toEqual([{ id: '104' }]);
+
+    const requestsBefore = requestCount;
+    rowCount = 103;
+    await act(async () => result.current.refresh());
+
+    await waitFor(() => expect(result.current.hasFailed).toBe(true));
+
+    expect(result.current.isLoading).toBe(false);
+    expect(requestCount - requestsBefore).toBeLessThan(10);
+  });
 });

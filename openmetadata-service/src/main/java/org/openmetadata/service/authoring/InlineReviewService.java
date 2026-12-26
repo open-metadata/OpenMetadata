@@ -20,6 +20,7 @@ import jakarta.ws.rs.core.Response.Status;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
@@ -38,6 +39,7 @@ import org.openmetadata.schema.type.ContentDraft;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.security.AuthorizationException;
+import org.openmetadata.service.util.DescriptionSanitizer;
 
 /** Comments on, and suggested changes to, the text of an entity. */
 public final class InlineReviewService {
@@ -132,18 +134,18 @@ public final class InlineReviewService {
     daoCollection.useTransaction(
         transaction -> {
           String published = authored.lock(transaction, entityId).getDescription();
-          boolean isDraftGone = isOnDraft && !ContentDraftService.hasDraft(transaction, entityId);
+          boolean isPublished =
+              isOnDraft && Objects.equals(DescriptionSanitizer.sanitize(text), published);
           answers.stream()
-              .map(answer -> isDraftGone ? withPlaceIn(published, answer) : answer)
+              .map(answer -> isPublished ? withPlaceIn(published, answer) : answer)
               .forEach(rows(transaction, authored)::insert);
         });
     return answers;
   }
 
-  /** The draft the agent read is gone, so what it says about words readers have is for them. */
+  /** Readers have the text the agent read by now, so what it says about that text is for them. */
   private static InlineReview withPlaceIn(String published, InlineReview answer) {
-    return answer.withOnDraft(
-        DraftReviews.isOnWholeText(answer) || !DraftReviews.isIn(published, answer.getAnchor()));
+    return answer.withOnDraft(!DraftReviews.isIn(published, answer.getAnchor()));
   }
 
   private static List<CreateInlineReview> ask(

@@ -1,7 +1,7 @@
 # Article text is drafted and reviewed beside the article, not inside it
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-24 (initial) · v2 2026-12-25 (publishing needs Create; status is not set by publishing; whole blocks are suggested) · v3 2026-12-25 (readers are not told what the draft says; publishing answers with the draft; 409 for a decided item; comments on the whole text) · v4 2026-12-25 (an approved draft is settled; an agent without a change comments) · v5 2026-12-25 (the open count matches the list; a held publish says so) · v6 2026-12-25 (limits; a sent suggestion cannot be typed on; undo puts back what stood there)
+- **Revisions:** v1 2026-12-24 (initial) · v2 2026-12-25 (publishing needs Create; status is not set by publishing; whole blocks are suggested) · v3 2026-12-25 (readers are not told what the draft says; publishing answers with the draft; 409 for a decided item; comments on the whole text) · v4 2026-12-25 (an approved draft is settled; an agent without a change comments) · v5 2026-12-25 (the open count matches the list; a held publish says so) · v6 2026-12-25 (limits; a sent suggestion cannot be typed on; undo puts back what stood there) · v7 2026-12-25 (an agent's answer to a draft published meanwhile)
 - **Deciders:** Sriharsha Chintalapani
 - **Guard:** `KnowledgePageDraftIT`, `KnowledgePageReviewIT`, `KnowledgePageAgentIT`, `ChangeRequestArticleDraftIT`, `ContentDraftServiceTest`, `AgentEditorTest`, `ArticleStatus.browser.test.tsx`, `SuggestedBlocks.browser.test.tsx`
 - **Related:** ADR:2026-12-24-context-center-content-takes-its-containers-domain
@@ -101,3 +101,8 @@ same rule as the draft: only a person who can edit the text gets them.
   `quote` holds only words, so it stands in for them only after the text was loaded again.
 - **Changing the words around a comment or suggestion in the Markdown is not a new one**: it stays as its
   author wrote it.
+
+## Amendment (v7, 2026-12-25)
+- **An agent's answer to a draft is `onDraft` unless readers have that same text by the time it is stored.**
+  The model takes a while, and the draft can be published or discarded meanwhile. Only a text equal to the
+  published one counts as published: a draft that is merely gone may have been thrown away.
