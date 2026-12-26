@@ -646,6 +646,70 @@ describe('getELKLayoutedElements grouped by architecture layer', () => {
   );
 
   it(
+    'keeps the columns when grouping comes back on while the ungrouped layout runs in ELK',
+    async () => {
+      const group = (isGroupedByArchitectureLayer: boolean) =>
+        useLineageStore.setState({
+          activeLayer: [LineageLayer.ArchitectureLayer],
+          isGroupedByArchitectureLayer,
+        });
+      group(true);
+      await getELKLayoutedElements(nodes, edges);
+
+      const layoutLatestGraph = ELKLayout.layoutLatestGraph.bind(ELKLayout);
+      let reachedElk = () => undefined as void;
+      const inElk = new Promise<void>((resolve) => (reachedElk = resolve));
+      const spy = jest
+        .spyOn(ELKLayout, 'layoutLatestGraph')
+        .mockImplementation((...args) => {
+          reachedElk();
+
+          return layoutLatestGraph(...args);
+        });
+
+      group(false);
+      const ungrouped = getELKLayoutedElements(nodes, edges);
+      await inElk;
+      group(true);
+      const regrouped = getELKLayoutedElements(nodes, edges);
+
+      await expect(ungrouped).rejects.toMatchObject({
+        name: 'LayoutCancelledError',
+      });
+
+      await regrouped;
+      spy.mockRestore();
+
+      expect(useLineageStore.getState().architectureLayerPartitions.size).toBe(
+        3
+      );
+    },
+    ELK_LAYOUT_TIMEOUT_MS
+  );
+
+  it(
+    'lays out a redraw made right after one that reuses a cached layout',
+    async () => {
+      useLineageStore.setState({
+        activeLayer: [LineageLayer.ArchitectureLayer],
+        isGroupedByArchitectureLayer: true,
+      });
+      await getELKLayoutedElements(nodes, edges);
+
+      const cached = getELKLayoutedElements(nodes, edges);
+      const changed = getELKLayoutedElements(
+        [...nodes, tableNode('svc.db.raw_items')],
+        [...edges, edge('svc.db.raw_items', 'svc.db.mart_orders')]
+      );
+
+      await cached;
+
+      expect((await changed).nodes).toHaveLength(4);
+    },
+    ELK_LAYOUT_TIMEOUT_MS
+  );
+
+  it(
     'does not group while the Architecture Layer overlay is off',
     async () => {
       useLineageStore.setState({

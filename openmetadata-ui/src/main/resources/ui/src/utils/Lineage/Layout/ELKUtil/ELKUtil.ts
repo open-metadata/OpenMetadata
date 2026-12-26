@@ -97,13 +97,6 @@ class ELKLayout {
     );
   }
 
-  /**
-   * Like `layoutGraph`, but only the newest call is wanted: a call made while
-   * an older one is still running rejects the older one with
-   * `LayoutCancelledError` and ends its worker, so the newer layout starts at
-   * once instead of queueing behind work nobody will draw. Runs on its own
-   * worker, so it never ends a `layoutGraph` call.
-   */
   /** Rejects the running `layoutLatestGraph` call and ends its worker. */
   static cancelRunning() {
     if (ELKLayout.cancelLatest) {
@@ -114,6 +107,13 @@ class ELKLayout {
     }
   }
 
+  /**
+   * Like `layoutGraph`, but only the newest call is wanted: a call made while
+   * an older one is still running rejects the older one with
+   * `LayoutCancelledError` and ends its worker, so the newer layout starts at
+   * once instead of queueing behind work nobody will draw. Runs on its own
+   * worker, so it never ends a `layoutGraph` call.
+   */
   static async layoutLatestGraph(
     nodes: ElkNode[],
     edges: ElkExtendedEdge[],

@@ -25,6 +25,7 @@ import { useLineageStore } from '../../../hooks/useLineageStore';
 import { getNodeHeight } from '../../CanvasUtils';
 import { getArchitectureLayerMatcher } from '../architectureLayer.utils';
 import { getArchitectureLayerPartitions } from '../architectureLayerLayout.utils';
+import type * as ELKUtil from './ELKUtil/ELKUtil';
 
 /**
  * Lazy boundary for the ELK engine.
@@ -36,7 +37,16 @@ import { getArchitectureLayerPartitions } from '../architectureLayerLayout.utils
  * chunk that every authenticated route pulls, including glossary pages that
  * render with G6/antv-dagre and never call ELK.
  */
-const loadElkLayout = async () => (await import('./ELKUtil/ELKUtil')).default;
+let loadedElkUtil: typeof ELKUtil | undefined;
+const loadElkUtil = async () =>
+  (loadedElkUtil ??= await import('./ELKUtil/ELKUtil'));
+
+/**
+ * Only the newest `getELKLayoutedElements` call may start ELK: a redraw
+ * replaces whatever an older one was still working on, including one still
+ * waiting for ELK to load or reusing a cached layout.
+ */
+let latestLayoutCall = 0;
 
 const addLink = <T>(linksByNode: Map<string, T[]>, from: string, to: T) => {
   const links = linksByNode.get(from);
@@ -254,6 +264,7 @@ export const getELKLayoutedElements = async (
   onPreview?: (preview: Layout) => void
 ): Promise<Layout> => {
   const { nodeFilterState, isColumnLevelLineage } = useLineageStore.getState();
+  const call = ++latestLayoutCall;
   const { ranks, depths } = getLayoutRanks(nodes, edges);
   const partitions = getGroupingPartitions(nodes, edges);
   const elkNodes: ElkNode[] = nodes.map((node) => {
@@ -292,7 +303,10 @@ export const getELKLayoutedElements = async (
     nodesToLayout: ElkNode[],
     edgesToLayout: Edge[]
   ): Promise<Map<string, LayoutedNode>> => {
-    const ELKLayout = await loadElkLayout();
+    const { default: ELKLayout, LayoutCancelledError } = await loadElkUtil();
+    if (call !== latestLayoutCall) {
+      throw new LayoutCancelledError();
+    }
     const layoutedGraph = await ELKLayout.layoutLatestGraph(
       nodesToLayout,
       edgesToLayout.map(
@@ -332,8 +346,9 @@ export const getELKLayoutedElements = async (
     let layouted = layoutCache.get(cacheKey);
     if (layouted) {
       // A layout still running is for an older redraw; left alone, it would
-      // write its architecture-layer partitions over this one's.
-      (await loadElkLayout()).cancelRunning();
+      // write its architecture-layer partitions over this one's. A cache hit
+      // means ELK is already loaded.
+      loadedElkUtil?.default.cancelRunning();
       // A worker answers in a later task; callers that unmount and remount
       // the canvas around a redraw rely on that, so a reused layout does too.
       await new Promise((resolve) => setTimeout(resolve, 0));
