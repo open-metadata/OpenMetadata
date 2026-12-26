@@ -26,19 +26,6 @@ WHERE entity_type = 'user'
   AND event_json LIKE '%authenticationMechanism%'
   AND jsonb_typeof(event_json::jsonb -> 'entity') = 'string';
 
-UPDATE successful_sent_change_events
-SET json = json #- '{entity,authenticationMechanism}'
-WHERE json ->> 'entityType' = 'user'
-  AND jsonb_typeof(json -> 'entity') = 'object'
-  AND jsonb_exists(json -> 'entity', 'authenticationMechanism');
-
-UPDATE successful_sent_change_events
-SET json = jsonb_set(json, '{entity}',
-    to_jsonb(((json ->> 'entity')::jsonb - 'authenticationMechanism')::text))
-WHERE json ->> 'entityType' = 'user'
-  AND jsonb_typeof(json -> 'entity') = 'string'
-  AND json ->> 'entity' LIKE '%"authenticationMechanism"%';
-
 UPDATE consumers_dlq
 SET json = json #- '{changeEvent,entity,authenticationMechanism}'
 WHERE json #>> '{changeEvent,entityType}' = 'user'

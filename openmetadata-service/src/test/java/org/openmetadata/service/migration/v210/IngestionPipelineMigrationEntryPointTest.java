@@ -65,7 +65,9 @@ import org.openmetadata.service.migration.utils.v210.ODCSCustomPropertiesMigrati
 import org.openmetadata.service.migration.utils.v210.OntologyConceptBindingMigration;
 import org.openmetadata.service.migration.utils.v210.OntologyMigration;
 import org.openmetadata.service.migration.utils.v210.OntologyRolesMigration;
+import org.openmetadata.service.migration.utils.v210.RetiredVersionFieldMigration;
 import org.openmetadata.service.migration.utils.v210.SearchTermBoostRepair;
+import org.openmetadata.service.migration.utils.v210.SentChangeEventMigration;
 import org.openmetadata.service.migration.utils.v210.ServiceLineagePipelineHopRepairMigration;
 import org.openmetadata.service.migration.utils.v210.WebhookSecretsMigration;
 
@@ -123,6 +125,10 @@ class IngestionPipelineMigrationEntryPointTest {
             mockStatic(WebhookSecretsMigration.class);
         MockedStatic<DeltaLakeRetirementMigration> deltaLakeRetirement =
             mockStatic(DeltaLakeRetirementMigration.class);
+        MockedStatic<RetiredVersionFieldMigration> retiredVersionFields =
+            mockStatic(RetiredVersionFieldMigration.class);
+        MockedStatic<SentChangeEventMigration> sentChangeEvents =
+            mockStatic(SentChangeEventMigration.class);
         MockedStatic<GlossaryAutomationReviewMigration> glossaryAutomationReview =
             mockStatic(GlossaryAutomationReviewMigration.class);
         MockedStatic<IncidentWorkflowTransitionMigration> incidentWorkflowMigration =
@@ -204,6 +210,9 @@ class IngestionPipelineMigrationEntryPointTest {
           IncidentWorkflowTransitionMigration::addAssignedStatusTransitions);
       glossaryAutomationReview.verify(
           GlossaryAutomationReviewMigration::sendAutomationProposalsToPeople);
+      retiredVersionFields.verify(
+          () -> RetiredVersionFieldMigration.migrate(handle, connectionType));
+      sentChangeEvents.verify(() -> SentChangeEventMigration.migrate(handle, connectionType));
       lineageEdgeCleanup.verify(
           () ->
               LineageEdgePipelineCleanupMigration.clearNonPipelineEdgePipelines(

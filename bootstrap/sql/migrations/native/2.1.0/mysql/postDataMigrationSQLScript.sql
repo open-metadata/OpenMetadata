@@ -523,18 +523,6 @@ SET json = JSON_SET(json, '$.entityStatus', 'Approved')
 WHERE JSON_EXTRACT(json, '$.entityStatus') IS NULL
    OR JSON_TYPE(JSON_EXTRACT(json, '$.entityStatus')) = 'NULL';
 
-UPDATE entity_extension
-SET json = JSON_REMOVE(
-  JSON_SET(json, '$.entityStatus',
-    CASE JSON_UNQUOTE(JSON_EXTRACT(json, '$.status'))
-      WHEN 'Draft' THEN 'Draft'
-      WHEN 'Archived' THEN 'Archived'
-      ELSE 'Approved'
-    END),
-  '$.status')
-WHERE jsonSchema = 'contextMemory'
-  AND JSON_CONTAINS_PATH(json, 'one', '$.status');
-
 -- Landing-page widgets: re-point the six panels whose widget was replaced, and drop the five
 -- whose widget was retired.
 --
@@ -823,25 +811,6 @@ WHERE entityType = 'appMarketPlaceDefinition'
       ELSE 0 END
     ELSE 0 END = 1;
 
--- successful_sent_change_events: an event that holds its entity as an object
-UPDATE successful_sent_change_events
-SET json = JSON_REMOVE(json, '$.entity.eventSubscriptions')
-WHERE json ->> '$.entityType' = 'appMarketPlaceDefinition'
-  AND CASE WHEN JSON_TYPE(JSON_EXTRACT(json, '$.entity')) = 'OBJECT'
-    THEN JSON_CONTAINS_PATH(json, 'one', '$.entity.eventSubscriptions')
-    ELSE 0 END = 1;
-
--- successful_sent_change_events: an event that holds its entity as a string of JSON
-UPDATE successful_sent_change_events
-SET json = JSON_SET(json, '$.entity',
-  CAST(JSON_REMOVE(CAST(JSON_UNQUOTE(JSON_EXTRACT(json, '$.entity')) AS JSON), '$.eventSubscriptions') AS CHAR))
-WHERE json ->> '$.entityType' = 'appMarketPlaceDefinition'
-  AND CASE WHEN JSON_TYPE(JSON_EXTRACT(json, '$.entity')) = 'STRING'
-    THEN CASE WHEN JSON_VALID(JSON_UNQUOTE(JSON_EXTRACT(json, '$.entity')))
-      THEN JSON_CONTAINS_PATH(CAST(JSON_UNQUOTE(JSON_EXTRACT(json, '$.entity')) AS JSON), 'one', '$.eventSubscriptions')
-      ELSE 0 END
-    ELSE 0 END = 1;
-
 -- consumers_dlq: an event that holds its entity as an object
 UPDATE consumers_dlq
 SET json = JSON_REMOVE(json, '$.changeEvent.entity.eventSubscriptions')
@@ -910,25 +879,6 @@ UPDATE change_event
 SET json = JSON_SET(json, '$.entity',
   CAST(JSON_REMOVE(CAST(JSON_UNQUOTE(JSON_EXTRACT(json, '$.entity')) AS JSON), '$.authenticationMechanism') AS CHAR))
 WHERE entityType IN ('user')
-  AND CASE WHEN JSON_TYPE(JSON_EXTRACT(json, '$.entity')) = 'STRING'
-    THEN CASE WHEN JSON_VALID(JSON_UNQUOTE(JSON_EXTRACT(json, '$.entity')))
-      THEN JSON_CONTAINS_PATH(CAST(JSON_UNQUOTE(JSON_EXTRACT(json, '$.entity')) AS JSON), 'one', '$.authenticationMechanism')
-      ELSE 0 END
-    ELSE 0 END = 1;
-
--- successful_sent_change_events: an event that holds its entity as an object
-UPDATE successful_sent_change_events
-SET json = JSON_REMOVE(json, '$.entity.authenticationMechanism')
-WHERE json ->> '$.entityType' IN ('user')
-  AND CASE WHEN JSON_TYPE(JSON_EXTRACT(json, '$.entity')) = 'OBJECT'
-    THEN JSON_CONTAINS_PATH(json, 'one', '$.entity.authenticationMechanism')
-    ELSE 0 END = 1;
-
--- successful_sent_change_events: an event that holds its entity as a string of JSON
-UPDATE successful_sent_change_events
-SET json = JSON_SET(json, '$.entity',
-  CAST(JSON_REMOVE(CAST(JSON_UNQUOTE(JSON_EXTRACT(json, '$.entity')) AS JSON), '$.authenticationMechanism') AS CHAR))
-WHERE json ->> '$.entityType' IN ('user')
   AND CASE WHEN JSON_TYPE(JSON_EXTRACT(json, '$.entity')) = 'STRING'
     THEN CASE WHEN JSON_VALID(JSON_UNQUOTE(JSON_EXTRACT(json, '$.entity')))
       THEN JSON_CONTAINS_PATH(CAST(JSON_UNQUOTE(JSON_EXTRACT(json, '$.entity')) AS JSON), 'one', '$.authenticationMechanism')

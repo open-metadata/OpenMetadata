@@ -4,9 +4,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.jdbi.v3.core.Handle;
+import org.jdbi.v3.core.statement.SqlLogger;
+import org.jdbi.v3.core.statement.SqlStatements;
+import org.jdbi.v3.core.statement.StatementContext;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -143,7 +147,11 @@ public class DataQualityDimensionMigrationIT {
           deleteDimensionRelationship(handle, inherited.getId());
 
           runBackfill(handle);
+          List<String> inserts = recordRelationshipInserts(handle);
           runBackfill(handle);
+
+          assertEquals(
+              List.of(), inserts, "a batch whose test cases all have a dimension writes nothing");
 
           assertEquals(
               List.of("Completeness"),
@@ -160,6 +168,22 @@ public class DataQualityDimensionMigrationIT {
 
   private void runBackfill(Handle handle) {
     DataQualityDimensionMigration.backfillTestCaseDimensions(handle, ScratchDatabase.dialect());
+  }
+
+  private List<String> recordRelationshipInserts(Handle handle) {
+    List<String> inserts = new ArrayList<>();
+    handle
+        .getConfig(SqlStatements.class)
+        .setSqlLogger(
+            new SqlLogger() {
+              @Override
+              public void logAfterExecution(StatementContext context) {
+                if (context.getRenderedSql().contains("INSERT INTO entity_relationship")) {
+                  inserts.add(context.getRenderedSql());
+                }
+              }
+            });
+    return inserts;
   }
 
   private void deleteDimensionRelationship(Handle handle, UUID testCaseId) {

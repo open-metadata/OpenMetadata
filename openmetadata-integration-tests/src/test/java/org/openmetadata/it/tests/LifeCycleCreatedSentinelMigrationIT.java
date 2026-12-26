@@ -3,12 +3,17 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.Jdbi;
+import org.jdbi.v3.core.statement.PreparedBatch;
+import org.jdbi.v3.core.statement.SqlLogger;
+import org.jdbi.v3.core.statement.SqlStatements;
+import org.jdbi.v3.core.statement.StatementContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
@@ -81,6 +86,24 @@ class LifeCycleCreatedSentinelMigrationIT {
         });
   }
 
+  @Test
+  void repairUpdatesAtMost500TablesPerStatement(TestNamespace ns) throws Exception {
+    Table table = createTable(ns, "lifecycle-batches");
+
+    withCopyOf(
+        table,
+        handle -> {
+          storeCreatedTimestamp(handle, table.getId(), PLACEHOLDER_CREATED);
+          copyStoredRow(handle, table.getId(), 1000);
+          List<String> updates = recordTableUpdates(handle);
+
+          runRepair(handle);
+
+          assertEquals(3, updates.size(), "1001 tables take three statements of at most 500 ids");
+          assertEquals(0, countWithCreated(handle), "no table keeps the placeholder");
+        });
+  }
+
   /**
    * The suite's bootstrap ran the real migration workflow, so this step already recorded its
    * marker. A later re-run of 2.1.0, which any change to a v210 helper triggers, must skip it.
@@ -138,6 +161,53 @@ class LifeCycleCreatedSentinelMigrationIT {
                 + " jsonb_build_object('created', jsonb_build_object('timestamp',"
                 + " CAST(:timestamp AS bigint)))) WHERE id = :id";
     handle.createUpdate(sql).bind("timestamp", timestamp).bind("id", id.toString()).execute();
+  }
+
+  /** Adds {@code count} tables that differ from the stored row only in their id. */
+  private void copyStoredRow(Handle handle, UUID id, int count) {
+    String json =
+        handle
+            .createQuery("SELECT json FROM table_entity WHERE id = :id")
+            .bind("id", id.toString())
+            .mapTo(String.class)
+            .one();
+    PreparedBatch batch =
+        handle.prepareBatch(
+            "INSERT INTO table_entity (json, fqnHash) VALUES ("
+                + (dialect() == ConnectionType.MYSQL ? ":json" : "CAST(:json AS JSONB)")
+                + ", :hash)");
+    for (int index = 0; index < count; index++) {
+      String copyId = UUID.randomUUID().toString();
+      batch.bind("json", json.replace(id.toString(), copyId)).bind("hash", copyId).add();
+    }
+    batch.execute();
+  }
+
+  private int countWithCreated(Handle handle) {
+    String created =
+        dialect() == ConnectionType.MYSQL
+            ? "JSON_EXTRACT(json, '$.lifeCycle.created')"
+            : "json #> '{lifeCycle,created}'";
+    return handle
+        .createQuery("SELECT COUNT(*) FROM table_entity WHERE " + created + " IS NOT NULL")
+        .mapTo(Integer.class)
+        .one();
+  }
+
+  private List<String> recordTableUpdates(Handle handle) {
+    List<String> updates = new ArrayList<>();
+    handle
+        .getConfig(SqlStatements.class)
+        .setSqlLogger(
+            new SqlLogger() {
+              @Override
+              public void logAfterExecution(StatementContext context) {
+                if (context.getRenderedSql().contains("UPDATE table_entity")) {
+                  updates.add(context.getRenderedSql());
+                }
+              }
+            });
+    return updates;
   }
 
   private Long readCreatedTimestamp(Handle handle, UUID id) {

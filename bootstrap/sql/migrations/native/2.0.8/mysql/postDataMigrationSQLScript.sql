@@ -26,19 +26,6 @@ WHERE entity_type = 'user'
   AND JSON_TYPE(JSON_EXTRACT(IF(JSON_VALID(event_json), event_json, '{}'), '$.entity')) = 'STRING'
   AND JSON_VALID(JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(event_json), event_json, '{}'), '$.entity')));
 
-UPDATE successful_sent_change_events
-SET json = JSON_REMOVE(json, '$.entity.authenticationMechanism')
-WHERE json ->> '$.entityType' = 'user'
-  AND JSON_CONTAINS_PATH(json, 'one', '$.entity.authenticationMechanism');
-
-UPDATE successful_sent_change_events
-SET json = JSON_SET(json, '$.entity',
-    CAST(JSON_REMOVE(CAST(json ->> '$.entity' AS JSON), '$.authenticationMechanism') AS CHAR))
-WHERE json ->> '$.entityType' = 'user'
-  AND JSON_TYPE(json -> '$.entity') = 'STRING'
-  AND json ->> '$.entity' LIKE '%"authenticationMechanism"%'
-  AND JSON_VALID(json ->> '$.entity');
-
 UPDATE consumers_dlq
 SET json = JSON_REMOVE(json, '$.changeEvent.entity.authenticationMechanism')
 WHERE json ->> '$.changeEvent.entityType' = 'user'
