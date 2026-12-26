@@ -12,6 +12,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.common.annotations.VisibleForTesting;
+import com.macasaet.fernet.TokenValidationException;
 import com.unboundid.ldap.sdk.LDAPConnection;
 import com.unboundid.ldap.sdk.LDAPConnectionOptions;
 import com.unboundid.ldap.sdk.SearchResult;
@@ -595,16 +596,19 @@ public class SystemRepository implements DeploymentSettingPreparer {
   }
 
   public Settings getEmailConfigInternal() {
+    Settings result = null;
     try {
       Settings setting = dao.getConfigWithKey(SettingsType.EMAIL_CONFIGURATION.value());
-      SmtpSettings emailConfig =
-          SystemRepository.decryptEmailSetting((SmtpSettings) setting.getConfigValue());
-      setting.setConfigValue(emailConfig);
-      return setting;
+      if (setting != null) {
+        SmtpSettings emailConfig =
+            SystemRepository.decryptEmailSetting((SmtpSettings) setting.getConfigValue());
+        setting.setConfigValue(emailConfig);
+        result = setting;
+      }
     } catch (Exception ex) {
-      LOG.error("Error while trying fetch EMAIL Settings {}", ex.getMessage());
+      LOG.error("Error while trying fetch EMAIL Settings", ex);
     }
-    return null;
+    return result;
   }
 
   public Settings getOMBaseUrlConfigInternal() {
@@ -766,14 +770,24 @@ public class SystemRepository implements DeploymentSettingPreparer {
 
   private void preserveEmailSettings(Settings updated, Settings stored) {
     if (hasStoredEmailSettings(updated, stored)) {
-      SmtpSettings original =
-          decryptEmailSetting(JsonUtils.convertValue(stored.getConfigValue(), SmtpSettings.class));
-      SmtpSettings replacement =
+      final SmtpSettings storedSmtp =
+          JsonUtils.convertValue(stored.getConfigValue(), SmtpSettings.class);
+      final SmtpSettings replacement =
           JsonUtils.convertValue(updated.getConfigValue(), SmtpSettings.class);
-      replacement.setTemplates(original.getTemplates());
+      replacement.setTemplates(storedSmtp.getTemplates());
       if (replacement.getPassword() == null
           || PasswordEntityMasker.PASSWORD_MASK.equals(replacement.getPassword())) {
-        replacement.setPassword(original.getPassword());
+        try {
+          final SmtpSettings original = decryptEmailSetting(storedSmtp);
+          replacement.setPassword(original.getPassword());
+        } catch (TokenValidationException | IllegalArgumentException ex) {
+          // The stored password cannot be decrypted (e.g. it was corrupted by a
+          // fernet:-prefix collision before the save path began rejecting them).
+          // The admin must enter the password again to replace it.
+          throw new BadRequestException(
+              "The stored SMTP password cannot be decrypted. Enter the password again to replace it.",
+              ex);
+        }
       }
       updated.setConfigValue(replacement);
     }
@@ -1220,7 +1234,12 @@ public class SystemRepository implements DeploymentSettingPreparer {
 
   public static SmtpSettings encryptEmailSetting(SmtpSettings decryptedSetting) {
     if (Fernet.getInstance().isKeyDefined()) {
-      String encryptedPwd = Fernet.getInstance().encryptIfApplies(decryptedSetting.getPassword());
+      final String password = decryptedSetting.getPassword();
+      if (Fernet.isTokenized(password)) {
+        throw new BadRequestException(
+            "Email password cannot be set to an encrypted value. Enter the password in plain text.");
+      }
+      final String encryptedPwd = Fernet.getInstance().encrypt(password);
       return decryptedSetting.withPassword(encryptedPwd);
     }
     return decryptedSetting;
