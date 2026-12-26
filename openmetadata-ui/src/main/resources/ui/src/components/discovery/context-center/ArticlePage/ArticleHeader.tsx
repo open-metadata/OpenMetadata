@@ -13,17 +13,15 @@
 
 import {
   ArticleComment,
-  ArticleExitFullPage,
   ArticleFullPage,
   ArticleHistory,
   ArticleMarkdown,
 } from '@openmetadata/ui-core-components/icons';
-import classNames from 'classnames';
-import { FC, Fragment, useCallback } from 'react';
+import { FC, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ComposeOnArticle } from './useArticleComment';
-import { Link } from 'react-router-dom';
 import { KnowledgePage } from '../../../../interface/knowledge-center.interface';
+import ArticleModeMenu from './ArticleModeMenu';
+import ArticleMoreMenu from './ArticleMoreMenu';
 import { ARTICLE_BUTTON, ARTICLE_STYLES } from './ArticlePage.styles';
 import {
   ArticleCrumb,
@@ -32,10 +30,10 @@ import {
   ArticleSaveStatus,
   ArticleSocialActions,
 } from './ArticlePage.types';
+import ArticlePlace from './ArticlePlace';
 import PublishArticle from './PublishArticle';
-import ArticleModeMenu from './ArticleModeMenu';
-import ArticleMoreMenu from './ArticleMoreMenu';
 import SaveStatus from './SaveStatus';
+import { ComposeOnArticle } from './useArticleComment';
 
 interface ArticleHeaderProps {
   article: KnowledgePage;
@@ -90,49 +88,19 @@ const ArticleHeader: FC<ArticleHeaderProps> = ({
 
   return (
     <header className={ARTICLE_STYLES.header} data-testid="article-header">
-      {isMaximized ? (
-        <>
-          <button
-            aria-keyshortcuts="Escape"
-            className={ARTICLE_BUTTON.quiet}
-            type="button"
-            onClick={() => onMaximizedChange(false)}>
-            <ArticleExitFullPage size={16} />
-            {t('label.exit')}
-          </button>
-          <span className="tw:min-w-0 tw:truncate tw:font-medium tw:text-article-text-secondary">
-            {name}
-          </span>
-        </>
-      ) : (
-        <nav
-          aria-label={t('label.breadcrumb')}
-          className="tw:flex tw:min-w-0 tw:items-center tw:gap-2">
-          {crumbs.map((crumb, index) => (
-            <Fragment key={crumb.key}>
-              {index > 0 && (
-                <span aria-hidden="true" className={ARTICLE_STYLES.meta}>
-                  /
-                </span>
-              )}
-              <Link
-                className={classNames(
-                  ARTICLE_STYLES.crumb,
-                  crumb.isParentArticle &&
-                    'tw:max-w-[170px] tw:min-w-16 tw:truncate'
-                )}
-                to={crumb.href}>
-                {crumb.label}
-              </Link>
-            </Fragment>
-          ))}
-        </nav>
-      )}
-      <SaveStatus
-        status={saveStatus}
-        onOpenHistory={() => onPanelChange('history')}
-        onRetry={onRetrySave}
+      <ArticlePlace
+        crumbs={crumbs}
+        isMaximized={isMaximized}
+        name={name}
+        onExit={() => onMaximizedChange(false)}
       />
+      {modes.includes('editing') && (
+        <SaveStatus
+          status={saveStatus}
+          onOpenHistory={() => onPanelChange('history')}
+          onRetry={onRetrySave}
+        />
+      )}
       <div className="tw:flex-1" />
       <ArticleModeMenu mode={mode} modes={modes} onChange={onModeChange} />
       <button

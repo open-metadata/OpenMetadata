@@ -5035,6 +5035,7 @@
     "are-you-sure-you-want-to-remove-count-test-cases-from-parent": "คุณแน่ใจหรือไม่ว่าต้องการลบกรณีทดสอบ {{count}} รายการออกจาก {{parent}}?",
     "are-you-sure-you-want-to-remove-entity": "คุณแน่ใจหรือไม่ว่าต้องการลบ {{entity}}?",
     "are-you-want-to-restore": "คุณแน่ใจหรือไม่ว่าต้องการกู้คืน {{entity}}?",
+    "article-all-published": "บันทึกทุกอย่างแล้ว ไม่มีการเปลี่ยนแปลงที่ยังไม่ได้เผยแพร่",
     "article-blocked": "คุณไม่สามารถเปิดบทความนี้ได้",
     "article-blocked-description": "บทความอาจอยู่ในโดเมนที่คุณไม่ได้เป็นสมาชิก คุณสามารถขอสิทธิ์เข้าถึงจากเจ้าของได้",
     "article-is-in-archive": "บทความนี้อยู่ในที่เก็บถาวร เอเจนต์และผู้อ่านไม่สามารถใช้งานได้",

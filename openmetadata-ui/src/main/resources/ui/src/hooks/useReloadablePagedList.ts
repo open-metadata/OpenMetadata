@@ -23,11 +23,13 @@ export const useReloadablePagedList = <T extends { id: string }>(
     data: T[];
     paging: Paging;
   }>,
-  pageSizeOptions?: number[]
+  pageSizeOptions?: number[],
+  isOffsetPaged?: boolean
 ) => {
   const { items, page, onPageChange, ...list } = useCursorPagedList(
     fetchPage,
-    pageSizeOptions
+    pageSizeOptions,
+    isOffsetPaged
   );
   const [removedIds, setRemovedIds] = useState<ReadonlySet<string>>(new Set());
 
@@ -73,5 +75,24 @@ export const useReloadablePagedList = <T extends { id: string }>(
     return shown.current.onPageChange(shown.current.page);
   }, []);
 
-  return { ...list, onPageChange, page, refresh, reload, rows };
+  // Rows removed elsewhere can leave the open page past the end of the list.
+  const isEmptyPage = !list.isLoading && !list.hasFailed && items.length === 0;
+  const isPastTheEnd = isEmptyPage && page > 1 && list.total > 0;
+  const lastPage = Math.max(1, Math.min(page - 1, list.totalPages));
+
+  useEffect(() => {
+    if (isPastTheEnd) {
+      void shown.current.onPageChange(lastPage);
+    }
+  }, [isPastTheEnd, lastPage]);
+
+  return {
+    ...list,
+    isLoading: list.isLoading || isPastTheEnd,
+    onPageChange,
+    page,
+    refresh,
+    reload,
+    rows,
+  };
 };

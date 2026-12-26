@@ -5035,6 +5035,7 @@
     "are-you-sure-you-want-to-remove-count-test-cases-from-parent": "Weet u zeker dat u {{count}} testcase(s) uit {{parent}} wilt verwijderen?",
     "are-you-sure-you-want-to-remove-entity": "Weet u zeker dat u {{entity}} wilt verwijderen?",
     "are-you-want-to-restore": "Weet u zeker dat u {{entity}} wilt herstellen?",
+    "article-all-published": "Alles is opgeslagen. Er zijn geen ongepubliceerde wijzigingen.",
     "article-blocked": "Je kunt dit artikel niet openen",
     "article-blocked-description": "Het hoort mogelijk bij een domein waar je geen deel van uitmaakt. Je kunt de eigenaren om toegang vragen.",
     "article-is-in-archive": "Dit artikel staat in Archief. Agents en lezers kunnen het niet gebruiken.",

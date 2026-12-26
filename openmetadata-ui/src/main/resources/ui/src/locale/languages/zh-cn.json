@@ -5035,6 +5035,7 @@
     "are-you-sure-you-want-to-remove-count-test-cases-from-parent": "确定要从 {{parent}} 中移除 {{count}} 个测试用例吗？",
     "are-you-sure-you-want-to-remove-entity": "您确定要删除 {{entity}} 吗？",
     "are-you-want-to-restore": "您确定要恢复 {{entity}} 吗？",
+    "article-all-published": "所有内容均已保存。没有未发布的更改。",
     "article-blocked": "您无法打开这篇文章",
     "article-blocked-description": "它可能属于您不在其中的域。您可以向其所有者申请访问权限。",
     "article-is-in-archive": "这篇文章已归档。代理和读者无法使用它。",

@@ -304,6 +304,7 @@ const DocumentsList: FC = () => {
               {total > 0 ? (
                 <div className="tw:shrink-0 tw:pt-3">
                   <PaginationCardWithControls
+                    minimal={!list.hasPageNumbers}
                     page={page}
                     pageSize={pageSize}
                     pageSizeOptions={LIST_PAGE_SIZE_OPTIONS}

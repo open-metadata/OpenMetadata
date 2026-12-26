@@ -5035,6 +5035,7 @@
     "are-you-sure-you-want-to-remove-count-test-cases-from-parent": "{{parent}} から {{count}} 件のテストケースを削除してもよろしいですか？",
     "are-you-sure-you-want-to-remove-entity": "{{entity}} を削除してもよろしいですか?",
     "are-you-want-to-restore": "{{entity}} を復元してもよろしいですか？",
+    "article-all-published": "すべて保存されています。未公開の変更はありません。",
     "article-blocked": "この記事を開くことができません",
     "article-blocked-description": "所属していないドメインの記事である可能性があります。所有者にアクセスを依頼できます。",
     "article-is-in-archive": "この記事はアーカイブにあります。エージェントも読者も利用できません。",

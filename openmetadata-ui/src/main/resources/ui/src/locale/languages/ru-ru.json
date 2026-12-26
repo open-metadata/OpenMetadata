@@ -5035,6 +5035,7 @@
     "are-you-sure-you-want-to-remove-count-test-cases-from-parent": "Вы уверены, что хотите удалить тест-кейсы ({{count}}) из {{parent}}?",
     "are-you-sure-you-want-to-remove-entity": "Вы уверены, что хотите удалить {{entity}}?",
     "are-you-want-to-restore": "Вы уверены, что хотите восстановить объект «{{entity}}»?",
+    "article-all-published": "Все сохранено. Неопубликованных изменений нет.",
     "article-blocked": "Вы не можете открыть эту статью",
     "article-blocked-description": "Возможно, она относится к домену, в котором вы не состоите. Вы можете запросить доступ у её владельцев.",
     "article-is-in-archive": "Эта статья в архиве. Агенты и читатели не могут ею пользоваться.",

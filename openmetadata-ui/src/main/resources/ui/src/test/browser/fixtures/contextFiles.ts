@@ -221,6 +221,14 @@ export const serveDrive = ({
 
       return HttpResponse.json({});
     }),
+    http.put(`${FILES_API}/restore`, async ({ request }) => {
+      const { id } = (await request.json()) as { id: string };
+      const index = archived.findIndex((file) => file.id === id);
+      const [restored] = archived.splice(index, 1);
+      files.unshift({ ...restored, deleted: false });
+
+      return HttpResponse.json(files[0]);
+    }),
     // Before `:id/move`, which would read `bulk` as an id.
     http.put(`${FILES_API}/bulk/move`, async ({ request }) => {
       const body = (await request.json()) as {

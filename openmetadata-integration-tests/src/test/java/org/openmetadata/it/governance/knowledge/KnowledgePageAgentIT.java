@@ -17,7 +17,9 @@ import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import jakarta.ws.rs.core.Response;
 import java.time.Duration;
 import java.util.List;
 import java.util.Set;
@@ -30,6 +32,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.DenyPolicyPrincipals;
 import org.openmetadata.it.util.ImpersonatingClients;
 import org.openmetadata.it.util.RestrictedCallers;
@@ -41,6 +44,7 @@ import org.openmetadata.schema.api.data.ArticleDraft;
 import org.openmetadata.schema.api.data.CreateMetric;
 import org.openmetadata.schema.api.data.CreatePage;
 import org.openmetadata.schema.api.data.DescribeArticle;
+import org.openmetadata.schema.api.data.PublishContentDraft;
 import org.openmetadata.schema.api.data.SaveContentDraft;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.feed.CreateInlineReview;
@@ -90,6 +94,7 @@ class KnowledgePageAgentIT {
           + " {\"quote\": \"five days\", \"replacement\": \"5 days\", \"reason\": \"Shorter.\"}]";
   private static final String DRAFTED =
       "[{\"title\": \"Refund rate\", \"markdown\": \"## Formula\"}]";
+  private static final int OK = 200;
   private static final int FORBIDDEN = 403;
   private static final int NOT_FOUND = 404;
   private static final int UNAVAILABLE = 503;
@@ -143,6 +148,18 @@ class KnowledgePageAgentIT {
 
     assertEquals(2, admin.get(path(), List.class).size());
     assertEquals(1, reader(ns).get(path(), List.class).size());
+  }
+
+  @Test
+  void readersSeeTheAnswerOfAnAgentThatTheDraftWasPublishedBefore(TestNamespace ns)
+      throws Exception {
+    InlineReview comment = comment(admin);
+    String revision = saveDraft("Refunds take five days. Not on holidays.").getRevision();
+    LLMClientHolder.setForTesting(new ScriptedModel(SUGGESTED, () -> publishDraft(revision)));
+
+    askAgent(admin, comment);
+
+    assertEquals(2, reader(ns).get(path(), List.class).size());
   }
 
   @Test
@@ -232,13 +249,55 @@ class KnowledgePageAgentIT {
     assertFalse(sourcesOf(draft).contains(metric.getId()));
   }
 
-  private void saveDraft(String content) throws HttpResponseException {
-    String draftPath = "v1/contentDrafts/page/" + article.getId();
-    ContentDraft current = admin.get(draftPath, ContentDraft.class);
-    admin.update(
-        draftPath,
+  @Test
+  void theAgentDraftsFromApprovedDefinitionsOnly(TestNamespace ns) throws Exception {
+    LLMClientHolder.setForTesting(new ScriptedModel(DRAFTED));
+    String word = ns.shortPrefix("latefee");
+    Metric approved = createMetric(ns.shortPrefix("approved"), word, null);
+    // Someone other than its author: the workflow approves what a reviewer creates.
+    EntityReference reviewer = UserTestFactory.createUser(ns, "reviewer").getEntityReference();
+    Metric unapproved = createMetric(ns.shortPrefix("unapproved"), word, List.of(reviewer));
+    await("search finds metrics " + approved.getId() + " and " + unapproved.getId())
+        .atMost(INDEXED_WITHIN)
+        .pollInterval(INDEX_POLL)
+        .until(
+            () -> {
+              String found = admin.get("v1/search/query?index=metric&q=" + word, String.class);
+              return found.contains(approved.getId().toString())
+                  && found.contains(unapproved.getId().toString());
+            });
+
+    Set<UUID> sources = sourcesOf(draft(admin, word));
+
+    assertTrue(sources.contains(approved.getId()));
+    assertFalse(sources.contains(unapproved.getId()));
+  }
+
+  private ContentDraft saveDraft(String content) throws HttpResponseException {
+    ContentDraft current = admin.get(draftPath(), ContentDraft.class);
+    return admin.update(
+        draftPath(),
         new SaveContentDraft().withContent(content).withBase(current.getBase()),
         ContentDraft.class);
+  }
+
+  private Metric createMetric(String name, String description, List<EntityReference> reviewers)
+      throws HttpResponseException {
+    return admin.create(
+        METRICS,
+        new CreateMetric().withName(name).withDescription(description).withReviewers(reviewers),
+        Metric.class);
+  }
+
+  private void publishDraft(String revision) {
+    try (Response published =
+        admin.rawPost(draftPath() + "/publish", new PublishContentDraft().withRevision(revision))) {
+      assertEquals(OK, published.getStatus(), published.readEntity(String.class));
+    }
+  }
+
+  private String draftPath() {
+    return "v1/contentDrafts/page/" + article.getId();
   }
 
   private ArticleDraft draft(RestClient author, String brief) throws HttpResponseException {
@@ -317,15 +376,22 @@ class KnowledgePageAgentIT {
 
   private static final class ScriptedModel extends LLMCompletionClient {
     private final String answer;
+    private final Runnable whileAnswering;
 
     ScriptedModel(String answer) {
+      this(answer, () -> {});
+    }
+
+    ScriptedModel(String answer, Runnable whileAnswering) {
       super(1);
       this.answer = answer;
+      this.whileAnswering = whileAnswering;
     }
 
     @Override
     protected CompletionResult doComplete(
         String systemPrompt, String userPrompt, CompletionOptions options) {
+      whileAnswering.run();
       return new CompletionResult(answer, 0, 0);
     }
 

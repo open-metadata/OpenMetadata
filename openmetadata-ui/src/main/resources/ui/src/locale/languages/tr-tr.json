@@ -5035,6 +5035,7 @@
     "are-you-sure-you-want-to-remove-count-test-cases-from-parent": "{{parent}} içinden {{count}} test senaryosunu kaldırmak istediğinizden emin misiniz?",
     "are-you-sure-you-want-to-remove-entity": "{{entity}} kaldırmak istediğinizden emin misiniz?",
     "are-you-want-to-restore": "{{entity}} geri yüklemek istediğinizden emin misiniz?",
+    "article-all-published": "Her şey kaydedildi. Yayınlanmamış değişiklik yok.",
     "article-blocked": "Bu makaleyi açamazsınız",
     "article-blocked-description": "Üyesi olmadığınız bir alan adına ait olabilir. Sahiplerinden erişim isteyebilirsiniz.",
     "article-is-in-archive": "Bu makale Arşiv'de. Aracılar ve okuyucular onu kullanamaz.",

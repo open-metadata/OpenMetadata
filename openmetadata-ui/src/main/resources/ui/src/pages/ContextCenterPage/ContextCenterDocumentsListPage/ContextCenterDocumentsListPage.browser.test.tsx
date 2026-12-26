@@ -94,6 +94,25 @@ describe('Context Center documents list', suiteTimeout(90_000), () => {
     expect(sent.fileLists.at(-1)?.searchParams.get('limit')).toBe('15');
   });
 
+  test('a long list steps page by page, and a search in it opens any page', async () => {
+    const files = many(170, (i) => makeContextFile(i));
+    const { sent } = await openList({ files });
+
+    await expect.element(page.getByText('Page 1 of 12')).toBeVisible();
+    expect(
+      page.getByRole('button', { name: 'Page 12' }).elements()
+    ).toHaveLength(0);
+
+    await userEvent.fill(
+      page.getByTestId('search-input').getByRole('textbox'),
+      'pw-document'
+    );
+    await userEvent.click(page.getByRole('button', { name: 'Page 12' }));
+
+    await expect.poll(shownRowIds).toEqual(files.slice(165).map(rowId));
+    expect(sent.searches.at(-1)?.searchParams.get('from')).toBe('165');
+  });
+
   test('nothing on it is about domains, which access rules take care of', async () => {
     const file = makeContextFile(1, {
       domains: [{ id: 'finance', type: 'domain', name: 'Finance' }],

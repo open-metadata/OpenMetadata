@@ -131,10 +131,19 @@ public final class InlineReviewService {
             .toList();
     daoCollection.useTransaction(
         transaction -> {
-          authored.lock(transaction, entityId);
-          answers.forEach(rows(transaction, authored)::insert);
+          String published = authored.lock(transaction, entityId).getDescription();
+          boolean isDraftGone = isOnDraft && !ContentDraftService.hasDraft(transaction, entityId);
+          answers.stream()
+              .map(answer -> isDraftGone ? withPlaceIn(published, answer) : answer)
+              .forEach(rows(transaction, authored)::insert);
         });
     return answers;
+  }
+
+  /** The draft the agent read is gone, so what it says about words readers have is for them. */
+  private static InlineReview withPlaceIn(String published, InlineReview answer) {
+    return answer.withOnDraft(
+        DraftReviews.isOnWholeText(answer) || !DraftReviews.isIn(published, answer.getAnchor()));
   }
 
   private static List<CreateInlineReview> ask(

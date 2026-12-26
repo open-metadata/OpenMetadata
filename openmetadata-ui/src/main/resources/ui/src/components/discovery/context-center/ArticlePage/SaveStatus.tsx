@@ -68,10 +68,19 @@ const NOT_KEPT_KEYS: Partial<Record<DraftSaveState, SaveStatusKeys>> = {
   },
 };
 
+const ALL_PUBLISHED_KEYS: SaveStatusKeys = {
+  label: 'label.saved',
+  explanation: 'message.article-all-published',
+};
+
 const getKeys = ({
   state,
   isKeptOnDevice,
+  hasDraft,
 }: ArticleSaveStatus): SaveStatusKeys => {
+  if (state === 'saved' && !hasDraft) {
+    return ALL_PUBLISHED_KEYS;
+  }
   const notKept = isKeptOnDevice ? undefined : NOT_KEPT_KEYS[state];
 
   return (

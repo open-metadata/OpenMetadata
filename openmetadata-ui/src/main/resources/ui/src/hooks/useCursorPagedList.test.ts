@@ -148,6 +148,19 @@ describe('useCursorPagedList', () => {
     expect(fetchPage).toHaveBeenCalledWith({ before: 'b3', limit: 15 });
   });
 
+  it('opens a far page of an offset-paged list with one request', async () => {
+    const { result } = renderHook(() =>
+      useCursorPagedList(fetchPage, [25], true)
+    );
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    fetchPage.mockClear();
+
+    await act(async () => result.current.onPageChange(40));
+
+    expect(fetchPage.mock.calls).toEqual([[{ after: '975', limit: 25 }]]);
+    expect(result.current.page).toBe(40);
+  });
+
   it('does not cache cursors from a response that arrives after the list restarted', async () => {
     let resolveOldPage2: ((value: unknown) => void) | undefined;
     const oldList = jest.fn(({ after }: { after?: string }) =>
