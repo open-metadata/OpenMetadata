@@ -13,7 +13,7 @@
 Mixins for fetching failed row samples from test case validations.
 
 SQARowSamplerMixin: SQLAlchemy-based row sampling (builds query, captures compiled SQL)
-PandasFailedRowSamplerMixin: DataFrame-based row sampling (filters chunks via df.query())
+PandasFailedRowSamplerMixin: DataFrame-based row sampling (filters chunks by mask or expression)
 """
 
 from typing import Any, cast
@@ -21,6 +21,7 @@ from typing import Any, cast
 from sqlalchemy import inspect
 
 from metadata.profiler.processor.runner import QueryRunner
+from metadata.sampler.sqlalchemy.sampler import match_physical_columns
 from metadata.utils.sqlalchemy_utils import compile_literal_sql
 
 FAILED_ROW_SAMPLE_SIZE = 50
@@ -70,7 +71,28 @@ class SQARowSamplerMixin:
     def _get_failed_rows_sample(self) -> tuple[list[str], list[list[Any]]]:
         # pylint: disable=protected-access
         self.runner = cast(QueryRunner, self.runner)  # noqa: TC006
-        cols = list(inspect(self.runner.dataset).c)
+        metric_dataset = self.runner.dataset
+        for col in inspect(metric_dataset, raiseerr=True).c:
+            projection = getattr(col, "info", {}).get("om_failed_row_projection")
+            if projection is not None:
+                # Bind both the filter and the returned columns to the same subquery.
+                self.runner.dataset = projection()
+                try:
+                    return self._query_failed_rows()
+                finally:
+                    self.runner.dataset = metric_dataset
+        return self._query_failed_rows()
+
+    def _query_failed_rows(self) -> tuple[list[str], list[list[Any]]]:
+        dataset_columns = [
+            col
+            for col in inspect(self.runner.dataset, raiseerr=True).c
+            if "om_nested_path" not in getattr(col, "info", {})
+        ]
+        physical_columns = inspect(self.runner.raw_dataset, raiseerr=True).c
+        matched = match_physical_columns(dataset_columns, physical_columns)
+        cols = [col for col, _ in matched]
+        names = [physical.name for _, physical in matched]
         _filter = self.filter()
         if isinstance(_filter, dict):
             query = self.runner._select_from_sample(*cols, query_filter_=_filter)
@@ -86,4 +108,4 @@ class SQARowSamplerMixin:
         )
 
         rows = query.limit(FAILED_ROW_SAMPLE_SIZE).all()
-        return [col.name for col in cols], [list(row) for row in rows]
+        return names, [list(row) for row in rows]

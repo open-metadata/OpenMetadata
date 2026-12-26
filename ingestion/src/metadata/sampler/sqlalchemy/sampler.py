@@ -14,7 +14,7 @@ for the profiler
 """
 
 import hashlib
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any, cast
 
 from sqlalchemy import Column, false, inspect, select, text
@@ -26,6 +26,7 @@ from sqlalchemy.sql.selectable import CTE, TableSample
 from sqlalchemy.sql.sqltypes import Enum
 
 from metadata.generated.schema.entity.data.table import (
+    ColumnName,
     ColumnProfilerConfig,
     PartitionIntervalTypes,
     PartitionProfilerConfig,
@@ -59,6 +60,37 @@ ORIGINAL_COLUMN_NAME = "openmetadata_original_column_name"
 
 # Default maximum number of elements to extract from array columns to prevent OOM
 DEFAULT_MAX_ARRAY_ELEMENTS = 10
+
+
+def original_column_name(column: Column) -> str:
+    """Return the catalog name even when a warehouse requires a different SQL alias."""
+    return getattr(column, "info", {}).get(ORIGINAL_COLUMN_NAME, column.name)
+
+
+def match_physical_columns(
+    dataset_columns: Iterable[Column],
+    physical_columns: Iterable[Column],
+) -> list[tuple[Column, Column]]:
+    """Pair each dataset column with the physical column it derives from via proxy lineage."""
+    by_proxy: dict[Any, Column] = {}
+    for source in physical_columns:
+        proxies = getattr(source, "proxy_set", None)
+        if isinstance(proxies, (set, frozenset)) and proxies:
+            for proxy in proxies:
+                by_proxy.setdefault(proxy, source)
+        else:
+            by_proxy.setdefault(source, source)
+
+    matched: list[tuple[Column, Column]] = []
+    for col in dataset_columns:
+        proxies = getattr(col, "proxy_set", None)
+        if isinstance(proxies, (set, frozenset)) and proxies:
+            physical = next((by_proxy[proxy] for proxy in proxies if proxy in by_proxy), None)
+        else:
+            physical = by_proxy.get(col)
+        if physical is not None:
+            matched.append((col, physical))
+    return matched
 
 
 def _object_value_for_elem(self, elem):
@@ -261,17 +293,21 @@ class SQASampler(SamplerInterface, SQAInterfaceMixin):
     def get_sample_query(self, static: StaticSamplingConfig | None, *, column=None) -> Query:
         """get query for sample data"""
         selectable = self.set_tablesample(static, self.raw_dataset.__table__)  # type: ignore
+        random_label = RANDOM_LABEL
+        physical_names = {name.casefold() for col in selectable.c for name in (col.name, col.key)}
+        while random_label in physical_names:
+            random_label += "_"
         with self.session_factory() as client:
             if static and static.profileSampleType == ProfileSampleType.PERCENTAGE:
                 rnd = self._base_sample_query(
                     selectable,
                     column,
-                    (ModuloFn(RandomNumFn(), 100)).label(RANDOM_LABEL),
+                    (ModuloFn(RandomNumFn(), 100)).label(random_label),
                 ).cte(f"{self.get_sampler_table_name()}_rnd")
                 session_query = client.query(rnd)
-                session_query = session_query.where(rnd.c.random <= static.profileSample)
+                session_query = session_query.where(rnd.c[random_label] <= static.profileSample)
                 if static.profileSample == 100 and self.sample_config.randomizedSample is True:
-                    session_query = session_query.order_by(rnd.c.random)
+                    session_query = session_query.order_by(rnd.c[random_label])
                 return session_query.cte(f"{self.get_sampler_table_name()}_sample")
 
             table_query = client.query(self.raw_dataset)
@@ -280,12 +316,12 @@ class SQASampler(SamplerInterface, SQAInterfaceMixin):
             session_query = self._base_sample_query(
                 selectable,
                 column,
-                (ModuloFn(RandomNumFn(), table_query.count())).label(RANDOM_LABEL)
+                (ModuloFn(RandomNumFn(), table_query.count())).label(random_label)
                 if self.sample_config.randomizedSample is True
                 else None,
             )
             query = (
-                session_query.order_by(RANDOM_LABEL) if self.sample_config.randomizedSample is True else session_query
+                session_query.order_by(random_label) if self.sample_config.randomizedSample is True else session_query
             )
             return query.limit(static.profileSample if static else None).cte(f"{self.get_sampler_table_name()}_rnd")
 
@@ -318,17 +354,14 @@ class SQASampler(SamplerInterface, SQAInterfaceMixin):
             return self._fetch_sample_data_from_user_query()
 
         ds = self.get_dataset()
-        if not columns:
-            sqa_columns = [col for col in inspect(ds).c if col.name != RANDOM_LABEL]
-        else:
+        dataset_columns = inspect(ds, raiseerr=True).c
+        if columns:
             # we can't directly use columns as it is bound to self.raw_dataset and not the rnd table.
             # If we use it, it will result in a cross join between self.raw_dataset and rnd table
             requested_names = {col.name for col in columns}
-            sqa_columns = [
-                col
-                for col in inspect(ds, raiseerr=True).c
-                if col.name != RANDOM_LABEL and col.info.get(ORIGINAL_COLUMN_NAME, col.name) in requested_names
-            ]
+            dataset_columns = [col for col in dataset_columns if original_column_name(col) in requested_names]
+        physical_columns = inspect(self.raw_dataset, raiseerr=True).c
+        sqa_columns = [col for col, _ in match_physical_columns(dataset_columns, physical_columns)]
 
         with self.session_factory() as client:
             # Handle array columns with special query modification
@@ -364,7 +397,7 @@ class SQASampler(SamplerInterface, SQAInterfaceMixin):
         if self.partition_details and not sqa_sample:
             self._warn_empty_partition()
         return TableData(
-            columns=[column.info.get(ORIGINAL_COLUMN_NAME, column.name) for column in sqa_columns],
+            columns=[ColumnName(original_column_name(column)) for column in sqa_columns],
             rows=processed_rows,
         )
 

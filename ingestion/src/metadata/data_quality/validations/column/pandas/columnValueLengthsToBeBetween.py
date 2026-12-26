@@ -249,12 +249,8 @@ class ColumnValueLengthsToBeBetweenValidator(
         # belongs in the sample of failing rows.
         min_bound = self.get_min_bound(self.MIN_BOUND)
         max_bound = self.get_max_bound(self.MAX_BOUND)
-        filters = []
-        if min_bound is not None and min_bound > float("-inf"):
-            filters.append(f"{self.get_column().name}.astype('str').str.len() < {min_bound}")
-        if max_bound is not None and max_bound < float("inf"):
-            filters.append(f"{self.get_column().name}.astype('str').str.len() > {max_bound}")
-        return " or ".join(filters)
+        column = self.get_column()
+        return lambda df: self._outside_bounds(df[column.name].astype(str).str.len(), min_bound, max_bound)
 
     def fetch_failed_rows_sample(self):
         cols, rows = self._get_failed_rows_sample()

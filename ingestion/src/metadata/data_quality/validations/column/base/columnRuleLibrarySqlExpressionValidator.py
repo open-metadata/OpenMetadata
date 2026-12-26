@@ -13,6 +13,7 @@
 Validator for column value rule library SQL expression
 """
 
+import re
 from typing import Any
 
 from metadata.data_quality.validations.mixins.rule_library_threshold_mixin import (
@@ -47,6 +48,12 @@ DATABASES_WITHOUT_DATABASE_CONCEPT = {
     DatabaseServiceType.SQLite.value,
     DatabaseServiceType.Cockroach.value,
 }
+
+
+def unwrap_quoted_column_placeholder(template: str, opening_quote: str, closing_quote: str) -> str:
+    """Let the renderer supply the quotes for a directly quoted column placeholder."""
+    placeholder = r"{{[-+]?\s*column_name\s*[-+]?}}"
+    return re.sub(re.escape(opening_quote) + placeholder + re.escape(closing_quote), "{{ column_name }}", template)
 
 
 class ColumnRuleLibrarySqlExpressionValidator(RuleLibraryThresholdMixin):
@@ -105,14 +112,18 @@ class ColumnRuleLibrarySqlExpressionValidator(RuleLibraryThresholdMixin):
         if not sql_template:
             raise ValueError("Test definition does not have sqlExpression defined")
 
-        referenced_vars = get_template_variables(sql_template.root)
+        template, column_name = self._prepare_column_expression(sql_template.root, column_name)
+        referenced_vars = get_template_variables(template)
         params: dict[str, Any] = {
             "column_name": column_name,
             "table_name": table_name,
         }
         params.update(self._get_user_params(only_params=referenced_vars))
 
-        return render_sql_expression(sql_template.root, params)
+        return render_sql_expression(template, params)
+
+    def _prepare_column_expression(self, template: str, column_name: str) -> tuple[str, str]:
+        return template, column_name
 
     def _run_results(self, sql_expression: str) -> int:
         raise NotImplementedError
