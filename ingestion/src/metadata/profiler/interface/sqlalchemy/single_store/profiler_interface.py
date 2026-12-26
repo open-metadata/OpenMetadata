@@ -35,6 +35,10 @@ from metadata.utils.logger import profiler_interface_registry_logger
 
 logger = profiler_interface_registry_logger()
 
+SINGLESTORE_WINDOW_METRICS = {
+    metric.name(): metric for metric in (SingleStoreFirstQuartile, SingleStoreMedian, SingleStoreThirdQuartile)
+}
+
 
 class SingleStoreProfilerInterface(SQAProfilerInterface):
     """
@@ -66,7 +70,7 @@ class SingleStoreProfilerInterface(SQAProfilerInterface):
         try:
             # we patch the metrics at runtime to use the SingleStore specific functions
             # as we can't compile the query based on the dialect as it return `mysql`
-            metrics = [SingleStoreFirstQuartile, SingleStoreMedian, SingleStoreThirdQuartile]  # type: ignore
+            metrics = [SINGLESTORE_WINDOW_METRICS.get(metric.name(), metric) for metric in metrics]  # pyright: ignore[reportAssignmentType, reportCallIssue]
             row = runner.select_first_from_sample(
                 *[metric(column).fn() for metric in metrics],
             )
