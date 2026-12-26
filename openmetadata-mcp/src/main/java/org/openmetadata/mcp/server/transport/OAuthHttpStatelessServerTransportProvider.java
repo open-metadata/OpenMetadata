@@ -483,6 +483,7 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
     boolean authenticated = false;
 
     if (!presentsBearerCredentials(tokenWithType)) {
+      skipBody(request);
       sendAuthErrorWithChallenge(response, AuthFailure.MISSING_CREDENTIALS);
     } else {
       try {
@@ -490,9 +491,11 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
         authenticated = true;
       } catch (CredentialUnavailableException e) {
         LOG.debug("Bearer token could not be confirmed", e);
+        skipBody(request);
         writeUnavailable(response, e.retryAfterSeconds());
       } catch (Exception e) {
         LOG.debug("Bearer token authentication failed", e);
+        skipBody(request);
         sendAuthErrorWithChallenge(response, AuthFailure.INVALID_TOKEN);
       }
     }
@@ -633,7 +636,7 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
     response.setStatus(failure.statusCode());
 
     PrintWriter writer = response.getWriter();
-    // The id is null and not echoed: authentication runs before the request body is read.
+    // The id is null and not echoed: authentication does not parse the request body.
     writer.write(JsonRpcErrorBody.of(null, failure.jsonRpcCode(), failure.message()));
     writer.flush();
   }
@@ -723,6 +726,7 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
       super.doPost(request, response);
     } else {
       LOG.warn("Refused an MCP request from origin {}: it is not in allowedOrigins", origin);
+      skipBody(request);
       responseError(
           response,
           HttpServletResponse.SC_FORBIDDEN,
@@ -1158,6 +1162,7 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
       throws IOException {
     if (!new McpClientPolicy(SecurityConfigurationManager.getCurrentMcpConfig())
         .registrationEnabled()) {
+      skipBody(request);
       setCorsHeaders(request, response);
       response.setStatus(HttpServletResponse.SC_FORBIDDEN);
       response.setContentType("application/json");
@@ -1175,6 +1180,7 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
       String clientIp = getClientIp(request);
       if (isRegistrationRateLimited(clientIp)) {
         LOG.warn("Registration rate limit exceeded for IP: {}", clientIp);
+        skipBody(request);
         setCorsHeaders(request, response);
         response.setContentType("application/json");
         response.setStatus(429);

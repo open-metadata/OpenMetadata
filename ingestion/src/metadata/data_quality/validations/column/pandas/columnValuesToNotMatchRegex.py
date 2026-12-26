@@ -184,7 +184,8 @@ class ColumnValuesToNotMatchRegexValidator(
             "forbiddenRegex",
             str,
         )
-        return f"{self.get_column().name}.astype('str').str.contains('{expression}')"
+        column = self.get_column()
+        return lambda df: df[column.name].astype("str").str.contains(expression)
 
     def fetch_failed_rows_sample(self):
         cols, rows = self._get_failed_rows_sample()

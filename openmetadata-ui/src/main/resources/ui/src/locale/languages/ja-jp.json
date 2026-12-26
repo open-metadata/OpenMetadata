@@ -6632,7 +6632,7 @@
     "ontology-iri-chain-per-line": "One IRI per line; the order is the property chain order.",
     "ontology-iri-per-line": "1行に1つのIRIを入力してください。プロパティチェーンの順序は保持されます。",
     "ontology-iri-picker-hint": "Search by name, or paste a full IRI and choose Add.",
-    "ontology-layer-tooltip": "L1: ドメインをまたいで共有される基礎概念。L2: 薬局などのビジネスドメイン。L3: 1つのアプリケーションまたはチームに固有。",
+    "ontology-layer-tooltip": "オントロジーを整理するための分類ラベルです（L1: 上位/基盤、L2: 業界、L3: 企業/ドメイン、既定は L3）。モデリング動作、権限、データモード、ライブデータクエリには影響しません。",
     "ontology-library-customize-help": "左側のモジュールを切り替えて、インストールする内容を選択してください。",
     "ontology-library-description": "標準に準拠した構築済みオントロジー。そのままインストールするか、先にモジュールを選択してください。",
     "ontology-library-install-cancelled": "インストールはキャンセルされました。もう一度インストールすると、中断した場所から再開します。",

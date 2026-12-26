@@ -6632,7 +6632,7 @@
     "ontology-iri-chain-per-line": "One IRI per line; the order is the property chain order.",
     "ontology-iri-per-line": "प्रत्येक ओळीत एक IRI; गुणधर्म साखळीचा क्रम जतन केला जातो.",
     "ontology-iri-picker-hint": "Search by name, or paste a full IRI and choose Add.",
-    "ontology-layer-tooltip": "L1: डोमेन्समध्ये सामायिक मूलभूत संकल्पना. L2: फार्मसीसारखे व्यवसाय डोमेन. L3: एका ॲप्लिकेशन किंवा टीमपुरते विशिष्ट.",
+    "ontology-layer-tooltip": "ऑन्टोलॉजी व्यवस्थापित करण्यासाठी वर्गीकरण लेबल (L1: मूलभूत/पायाभूत, L2: उद्योग, L3: एंटरप्राइझ/डोमेन; डीफॉल्ट L3). यामुळे मॉडेलिंग वर्तन, परवानग्या, डेटा मोड किंवा लाइव्ह डेटा क्वेरी बदलत नाहीत.",
     "ontology-library-customize-help": "स्थापित करण्यापूर्वी उपसंच निवडण्यासाठी डावीकडील मॉड्यूल निवडा किंवा निवड रद्द करा.",
     "ontology-library-description": "पूर्व-निर्मित, मानकांशी सुसंगत ऑन्टोलॉजी. जशास तसे इंस्टॉल करा, किंवा आधी मॉड्यूल निवडा.",
     "ontology-library-install-cancelled": "स्थापना रद्द केली. थांबलेल्या ठिकाणापासून पुढे जाण्यासाठी पुन्हा स्थापित करा.",

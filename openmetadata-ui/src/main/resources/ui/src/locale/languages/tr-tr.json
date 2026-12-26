@@ -6632,7 +6632,7 @@
     "ontology-iri-chain-per-line": "One IRI per line; the order is the property chain order.",
     "ontology-iri-per-line": "Her satıra bir IRI girin; özellik zincirinin sırası korunur.",
     "ontology-iri-picker-hint": "Search by name, or paste a full IRI and choose Add.",
-    "ontology-layer-tooltip": "L1: alanlar arasında paylaşılan temel kavramlar. L2: eczacılık gibi bir iş alanı. L3: tek bir uygulamaya veya ekibe özgü.",
+    "ontology-layer-tooltip": "Ontolojileri düzenlemek için sınıflandırma etiketi (L1: Temel/Üst, L2: Sektör, L3: Kurumsal/Alan; varsayılan L3). Modelleme davranışını, izinleri, Veri modunu veya Canlı veri sorgularını değiştirmez.",
     "ontology-library-customize-help": "Yüklemeden önce içeriği özelleştirmek için soldaki modülleri seçin.",
     "ontology-library-description": "Hazır, standartlarla uyumlu ontolojiler. Olduğu gibi yükleyin veya önce modülleri seçin.",
     "ontology-library-install-cancelled": "Kurulum iptal edildi. Kaldığı yerden devam etmek için yeniden kurun.",
