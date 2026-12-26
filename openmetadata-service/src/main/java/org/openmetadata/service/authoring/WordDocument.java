@@ -21,6 +21,7 @@ import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import org.apache.commons.compress.archivers.zip.ZipArchiveInputStream;
 import org.apache.poi.UnsupportedFileFormatException;
 import org.apache.poi.ooxml.POIXMLException;
 import org.apache.poi.xwpf.usermodel.IBodyElement;
@@ -41,10 +42,15 @@ import org.openmetadata.schema.api.data.ImportedArticle;
 /** Reads a Word document as the text of an article: its words and their structure, not its look. */
 public final class WordDocument {
   private static final int MAX_SIZE = 20 * 1024 * 1024;
+
+  /** A packed file can grow a hundredfold, and all of it is held in memory while it is read. */
+  private static final long MAX_UNPACKED_SIZE = 50L * 1024 * 1024;
+
   private static final int DEEPEST_HEADING = 3;
 
   private static final Pattern HEADING = Pattern.compile("heading (\\d)");
   private static final String TITLE = "title";
+  private static final String NOT_WORD = "This file is not a Word document (.docx)";
   private static final String HEADER_CELL = "th";
   private static final String CELL = "td";
 
@@ -65,10 +71,26 @@ public final class WordDocument {
     if (bytes.length > MAX_SIZE) {
       throw new IllegalArgumentException("The document is larger than 20 MB");
     }
+    requireReadableSize(bytes);
     try (XWPFDocument document = new XWPFDocument(new ByteArrayInputStream(bytes))) {
       return new WordDocument(document).toArticle();
     } catch (IOException | POIXMLException | UnsupportedFileFormatException unreadable) {
-      throw new IllegalArgumentException("This file is not a Word document (.docx)", unreadable);
+      throw new IllegalArgumentException(NOT_WORD, unreadable);
+    }
+  }
+
+  /** Unpacks the file with the reader the document is opened with, and keeps nothing of it. */
+  private static void requireReadableSize(byte[] bytes) {
+    long size = 0;
+    try (ZipArchiveInputStream parts = new ZipArchiveInputStream(new ByteArrayInputStream(bytes))) {
+      while (size <= MAX_UNPACKED_SIZE && parts.getNextEntry() != null) {
+        size += parts.skip(MAX_UNPACKED_SIZE + 1 - size);
+      }
+    } catch (IOException unreadable) {
+      throw new IllegalArgumentException(NOT_WORD, unreadable);
+    }
+    if (size > MAX_UNPACKED_SIZE) {
+      throw new IllegalArgumentException("The document is larger than 50 MB once unpacked");
     }
   }
 

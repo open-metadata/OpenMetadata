@@ -92,6 +92,7 @@ import org.openmetadata.service.jdbi3.EntityTimeSeriesDAO.OrderBy;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.resources.Collection;
+import org.openmetadata.service.resources.ContainedEntityView;
 import org.openmetadata.service.resources.EntityResource;
 import org.openmetadata.service.resources.SingleReferenceField;
 import org.openmetadata.service.resources.context.ContextMemoryResource;
@@ -118,6 +119,14 @@ import org.openmetadata.service.util.RestUtil;
 public class ContextFileResource extends EntityResource<ContextFile, ContextFileRepository> {
   private static final SingleReferenceField<ContextFile> FOLDER =
       new SingleReferenceField<>("folder", ContextFile::getFolder, ContextFile::setFolder);
+  private static final ReferenceListField<ContextFile> RELATED_ENTITIES =
+      new ReferenceListField<>(
+          FIELD_RELATED_ENTITIES, ContextFile::getRelatedEntities, ContextFile::setRelatedEntities);
+
+  /** For callers that read a file past this resource. */
+  public static final ContainedEntityView<ContextFile> VIEW =
+      new ContainedEntityView<>(ContextFile.class, FOLDER, RELATED_ENTITIES);
+
   public static final String COLLECTION_PATH = "v1/contextCenter/drive/files/";
 
   /**
@@ -190,11 +199,7 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
 
   @Override
   protected List<ReferenceListField<ContextFile>> viewFilteredReferenceFields() {
-    return List.of(
-        new ReferenceListField<>(
-            FIELD_RELATED_ENTITIES,
-            ContextFile::getRelatedEntities,
-            ContextFile::setRelatedEntities));
+    return List.of(RELATED_ENTITIES);
   }
 
   @Override
@@ -1020,7 +1025,9 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
     EntityReference newFolder = moveRequest == null ? null : moveRequest.getFolder();
     ContextFile moved =
         repository.moveContextFile(id, newFolder, securityContext.getUserPrincipal().getName());
-    return Response.ok(addHref(uriInfo, moved)).build();
+    return Response.ok(
+            VIEW.visibleTo(securityContext, viewPermissionFilter, addHref(uriInfo, moved)))
+        .build();
   }
 
   @POST

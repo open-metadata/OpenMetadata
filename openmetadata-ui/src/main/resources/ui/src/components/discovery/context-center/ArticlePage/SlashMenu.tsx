@@ -12,7 +12,15 @@
  */
 
 import type { Editor } from '@tiptap/core';
-import { FC, RefObject, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  FC,
+  RefObject,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { ARTICLE_STYLES, BLOCK_MENU_STYLES } from './ArticlePage.styles';
 import { BLOCK_MENU, BlockMenuItem } from './blocks.constants';
@@ -41,6 +49,7 @@ const SlashMenu: FC<SlashMenuProps> = ({ editor, documentRef }) => {
   // Where the person chose to keep the slash as text, until they leave it.
   const dismissedRef = useRef<number>();
   const menuRef = useRef<HTMLDivElement>(null);
+  const menuId = useId();
 
   useEffect(() => {
     const update = () => {
@@ -135,6 +144,22 @@ const SlashMenu: FC<SlashMenuProps> = ({ editor, documentRef }) => {
     return () => container.removeEventListener('keydown', listener, true);
   }, [documentRef, isOpen]);
 
+  const activeType = isOpen ? items[active]?.type : undefined;
+  useEffect(() => {
+    if (!activeType) {
+      return undefined;
+    }
+    // Focus stays in the text, so the text says which item the keys have reached.
+    const { dom } = editor.view;
+    dom.setAttribute('aria-controls', menuId);
+    dom.setAttribute('aria-activedescendant', `${menuId}-${activeType}`);
+
+    return () => {
+      dom.removeAttribute('aria-controls');
+      dom.removeAttribute('aria-activedescendant');
+    };
+  }, [activeType, editor, menuId]);
+
   if (!menu) {
     return null;
   }
@@ -143,6 +168,7 @@ const SlashMenu: FC<SlashMenuProps> = ({ editor, documentRef }) => {
     <div
       aria-label={t('label.block-plural')}
       className={`${ARTICLE_STYLES.menu} ${BLOCK_MENU_STYLES.slash}`}
+      id={menuId}
       ref={menuRef}
       role="menu"
       style={{ top: menu.top }} // style-guard-allow: under the line being typed
@@ -160,6 +186,7 @@ const SlashMenu: FC<SlashMenuProps> = ({ editor, documentRef }) => {
                   : BLOCK_MENU_STYLES.item
               }
               data-active={item === items[active]}
+              id={`${menuId}-${item.type}`}
               key={item.type}
               role="menuitem"
               tabIndex={-1}

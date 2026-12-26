@@ -12,8 +12,9 @@
  */
 
 import React from 'react';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes, useParams } from 'react-router-dom';
 import { ROUTES } from '../../../constants/constants';
+import contextCenterClassBase from '../../../utils/ContextCenterClassBase';
 import { withPageSuspenseFallback } from '../withSuspenseFallback';
 
 const ContextCenterDashboardPage = withPageSuspenseFallback(
@@ -88,6 +89,13 @@ const ContextCenterArchivePage = withPageSuspenseFallback(
   )
 );
 
+/** Files have a page of their own only in AI mode; here a link to one opens it in the list. */
+const DocumentInList = () => {
+  const { id = '' } = useParams();
+
+  return <Navigate replace to={contextCenterClassBase.getDocumentPath(id)} />;
+};
+
 const ContextCenterRouter = () => {
   return (
     <Routes>
@@ -115,6 +123,21 @@ const ContextCenterRouter = () => {
       <Route
         element={<ContextCenterDocumentsPage />}
         path={ROUTES.CONTEXT_CENTER_DOCUMENTS.replace(
+          ROUTES.CONTEXT_CENTER,
+          ''
+        )}
+      />
+      <Route
+        element={<DocumentInList />}
+        path={ROUTES.CONTEXT_CENTER_DOCUMENT_DETAIL.replace(
+          ROUTES.CONTEXT_CENTER,
+          ''
+        )}
+      />
+      {/* Articles are started from the list here. */}
+      <Route
+        element={<Navigate replace to={ROUTES.CONTEXT_CENTER_ARTICLES} />}
+        path={ROUTES.CONTEXT_CENTER_NEW_ARTICLE.replace(
           ROUTES.CONTEXT_CENTER,
           ''
         )}

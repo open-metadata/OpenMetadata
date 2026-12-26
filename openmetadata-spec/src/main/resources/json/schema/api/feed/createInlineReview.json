@@ -22,7 +22,8 @@
     },
     "message": {
       "description": "The comment, or the reason for the suggestion.",
-      "$ref": "../../type/basic.json#/definitions/markdown"
+      "type": "string",
+      "maxLength": 10000
     },
     "evidence": {
       "description": "What an agent based its suggestion on.",

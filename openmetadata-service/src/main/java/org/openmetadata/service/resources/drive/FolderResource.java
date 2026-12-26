@@ -43,6 +43,7 @@ import org.openmetadata.service.jdbi3.FolderRepository;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.resources.Collection;
+import org.openmetadata.service.resources.ContainedEntityView;
 import org.openmetadata.service.resources.EntityResource;
 import org.openmetadata.service.resources.SingleReferenceField;
 import org.openmetadata.service.security.Authorizer;
@@ -59,6 +60,13 @@ import org.openmetadata.service.util.EntityUtil.Fields;
 public class FolderResource extends EntityResource<Folder, FolderRepository> {
   private static final SingleReferenceField<Folder> PARENT =
       new SingleReferenceField<>("parent", Folder::getParent, Folder::setParent);
+  private static final ReferenceListField<Folder> CHILDREN =
+      new ReferenceListField<>("children", Folder::getChildren, Folder::setChildren);
+
+  /** For callers that read a folder past this resource. */
+  public static final ContainedEntityView<Folder> VIEW =
+      new ContainedEntityView<>(Folder.class, PARENT, CHILDREN);
+
   public static final String COLLECTION_PATH = "v1/contextCenter/drive/folders/";
   public static final String FIELDS = "owners,tags,parent,children,domains,followers,childrenCount";
   private static final List<MetadataOperation> VIEW_BASIC_ONLY =
@@ -88,7 +96,7 @@ public class FolderResource extends EntityResource<Folder, FolderRepository> {
 
   @Override
   protected List<ReferenceListField<Folder>> viewFilteredReferenceFields() {
-    return List.of(new ReferenceListField<>("children", Folder::getChildren, Folder::setChildren));
+    return List.of(CHILDREN);
   }
 
   @Override

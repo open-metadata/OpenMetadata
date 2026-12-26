@@ -551,6 +551,29 @@ describe(
       await networkIdle();
     });
 
+    test('undo brings back the links and formats an accepted change replaced', async () => {
+      const description =
+        '<p>First.</p><p>Mask <a href="https://example.com/dob">the dob</a> <strong>always</strong>.</p>';
+      const { drafts } = await openArticle(ADMIN, { ...ARTICLE, description }, [
+        makeSuggestion(1, 'Mask the dob always', 'Hide it'),
+      ]);
+      await userEvent.click(body().getByRole('button', { name: 'Accept' }));
+
+      await expect
+        .poll(() => drafts.saves.at(-1)?.content)
+        .toBe('<p>First.</p><p>Hide it.</p>');
+
+      await userEvent.click(
+        column().getByRole('button', { name: 'Undo', exact: true })
+      );
+
+      await expect
+        .poll(() => drafts.saves.at(-1)?.content)
+        .toMatch(/<a [^>]*example\.com\/dob[^>]*>the dob<\/a> <strong>always/);
+
+      await networkIdle();
+    });
+
     test('undo leaves the same words elsewhere alone once the accepted ones were changed', async () => {
       const article = {
         ...REVIEWED,
@@ -999,6 +1022,26 @@ describe(
         .not.toBeInTheDocument();
     });
 
+    test('new words written beside the text stay on one line', async () => {
+      const { reviewed } = await openArticle(ADMIN, REVIEWED);
+      await userEvent.tripleClick(body().getByText('Mask dob.'));
+      await userEvent.click(
+        page
+          .getByRole('toolbar', { name: 'Selected text' })
+          .getByRole('button', { name: 'Suggest' })
+      );
+      const words = column().getByRole('textbox', { name: 'Suggest an edit' });
+      await userEvent.fill(words, 'Mask dob\nand phone.');
+      await userEvent.click(
+        column().getByRole('button', { name: 'Suggest', exact: true })
+      );
+
+      await expect.poll(() => reviewed.creates.length).toBe(1);
+      expect(reviewed.creates[0].replacement).toBe('Mask dob and phone.');
+
+      await networkIdle();
+    });
+
     test('a comment follows its words when text is added before them', async () => {
       const { drafts } = await openArticle(ADMIN, REVIEWED, [
         makeComment(4, 'dob', { message: 'Year only' }),
@@ -1165,6 +1208,45 @@ describe(
           anchor: { quote: 'dob.' },
           replacement: 'year',
         });
+
+        await networkIdle();
+      });
+
+      test('typing over everything suggests to replace the first block only', async () => {
+        const { reviewed } = await openSuggesting();
+        await putCursorAfter('Mask dob.');
+        await userEvent.keyboard('{ControlOrMeta>}a{/ControlOrMeta}x');
+        await userEvent.click(body().getByText('Mask dob.'));
+
+        await expect.poll(() => reviewed.creates.length).toBe(1);
+        expect(reviewed.creates[0]).toMatchObject({
+          anchor: { quote: 'The share of open rows.' },
+          replacement: 'x',
+        });
+
+        await networkIdle();
+      });
+
+      test('words typed on while a suggestion is being stored are one of their own', async () => {
+        const { reviewed } = await openSuggesting();
+        const store = reviewed.holdCreates();
+        await putCursorAfter('Mask dob.');
+        await userEvent.keyboard(' Phone');
+        (body().element() as HTMLElement).blur();
+
+        await expect.poll(() => reviewed.creates.length).toBe(1);
+
+        (body().element() as HTMLElement).focus();
+        await userEvent.keyboard(' too.');
+        store();
+        await leave();
+
+        await expect.poll(() => reviewed.creates.length).toBe(2);
+        expect(reviewed.creates.map(({ replacement }) => replacement)).toEqual([
+          ' Phone',
+          ' too.',
+        ]);
+        await expect.poll(() => cards().length).toBe(2);
 
         await networkIdle();
       });

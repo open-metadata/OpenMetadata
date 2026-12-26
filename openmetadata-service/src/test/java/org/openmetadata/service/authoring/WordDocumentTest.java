@@ -22,6 +22,8 @@ import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 import org.apache.poi.common.usermodel.PictureType;
 import org.apache.poi.openxml4j.exceptions.InvalidFormatException;
 import org.apache.poi.xwpf.usermodel.XWPFAbstractNum;
@@ -137,6 +139,37 @@ class WordDocumentTest {
     ImportedArticle article = read(WordDocumentTest::writePicture);
 
     assertEquals(1, article.getOmittedPictures());
+  }
+
+  @Test
+  void refusesAFileThatIsTooLargeOnceUnpacked() throws IOException {
+    ByteArrayOutputStream file = new ByteArrayOutputStream();
+    try (ZipOutputStream parts = new ZipOutputStream(file)) {
+      parts.putNextEntry(new ZipEntry("word/document.xml"));
+      parts.write(new byte[50 * 1024 * 1024 + 1]);
+    }
+
+    IllegalArgumentException refused =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> WordDocument.read(new ByteArrayInputStream(file.toByteArray())));
+
+    assertEquals("The document is larger than 50 MB once unpacked", refused.getMessage());
+  }
+
+  /** Damaged files name lists they don't define. */
+  @Test
+  void aListWithoutADefinitionIsANumberedOne() throws IOException {
+    ImportedArticle article =
+        read(
+            document -> {
+              document.createNumbering().addNum(BigInteger.TEN, BigInteger.TWO);
+              XWPFParagraph item = document.createParagraph();
+              item.setNumID(BigInteger.TEN);
+              item.createRun().setText("a");
+            });
+
+    assertEquals("<ol><li><p>a</p></li></ol>", compact(article.getContent()));
   }
 
   @Test

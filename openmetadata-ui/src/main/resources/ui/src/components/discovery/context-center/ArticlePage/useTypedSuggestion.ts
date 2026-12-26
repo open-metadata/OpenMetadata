@@ -30,7 +30,7 @@ import {
   holdsComposedText,
   showTypedChange,
 } from './suggestTyping';
-import { hasCursorLeft, TypedChange } from './typedChange.utils';
+import { hasCursorLeft, leaveOutSent, TypedChange } from './typedChange.utils';
 import { isRefusedForGood } from './unsentSuggestions.utils';
 import { AddReview } from './useArticleReviews';
 import { useUnsentSuggestions } from './useUnsentSuggestions';
@@ -110,6 +110,15 @@ export const useTypedSuggestion = (
     [add, device]
   );
 
+  /** Gives one that failed its own card, where it waits to be sent again. */
+  const wait = useCallback(
+    ({ request, isRefused }: Sending) => {
+      device.remove(request);
+      keep(request, Boolean(isRefused));
+    },
+    [device, keep]
+  );
+
   /** Takes a sent change out of the way, or lets one that failed wait once the cursor left it. */
   const settle = useCallback(
     (sending: Sending) => {
@@ -125,15 +134,14 @@ export const useTypedSuggestion = (
       }
       sendingRef.current = undefined;
       if (sending.hasFailed) {
-        device.remove(sending.request);
-        keep(sending.request, Boolean(sending.isRefused));
+        wait(sending);
       }
       discard();
       if (!sending.hasFailed) {
         sendAll();
       }
     },
-    [device, discard, editor, keep, sendAll]
+    [discard, editor, sendAll, wait]
   );
 
   /** Sends what is being typed. Asking again while that runs gives the same result. */
@@ -159,6 +167,25 @@ export const useTypedSuggestion = (
       return undefined;
     }
     let previous = getTypedChange(editor.state);
+    const getOnItsWay = () => {
+      const sending = sendingRef.current;
+      const isShown = previous !== undefined && sending?.change === previous;
+
+      return isShown && !sending?.hasFailed ? sending : undefined;
+    };
+    /**
+     * Goes on beside a change that is on its way, which cannot be changed any more. Taking back
+     * its words has to wait until it is there.
+     */
+    const goOnBeside = (sending: Sending, sent: TypedChange) => {
+      const next = leaveOutSent(sent, getTypedChange(editor.state));
+      if (next) {
+        sendingRef.current = undefined;
+        previous = undefined;
+        void sending.result.then(() => sending.hasFailed && wait(sending));
+      }
+      showTypedChange(editor.view, next ?? sent);
+    };
     const store = (current?: TypedChange) => {
       const sending = sendingRef.current;
       if (sending && sending.change === previous) {
@@ -173,19 +200,29 @@ export const useTypedSuggestion = (
         sendingRef.current.change = current;
       }
     };
+    const changeTo = (current: TypedChange | undefined, isTyped: boolean) => {
+      if (isTyped) {
+        store(current);
+      } else {
+        follow(current);
+      }
+      if (!previous) {
+        setStartedAt(Date.now());
+      }
+      previous = current;
+      setChange(current);
+    };
     const update = ({ transaction }: { transaction: Transaction }) => {
       const current = getTypedChange(editor.state);
+      const isTyped = isTypedInput(transaction);
+      const onItsWay = isTyped ? getOnItsWay() : undefined;
+      if (current !== previous && previous && onItsWay) {
+        goOnBeside(onItsWay, previous);
+
+        return;
+      }
       if (current !== previous) {
-        if (isTypedInput(transaction)) {
-          store(current);
-        } else {
-          follow(current);
-        }
-        if (!previous) {
-          setStartedAt(Date.now());
-        }
-        previous = current;
-        setChange(current);
+        changeTo(current, isTyped);
       }
       const hasLeft =
         !holdsComposedText(editor) &&
@@ -203,7 +240,7 @@ export const useTypedSuggestion = (
       editor.off('transaction', update);
       editor.off('blur', leave);
     };
-  }, [device, editor, finish]);
+  }, [device, editor, finish, wait]);
 
   useEffect(() => {
     if (!isSuggesting) {

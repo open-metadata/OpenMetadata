@@ -223,6 +223,27 @@ describe('Context Center documents list', suiteTimeout(90_000), () => {
       .toBeVisible();
   });
 
+  test('a file uploaded from the menu shows in the list', async () => {
+    const { sent } = await openList({ files: [makeContextFile(1)] });
+    await userEvent.click(page.getByTestId('ask-sub-panel-upload-file'));
+    await userEvent.upload(
+      page.getByTestId('file-upload-input'),
+      new File(['content'], 'from-menu.txt', { type: 'text/plain' })
+    );
+    await userEvent.click(page.getByRole('button', { name: 'Attach Files' }));
+
+    await expect.poll(() => sent.uploads.length).toBe(1);
+    await expect
+      .element(
+        page
+          .getByTestId('context-center-documents-page')
+          .getByText('from-menu.txt')
+      )
+      .toBeVisible();
+
+    await networkIdle();
+  });
+
   test('searching keeps the folder and matches by name', async () => {
     const wanted = makeContextFile(1, { name: 'churn.txt' }, reports);
     const elsewhere = makeContextFile(2, { name: 'churn-copy.txt' });

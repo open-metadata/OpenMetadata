@@ -73,6 +73,9 @@ describe('Blocks of an article', suiteTimeout(120_000), () => {
 
     await expect.element(item('Rule')).toBeVisible();
     expect(menu().getByRole('menuitem').elements()).toHaveLength(1);
+    await expect
+      .element(articleBody())
+      .toHaveAttribute('aria-activedescendant', item('Rule').element().id);
 
     await userEvent.keyboard('{Enter}Mask the date of birth');
 

@@ -12,7 +12,7 @@
  */
 
 import type { Editor } from '@tiptap/core';
-import type { Node } from '@tiptap/pm/model';
+import { Fragment, Node } from '@tiptap/pm/model';
 import type { Transaction } from '@tiptap/pm/state';
 import { Mapping } from '@tiptap/pm/transform';
 import { groupBy, sumBy } from 'lodash';
@@ -23,11 +23,15 @@ export interface TextReplacement extends TextRange {
   text: string;
   /** Whole blocks to put there instead of words. */
   blocks?: Node[];
+  /** What to put there as it is, with its formats, links and images; `text` is only its words. */
+  content?: Fragment;
 }
 
 export interface ReplacedText {
   /** Where the new words or blocks of each change are. */
   places: ReadonlyMap<TextReplacement, TextRange>;
+  /** What stood in the place of new words, to put it back as it was. */
+  removed: ReadonlyMap<TextReplacement, Fragment>;
   /** Ends the wait for the outcome; the new text stays. */
   keep: () => void;
   /** Puts the old text back, wherever it is after what was typed in the meantime. */
@@ -111,6 +115,7 @@ export const replaceText = (
       range: { from, to: from + size },
       stepCount: applied.steps.length,
     });
+  const removed = new Map<TextReplacement, Fragment>();
   // Last first, so that no change moves the place of the next one.
   changes
     .filter(({ blocks }) => !blocks)
@@ -120,9 +125,11 @@ export const replaceText = (
     .forEach((change) => {
       const { from, to, text } = change;
       const marks = getReplacementMarks(applied.doc, { from, to });
-      const words = text ? editor.schema.text(text, marks) : [];
-      applied.replaceWith(from, to, words);
-      addPlace(change, from, text.length);
+      const words = text ? editor.schema.text(text, marks) : undefined;
+      const content = change.content ?? Fragment.from(words);
+      removed.set(change, applied.doc.slice(from, to).content);
+      applied.replaceWith(from, to, content);
+      addPlace(change, from, content.size);
     });
   const blockChanges = joinBlocks(changes).sort(byPlaceFromLast);
   blockChanges.forEach((joined) => {
@@ -150,6 +157,7 @@ export const replaceText = (
 
   return {
     places,
+    removed,
     keep,
     revert: () => {
       keep();

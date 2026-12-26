@@ -69,6 +69,9 @@ const getKind = (kind: ComposeKind) =>
 const getFirstText = (kind: ComposeKind, { quote }: Anchor) =>
   kind === 'suggestion' ? quote : '';
 
+/** The new words stay in the line of the old ones; a new line is a new block of the article. */
+const keepToOneLine = (text: string) => text.replace(/\s*\n\s*/g, ' ');
+
 /** Writes a new comment on, or suggested change to, the selected words or the whole article. */
 const ReviewComposer: FC<ReviewComposerProps> = ({
   kind,
@@ -139,7 +142,9 @@ const ReviewComposer: FC<ReviewComposerProps> = ({
         placeholder={t(hintKey)}
         rows={3}
         value={text}
-        onChange={(event) => setText(event.target.value)}
+        onChange={({ target: { value } }) =>
+          setText(isSuggestion ? keepToOneLine(value) : value)
+        }
         onFocus={({ target }) =>
           target.setSelectionRange(target.value.length, target.value.length)
         }

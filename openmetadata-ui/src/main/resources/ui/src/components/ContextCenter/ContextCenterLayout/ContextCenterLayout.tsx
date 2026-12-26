@@ -60,6 +60,7 @@ const ContextCenterLayout: React.FC<PropsWithChildren> = ({ children }) => {
   const setUploadFolderFqn = useContextCenterMenuStore(
     (state) => state.setUploadFolderFqn
   );
+  const countUpload = useContextCenterMenuStore((state) => state.countUpload);
   const closeUploadModal = useCallback(() => {
     setIsUploadModalOpen(false);
     setUploadFolderFqn(undefined);
@@ -138,6 +139,7 @@ const ContextCenterLayout: React.FC<PropsWithChildren> = ({ children }) => {
             queryClient.invalidateQueries({
               queryKey: CONTEXT_CENTER_MENU_DOCUMENTS_QUERY_KEY,
             });
+            countUpload();
             closeUploadModal();
           }}
         />

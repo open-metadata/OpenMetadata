@@ -66,5 +66,12 @@ export const useReloadablePagedList = <T extends { id: string }>(
     []
   );
 
-  return { ...list, onPageChange, page, reload, rows };
+  /** Reads the list again after changes made elsewhere, which can have brought back any row. */
+  const refresh = useCallback(() => {
+    setRemovedIds(new Set());
+
+    return shown.current.onPageChange(shown.current.page);
+  }, []);
+
+  return { ...list, onPageChange, page, refresh, reload, rows };
 };

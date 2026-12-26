@@ -26,6 +26,7 @@ import {
 import ContextCenterHeader from '../../../components/ContextCenter/ContextCenterHeader/ContextCenterHeader.component';
 import { useContextCenterPageLayout } from '../../../components/ContextCenter/ContextCenterLayout/useContextCenterPageLayout';
 import ArchivedArticles from '../../../components/discovery/context-center/ArticlesList/ArchivedArticles';
+import { useReadOnReturn } from '../../../components/discovery/context-center/useReadOnReturn';
 import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
 import { ResourceEntity } from '../../../enums/permissions.enum';
@@ -179,6 +180,8 @@ const ContextCenterArchivePage: FC = () => {
   useEffect(() => {
     fetchArchivedItems();
   }, [fetchArchivedItems]);
+
+  useReadOnReturn(fetchArchivedItems);
 
   const handleFilterChange = useCallback((key: FilterKey) => {
     setActiveFilter(key);

@@ -100,11 +100,34 @@ export const eraseText = (
 export const getCursor = ({ from, to, replacement }: TypedChange): number =>
   replacement ? to : from;
 
-/** One suggestion is about words of one block, so a longer selection ends with its first block. */
+/** Where the words of a selection start: selecting everything starts in front of the first block. */
+const getFirstWords = (doc: DocumentNode, { from, to }: TextRange) => {
+  let start = doc.resolve(from).parent.isTextblock ? from : undefined;
+  doc.nodesBetween(from, to, ({ isTextblock }, position) => {
+    if (start === undefined && isTextblock) {
+      start = position + 1;
+    }
+
+    return start === undefined;
+  });
+
+  return start;
+};
+
+/**
+ * One suggestion is about words of one block, so a longer selection ends with its first block.
+ * There is none for a selection without a place for words, such as an image block.
+ */
 export const keepToOneBlock = (
   doc: DocumentNode,
-  { from, to }: TextRange
-): TextRange => ({ from, to: Math.min(to, doc.resolve(from).end()) });
+  selection: TextRange
+): TextRange | undefined => {
+  const from = getFirstWords(doc, selection);
+
+  return from === undefined
+    ? undefined
+    : { from, to: Math.min(selection.to, doc.resolve(from).end()) };
+};
 
 /** The selected words of the first block, if a suggestion can replace them: they are only text. */
 export const getReplaceable = (
@@ -112,10 +135,7 @@ export const getReplaceable = (
   selection: TextRange
 ): TextRange | undefined => {
   const range = keepToOneBlock(doc, selection);
-  const isInText = doc.resolve(range.from).parent.isTextblock;
-  const words = isInText
-    ? doc.textBetween(range.from, range.to, '', NO_TEXT)
-    : '';
+  const words = range ? doc.textBetween(range.from, range.to, '', NO_TEXT) : '';
 
   return words.trim() && !words.includes(NO_TEXT) ? range : undefined;
 };
@@ -124,3 +144,21 @@ export const hasCursorLeft = (
   change: TypedChange,
   selection: TextRange
 ): boolean => !isAt(change, selection);
+
+/**
+ * What was typed since a change was sent, as a change of its own beside it. There is none when the
+ * typing took back words that are already on their way.
+ */
+export const leaveOutSent = (
+  sent: TypedChange,
+  typed: TypedChange | undefined
+): TypedChange | undefined => {
+  if (!typed?.replacement.startsWith(sent.replacement)) {
+    return undefined;
+  }
+  const replacement = typed.replacement.slice(sent.replacement.length);
+
+  return typed.from < sent.from
+    ? { from: typed.from, to: sent.from, replacement }
+    : { from: sent.to, to: typed.to, replacement };
+};

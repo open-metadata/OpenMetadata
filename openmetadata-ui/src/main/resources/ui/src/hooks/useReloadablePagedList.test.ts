@@ -93,4 +93,18 @@ describe('useReloadablePagedList', () => {
 
     expect(result.current.rows).toEqual(other);
   });
+
+  it('shows a held back row again when it is refreshed after changes elsewhere', async () => {
+    const { result } = await renderList();
+    await act(async () => result.current.reload(['1']));
+    await act(async () => result.current.onPageChange(2));
+
+    await act(async () => result.current.refresh());
+
+    expect(result.current.page).toBe(2);
+
+    await act(async () => result.current.onPageChange(1));
+
+    expect(result.current.rows[0]).toEqual({ id: '1' });
+  });
 });

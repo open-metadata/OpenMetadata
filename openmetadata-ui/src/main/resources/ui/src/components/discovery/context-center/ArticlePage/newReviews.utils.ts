@@ -84,26 +84,65 @@ const toRequest = (
     : [];
 };
 
+const AUTHOR = /^[^:]*: /;
+
+/**
+ * Whether markup is a review that was there before with some of it changed. Its words belong to
+ * who wrote it, so it is not a new one by the person who edits the Markdown.
+ */
+const isEdited = (before: ReviewMarkup, now: ReviewMarkup): boolean => {
+  if (before.kind !== now.kind) {
+    return false;
+  }
+  if (before.text === now.text) {
+    // Every removal suggests the same nothing, so only the words tell them apart.
+    return (
+      before.text !== '' ||
+      before.quote.includes(now.quote) ||
+      now.quote.includes(before.quote)
+    );
+  }
+  const [author] = AUTHOR.exec(before.text) ?? [];
+
+  return (
+    now.kind === Kind.Comment &&
+    before.quote === now.quote &&
+    author !== undefined &&
+    now.text.startsWith(author)
+  );
+};
+
+/** Leaves out what was there before; each of those counts for one. */
+const leaveOut = (
+  found: ReviewMarkup[],
+  known: ReviewMarkup[],
+  isSame: (before: ReviewMarkup, now: ReviewMarkup) => boolean
+): ReviewMarkup[] =>
+  found.filter((markup) => {
+    const index = known.findIndex((before) => isSame(before, markup));
+    if (index >= 0) {
+      known.splice(index, 1);
+    }
+
+    return index < 0;
+  });
+
 /** The comments and suggestions someone wrote into the Markdown. */
 export const findNewReviews = (
   source: string,
   previous: string,
   read: (source: string) => Node
 ): CreateInlineReview[] => {
-  const known = findReviewMarkup(previous).map(({ raw }) => raw);
+  const known = findReviewMarkup(previous);
+  const changed = leaveOut(
+    findReviewMarkup(source),
+    known,
+    (before, now) => before.raw === now.raw
+  );
 
-  return findReviewMarkup(source)
-    .filter(({ raw }) => {
-      const index = known.indexOf(raw);
-      if (index >= 0) {
-        known.splice(index, 1);
-      }
-
-      return index < 0;
-    })
-    .flatMap((markup) =>
-      isBlocksMarkup(markup)
-        ? toBlocksRequest(source, markup, read)
-        : toRequest(source, markup, read)
-    );
+  return leaveOut(changed, known, isEdited).flatMap((markup) =>
+    isBlocksMarkup(markup)
+      ? toBlocksRequest(source, markup, read)
+      : toRequest(source, markup, read)
+  );
 };

@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import type { Editor, EditorEvents } from '@tiptap/core';
+import type { Fragment } from '@tiptap/pm/model';
 import { useEffect, useMemo, useRef } from 'react';
 import { mapRange, TextRange } from './reviewAnchor.utils';
 
@@ -22,6 +23,8 @@ type FollowedEdit = Pick<
 /** A place in the text; without a range, the words that were there have been deleted. */
 export interface AcceptedPlace {
   range?: TextRange;
+  /** What stood there before, with its formats, links and images. */
+  removed?: Fragment;
 }
 
 /** Tiptap sets it when it loads text, which takes every place in the old one away. */
@@ -59,7 +62,7 @@ export const useAcceptedPlaces = (editor: Editor | null) => {
     () => ({
       /** Unset when the place is not known, because the text was loaded again since. */
       get: (id: string) => places.current.get(id),
-      add: (id: string, range?: TextRange) => places.current.set(id, { range }),
+      add: (id: string, place: AcceptedPlace) => places.current.set(id, place),
       remove: (ids: string[]) => ids.forEach((id) => places.current.delete(id)),
     }),
     []

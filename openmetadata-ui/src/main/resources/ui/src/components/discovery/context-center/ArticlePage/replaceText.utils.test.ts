@@ -105,6 +105,24 @@ describe('replaceText', () => {
     ]);
   });
 
+  it('gives what it replaced, to put it back with its formats', () => {
+    const editor = openEditor();
+    const wholeLine = { from: 1, to: 28, text: 'Hide both.' };
+    const { keep, places, removed } = replaceText(editor, [wholeLine]);
+    keep();
+    replaceText(editor, [
+      {
+        ...(places.get(wholeLine) ?? wholeLine),
+        text: 'Withhold address. Mask dob.',
+        content: removed.get(wholeLine),
+      },
+    ]).keep();
+
+    expect(editor.getHTML()).toBe(
+      '<p>Withhold address. Mask <code>dob</code>.</p>'
+    );
+  });
+
   it('puts blocks for one place there in order, after the words of the same step', () => {
     const editor = new Editor({
       element: document.createElement('div'),
