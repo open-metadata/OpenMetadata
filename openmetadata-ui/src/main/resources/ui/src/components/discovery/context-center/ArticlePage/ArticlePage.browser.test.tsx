@@ -44,6 +44,7 @@ import {
   DENIED_EVERY_OPERATION,
   ENTITY_OPERATIONS,
   Persona,
+  servePersona,
 } from '../../../../test/browser/fixtures/personas';
 import { ADMIN_OWNER } from '../../../../test/browser/fixtures/user';
 import { worker } from '../../../../test/browser/msw';
@@ -1291,6 +1292,35 @@ describe(
         await networkIdle();
       });
 
+      test('someone who edits but may not comment has no comment among the actions of a block', async () => {
+        await openArticle(
+          {
+            ...DENIED_EVERY_OPERATION,
+            allowed: [
+              Operation.ViewAll,
+              Operation.EditAll,
+              Operation.CollaborateAll,
+            ],
+            denied: [Operation.Comment],
+          },
+          REVIEWED
+        );
+        await userEvent.hover(body().getByText('Mask dob.'));
+        await userEvent.click(
+          page.getByRole('button', { name: 'Block actions' })
+        );
+        const actions = page.getByRole('menu', { name: 'Block actions' });
+
+        await expect
+          .element(actions.getByRole('menuitem', { name: 'Duplicate' }))
+          .toBeVisible();
+        expect(
+          actions.getByRole('menuitem', { name: 'Comment' }).elements()
+        ).toHaveLength(0);
+
+        await networkIdle();
+      });
+
       test('someone with neither only reads, and sees what others said', async () => {
         await openArticle(readerWithout(Operation.CollaborateAll), REVIEWED, [
           COMMENT,
@@ -1317,6 +1347,24 @@ describe(
         .not.toBeInTheDocument();
       await expect.element(change('Withhold any address')).toBeVisible();
       await expect.element(saveStatus()).toHaveTextContent('Saved');
+
+      await networkIdle();
+    });
+
+    test('an owner who may not edit the text any more is not offered to decide or edit', async () => {
+      const { reviewed } = await openArticle(ADMIN, REVIEWED, [ADDRESS]);
+      reviewed.refuseDecisions(403);
+      servePersona({
+        ...ADMIN,
+        user: { ...ADMIN.user, isAdmin: false },
+        allowed: [Operation.ViewAll, Operation.CollaborateAll],
+      });
+      await userEvent.click(body().getByRole('button', { name: 'Accept' }));
+
+      await expect.element(articleMode()).toHaveTextContent('Viewing');
+      await expect
+        .element(body().getByRole('button', { name: 'Accept' }))
+        .not.toBeInTheDocument();
 
       await networkIdle();
     });

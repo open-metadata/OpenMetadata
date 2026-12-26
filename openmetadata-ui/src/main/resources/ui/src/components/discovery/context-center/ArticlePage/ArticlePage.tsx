@@ -65,6 +65,7 @@ const ArticlePage: FC<{ fqn: string }> = ({ fqn }) => {
     changeArticle,
     changeTitle,
     reload,
+    reloadWithRights,
     retry,
     isBlocked,
     isMissing,
@@ -169,7 +170,7 @@ const ArticlePage: FC<{ fqn: string }> = ({ fqn }) => {
       title={title}
       onArticleChange={changeArticle}
       onPublish={handlePublish}
-      onRestored={reload}
+      onRestored={reloadWithRights}
       onRetrySave={handleRetrySave}
       onTitleChange={handleTitleChange}
     />

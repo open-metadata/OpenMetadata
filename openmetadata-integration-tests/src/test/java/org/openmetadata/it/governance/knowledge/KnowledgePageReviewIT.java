@@ -152,23 +152,25 @@ class KnowledgePageReviewIT {
     RestClient person = client(RestrictedCallers.of(deniedOnArticles(denied.operation(), ns)));
 
     assertEquals(
-        List.of(denied.comment(), denied.comment(), denied.suggest()),
+        List.of(denied.comment(), denied.comment(), denied.askAgent(), denied.suggest()),
         List.of(
             status(() -> reply(person, article, asked, "It is")),
             status(() -> create(person, article, comment("Since when?"))),
+            status(() -> askAgent(person, article, asked)),
             status(() -> create(person, article, suggestThreeDays()))));
     assertTrue(
         list(person, article).stream().anyMatch(review -> review.getId().equals(asked.getId())));
   }
 
   /** What one denied operation leaves of commenting and suggesting, as response statuses. */
-  record DeniedOperation(MetadataOperation operation, int comment, int suggest) {}
+  /** No AI model is configured here, so whoever may ask the agent is told there is none. */
+  record DeniedOperation(MetadataOperation operation, int comment, int askAgent, int suggest) {}
 
   static Stream<DeniedOperation> deniedOperations() {
     return Stream.of(
-        new DeniedOperation(MetadataOperation.COMMENT, FORBIDDEN, OK),
-        new DeniedOperation(MetadataOperation.SUGGEST, OK, FORBIDDEN),
-        new DeniedOperation(MetadataOperation.COLLABORATE_ALL, FORBIDDEN, FORBIDDEN));
+        new DeniedOperation(MetadataOperation.COMMENT, FORBIDDEN, FORBIDDEN, OK),
+        new DeniedOperation(MetadataOperation.SUGGEST, OK, NOT_FOUND, FORBIDDEN),
+        new DeniedOperation(MetadataOperation.COLLABORATE_ALL, FORBIDDEN, FORBIDDEN, FORBIDDEN));
   }
 
   @Test
@@ -303,6 +305,18 @@ class KnowledgePageReviewIT {
 
     assertEquals(
         comment.getAuthor().getId(), decision.getReviews().getFirst().getDecidedBy().getId());
+    assertEquals(List.of(InlineReviewStatus.RESOLVED), statuses(admin, article));
+  }
+
+  @Test
+  void someoneWhoCanEditResolvesACommentWithoutOwningTheArticle(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    Page article = createArticle(admin, ns);
+    InlineReview comment = create(admin, article, comment("Is this still true?"));
+    RestClient editor = client(RestrictedCallers.ordinary(ns));
+
+    decide(editor, article, comment, InlineReviewStatus.RESOLVED, null);
+
     assertEquals(List.of(InlineReviewStatus.RESOLVED), statuses(admin, article));
   }
 
@@ -704,6 +718,12 @@ class KnowledgePageReviewIT {
         path(article) + "/" + review.getId() + "/replies",
         new CreateInlineReviewReply().withMessage(message),
         InlineReview.class);
+  }
+
+  private static void askAgent(RestClient rest, Page article, InlineReview comment)
+      throws HttpResponseException {
+    rest.create(
+        path(article) + "/" + comment.getId() + "/agentSuggestion", null, InlineReview[].class);
   }
 
   private static InlineReviewDecision decide(

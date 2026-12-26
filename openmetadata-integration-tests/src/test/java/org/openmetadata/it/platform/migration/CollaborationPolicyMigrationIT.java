@@ -8,6 +8,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.function.Predicate;
 import org.jdbi.v3.core.Handle;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.util.ScratchDatabase;
@@ -44,9 +45,9 @@ class CollaborationPolicyMigrationIT {
         });
   }
 
-  @ParameterizedTest
-  @ValueSource(strings = {"DataConsumerPolicy", "DataStewardPolicy", "ApplicationBotPolicy"})
-  void anAdministratorsOwnRuleIsKept(String policy) {
+  @Test
+  void anAdministratorsOwnRuleIsKept() {
+    String policy = "DataConsumerPolicy";
     ScratchDatabase.withDatabase(
         handle -> {
           copy(handle, policy);

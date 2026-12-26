@@ -121,7 +121,7 @@ same rule as the draft: only a person who can edit the text gets them.
   domain rule. `Comment` covers a comment, a reply and giving a comment to the agent.
 - **Resolving a comment needs neither**: people who can edit the text, or its author, still do that.
 - **Seeded policies grant `CollaborateAll` on all resources** to Data Consumers, which everyone is through
-  the Organization team, to Data Stewards and to application bots, so nobody loses anything. All
-  resources, because the review of other entities' text is meant to use the same operations. An installed
-  catalog gets the same rule once from the 2.2.0 step `collaboration-policy-rules`, unless its policy
+  the Organization team and other bots through their default role, to Data Stewards and to application
+  bots, so nobody loses anything. All resources, because the review of other entities' text is meant to
+  use the same operations. An installed catalog gets the same rule once from the 2.2.0 step `collaboration-policy-rules`, unless its policy
   already names one of the three operations.

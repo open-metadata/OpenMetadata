@@ -71,6 +71,7 @@ export const useArticle = ({
     permissions,
     isLoading: isPermissionLoading,
     error: permissionError,
+    refresh: refreshPermissions,
     hasViewAccess,
     canEditAll,
     canEditDescription,
@@ -130,6 +131,11 @@ export const useArticle = ({
     return latest;
   }, [fqn]);
 
+  /** For when what this person may do with it changed: its owners, its state or their role. */
+  const reloadWithRights = useCallback(async () => {
+    await Promise.all([refreshPermissions(), reload()]);
+  }, [refreshPermissions, reload]);
+
   const changeArticle = useCallback<ArticleChange>(
     (articleId, change) =>
       setArticle((previous) =>
@@ -184,6 +190,7 @@ export const useArticle = ({
     changeArticle,
     changeTitle,
     reload,
+    reloadWithRights,
     retry,
     isMissing: problem === 'missing',
     hasLoadFailed: problem === 'failed',
