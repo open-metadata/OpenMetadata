@@ -33,6 +33,7 @@ import {
   PAGES_API,
 } from '../../../../test/browser/fixtures/knowledgePages';
 import { ADMIN } from '../../../../test/browser/fixtures/personas';
+import { ADMIN_OWNER } from '../../../../test/browser/fixtures/user';
 import { worker } from '../../../../test/browser/msw';
 import { scaled, suiteTimeout } from '../../../../test/browser/timeouts';
 import { createLocalTextStore } from './localTextStore.utils';
@@ -40,6 +41,7 @@ import { createLocalTextStore } from './localTextStore.utils';
 const ARTICLE = makeArticle(1, {
   displayName: 'Refunds',
   description: '<p>Refunds take five days.</p>',
+  owners: [ADMIN_OWNER],
 });
 
 const recoveredNote = () => page.getByTestId('recovered-note');

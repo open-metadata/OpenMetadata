@@ -43,6 +43,7 @@ import org.openmetadata.schema.api.feed.InlineReviewDecision;
 import org.openmetadata.schema.api.feed.OpenReviewCount;
 import org.openmetadata.schema.api.feed.ReviewAgent;
 import org.openmetadata.schema.entity.feed.InlineReview;
+import org.openmetadata.schema.entity.feed.InlineReviewKind;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.authoring.AgentEditor;
 import org.openmetadata.service.authoring.AuthoringAccess;
@@ -98,7 +99,7 @@ public class InlineReviewResource {
           @Min(1)
           @Max(MAX_LISTED)
           int limit) {
-    var reader = access.requireReviewer(securityContext, entityType, entityId);
+    var reader = access.requireReader(securityContext, entityType, entityId);
     return reviews.list(entityType, entityId, limit, reader);
   }
 
@@ -107,27 +108,35 @@ public class InlineReviewResource {
   @Operation(
       operationId = "createInlineReview",
       summary = "Comment or suggest a change",
-      description = "Open to everyone who can read the entity, agents included.")
+      description =
+          "Needs `Comment` for a comment and `Suggest` for a suggestion, besides being able to read"
+              + " the entity. `CollaborateAll` gives both. Agents can have them too.")
   public Response create(
       @Context SecurityContext securityContext,
       @PathParam("entityType") String entityType,
       @PathParam("entityId") UUID entityId,
       @Valid CreateInlineReview request) {
-    var author = access.requireReviewer(securityContext, entityType, entityId);
+    var author =
+        request.getKind() == InlineReviewKind.SUGGESTION
+            ? access.requireSuggester(securityContext, entityType, entityId)
+            : access.requireCommenter(securityContext, entityType, entityId);
     InlineReview review = reviews.create(entityType, entityId, request, author);
     return Response.status(Response.Status.CREATED).entity(review).build();
   }
 
   @POST
   @Path(ENTITY_PATH + "/{reviewId}/replies")
-  @Operation(operationId = "replyToInlineReview", summary = "Reply to a comment or suggestion")
+  @Operation(
+      operationId = "replyToInlineReview",
+      summary = "Reply to a comment or suggestion",
+      description = "Needs `Comment`.")
   public InlineReview reply(
       @Context SecurityContext securityContext,
       @PathParam("entityType") String entityType,
       @PathParam("entityId") UUID entityId,
       @PathParam("reviewId") UUID reviewId,
       @Valid CreateInlineReviewReply request) {
-    var author = access.requireReviewer(securityContext, entityType, entityId);
+    var author = access.requireCommenter(securityContext, entityType, entityId);
     return reviews.reply(entityType, entityId, reviewId, request.getMessage(), author);
   }
 
@@ -173,13 +182,13 @@ public class InlineReviewResource {
       description =
           "The agent reads the comment as a request. It answers a comment on words with a suggested"
               + " change to them, and one on the whole text with up to 10 comments and suggestions."
-              + " It never changes the text.")
+              + " It never changes the text. Needs `Comment`.")
   public Response askAgent(
       @Context SecurityContext securityContext,
       @PathParam("entityType") String entityType,
       @PathParam("entityId") UUID entityId,
       @PathParam("reviewId") UUID reviewId) {
-    var asker = access.requireReviewer(securityContext, entityType, entityId);
+    var asker = access.requireCommenter(securityContext, entityType, entityId);
     List<InlineReview> answers =
         reviews.answerAsAgent(entityType, entityId, reviewId, asker, AgentEditor.configured());
     return Response.status(Response.Status.CREATED).entity(answers).build();
@@ -191,15 +200,16 @@ public class InlineReviewResource {
       operationId = "decideInlineReviews",
       summary = "Resolve, accept, reject or reopen",
       description =
-          "Suggestions are decided by people who can edit the text, never by an agent. A comment"
-              + " can also be resolved by its author. Refused with 409 when one was decided"
+          "Suggestions are decided only by an owner of the entity, or a member of a team that owns"
+              + " it, who can edit the text; never by an agent. Comments are resolved by people who"
+              + " can edit the text and by their author. Refused with 409 when one was decided"
               + " already, and with 412 when the text to save was changed by someone else.")
   public InlineReviewDecision decide(
       @Context SecurityContext securityContext,
       @PathParam("entityType") String entityType,
       @PathParam("entityId") UUID entityId,
       @Valid DecideInlineReviews request) {
-    var decider = access.requireReviewer(securityContext, entityType, entityId);
+    var decider = access.requireReader(securityContext, entityType, entityId);
     return reviews.decide(entityType, entityId, request, decider);
   }
 }

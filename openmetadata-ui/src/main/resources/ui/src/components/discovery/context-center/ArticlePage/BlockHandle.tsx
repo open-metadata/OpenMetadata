@@ -50,8 +50,51 @@ interface BlockHandleProps {
   editor: Editor;
   /** The element the handle is positioned in. */
   documentRef: RefObject<HTMLElement>;
-  onCompose: (kind: ComposeKind, range: TextRange) => void;
+  /** Unset for someone who may not comment. */
+  onCompose?: (kind: ComposeKind, range: TextRange) => void;
 }
+
+interface BlockTalkProps {
+  block: Block;
+  onCompose: NonNullable<BlockHandleProps['onCompose']>;
+  onDone: () => void;
+}
+
+/** Comments on the block's words, or asks the agent about them. */
+const BlockTalk: FC<BlockTalkProps> = ({ block, onCompose, onDone }) => {
+  const { t } = useTranslation();
+  const agent = useReviewAgent();
+  const compose = (kind: ComposeKind) => () => {
+    const words = getBlockWords(block);
+    if (words) {
+      onCompose(kind, words);
+    }
+    onDone();
+  };
+
+  return (
+    <>
+      <button
+        className={BLOCK_MENU_STYLES.item}
+        role="menuitem"
+        type="button"
+        onClick={compose('comment')}>
+        <ArticleComment size={17} />
+        {t('label.comment')}
+      </button>
+      {agent && (
+        <button
+          className={BLOCK_MENU_STYLES.item}
+          role="menuitem"
+          type="button"
+          onClick={compose('ask')}>
+          <ArticleAgent size={17} />
+          {t('label.ask-an-agent-to-edit')}
+        </button>
+      )}
+    </>
+  );
+};
 
 /** The controls beside a block: one adds a block below it, the other opens its actions. */
 const BlockHandle: FC<BlockHandleProps> = ({
@@ -61,7 +104,6 @@ const BlockHandle: FC<BlockHandleProps> = ({
 }) => {
   const { t } = useTranslation();
   const { place, isPointed, moveTo } = useBlockHandle(editor, documentRef);
-  const agent = useReviewAgent();
   const { isOpen, close, containerRef, buttonProps, menuProps } =
     useActionsMenu();
 
@@ -81,13 +123,6 @@ const BlockHandle: FC<BlockHandleProps> = ({
       editor.view.focus();
     });
   const move = (by: -1 | 1) => () => moveTo(moveBlock(editor, block, by));
-  const compose = (kind: ComposeKind) =>
-    run((target) => {
-      const words = getBlockWords(target);
-      if (words) {
-        onCompose(kind, words);
-      }
-    });
   const currentType = getBlockType(editor.state.doc, block);
   const turn = (type: BlockType) =>
     run(() => turnInto(editor, block.from + 1, type));
@@ -147,23 +182,8 @@ const BlockHandle: FC<BlockHandleProps> = ({
                   </button>
                 ))}
               </div>
-              <button
-                className={BLOCK_MENU_STYLES.item}
-                role="menuitem"
-                type="button"
-                onClick={compose('comment')}>
-                <ArticleComment size={17} />
-                {t('label.comment')}
-              </button>
-              {agent && (
-                <button
-                  className={BLOCK_MENU_STYLES.item}
-                  role="menuitem"
-                  type="button"
-                  onClick={compose('ask')}>
-                  <ArticleAgent size={17} />
-                  {t('label.ask-an-agent-to-edit')}
-                </button>
+              {onCompose && (
+                <BlockTalk block={block} onCompose={onCompose} onDone={close} />
               )}
             </>
           )}

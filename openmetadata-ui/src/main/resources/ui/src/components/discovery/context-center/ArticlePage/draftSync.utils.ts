@@ -49,6 +49,10 @@ const getUnsentState = (error: unknown): DraftSaveState => {
 export const isAlreadyDecided = (error: unknown) =>
   (error as AxiosError).response?.status === HttpStatusCode.Conflict;
 
+/** No longer an owner, or no longer let into the article at all. */
+export const isForbidden = (error: unknown) =>
+  (error as AxiosError).response?.status === HttpStatusCode.Forbidden;
+
 interface SendOptions {
   /** Sends the text even when the server has it, because something else goes with it. */
   isForced?: boolean;
@@ -291,7 +295,7 @@ export class DraftSync {
       this.adopt(saved);
     } catch (error) {
       onFailure?.();
-      await this.handleFailure(error);
+      await this.handleFailure(error, isForced && isForbidden(error));
 
       throw error;
     }
@@ -301,12 +305,13 @@ export class DraftSync {
     }
   }
 
-  private async handleFailure(error: unknown) {
+  /** The text can be fine when only what came with it was refused, so it is sent by itself. */
+  private async handleFailure(error: unknown, isOnlyDecision: boolean) {
     const isSent = this.content === this.sentContent;
     if (!isSent) {
       this.keepOnDevice();
     }
-    if (isAlreadyDecided(error)) {
+    if (isAlreadyDecided(error) || isOnlyDecision) {
       this.update({ saveState: isSent ? 'saved' : 'saving' });
       if (!isSent) {
         this.saveSoon();

@@ -36,6 +36,8 @@ interface SelectionToolbarProps {
   /** The element the toolbar is positioned in. */
   documentRef: RefObject<HTMLElement>;
   canEdit: boolean;
+  canComment: boolean;
+  canSuggest: boolean;
   onCompose: (kind: ComposeKind, range: TextRange) => void;
 }
 
@@ -51,6 +53,8 @@ const SelectionToolbar: FC<SelectionToolbarProps> = ({
   editor,
   documentRef,
   canEdit,
+  canComment,
+  canSuggest,
   onCompose,
 }) => {
   const { t } = useTranslation();
@@ -124,14 +128,16 @@ const SelectionToolbar: FC<SelectionToolbarProps> = ({
           </button>
         </>
       )}
-      <button
-        className={REVIEW_STYLES.toolbarButton}
-        type="button"
-        onClick={() => compose('comment', { from, to })}>
-        <ArticleComment size={16} />
-        {t('label.comment')}
-      </button>
-      {replaceable && (
+      {canComment && (
+        <button
+          className={REVIEW_STYLES.toolbarButton}
+          type="button"
+          onClick={() => compose('comment', { from, to })}>
+          <ArticleComment size={16} />
+          {t('label.comment')}
+        </button>
+      )}
+      {canSuggest && replaceable && (
         <button
           className={REVIEW_STYLES.toolbarButton}
           type="button"
@@ -140,7 +146,7 @@ const SelectionToolbar: FC<SelectionToolbarProps> = ({
           {t('label.suggest')}
         </button>
       )}
-      {agent && replaceable && (
+      {canComment && agent && replaceable && (
         <button
           className={REVIEW_STYLES.toolbarButton}
           type="button"

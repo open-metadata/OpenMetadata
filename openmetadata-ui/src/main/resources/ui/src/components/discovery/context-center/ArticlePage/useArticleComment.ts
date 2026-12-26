@@ -12,12 +12,13 @@
  */
 
 import { useCallback } from 'react';
-import { ArticlePanel } from './ArticlePage.types';
+import { ArticleMode, ArticlePanel } from './ArticlePage.types';
 
 export type ComposeOnArticle = (kind: 'ask' | 'comment') => void;
 
 interface ArticleCommentInput {
   canComment: boolean;
+  mode: ArticleMode;
   start: ComposeOnArticle;
   onPanelChange: (panel: ArticlePanel) => void;
 }
@@ -25,6 +26,7 @@ interface ArticleCommentInput {
 /** Starts a comment on the whole article beside the text; unset for someone who only reads. */
 export const useArticleComment = ({
   canComment,
+  mode,
   start,
   onPanelChange,
 }: ArticleCommentInput): ComposeOnArticle | undefined => {
@@ -36,5 +38,5 @@ export const useArticleComment = ({
     [onPanelChange, start]
   );
 
-  return canComment ? compose : undefined;
+  return canComment && mode !== 'viewing' ? compose : undefined;
 };

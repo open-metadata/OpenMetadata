@@ -16,7 +16,7 @@ import { KnowledgePage } from '../../../../interface/knowledge-center.interface'
 import { ArticlePropertyChange } from './articleProperties.utils';
 import { DraftSaveState } from './draftSync.types';
 
-export type ArticleMode = 'editing' | 'suggesting' | 'viewing';
+export type ArticleMode = 'commenting' | 'editing' | 'suggesting' | 'viewing';
 
 /** What someone writes about words of the text; a request to the agent is a comment it answers. */
 export type ComposeKind = 'ask' | 'comment' | 'suggestion';

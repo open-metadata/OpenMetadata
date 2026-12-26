@@ -42,7 +42,10 @@ import {
 import {
   ADMIN,
   DENIED_EVERY_OPERATION,
+  ENTITY_OPERATIONS,
+  Persona,
 } from '../../../../test/browser/fixtures/personas';
+import { ADMIN_OWNER } from '../../../../test/browser/fixtures/user';
 import { worker } from '../../../../test/browser/msw';
 import { networkIdle } from '../../../../test/browser/network';
 import { scaled, suiteTimeout } from '../../../../test/browser/timeouts';
@@ -492,6 +495,7 @@ describe(
       description:
         '<p>The share of open rows.</p><p>Withhold address.</p><p>Mask dob.</p>',
       version: 0.5,
+      owners: [ADMIN_OWNER],
     });
     const ADDRESS = makeSuggestion(
       1,
@@ -578,9 +582,11 @@ describe(
     test('undo brings back the links and formats an accepted change replaced', async () => {
       const description =
         '<p>First.</p><p>Mask <a href="https://example.com/dob">the dob</a> <strong>always</strong>.</p>';
-      const { drafts } = await openArticle(ADMIN, { ...ARTICLE, description }, [
-        makeSuggestion(1, 'Mask the dob always', 'Hide it'),
-      ]);
+      const { drafts } = await openArticle(
+        ADMIN,
+        { ...REVIEWED, description },
+        [makeSuggestion(1, 'Mask the dob always', 'Hide it')]
+      );
       await userEvent.click(body().getByRole('button', { name: 'Accept' }));
 
       await expect
@@ -1147,6 +1153,52 @@ describe(
       await networkIdle();
     });
 
+    test('an admin who is no owner edits and resolves comments, but does not decide on suggestions', async () => {
+      const { reviewed } = await openArticle(
+        ADMIN,
+        { ...REVIEWED, owners: [{ id: 'someone-else', type: 'user' }] },
+        [ADDRESS, COMMENT]
+      );
+
+      await expect.element(change('Withhold any address')).toBeVisible();
+      await expect.element(column().getByText('1 change')).toBeVisible();
+      expect(
+        page.getByRole('button', { name: /^(Accept|Reject)/ }).elements()
+      ).toHaveLength(0);
+
+      await userEvent.click(column().getByText('Which rows?'));
+      await userEvent.click(column().getByRole('button', { name: 'Resolve' }));
+
+      await expect.poll(() => reviewed.decisions.length).toBe(1);
+      await expect.element(card('Resolved')).toBeVisible();
+
+      await userEvent.click(body().getByText('Mask dob.'));
+      await userEvent.keyboard('{ControlOrMeta>}z{/ControlOrMeta}');
+
+      await expect.element(column().getByText('Which rows?')).toBeVisible();
+      expect(reviewed.decisions.map(({ status }) => status)).toEqual([
+        'Resolved',
+        'Open',
+      ]);
+
+      await networkIdle();
+    });
+
+    test('someone in a team that owns the article accepts a suggestion', async () => {
+      const team = { id: 'risk-team', type: 'team', name: 'Risk' };
+      const { reviewed } = await openArticle(
+        { ...ADMIN, user: { ...ADMIN.user, teams: [team] } },
+        { ...REVIEWED, owners: [team] },
+        [ADDRESS]
+      );
+      await userEvent.click(body().getByRole('button', { name: 'Accept' }));
+
+      await expect.poll(() => reviewed.decisions.length).toBe(1);
+      expect(reviewed.decisions[0].status).toBe('Accepted');
+
+      await networkIdle();
+    });
+
     test('someone without edit rights can suggest but not accept or reject', async () => {
       await openArticle(DENIED_EVERY_OPERATION, REVIEWED, [ADDRESS]);
       await pickMode('Suggesting');
@@ -1161,6 +1213,112 @@ describe(
       await expect
         .element(page.getByRole('button', { name: 'Suggest', exact: true }))
         .toBeVisible();
+    });
+
+    describe('without some of the rights to comment and suggest', () => {
+      /** A reader whose roles deny these as well. */
+      const readerWithout = (...denied: Operation[]): Persona => ({
+        ...DENIED_EVERY_OPERATION,
+        denied: [...ENTITY_OPERATIONS, ...denied],
+      });
+      const toolbar = () =>
+        page.getByRole('toolbar', { name: 'Selected text' });
+      const offeredModes = async () => {
+        await userEvent.click(articleMode());
+
+        return page
+          .getByRole('menuitemradio')
+          .elements()
+          .map((item) => item.textContent?.match(/^[A-Z][a-z]+ing/)?.[0]);
+      };
+
+      test('someone who may only comment does so without typing in the text', async () => {
+        const { reviewed } = await openArticle(
+          readerWithout(Operation.Suggest),
+          REVIEWED,
+          [ADDRESS]
+        );
+        await pickMode('Commenting');
+
+        await expect.element(change('Withhold any address')).toBeVisible();
+        await expect
+          .element(body())
+          .toHaveAttribute('contenteditable', 'false');
+
+        await userEvent.tripleClick(body().getByText('Mask dob.'));
+
+        await expect
+          .element(toolbar().getByRole('button', { name: 'Comment' }))
+          .toBeVisible();
+        expect(toolbar().getByRole('button').elements()).toHaveLength(1);
+
+        await userEvent.click(
+          toolbar().getByRole('button', { name: 'Comment' })
+        );
+        await userEvent.fill(
+          column().getByRole('textbox', { name: 'Add a comment' }),
+          'Since when?'
+        );
+        await userEvent.click(
+          column().getByRole('button', { name: 'Comment', exact: true })
+        );
+
+        await expect.poll(() => reviewed.creates.length).toBe(1);
+        expect(reviewed.creates[0]).toMatchObject({
+          kind: Kind.Comment,
+          message: 'Since when?',
+        });
+
+        await networkIdle();
+      });
+
+      test('someone who may only suggest is offered no comment and no reply', async () => {
+        await openArticle(readerWithout(Operation.Comment), REVIEWED, [
+          COMMENT,
+        ]);
+        await pickMode('Suggesting');
+        await userEvent.click(column().getByText('Which rows?'));
+
+        expect(column().getByRole('textbox').elements()).toHaveLength(0);
+
+        await userEvent.tripleClick(body().getByText('Mask dob.'));
+
+        await expect
+          .element(toolbar().getByRole('button', { name: 'Suggest' }))
+          .toBeVisible();
+        expect(toolbar().getByRole('button').elements()).toHaveLength(1);
+
+        await networkIdle();
+      });
+
+      test('someone with neither only reads, and sees what others said', async () => {
+        await openArticle(readerWithout(Operation.CollaborateAll), REVIEWED, [
+          COMMENT,
+        ]);
+
+        await expect.element(column().getByText('Which rows?')).toBeVisible();
+        expect(await offeredModes()).toEqual(['Viewing']);
+      });
+    });
+
+    test('someone who is no owner any more can go on, but not decide', async () => {
+      const { reviewed } = await openArticle(ADMIN, REVIEWED, [ADDRESS]);
+      reviewed.refuseDecisions(403);
+      worker.use(
+        http.get('/api/v1/contextCenter/pages/name/:fqn', () =>
+          HttpResponse.json({ ...REVIEWED, owners: [] })
+        )
+      );
+      await userEvent.click(body().getByRole('button', { name: 'Accept' }));
+
+      await expect.element(page.getByText('Not stored')).toBeVisible();
+      await expect
+        .element(body().getByRole('button', { name: 'Accept' }))
+        .not.toBeInTheDocument();
+      await expect.element(change('Withhold any address')).toBeVisible();
+      await expect.element(saveStatus()).toHaveTextContent('Saved');
+
+      await networkIdle();
     });
 
     test('a refused accept leaves the text as it was', async () => {
@@ -1456,7 +1614,7 @@ describe(
         await networkIdle();
       });
 
-      test('an unsent suggestion can be rejected and does not come back', async () => {
+      test('a suggestion accepted as it is sent shows its words once meanwhile', async () => {
         const { reviewed } = await openSuggesting();
         reviewed.setOffline(true);
         await putCursorAfter('Mask dob.');
@@ -1465,19 +1623,62 @@ describe(
 
         await expect.poll(reviewed.getFailedCount).toBe(1);
 
-        await userEvent.click(body().getByRole('button', { name: 'Reject' }));
-
-        await expect.poll(() => cards().length).toBe(0);
-
         reviewed.setOffline(false);
-        globalThis.dispatchEvent(new Event('online'));
-        await networkIdle();
+        reviewed.refuseDecisions();
+        const releaseRefusal = reviewed.holdFailures();
+        await userEvent.click(body().getByRole('button', { name: 'Accept' }));
 
-        expect(reviewed.creates).toHaveLength(0);
-        expect(
-          Object.keys(localStorage).filter((key) => key.includes('suggestions'))
-        ).toEqual([]);
+        await expect.poll(reviewed.getFailedCount).toBe(2);
+        await expect
+          .element(body())
+          .toHaveTextContent(/Mask dob\. Phone too\.$/);
+        await expect.element(change('Phone too.')).not.toBeInTheDocument();
+
+        releaseRefusal();
+
+        await expect.element(change('Phone too.')).toBeVisible();
+
+        await networkIdle();
       });
+
+      test.each([
+        ['an owner', [ADMIN_OWNER]],
+        ['someone who is no owner', []],
+      ])(
+        'an unsent suggestion of %s can be rejected and does not come back',
+        async (_who, owners) => {
+          const { reviewed } = await openArticle(ADMIN, {
+            ...REVIEWED,
+            owners,
+          });
+          await pickMode('Suggesting');
+          reviewed.setOffline(true);
+          await putCursorAfter('Mask dob.');
+          await userEvent.keyboard(' Phone too.');
+          await pickMode('Editing');
+
+          await expect.poll(reviewed.getFailedCount).toBe(1);
+
+          expect(
+            body().getByRole('button', { name: 'Accept' }).elements()
+          ).toHaveLength(owners.length);
+
+          await userEvent.click(body().getByRole('button', { name: 'Reject' }));
+
+          await expect.poll(() => cards().length).toBe(0);
+
+          reviewed.setOffline(false);
+          globalThis.dispatchEvent(new Event('online'));
+          await networkIdle();
+
+          expect(reviewed.creates).toHaveLength(0);
+          expect(
+            Object.keys(localStorage).filter((key) =>
+              key.includes('suggestions')
+            )
+          ).toEqual([]);
+        }
+      );
 
       test('a refused suggestion stays on screen and is not sent again', async () => {
         const { reviewed } = await openSuggesting();

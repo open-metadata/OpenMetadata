@@ -583,28 +583,34 @@ describe('DraftSync', () => {
       expect(sync.getSnapshot().saveState).toBe('saved');
     });
 
-    it('leaves what was typed meanwhile to the next save when it came too late', async () => {
-      const server = new FakeServer();
-      const sync = await open(server);
-      const tooLate = { response: { status: 409 } };
+    it.each([
+      ['came too late', 409],
+      ['is not theirs to make', 403],
+    ])(
+      'leaves what was typed meanwhile to the next save when it %s',
+      async (_why, status) => {
+        const server = new FakeServer();
+        const sync = await open(server);
+        const refused = { response: { status } };
 
-      await sync
-        .commit(
-          'Decided',
-          async () => {
-            throw tooLate;
-          },
-          () => sync.change('Typed meanwhile')
-        )
-        .catch(() => undefined);
+        await sync
+          .commit(
+            'Decided',
+            async () => {
+              throw refused;
+            },
+            () => sync.change('Typed meanwhile')
+          )
+          .catch(() => undefined);
 
-      expect(sync.getSnapshot().otherText).toBeUndefined();
+        expect(sync.getSnapshot().otherText).toBeUndefined();
 
-      await jest.advanceTimersByTimeAsync(800);
+        await jest.advanceTimersByTimeAsync(800);
 
-      expect(server.draft?.content).toBe('Typed meanwhile');
-      expect(sync.getSnapshot().saveState).toBe('saved');
-    });
+        expect(server.draft?.content).toBe('Typed meanwhile');
+        expect(sync.getSnapshot().saveState).toBe('saved');
+      }
+    );
 
     it('gives way to newer text when the person had nothing unsent', async () => {
       const server = new FakeServer();

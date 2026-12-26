@@ -14,24 +14,44 @@
 import { useState } from 'react';
 import { ArticleMode } from './ArticlePage.types';
 
-const EDITOR_MODES: ArticleMode[] = ['editing', 'suggesting', 'viewing'];
-const READER_MODES: ArticleMode[] = ['suggesting', 'viewing'];
-const ARCHIVED_MODES: ArticleMode[] = ['viewing'];
+interface ArticleRights {
+  canEdit: boolean;
+  canSuggest: boolean;
+  canComment: boolean;
+  isArchived?: boolean;
+}
+
+const getModes = ({
+  canEdit,
+  canSuggest,
+  canComment,
+  isArchived,
+}: ArticleRights): ArticleMode[] => {
+  const modes: ArticleMode[] = ['viewing'];
+  if (!isArchived) {
+    // One who edits or suggests comments there too.
+    const writing: Partial<Record<ArticleMode, boolean>> = {
+      editing: canEdit,
+      suggesting: canSuggest,
+      commenting: canComment && !canEdit && !canSuggest,
+    };
+    modes.unshift(
+      ...(Object.keys(writing) as ArticleMode[]).filter((mode) => writing[mode])
+    );
+  }
+
+  return modes;
+};
 
 /**
- * How the article is being used. Someone without edit rights is never offered Editing, and an
- * archived article can only be read.
+ * How the article is being used. A mode someone has no right to is not offered, and an archived
+ * article can only be read.
  */
-export const useArticleMode = (canEdit: boolean, isArchived = false) => {
+export const useArticleMode = (rights: ArticleRights) => {
   const [mode, setMode] = useState<ArticleMode>(
-    canEdit ? 'editing' : 'viewing'
+    rights.canEdit ? 'editing' : 'viewing'
   );
+  const modes = getModes(rights);
 
-  const writingModes = canEdit ? EDITOR_MODES : READER_MODES;
-
-  return {
-    mode: isArchived ? 'viewing' : mode,
-    modes: isArchived ? ARCHIVED_MODES : writingModes,
-    setMode,
-  };
+  return { mode: modes.includes(mode) ? mode : 'viewing', modes, setMode };
 };

@@ -13,6 +13,7 @@
 import type { Editor } from '@tiptap/core';
 import { FC, RefObject } from 'react';
 import { ArticleMode } from './ArticlePage.types';
+import { canType } from './ArticlePage.utils';
 import EditingTools from './EditingTools';
 import KeepWriting from './KeepWriting';
 import SelectionToolbar from './SelectionToolbar';
@@ -22,6 +23,8 @@ import { useReviewComposer } from './useReviewComposer';
 interface ArticleToolsProps {
   editor: Editor;
   mode: ArticleMode;
+  canComment: boolean;
+  canSuggest: boolean;
   documentRef: RefObject<HTMLElement>;
   composer: Pick<ReturnType<typeof useReviewComposer>, 'composing' | 'start'>;
   newBlock: Pick<ReturnType<typeof useNewBlock>, 'review' | 'start'>;
@@ -31,12 +34,14 @@ interface ArticleToolsProps {
 const ArticleTools: FC<ArticleToolsProps> = ({
   editor,
   mode,
+  canComment,
+  canSuggest,
   documentRef,
   composer: { composing, start },
   newBlock,
 }) => (
   <>
-    {mode !== 'viewing' && !newBlock.review && (
+    {canType(mode) && !newBlock.review && (
       <KeepWriting
         editor={editor}
         onNewBlock={mode === 'suggesting' ? newBlock.start : undefined}
@@ -46,12 +51,14 @@ const ArticleTools: FC<ArticleToolsProps> = ({
       <EditingTools
         documentRef={documentRef}
         editor={editor}
-        onCompose={start}
+        onCompose={canComment ? start : undefined}
       />
     )}
     {mode !== 'viewing' && !composing && (
       <SelectionToolbar
+        canComment={canComment}
         canEdit={mode === 'editing'}
+        canSuggest={canSuggest}
         documentRef={documentRef}
         editor={editor}
         onCompose={start}

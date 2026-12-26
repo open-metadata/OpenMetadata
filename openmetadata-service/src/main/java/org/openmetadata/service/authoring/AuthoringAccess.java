@@ -32,8 +32,8 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
 /** Decides who may draft, publish and review the text of an entity, from the entity's policies. */
 public record AuthoringAccess(Authorizer authorizer) {
 
-  /** Whoever can read the entity can comment on it and suggest changes. */
-  public Reviewer requireReviewer(SecurityContext securityContext, String entityType, UUID id) {
+  /** Whoever can read the entity can read what is said about it, as far as it is for them. */
+  public Reviewer requireReader(SecurityContext securityContext, String entityType, UUID id) {
     authorize(securityContext, entityType, id, MetadataOperation.VIEW_BASIC);
     SubjectContext caller = DefaultAuthorizer.getSubjectContext(securityContext);
     String actingBot = ImpersonationContext.getImpersonatedBy();
@@ -42,7 +42,23 @@ public record AuthoringAccess(Authorizer authorizer) {
             ? caller.user().getEntityReference()
             : Entity.getEntityReferenceByName(Entity.USER, actingBot, Include.NON_DELETED);
     return new Reviewer(
-        reference, actingBot != null || caller.isBot(), mayEdit(securityContext, entityType, id));
+        reference,
+        actingBot != null || caller.isBot(),
+        mayEdit(securityContext, entityType, id),
+        caller.isOwner(new ResourceContext<>(entityType, id, null).getOwners()));
+  }
+
+  /** Writing a comment, replying to one and giving one to the agent. */
+  public Reviewer requireCommenter(SecurityContext securityContext, String entityType, UUID id) {
+    Reviewer commenter = requireReader(securityContext, entityType, id);
+    authorize(securityContext, entityType, id, MetadataOperation.COMMENT);
+    return commenter;
+  }
+
+  public Reviewer requireSuggester(SecurityContext securityContext, String entityType, UUID id) {
+    Reviewer suggester = requireReader(securityContext, entityType, id);
+    authorize(securityContext, entityType, id, MetadataOperation.SUGGEST);
+    return suggester;
   }
 
   /** The entities among {@code ids} the caller can read. */
@@ -53,13 +69,13 @@ public record AuthoringAccess(Authorizer authorizer) {
   }
 
   public boolean isEditor(SecurityContext securityContext, String entityType, UUID id) {
-    return requireReviewer(securityContext, entityType, id).isEditor();
+    return requireReader(securityContext, entityType, id).isEditor();
   }
 
   /** An agent never changes the text itself: it has to suggest. */
   public Reviewer requireEditor(SecurityContext securityContext, String entityType, UUID id) {
     authorize(securityContext, entityType, id, MetadataOperation.EDIT_DESCRIPTION);
-    Reviewer editor = requireReviewer(securityContext, entityType, id);
+    Reviewer editor = requireReader(securityContext, entityType, id);
     if (editor.isAgent()) {
       throw new AuthorizationException("An agent suggests changes instead of editing the text");
     }

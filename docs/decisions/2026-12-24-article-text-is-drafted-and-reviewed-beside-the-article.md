@@ -1,9 +1,9 @@
 # Article text is drafted and reviewed beside the article, not inside it
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-24 (initial) · v2 2026-12-25 (publishing needs Create; status is not set by publishing; whole blocks are suggested) · v3 2026-12-25 (readers are not told what the draft says; publishing answers with the draft; 409 for a decided item; comments on the whole text) · v4 2026-12-25 (an approved draft is settled; an agent without a change comments) · v5 2026-12-25 (the open count matches the list; a held publish says so) · v6 2026-12-25 (limits; a sent suggestion cannot be typed on; undo puts back what stood there) · v7 2026-12-25 (an agent's answer to a draft published meanwhile)
+- **Revisions:** v1 2026-12-24 (initial) · v2 2026-12-25 (publishing needs Create; status is not set by publishing; whole blocks are suggested) · v3 2026-12-25 (readers are not told what the draft says; publishing answers with the draft; 409 for a decided item; comments on the whole text) · v4 2026-12-25 (an approved draft is settled; an agent without a change comments) · v5 2026-12-25 (the open count matches the list; a held publish says so) · v6 2026-12-25 (limits; a sent suggestion cannot be typed on; undo puts back what stood there) · v7 2026-12-25 (an agent's answer to a draft published meanwhile) · v8 2026-12-26 (only owners decide on suggestions; `Comment` and `Suggest` are permissions)
 - **Deciders:** Sriharsha Chintalapani
-- **Guard:** `KnowledgePageDraftIT`, `KnowledgePageReviewIT`, `KnowledgePageAgentIT`, `ChangeRequestArticleDraftIT`, `ContentDraftServiceTest`, `AgentEditorTest`, `ArticleStatus.browser.test.tsx`, `SuggestedBlocks.browser.test.tsx`
+- **Guard:** `KnowledgePageDraftIT`, `KnowledgePageReviewIT`, `KnowledgePageAgentIT`, `ChangeRequestArticleDraftIT`, `CollaborationPolicyMigrationIT`, `CompiledRuleTest`, `ContentDraftServiceTest`, `AgentEditorTest`, `ArticleStatus.browser.test.tsx`, `SuggestedBlocks.browser.test.tsx`
 - **Related:** ADR:2026-12-24-context-center-content-takes-its-containers-domain
 
 ## Context
@@ -106,3 +106,22 @@ same rule as the draft: only a person who can edit the text gets them.
 - **An agent's answer to a draft is `onDraft` unless readers have that same text by the time it is stored.**
   The model takes a while, and the draft can be published or discarded meanwhile. Only a text equal to the
   published one counts as published: a draft that is merely gone may have been thrown away.
+
+## Amendment (v8, 2026-12-26)
+- **Only an owner decides on a suggestion**: accepts it, rejects it or reopens it. An owner is a person the
+  entity names, or a member of a team it names, and also needs `EditDescription`. Nobody else decides, not
+  even an admin, who can become an owner first; with no owner, suggestions wait until there is one. This
+  replaces "Deciding needs `EditDescription`", which let every Data Consumer accept, even their own.
+- **It is a rule in code, not a policy operation**, so a role cannot grant it to someone else.
+- **It covers suggestions, not the text.** Someone else with `EditDescription` can still type the same words
+  into the draft.
+- **Commenting and suggesting are policy operations of their own**, `Comment` and `Suggest`, in the group
+  `CollaborateAll`, which covers both as `EditAll` covers the edits. Neither `EditAll` nor `ViewAll` covers
+  them. This replaces "reading is enough". Reading is still needed first, so no grant reaches past the
+  domain rule. `Comment` covers a comment, a reply and giving a comment to the agent.
+- **Resolving a comment needs neither**: people who can edit the text, or its author, still do that.
+- **Seeded policies grant `CollaborateAll` on all resources** to Data Consumers, which everyone is through
+  the Organization team, to Data Stewards and to application bots, so nobody loses anything. All
+  resources, because the review of other entities' text is meant to use the same operations. An installed
+  catalog gets the same rule once from the 2.2.0 step `collaboration-policy-rules`, unless its policy
+  already names one of the three operations.

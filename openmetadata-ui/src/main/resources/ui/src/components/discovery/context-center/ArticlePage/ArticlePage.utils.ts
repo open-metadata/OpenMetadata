@@ -21,7 +21,7 @@ import { EntityReference } from '../../../../generated/entity/type';
 import { KnowledgePage } from '../../../../interface/knowledge-center.interface';
 import contextCenterClassBase from '../../../../utils/ContextCenterClassBase';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
-import { ArticleCrumb } from './ArticlePage.types';
+import { ArticleCrumb, ArticleMode } from './ArticlePage.types';
 
 const VERSION_STEP = 0.1;
 const EMPTY_TEXTS = new Set(['', '<p></p>']);
@@ -124,3 +124,7 @@ export const getArticleCrumbs = (
 
   return crumbs;
 };
+
+/** Whether the text takes typing, as a change or as a suggestion. */
+export const canType = (mode: ArticleMode): boolean =>
+  mode === 'editing' || mode === 'suggesting';

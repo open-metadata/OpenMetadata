@@ -43,6 +43,8 @@ interface ArticleDocumentProps {
   /** Unset for someone who may not edit the text. */
   sync?: DraftSync;
   snapshot: DraftSnapshot;
+  canComment: boolean;
+  canSuggest: boolean;
   canEditStatus: boolean;
   canEditTitle: boolean;
   canPublish: boolean;
@@ -62,6 +64,8 @@ const ArticleDocument: FC<ArticleDocumentProps> = ({
   title,
   sync,
   snapshot,
+  canComment,
+  canSuggest,
   canEditStatus,
   canEditTitle,
   canPublish,
@@ -74,15 +78,21 @@ const ArticleDocument: FC<ArticleDocumentProps> = ({
   onTitleChange,
 }) => {
   const { t } = useTranslation();
-  const { mode, modes, setMode } = useArticleMode(
-    Boolean(sync),
-    article.deleted
-  );
+  const { mode, modes, setMode } = useArticleMode({
+    canEdit: Boolean(sync),
+    canSuggest,
+    canComment,
+    isArchived: article.deleted,
+  });
   const scrollerRef = useRef<HTMLDivElement>(null);
   const social = useArticleSocial(article, onArticleChange);
   const [isMaximized, setIsMaximized] = useMaximized();
   const [editor, setEditor] = useState<Editor | null>(null);
-  const reviewing = useArticleReviewing(article.id, editor, mode, sync);
+  const reviewing = useArticleReviewing(article, editor, mode, {
+    sync,
+    canComment,
+    onRightsChanged: onRestored,
+  });
   const { composer } = reviewing;
   const { panel, setPanel, selectInText } = useArticlePanel({
     isComposing: composer.composing !== undefined,
@@ -101,7 +111,8 @@ const ArticleDocument: FC<ArticleDocumentProps> = ({
   );
 
   const composeOnArticle = useArticleComment({
-    canComment: mode !== 'viewing' && !article.deleted,
+    canComment,
+    mode,
     start: composer.startOnArticle,
     onPanelChange: handlePanelChange,
   });
@@ -172,10 +183,12 @@ const ArticleDocument: FC<ArticleDocumentProps> = ({
           ref={scrollerRef}>
           <ArticleContent
             article={article}
+            canComment={canComment}
             canEditStatus={canEditStatus}
             canEditTitle={canEditTitle}
             canPublish={canPublish}
             canRestore={canRestore}
+            canSuggest={canSuggest}
             editor={editor}
             history={history}
             isMaximized={isMaximized}
@@ -194,6 +207,7 @@ const ArticleDocument: FC<ArticleDocumentProps> = ({
           {panel === 'comments' && (
             <ReviewColumn
               canDecide={reviewing.canDecide}
+              canUndoChanges={reviewing.decidesOnChanges}
               composing={composer.composing}
               editor={editor}
               isEditor={Boolean(sync)}

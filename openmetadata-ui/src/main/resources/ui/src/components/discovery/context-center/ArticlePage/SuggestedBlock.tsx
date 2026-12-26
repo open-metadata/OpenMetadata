@@ -28,11 +28,12 @@ import {
   ARTICLE_MARK,
   SUGGESTED_BLOCK,
 } from './ArticlePage.styles';
+import { isUnsent } from './unsentSuggestions.utils';
 
 interface SuggestedBlockProps {
   review: InlineReview;
   isSelected: boolean;
-  /** Whether accept and reject appear with it. */
+  /** Whether it can be accepted and rejected; one that was never sent can always be dropped. */
   canDecide: boolean;
   onAccept: (id: string) => void;
   onReject: (id: string) => void;
@@ -72,15 +73,17 @@ const SuggestedBlock: FC<SuggestedBlockProps> = ({
       <div className="tw:min-w-0 tw:flex-1" onClick={() => onSelect(id)}>
         <EditorContent editor={editor} />
       </div>
-      {canDecide && (
+      {(canDecide || isUnsent(id)) && (
         <span className={ARTICLE_MARK.decide}>
-          <button
-            aria-label={t('label.accept-change')}
-            className={ARTICLE_MARK.accept}
-            type="button"
-            onClick={() => onAccept(id)}>
-            <ArticleCheck size={15} />
-          </button>
+          {canDecide && (
+            <button
+              aria-label={t('label.accept-change')}
+              className={ARTICLE_MARK.accept}
+              type="button"
+              onClick={() => onAccept(id)}>
+              <ArticleCheck size={15} />
+            </button>
+          )}
           <button
             aria-label={t('label.reject-change')}
             className={ARTICLE_MARK.reject}

@@ -21,7 +21,8 @@ import SlashMenu from './SlashMenu';
 interface EditingToolsProps {
   editor: Editor;
   documentRef: RefObject<HTMLElement>;
-  onCompose: (kind: ComposeKind, range: TextRange) => void;
+  /** Unset for someone who may not comment. */
+  onCompose?: (kind: ComposeKind, range: TextRange) => void;
 }
 
 /** What someone who edits the text gets around it. */

@@ -24,12 +24,14 @@ import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
  * @param reference the person, or the bot when an agent acts
  * @param isAgent whether an agent acts, also on behalf of a person
  * @param canEdit whether they may edit the text
+ * @param isOwner whether they own the entity, themselves or through a team
  */
-public record Reviewer(EntityReference reference, boolean isAgent, boolean canEdit) {
+public record Reviewer(
+    EntityReference reference, boolean isAgent, boolean canEdit, boolean isOwner) {
 
   /** The agent people can ask for an edit. */
   static Reviewer agent() {
-    return new Reviewer(agentReference(), true, false);
+    return new Reviewer(agentReference(), true, false, false);
   }
 
   public static EntityReference agentReference() {
@@ -38,11 +40,16 @@ public record Reviewer(EntityReference reference, boolean isAgent, boolean canEd
   }
 
   /**
-   * A person who can edit works on the draft and decides suggestions. An agent reads what is
+   * A person who can edit works on the draft and resolves comments. An agent reads what is
    * published and proposes, whatever its own rights are.
    */
   boolean isEditor() {
     return canEdit && !isAgent;
+  }
+
+  /** Owning the entity is what counts: not even an admin decides on suggestions for its owners. */
+  boolean decidesSuggestions() {
+    return isEditor() && isOwner;
   }
 
   boolean wrote(EntityReference author) {

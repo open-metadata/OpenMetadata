@@ -33,6 +33,7 @@ import {
   ADMIN,
   DENIED_EVERY_OPERATION,
 } from '../../../../test/browser/fixtures/personas';
+import { ADMIN_OWNER } from '../../../../test/browser/fixtures/user';
 import { worker } from '../../../../test/browser/msw';
 import { networkIdle } from '../../../../test/browser/network';
 import { suiteTimeout } from '../../../../test/browser/timeouts';
@@ -42,6 +43,7 @@ const ARTICLE = makeArticle(1, {
   displayName: 'PII Handling',
   description: TEXT,
   version: 0.5,
+  owners: [ADMIN_OWNER],
 });
 const suggestScope = (overrides: Partial<InlineReview> = {}) =>
   makeSuggestion(1, '', '<h2>Scope</h2>', {

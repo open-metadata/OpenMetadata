@@ -29,9 +29,11 @@ import java.util.stream.Stream;
 import org.apache.http.client.HttpResponseException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.DenyPolicyPrincipals;
@@ -50,6 +52,8 @@ import org.openmetadata.schema.api.feed.CreateInlineReviewReply;
 import org.openmetadata.schema.api.feed.DecideInlineReviews;
 import org.openmetadata.schema.api.feed.InlineReviewDecision;
 import org.openmetadata.schema.api.feed.OpenReviewCount;
+import org.openmetadata.schema.api.teams.CreateTeam;
+import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.data.Article;
 import org.openmetadata.schema.entity.data.Page;
 import org.openmetadata.schema.entity.data.PageType;
@@ -60,13 +64,16 @@ import org.openmetadata.schema.entity.feed.InlineReviewKind;
 import org.openmetadata.schema.entity.feed.InlineReviewReplacementType;
 import org.openmetadata.schema.entity.feed.InlineReviewReply;
 import org.openmetadata.schema.entity.feed.InlineReviewStatus;
+import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.ContentDraft;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.test.util.RestClient;
+import org.openmetadata.service.Entity;
 
-/** Comments and suggestions sit beside an article's text, and only a person decides them. */
+/** Comments and suggestions sit beside an article's text, and only the article's owners decide on suggestions. */
 @ExtendWith(TestNamespaceExtension.class)
 @Execution(ExecutionMode.CONCURRENT)
 class KnowledgePageReviewIT {
@@ -84,21 +91,102 @@ class KnowledgePageReviewIT {
   private static final String DRAFT_WORDS = "three working days";
 
   @Test
-  void aReaderSuggestsButDoesNotDecide(TestNamespace ns) throws Exception {
+  void anOwnerWhoMayNotEditTheTextSuggestsButDoesNotDecide(TestNamespace ns) throws Exception {
     RestClient admin = RestClient.admin();
-    Page article = createArticle(admin, ns);
-    RestClient reader = reader(ns);
+    User person = deniedOnArticles(MetadataOperation.EDIT_DESCRIPTION, ns);
+    Page article = createOwnedBy(person.getEntityReference(), ns);
+    RestClient owner = client(RestrictedCallers.of(person));
 
-    InlineReview suggestion = create(reader, article, suggestThreeDays());
-    HttpResponseException refused =
-        assertThrows(
-            HttpResponseException.class,
-            () -> decide(reader, article, suggestion, InlineReviewStatus.REJECTED, null));
+    InlineReview suggestion = create(owner, article, suggestThreeDays());
 
-    assertEquals(FORBIDDEN, refused.getStatusCode(), refused.getMessage());
+    assertEquals(
+        FORBIDDEN,
+        refusal(() -> decide(owner, article, suggestion, InlineReviewStatus.REJECTED, null)));
     assertFalse(suggestion.getByAgent());
     assertEquals(List.of(InlineReviewStatus.OPEN), statuses(admin, article));
     assertEquals(PUBLISHED, admin.getById(PAGES, article.getId(), "", Page.class).getDescription());
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = InlineReviewStatus.class,
+      names = {"ACCEPTED", "REJECTED"})
+  void someoneWhoCanEditButIsNoOwnerDoesNotDecideOnASuggestion(
+      InlineReviewStatus decision, TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    RestClient editor = client(RestrictedCallers.ordinary(ns));
+    Page article = createOwnedBy(team(ns).getEntityReference(), ns);
+    InlineReview suggestion = create(editor, article, suggestThreeDays());
+    SaveContentDraft text = edit(draft(editor, article), ACCEPTED);
+
+    assertEquals(
+        List.of(FORBIDDEN, FORBIDDEN),
+        List.of(
+            refusal(() -> decide(editor, article, suggestion, decision, text)),
+            refusal(() -> decide(admin, article, suggestion, decision, text))));
+    assertEquals(List.of(InlineReviewStatus.OPEN), statuses(admin, article));
+    assertEquals(PUBLISHED, draft(admin, article).getContent());
+  }
+
+  @Test
+  void someoneWhoIsNoOwnerDoesNotReopenASuggestion(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    RestClient editor = client(RestrictedCallers.ordinary(ns));
+    Page article = createArticle(admin, ns);
+    InlineReview suggestion = create(editor, article, suggestThreeDays());
+    decide(admin, article, suggestion, InlineReviewStatus.REJECTED, null);
+
+    assertEquals(
+        FORBIDDEN,
+        refusal(() -> decide(editor, article, suggestion, InlineReviewStatus.OPEN, null)));
+    assertEquals(List.of(InlineReviewStatus.REJECTED), statuses(admin, article));
+  }
+
+  @ParameterizedTest
+  @MethodSource("deniedOperations")
+  void whoeverMayNotCommentOrSuggestStillReads(DeniedOperation denied, TestNamespace ns)
+      throws Exception {
+    RestClient admin = RestClient.admin();
+    Page article = createArticle(admin, ns);
+    InlineReview asked = create(admin, article, comment("Is this still true?"));
+    RestClient person = client(RestrictedCallers.of(deniedOnArticles(denied.operation(), ns)));
+
+    assertEquals(
+        List.of(denied.comment(), denied.comment(), denied.suggest()),
+        List.of(
+            status(() -> reply(person, article, asked, "It is")),
+            status(() -> create(person, article, comment("Since when?"))),
+            status(() -> create(person, article, suggestThreeDays()))));
+    assertTrue(
+        list(person, article).stream().anyMatch(review -> review.getId().equals(asked.getId())));
+  }
+
+  /** What one denied operation leaves of commenting and suggesting, as response statuses. */
+  record DeniedOperation(MetadataOperation operation, int comment, int suggest) {}
+
+  static Stream<DeniedOperation> deniedOperations() {
+    return Stream.of(
+        new DeniedOperation(MetadataOperation.COMMENT, FORBIDDEN, OK),
+        new DeniedOperation(MetadataOperation.SUGGEST, OK, FORBIDDEN),
+        new DeniedOperation(MetadataOperation.COLLABORATE_ALL, FORBIDDEN, FORBIDDEN));
+  }
+
+  @Test
+  void aMemberOfTheTeamThatOwnsTheArticleAcceptsASuggestion(TestNamespace ns) throws Exception {
+    Team team = team(ns);
+    Page article = createOwnedBy(team.getEntityReference(), ns);
+    RestClient member = client(RestrictedCallers.of(memberOf(team, ns)));
+    InlineReview suggestion = create(reader(ns), article, suggestThreeDays());
+
+    decide(
+        member,
+        article,
+        suggestion,
+        InlineReviewStatus.ACCEPTED,
+        edit(draft(member, article), ACCEPTED));
+
+    assertEquals(ACCEPTED, draft(member, article).getContent());
+    assertEquals(List.of(InlineReviewStatus.ACCEPTED), statuses(member, article));
   }
 
   @Test
@@ -180,10 +268,11 @@ class KnowledgePageReviewIT {
   }
 
   @Test
-  void anAgentSuggestsForAnEditorButDoesNotDecide(TestNamespace ns) throws Exception {
+  void anAgentSuggestsForAnOwnerButDoesNotDecide(TestNamespace ns) throws Exception {
     RestClient admin = RestClient.admin();
-    Page article = createArticle(admin, ns);
-    RestClient agent = agentOfAnEditor(ns);
+    Caller owner = RestrictedCallers.ordinary(ns);
+    Page article = createOwnedBy(user(owner.label()), ns);
+    RestClient agent = agentOf(owner, ns);
 
     InlineReview suggestion = create(agent, article, suggestThreeDays());
     HttpResponseException refused =
@@ -458,10 +547,13 @@ class KnowledgePageReviewIT {
   }
 
   private static RestClient reader(TestNamespace ns) {
-    return client(
-        RestrictedCallers.of(
-            DenyPolicyPrincipals.userDeniedWhen(
-                ns.shortPrefix("reader"), "page", MetadataOperation.EDIT_DESCRIPTION, "true", ns)));
+    return client(RestrictedCallers.of(deniedOnArticles(MetadataOperation.EDIT_DESCRIPTION, ns)));
+  }
+
+  /** Someone with the role everyone has, except for one operation on articles. */
+  private static User deniedOnArticles(MetadataOperation operation, TestNamespace ns) {
+    return DenyPolicyPrincipals.userDeniedWhen(
+        ns.shortPrefix("reader"), "page", operation, "true", ns);
   }
 
   private static RestClient client(Caller caller) {
@@ -481,7 +573,56 @@ class KnowledgePageReviewIT {
 
   private static Page createArticle(RestClient rest, TestNamespace ns)
       throws HttpResponseException {
-    return rest.create(PAGES, article(ns), Page.class);
+    return rest.create(PAGES, article(ns).withOwners(List.of(user("admin"))), Page.class);
+  }
+
+  private static Page createOwnedBy(EntityReference owner, TestNamespace ns)
+      throws HttpResponseException {
+    return RestClient.admin().create(PAGES, article(ns).withOwners(List.of(owner)), Page.class);
+  }
+
+  private static EntityReference user(String name) {
+    return SdkClients.adminClient().users().getByName(name).getEntityReference();
+  }
+
+  private static Team team(TestNamespace ns) {
+    Team team =
+        SdkClients.adminClient()
+            .teams()
+            .create(
+                new CreateTeam()
+                    .withName(ns.shortPrefix("owners"))
+                    .withTeamType(CreateTeam.TeamType.GROUP));
+    return ns.trackRoot(Entity.TEAM, team);
+  }
+
+  private static User memberOf(Team team, TestNamespace ns) {
+    String name = ns.shortPrefix("member");
+    User member =
+        SdkClients.adminClient()
+            .users()
+            .create(
+                new CreateUser()
+                    .withName(name)
+                    .withEmail(name + "@test.openmetadata.org")
+                    .withTeams(List.of(team.getId())));
+    return ns.trackRoot(Entity.USER, member);
+  }
+
+  private static int refusal(Executable request) {
+    return assertThrows(HttpResponseException.class, request).getStatusCode();
+  }
+
+  private static int status(Executable request) {
+    int status = OK;
+    try {
+      request.execute();
+    } catch (HttpResponseException refused) {
+      status = refused.getStatusCode();
+    } catch (Throwable unexpected) {
+      throw new AssertionError(unexpected);
+    }
+    return status;
   }
 
   private static Page createIn(RestClient rest, TestNamespace ns, String name, Domain domain)

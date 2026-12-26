@@ -13,6 +13,7 @@
 
 import {
   ArticleCheck,
+  ArticleComment,
   ArticleEditing,
   ArticleOpen,
   ArticleSuggesting,
@@ -34,6 +35,11 @@ const MODES = {
     Icon: ArticleSuggesting,
     labelKey: 'label.suggesting',
     descriptionKey: 'message.mode-suggesting-description',
+  },
+  commenting: {
+    Icon: ArticleComment,
+    labelKey: 'label.commenting',
+    descriptionKey: 'message.mode-commenting-description',
   },
   viewing: {
     Icon: ArticleViewing,

@@ -34,6 +34,7 @@ import {
   ADMIN,
   DENIED_EVERY_OPERATION,
 } from '../../../../test/browser/fixtures/personas';
+import { ADMIN_OWNER } from '../../../../test/browser/fixtures/user';
 import { worker } from '../../../../test/browser/msw';
 import { networkIdle } from '../../../../test/browser/network';
 import { suiteTimeout } from '../../../../test/browser/timeouts';
@@ -54,7 +55,12 @@ const open = async (
 ) => {
   const served = await openArticle(
     persona,
-    makeArticle(1, { displayName: 'PII Handling', version: 0.5, description }),
+    makeArticle(1, {
+      displayName: 'PII Handling',
+      version: 0.5,
+      description,
+      owners: [ADMIN_OWNER],
+    }),
     reviews
   );
   await userEvent.click(page.getByRole('button', { name: 'Markdown' }));

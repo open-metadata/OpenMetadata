@@ -91,7 +91,9 @@ export const openArticle = async (...input: Parameters<typeof goToArticle>) => {
 /** The button that says what someone does with the text, and opens the menu to change it. */
 export const articleMode = () => page.getByRole('button', { name: /^Mode: / });
 
-export const pickMode = async (name: 'Editing' | 'Suggesting' | 'Viewing') => {
+export const pickMode = async (
+  name: 'Commenting' | 'Editing' | 'Suggesting' | 'Viewing'
+) => {
   await userEvent.click(articleMode());
   await userEvent.click(
     page.getByRole('menu', { name: 'Mode' }).getByText(name, { exact: true })

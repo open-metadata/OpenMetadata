@@ -30,6 +30,7 @@ import {
   ADMIN,
   DENIED_EVERY_OPERATION,
 } from '../../../../test/browser/fixtures/personas';
+import { ADMIN_OWNER } from '../../../../test/browser/fixtures/user';
 import { worker } from '../../../../test/browser/msw';
 import { networkIdle } from '../../../../test/browser/network';
 import { suiteTimeout } from '../../../../test/browser/timeouts';
@@ -39,6 +40,7 @@ const EMPTY_IMAGE =
 const ARTICLE = makeArticle(1, {
   displayName: 'PII Handling',
   description: `<p>Before.</p>${EMPTY_IMAGE}<p>After.</p>`,
+  owners: [ADMIN_OWNER],
 });
 const ASSET_ID = '0b3c8a10-0000-4000-8000-000000000001';
 const ASSET_URL = `/api/v1/attachments/${ASSET_ID}/download?direct=true`;

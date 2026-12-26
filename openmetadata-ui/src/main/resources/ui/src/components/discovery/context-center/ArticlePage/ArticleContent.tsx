@@ -45,6 +45,8 @@ interface ArticleContentProps {
   snapshot: DraftSnapshot;
   mode: ArticleMode;
   isMaximized: boolean;
+  canComment: boolean;
+  canSuggest: boolean;
   canEditStatus: boolean;
   canEditTitle: boolean;
   canPublish: boolean;
@@ -81,6 +83,8 @@ const ArticleContent: FC<ArticleContentProps> = ({
   snapshot,
   mode,
   isMaximized,
+  canComment,
+  canSuggest,
   canEditStatus,
   canEditTitle,
   canPublish,
@@ -178,6 +182,8 @@ const ArticleContent: FC<ArticleContentProps> = ({
       </div>
       {editor && !isBehind && (
         <ArticleTools
+          canComment={canComment}
+          canSuggest={canSuggest}
           composer={reviewing.composer}
           documentRef={documentRef}
           editor={editor}

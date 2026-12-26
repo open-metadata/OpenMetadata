@@ -52,6 +52,17 @@ describe('useDecisionHistory', () => {
     expect(history.takeLast()).toBeUndefined();
   });
 
+  it('passes over decisions that can no longer be taken back', () => {
+    const { history } = renderHistory();
+    history.add(['comment']);
+    history.add(['comment-2', 'suggestion']);
+    history.add(['suggestion-2']);
+    const canUndo = (id: string) => id.startsWith('comment');
+
+    expect(history.takeLast(canUndo)).toEqual(['comment']);
+    expect(history.takeLast()).toBeUndefined();
+  });
+
   it('leaves out what was taken back on its card', () => {
     const { history } = renderHistory();
     history.add(['a']);

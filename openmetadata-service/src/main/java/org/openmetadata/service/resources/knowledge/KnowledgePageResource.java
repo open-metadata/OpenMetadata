@@ -140,7 +140,8 @@ public class KnowledgePageResource extends EntityResource<Page, KnowledgePageRep
     addViewOperation(
         "pageType,page,parent,children,relatedEntities,relatedArticles",
         MetadataOperation.VIEW_BASIC);
-    return null;
+    return List.of(
+        MetadataOperation.COLLABORATE_ALL, MetadataOperation.COMMENT, MetadataOperation.SUGGEST);
   }
 
   @Override

@@ -14,7 +14,7 @@
 import type { Editor } from '@tiptap/core';
 import { Fragment } from '@tiptap/pm/model';
 import { AxiosError } from 'axios';
-import { difference, partition, uniqBy, without } from 'lodash';
+import { difference, partition, some, uniqBy, without } from 'lodash';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EntityType } from '../../../../enums/entity.enum';
@@ -33,7 +33,7 @@ import {
 import { stripPendingUploadNodes } from '../../../../utils/BlockEditorPureUtils';
 import { formatServerContent } from '../../../../utils/BlockEditorUtils';
 import { showErrorToast, showSuccessToast } from '../../../../utils/ToastUtils';
-import { DraftSync, isAlreadyDecided } from './draftSync.utils';
+import { DraftSync, isAlreadyDecided, isForbidden } from './draftSync.utils';
 import {
   leaveOutOverlapping,
   replaceText,
@@ -159,7 +159,8 @@ const toUndo = (
 export const useArticleReviews = (
   articleId: string,
   editor: Editor | null,
-  sync?: DraftSync
+  sync?: DraftSync,
+  onRightsChanged?: () => void
 ) => {
   const { t } = useTranslation();
   const [reviews, setReviews] = useState<InlineReview[]>([]);
@@ -200,11 +201,13 @@ export const useArticleReviews = (
   const acceptedPlaces = useAcceptedPlaces(editor);
   const pending = usePendingIds();
 
-  /** Says why a decision was refused. One that came too late also shows what was decided. */
+  /** Says why a decision was refused, and shows what changed: the owners or the decision. */
   const showRefusal = useCallback(
     async (error: unknown) => {
       showErrorToast(error as AxiosError);
-      if (isAlreadyDecided(error)) {
+      if (isForbidden(error)) {
+        onRightsChanged?.();
+      } else if (isAlreadyDecided(error)) {
         const [loaded] = await Promise.all([
           getInlineReviews(TYPE, articleId),
           sync?.refresh(),
@@ -214,7 +217,7 @@ export const useArticleReviews = (
         }
       }
     },
-    [articleId, sync]
+    [articleId, onRightsChanged, sync]
   );
 
   const openReviews = useMemo(() => reviews.filter(isOpen), [reviews]);
@@ -471,16 +474,20 @@ export const useArticleReviews = (
   );
 
   /** Takes back the last decision; false when typing came after it, which is then undone instead. */
-  const undoLastDecision = useCallback((): boolean => {
-    const ids = decisions.takeLast();
-    if (ids) {
-      void undo(reviews.filter(({ id }) => ids.includes(id))).then(
-        (isStored) => !isStored && decisions.add(ids)
-      );
-    }
+  const undoLastDecision = useCallback(
+    (canUndo: (review: InlineReview) => boolean): boolean => {
+      const undoable = reviews.filter(canUndo);
+      const ids = decisions.takeLast((id) => some(undoable, { id }));
+      if (ids) {
+        void undo(undoable.filter(({ id }) => ids.includes(id))).then(
+          (isStored) => !isStored && decisions.add(ids)
+        );
+      }
 
-    return Boolean(ids);
-  }, [decisions, reviews, undo]);
+      return Boolean(ids);
+    },
+    [decisions, reviews, undo]
+  );
 
   return {
     all: reviews,

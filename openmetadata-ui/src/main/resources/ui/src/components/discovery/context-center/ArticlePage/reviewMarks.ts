@@ -16,6 +16,7 @@ import type { Node as DocumentNode } from '@tiptap/pm/model';
 import { EditorState, Plugin, PluginKey, Transaction } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import classNames from 'classnames';
+import { difference } from 'lodash';
 import { MovedReview } from '../../../../generated/api/data/saveContentDraft';
 import {
   InlineReview,
@@ -44,7 +45,7 @@ export interface ReviewMarksInput {
   selectedId?: string;
   /** Leaves the text without marks, while every one keeps its place. */
   isHidden: boolean;
-  /** Whether accept and reject appear beside each change. */
+  /** Whether accept and reject appear beside each change; one never sent can always be dropped. */
   canDecide: boolean;
   /** The words a new comment or suggestion is being written about. */
   composing?: TextRange;
@@ -76,6 +77,8 @@ const CHECK_PATH = 'M20 6 9 17l-5-5';
 const CROSS_PATH = 'M18 6 6 18M6 6l12 12';
 
 export const reviewMarksKey = new PluginKey<ReviewMarksState>('articleReviews');
+
+const getIds = (reviews: InlineReview[]) => reviews.map(({ id }) => id);
 
 const mapTyping = (
   typing: TypedChange,
@@ -186,14 +189,22 @@ const createAdded = (
   return added;
 };
 
-const createDecide = (id: string, options: ReviewMarksOptions): HTMLElement => {
+const createDecide = (
+  id: string,
+  canAccept: boolean,
+  options: ReviewMarksOptions
+): HTMLElement => {
   const decide = document.createElement('span');
   decide.contentEditable = 'false';
   decide.className = ARTICLE_MARK.decide;
+  if (canAccept) {
+    decide.append(
+      createButton(options.acceptLabel, ARTICLE_MARK.accept, CHECK_PATH, () =>
+        options.onAccept(id)
+      )
+    );
+  }
   decide.append(
-    createButton(options.acceptLabel, ARTICLE_MARK.accept, CHECK_PATH, () =>
-      options.onAccept(id)
-    ),
     createButton(options.rejectLabel, ARTICLE_MARK.reject, CROSS_PATH, () =>
       options.onReject(id)
     )
@@ -235,14 +246,18 @@ const decorateSuggestion = (
           }),
         ]
       : []),
-    ...(canDecide
+    ...(canDecide || isUnsent(review.id)
       ? [
-          Decoration.widget(to, () => createDecide(review.id, options), {
-            key: `${review.id}-decide`,
-            side: 1,
-            marks: [],
-            ignoreSelection: true,
-          }),
+          Decoration.widget(
+            to,
+            () => createDecide(review.id, canDecide, options),
+            {
+              key: `${review.id}-decide-${canDecide}`,
+              side: 1,
+              marks: [],
+              ignoreSelection: true,
+            }
+          ),
         ]
       : []),
   ];
@@ -358,11 +373,13 @@ export const ReviewMarks = Extension.create<ReviewMarksOptions>({
 
             return {
               ...next,
-              // One that is stored is no longer open. Undone later, it has to show again.
+              // One that is stored is no longer open. Undone later, it has to show again. One that
+              // was only just sent is not among the open ones yet.
               applied: new Set(
-                next.reviews
-                  .map(({ id }) => id)
-                  .filter((id) => next.applied.has(id))
+                difference(
+                  [...next.applied],
+                  difference(getIds(previous.reviews), getIds(next.reviews))
+                )
               ),
               ranges: placeReviews(next, transaction),
             };

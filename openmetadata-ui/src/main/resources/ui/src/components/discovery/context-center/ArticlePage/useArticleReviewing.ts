@@ -15,6 +15,9 @@ import type { Editor } from '@tiptap/core';
 import { partition } from 'lodash';
 import { useCallback, useEffect, useMemo } from 'react';
 import { Kind, Status } from '../../../../generated/entity/feed/inlineReview';
+import { useApplicationStore } from '../../../../hooks/useApplicationStore';
+import { KnowledgePage } from '../../../../interface/knowledge-center.interface';
+import { hasEditAccess } from '../../../../utils/EntityPermissionUtils';
 import { ArticleMode } from './ArticlePage.types';
 import { DraftSync } from './draftSync.utils';
 import { followRange } from './reviewAnchor.utils';
@@ -28,14 +31,23 @@ import { useReviewComposer } from './useReviewComposer';
 import { useTypedSuggestion } from './useTypedSuggestion';
 import { useUnsentSuggestions } from './useUnsentSuggestions';
 
+interface ReviewingOptions {
+  /** Unset for someone who may not edit the text. */
+  sync?: DraftSync;
+  canComment: boolean;
+  /** Called when the server refuses a decision this page still offered. */
+  onRightsChanged: () => void;
+}
+
 /** The comments and suggestions of an article, as its text and its margin show them. */
 export const useArticleReviewing = (
-  articleId: string,
+  { id: articleId, owners }: Pick<KnowledgePage, 'id' | 'owners'>,
   editor: Editor | null,
   mode: ArticleMode,
-  sync?: DraftSync
+  { sync, canComment, onRightsChanged }: ReviewingOptions
 ) => {
-  const reviews = useArticleReviews(articleId, editor, sync);
+  const currentUser = useApplicationStore((state) => state.currentUser);
+  const reviews = useArticleReviews(articleId, editor, sync, onRightsChanged);
   const { accept, add, close, openReviews, shownReviews, undoLastDecision } =
     reviews;
   const composer = useReviewComposer(editor, add, reviews.askAgent);
@@ -53,7 +65,13 @@ export const useArticleReviewing = (
   const selectedId = typedReview ? TYPING_ID : reviews.selectedId;
   const composing = composer.composing?.range;
   const isViewing = mode === 'viewing';
-  const canDecide = Boolean(sync) && mode === 'editing';
+  const isEditing = Boolean(sync) && mode === 'editing';
+  // Only owners decide on suggestions, whatever else a person may edit; the server checks the same.
+  const decidesOnChanges =
+    Boolean(sync) &&
+    currentUser !== undefined &&
+    hasEditAccess(owners ?? [], currentUser);
+  const canDecide = decidesOnChanges && mode === 'editing';
 
   const inText = useMemo(
     () => [...openReviews, ...waiting, newBlock.review ?? []].flat(),
@@ -124,8 +142,11 @@ export const useArticleReviewing = (
   );
 
   const undoLast = useCallback(
-    () => canDecide && undoLastDecision(),
-    [canDecide, undoLastDecision]
+    // Not only for owners: every editor resolves comments, which can be taken back too.
+    () =>
+      isEditing &&
+      undoLastDecision(({ kind }) => decidesOnChanges || kind === Kind.Comment),
+    [decidesOnChanges, isEditing, undoLastDecision]
   );
 
   const shown = useMemo(() => {
@@ -146,12 +167,13 @@ export const useArticleReviewing = (
     selectedId,
     marks,
     canDecide,
+    decidesOnChanges,
     composer,
     newBlock,
     accept: acceptAny,
     reject,
     resolve,
-    reply: reviews.reply,
+    reply: canComment ? reviews.reply : undefined,
     select: reviews.select,
     hideDecided: reviews.hideDecided,
     undo: reviews.undo,

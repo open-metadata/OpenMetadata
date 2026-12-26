@@ -42,7 +42,15 @@ export const useDecisionHistory = (editor: Editor | null) => {
   return useMemo(
     () => ({
       add: (ids: string[]) => entries.current.push(ids),
-      takeLast: () => entries.current.pop(),
+      /** The last one whose every decision can be taken back; later ones that cannot are dropped. */
+      takeLast: (canUndo: (id: string) => boolean = () => true) => {
+        let last = entries.current.pop();
+        while (last && !last.every(canUndo)) {
+          last = entries.current.pop();
+        }
+
+        return last;
+      },
       /** For decisions that were taken back on their card. */
       remove: (ids: string[]) => {
         entries.current = entries.current

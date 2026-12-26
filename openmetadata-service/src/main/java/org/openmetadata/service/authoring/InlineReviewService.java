@@ -240,16 +240,26 @@ public final class InlineReviewService {
       throw new IllegalArgumentException(
           String.format("A %s cannot be %s", review.getKind().value(), status.value()));
     }
-    boolean isAllowed = decider.isEditor() || (isComment && decider.wrote(review.getAuthor()));
-    if (!isAllowed) {
-      throw new AuthorizationException(
-          String.format("You are not allowed to decide this %s", review.getKind().value()));
-    }
+    requireAllowed(review, decider);
     if (review.getStatus() == status || (!isOpen(review) && status != InlineReviewStatus.OPEN)) {
       throw new WebApplicationException(
           String.format("This %s was already decided", review.getKind().value()), Status.CONFLICT);
     }
     requireText(review, request);
+  }
+
+  private static void requireAllowed(InlineReview review, Reviewer decider) {
+    boolean isComment = review.getKind() == InlineReviewKind.COMMENT;
+    boolean isAllowed =
+        isComment
+            ? decider.isEditor() || decider.wrote(review.getAuthor())
+            : decider.decidesSuggestions();
+    if (!isAllowed) {
+      throw new AuthorizationException(
+          isComment
+              ? "Only people who can edit this text, or the author, can resolve this comment"
+              : "Only an owner who can edit this text can decide on this suggestion");
+    }
   }
 
   /** Accepting a suggestion, and undoing that, changes the text, so the text must come along. */

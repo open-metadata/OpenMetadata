@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 /**
- * Two people and one article, against a real server: a Data Consumer suggests a block, an admin
+ * Two people and one article, against a real server: a Data Consumer suggests a block, the owner
  * accepts it, adds a picture from a file and publishes, and the consumer reads the result. What the
  * page shows in each state is covered by the browser tests in
  * `components/discovery/context-center/ArticlePage`.
@@ -39,6 +39,10 @@ test.describe(
         browser
       );
       await deleteArticleByFqn(apiContext, name);
+      const { id } = await okJson<{ id: string }>(
+        await apiContext.get('/api/v1/users/loggedInUser'),
+        'Get the admin'
+      );
       await okJson(
         await apiContext.post('/api/v1/contextCenter/pages', {
           data: {
@@ -47,6 +51,7 @@ test.describe(
             description: '<p>Refunds take five days.</p>',
             pageType: 'Article',
             page: { publicationDate: Date.now(), relatedArticles: [] },
+            owners: [{ id, type: 'user' }],
           },
         }),
         `Create article ${name}`
@@ -100,7 +105,7 @@ test.describe(
         await expect(headingIn(dataConsumerPage)).toBeVisible();
       });
 
-      await test.step('An admin accepts it, adds a picture and publishes', async () => {
+      await test.step('Its owner accepts it, adds a picture and publishes', async () => {
         await adminPage.goto(url);
         const suggested = adminPage.getByRole('group', { name: 'New block' });
         await suggested.getByRole('button', { name: 'Accept' }).click();

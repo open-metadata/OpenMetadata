@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { ComponentProps } from 'react';
 import {
   InlineReview,
   Kind,
@@ -34,12 +35,19 @@ const COMMENT: InlineReview = {
 
 const renderCard = (
   review: Partial<InlineReview> = {},
-  onReply: ReviewActions['onReply'] = jest.fn().mockResolvedValue(true)
+  onReply: ReviewActions['onReply'] = jest.fn().mockResolvedValue(true),
+  rights: Partial<
+    Pick<
+      ComponentProps<typeof ReviewCard>,
+      'canDecide' | 'canUndoChanges' | 'onReply'
+    >
+  > = {}
 ) => {
   const onHideDecided = jest.fn();
   render(
     <ReviewCard
       canDecide
+      canUndoChanges
       isEditor
       isSelected
       review={{ ...COMMENT, ...review }}
@@ -50,6 +58,7 @@ const renderCard = (
       onResolve={jest.fn()}
       onSelect={jest.fn()}
       onUndo={jest.fn()}
+      {...rights}
     />
   );
 
@@ -153,6 +162,35 @@ describe('ReviewCard', () => {
     expect(onHideDecided).toHaveBeenCalledWith('review-1');
 
     jest.useRealTimers();
+  });
+
+  it('offers someone who no longer decides on suggestions to undo only comments', () => {
+    const undo = () => screen.queryByRole('button', { name: 'label.undo' });
+    const rights = { canUndoChanges: false };
+    renderCard(
+      { kind: Kind.Suggestion, status: Status.Accepted },
+      undefined,
+      rights
+    );
+
+    expect(screen.getByText('label.accepted')).toBeInTheDocument();
+    expect(undo()).not.toBeInTheDocument();
+
+    renderCard({ status: Status.Resolved }, undefined, rights);
+
+    expect(undo()).toBeInTheDocument();
+  });
+
+  it('lets someone who may not comment resolve, but not reply', () => {
+    renderCard({}, undefined, { onReply: undefined });
+
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'label.reply' })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'label.resolve' })
+    ).toBeInTheDocument();
   });
 
   it('says that a suggestion was not sent yet, and takes no replies until then', () => {

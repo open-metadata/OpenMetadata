@@ -77,6 +77,8 @@ export const useArticle = ({
     canEditDisplayName,
     canCreate,
     canDelete,
+    canComment,
+    canSuggest,
   } = useEntityPermissions(ResourceEntity.KNOWLEDGE_PAGE, fqn, {
     deleted: Boolean(article?.deleted),
   });
@@ -193,6 +195,8 @@ export const useArticle = ({
     canEditStatus: canEditAll,
     canEditTitle: canEditDisplayName,
     canDelete,
+    canComment,
+    canSuggest,
     // An archived article can be edited by nobody, so its restore asks for the right itself.
     canRestore: getDerivedPermissionFlags(permissions, false).canEditAll,
   };

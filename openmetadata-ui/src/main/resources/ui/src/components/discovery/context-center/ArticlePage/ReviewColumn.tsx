@@ -41,6 +41,7 @@ interface ReviewColumnProps extends ReviewActions {
   onReload: () => void;
   selectedId?: string;
   canDecide: boolean;
+  canUndoChanges: boolean;
   isEditor: boolean;
   /** The words and kind of the comment or suggestion being written. */
   composing?: { kind: ComposeKind; anchor: Anchor };
@@ -58,6 +59,7 @@ const ReviewColumn: FC<ReviewColumnProps> = ({
   onReload,
   selectedId,
   canDecide,
+  canUndoChanges,
   isEditor,
   composing,
   onCancelNew,
@@ -153,6 +155,7 @@ const ReviewColumn: FC<ReviewColumnProps> = ({
           <ReviewCard
             {...actions}
             canDecide={canDecide}
+            canUndoChanges={canUndoChanges}
             isEditor={isEditor}
             isSelected={review.id === selectedId}
             review={review}

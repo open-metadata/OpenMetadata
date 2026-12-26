@@ -28,6 +28,7 @@ import { useCustomEditor } from '../../../BlockEditor/hooks/useCustomEditor';
 import { ARTICLE_INPUT_RULES, getArticleExtensions } from './articleExtensions';
 import { ARTICLE_BODY } from './ArticlePage.styles';
 import { ArticleMode } from './ArticlePage.types';
+import { canType } from './ArticlePage.utils';
 import { ReviewMarks, ReviewMarksInput, reviewMarksKey } from './reviewMarks';
 import { holdsComposedText, SuggestTyping } from './suggestTyping';
 import { UndoDecision } from './undoDecision';
@@ -75,7 +76,7 @@ const ArticleBody: FC<ArticleBodyProps> = ({
   newBlock,
 }) => {
   const { t } = useTranslation();
-  const isEditable = mode !== 'viewing';
+  const isEditable = canType(mode);
   const modeRef = useRef(mode);
   modeRef.current = mode;
   const textRef = useRef(text);
