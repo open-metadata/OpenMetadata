@@ -121,7 +121,11 @@ from metadata.ingestion.source.dashboard.dashboard_service import (
     DashboardUsage,
 )
 from metadata.ingestion.source.dashboard.looker.bulk_parser import BulkLkmlParser
-from metadata.ingestion.source.dashboard.looker.columns import get_columns_from_model
+from metadata.ingestion.source.dashboard.looker.columns import (
+    field_references,
+    get_columns_from_model,
+    get_model_fields,
+)
 from metadata.ingestion.source.dashboard.looker.links import get_path_from_link
 from metadata.ingestion.source.dashboard.looker.measures import (
     MeasureCandidate,
@@ -1394,19 +1398,14 @@ class LookerSource(DashboardServiceSource):
         column_lineage = []
         try:
             # Build a map: field_name → sql block
-            field_sql_map = {}
-            for field_type in ["dimensions", "measures", "dimension_groups"]:
-                for field in getattr(view, field_type, []):
-                    if hasattr(field, "sql") and field.sql is not None:
-                        field_sql_map[field.name] = field.sql
+            field_sql_map = {field.name: field.sql for field in get_model_fields(view) if field.sql is not None}
 
-            # Regex to extract ${TABLE}.col and ${field}. The identifier may be delimited,
-            # and the delimiter is dialect specific: Snowflake uses ", Databricks/BigQuery `,
-            # and MSSQL []. Delimited names keep their original case and may contain spaces.
+            # Regex to extract ${TABLE}.col. The identifier may be delimited, and the delimiter
+            # is dialect specific: Snowflake uses ", Databricks/BigQuery `, and MSSQL [].
+            # Delimited names keep their original case and may contain spaces.
             table_col_pattern = re.compile(
                 r'\$\{TABLE\}\.(?:"([^"]+)"|`([^`]+)`|\[([^\]]+)\]|([a-zA-Z_][a-zA-Z0-9_]*))'
             )
-            dimension_ref_pattern = re.compile(r"\$\{(?!TABLE\})([a-zA-Z_][a-zA-Z0-9_]*)\}")
 
             # Recursive resolver
             def resolve(field_name, visited=None):
@@ -1420,9 +1419,7 @@ class LookerSource(DashboardServiceSource):
                 source_cols = {
                     next(group for group in match.groups() if group) for match in table_col_pattern.finditer(sql)
                 }
-                dimension_refs = dimension_ref_pattern.findall(sql)
-
-                for ref in dimension_refs:
+                for ref in field_references(sql):
                     source_cols.update(resolve(ref, visited))
 
                 return source_cols
@@ -1446,7 +1443,21 @@ class LookerSource(DashboardServiceSource):
             logger.debug(traceback.format_exc())
             return []
 
-    def _get_explore_column_lineage(self, explore_model: LookmlModelExplore) -> list[ColumnLineage] | None:
+    @staticmethod
+    def _get_data_model_column_fqn(data_model_entity: DashboardDataModel | None, column: str) -> str | None:
+        # LookML lineage always names fields, never labels. Matching labels as the shared helper
+        # does lets a dimension labelled `created_date` take the generated `created_date`'s edges.
+        column_key = truncate_column_name(column).lower()
+        return next(
+            (
+                model_str(data_model_column.fullyQualifiedName)
+                for data_model_column in (data_model_entity.columns if data_model_entity else None) or []
+                if model_str(data_model_column.name).lower() == column_key
+            ),
+            None,
+        )
+
+    def _get_explore_column_lineage(self, explore_model: DashboardDataModel) -> list[ColumnLineage] | None:
         """
         Build the lineage between the view and the explore
         """
@@ -1467,18 +1478,8 @@ class LookerSource(DashboardServiceSource):
                     )
                     continue
 
-                # Add lineage from view column to explore column
-                view_col = None
-                for col in self._view_data_model.columns:
-                    if (col.displayName and col.displayName.lower() == col_name.lower()) or (
-                        col.name.root.lower() == col_name.lower()
-                    ):
-                        view_col = col
-                        break
-                from_column = view_col.fullyQualifiedName.root if view_col else None
-                to_column = self._get_data_model_column_fqn(
-                    data_model_entity=explore_model, column=str(field.name.root)
-                )
+                from_column = self._get_data_model_column_fqn(data_model_entity=self._view_data_model, column=col_name)
+                to_column = self._get_data_model_column_fqn(data_model_entity=explore_model, column=field_name)
 
                 if from_column and to_column:
                     processed_column_lineage.append(ColumnLineage(fromColumns=[from_column], toColumn=to_column))

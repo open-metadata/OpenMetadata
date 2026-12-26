@@ -28,7 +28,6 @@ what collapses a measure joined into a dozen explores, or inherited through ``ex
 one entity.
 """
 
-import re
 from collections.abc import Iterable, Iterator, Sequence
 from typing import NamedTuple
 
@@ -50,7 +49,7 @@ from metadata.generated.schema.type.basic import EntityName, FullyQualifiedEntit
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.entityReferenceList import EntityReferenceList
 from metadata.generated.schema.type.tagLabel import TagLabel
-from metadata.ingestion.source.dashboard.looker.columns import LOOKER_TYPE_MAP
+from metadata.ingestion.source.dashboard.looker.columns import LOOKER_TYPE_MAP, field_references
 from metadata.ingestion.source.dashboard.looker.models import LookMlField, LookMlView
 from metadata.utils.metric_naming import build_metric_name
 
@@ -96,7 +95,7 @@ _TRUTHY_LOOKML_FLAGS = {"yes", "true"}
 # through the type map the column builder already uses so the two never disagree.
 _TIME_DATA_TYPES = {DataType.DATE, DataType.TIME, DataType.DATETIME, DataType.TIMESTAMP}
 
-_FIELD_REFERENCE_PATTERN = re.compile(r"\$\{(?!TABLE\})([a-zA-Z_][a-zA-Z0-9_]*)\}")
+measure_references = field_references
 
 
 class MeasureCandidate(NamedTuple):
@@ -149,17 +148,6 @@ def map_unit_of_measurement(value_format_name: str | None) -> tuple[UnitOfMeasur
         if lowered.startswith(prefix):
             return unit, custom_unit
     return None, None
-
-
-def measure_references(sql: str | None) -> list[str]:
-    """The ``${field}`` references in a measure's SQL, in order, without duplicates.
-
-    ``${TABLE}`` is excluded: it is the view's own table, not a field.
-    """
-    seen: dict[str, None] = {}
-    for reference in _FIELD_REFERENCE_PATTERN.findall(sql or ""):
-        seen.setdefault(reference, None)
-    return list(seen)
 
 
 def _render_lookml_filter(field: str | None, value: str | None) -> str | None:
@@ -376,7 +364,7 @@ def order_parents_first(known: dict[tuple[str, str, str], MeasureCandidate]) -> 
         if candidate.key in visited:
             return
         visited.add(candidate.key)
-        for reference in measure_references(candidate.sql):
+        for reference in field_references(candidate.sql):
             parent = known.get((candidate.project, candidate.view, reference))
             if parent is not None:
                 visit(parent)
@@ -439,7 +427,7 @@ def related_metric_names(
     ``${field}`` reference in LookML is view-scoped, and a reference to a dimension is not a
     metric dependency.
     """
-    for reference in measure_references(candidate.sql):
+    for reference in field_references(candidate.sql):
         parent = known.get((candidate.project, candidate.view, reference))
         if parent is not None:
             yield looker_metric_name(service, parent.project, parent.view, parent.name)

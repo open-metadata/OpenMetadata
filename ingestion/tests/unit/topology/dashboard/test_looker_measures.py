@@ -32,13 +32,13 @@ from metadata.generated.schema.entity.data.metric import (
     UnitOfMeasurement,
 )
 from metadata.ingestion.ometa.utils import model_str
+from metadata.ingestion.source.dashboard.looker.columns import field_references
 from metadata.ingestion.source.dashboard.looker.measures import (
     MeasureCandidate,
     build_metric_request,
     candidates_from_explore,
     candidates_from_view,
     looker_metric_name,
-    measure_references,
     merge_candidates,
     order_parents_first,
 )
@@ -436,11 +436,15 @@ def test_a_measure_without_filters_has_none(candidates):
 def test_measure_references_are_extracted(candidates):
     candidate = candidates[(PROJECT, "orders", "avg_order_value")]
 
-    assert measure_references(candidate.sql) == ["total_revenue", "count"]
+    assert field_references(candidate.sql) == ["total_revenue", "count"]
 
 
 def test_table_reference_is_not_a_measure_reference():
-    assert measure_references("${TABLE}.amount") == []
+    assert field_references("${TABLE}.amount") == []
+
+
+def test_typed_measure_references_resolve_like_plain_ones():
+    assert field_references("MAX(${created_date::date}) - MIN(${created_at})") == ["created_date", "created_at"]
 
 
 def test_related_metrics_resolve_to_emitted_metric_names(candidates):
