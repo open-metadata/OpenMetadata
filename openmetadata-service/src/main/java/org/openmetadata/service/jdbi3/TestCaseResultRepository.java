@@ -290,6 +290,16 @@ public class TestCaseResultRepository extends EntityTimeSeriesRepository<TestCas
             : null);
   }
 
+  /** Hydrates requested fields on a page of results after candidate filtering. */
+  public void populateFields(final List<TestCaseResult> results, final EntityUtil.Fields fields) {
+    if (!fields.getFieldList().isEmpty()) {
+      for (final TestCaseResult result : results) {
+        setFieldsInternal(result, fields);
+        clearFieldsInternal(result, fields);
+      }
+    }
+  }
+
   private void setTestCaseResultIncidentId(
       TestCaseResult testCaseResult, TestCase testCase, String updatedBy) {
     if (TestCaseStatus.Failed.equals(testCaseResult.getTestCaseStatus())) {

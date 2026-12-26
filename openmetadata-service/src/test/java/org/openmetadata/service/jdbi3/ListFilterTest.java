@@ -1060,4 +1060,32 @@ class ListFilterTest {
     assertEquals("d2", grouped.getQueryParams().get("incidentDomainId_1"));
     assertFalse(groupedCondition.contains(".fromId = :incidentDomainId"));
   }
+
+  // A domain-only caller reads an incident through its test case's table, so the table's own or
+  // inherited domain decides. A caller with no domains may read only incidents in no domain.
+  @Test
+  void incidentAccessScopeFollowsTheTestedTablesDomain() {
+    ListFilter noDomains =
+        new ListFilter(Include.ALL).addQueryParam("incidentAccessDomainId", ListFilter.NULL_PARAM);
+    ListFilter withDomains =
+        new ListFilter(Include.ALL).addQueryParam("incidentAccessDomainId", "d1,d2");
+
+    String noDomainsCondition = noDomains.getCondition();
+    String withDomainsCondition = withDomains.getCondition();
+
+    assertTrue(noDomainsCondition.contains("NOT EXISTS (SELECT 1 FROM table_entity da"));
+    assertTrue(noDomainsCondition.contains("NOT EXISTS (SELECT 1 FROM dbservice_entity da"));
+    assertFalse(noDomainsCondition.contains(":incidentAccessDomainId"));
+    assertFalse(noDomains.getQueryParams().containsKey("incidentAccessDomainId_0"));
+    assertTrue(
+        withDomainsCondition.contains(
+            ".fromId IN (:incidentAccessDomainId_0,:incidentAccessDomainId_1)"));
+    assertEquals("d2", withDomains.getQueryParams().get("incidentAccessDomainId_1"));
+    assertTrue(
+        withDomainsCondition.contains("(" + noDomainsCondition.substring("WHERE ".length())),
+        "a domain-only caller also reads incidents in no domain");
+    assertFalse(
+        withDomainsCondition.contains("toEntity = '" + Entity.TEST_CASE + "'"),
+        "the authorizer never reads the test case's own domain");
+  }
 }

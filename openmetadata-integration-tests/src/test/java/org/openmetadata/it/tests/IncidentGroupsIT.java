@@ -566,6 +566,117 @@ public class IncidentGroupsIT {
         1, findGroup(fetchGroups(tableParams), table.getFullyQualifiedName()).getIncidentCount());
   }
 
+  // DomainOnlyAccessRole lets a user read a test case in one of its domains or in none
+  // (hasDomain()), so its groups, their counts, tables and trends hold those incidents alone,
+  // whichever domain it asks for.
+  @Test
+  void testDomainOnlyUserGroupsOnlyIncidentsItMayRead() throws Exception {
+    long ts = System.currentTimeMillis();
+    Domain ownDomain = createDomain("incident_groups_own_domain_" + ts);
+    Domain otherDomain = createDomain("incident_groups_other_domain_" + ts);
+    Table ownTable = createTableInDomain("incident_groups_own_table_" + ts, ownDomain);
+    Table otherTable = createTableInDomain("incident_groups_other_table_" + ts, otherDomain);
+    Table noDomainTable = createTable(schemaFqn, "incident_groups_no_domain_table_" + ts);
+    TestDefinition definition =
+        createTestDefinition("incident_groups_scope_def_" + ts, TestDefinitionEntityType.TABLE);
+    User assignee = createUser("incident_groups_scope_assignee_" + ts);
+    for (Table table : List.of(ownTable, otherTable, noDomainTable)) {
+      openAssignedIncident(table, definition, assignee, null);
+    }
+    OpenMetadataClient restricted =
+        createDomainOnlyClient("incident_groups_domain_only_" + ts, ownDomain);
+    Map<String, String> byTable = groupParams(GROUP_BY_TABLE);
+    byTable.put("assignee", assignee.getName());
+    Set<String> readableTables =
+        Set.of(ownTable.getFullyQualifiedName(), noDomainTable.getFullyQualifiedName());
+
+    assertEquals(
+        Set.of(
+            ownTable.getFullyQualifiedName(),
+            otherTable.getFullyQualifiedName(),
+            noDomainTable.getFullyQualifiedName()),
+        Set.copyOf(groupFqns(fetchGroups(client, byTable))),
+        "an admin sees a group for every domain's table");
+    ListResponse<TestCaseIncidentGroup> scoped =
+        restricted.testCaseResolutionStatuses().listIncidentGroups(byTable);
+    assertEquals(
+        readableTables,
+        Set.copyOf(groupFqns(convertGroups(scoped))),
+        "its own domain's table and the one in no domain");
+    assertEquals(2, scoped.getPaging().getTotal(), "the total counts those groups alone");
+
+    Map<String, String> byDefinition = groupParams(GROUP_BY_TEST_DEFINITION);
+    byDefinition.put("assignee", assignee.getName());
+    TestCaseIncidentGroup definitionGroup =
+        findGroup(fetchGroups(restricted, byDefinition), definition.getFullyQualifiedName());
+    assertEquals(2, definitionGroup.getIncidentCount(), "the other domain's incident not counted");
+    assertEquals(2, definitionGroup.getTrend().getLast(), "nor in the trend");
+    assertEquals(
+        readableTables,
+        referenceFqns(definitionGroup.getTables()),
+        "nor its table named among the group's tables");
+
+    OpenMetadataClient withoutDomains =
+        createDomainOnlyClient("incident_groups_no_domains_" + ts, null);
+    Map<String, String> unfiltered = groupParams(GROUP_BY_TABLE);
+    unfiltered.put("assignee", assignee.getName());
+    assertEquals(
+        List.of(noDomainTable.getFullyQualifiedName()),
+        groupFqns(fetchGroups(withoutDomains, unfiltered)),
+        "a user in no domain sees only the incidents in no domain");
+
+    byTable.put("domain", otherDomain.getFullyQualifiedName());
+    assertTrue(
+        fetchGroups(restricted, byTable).isEmpty(),
+        "asking for the other domain shows none of its incidents");
+  }
+
+  // An incident is read through its test case's table, so the table's own or inherited domain
+  // decides what a domain-only user's groups count, never a domain set on the test case itself.
+  // The user's domain covers its sub-domains.
+  @Test
+  void testDomainOnlyUserGroupsFollowTheTestedTablesDomain() throws Exception {
+    long ts = System.currentTimeMillis();
+    Domain ownDomain = createDomain("incident_groups_scope_parent_" + ts);
+    Domain subDomain = createSubDomain("incident_groups_scope_sub_" + ts, ownDomain);
+    Domain otherDomain = createDomain("incident_groups_scope_foreign_" + ts);
+    Table subDomainTable = createTableInDomain("incident_groups_sub_domain_table_" + ts, subDomain);
+    Table inheritingTable =
+        createTable(
+            createSchemaInDomain("incident_groups_scope_own_" + ts, ownDomain),
+            "incident_groups_inheriting_table_" + ts);
+    Table foreignInheritingTable =
+        createTable(
+            createSchemaInDomain("incident_groups_scope_other_" + ts, otherDomain),
+            "incident_groups_foreign_inheriting_table_" + ts);
+    Table ownTable = createTableInDomain("incident_groups_scope_own_table_" + ts, ownDomain);
+    Table foreignTable =
+        createTableInDomain("incident_groups_scope_foreign_table_" + ts, otherDomain);
+    TestDefinition definition =
+        createTestDefinition(
+            "incident_groups_table_scope_def_" + ts, TestDefinitionEntityType.TABLE);
+    User assignee = createUser("incident_groups_table_scope_assignee_" + ts);
+    openAssignedIncident(subDomainTable, definition, assignee, null);
+    openAssignedIncident(inheritingTable, definition, assignee, null);
+    openAssignedIncident(foreignInheritingTable, definition, assignee, null);
+    openAssignedIncident(ownTable, definition, assignee, otherDomain);
+    openAssignedIncident(foreignTable, definition, assignee, ownDomain);
+    OpenMetadataClient restricted =
+        createDomainOnlyClient("incident_groups_table_scope_user_" + ts, ownDomain);
+    Map<String, String> byTable = groupParams(GROUP_BY_TABLE);
+    byTable.put("assignee", assignee.getName());
+
+    assertEquals(5, fetchGroups(client, byTable).size(), "an admin sees every table's group");
+    assertEquals(
+        Set.of(
+            subDomainTable.getFullyQualifiedName(),
+            inheritingTable.getFullyQualifiedName(),
+            ownTable.getFullyQualifiedName()),
+        Set.copyOf(groupFqns(fetchGroups(restricted, byTable))),
+        "the sub-domain's table, the one inheriting the user's domain from its schema, and the "
+            + "user's table whose test case is in another domain");
+  }
+
   @Test
   void testLatestOpenTotalLeavesResolvedIncidentsOut() throws Exception {
     long ts = System.currentTimeMillis();
@@ -2047,6 +2158,21 @@ public class IncidentGroupsIT {
     return client.users().create(new CreateUser().withName(name).withEmail(name + "@example.com"));
   }
 
+  private OpenMetadataClient createDomainOnlyClient(String name, Domain userDomain)
+      throws Exception {
+    String email = name + "@example.com";
+    CreateUser request =
+        new CreateUser()
+            .withName(name)
+            .withEmail(email)
+            .withRoles(List.of(client.roles().getByName("DomainOnlyAccessRole").getId()));
+    if (userDomain != null) {
+      request.withDomains(List.of(userDomain.getFullyQualifiedName()));
+    }
+    client.users().create(request);
+    return SdkClients.createClient(email, email, new String[] {});
+  }
+
   private TestDefinition createTestDefinition(String name, TestDefinitionEntityType entityType)
       throws Exception {
     return client
@@ -2067,6 +2193,32 @@ public class IncidentGroupsIT {
                 .withName(name)
                 .withDomainType(CreateDomain.DomainType.AGGREGATE)
                 .withDescription("Incident groups IT domain"));
+  }
+
+  private Domain createSubDomain(String name, Domain parent) throws Exception {
+    return client
+        .domains()
+        .create(
+            new CreateDomain()
+                .withName(name)
+                .withParent(parent.getFullyQualifiedName())
+                .withDomainType(CreateDomain.DomainType.AGGREGATE)
+                .withDescription("Incident groups IT sub-domain"));
+  }
+
+  private void openAssignedIncident(
+      Table table, TestDefinition definition, User assignee, Domain testCaseDomain)
+      throws Exception {
+    TestCase testCase =
+        createTestCase("incident_groups_scope_case", tableLink(table), definition, List.of());
+    if (testCaseDomain != null) {
+      assignDomain(testCase, testCaseDomain);
+    }
+    createStatus(testCase, TestCaseResolutionStatusTypes.New, null);
+    createStatus(
+        testCase,
+        TestCaseResolutionStatusTypes.Assigned,
+        new Assigned().withAssignee(assignee.getEntityReference()));
   }
 
   private TestCase createTestCase(
@@ -2139,7 +2291,12 @@ public class IncidentGroupsIT {
   }
 
   private List<TestCaseIncidentGroup> fetchGroups(Map<String, String> params) throws Exception {
-    return convertGroups(client.testCaseResolutionStatuses().listIncidentGroups(params));
+    return fetchGroups(client, params);
+  }
+
+  private List<TestCaseIncidentGroup> fetchGroups(
+      OpenMetadataClient caller, Map<String, String> params) throws Exception {
+    return convertGroups(caller.testCaseResolutionStatuses().listIncidentGroups(params));
   }
 
   private List<TestCaseIncidentGroup> convertGroups(ListResponse<TestCaseIncidentGroup> response) {

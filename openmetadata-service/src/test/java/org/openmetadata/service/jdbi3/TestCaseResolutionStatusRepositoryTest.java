@@ -255,6 +255,65 @@ class TestCaseResolutionStatusRepositoryTest {
     assertEquals("incident-user", status.getUpdatedBy().getName());
   }
 
+  @Test
+  void incidentCandidatesKeepOrphansInPlaceWithNullTestCaseReference() {
+    final TestCaseResolutionStatus orphan =
+        createIncident(TestCaseResolutionStatusTypes.New)
+            .withTimestamp(300L)
+            .withTestCaseReference(
+                new EntityReference()
+                    .withType(Entity.TEST_CASE)
+                    .withId(UUID.randomUUID())
+                    .withFullyQualifiedName("stale.case"));
+    final TestCaseResolutionStatus valid =
+        createIncident(TestCaseResolutionStatusTypes.Ack).withTimestamp(200L);
+    final CollectionDAO collection = mock(CollectionDAO.class);
+    final var dao = mock(CollectionDAO.TestCaseResolutionStatusTimeSeriesDAO.class);
+    when(collection.testCaseResolutionStatusTimeSeriesDao()).thenReturn(dao);
+    final ListFilter filter = new ListFilter();
+    when(dao.listCount(filter, false)).thenReturn(3);
+    when(dao.listWithOffset(filter, 2, 0, false))
+        .thenReturn(List.of(JsonUtils.pojoToJson(orphan), JsonUtils.pojoToJson(valid)));
+    final var range = new TestCaseResolutionStatusRepository.IncidentListRange(null, null, null);
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      entity.when(Entity::getCollectionDAO).thenReturn(collection);
+      final var repository = new HistoryTestRepository(Set.of(orphan.getId()));
+      final var batch = repository.listIncidentCandidates(null, 2, filter, false, range);
+      assertEquals(2, batch.getData().size());
+      assertEquals(orphan.getId(), batch.getData().get(0).getId());
+      assertNull(batch.getData().get(0).getTestCaseReference());
+      assertEquals(valid.getId(), batch.getData().get(1).getId());
+      assertNotNull(batch.getData().get(1).getTestCaseReference());
+      assertEquals(3, batch.getPaging().getTotal());
+      assertEquals("2", RestUtil.decodeCursor(batch.getPaging().getAfter()));
+    }
+  }
+
+  @Test
+  void incidentCandidatesRethrowUnexpectedInheritedFieldErrors() {
+    final TestCaseResolutionStatus broken = createIncident(TestCaseResolutionStatusTypes.New);
+    final CollectionDAO collection = mock(CollectionDAO.class);
+    final var dao = mock(CollectionDAO.TestCaseResolutionStatusTimeSeriesDAO.class);
+    when(collection.testCaseResolutionStatusTimeSeriesDao()).thenReturn(dao);
+    final ListFilter filter = new ListFilter();
+    when(dao.listCount(filter, false)).thenReturn(1);
+    when(dao.listWithOffset(filter, 1, 0, false)).thenReturn(List.of(JsonUtils.pojoToJson(broken)));
+    final var range = new TestCaseResolutionStatusRepository.IncidentListRange(null, null, null);
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      entity.when(Entity::getCollectionDAO).thenReturn(collection);
+      final var repository =
+          new TestCaseResolutionStatusRepository() {
+            @Override
+            protected void setInheritedFields(TestCaseResolutionStatus record) {
+              throw new IllegalStateException("database unavailable");
+            }
+          };
+      assertThrows(
+          IllegalStateException.class,
+          () -> repository.listIncidentCandidates(null, 1, filter, false, range));
+    }
+  }
+
   private static class HistoryTestRepository extends TestCaseResolutionStatusRepository {
     private final Set<UUID> orphanIds;
 

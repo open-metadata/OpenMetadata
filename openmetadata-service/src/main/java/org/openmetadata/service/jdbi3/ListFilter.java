@@ -178,6 +178,7 @@ public class ListFilter extends Filter<ListFilter> {
     conditions.add(getIncidentSeverityCondition());
     conditions.add(getIncidentListSeverityCondition());
     conditions.add(getIncidentDomainCondition());
+    conditions.add(getIncidentDomainAccessCondition());
     conditions.add(getIncidentListDomainCondition());
     conditions.add(getIncidentDateRangeCondition());
     conditions.add(getDirectoryCondition(tableName));
@@ -1068,6 +1069,27 @@ public class ListFilter extends Filter<ListFilter> {
         : testCaseInDomainCondition("tc", "incidentDomainId");
   }
 
+  // The incidents a DomainOnlyAccessRole caller may read (EntityUtil#domainOnlyAccessDomainIds).
+  // An incident is authorized against its test case's table, which TestCaseResourceContext
+  // resolves from the entity link, so the table's own or inherited domain decides, and a table in
+  // no domain passes hasDomain(). Groups are counted in SQL, so the rows they count are scoped
+  // here (ADR:2026-12-21-incident-groups-count-only-incidents-a-domain-only-caller-may-read).
+  private String getIncidentDomainAccessCondition() {
+    String domainIds = queryParams.get("incidentAccessDomainId");
+    String condition = "";
+    if (NULL_PARAM.equals(domainIds)) {
+      condition = inNoDomainCondition(testedTableDomainLevels("tc"));
+    } else if (!nullOrEmpty(domainIds)) {
+      List<UnaryOperator<String>> tableLevels = testedTableDomainLevels("tc");
+      condition =
+          String.format(
+              "(%s OR %s)",
+              inNoDomainCondition(tableLevels),
+              inNearestDomainCondition(tableLevels, "incidentAccessDomainId"));
+    }
+    return condition;
+  }
+
   // The flat listing's take on getIncidentDomainCondition, so a drill-down from a group in a
   // domain lists the incidents that group counted.
   private String getIncidentListDomainCondition() {
@@ -1084,13 +1106,16 @@ public class ListFilter extends Filter<ListFilter> {
   // only when it has no domain of its own: the nearest level with one decides. The param holds the
   // domain and its sub-domains.
   private String testCaseInDomainCondition(String testCaseAlias, String domainParam) {
+    return inNearestDomainCondition(testCaseDomainLevels(testCaseAlias), domainParam);
+  }
+
+  private String inNearestDomainCondition(List<UnaryOperator<String>> levels, String domainParam) {
     String inDomain =
         " AND "
             + DOMAIN_RELATION_ALIAS
             + ".fromId IN ("
             + buildIndexedBindParams(domainParam, queryParams.get(domainParam))
             + ")";
-    List<UnaryOperator<String>> levels = testCaseDomainLevels(testCaseAlias);
     return IntStream.range(0, levels.size())
         .mapToObj(i -> nearestDomainLevel(levels.subList(0, i), levels.get(i), inDomain))
         .collect(Collectors.joining(" OR ", "(", ")"));
@@ -1104,12 +1129,24 @@ public class ListFilter extends Filter<ListFilter> {
         .collect(Collectors.joining(" AND ", "(", ")"));
   }
 
+  private static String inNoDomainCondition(List<UnaryOperator<String>> levels) {
+    return levels.stream()
+        .map(level -> "NOT " + level.apply(""))
+        .collect(Collectors.joining(" AND ", "(", ")"));
+  }
+
   // Each level, nearest first, as a domain-relationship EXISTS narrowed by the filter it is given.
   private static List<UnaryOperator<String>> testCaseDomainLevels(String testCaseAlias) {
     return Stream.concat(
             Stream.<UnaryOperator<String>>of(filter -> ownDomainExists(testCaseAlias, filter)),
-            TEST_CASE_DOMAIN_ANCESTORS.stream()
-                .map(ancestor -> filter -> ancestor.domainExists(testCaseAlias, filter)))
+            testedTableDomainLevels(testCaseAlias).stream())
+        .toList();
+  }
+
+  private static List<UnaryOperator<String>> testedTableDomainLevels(String testCaseAlias) {
+    return TEST_CASE_DOMAIN_ANCESTORS.stream()
+        .<UnaryOperator<String>>map(
+            ancestor -> filter -> ancestor.domainExists(testCaseAlias, filter))
         .toList();
   }
 
