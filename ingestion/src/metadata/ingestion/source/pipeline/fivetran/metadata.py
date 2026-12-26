@@ -118,6 +118,24 @@ ACTIONABLE_SKIP_REASONS = frozenset(
 )
 
 
+# Fivetran destination `service` ids often differ from the lowercased OM
+# DatabaseServiceType enum value. Only ``snowflake``, ``redshift`` and
+# ``databricks`` coincide; the entries below normalize the rest so
+# ``_resolve_log_source`` can match the warehouse DatabaseService that holds
+# the Platform Connector log table.
+FIVETRAN_DESTINATION_TO_OM_SERVICE = {
+    "big_query": "bigquery",
+    "postgres_warehouse": "postgres",
+    "postgres_rds_warehouse": "postgres",
+    "aurora_postgres_warehouse": "postgres",
+    "azure_postgres_warehouse": "postgres",
+    "sql_server_warehouse": "mssql",
+    "sql_server_rds_warehouse": "mssql",
+    "azure_sql_database": "mssql",
+    "azure_sql_managed_db_warehouse": "mssql",
+}
+
+
 # Constrained (not just bound) so isinstance(x, entity_type) narrows `x` to the concrete
 # member type instead of the union - see _search_any_service.
 EntityT = TypeVar("EntityT", Table, Topic)
@@ -241,7 +259,14 @@ class FivetranSource(PipelineServiceSource):
 
         Fivetran calls this warehouse the "destination" but from OM's
         perspective it is a *source* of pipeline-status data.
+
+        The Fivetran destination ``service`` id (e.g. ``big_query``,
+        ``postgres_warehouse``, ``sql_server_warehouse``) frequently differs
+        from the lowercased OM ``DatabaseServiceType`` enum value (``bigquery``,
+        ``postgres``, ``mssql``), so it is normalized before comparing.
         """
+        fivetran_service = (log_service_type or "").lower()
+        om_service_type = FIVETRAN_DESTINATION_TO_OM_SERVICE.get(fivetran_service, fivetran_service)
         for service_name in self.get_db_service_names() or []:
             try:
                 service = self.metadata.get_by_name(
@@ -251,7 +276,7 @@ class FivetranSource(PipelineServiceSource):
                 )
                 if not service or not service.connection or not service.connection.config:
                     continue
-                if log_service_type and service.serviceType.value.lower() != log_service_type.lower():
+                if om_service_type and service.serviceType.value.lower() != om_service_type:
                     continue
                 return service  # noqa: TRY300
             except Exception as exc:
