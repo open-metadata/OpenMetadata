@@ -30,19 +30,27 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import java.net.URI;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
+import org.openmetadata.schema.api.lineage.AddLineage;
 import org.openmetadata.schema.api.lineage.openlineage.DatasetFacets;
 import org.openmetadata.schema.api.lineage.openlineage.DatasourceFacet;
 import org.openmetadata.schema.api.lineage.openlineage.DocumentationFacet;
+import org.openmetadata.schema.api.lineage.openlineage.EventType;
 import org.openmetadata.schema.api.lineage.openlineage.OpenLineageInputDataset;
+import org.openmetadata.schema.api.lineage.openlineage.OpenLineageJob;
 import org.openmetadata.schema.api.lineage.openlineage.OpenLineageOutputDataset;
+import org.openmetadata.schema.api.lineage.openlineage.OpenLineageRun;
+import org.openmetadata.schema.api.lineage.openlineage.OpenLineageRunEvent;
 import org.openmetadata.schema.api.lineage.openlineage.Owner;
 import org.openmetadata.schema.api.lineage.openlineage.OwnershipFacet;
 import org.openmetadata.schema.api.lineage.openlineage.SchemaFacet;
@@ -2162,6 +2170,406 @@ class OpenLineageEntityResolverTest {
           .createTable(
               new TableLocation("pg_svc", "analytics", "public", "new_table"), facets, "test_user");
     }
+  }
+
+  @Test
+  void resolveDataset_threePartOutputInAnotherCatalog_createsItInsteadOfReusingTheInput() {
+    OpenLineageEntityCreator creator = mock(OpenLineageEntityCreator.class);
+    OpenLineageEntityResolver resolver =
+        new OpenLineageEntityResolver(
+            true, "openlineage", Map.of("trino://trino:8080", "trino"), creator);
+    OpenLineageOutputDataset dataset =
+        new OpenLineageOutputDataset()
+            .withNamespace("trino://trino:8080")
+            .withName("catalog_b.first_schema.table");
+
+    // Only the input exists: same schema and table name, but in catalog_a.
+    String inputFqn = "trino.catalog_a.first_schema.table";
+    List<Table> catalog = List.of(tableWithFqn(inputFqn));
+    EntityReference inputRef =
+        new EntityReference()
+            .withId(UUID.randomUUID())
+            .withType("table")
+            .withFullyQualifiedName(inputFqn);
+    EntityReference created =
+        new EntityReference()
+            .withId(UUID.randomUUID())
+            .withType("table")
+            .withFullyQualifiedName("trino.catalog_b.first_schema.table");
+    when(creator.createTable(any(), any(), any()))
+        .thenReturn(OpenLineageResolution.resolved(created));
+
+    @SuppressWarnings("unchecked")
+    EntityRepository<Table> mockTableRepo = mock(EntityRepository.class);
+
+    try (MockedStatic<Entity> mockedEntity = mockStatic(Entity.class)) {
+      mockedEntity.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(mockTableRepo);
+      when(mockTableRepo.getFields(anyString())).thenReturn(mock(Fields.class));
+      when(mockTableRepo.listAll(any(Fields.class), any()))
+          .thenAnswer(invocation -> matchLike(catalog, invocation.getArgument(1)));
+      mockedEntity
+          .when(
+              () ->
+                  Entity.getEntityReferenceByName(
+                      eq(Entity.TABLE), eq(inputFqn), eq(Include.NON_DELETED)))
+          .thenReturn(inputRef);
+      stubNoContainers(mockedEntity);
+
+      EntityReference result =
+          assertResolved(resolver.resolveDataset(dataset, "test_user", Set.of(inputFqn)));
+
+      assertEquals(
+          created,
+          result,
+          "catalog_b.first_schema.table must not resolve to the event's own catalog_a input");
+      verify(creator, times(1))
+          .createTable(
+              new TableLocation("trino", "catalog_b", "first_schema", "table"), null, "test_user");
+    }
+  }
+
+  @Test
+  void resolveTable_threePartNameInAnotherCatalog_strictMode_doesNotMatchByDatasourceOrSuffix() {
+    OpenLineageEntityResolver resolver =
+        new OpenLineageEntityResolver(
+            false, true, "openlineage", null, OpenLineageEntityCreator.withoutCaller());
+    DatasetFacets facets =
+        new DatasetFacets().withDatasource(new DatasourceFacet().withName("trino"));
+    OpenLineageInputDataset dataset =
+        new OpenLineageInputDataset()
+            .withNamespace("trino://trino:8080")
+            .withName("catalog_b.first_schema.table")
+            .withFacets(facets);
+
+    List<Table> catalog = List.of(tableWithFqn("trino.catalog_a.first_schema.table"));
+
+    @SuppressWarnings("unchecked")
+    EntityRepository<Table> mockTableRepo = mock(EntityRepository.class);
+
+    try (MockedStatic<Entity> mockedEntity = mockStatic(Entity.class)) {
+      mockedEntity.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(mockTableRepo);
+      when(mockTableRepo.getFields(anyString())).thenReturn(mock(Fields.class));
+      when(mockTableRepo.listAll(any(Fields.class), any()))
+          .thenAnswer(invocation -> matchLike(catalog, invocation.getArgument(1)));
+      mockedEntity
+          .when(
+              () ->
+                  Entity.getEntityReferenceByName(
+                      eq(Entity.TABLE), anyString(), eq(Include.NON_DELETED)))
+          .thenReturn(new EntityReference().withId(UUID.randomUUID()).withType("table"));
+
+      assertNull(resolver.resolveTable(dataset));
+    }
+  }
+
+  @Test
+  void resolveDataset_threePartOutputInAnotherCatalog_strictMode_createsItWithoutAnInputGuard() {
+    OpenLineageEntityCreator creator = mock(OpenLineageEntityCreator.class);
+    OpenLineageEntityResolver resolver =
+        new OpenLineageEntityResolver(
+            true, true, "openlineage", Map.of("trino://trino:8080", "trino"), creator);
+    OpenLineageOutputDataset dataset =
+        new OpenLineageOutputDataset()
+            .withNamespace("trino://trino:8080")
+            .withName("catalog_b.first_schema.table");
+    List<Table> catalog = List.of(tableWithFqn("trino.catalog_a.first_schema.table"));
+    EntityReference created = tableRef("trino.catalog_b.first_schema.table");
+    when(creator.createTable(any(), any(), any()))
+        .thenReturn(OpenLineageResolution.resolved(created));
+
+    try (MockedStatic<Entity> mockedEntity = mockStatic(Entity.class)) {
+      stubTables(mockedEntity, catalog);
+      stubNoContainers(mockedEntity);
+
+      EntityReference result = assertResolved(resolver.resolveDataset(dataset, "test_user"));
+
+      assertEquals(created, result, "strict mode never matches the catalog_a table");
+      verify(creator, times(1))
+          .createTable(
+              new TableLocation("trino", "catalog_b", "first_schema", "table"), null, "test_user");
+    }
+  }
+
+  @Test
+  void resolveDataset_catalogNamedUnlikeTheIngestedDatabase_stillMatchesByDefault() {
+    OpenLineageEntityCreator creator = mock(OpenLineageEntityCreator.class);
+    OpenLineageEntityResolver resolver =
+        new OpenLineageEntityResolver(
+            true, "openlineage", Map.of("trino://trino:8080", "hive_svc"), creator);
+    // A Trino hive catalog over a metastore that the Hive connector ingested as database default.
+    OpenLineageOutputDataset dataset =
+        new OpenLineageOutputDataset()
+            .withNamespace("trino://trino:8080")
+            .withName("hive.sales.orders");
+    String ingestedFqn = "hive_svc.default.sales.orders";
+    List<Table> catalog = List.of(tableWithFqn(ingestedFqn));
+
+    try (MockedStatic<Entity> mockedEntity = mockStatic(Entity.class)) {
+      stubTables(mockedEntity, catalog);
+      stubNoContainers(mockedEntity);
+
+      EntityReference result = assertResolved(resolver.resolveDataset(dataset, "test_user"));
+
+      assertEquals(ingestedFqn, result.getFullyQualifiedName());
+      verifyNoInteractions(creator);
+    }
+  }
+
+  @Test
+  void resolveDataset_crossCatalogMatchOnATableNoOtherDatasetTook_isKept() {
+    OpenLineageEntityCreator creator = mock(OpenLineageEntityCreator.class);
+    OpenLineageEntityResolver resolver =
+        new OpenLineageEntityResolver(
+            true, "openlineage", Map.of("trino://trino:8080", "hive_svc"), creator);
+    OpenLineageOutputDataset dataset =
+        new OpenLineageOutputDataset()
+            .withNamespace("trino://trino:8080")
+            .withName("hive.sales.orders");
+    String ingestedFqn = "hive_svc.default.sales.orders";
+    List<Table> catalog =
+        List.of(tableWithFqn(ingestedFqn), tableWithFqn("hive_svc.default.sales.customers"));
+
+    try (MockedStatic<Entity> mockedEntity = mockStatic(Entity.class)) {
+      stubTables(mockedEntity, catalog);
+      stubNoContainers(mockedEntity);
+
+      EntityReference result =
+          assertResolved(
+              resolver.resolveDataset(
+                  dataset, "test_user", Set.of("hive_svc.default.sales.customers")));
+
+      assertEquals(ingestedFqn, result.getFullyQualifiedName());
+      verifyNoInteractions(creator);
+    }
+  }
+
+  @Test
+  void resolveDataset_exactMatchOnATakenTable_isKept() {
+    OpenLineageEntityCreator creator = mock(OpenLineageEntityCreator.class);
+    OpenLineageEntityResolver resolver =
+        new OpenLineageEntityResolver(
+            true, "openlineage", Map.of("trino://trino:8080", "trino"), creator);
+    // Another namespace named the same table, so its name differs but the table is the same one.
+    OpenLineageOutputDataset dataset =
+        new OpenLineageOutputDataset()
+            .withNamespace("trino://trino:8080")
+            .withName("catalog_a.first_schema.table");
+    String tableFqn = "trino.catalog_a.first_schema.table";
+
+    try (MockedStatic<Entity> mockedEntity = mockStatic(Entity.class)) {
+      stubTables(mockedEntity, List.of(tableWithFqn(tableFqn)));
+      stubNoContainers(mockedEntity);
+
+      EntityReference result =
+          assertResolved(resolver.resolveDataset(dataset, "test_user", Set.of(tableFqn)));
+
+      assertEquals(tableFqn, result.getFullyQualifiedName());
+      verifyNoInteractions(creator);
+    }
+  }
+
+  @Test
+  void resolveDataset_cachedCrossCatalogMatch_isLookedUpAgainUnderTheGuard() {
+    OpenLineageEntityCreator creator = mock(OpenLineageEntityCreator.class);
+    OpenLineageEntityResolver resolver =
+        new OpenLineageEntityResolver(
+            true, "openlineage", Map.of("trino://trino:8080", "trino"), creator);
+    OpenLineageOutputDataset dataset =
+        new OpenLineageOutputDataset()
+            .withNamespace("trino://trino:8080")
+            .withName("catalog_b.first_schema.table");
+    String inputFqn = "trino.catalog_a.first_schema.table";
+    EntityReference created = tableRef("trino.catalog_b.first_schema.table");
+    when(creator.createTable(any(), any(), any()))
+        .thenReturn(OpenLineageResolution.resolved(created));
+
+    try (MockedStatic<Entity> mockedEntity = mockStatic(Entity.class)) {
+      stubTables(mockedEntity, List.of(tableWithFqn(inputFqn)));
+      stubNoContainers(mockedEntity);
+
+      // An earlier event with no such input matched the catalog_a table and cached it.
+      assertEquals(
+          inputFqn,
+          assertResolved(resolver.resolveDataset(dataset, "test_user")).getFullyQualifiedName());
+
+      EntityReference result =
+          assertResolved(resolver.resolveDataset(dataset, "test_user", Set.of(inputFqn)));
+
+      assertEquals(created, result);
+    }
+  }
+
+  @Test
+  void resolveDataset_matchUnderAGuardThatTurnedNothingAway_isCached() {
+    OpenLineageEntityCreator creator = mock(OpenLineageEntityCreator.class);
+    OpenLineageEntityResolver resolver =
+        new OpenLineageEntityResolver(
+            true, "openlineage", Map.of("trino://trino:8080", "hive_svc"), creator);
+    OpenLineageOutputDataset dataset =
+        new OpenLineageOutputDataset()
+            .withNamespace("trino://trino:8080")
+            .withName("hive.sales.orders");
+    List<Table> catalog = new ArrayList<>(List.of(tableWithFqn("hive_svc.default.sales.orders")));
+
+    try (MockedStatic<Entity> mockedEntity = mockStatic(Entity.class)) {
+      stubTables(mockedEntity, catalog);
+      stubNoContainers(mockedEntity);
+
+      assertEquals(
+          "hive_svc.default.sales.orders",
+          assertResolved(
+                  resolver.resolveDataset(dataset, "test_user", Set.of("hive_svc.other.s.t")))
+              .getFullyQualifiedName());
+
+      // The guard turned nothing away, so the match is the unguarded one and a later event reuses
+      // it.
+      catalog.clear();
+      catalog.add(tableWithFqn("hive_svc.warehouse.sales.orders"));
+      assertEquals(
+          "hive_svc.default.sales.orders",
+          assertResolved(resolver.resolveDataset(dataset, "test_user")).getFullyQualifiedName());
+    }
+  }
+
+  @Test
+  void resolveDataset_matchFoundAfterTheGuardTurnedALookupAway_isNotCachedForLaterEvents() {
+    OpenLineageEntityCreator creator = mock(OpenLineageEntityCreator.class);
+    OpenLineageEntityResolver resolver =
+        new OpenLineageEntityResolver(
+            true, "openlineage", Map.of("trino://trino:8080", "trino"), creator);
+    OpenLineageOutputDataset dataset =
+        new OpenLineageOutputDataset()
+            .withNamespace("trino://trino:8080")
+            .withName("catalog_b.first_schema.table");
+    String takenFqn = "trino.catalog_a.first_schema.table";
+    String otherServiceFqn = "other_svc.x.first_schema.table";
+    // The service lookup only finds the taken table; the bare suffix lookup finds the other one
+    // first.
+    List<Table> catalog = List.of(tableWithFqn(otherServiceFqn), tableWithFqn(takenFqn));
+
+    try (MockedStatic<Entity> mockedEntity = mockStatic(Entity.class)) {
+      stubTables(mockedEntity, catalog);
+      stubNoContainers(mockedEntity);
+
+      assertEquals(
+          otherServiceFqn,
+          assertResolved(resolver.resolveDataset(dataset, "test_user", Set.of(takenFqn)))
+              .getFullyQualifiedName());
+
+      // A later event with no guard looks the table up again instead of reusing that match.
+      assertEquals(
+          takenFqn,
+          assertResolved(resolver.resolveDataset(dataset, "test_user")).getFullyQualifiedName());
+      verifyNoInteractions(creator);
+    }
+  }
+
+  @Test
+  void mapRunEvent_issueEvent_createsTheOutputInItsOwnCatalog() {
+    OpenLineageEntityCreator creator = mock(OpenLineageEntityCreator.class);
+    OpenLineageEntityResolver resolver =
+        new OpenLineageEntityResolver(
+            true, "openlineage", Map.of("trino://trino:8080", "trino"), creator);
+    String inputFqn = "trino.catalog_a.first_schema.table";
+    EntityReference created = tableRef("trino.catalog_b.first_schema.table");
+    when(creator.createTable(any(), any(), any()))
+        .thenReturn(OpenLineageResolution.resolved(created));
+    OpenLineageRunEvent event =
+        runEvent(List.of("catalog_a.first_schema.table"), List.of("catalog_b.first_schema.table"));
+
+    try (MockedStatic<Entity> mockedEntity = mockStatic(Entity.class)) {
+      stubTables(mockedEntity, List.of(tableWithFqn(inputFqn)));
+      stubNoContainers(mockedEntity);
+
+      List<AddLineage> edges =
+          new OpenLineageMapper(resolver).mapRunEvent(event, "test_user").lineageRequests();
+
+      assertEquals(1, edges.size());
+      assertEquals(inputFqn, edges.getFirst().getEdge().getFromEntity().getFullyQualifiedName());
+      assertEquals(created, edges.getFirst().getEdge().getToEntity());
+    }
+  }
+
+  @Test
+  void mapRunEvent_missingOutputListedBeforeAnExistingOne_isCreatedNotMatchedToIt() {
+    OpenLineageEntityCreator creator = mock(OpenLineageEntityCreator.class);
+    OpenLineageEntityResolver resolver =
+        new OpenLineageEntityResolver(
+            true, "openlineage", Map.of("trino://trino:8080", "trino"), creator);
+    String inputFqn = "trino.src.s.input_table";
+    String existingFqn = "trino.catalog_a.first_schema.table";
+    EntityReference created = tableRef("trino.catalog_b.first_schema.table");
+    when(creator.createTable(any(), any(), any()))
+        .thenReturn(OpenLineageResolution.resolved(created));
+    OpenLineageRunEvent event =
+        runEvent(
+            List.of("src.s.input_table"),
+            List.of("catalog_b.first_schema.table", "catalog_a.first_schema.table"));
+
+    try (MockedStatic<Entity> mockedEntity = mockStatic(Entity.class)) {
+      stubTables(mockedEntity, List.of(tableWithFqn(inputFqn), tableWithFqn(existingFqn)));
+      stubNoContainers(mockedEntity);
+
+      List<String> targets =
+          new OpenLineageMapper(resolver)
+              .mapRunEvent(event, "test_user").lineageRequests().stream()
+                  .map(edge -> edge.getEdge().getToEntity().getFullyQualifiedName())
+                  .toList();
+
+      assertEquals(List.of(created.getFullyQualifiedName(), existingFqn), targets);
+      verify(creator, times(1))
+          .createTable(
+              new TableLocation("trino", "catalog_b", "first_schema", "table"), null, "test_user");
+    }
+  }
+
+  private static OpenLineageRunEvent runEvent(List<String> inputs, List<String> outputs) {
+    return new OpenLineageRunEvent()
+        .withEventTime(Instant.now().toString())
+        .withProducer(URI.create("https://test.openlineage.io/producer"))
+        .withSchemaURL(URI.create("https://openlineage.io/spec/1-0-5/OpenLineage.json"))
+        .withEventType(EventType.COMPLETE)
+        .withRun(new OpenLineageRun().withRunId(UUID.randomUUID()))
+        .withJob(new OpenLineageJob().withNamespace("test-namespace").withName("test-job"))
+        .withInputs(
+            inputs.stream()
+                .map(
+                    name ->
+                        new OpenLineageInputDataset()
+                            .withNamespace("trino://trino:8080")
+                            .withName(name))
+                .toList())
+        .withOutputs(
+            outputs.stream()
+                .map(
+                    name ->
+                        new OpenLineageOutputDataset()
+                            .withNamespace("trino://trino:8080")
+                            .withName(name))
+                .toList());
+  }
+
+  private static EntityReference tableRef(String fqn) {
+    return new EntityReference()
+        .withId(UUID.randomUUID())
+        .withType("table")
+        .withFullyQualifiedName(fqn);
+  }
+
+  /** Every table lookup answers from {@code catalog}, and every reference by name exists. */
+  private static void stubTables(MockedStatic<Entity> mockedEntity, List<Table> catalog) {
+    @SuppressWarnings("unchecked")
+    EntityRepository<Table> tableRepo = mock(EntityRepository.class);
+    mockedEntity.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(tableRepo);
+    when(tableRepo.getFields(anyString())).thenReturn(mock(Fields.class));
+    when(tableRepo.listAll(any(Fields.class), any()))
+        .thenAnswer(invocation -> matchLike(catalog, invocation.getArgument(1)));
+    mockedEntity
+        .when(
+            () ->
+                Entity.getEntityReferenceByName(
+                    eq(Entity.TABLE), anyString(), eq(Include.NON_DELETED)))
+        .thenAnswer(invocation -> tableRef(invocation.getArgument(1)));
   }
 
   @Test

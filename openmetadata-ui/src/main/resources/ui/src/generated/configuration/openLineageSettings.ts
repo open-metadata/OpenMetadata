@@ -50,6 +50,16 @@ export interface OpenLineageSettings {
      * resolved owners are appended to active existing Pipeline owners.
      */
     ownershipUpdateMode?: OwnershipUpdateMode;
+    /**
+     * Resolve a dataset named catalog.schema.table only to a table in the database it names.
+     * When false, a dataset whose named database holds no such table may still match a table
+     * with the same schema and name in another database, as long as no other dataset of the
+     * same event resolved to that table. Turn this on when several catalogs hold tables with
+     * the same schema and table names, and each producer's catalog name matches the database
+     * it was ingested as. See
+     * ADR:2026-12-11-openlineage-three-part-names-never-fall-back-onto-another-dataset-of-their-event.
+     */
+    restrictMatchToNamedDatabase?: boolean;
 }
 
 export enum EventTypeFilter {
