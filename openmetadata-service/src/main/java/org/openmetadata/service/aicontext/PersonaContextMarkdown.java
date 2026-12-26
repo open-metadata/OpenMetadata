@@ -178,7 +178,7 @@ final class PersonaContextMarkdown {
     }
     EntityInterface<?> entity = selected.knowledgeEntity();
     if (entity == null) {
-      String content = PromptText.forPrompt(item.getContent());
+      String content = PromptText.withoutImages(item.getContent());
       if (!nullOrEmpty(content)) {
         markdown.append('\n').append(content.strip()).append('\n');
       }
@@ -204,7 +204,7 @@ final class PersonaContextMarkdown {
 
   private static void appendArticleSections(
       StringBuilder markdown, Page page, Set<ContextSection> sections, boolean all) {
-    String content = PromptText.forPrompt(page.getDescription());
+    String content = PromptText.forContentRead(page.getDescription());
     if ((all || sections.contains(ContextSection.TITLE_SUMMARY)) && !nullOrEmpty(content)) {
       appendSection(markdown, "Summary", firstLine(content));
     }
@@ -538,7 +538,7 @@ final class PersonaContextMarkdown {
     } else if (!nullOrEmpty(item.getFullyQualifiedName())) {
       markdown.append('`').append(item.getFullyQualifiedName()).append("`\n");
     }
-    String content = PromptText.forPrompt(item.getContent());
+    String content = PromptText.withoutImages(item.getContent());
     if (!nullOrEmpty(content)) {
       markdown.append('\n').append(content.strip()).append('\n');
     }

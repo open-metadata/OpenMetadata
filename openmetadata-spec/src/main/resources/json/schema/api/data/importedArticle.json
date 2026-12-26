@@ -1,0 +1,25 @@
+{
+  "$id": "https://open-metadata.org/schema/api/data/importedArticle.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ImportedArticle",
+  "description": "The text of a Word document as an article, which nobody has saved yet.",
+  "javaType": "org.openmetadata.schema.api.data.ImportedArticle",
+  "type": "object",
+  "properties": {
+    "title": {
+      "description": "Title the document gives itself. Absent when it has none.",
+      "type": "string"
+    },
+    "content": {
+      "description": "Text of the document as HTML.",
+      "type": "string"
+    },
+    "omittedPictures": {
+      "description": "How many pictures were left out.",
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "required": ["content", "omittedPictures"],
+  "additionalProperties": false
+}

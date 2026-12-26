@@ -1,0 +1,178 @@
+{
+  "$id": "https://open-metadata.org/schema/entity/feed/inlineReview.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "InlineReview",
+  "description": "A comment on, or a suggested change to, words in the text of an entity.",
+  "javaType": "org.openmetadata.schema.entity.feed.InlineReview",
+  "type": "object",
+  "definitions": {
+    "kind": {
+      "javaType": "org.openmetadata.schema.entity.feed.InlineReviewKind",
+      "description": "A Comment talks about the text. A Suggestion proposes a change to it.",
+      "type": "string",
+      "enum": [
+        "Comment",
+        "Suggestion"
+      ]
+    },
+    "status": {
+      "javaType": "org.openmetadata.schema.entity.feed.InlineReviewStatus",
+      "description": "Open until someone decides. A Comment ends Resolved; a Suggestion ends Accepted or Rejected.",
+      "type": "string",
+      "enum": [
+        "Open",
+        "Resolved",
+        "Accepted",
+        "Rejected"
+      ]
+    },
+    "replacementType": {
+      "javaType": "org.openmetadata.schema.entity.feed.InlineReviewReplacementType",
+      "description": "What a suggestion's replacement is. Words take the place of the quoted ones. Blocks are content in the format of the entity's text, and go after the block the anchor is in.",
+      "type": "string",
+      "enum": [
+        "Words",
+        "Blocks"
+      ],
+      "default": "Words"
+    },
+    "anchor": {
+      "javaType": "org.openmetadata.schema.entity.feed.InlineReviewAnchor",
+      "description": "The words a comment or suggestion is about, with the text around them to find them again after an edit.",
+      "type": "object",
+      "properties": {
+        "quote": {
+          "description": "The words themselves. Empty for a suggestion that only adds text. A comment with no words, and no text before or after them, is about the whole text: everyone who can read the text gets it, and a draft never moves it.",
+          "type": "string",
+          "maxLength": 10000
+        },
+        "prefix": {
+          "description": "Text just before the words.",
+          "type": "string",
+          "maxLength": 200
+        },
+        "suffix": {
+          "description": "Text just after the words.",
+          "type": "string",
+          "maxLength": 200
+        }
+      },
+      "required": [
+        "quote"
+      ],
+      "additionalProperties": false
+    },
+    "reply": {
+      "javaType": "org.openmetadata.schema.entity.feed.InlineReviewReply",
+      "description": "A reply in the thread.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Unique identifier of the reply.",
+          "$ref": "../../type/basic.json#/definitions/uuid"
+        },
+        "message": {
+          "description": "The reply.",
+          "$ref": "../../type/basic.json#/definitions/nonBlankMarkdown"
+        },
+        "author": {
+          "description": "Who replied.",
+          "$ref": "../../type/entityReference.json"
+        },
+        "createdAt": {
+          "description": "When the reply was written.",
+          "$ref": "../../type/basic.json#/definitions/timestamp"
+        }
+      },
+      "required": [
+        "id",
+        "message",
+        "author",
+        "createdAt"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "id": {
+      "description": "Unique identifier of the comment or suggestion.",
+      "$ref": "../../type/basic.json#/definitions/uuid"
+    },
+    "entityId": {
+      "description": "Entity whose text this is about.",
+      "$ref": "../../type/basic.json#/definitions/uuid"
+    },
+    "kind": {
+      "$ref": "#/definitions/kind"
+    },
+    "status": {
+      "$ref": "#/definitions/status"
+    },
+    "anchor": {
+      "$ref": "#/definitions/anchor"
+    },
+    "draftAnchor": {
+      "description": "Where the words are in the unpublished draft, once an edit moved them. Only stored: an answer gives the anchor of the text its reader sees.",
+      "$ref": "#/definitions/anchor"
+    },
+    "onDraft": {
+      "description": "Whether this is about words that only the unpublished draft has. Only people who can edit the text get it.",
+      "type": "boolean",
+      "default": false
+    },
+    "replacement": {
+      "description": "What a suggestion puts in place of the quoted words. Empty when it removes them. Absent on a comment.",
+      "type": "string"
+    },
+    "replacementType": {
+      "$ref": "#/definitions/replacementType"
+    },
+    "message": {
+      "description": "The comment, or the reason for the suggestion.",
+      "$ref": "../../type/basic.json#/definitions/markdown"
+    },
+    "evidence": {
+      "description": "What an agent based its suggestion on.",
+      "type": "string"
+    },
+    "author": {
+      "description": "Who wrote it. A bot is an agent.",
+      "$ref": "../../type/entityReference.json"
+    },
+    "byAgent": {
+      "description": "Whether an agent wrote it.",
+      "type": "boolean",
+      "default": false
+    },
+    "createdAt": {
+      "description": "When it was written.",
+      "$ref": "../../type/basic.json#/definitions/timestamp"
+    },
+    "decidedBy": {
+      "description": "Who resolved, accepted or rejected it.",
+      "$ref": "../../type/entityReference.json"
+    },
+    "decidedAt": {
+      "description": "When it was resolved, accepted or rejected.",
+      "$ref": "../../type/basic.json#/definitions/timestamp"
+    },
+    "replies": {
+      "description": "Replies, oldest first.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/reply"
+      },
+      "default": []
+    }
+  },
+  "required": [
+    "id",
+    "entityId",
+    "kind",
+    "status",
+    "anchor",
+    "author",
+    "createdAt"
+  ],
+  "additionalProperties": false
+}

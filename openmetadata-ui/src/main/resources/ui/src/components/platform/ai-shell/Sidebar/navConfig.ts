@@ -24,6 +24,7 @@ export type {
   IntentName,
   SubNavConfig,
   SubNavItem,
+  SubNavItemTree,
   SubNavSection,
 } from '../AppModule.types';
 

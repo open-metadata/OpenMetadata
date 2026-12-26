@@ -28,4 +28,11 @@ class KnowledgePageIndexMappingTest {
     // sorts as null, search_after cannot move past it and a paginating client re-reads one page.
     assertEquals("keyword", properties(language).at("/id/fields/keyword/type").asText(), language);
   }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"en", "jp", "ko", "ru", "zh"})
+  void certificationIsFilteredByItsTagsFullName(String language) throws IOException {
+    String tag = "/certification/properties/tagLabel/properties/tagFQN/type";
+    assertEquals("keyword", properties(language).at(tag).asText(), language);
+  }
 }

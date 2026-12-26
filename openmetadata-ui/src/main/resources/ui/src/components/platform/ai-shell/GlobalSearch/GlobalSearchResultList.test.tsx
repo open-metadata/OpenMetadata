@@ -16,6 +16,7 @@ import GlobalSearchResultList, {
   GlobalSearchResultListProps,
 } from './GlobalSearchResultList';
 
+const onClearFilters = jest.fn();
 const onHover = jest.fn();
 const onRetry = jest.fn();
 const onSearchEverywhere = jest.fn();
@@ -52,12 +53,14 @@ const renderList = (props: Partial<GlobalSearchResultListProps> = {}) =>
     <GlobalSearchResultList
       hasError={false}
       isEmpty={false}
+      isFiltered={false}
       isFirstLoad={false}
       isScoped={false}
       items={items}
       query="ord"
       scopeLabel="Chats"
       sortControl={<span data-testid="sort-control" />}
+      onClearFilters={onClearFilters}
       onHover={onHover}
       onRetry={onRetry}
       onSearchEverywhere={onSearchEverywhere}
@@ -86,7 +89,7 @@ describe('GlobalSearchResultList', () => {
   });
 
   it('shows the empty state without a way out when not scoped', () => {
-    renderList({ isEmpty: true });
+    renderList({ isEmpty: true, scopeLabel: '' });
 
     expect(screen.getByTestId('global-search-empty')).toHaveTextContent(
       'message.global-search-no-result'
@@ -116,6 +119,23 @@ describe('GlobalSearchResultList', () => {
     );
 
     expect(onSearchEverywhere).toHaveBeenCalled();
+  });
+
+  it('blames the filters when they narrow the type, and takes them away', () => {
+    renderList({ isEmpty: true, isFiltered: true });
+
+    expect(
+      screen.getByText('message.filters-may-hide-what-you-need')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'label.search-everywhere' })
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'label.clear-filter-plural' })
+    );
+
+    expect(onClearFilters).toHaveBeenCalled();
   });
 
   it('renders sections and rows, with sort only on the sortable section', () => {

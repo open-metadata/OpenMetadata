@@ -120,6 +120,20 @@ export const DOCUMENT_QUICK_FILTER_FIELDS: ExploreQuickFilterField[] = [
   { label: 'label.data-product-plural', key: EntityFields.DATA_PRODUCT },
 ];
 
+// The AI mode Documents list; options come from the `contextFile` search-index aggregations.
+export const DOCUMENTS_LIST_QUICK_FILTER_FIELDS: ExploreQuickFilterField[] = [
+  { label: 'label.owner-plural', key: EntityFields.OWNERS },
+  { label: 'label.tag', key: EntityFields.TAG },
+  { label: 'label.tier', key: EntityFields.TIER },
+  { label: 'label.data-product-plural', key: EntityFields.DATA_PRODUCT },
+];
+
+// The AI mode Articles list; options come from the `page` search-index aggregations.
+export const ARTICLES_LIST_QUICK_FILTER_FIELDS: ExploreQuickFilterField[] = [
+  { label: 'label.domain-plural', key: EntityFields.DOMAINS },
+  ...DOCUMENTS_LIST_QUICK_FILTER_FIELDS,
+];
+
 export interface ArticleSortOption {
   id: string;
   label: string;
@@ -256,3 +270,6 @@ export const MEMORY_STATUS_LABEL_KEYS: Record<string, string> = {
 // black hole on a gray-800 card, so dark swaps to the translucent active fill.
 export const PANEL_ICON_BOX_CLASS =
   'tw:rounded-lg tw:leading-0 tw:bg-utility-gray-blue-50 tw:dark:bg-active';
+
+/** The longest reason the server takes with a request for access to an article. */
+export const MAX_ACCESS_REASON_LENGTH = 5000;

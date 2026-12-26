@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { ReactNode } from 'react';
+import { Placement } from 'react-aria-components';
 import { EntityReference } from '../../../generated/entity/teams/user';
 
 type MultipleUserTeam = {
@@ -47,4 +48,6 @@ export interface UserSelectDropdownProps {
    * work on this list instead of the user and team search indexes.
    */
   options?: EntityReference[];
+  /** Where the picker opens from its trigger. Defaults to 'bottom end'. */
+  placement?: Placement;
 }

@@ -169,10 +169,13 @@ export interface QuickLink {
 /**
  * Type of the Page.
  *
- * Type of the Knowledge Page.
+ * Type of the Knowledge Page. A Folder only holds other pages: it has no body, is never
+ * extracted into memories and is not given to agents as knowledge. Its `page` payload is an
+ * empty object.
  */
 export enum PageType {
     Article = "Article",
+    Folder = "Folder",
     QuickLink = "QuickLink",
 }
 

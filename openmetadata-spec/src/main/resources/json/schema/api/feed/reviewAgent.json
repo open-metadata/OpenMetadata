@@ -1,0 +1,22 @@
+{
+  "$id": "https://open-metadata.org/schema/api/feed/reviewAgent.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ReviewAgent",
+  "description": "The agent that answers a comment with a suggested change.",
+  "javaType": "org.openmetadata.schema.api.feed.ReviewAgent",
+  "type": "object",
+  "properties": {
+    "available": {
+      "description": "Whether an AI model is configured, so that the agent can be asked.",
+      "type": "boolean"
+    },
+    "agent": {
+      "description": "The bot that writes the suggestions.",
+      "$ref": "../../type/entityReference.json"
+    }
+  },
+  "required": [
+    "available"
+  ],
+  "additionalProperties": false
+}

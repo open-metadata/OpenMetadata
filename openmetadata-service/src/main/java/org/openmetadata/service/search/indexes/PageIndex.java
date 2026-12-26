@@ -38,9 +38,6 @@ public class PageIndex implements TaggableIndex {
 
   public Map<String, Object> buildSearchIndexDocInternal(Map<String, Object> doc) {
     doc.put("fqnDepth", calculateFqnDepth(page.getFullyQualifiedName()));
-    // Override common deleted field: pages are hard-deleted (not soft-deleted),
-    // so they should always appear as not-deleted in the search index
-    doc.put("deleted", Boolean.FALSE);
     return doc;
   }
 

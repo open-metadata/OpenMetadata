@@ -11,8 +11,14 @@
  *  limitations under the License.
  */
 import { applyPatch, deepClone, Operation } from 'fast-json-patch';
+import { countBy, get, sortBy } from 'lodash';
 import { http, HttpResponse } from 'msw';
 import { KNOWLEDGE_CENTER_CLASSIFICATION } from '../../../constants/constants';
+import { useApplicationStore } from '../../../hooks/useApplicationStore';
+import {
+  QueryVoteType,
+  VotingDataProps,
+} from '../../../interface/entity/vote.interface';
 import {
   CreateKnowledgePage,
   KnowledgePage,
@@ -21,7 +27,7 @@ import {
 } from '../../../interface/knowledge-center.interface';
 import { EMPTY_LIST, worker } from '../msw';
 import { uid } from './entities';
-import { matchesQueryFilter } from './search';
+import { matchesQueryFilter, valuesAt } from './search';
 
 export const PAGES_API = '/api/v1/contextCenter/pages';
 
@@ -62,6 +68,22 @@ export const makeArticle = (
   page: { publicationDate: new Date(), relatedArticles: [] },
   ...overrides,
 });
+
+/** A folder page: it only holds other pages. */
+export const makeFolderPage = (
+  index: number,
+  overrides: Partial<KnowledgePage> = {}
+): KnowledgePage =>
+  makeArticle(index, {
+    id: uid('a771cf01', index),
+    name: `pw_folder_${index}`,
+    fullyQualifiedName: `pw_folder_${index}`,
+    displayName: `PW Folder ${index}`,
+    description: '',
+    pageType: PageType.FOLDER,
+    page: {},
+    ...overrides,
+  });
 
 export const makeQuickLink = (
   index: number,
@@ -114,6 +136,8 @@ export interface PagesServer {
   creates: CreateKnowledgePage[];
   /** Each DELETE's URL (`/contextCenter/pages/{id}?recursive=…&hardDelete=…`). */
   deletes: URL[];
+  /** The vote each PUT asked for, in order. */
+  votes: string[];
   /**
    * Holds every PATCH from now on until `release` applies them, or `drop`
    * fails them as a reload would have cut them off. Either ends the hold.
@@ -132,6 +156,30 @@ const matchesTerm = (page: KnowledgePage, q: string) => {
       value.toLowerCase().includes(term)
     )
   );
+};
+
+/** Archived pages are listed only when asked for, and then alone. */
+const isListed = (isArchived: boolean) => (page: KnowledgePage) =>
+  Boolean(page.deleted) === isArchived;
+
+/** The value a list sorts by: a path into the page, or a name the index makes up from it. */
+const sortValue = (page: KnowledgePage, field: string): string | number => {
+  const owner = page.owners?.[0];
+  const indexed = { ...page, ownerDisplayName: owner?.displayName ?? '' };
+  const value = get(indexed, field.replace(/\.keyword$/, ''), '');
+
+  return typeof value === 'number' ? value : String(value).toLowerCase();
+};
+
+const sorted = (
+  pages: KnowledgePage[],
+  field: string | null,
+  order: string | null
+): KnowledgePage[] => {
+  const ascending = sortBy(pages, (page) => sortValue(page, field ?? ''));
+  const inOrder = order === 'asc' ? ascending : ascending.reverse();
+
+  return field ? inOrder : pages;
 };
 
 const hierarchyNode = (
@@ -173,6 +221,7 @@ export const servePages = (
     patches: [],
     creates: [],
     deletes: [],
+    votes: [],
     hold: () => {
       const queue: Array<(apply: boolean) => void> = [];
       waiting = queue;
@@ -186,21 +235,49 @@ export const servePages = (
     held: () => waiting?.length ?? 0,
   };
 
+  const update = (
+    id: string,
+    change: (page: KnowledgePage) => Partial<KnowledgePage>
+  ) => {
+    pages = pages.map((page) =>
+      page.id === id ? { ...page, ...change(page) } : page
+    );
+  };
+  /** The signed-in person, as a reference on a page. */
+  const reader = () => ({
+    id: useApplicationStore.getState().currentUser?.id ?? '',
+    type: 'user',
+  });
+
   worker.use(
+    http.get('/api/v1/inlineReviews/page/openCounts', () =>
+      HttpResponse.json([])
+    ),
     http.get(PAGES_API, ({ request }) => {
       const url = new URL(request.url);
       server.lists.push(url);
       const offset = Number(url.searchParams.get('offset') ?? 0);
       const limit = Number(url.searchParams.get('limit') ?? 10);
       const tagFQN = url.searchParams.get('tagFQN');
-      const listed = tagFQN
-        ? pages.filter((page) =>
-            page.tags?.some((tag) => tag.tagFQN === tagFQN)
-          )
-        : pages;
+      const pageType = url.searchParams.get('pageType');
+      // Without a type the list answers with articles and quick links, and leaves folders out.
+      const listed = pages
+        .filter(isListed(url.searchParams.get('include') === 'deleted'))
+        .filter((page) =>
+          pageType
+            ? page.pageType === pageType
+            : page.pageType !== PageType.FOLDER
+        )
+        .filter(
+          (page) => !tagFQN || page.tags?.some((tag) => tag.tagFQN === tagFQN)
+        );
 
       return HttpResponse.json({
-        data: listed.slice(offset, offset + limit),
+        data: sorted(
+          listed,
+          url.searchParams.get('sortBy'),
+          url.searchParams.get('sortOrder')
+        ).slice(offset, offset + limit),
         paging: { offset, limit, total: listed.length },
       });
     }),
@@ -210,11 +287,15 @@ export const servePages = (
       const parent = url.searchParams.get('parent');
       const offset = Number(url.searchParams.get('offset') ?? 0);
       const limit = Number(url.searchParams.get('limit') ?? 100);
-      const level = pages.filter((page) =>
-        parent
-          ? page.parent?.fullyQualifiedName === parent
-          : !page.parent?.fullyQualifiedName
-      );
+      const pageType = url.searchParams.get('pageType');
+      const level = pages
+        .filter(isListed(false))
+        .filter((page) =>
+          parent
+            ? page.parent?.fullyQualifiedName === parent
+            : !page.parent?.fullyQualifiedName
+        )
+        .filter((page) => !pageType || page.pageType === pageType);
 
       return HttpResponse.json({
         data: level
@@ -248,12 +329,16 @@ export const servePages = (
     http.post(PAGES_API, async ({ request }) => {
       const body = (await request.json()) as CreateKnowledgePage;
       server.creates.push(body);
-      const created = makeArticle(900 + server.creates.length, {
+      const parent = server.current(body.parent?.id ?? '');
+      const page = makeArticle(900 + server.creates.length, {
         ...body,
         id: uid('a771cea7', server.creates.length),
-        fullyQualifiedName: body.name,
+        fullyQualifiedName: [parent?.fullyQualifiedName, body.name]
+          .filter(Boolean)
+          .join('.'),
         updatedAt: Date.now(),
       } as Partial<KnowledgePage>);
+      const created = parent ? childOf(page, parent) : page;
       pages = [created, ...pages];
 
       return HttpResponse.json(created, { status: 201 });
@@ -277,15 +362,77 @@ export const servePages = (
       return HttpResponse.json(updated);
     }),
     http.delete(`${PAGES_API}/:id`, ({ request, params }) => {
-      server.deletes.push(new URL(request.url));
+      const url = new URL(request.url);
+      server.deletes.push(url);
       const removed = pages.find((page) => page.id === String(params.id));
-      pages = pages.filter(
-        (page) =>
-          page.id !== removed?.id &&
-          page.parent?.fullyQualifiedName !== removed?.fullyQualifiedName
-      );
+      const isUnderRemoved = (page: KnowledgePage) =>
+        page.id === removed?.id ||
+        page.parent?.fullyQualifiedName === removed?.fullyQualifiedName;
+      pages =
+        url.searchParams.get('hardDelete') === 'false'
+          ? pages.map((page) =>
+              isUnderRemoved(page) ? { ...page, deleted: true } : page
+            )
+          : pages.filter((page) => !isUnderRemoved(page));
 
       return HttpResponse.json(removed);
+    }),
+    http.put(`${PAGES_API}/restore`, async ({ request }) => {
+      const { id } = (await request.json()) as { id: string };
+      update(id, () => ({ deleted: false }));
+
+      return HttpResponse.json(server.current(id));
+    }),
+    http.put(`${PAGES_API}/:id/vote`, async ({ request, params }) => {
+      const { updatedVoteType } = (await request.json()) as VotingDataProps;
+      server.votes.push(updatedVoteType);
+      const isUp = updatedVoteType === QueryVoteType.votedUp;
+      const isDown = updatedVoteType === QueryVoteType.votedDown;
+      update(String(params.id), () => ({
+        votes: {
+          upVotes: Number(isUp),
+          downVotes: Number(isDown),
+          upVoters: isUp ? [reader()] : [],
+          downVoters: isDown ? [reader()] : [],
+        },
+      }));
+
+      return HttpResponse.json({ entity: server.current(String(params.id)) });
+    }),
+    http.put(`${PAGES_API}/:id/followers`, ({ params }) => {
+      update(String(params.id), ({ followers }) => ({
+        followers: [...(followers ?? []), reader()],
+      }));
+
+      return HttpResponse.json({});
+    }),
+    http.delete(`${PAGES_API}/:id/followers/:userId`, ({ params }) => {
+      update(String(params.id), ({ followers }) => ({
+        followers: followers?.filter(({ id }) => id !== params.userId),
+      }));
+
+      return HttpResponse.json({});
+    }),
+    // The folders and articles above the listed ones, asked for by name in the body.
+    http.post('/api/v1/search/query', async ({ request }) => {
+      const body = (await request.json()) as {
+        index: string;
+        queryFilter: string;
+      };
+      if (body.index !== 'page') {
+        return undefined;
+      }
+      const hits = pages
+        .filter(isListed(false))
+        .filter((page) => matchesQueryFilter(page, body.queryFilter));
+
+      return HttpResponse.json({
+        hits: {
+          total: { value: hits.length, relation: 'eq' },
+          hits: hits.map((page) => ({ _id: page.id, _source: page })),
+        },
+        aggregations: {},
+      });
     }),
     http.get('/api/v1/search/query', ({ request }) => {
       const url = new URL(request.url);
@@ -296,21 +443,60 @@ export const servePages = (
       const from = Number(url.searchParams.get('from') ?? 0);
       const size = Number(url.searchParams.get('size') ?? 10);
       const hits = pages
+        .filter(isListed(url.searchParams.get('deleted') === 'true'))
         .filter((page) => matchesTerm(page, url.searchParams.get('q') ?? ''))
         .filter((page) =>
-          matchesQueryFilter(page, url.searchParams.get('query_filter'))
+          matchesQueryFilter(
+            // The index holds the ids of the followers alone.
+            { ...page, followers: page.followers?.map(({ id }) => id) },
+            url.searchParams.get('query_filter')
+          )
         );
 
       return HttpResponse.json({
         hits: {
           total: { value: hits.length, relation: 'eq' },
-          hits: hits.slice(from, from + size).map((page) => ({
-            _index: 'page_search_index',
-            _id: page.id,
-            _source: page,
-          })),
+          hits: sorted(
+            hits,
+            url.searchParams.get('sort_field'),
+            url.searchParams.get('sort_order')
+          )
+            .slice(from, from + size)
+            .map((page) => ({
+              _index: 'page_search_index',
+              _id: page.id,
+              _source: page,
+            })),
         },
         aggregations: {},
+      });
+    }),
+    // Filter options: the values the matching pages hold for the field. Status is indexed in
+    // lower case.
+    http.get('/api/v1/search/aggregate', ({ request }) => {
+      const { searchParams } = new URL(request.url);
+      const field = searchParams.get('field') ?? '';
+      if (searchParams.get('index') !== 'page') {
+        return undefined;
+      }
+      const counts = countBy(
+        pages
+          .filter(isListed(false))
+          .filter((page) => matchesQueryFilter(page, searchParams.get('q')))
+          .flatMap((page) => valuesAt(page, field)),
+        (value) => (field === 'entityStatus' ? value.toLowerCase() : value)
+      );
+
+      return HttpResponse.json({
+        hits: { total: { value: 0 }, hits: [] },
+        aggregations: {
+          [`sterms#${field}`]: {
+            buckets: Object.entries(counts).map(([key, doc_count]) => ({
+              key,
+              doc_count,
+            })),
+          },
+        },
       });
     }),
     http.get('/api/v1/attachments/fqn/:fqn/:type', () => HttpResponse.json([])),
@@ -338,3 +524,21 @@ export const servePages = (
 
   return server;
 };
+
+/** Serves the versions of an article, given newest first, as `GET /contextCenter/pages/{id}/versions`. */
+export const servePageVersions = (versions: KnowledgePage[]) =>
+  worker.use(
+    http.get(`${PAGES_API}/${versions[0].id}/versions`, () =>
+      HttpResponse.json({
+        entityType: 'page',
+        versions: versions.map((version) => JSON.stringify(version)),
+      })
+    ),
+    http.get('/api/v1/users/name/:name', ({ params }) =>
+      HttpResponse.json({
+        id: uid('a771c0de', 1),
+        name: params.name,
+        displayName: `${params.name} person`,
+      })
+    )
+  );

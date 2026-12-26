@@ -62,7 +62,7 @@ export const makeFolder = (i: number, overrides: Partial<Folder> = {}) => {
   } satisfies Folder;
 };
 
-const folderRef = (folder: Folder) => ({
+export const folderRef = (folder: Folder) => ({
   id: folder.id,
   name: folder.name,
   displayName: folder.displayName,
@@ -150,10 +150,22 @@ export const serveDrive = ({
     availabilityReads: 0,
   };
   const folderOf = (id?: string) => folders.find((folder) => folder.id === id);
+  const subfoldersOf = (id: string) =>
+    folders.filter((folder) => folder.parent?.id === id);
   const withCount = (folder: Folder): Folder => ({
     ...folder,
+    children: subfoldersOf(folder.id).map(folderRef),
     childrenCount: files.filter((file) => file.folder?.id === folder.id).length,
   });
+  /** One level of the folder tree, or every folder when neither parameter is sent. */
+  const folderLevel = (params: URLSearchParams) => {
+    const parentId = params.get('parentId');
+    const isTopLevelOnly = params.get('root') === 'true';
+
+    return parentId
+      ? subfoldersOf(parentId)
+      : folders.filter((folder) => !isTopLevelOnly || !folder.parent);
+  };
   const moveTo = (file: ContextFile, folderId?: string) => {
     const target = folderOf(folderId);
     file.folder = target ? folderRef(target) : undefined;
@@ -208,6 +220,14 @@ export const serveDrive = ({
       archive([String(params.id)]);
 
       return HttpResponse.json({});
+    }),
+    http.put(`${FILES_API}/restore`, async ({ request }) => {
+      const { id } = (await request.json()) as { id: string };
+      const index = archived.findIndex((file) => file.id === id);
+      const [restored] = archived.splice(index, 1);
+      files.unshift({ ...restored, deleted: false });
+
+      return HttpResponse.json(files[0]);
     }),
     // Before `:id/move`, which would read `bulk` as an id.
     http.put(`${FILES_API}/bulk/move`, async ({ request }) => {
@@ -285,7 +305,16 @@ export const serveDrive = ({
       const url = new URL(request.url);
       sent.folderLists.push(url);
 
-      return HttpResponse.json(cursorPage(folders.map(withCount), url));
+      return HttpResponse.json(
+        cursorPage(folderLevel(url.searchParams).map(withCount), url)
+      );
+    }),
+    http.get(`${FOLDERS_API}/:id`, ({ params }) => {
+      const folder = folderOf(String(params.id));
+
+      return folder
+        ? HttpResponse.json(withCount(folder))
+        : HttpResponse.json({ code: 404 }, { status: 404 });
     }),
     http.post(FOLDERS_API, async ({ request }) => {
       const body = (await request.json()) as { name: string };

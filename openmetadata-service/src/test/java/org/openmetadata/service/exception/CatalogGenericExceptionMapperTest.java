@@ -37,6 +37,7 @@ import org.openmetadata.schema.type.OntologyProfileViolationCode;
 import org.openmetadata.schema.type.OntologyReleaseMember.MemberKind;
 import org.openmetadata.schema.type.OntologyReleaseStructureIssue;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.llm.LLMCompletionException;
 import org.openmetadata.service.security.AuthenticationException;
 import org.openmetadata.service.security.ImpersonationDeniedException;
 
@@ -66,6 +67,19 @@ class CatalogGenericExceptionMapperTest {
     assertEquals(1, json.path("violationCount").asInt());
     assertEquals(member.toString(), json.at("/violations/0/memberId").asText());
     assertEquals("/subjectIri", json.at("/violations/0/violation/path").asText());
+  }
+
+  /** What the provider answered can name the account, so it stays in the log. */
+  @Test
+  void aFailedModelCallIsUnavailableAndDoesNotRepeatTheProvidersAnswer() {
+    final var response =
+        new CatalogGenericExceptionMapper()
+            .toResponse(new LLMCompletionException("API returned status 401: account acme-7"));
+
+    final var json = JsonUtils.valueToTree(response.getEntity());
+    assertEquals(503, response.getStatus());
+    assertEquals(
+        "The AI model gave no usable answer. Try again later.", json.path("message").asText());
   }
 
   @Test

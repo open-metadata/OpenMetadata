@@ -22,6 +22,7 @@ import { page, userEvent } from 'vitest/browser';
 import { SIDEBAR_COLLAPSED_STORAGE_KEY } from '../../../components/platform/ai-shell/Sidebar/appModeSidebar.constants';
 import { useActiveModuleStore } from '../../../components/platform/ai-shell/state/useActiveModule';
 import { DefaultAppMode } from '../../../generated/api/configuration/appConfiguration';
+import { serveNoContentDrafts } from '../fixtures/contentDrafts';
 import { makeArticle, servePages } from '../fixtures/knowledgePages';
 import { DATA_CONSUMER, servePersona } from '../fixtures/personas';
 import { ADMIN_USER } from '../fixtures/user';
@@ -96,6 +97,9 @@ const expectSub = async (state: 'expanded' | 'rail' | 'none') => {
 const serveContextCenter = () =>
   worker.use(
     http.get('/api/v1/users/:id', () => HttpResponse.json(ADMIN_USER)),
+    http.get('/api/v1/search/aggregate', () =>
+      HttpResponse.json({ aggregations: {} })
+    ),
     http.get('/api/v1/tags', () => HttpResponse.json(EMPTY_LIST)),
     http.get('/api/v1/contextCenter/pages/search/hierarchy', () =>
       HttpResponse.json(EMPTY_LIST)
@@ -336,6 +340,7 @@ describe('AI sidebar › Context Center sub-panel', suiteTimeout(120_000), () =>
 
   beforeEach(() => {
     pages = servePages([ARTICLE]);
+    serveNoContentDrafts();
     worker.use(
       http.get('/api/v1/contextCenter/drive/folders', () =>
         HttpResponse.json(EMPTY_LIST)
@@ -374,7 +379,7 @@ describe('AI sidebar › Context Center sub-panel', suiteTimeout(120_000), () =>
     await mount(detail);
 
     await expect
-      .element(page.getByTestId('article-detail-header'), {
+      .element(page.getByTestId('article-title'), {
         timeout: scaled(30_000),
       })
       .toBeVisible();
@@ -388,7 +393,7 @@ describe('AI sidebar › Context Center sub-panel', suiteTimeout(120_000), () =>
     );
     await userEvent.click(recent);
 
-    await arrivesAt(detail, 'article-detail-header');
+    await arrivesAt(detail, 'article-title');
 
     expect(pages.reads.length).toBeGreaterThan(reads);
   });

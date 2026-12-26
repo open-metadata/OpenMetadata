@@ -21,6 +21,7 @@ import {
   getTabCounts,
   getUsableSources,
   getVisibleTabs,
+  hasNarrowingFilters,
   splitHighlight,
 } from './GlobalSearch.utils';
 
@@ -368,5 +369,23 @@ describe('getContributedLabelKeys', () => {
     expect(
       getContributedLabelKeys({ isScoped: false }).actionHint
     ).toBeUndefined();
+  });
+});
+
+describe('hasNarrowingFilters', () => {
+  const none = { facets: {}, customPropertyFilter: '' };
+
+  it.each([
+    ['nothing', none, false],
+    ['a cleared facet', { ...none, facets: { owner: [] } }, false],
+    [
+      'a picked facet',
+      { ...none, facets: { owner: [{ key: 'ana', label: 'Ana' }] } },
+      true,
+    ],
+    ['a custom property', { ...none, customPropertyFilter: '{}' }, true],
+    ['a task status', { ...none, taskStatus: 'Open' }, true],
+  ])('with %s', (_, filters, expected) => {
+    expect(hasNarrowingFilters(filters)).toBe(expected);
   });
 });

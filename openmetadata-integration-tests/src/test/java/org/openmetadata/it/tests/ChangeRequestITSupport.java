@@ -66,7 +66,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.approval.ChangeRequestService;
 
 /** Shared fixtures for the change request integration tests. */
-final class ChangeRequestITSupport {
+public final class ChangeRequestITSupport {
   private ChangeRequestITSupport() {}
 
   // shortPrefix is deterministic per test; the sequence keeps several fixtures in one test
@@ -77,7 +77,7 @@ final class ChangeRequestITSupport {
 
   static final String PUBLISHED = "approved baseline description";
   static final String ORIGINAL_DN = "original display name";
-  static final String INCLUDE_DESCRIPTION = "\"description\"";
+  public static final String INCLUDE_DESCRIPTION = "\"description\"";
   static final String EXCLUDE_STATUS = "\"entityStatus\"";
   // Object-form filter whose JsonLogic is always TRUE -> the entity is excluded, nothing is held.
   static final String FILTER_EXCLUDES_ALL =
@@ -100,12 +100,12 @@ final class ChangeRequestITSupport {
     deployWorkflow(ns, Entity.GLOSSARY, include, exclude, filter);
   }
 
-  static void deployHookWorkflowFor(
+  public static void deployHookWorkflowFor(
       TestNamespace ns, String entityType, String include, String exclude, String filter) {
     deployWorkflow(ns, entityType, include, exclude, filter);
   }
 
-  static String filterScopedTo(String entityType, String fqn) {
+  public static String filterScopedTo(String entityType, String fqn) {
     String logic = "{\"!=\":[{\"var\":\"fullyQualifiedName\"},\"%s\"]}".formatted(fqn);
     return JsonUtils.pojoToJson(Map.of(entityType, logic));
   }
@@ -384,7 +384,7 @@ final class ChangeRequestITSupport {
         "limit", "100", "status", TaskEntityStatus.Open.value(), "aboutEntity", glossaryFqn);
   }
 
-  static Task awaitOpenApprovalTask(String glossaryFqn) {
+  public static Task awaitOpenApprovalTask(String glossaryFqn) {
     Map<String, String> filters = openTaskFilters(glossaryFqn);
     Awaitility.await("open approval task for " + glossaryFqn)
         .atMost(Duration.ofSeconds(120))
@@ -574,7 +574,7 @@ final class ChangeRequestITSupport {
     return ChangeRequestService.get(pending.get(0).getId());
   }
 
-  static void resolveAs(
+  public static void resolveAs(
       OpenMetadataClient client,
       Task task,
       String transition,

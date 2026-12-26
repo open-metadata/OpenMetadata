@@ -56,8 +56,11 @@ export function useContextCenterBadges(enabled: boolean): ContextCenterBadges {
   const { data: archive } = useQuery({
     queryKey: CONTEXT_CENTER_ARCHIVE_COUNT_QUERY_KEY,
     queryFn: () =>
-      listContextFiles({ limit: COUNT_LIMIT, include: Include.Deleted }).then(
-        (res) => res.paging.total
+      Promise.all([
+        listContextFiles({ limit: COUNT_LIMIT, include: Include.Deleted }),
+        getListKnowledgePages({ limit: COUNT_LIMIT, include: Include.Deleted }),
+      ]).then(
+        ([files, articles]) => files.paging.total + articles.paging.total
       ),
     enabled,
   });

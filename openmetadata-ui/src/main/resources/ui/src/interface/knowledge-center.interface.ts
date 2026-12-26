@@ -21,6 +21,7 @@ import { VotingDataProps } from './entity/vote.interface';
 export enum PageType {
   ARTICLE = 'Article',
   QUICK_LINK = 'QuickLink',
+  FOLDER = 'Folder',
 }
 
 export interface Article {
@@ -31,6 +32,9 @@ export interface Article {
 export interface QuickLink {
   url: string;
 }
+
+/** A folder page only holds other pages, so its payload is empty. */
+export type FolderPagePayload = Record<string, never>;
 
 export interface KnowledgePage {
   id: string;
@@ -50,8 +54,9 @@ export interface KnowledgePage {
   tags?: TagLabel[];
   domains?: EntityReference[];
   dataProducts?: EntityReference[];
+  certification?: Page['certification'];
   pageType: PageType;
-  page: Article | QuickLink;
+  page: Article | QuickLink | FolderPagePayload;
   relatedEntities?: EntityReference[];
   editors?: EntityReference[];
   parent?: EntityReference;
@@ -75,7 +80,16 @@ export type CreateKnowledgePage = Pick<
   | 'page'
   | 'relatedEntities'
   | 'parent'
->;
+> & {
+  /** Fully qualified names; a page under another one takes its domain instead. */
+  domains?: string[];
+};
+
+/** Where a new page goes: under a parent page, whose domain it then takes, or at the top in its own. */
+export interface PagePlacement {
+  parent?: EntityReference;
+  domains?: string[];
+}
 
 export type KnowledgePagePutResponse = {
   entity: KnowledgePage;

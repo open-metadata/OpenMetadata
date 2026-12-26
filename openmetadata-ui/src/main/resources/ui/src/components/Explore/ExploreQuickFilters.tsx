@@ -142,6 +142,7 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
   singleLine = false,
   maxVisibleFields,
   moreFilterItems = [],
+  renderTrigger,
 }) => {
   const location = useCustomLocation();
   const [options, setOptions] = useState<SearchDropdownOption[]>();
@@ -677,6 +678,7 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
         searchable={!(field.hideSearchBar ?? false)}
         selectedValues={selectedOptions.map((option) => option.key)}
         selectionMode={field.singleSelect ? 'single' : 'multiple'}
+        trigger={renderTrigger?.(label, selectedOptions)}
         triggerVariant="button"
         onChange={handleChange}
         onOpenChange={(open) => {
@@ -737,7 +739,9 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
   return (
     <div
       className={classNames(
-        'explore-quick-filters-container tw:flex tw:items-center tw:gap-2 tw:mt-1',
+        renderTrigger
+          ? 'tw:contents'
+          : 'explore-quick-filters-container tw:flex tw:items-center tw:gap-2 tw:mt-1',
         singleLine ? 'tw:flex-nowrap' : 'tw:flex-wrap'
       )}
       data-testid="explore-quick-filters"

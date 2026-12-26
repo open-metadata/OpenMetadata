@@ -1,0 +1,56 @@
+{
+  "$id": "https://open-metadata.org/schema/api/data/saveContentDraft.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SaveContentDraft",
+  "description": "Save the unpublished text of an entity.",
+  "javaType": "org.openmetadata.schema.api.data.SaveContentDraft",
+  "type": "object",
+  "definitions": {
+    "movedReview": {
+      "javaType": "org.openmetadata.schema.api.data.MovedInlineReview",
+      "type": "object",
+      "description": "Where the words of an open comment or suggestion are after an edit.",
+      "properties": {
+        "id": {
+          "description": "The comment or suggestion.",
+          "$ref": "../../type/basic.json#/definitions/uuid"
+        },
+        "anchor": {
+          "$ref": "../../entity/feed/inlineReview.json#/definitions/anchor"
+        }
+      },
+      "required": [
+        "id",
+        "anchor"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "content": {
+      "description": "The whole working text.",
+      "$ref": "../../type/basic.json#/definitions/markdown"
+    },
+    "revision": {
+      "description": "The state this text was edited from. Absent when nothing was drafted yet.",
+      "type": "string"
+    },
+    "base": {
+      "description": "The published text this text was edited from.",
+      "type": "string"
+    },
+    "movedReviews": {
+      "description": "Open comments and suggestions whose words changed with this edit.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/movedReview"
+      },
+      "default": []
+    }
+  },
+  "required": [
+    "content",
+    "base"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,23 @@
+{
+  "$id": "https://open-metadata.org/schema/api/feed/openReviewCount.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OpenReviewCount",
+  "description": "How many comments and suggestions of an entity still need a decision.",
+  "javaType": "org.openmetadata.schema.api.feed.OpenReviewCount",
+  "type": "object",
+  "properties": {
+    "entityId": {
+      "description": "The entity they are about.",
+      "$ref": "../../type/basic.json#/definitions/uuid"
+    },
+    "count": {
+      "description": "The number of open comments and suggestions.",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "entityId",
+    "count"
+  ],
+  "additionalProperties": false
+}

@@ -1283,7 +1283,7 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
             allRecords.size(),
             updated.getFullyQualifiedName());
         DomainMovePlan plan = planDomainMove(allRecords, origDomains, updatedDomains);
-        batchMigrateAssetDomains(plan, origDomains, updatedDomains);
+        List<DomainMove> domainMoves = batchMigrateAssetDomains(plan, origDomains, updatedDomains);
 
         if (searchRepository != null) {
           List<String> oldDomainFqns =
@@ -1302,6 +1302,10 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
                   .toList();
           searchRepository.propagateInheritedDomainsToChildren(assetRefs, updatedDomains);
         }
+        new ContainerDomains(daoCollection, searchRepository)
+            .moveContents(
+                domainMoves,
+                ChangeActor.recorded(updated.getUpdatedBy(), updated.getImpersonatedBy()));
       }
 
       // Moving the data product's domain re-homes its assets, which can strand any OTHER data
@@ -1463,7 +1467,7 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
       return domains.stream().map(EntityReference::getId).collect(Collectors.toSet());
     }
 
-    private void batchMigrateAssetDomains(
+    private List<DomainMove> batchMigrateAssetDomains(
         DomainMovePlan plan, List<EntityReference> oldDomains, List<EntityReference> newDomains) {
 
       Map<String, List<UUID>> assetsByType = new HashMap<>();
@@ -1504,6 +1508,7 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
       }
       LineageDomainRollups.move(inheritors.followedBy(inheritingWhenBare(domainMoves)));
       inheritors.recordDriftWhenOverCap();
+      ContainerDomains.mirrorInGraph(domainMoves);
 
       // Drop every cache layer for each migrated asset - the bundle cache stores domains as a
       // field and would otherwise serve stale data. invalidateCacheForReferencedEntity pulls the
@@ -1512,6 +1517,7 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
       for (CollectionDAO.EntityRelationshipRecord record : plan.moving()) {
         EntityRepository.invalidateCacheForReferencedEntity(record);
       }
+      return domainMoves;
     }
 
     /** Only the subdomains each re-homed asset actually holds; lineage follows its DomainMove. */
@@ -1865,6 +1871,13 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
    */
   void reconcileAssetsOfDeletedDomain(List<EntityReference> assets, ChangeActor actor) {
     detachConflictingDataProductsAfterDomainChange(assets, actor);
+  }
+
+  /** Detaches, while the domain rule is on, the data products the moved items no longer match. */
+  void detachDataProductsOutsideDomains(List<EntityReference> moved, ChangeActor actor) {
+    if (RuleEngine.getInstance().isOperationEnabled(DATA_PRODUCT_DOMAIN_MATCH_OPERATION)) {
+      detachConflictingDataProductsAfterDomainChange(moved, actor);
+    }
   }
 
   /** The data products an asset must drop to end up in {@code domainIds}, by {@link #conflicts}. */

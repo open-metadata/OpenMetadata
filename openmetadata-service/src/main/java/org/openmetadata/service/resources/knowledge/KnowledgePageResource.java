@@ -38,33 +38,46 @@ import jakarta.ws.rs.core.UriInfo;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.schema.api.VoteRequest;
 import org.openmetadata.schema.api.data.CreatePage;
 import org.openmetadata.schema.api.data.RestoreEntity;
+import org.openmetadata.schema.api.feed.CreateAccessRequest;
 import org.openmetadata.schema.entity.data.Page;
 import org.openmetadata.schema.entity.data.PageHierarchy;
 import org.openmetadata.schema.entity.data.PageType;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.authoring.AccessRequests;
+import org.openmetadata.service.authoring.ArticleMarkdownService;
 import org.openmetadata.service.context.center.MemoryExtractionState;
 import org.openmetadata.service.context.center.PageContextProcessingEngineHolder;
+import org.openmetadata.service.events.ChangeEventHandler;
 import org.openmetadata.service.jdbi3.DaoListFilter;
+import org.openmetadata.service.jdbi3.Filter;
 import org.openmetadata.service.jdbi3.KnowledgePageRepository;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.resources.Collection;
+import org.openmetadata.service.resources.ContainedEntityView;
 import org.openmetadata.service.resources.EntityResource;
+import org.openmetadata.service.resources.SingleReferenceField;
 import org.openmetadata.service.resources.context.MemoryExtractionAccess;
 import org.openmetadata.service.search.SearchListFilter;
 import org.openmetadata.service.search.SearchSortFilter;
@@ -85,6 +98,18 @@ import org.openmetadata.service.util.EntityUtil;
 @Consumes(MediaType.APPLICATION_JSON)
 @Collection(name = "contextCenterPages")
 public class KnowledgePageResource extends EntityResource<Page, KnowledgePageRepository> {
+  private static final SingleReferenceField<Page> PARENT =
+      new SingleReferenceField<>("parent", Page::getParent, Page::setParent);
+  private static final ReferenceListField<Page> RELATED_ENTITIES =
+      new ReferenceListField<>(
+          KnowledgePageRepository.RELATED_ENTITIES,
+          Page::getRelatedEntities,
+          Page::setRelatedEntities);
+
+  /** For callers that read a page past this resource. */
+  public static final ContainedEntityView<Page> VIEW =
+      new ContainedEntityView<>(Page.class, PARENT, RELATED_ENTITIES);
+
   public static final String INVALID_ENTITY_MSG =
       "Given Entity Type : %s does not support Knowledge Pages.";
   public static final Set<String> EXCLUDED_ENTITIES = Set.of(USER, BOT, TEST_SUITE, TEST_CASE);
@@ -93,10 +118,16 @@ public class KnowledgePageResource extends EntityResource<Page, KnowledgePageRep
       "owners,tags,followers,votes,page,parent,childrenCount,relatedEntities,relatedArticles,attachments,domains,dataProducts,extension";
   private static final String EXTRACTION_RESPONSE_FIELDS =
       Entity.FIELD_OWNERS + "," + MemoryExtractionState.NEVER_EXTRACTED;
+  private static final String MARKDOWN = "text/markdown";
+  private static final String MARKDOWN_FIELDS =
+      Entity.FIELD_OWNERS + "," + KnowledgePageRepository.RELATED_ENTITIES;
   private final KnowledgePageMapper mapper = new KnowledgePageMapper();
+  private final ArticleMarkdownService markdown;
+  private final AccessRequests accessRequests = new AccessRequests();
 
   public KnowledgePageResource(Authorizer authorizer, Limits limits) {
     super(KNOWLEDGE_PAGE_ENTITY, authorizer, limits);
+    this.markdown = new ArticleMarkdownService(viewPermissionFilter);
   }
 
   public static class PageList extends ResultList<Page> {
@@ -110,6 +141,28 @@ public class KnowledgePageResource extends EntityResource<Page, KnowledgePageRep
         "pageType,page,parent,children,relatedEntities,relatedArticles",
         MetadataOperation.VIEW_BASIC);
     return null;
+  }
+
+  @Override
+  protected List<ReferenceListField<Page>> viewFilteredReferenceFields() {
+    return List.of(RELATED_ENTITIES);
+  }
+
+  @Override
+  protected void retainViewableValues(
+      SecurityContext securityContext, EntityUtil.Fields fields, List<Page> entities) {
+    clearHiddenReference(securityContext, entities, PARENT);
+  }
+
+  @Override
+  protected Page viewableValues(SecurityContext securityContext, Page entity) {
+    return withoutHiddenReference(securityContext, entity, PARENT);
+  }
+
+  /** A stored version names its parent as a read of the page does. */
+  @Override
+  protected Optional<UnaryOperator<Page>> snapshotRedaction(SecurityContext securityContext) {
+    return withoutHiddenReferenceInSnapshots(securityContext, PARENT);
   }
 
   @Override
@@ -251,15 +304,22 @@ public class KnowledgePageResource extends EntityResource<Page, KnowledgePageRep
       }
       filter.addQueryParam("entityId", getUsersFromIdList(fromIds));
     }
-    if (knowledgePageType != null) {
-      filter.addQueryParam("pageType", knowledgePageType.value());
-    }
+    addPageTypeParam(filter, knowledgePageType);
 
     if (!CommonUtil.nullOrEmpty(tagFQN)) {
       filter.addQueryParam("tagFQN", tagFQN);
     }
     return super.listInternal(
         uriInfo, securityContext, fieldsParam, filter, limitParam, before, after);
+  }
+
+  /** Folders only group articles, so a list holds them only when it asks for them by type. */
+  private static void addPageTypeParam(Filter<?> filter, PageType pageType) {
+    if (pageType != null) {
+      filter.addQueryParam(Filter.PAGE_TYPE, pageType.value());
+    } else {
+      filter.addQueryParam(Filter.EXCLUDED_PAGE_TYPE, PageType.FOLDER.value());
+    }
   }
 
   private ResultList<Page> listKnowledgePagesFromSearch(
@@ -288,9 +348,7 @@ public class KnowledgePageResource extends EntityResource<Page, KnowledgePageRep
     if (entityId != null) {
       searchListFilter.addQueryParam("entityId", entityId.toString());
     }
-    if (knowledgePageType != null) {
-      searchListFilter.addQueryParam("pageType", knowledgePageType.value());
-    }
+    addPageTypeParam(searchListFilter, knowledgePageType);
     if (!CommonUtil.nullOrEmpty(tagFQN)) {
       searchListFilter.addQueryParam("tagFQN", tagFQN);
     }
@@ -434,13 +492,11 @@ public class KnowledgePageResource extends EntityResource<Page, KnowledgePageRep
         securityContext, getAuthRequestsForListOps(), AuthorizationLogic.ANY);
     SearchSortFilter sortFilter = buildHierarchySortFilter(sortBy, sortOrder);
     SubjectContext caller = DefaultAuthorizer.getSubjectContext(securityContext);
-    if (!CommonUtil.nullOrEmpty(activeFqn)) {
-      return repository.getHierarchyWithSearchForActivePage(
-          activeFqn, knowledgePageType, sortFilter, offset, limit, caller);
-    } else {
-      return repository.getHierarchyWithSearch(
-          parent, knowledgePageType, sortFilter, offset, limit, caller);
-    }
+    return CommonUtil.nullOrEmpty(activeFqn)
+        ? repository.getHierarchyWithSearch(
+            parent, knowledgePageType, sortFilter, offset, limit, caller)
+        : repository.getHierarchyWithSearchForActivePage(
+            activeFqn, knowledgePageType, sortFilter, offset, limit, caller);
   }
 
   private static SearchSortFilter buildHierarchySortFilter(String sortBy, String sortOrder) {
@@ -496,6 +552,34 @@ public class KnowledgePageResource extends EntityResource<Page, KnowledgePageRep
   }
 
   @GET
+  @Path("/{id}/markdown")
+  @Produces(MARKDOWN)
+  @Operation(
+      operationId = "getKnowledgePageMarkdown",
+      summary = "Get a Knowledge Page as Markdown",
+      description =
+          "The published text as agents read it, without drafts, comments or suggestions. A catalog "
+              + "item the caller may not view, or that was deleted, is given by id without its name.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "The page as Markdown",
+            content = @Content(mediaType = MARKDOWN)),
+        @ApiResponse(
+            responseCode = "404",
+            description = "KnowledgePage for instance {id} is not found")
+      })
+  public String getKnowledgePageMarkdown(
+      @Context UriInfo uriInfo,
+      @Context SecurityContext securityContext,
+      @Parameter(description = "KnowledgePage Id", schema = @Schema(type = "UUID")) @PathParam("id")
+          UUID id) {
+    Page page =
+        getInternal(uriInfo, securityContext, id, MARKDOWN_FIELDS, Include.NON_DELETED, null);
+    return markdown.write(securityContext, page);
+  }
+
+  @GET
   @Path("/name/{fqn}")
   @Operation(
       operationId = "getKnowledgePageFqn",
@@ -542,6 +626,30 @@ public class KnowledgePageResource extends EntityResource<Page, KnowledgePageRep
           @QueryParam("includeRelations")
           String includeRelations) {
     return getByNameInternal(uriInfo, securityContext, fqn, fieldsParam, include, includeRelations);
+  }
+
+  @POST
+  @Path("/name/{fqn}/accessRequests")
+  @Operation(
+      operationId = "requestKnowledgePageAccess",
+      summary = "Ask for access to a KnowledgePage",
+      description =
+          "Asks the owners, or the domain's owners when it has none. The answer is the same when "
+              + "there is no such page, so it never confirms that one exists.",
+      responses = {@ApiResponse(responseCode = "202", description = "The request was taken")})
+  public Response requestAccess(
+      @Context SecurityContext securityContext,
+      @Parameter(
+              description = "Fully qualified name of the KnowledgePage",
+              schema = @Schema(type = "string"))
+          @PathParam("fqn")
+          String fqn,
+      @Valid CreateAccessRequest request) {
+    EntityReference asker =
+        Entity.getEntityReferenceByName(
+            USER, securityContext.getUserPrincipal().getName(), Include.NON_DELETED);
+    accessRequests.send(KNOWLEDGE_PAGE_ENTITY, fqn, asker, request.getReason());
+    return Response.accepted().build();
   }
 
   @GET
@@ -784,9 +892,12 @@ public class KnowledgePageResource extends EntityResource<Page, KnowledgePageRep
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.EDIT_ALL);
     authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
-    return repository
-        .addKnowledgePageUsage(uriInfo, securityContext.getUserPrincipal().getName(), id, entityIds)
-        .toResponse();
+    return usageResponse(
+        securityContext,
+        repository
+            .addKnowledgePageUsage(
+                uriInfo, securityContext.getUserPrincipal().getName(), id, entityIds)
+            .toResponse());
   }
 
   @DELETE
@@ -814,10 +925,45 @@ public class KnowledgePageResource extends EntityResource<Page, KnowledgePageRep
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.EDIT_ALL);
     authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
-    return repository
-        .removeKnowledgePageUsedIn(
-            uriInfo, securityContext.getUserPrincipal().getName(), id, entityIds)
-        .toResponse();
+    return usageResponse(
+        securityContext,
+        repository
+            .removeKnowledgePageUsedIn(
+                uriInfo, securityContext.getUserPrincipal().getName(), id, entityIds)
+            .toResponse());
+  }
+
+  /** The change names the linked assets before and after, and the caller may not view them all. */
+  private Response usageResponse(SecurityContext securityContext, Response written) {
+    ChangeEvent event = (ChangeEvent) written.getEntity();
+    FieldChange change = event.getChangeDescription().getFieldsUpdated().getFirst();
+    List<EntityReference> before = referencesOf(change.getOldValue());
+    List<EntityReference> after = referencesOf(change.getNewValue());
+    Set<UUID> hidden =
+        viewPermissionFilter.hiddenIds(
+            securityContext, Stream.concat(before.stream(), after.stream()).toList());
+    FieldChange shownChange =
+        new FieldChange()
+            .withName(change.getName())
+            .withOldValue(without(hidden, before))
+            .withNewValue(without(hidden, after));
+    ChangeEvent shown =
+        ChangeEventHandler.copyChangeEvent(event)
+            .withEntity(
+                VIEW.visibleTo(securityContext, viewPermissionFilter, (Page) event.getEntity()))
+            .withChangeDescription(
+                new ChangeDescription()
+                    .withPreviousVersion(event.getPreviousVersion())
+                    .withFieldsUpdated(List.of(shownChange)));
+    return showing(written, shown);
+  }
+
+  private static List<EntityReference> referencesOf(Object value) {
+    return value == null ? List.of() : JsonUtils.convertObjects(value, EntityReference.class);
+  }
+
+  private static List<EntityReference> without(Set<UUID> hidden, List<EntityReference> references) {
+    return references.stream().filter(reference -> !hidden.contains(reference.getId())).toList();
   }
 
   @POST
@@ -860,10 +1006,13 @@ public class KnowledgePageResource extends EntityResource<Page, KnowledgePageRep
         getInternal(uriInfo, securityContext, id, Entity.FIELD_OWNERS, Include.NON_DELETED),
         securityContext);
     PageContextProcessingEngineHolder.get().requestExtraction(id);
+    EntityUtil.Fields fields = getFields(EXTRACTION_RESPONSE_FIELDS);
     return addHref(
         uriInfo,
-        repository.get(
-            uriInfo, id, getFields(EXTRACTION_RESPONSE_FIELDS), Include.NON_DELETED, false));
+        retainViewableReferences(
+            securityContext,
+            fields,
+            repository.get(uriInfo, id, fields, Include.NON_DELETED, false)));
   }
 
   @PUT
@@ -903,15 +1052,22 @@ public class KnowledgePageResource extends EntityResource<Page, KnowledgePageRep
   public Response delete(
       @Context UriInfo uriInfo,
       @Context SecurityContext securityContext,
-      @Parameter(description = "Id of the Knowledge Page", schema = @Schema(type = "UUID"))
-          @PathParam("id")
-          UUID id,
       @Parameter(
               description = "Recursively delete this entity and it's children. (Default `false`)")
           @QueryParam("recursive")
           @DefaultValue("false")
-          boolean recursive) {
-    return delete(uriInfo, securityContext, id, recursive, true);
+          boolean recursive,
+      @Parameter(
+              description =
+                  "Delete the page for good. (Default `true`) When `false`, the page and everything "
+                      + "under it move to the archive, from where they can be restored.")
+          @QueryParam("hardDelete")
+          @DefaultValue("true")
+          boolean hardDelete,
+      @Parameter(description = "Id of the Knowledge Page", schema = @Schema(type = "UUID"))
+          @PathParam("id")
+          UUID id) {
+    return delete(uriInfo, securityContext, id, recursive, hardDelete);
   }
 
   @DELETE
@@ -929,15 +1085,22 @@ public class KnowledgePageResource extends EntityResource<Page, KnowledgePageRep
   public Response deleteByIdAsync(
       @Context UriInfo uriInfo,
       @Context SecurityContext securityContext,
-      @Parameter(description = "Id of the Knowledge Page", schema = @Schema(type = "UUID"))
-          @PathParam("id")
-          UUID id,
       @Parameter(
               description = "Recursively delete this entity and it's children. (Default `false`)")
           @QueryParam("recursive")
           @DefaultValue("false")
-          boolean recursive) {
-    return deleteByIdAsync(uriInfo, securityContext, id, recursive, true);
+          boolean recursive,
+      @Parameter(
+              description =
+                  "Delete the page for good. (Default `true`) When `false`, the page and everything "
+                      + "under it move to the archive, from where they can be restored.")
+          @QueryParam("hardDelete")
+          @DefaultValue("true")
+          boolean hardDelete,
+      @Parameter(description = "Id of the Knowledge Page", schema = @Schema(type = "UUID"))
+          @PathParam("id")
+          UUID id) {
+    return deleteByIdAsync(uriInfo, securityContext, id, recursive, hardDelete);
   }
 
   @DELETE
@@ -956,16 +1119,23 @@ public class KnowledgePageResource extends EntityResource<Page, KnowledgePageRep
       @Context UriInfo uriInfo,
       @Context SecurityContext securityContext,
       @Parameter(
-              description = "Fully qualified name of the Knowledge Page",
-              schema = @Schema(type = "string"))
-          @PathParam("fqn")
-          String fqn,
-      @Parameter(
               description = "Recursively delete this entity and it's children. (Default `false`)")
           @QueryParam("recursive")
           @DefaultValue("false")
-          boolean recursive) {
-    return deleteByName(uriInfo, securityContext, fqn, recursive, true);
+          boolean recursive,
+      @Parameter(
+              description =
+                  "Delete the page for good. (Default `true`) When `false`, the page and everything "
+                      + "under it move to the archive, from where they can be restored.")
+          @QueryParam("hardDelete")
+          @DefaultValue("true")
+          boolean hardDelete,
+      @Parameter(
+              description = "Fully qualified name of the Knowledge Page",
+              schema = @Schema(type = "string"))
+          @PathParam("fqn")
+          String fqn) {
+    return deleteByName(uriInfo, securityContext, fqn, recursive, hardDelete);
   }
 
   private String getUsersFromIdList(List<String> fromIds) {

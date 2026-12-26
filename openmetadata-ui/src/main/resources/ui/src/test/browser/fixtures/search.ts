@@ -102,28 +102,64 @@ const matchesBool = (
   );
 };
 
+const matchesText = (
+  doc: unknown,
+  clause: Record<string, unknown>,
+  isPrefix: boolean
+): boolean =>
+  Object.entries(clause).every(([field, value]) => {
+    const wanted = String(value).toLowerCase();
+
+    return valuesAt(doc, field)
+      .map((held) => held.toLowerCase())
+      .some((held) => (isPrefix ? held.startsWith(wanted) : held === wanted));
+  });
+
+/** The clause inside a `nested` one; the documents here hold their objects as they are. */
+const unnested = (clause: unknown): unknown =>
+  (Object(clause) as { nested?: { query: unknown } }).nested?.query ?? clause;
+
+/** A `terms` clause as the `bool` of `term` clauses it stands for; any other clause as it is. */
+const termsAsTerm = (clause: unknown): unknown => {
+  const { terms } = Object(clause) as { terms?: Record<string, string[]> };
+
+  return terms
+    ? {
+        bool: {
+          must: Object.entries(terms).map(([field, values]) => ({
+            bool: {
+              should: values.map((value) => ({ term: { [field]: value } })),
+            },
+          })),
+        },
+      }
+    : clause;
+};
+
 /**
  * Whether `doc` matches a query clause of the shapes Explore sends: `bool`
- * (must / should / must_not), `term`, `wildcard`, `exists` and `ids`. Terms
- * and wildcards compare case-insensitively, as the index's lowercase keyword
- * normalizer does. No
- * clause matches everything; any other shape throws, so a test never passes
- * on a filter this matcher cannot read.
+ * (must / should / must_not), `term`, `terms`, `match` (on keyword and boolean fields,
+ * where it is a `term`), `prefix`, `wildcard`, `exists`, `ids` and `nested`
+ * (around one of them). Terms,
+ * prefixes and wildcards compare case-insensitively, as the index's lowercase
+ * keyword normalizer does. No clause matches everything; any other shape
+ * throws, so a test never passes on a filter this matcher cannot read.
  */
 export const matchesClause = (doc: unknown, clause: unknown): boolean => {
-  const { term, wildcard, exists, ids, bool } = (clause ?? {}) as {
+  const { term, match, prefix, wildcard, exists, ids, bool } = Object(
+    termsAsTerm(unnested(clause))
+  ) as {
     term?: Record<string, unknown>;
+    match?: Record<string, unknown>;
+    prefix?: Record<string, string>;
     wildcard?: Record<string, string | { value: string }>;
     exists?: { field: string };
     ids?: { values: string[] };
     bool?: BoolClause;
   };
-  if (term) {
-    return Object.entries(term).every(([field, value]) =>
-      valuesAt(doc, field).some(
-        (held) => held.toLowerCase() === String(value).toLowerCase()
-      )
-    );
+  const textClause = term ?? match ?? prefix;
+  if (textClause) {
+    return matchesText(doc, textClause, Boolean(prefix));
   }
   if (wildcard) {
     return Object.entries(wildcard).every(([field, pattern]) => {

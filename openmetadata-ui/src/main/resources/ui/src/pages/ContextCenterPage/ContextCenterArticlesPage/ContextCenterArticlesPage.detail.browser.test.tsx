@@ -30,9 +30,11 @@ import {
   servePickers,
   setSelected,
 } from '../../../test/browser/entity-matrix/entityMatrix';
+import { serveNoContentDrafts } from '../../../test/browser/fixtures/contentDrafts';
 import { DATA_PRODUCTS, DOMAINS } from '../../../test/browser/fixtures/domains';
 import {
   makeArticle,
+  makeFolderPage,
   PagesServer,
   servePages,
 } from '../../../test/browser/fixtures/knowledgePages';
@@ -452,9 +454,16 @@ describe(
     const article = makeArticle(1);
     const detail = `/context-center/articles/${article.fullyQualifiedName}`;
 
-    const openAiArticle = async () => {
+    beforeEach(() => {
+      useArticleDraftStore.setState({ drafts: {} });
+    });
+
+    const aiTitle = () => page.getByTestId('article-title');
+
+    const openAiArticle = async (url = detail, ready = aiTitle()) => {
       serveShellChrome();
       const server = serve([article]);
+      serveNoContentDrafts();
       // The sub-nav's counts, and the dashboard the breadcrumb leads to.
       worker.use(
         http.get('/api/v1/contextCenter/drive/files', () =>
@@ -465,11 +474,9 @@ describe(
         )
       );
 
-      await renderAiApp(detail, ADMIN.user);
+      await renderAiApp(url, ADMIN.user);
 
-      await expect
-        .element(title(), { timeout: scaled(60_000) })
-        .toHaveValue(article.displayName ?? '');
+      await expect.element(ready, { timeout: scaled(60_000) }).toBeVisible();
       await expect.element(page.getByTestId('ask-sidebar')).toBeVisible();
 
       await networkIdle();
@@ -477,60 +484,151 @@ describe(
       return server;
     };
 
-    const openVersion = async () => {
-      await userEvent.click(header().getByTestId('version-btn'));
-      await arrivesAt(`${detail}/versions/${article.version}`);
-
-      await expect
-        .element(page.getByTestId('article-version-header'))
-        .toBeVisible();
-    };
-
-    test('the activity tab keeps the article URL in the shell', async () => {
+    test('the menu lists the article instead of an article column and follows its title', async () => {
       await openAiArticle();
 
-      await userEvent.click(header().getByRole('tab', { name: /activity/i }));
+      await expect
+        .element(page.getByTestId(`menu-page-${article.displayName}`))
+        .toBeVisible();
+      expect(
+        page.getByTestId('knowledge-pages-hierarchy').elements()
+      ).toHaveLength(0);
+
+      await userEvent.fill(aiTitle(), 'Renamed article');
+
+      await expect
+        .element(page.getByTestId('menu-page-Renamed article'))
+        .toBeVisible();
+    });
+
+    const createFromMenu = async () => {
+      const server = await openAiArticle();
+      const parent = `menu-page-${article.displayName}`;
+      await userEvent.hover(page.getByTestId(parent));
+      await userEvent.click(page.getByTestId(`${parent}-add`));
+
+      await expect.poll(() => server.creates.length).toBe(1);
+      await expect.element(aiTitle()).toHaveValue('');
+      await expect
+        .element(page.getByTestId('menu-page-Untitled'))
+        .toBeVisible();
+
+      await networkIdle();
+
+      return server;
+    };
+    const leave = () =>
+      userEvent.click(
+        page
+          .getByTestId(`menu-page-${article.displayName}`)
+          .getByText(article.displayName ?? '')
+      );
+
+    test('a new article left without a title or text is removed', async () => {
+      const server = await createFromMenu();
+      await leave();
+
+      await expect.poll(() => server.deletes.length).toBe(1);
+      await expect.element(aiTitle()).toHaveValue(article.displayName ?? '');
+      await expect
+        .element(page.getByTestId('menu-page-Untitled'))
+        .not.toBeInTheDocument();
+
+      await networkIdle();
+    });
+
+    test('a new article left right after typing a title is kept', async () => {
+      const server = await createFromMenu();
+      const isSaved = () =>
+        server.patches.some(({ ops }) =>
+          ops.some((op) => 'value' in op && op.value === 'Kept')
+        );
+      await userEvent.fill(aiTitle(), 'Kept');
+      await leave();
+
+      await expect.poll(isSaved, AUTOSAVE_WAIT).toBe(true);
+      await expect.element(aiTitle()).toHaveValue(article.displayName ?? '');
+
+      await networkIdle();
+
+      expect(server.deletes).toHaveLength(0);
+    });
+
+    test('a folder opened by its own address shows the list of what it holds', async () => {
+      const folder = makeFolderPage(1, { displayName: 'Policies' });
+      serveShellChrome();
+      serve([
+        folder,
+        makeArticle(1, {
+          displayName: 'Credit risk',
+          fullyQualifiedName: `${folder.fullyQualifiedName}.credit_risk`,
+          parent: {
+            id: folder.id,
+            type: 'page',
+            displayName: 'Policies',
+            fullyQualifiedName: folder.fullyQualifiedName,
+          },
+        }),
+        makeArticle(2, { displayName: 'Elsewhere' }),
+      ]);
+      worker.use(
+        http.get('/api/v1/contextCenter/drive/:kind', () =>
+          HttpResponse.json(EMPTY_LIST)
+        )
+      );
+      await renderAiApp(
+        `/context-center/articles/${folder.fullyQualifiedName}`,
+        ADMIN.user
+      );
+      const listing = page.getByTestId('knowledge-page-listing');
+
+      await expect
+        .element(listing.getByText('Credit risk'), { timeout: scaled(60_000) })
+        .toBeVisible();
+      expect(listing.getByText('Elsewhere').elements()).toHaveLength(0);
+      expect(currentUrl()).toBe(
+        `/context-center/articles?folder=${folder.fullyQualifiedName}`
+      );
+
+      await networkIdle();
+    });
+
+    test('a notification link to the activity tab still opens it in the shell', async () => {
+      await openAiArticle(`${detail}/activity_feed`, header());
 
       await arrivesAt(`${detail}/activity_feed`);
 
       await expect.element(page.getByTestId('ask-sidebar')).toBeVisible();
     });
 
-    test('the version button opens the version page', async () => {
-      await openAiArticle();
-
-      await openVersion();
-
-      await expect.element(page.getByTestId('ask-sidebar')).toBeVisible();
-    });
-
     test('closing the version timeline returns to the article', async () => {
-      const server = await openAiArticle();
-
-      await openVersion();
+      const server = await openAiArticle(
+        `${detail}/versions/${article.version}`,
+        page.getByTestId('article-version-header')
+      );
       const reads = server.reads.length;
       await userEvent.click(page.getByTestId('version-history-close'));
 
       await arrivesAt(detail);
 
-      await expect.element(header()).toBeVisible();
+      await expect.element(aiTitle()).toHaveValue(article.displayName ?? '');
       await expect.element(page.getByTestId('ask-sidebar')).toBeVisible();
       await expect.poll(() => server.reads.length).toBeGreaterThan(reads);
     });
 
-    test('the Context Center breadcrumb leads back to the dashboard', async () => {
+    test('the breadcrumb leads back to the articles list', async () => {
       await openAiArticle();
 
       await userEvent.click(
-        header().getByTestId('breadcrumb').getByRole('link', {
-          name: 'Context Center',
-        })
+        page
+          .getByTestId('article-header')
+          .getByRole('link', { name: 'Articles' })
       );
 
-      await arrivesAt('/context-center/overview');
+      await arrivesAt(/^\/context-center\/articles$/);
 
       await expect
-        .element(page.getByTestId('context-center-dashboard-page'))
+        .element(page.getByTestId('knowledge-page-listing'))
         .toBeVisible();
     });
   }

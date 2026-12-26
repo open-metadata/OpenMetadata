@@ -136,11 +136,16 @@ public class PageContextProcessingEngine extends ContextProcessingEngine {
     return queued.get();
   }
 
+  /** Whether the page waits for a run that has not ended. */
+  public static boolean isInFlight(Page page) {
+    return IN_FLIGHT.contains(page.getProcessingStatus());
+  }
+
   private static Page requireRequestable(Page page) {
     if (page == null) {
       throw ExtractionRequests.changedWhileRequested();
     }
-    if (IN_FLIGHT.contains(page.getProcessingStatus())) {
+    if (isInFlight(page)) {
       throw ExtractionRequests.alreadyRequested();
     }
     if (!isRequestable(page)) {

@@ -143,3 +143,30 @@ COMMENT ON TABLE ai_registry_skill_entity IS 'AI Registry Skill entities';
 -- ADR:2026-12-22-team-membership-graph-writes-have-their-own-lane
 ALTER TABLE rdf_live_write_queue ADD COLUMN IF NOT EXISTS lane SMALLINT;
 CREATE INDEX IF NOT EXISTS idx_rdf_live_write_queue_lane ON rdf_live_write_queue (lane, id);
+
+-- Unpublished text of an entity, one row each. The entity keeps its published text until the draft
+-- is published, so readers, search and agents never see a draft. `revision` changes with every save.
+-- ADR:2026-12-24-article-text-is-drafted-and-reviewed-beside-the-article
+CREATE TABLE IF NOT EXISTS content_draft (
+  entityId VARCHAR(36) NOT NULL,
+  entityType VARCHAR(256) NOT NULL,
+  revision VARCHAR(36) NOT NULL,
+  json JSONB NOT NULL,
+  PRIMARY KEY (entityId)
+);
+
+-- Comments on, and suggested changes to, the text of an entity. They are kept beside the text and
+-- not inside it, so an open suggestion never changes what is published.
+-- ADR:2026-12-24-article-text-is-drafted-and-reviewed-beside-the-article
+CREATE TABLE IF NOT EXISTS inline_review (
+  id VARCHAR(36) NOT NULL,
+  entityId VARCHAR(36) NOT NULL,
+  entityType VARCHAR(256) NOT NULL,
+  status VARCHAR(16) NOT NULL,
+  createdAt BIGINT NOT NULL,
+  json JSONB NOT NULL,
+  PRIMARY KEY (id)
+);
+
+CREATE INDEX IF NOT EXISTS inline_review_entity_index
+  ON inline_review (entityId, status, createdAt);

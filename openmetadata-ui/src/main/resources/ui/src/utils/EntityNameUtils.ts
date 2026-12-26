@@ -153,6 +153,11 @@ export const getEntityNameLabel = (entityName?: string) => {
     spreadsheet: t('label.spreadsheet'),
     worksheet: t('label.worksheet'),
     tableColumn: t('label.column'),
+    aiApplication: t('label.ai-application'),
+    aiSkill: t('label.ai-skill'),
+    llmModel: t('label.llm-model'),
+    mcpServer: t('label.mcp-server'),
+    promptTemplate: t('label.prompt-template'),
   };
 
   return (

@@ -19,6 +19,7 @@ import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.DefaultValue;
 import jakarta.ws.rs.GET;
+import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.PATCH;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.PUT;
@@ -56,6 +57,7 @@ import org.glassfish.jersey.media.multipart.FormDataContentDisposition;
 import org.glassfish.jersey.media.multipart.FormDataParam;
 import org.openmetadata.schema.api.data.ContextFilePassages;
 import org.openmetadata.schema.api.data.CreateContextFile;
+import org.openmetadata.schema.api.data.ImportedArticle;
 import org.openmetadata.schema.api.data.MoveContextFileRequest;
 import org.openmetadata.schema.api.data.RestoreEntity;
 import org.openmetadata.schema.attachments.Asset;
@@ -78,6 +80,7 @@ import org.openmetadata.service.attachments.AssetService;
 import org.openmetadata.service.attachments.AssetServiceFactory;
 import org.openmetadata.service.attachments.AzureAssetService;
 import org.openmetadata.service.attachments.S3AssetService;
+import org.openmetadata.service.authoring.WordDocument;
 import org.openmetadata.service.context.center.ContextFilePassageService;
 import org.openmetadata.service.context.center.ContextFileProcessingService;
 import org.openmetadata.service.context.center.MemoryExtractionState;
@@ -89,7 +92,9 @@ import org.openmetadata.service.jdbi3.EntityTimeSeriesDAO.OrderBy;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.resources.Collection;
+import org.openmetadata.service.resources.ContainedEntityView;
 import org.openmetadata.service.resources.EntityResource;
+import org.openmetadata.service.resources.SingleReferenceField;
 import org.openmetadata.service.resources.context.ContextMemoryResource;
 import org.openmetadata.service.resources.context.MemoryExtractionAccess;
 import org.openmetadata.service.security.AuthorizationException;
@@ -112,6 +117,16 @@ import org.openmetadata.service.util.RestUtil;
 @Collection(name = "contextCenterDriveFiles")
 @Slf4j
 public class ContextFileResource extends EntityResource<ContextFile, ContextFileRepository> {
+  private static final SingleReferenceField<ContextFile> FOLDER =
+      new SingleReferenceField<>("folder", ContextFile::getFolder, ContextFile::setFolder);
+  private static final ReferenceListField<ContextFile> RELATED_ENTITIES =
+      new ReferenceListField<>(
+          FIELD_RELATED_ENTITIES, ContextFile::getRelatedEntities, ContextFile::setRelatedEntities);
+
+  /** For callers that read a file past this resource. */
+  public static final ContainedEntityView<ContextFile> VIEW =
+      new ContainedEntityView<>(ContextFile.class, FOLDER, RELATED_ENTITIES);
+
   public static final String COLLECTION_PATH = "v1/contextCenter/drive/files/";
 
   /**
@@ -184,11 +199,18 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
 
   @Override
   protected List<ReferenceListField<ContextFile>> viewFilteredReferenceFields() {
-    return List.of(
-        new ReferenceListField<>(
-            FIELD_RELATED_ENTITIES,
-            ContextFile::getRelatedEntities,
-            ContextFile::setRelatedEntities));
+    return List.of(RELATED_ENTITIES);
+  }
+
+  @Override
+  protected void retainViewableValues(
+      SecurityContext securityContext, Fields fields, List<ContextFile> entities) {
+    clearHiddenReference(securityContext, entities, FOLDER);
+  }
+
+  @Override
+  protected ContextFile viewableValues(SecurityContext securityContext, ContextFile entity) {
+    return withoutHiddenReference(securityContext, entity, FOLDER);
   }
 
   @Override
@@ -410,6 +432,39 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
   }
 
   @GET
+  @Path("/{id}/text")
+  @Produces(MediaType.TEXT_PLAIN)
+  @Operation(operationId = "readDriveFileText", summary = "Read the text agents use from a file")
+  public String readText(
+      @Context UriInfo uriInfo,
+      @Context SecurityContext securityContext,
+      @PathParam("id") UUID id) {
+    final ContextFile file = visibleFile(uriInfo, securityContext, id, Include.NON_DELETED);
+    return passageService.readText(file, securityContext);
+  }
+
+  @GET
+  @Path("/{id}/wordDocument")
+  @Operation(
+      operationId = "readDriveWordDocument",
+      summary = "Read a Word file's words and structure, to preview it",
+      description = "Keeps headings, lists, tables, links and emphasis, and leaves pictures out.")
+  public ImportedArticle readWordDocument(
+      @Context UriInfo uriInfo,
+      @Context SecurityContext securityContext,
+      @PathParam("id") UUID id,
+      @QueryParam("include") @DefaultValue("non-deleted") Include include)
+      throws IOException {
+    final Asset asset = resolveAsset(visibleFile(uriInfo, securityContext, id, include));
+    if (asset == null) {
+      throw new NotFoundException("No current content found for this file");
+    }
+    try (InputStream content = repository.readAsset(asset).join()) {
+      return WordDocument.read(content);
+    }
+  }
+
+  @GET
   @Path("/{id}/passages")
   @Operation(operationId = "searchDriveFilePassages", summary = "Search a file's extracted text")
   public ContextFilePassages searchPassages(
@@ -578,6 +633,7 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
       file.setOwners(
           List.of(Entity.getEntityReferenceByName(Entity.USER, user, Include.NON_DELETED)));
     }
+    authorizeCreate(securityContext, file);
     // prepareInternal validates the name (incl. archived namesakes) before we stream to storage,
     // so a duplicate upload fails fast without a wasted object-store write.
     repository.prepareInternal(file, false);
@@ -607,7 +663,7 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
         repository.getAssetRepository().create(asset);
         assetPersisted = true;
 
-        Response createResponse = create(uriInfo, securityContext, file);
+        Response createResponse = createAuthorized(uriInfo, securityContext, file);
         createdFile = (ContextFile) createResponse.getEntity();
 
         repository
@@ -970,7 +1026,9 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
     EntityReference newFolder = moveRequest == null ? null : moveRequest.getFolder();
     ContextFile moved =
         repository.moveContextFile(id, newFolder, securityContext.getUserPrincipal().getName());
-    return Response.ok(addHref(uriInfo, moved)).build();
+    return Response.ok(
+            VIEW.visibleTo(securityContext, viewPermissionFilter, addHref(uriInfo, moved)))
+        .build();
   }
 
   @POST

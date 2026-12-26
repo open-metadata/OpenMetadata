@@ -1,0 +1,25 @@
+{
+  "$id": "https://open-metadata.org/schema/api/feed/inlineReviewDecision.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "InlineReviewDecision",
+  "description": "Comments and suggestions after a decision, with the text it left.",
+  "javaType": "org.openmetadata.schema.api.feed.InlineReviewDecision",
+  "type": "object",
+  "properties": {
+    "reviews": {
+      "description": "The decided comments and suggestions.",
+      "type": "array",
+      "items": {
+        "$ref": "../../entity/feed/inlineReview.json"
+      }
+    },
+    "draft": {
+      "description": "The saved text, when the decision changed it.",
+      "$ref": "../../type/contentDraft.json"
+    }
+  },
+  "required": [
+    "reviews"
+  ],
+  "additionalProperties": false
+}

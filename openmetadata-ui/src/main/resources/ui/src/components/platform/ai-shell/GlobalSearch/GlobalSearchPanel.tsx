@@ -70,7 +70,7 @@ import {
   getTotalCount,
   getVisibleTabs,
   GlobalSearchKeyAction,
-  hasFacetSelection,
+  hasNarrowingFilters,
 } from './GlobalSearch.utils';
 import GlobalSearchFilterBar from './GlobalSearchFilterBar';
 import GlobalSearchFooter from './GlobalSearchFooter';
@@ -157,7 +157,9 @@ const GlobalSearchPanel = () => {
     isActive: isNlqActive,
     toggle: toggleNlqStore,
   } = useGlobalSearchNlq(isScoped);
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(
+    () => useGlobalSearchStore.getState().initialQuery
+  );
   const [filter, setFilter] = useState<GlobalSearchFilter>(entry);
   const [facets, setFacets] = useState<GlobalSearchFacetSelection>({});
   const [customPropertyFilter, setCustomPropertyFilter] = useState('');
@@ -211,29 +213,23 @@ const GlobalSearchPanel = () => {
     [sourceFor, results, t]
   );
 
+  const hasOwnFilters = hasNarrowingFilters({
+    facets,
+    customPropertyFilter,
+    taskStatus,
+    taskType,
+  });
+
   // A type with no hits leaves the bar, so fall back to All rather than
   // strand the user on a tab they can no longer see. A zero the user's own
   // filters caused keeps the tab, so they can see and undo the selection.
   useEffect(() => {
-    const hasOwnFilters =
-      hasFacetSelection(facets) ||
-      Boolean(customPropertyFilter || taskStatus || taskType);
     const isTypeEmpty = filter !== 'all' && !results[filter]?.count;
     const isStranded = trimmed && !isLoading && !hasOwnFilters && isTypeEmpty;
     if (isStranded && !isScoped) {
       setFilter('all');
     }
-  }, [
-    trimmed,
-    isLoading,
-    isScoped,
-    filter,
-    facets,
-    customPropertyFilter,
-    taskStatus,
-    taskType,
-    results,
-  ]);
+  }, [trimmed, isLoading, isScoped, filter, hasOwnFilters, results]);
 
   const changeFilter = useCallback((next: GlobalSearchFilter) => {
     setFilter(next);
@@ -598,12 +594,13 @@ const GlobalSearchPanel = () => {
                 emptyHintKey={labelKeys.emptyHint}
                 hasError={hasError}
                 isEmpty={view.isEmpty}
+                isFiltered={hasOwnFilters}
                 isFirstLoad={isListLoading || isCounting}
                 isScoped={isScoped}
                 items={items}
                 previewId={previewId}
                 query={trimmed}
-                scopeLabel={scopedCategory ? labelFor(scopedCategory) : ''}
+                scopeLabel={filter === 'all' ? '' : labelFor(filter)}
                 sortControl={
                   <ExploreSortDropdown
                     fieldList={sortFields}
@@ -612,6 +609,7 @@ const GlobalSearchPanel = () => {
                     onChange={changeSort}
                   />
                 }
+                onClearFilters={() => changeFilter(filter)}
                 onHover={setHighlight}
                 onRetry={() => setRetryKey((key) => key + 1)}
                 onSearchEverywhere={searchEverything}

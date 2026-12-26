@@ -2,6 +2,7 @@ package org.openmetadata.service.security;
 
 import jakarta.ws.rs.core.SecurityContext;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -108,6 +109,13 @@ public class ViewPermissionFilter {
         DefaultAuthorizer.getSubjectContext(securityContext),
         requestCheck(securityContext, MetadataOperation.VIEW_BASIC),
         references);
+  }
+
+  /** Whether the caller could be refused a view of one entity of {@code types} and not another. */
+  public static boolean mayHide(SecurityContext securityContext, Collection<String> types) {
+    SubjectContext subject = DefaultAuthorizer.getSubjectContext(securityContext);
+    return types.stream()
+        .anyMatch(type -> RowDecisionGate.mayDiffer(subject, type, VIEW_BASIC_ONLY));
   }
 
   /**
