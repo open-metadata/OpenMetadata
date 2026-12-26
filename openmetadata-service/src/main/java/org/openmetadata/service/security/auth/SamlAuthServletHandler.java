@@ -80,6 +80,10 @@ import org.w3c.dom.NodeList;
 @Slf4j
 public class SamlAuthServletHandler implements AuthServeletHandler {
   private static final String AUTH_CALLBACK_PATH = "/auth/callback";
+  // The two ACS path forms SamlValidator accepts.
+  // ADR:2026-12-24-login-redirect-targets-come-from-configuration
+  private static final String ACS_SERVLET_PATH = "/api/v1/saml/acs";
+  private static final String CALLBACK_SERVLET_PATH = "/callback";
   private static final String MCP_RELAY_STATE_PREFIX = "mcp:";
   private static final String USER_FIELDS = "id,roles,teams,isAdmin,email";
   private static final String UNREADABLE_RESPONSE = "SAML response could not be read";
@@ -895,7 +899,10 @@ public class SamlAuthServletHandler implements AuthServeletHandler {
   private Set<String> trustedSamlRedirects() {
     Set<String> trusted =
         SecurityUtil.trustedRedirects(
-            authConfig.getCallbackUrl(), samlSpCallback(), samlAuthCallback());
+            authConfig.getCallbackUrl(),
+            samlSpCallback(),
+            samlAuthCallback(false),
+            samlAuthCallback(true));
     trusted.addAll(listOrEmpty(authConfig.getAdditionalTrustedRedirectUris()));
     return trusted;
   }
@@ -910,7 +917,13 @@ public class SamlAuthServletHandler implements AuthServeletHandler {
     return samlConfig == null ? null : samlConfig.getSp();
   }
 
-  private String samlAuthCallback() {
+  /**
+   * The UI landing page on the ACS URL's host. With {@code underBasePath}, it sits under the path the
+   * ACS servlet is mounted below, so a deployment served under a base path (BASE_PATH, #26551) lands
+   * on {@code <origin>/<base>/auth/callback}; the origin-only entry is kept for proxies that
+   * redirect the bare path.
+   */
+  private String samlAuthCallback(boolean underBasePath) {
     ServiceProviderConfig sp = samlSp();
     String acs = sp == null ? null : sp.getAcs();
     String authCallback = null;
@@ -920,13 +933,27 @@ public class SamlAuthServletHandler implements AuthServeletHandler {
         if (uri.getScheme() != null && uri.getHost() != null) {
           URI origin =
               new URI(uri.getScheme(), null, uri.getHost(), uri.getPort(), null, null, null);
-          authCallback = origin + AUTH_CALLBACK_PATH;
+          String basePath = underBasePath ? basePathOfAcs(uri.getPath()) : "";
+          authCallback = basePath == null ? null : origin + basePath + AUTH_CALLBACK_PATH;
         }
       } catch (URISyntaxException e) {
         LOG.warn("Could not derive SAML server origin from ACS URL: {}", acs, e);
       }
     }
     return authCallback;
+  }
+
+  private static String basePathOfAcs(String acsPath) {
+    String basePath = null;
+    if (acsPath != null && acsPath.endsWith(ACS_SERVLET_PATH)) {
+      basePath = acsPath.substring(0, acsPath.length() - ACS_SERVLET_PATH.length());
+    } else if (acsPath != null && acsPath.endsWith(CALLBACK_SERVLET_PATH)) {
+      String candidate = acsPath.substring(0, acsPath.length() - CALLBACK_SERVLET_PATH.length());
+      // The UI's callback servlet is mounted at the base path itself, never under the API, so a
+      // "/callback" below "/api/" names no base path and must not widen the trusted set.
+      basePath = candidate.contains("/api/") ? null : candidate;
+    }
+    return basePath;
   }
 
   private String defaultSamlRedirectUri() {

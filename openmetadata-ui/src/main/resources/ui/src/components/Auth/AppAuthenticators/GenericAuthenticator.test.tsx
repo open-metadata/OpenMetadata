@@ -292,4 +292,41 @@ describe('GenericAuthenticator', () => {
     );
     expect(setIsAuthenticated).not.toHaveBeenCalled();
   });
+
+  it('keeps the base path in the login URL and the landing page (#26551)', async () => {
+    const ref = createRef<AuthenticatorRef>();
+    const locationAssign = jest.fn();
+    // @ts-ignore
+    delete window.location;
+    // @ts-ignore
+    window.location = {
+      assign: locationAssign,
+      origin: 'https://apps.example.com',
+    } as unknown as Location;
+    Reflect.set(globalThis, 'BASE_PATH', '/openmetadata/');
+
+    try {
+      render(
+        <MemoryRouter>
+          <GenericAuthenticator ref={ref}>
+            <div>Child</div>
+          </GenericAuthenticator>
+        </MemoryRouter>
+      );
+
+      act(() => {
+        ref.current?.invokeLogin();
+      });
+    } finally {
+      Reflect.deleteProperty(globalThis, 'BASE_PATH');
+    }
+
+    const [url] = locationAssign.mock.calls[0];
+    const params = new URLSearchParams(url.split('?')[1]);
+
+    expect(url.startsWith('/openmetadata/api/v1/auth/login?')).toBe(true);
+    expect(params.get('redirectUri')).toBe(
+      'https://apps.example.com/openmetadata/auth/callback'
+    );
+  });
 });

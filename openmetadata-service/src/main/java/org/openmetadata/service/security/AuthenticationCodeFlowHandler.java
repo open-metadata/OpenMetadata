@@ -1623,7 +1623,8 @@ public class AuthenticationCodeFlowHandler implements AuthServeletHandler {
             authenticationConfiguration.getCallbackUrl(),
             serverUrl + AUTH_CALLBACK_PATH,
             serverUrl + MCP_CALLBACK_PATH,
-            landingPageOnCallbackHost());
+            landingPageOnCallbackHost(),
+            landingPageUnderCallbackBasePath());
     trusted.addAll(listOrEmpty(authenticationConfiguration.getAdditionalTrustedRedirectUris()));
     return trusted;
   }
@@ -1631,6 +1632,17 @@ public class AuthenticationCodeFlowHandler implements AuthServeletHandler {
   private String landingPageOnCallbackHost() {
     String callbackOrigin = SecurityUtil.originOf(client.getCallbackUrl());
     return callbackOrigin == null ? null : callbackOrigin + AUTH_CALLBACK_PATH;
+  }
+
+  /**
+   * The landing page under the base path of the configured callback URL. A deployment served under
+   * a base path (BASE_PATH, #26551) lands on {@code <origin>/<base>/auth/callback}; the origin-only
+   * entry is kept for proxies that redirect the bare path
+   * (ADR:2026-12-24-login-redirect-targets-come-from-configuration).
+   */
+  private String landingPageUnderCallbackBasePath() {
+    String callbackBaseUrl = baseUrlOf(client.getCallbackUrl());
+    return callbackBaseUrl == null ? null : callbackBaseUrl + AUTH_CALLBACK_PATH;
   }
 
   private String requireRedirectUri(String redirectUri) {
