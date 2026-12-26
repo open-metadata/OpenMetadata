@@ -125,8 +125,8 @@ final class ArticleMarkdown {
 
   private String articleBlock(Element block) {
     return switch (block.attr("data-type")) {
-      case "rule" -> container("rule{level=\"" + block.attr("data-level") + "\"}", inlines(block));
-      case "agents" -> container("agents", inlines(block));
+      case "rule" -> container("rule{level=\"" + block.attr("data-level") + "\"}", blocks(block));
+      case "agents" -> container("agents", blocks(block));
       case "toggle" -> toggle(block);
       case "callout" -> callout(block);
       case "query" -> fenced(

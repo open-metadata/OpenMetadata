@@ -17,6 +17,7 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import jakarta.ws.rs.NotFoundException;
 import java.util.List;
 import java.util.Objects;
+import org.apache.commons.lang3.StringUtils;
 import org.openmetadata.schema.api.data.ArticleDraft;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.llm.LLMClientHolder;
@@ -60,7 +61,7 @@ public record ArticleWriter(LLMCompletionClient model) {
     if (nullOrEmpty(draft.markdown())) {
       throw new LLMCompletionException("The agent wrote no draft for this description");
     }
-    String title = nullOrEmpty(draft.title()) ? brief.strip() : draft.title().strip();
+    String title = StringUtils.isBlank(draft.title()) ? brief.strip() : draft.title().strip();
     return new ArticleDraft()
         .withTitle(title.substring(0, Math.min(title.length(), MAX_TITLE_LENGTH)))
         .withMarkdown(draft.markdown())

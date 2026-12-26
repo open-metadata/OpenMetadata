@@ -14917,6 +14917,21 @@
     "org.openmetadata.it.tests.GlossaryTermBatchIT": 228.09,
     "org.openmetadata.it.tests.GlossaryTermAssetCountsIT": 10.85,
     "org.openmetadata.it.tests.GlossaryTermBulkAssetTaggingIT": 108.29,
-    "org.openmetadata.it.tests.GlossaryTermHierarchyIT": 83.79
+    "org.openmetadata.it.tests.GlossaryTermHierarchyIT": 83.79,
+    "org.openmetadata.it.catalog.drives.ContextFileDomainIT": 16.24,
+    "org.openmetadata.it.catalog.drives.ContextFileWordPreviewIT": 11.01,
+    "org.openmetadata.it.governance.knowledge.ChangeRequestArticleDraftIT": 3.3,
+    "org.openmetadata.it.governance.knowledge.KnowledgePageAccessRequestIT": 13.88,
+    "org.openmetadata.it.governance.knowledge.KnowledgePageAgentIT": 4.24,
+    "org.openmetadata.it.governance.knowledge.KnowledgePageArchiveIT": 16.4,
+    "org.openmetadata.it.governance.knowledge.KnowledgePageDomainGraphIT": 7.31,
+    "org.openmetadata.it.governance.knowledge.KnowledgePageDomainIT": 16.42,
+    "org.openmetadata.it.governance.knowledge.KnowledgePageDraftIT": 21.32,
+    "org.openmetadata.it.governance.knowledge.KnowledgePageMarkdownIT": 16.66,
+    "org.openmetadata.it.governance.knowledge.KnowledgePageReviewIT": 16.59,
+    "org.openmetadata.it.governance.knowledge.KnowledgePageTreeIT": 18.35,
+    "org.openmetadata.it.governance.knowledge.KnowledgePageWordImportIT": 5.66,
+    "org.openmetadata.it.tests.mcp.McpSearchArticleFolderIT": 6.45,
+    "org.openmetadata.it.tests.migration.v220.PageDeletedFlagSqlMigrationIT": 0.36
   }
 }
