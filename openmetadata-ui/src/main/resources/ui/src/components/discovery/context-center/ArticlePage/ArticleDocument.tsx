@@ -206,6 +206,7 @@ const ArticleDocument: FC<ArticleDocumentProps> = ({
           />
           {panel === 'comments' && (
             <ReviewColumn
+              canAskAgent={canSuggest}
               canDecide={reviewing.canDecide}
               canUndoChanges={reviewing.decidesOnChanges}
               composing={composer.composing}

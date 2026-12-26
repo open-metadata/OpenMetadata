@@ -59,6 +59,8 @@ const SelectionToolbar: FC<SelectionToolbarProps> = ({
 }) => {
   const { t } = useTranslation();
   const agent = useReviewAgent();
+  // The agent answers with suggestions.
+  const canAskAgent = agent && canComment && canSuggest;
   const [selected, setSelected] = useState<Selected>();
 
   useEffect(() => {
@@ -146,7 +148,7 @@ const SelectionToolbar: FC<SelectionToolbarProps> = ({
           {t('label.suggest')}
         </button>
       )}
-      {canComment && agent && replaceable && (
+      {canAskAgent && replaceable && (
         <button
           className={REVIEW_STYLES.toolbarButton}
           type="button"

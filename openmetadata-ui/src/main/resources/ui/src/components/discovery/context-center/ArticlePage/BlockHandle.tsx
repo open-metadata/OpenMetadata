@@ -50,18 +50,25 @@ interface BlockHandleProps {
   editor: Editor;
   /** The element the handle is positioned in. */
   documentRef: RefObject<HTMLElement>;
+  /** The agent answers with suggestions, so only for someone who may suggest too. */
+  canAskAgent: boolean;
   /** Unset for someone who may not comment. */
   onCompose?: (kind: ComposeKind, range: TextRange) => void;
 }
 
-interface BlockTalkProps {
+interface BlockTalkProps extends Pick<BlockHandleProps, 'canAskAgent'> {
   block: Block;
   onCompose: NonNullable<BlockHandleProps['onCompose']>;
   onDone: () => void;
 }
 
 /** Comments on the block's words, or asks the agent about them. */
-const BlockTalk: FC<BlockTalkProps> = ({ block, onCompose, onDone }) => {
+const BlockTalk: FC<BlockTalkProps> = ({
+  block,
+  canAskAgent,
+  onCompose,
+  onDone,
+}) => {
   const { t } = useTranslation();
   const agent = useReviewAgent();
   const compose = (kind: ComposeKind) => () => {
@@ -82,7 +89,7 @@ const BlockTalk: FC<BlockTalkProps> = ({ block, onCompose, onDone }) => {
         <ArticleComment size={17} />
         {t('label.comment')}
       </button>
-      {agent && (
+      {canAskAgent && agent && (
         <button
           className={BLOCK_MENU_STYLES.item}
           role="menuitem"
@@ -100,6 +107,7 @@ const BlockTalk: FC<BlockTalkProps> = ({ block, onCompose, onDone }) => {
 const BlockHandle: FC<BlockHandleProps> = ({
   editor,
   documentRef,
+  canAskAgent,
   onCompose,
 }) => {
   const { t } = useTranslation();
@@ -183,7 +191,12 @@ const BlockHandle: FC<BlockHandleProps> = ({
                 ))}
               </div>
               {onCompose && (
-                <BlockTalk block={block} onCompose={onCompose} onDone={close} />
+                <BlockTalk
+                  block={block}
+                  canAskAgent={canAskAgent}
+                  onCompose={onCompose}
+                  onDone={close}
+                />
               )}
             </>
           )}

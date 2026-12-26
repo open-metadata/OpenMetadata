@@ -21,6 +21,8 @@ import SlashMenu from './SlashMenu';
 interface EditingToolsProps {
   editor: Editor;
   documentRef: RefObject<HTMLElement>;
+  /** The agent answers with suggestions, so only for someone who may suggest too. */
+  canAskAgent: boolean;
   /** Unset for someone who may not comment. */
   onCompose?: (kind: ComposeKind, range: TextRange) => void;
 }
@@ -29,10 +31,12 @@ interface EditingToolsProps {
 const EditingTools: FC<EditingToolsProps> = ({
   editor,
   documentRef,
+  canAskAgent,
   onCompose,
 }) => (
   <>
     <BlockHandle
+      canAskAgent={canAskAgent}
       documentRef={documentRef}
       editor={editor}
       onCompose={onCompose}

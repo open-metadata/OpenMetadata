@@ -40,6 +40,8 @@ interface ReviewColumnProps extends ReviewActions {
   loadState: ReviewsLoadState;
   onReload: () => void;
   selectedId?: string;
+  /** The agent answers with suggestions, so only for someone who may suggest too. */
+  canAskAgent: boolean;
   canDecide: boolean;
   canUndoChanges: boolean;
   isEditor: boolean;
@@ -58,6 +60,7 @@ const ReviewColumn: FC<ReviewColumnProps> = ({
   loadState,
   onReload,
   selectedId,
+  canAskAgent,
   canDecide,
   canUndoChanges,
   isEditor,
@@ -163,7 +166,7 @@ const ReviewColumn: FC<ReviewColumnProps> = ({
         </article>
       ))}
       {loadState === 'loaded' && reviews.length === 0 && !composing && (
-        <NoReviews onCompose={onComposeOnArticle} />
+        <NoReviews canAskAgent={canAskAgent} onCompose={onComposeOnArticle} />
       )}
     </aside>
   );

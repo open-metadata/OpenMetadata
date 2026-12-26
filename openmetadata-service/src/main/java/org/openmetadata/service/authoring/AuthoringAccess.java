@@ -48,7 +48,7 @@ public record AuthoringAccess(Authorizer authorizer) {
         caller.isOwner(new ResourceContext<>(entityType, id, null).getOwners()));
   }
 
-  /** Writing a comment, replying to one and giving one to the agent. */
+  /** Writing a comment and replying to one. */
   public Reviewer requireCommenter(SecurityContext securityContext, String entityType, UUID id) {
     Reviewer commenter = requireReader(securityContext, entityType, id);
     authorize(securityContext, entityType, id, MetadataOperation.COMMENT);
@@ -59,6 +59,13 @@ public record AuthoringAccess(Authorizer authorizer) {
     Reviewer suggester = requireReader(securityContext, entityType, id);
     authorize(securityContext, entityType, id, MetadataOperation.SUGGEST);
     return suggester;
+  }
+
+  /** Giving a comment to the agent, whose answer may be a suggestion. */
+  public Reviewer requireAgentAsker(SecurityContext securityContext, String entityType, UUID id) {
+    Reviewer asker = requireCommenter(securityContext, entityType, id);
+    authorize(securityContext, entityType, id, MetadataOperation.SUGGEST);
+    return asker;
   }
 
   /** The entities among {@code ids} the caller can read. */

@@ -22,12 +22,14 @@ import { ComposeOnArticle } from './useArticleComment';
 import { useReviewAgent } from './useReviewAgent';
 
 interface NoReviewsProps {
+  /** The agent answers with suggestions, so only for someone who may suggest too. */
+  canAskAgent: boolean;
   /** Starts a comment on the whole article; unset for someone who only reads. */
   onCompose?: ComposeOnArticle;
 }
 
 /** What the comments column says and offers while nobody has commented. */
-const NoReviews: FC<NoReviewsProps> = ({ onCompose }) => {
+const NoReviews: FC<NoReviewsProps> = ({ canAskAgent, onCompose }) => {
   const { t } = useTranslation();
   const agent = useReviewAgent();
 
@@ -67,7 +69,7 @@ const NoReviews: FC<NoReviewsProps> = ({ onCompose }) => {
             </span>
           </span>
         </button>
-        {agent && (
+        {canAskAgent && agent && (
           <button
             className={NO_REVIEWS_STYLES.action}
             type="button"

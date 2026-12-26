@@ -1237,7 +1237,8 @@ describe(
         const { reviewed } = await openArticle(
           readerWithout(Operation.Suggest),
           REVIEWED,
-          [ADDRESS]
+          [ADDRESS],
+          serveAgent
         );
         await pickMode('Commenting');
 
@@ -1288,6 +1289,45 @@ describe(
           .element(toolbar().getByRole('button', { name: 'Suggest' }))
           .toBeVisible();
         expect(toolbar().getByRole('button').elements()).toHaveLength(1);
+
+        await networkIdle();
+      });
+
+      test('someone who may only comment is not offered the agent, which answers with suggestions', async () => {
+        await openArticle(
+          {
+            ...DENIED_EVERY_OPERATION,
+            allowed: [
+              Operation.ViewAll,
+              Operation.EditAll,
+              Operation.CollaborateAll,
+            ],
+            denied: [Operation.Suggest],
+          },
+          REVIEWED,
+          [],
+          serveAgent
+        );
+
+        await expect
+          .element(
+            noReviews().getByRole('button', { name: /^Comment on the article/ })
+          )
+          .toBeVisible();
+        expect(noReviews().getByRole('button').elements()).toHaveLength(1);
+
+        await userEvent.hover(body().getByText('Mask dob.'));
+        await userEvent.click(
+          page.getByRole('button', { name: 'Block actions' })
+        );
+        const actions = page.getByRole('menu', { name: 'Block actions' });
+
+        await expect
+          .element(actions.getByRole('menuitem', { name: 'Comment' }))
+          .toBeVisible();
+        expect(
+          actions.getByRole('menuitem', { name: /agent/ }).elements()
+        ).toHaveLength(0);
 
         await networkIdle();
       });

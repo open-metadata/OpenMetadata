@@ -49,6 +49,7 @@ const ArticleTools: FC<ArticleToolsProps> = ({
     )}
     {mode === 'editing' && (
       <EditingTools
+        canAskAgent={canSuggest}
         documentRef={documentRef}
         editor={editor}
         onCompose={canComment ? start : undefined}

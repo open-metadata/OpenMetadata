@@ -152,7 +152,7 @@ class KnowledgePageReviewIT {
     RestClient person = client(RestrictedCallers.of(deniedOnArticles(denied.operation(), ns)));
 
     assertEquals(
-        List.of(denied.comment(), denied.comment(), denied.askAgent(), denied.suggest()),
+        List.of(denied.comment(), denied.comment(), FORBIDDEN, denied.suggest()),
         List.of(
             status(() -> reply(person, article, asked, "It is")),
             status(() -> create(person, article, comment("Since when?"))),
@@ -162,17 +162,14 @@ class KnowledgePageReviewIT {
         list(person, article).stream().anyMatch(review -> review.getId().equals(asked.getId())));
   }
 
-  /**
-   * What one denied operation leaves of commenting and suggesting, as response statuses. No AI model
-   * is configured here, so whoever may ask the agent is told there is none.
-   */
-  record DeniedOperation(MetadataOperation operation, int comment, int askAgent, int suggest) {}
+  /** What one denied operation leaves of commenting and suggesting, as response statuses. */
+  record DeniedOperation(MetadataOperation operation, int comment, int suggest) {}
 
   static Stream<DeniedOperation> deniedOperations() {
     return Stream.of(
-        new DeniedOperation(MetadataOperation.COMMENT, FORBIDDEN, FORBIDDEN, OK),
-        new DeniedOperation(MetadataOperation.SUGGEST, OK, NOT_FOUND, FORBIDDEN),
-        new DeniedOperation(MetadataOperation.COLLABORATE_ALL, FORBIDDEN, FORBIDDEN, FORBIDDEN));
+        new DeniedOperation(MetadataOperation.COMMENT, FORBIDDEN, OK),
+        new DeniedOperation(MetadataOperation.SUGGEST, OK, FORBIDDEN),
+        new DeniedOperation(MetadataOperation.COLLABORATE_ALL, FORBIDDEN, FORBIDDEN));
   }
 
   @Test

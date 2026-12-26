@@ -182,13 +182,13 @@ public class InlineReviewResource {
       description =
           "The agent reads the comment as a request. It answers a comment on words with a suggested"
               + " change to them, and one on the whole text with up to 10 comments and suggestions."
-              + " It never changes the text. Needs `Comment`.")
+              + " It never changes the text. Needs `Comment` and `Suggest`.")
   public Response askAgent(
       @Context SecurityContext securityContext,
       @PathParam("entityType") String entityType,
       @PathParam("entityId") UUID entityId,
       @PathParam("reviewId") UUID reviewId) {
-    var asker = access.requireCommenter(securityContext, entityType, entityId);
+    var asker = access.requireAgentAsker(securityContext, entityType, entityId);
     List<InlineReview> answers =
         reviews.answerAsAgent(entityType, entityId, reviewId, asker, AgentEditor.configured());
     return Response.status(Response.Status.CREATED).entity(answers).build();
