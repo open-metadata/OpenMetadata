@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertIterableEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
@@ -11,6 +12,7 @@ import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -251,7 +253,7 @@ class PermissionDebugServiceTest {
     PolicyRepository policyRepository = mock(PolicyRepository.class);
     EntityRepository<EntityInterface<?>> rdfRepository = mock(EntityRepository.class);
 
-    stubFields(userRepository, teamRepository, roleRepository, policyRepository);
+    stubFields(userRepository, teamRepository, roleRepository, policyRepository, rdfRepository);
     User user = new User().withId(UUID.randomUUID()).withName("alice");
     when(userRepository.getByName(isNull(), eq("alice"), eq(EntityUtil.Fields.EMPTY_FIELDS)))
         .thenReturn(user);
@@ -452,6 +454,156 @@ class PermissionDebugServiceTest {
     }
   }
 
+  /**
+   * When a resource is owned by a team the user does not belong to, enforcement appends that
+   * team's deny-rules-only policies via {@code SubjectContext.getPolicies(owners)}. The debug tool
+   * must mirror this so it reports the same decision — mirroring {@link
+   * PolicyEvaluator#evaluateDenySubjectPolicies} / {@code evaluateAllowSubjectPolicies}, which pass
+   * {@code resourceContext.getOwners()} (ADR:2026-11-03-an-owning-teams-allow-rules-stay-with-its-members).
+   */
+  @Test
+  void debugPermissionEvaluationIncludesOwnerTeamDenyRules() {
+    UserRepository userRepository = mock(UserRepository.class);
+    TeamRepository teamRepository = mock(TeamRepository.class);
+    RoleRepository roleRepository = mock(RoleRepository.class);
+    PolicyRepository policyRepository = mock(PolicyRepository.class);
+    EntityRepository<EntityInterface<?>> resourceRepository = mock(EntityRepository.class);
+
+    stubFields(
+        userRepository, teamRepository, roleRepository, policyRepository, resourceRepository);
+    when(resourceRepository.getEntityType()).thenReturn(Entity.TABLE);
+
+    User user = new User().withId(UUID.randomUUID()).withName("alice");
+    // Owner is a team the user is NOT a member of — the team's allow rules do not apply, only deny
+    EntityReference ownerTeamRef =
+        new EntityReference()
+            .withType(Entity.TEAM)
+            .withId(UUID.randomUUID())
+            .withName("governance");
+    Table table =
+        new Table()
+            .withId(UUID.randomUUID())
+            .withName("sales")
+            .withFullyQualifiedName("service.db.sales")
+            .withOwners(List.of(ownerTeamRef));
+
+    when(userRepository.getByName(isNull(), eq("alice"), eq(EntityUtil.Fields.EMPTY_FIELDS)))
+        .thenReturn(user);
+    Mockito.<EntityInterface<?>>when(
+            resourceRepository.get(isNull(), eq(table.getId()), eq(EntityUtil.Fields.EMPTY_FIELDS)))
+        .thenReturn(table);
+
+    // User's cached policy grants VIEW_ALL on tables
+    SubjectContext.PolicyContext allowContext =
+        new SubjectContext.PolicyContext(
+            Entity.USER,
+            "alice",
+            "analyst",
+            "allow-policy",
+            List.of(
+                compiledRule(
+                    "allow-view-all",
+                    Rule.Effect.ALLOW,
+                    List.of(MetadataOperation.VIEW_ALL),
+                    List.of(Entity.TABLE),
+                    null)));
+    // Owner team's policy carries both an allow and a deny rule; only the deny rule survives
+    // denyRulesOnly filtering in SubjectContext.getPolicies(owners)
+    SubjectContext.PolicyContext ownerTeamPolicy =
+        new SubjectContext.PolicyContext(
+            Entity.TEAM,
+            "governance",
+            null,
+            "governance-deny-policy",
+            List.of(
+                compiledRule(
+                    "owner-team-allow",
+                    Rule.Effect.ALLOW,
+                    List.of(MetadataOperation.VIEW_ALL),
+                    List.of(Entity.TABLE),
+                    null),
+                compiledRule(
+                    "deny-view",
+                    Rule.Effect.DENY,
+                    List.of(MetadataOperation.VIEW_BASIC),
+                    List.of(Entity.TABLE),
+                    null)));
+
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class);
+        MockedStatic<SubjectCache> subjectCacheMock = mockStatic(SubjectCache.class)) {
+      stubRepositories(
+          entityMock,
+          userRepository,
+          teamRepository,
+          roleRepository,
+          policyRepository,
+          resourceRepository);
+      subjectCacheMock
+          .when(() -> SubjectCache.getPolicies("alice"))
+          .thenReturn(List.of(allowContext));
+      subjectCacheMock
+          .when(() -> SubjectCache.getVisitedTeams("alice"))
+          .thenReturn(new ArrayList<>());
+      subjectCacheMock
+          .when(() -> SubjectCache.getTeamPoliciesForResource(eq(ownerTeamRef.getId()), any()))
+          .thenReturn(List.of(ownerTeamPolicy));
+
+      // Control: getPolicies(null) returns only cached user policies (1), while
+      // getPolicies(owners) also appends the owner-team deny-rules-only context (2) — this is the
+      // divergence that caused the bug.
+      SubjectContext subjectContext = new SubjectContext(user, null);
+      List<SubjectContext.PolicyContext> nullOwnerPolicies = new ArrayList<>();
+      subjectContext.getPolicies(null).forEachRemaining(nullOwnerPolicies::add);
+      assertEquals(1, nullOwnerPolicies.size());
+      List<SubjectContext.PolicyContext> ownerPolicies = new ArrayList<>();
+      subjectContext.getPolicies(List.of(ownerTeamRef)).forEachRemaining(ownerPolicies::add);
+      assertEquals(2, ownerPolicies.size());
+      // The second policy is the owner-team deny-rules-only context
+      SubjectContext.PolicyContext ownerDenyContext = ownerPolicies.get(1);
+      assertEquals("governance-deny-policy", ownerDenyContext.getPolicyName());
+      assertEquals(Entity.TEAM, ownerDenyContext.getEntityType());
+      assertEquals("governance", ownerDenyContext.getEntityName());
+      // Only the deny rule survives denyRulesOnly
+      assertEquals(1, ownerDenyContext.getRules().size());
+      assertEquals(Rule.Effect.DENY, ownerDenyContext.getRules().get(0).getEffect());
+      assertEquals("deny-view", ownerDenyContext.getRules().get(0).getName());
+
+      // The debug tool must report DENIED, matching enforcement
+      PermissionEvaluationDebugInfo debugInfo =
+          new PermissionDebugService()
+              .debugPermissionEvaluation(
+                  "alice", Entity.TABLE, table.getId().toString(), MetadataOperation.VIEW_BASIC);
+
+      assertFalse(debugInfo.isAllowed());
+      assertEquals("DENIED", debugInfo.getFinalDecision());
+      // Two steps: user's allow rule + owner-team deny rule
+      assertEquals(2, debugInfo.getEvaluationSteps().size());
+      assertEquals(2, debugInfo.getSummary().getTotalPoliciesEvaluated());
+      assertEquals(2, debugInfo.getSummary().getTotalRulesEvaluated());
+      assertEquals(2, debugInfo.getSummary().getMatchingRules());
+      assertEquals(1, debugInfo.getSummary().getAllowRules());
+      assertEquals(1, debugInfo.getSummary().getDenyRules());
+      assertTrue(
+          debugInfo
+              .getSummary()
+              .getReasonsForDecision()
+              .contains("Denied by explicit DENY rule(s)"));
+
+      PolicyEvaluationStep allowStep = debugInfo.getEvaluationSteps().get(0);
+      assertEquals("DIRECT_ROLE", allowStep.getSource());
+      assertEquals("analyst", allowStep.getSourceEntity().getName());
+      assertEquals("allow", allowStep.getEffect());
+      assertTrue(allowStep.isMatched());
+
+      // The owner-team deny step — previously absent from debug output — is now evaluated
+      PolicyEvaluationStep denyStep = debugInfo.getEvaluationSteps().get(1);
+      assertEquals("TEAM_POLICY", denyStep.getSource());
+      assertEquals("governance", denyStep.getSourceEntity().getName());
+      assertEquals("deny", denyStep.getEffect());
+      assertTrue(denyStep.isMatched());
+    }
+  }
+
   @Test
   void debugPermissionEvaluationUsesFqnLookupAndEvaluatesOwnerConditions() {
     UserRepository userRepository = mock(UserRepository.class);
@@ -550,8 +702,10 @@ class PermissionDebugServiceTest {
     TeamRepository teamRepository = mock(TeamRepository.class);
     RoleRepository roleRepository = mock(RoleRepository.class);
     PolicyRepository policyRepository = mock(PolicyRepository.class);
+    EntityRepository<EntityInterface<?>> resourceRepository = mock(EntityRepository.class);
 
-    stubFields(userRepository, teamRepository, roleRepository, policyRepository);
+    stubFields(
+        userRepository, teamRepository, roleRepository, policyRepository, resourceRepository);
 
     User user = new User().withId(UUID.randomUUID()).withName("alice");
     when(userRepository.getByName(isNull(), eq("alice"), eq(EntityUtil.Fields.EMPTY_FIELDS)))
@@ -575,6 +729,9 @@ class PermissionDebugServiceTest {
         MockedStatic<SubjectCache> subjectCacheMock = mockStatic(SubjectCache.class)) {
       stubRepositories(
           entityMock, userRepository, teamRepository, roleRepository, policyRepository);
+      entityMock
+          .when(() -> Entity.getEntityRepository(Entity.TABLE))
+          .thenReturn(resourceRepository);
       subjectCacheMock
           .when(() -> SubjectCache.getPolicies("alice"))
           .thenReturn(List.of(policyContext));
@@ -630,7 +787,7 @@ class PermissionDebugServiceTest {
 
   private static void stubFields(EntityRepository<?>... repositories) {
     for (EntityRepository<?> repository : repositories) {
-      when(repository.getFields("*")).thenReturn(EntityUtil.Fields.EMPTY_FIELDS);
+      when(repository.getFields(any(String.class))).thenReturn(EntityUtil.Fields.EMPTY_FIELDS);
     }
   }
 

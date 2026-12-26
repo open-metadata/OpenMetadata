@@ -1394,7 +1394,7 @@ public class PolicyResourceIT extends BaseEntityIT<Policy, CreatePolicy> {
 
     parent.setName(ns.prefix("RenamedDomain"));
     Domain renamedParent = client.domains().update(parent.getId().toString(), parent);
-    String renamedChildFqn = client.domains().get(child.getId().toString()).getFullyQualifiedName();
+    String renamedChildFqn = renamedParent.getFullyQualifiedName() + "." + child.getName();
 
     // The sub-domain FQN changes with its parent's name, so both arguments must follow.
     assertEquals(

@@ -518,6 +518,16 @@ public class OpenSearchClient implements SearchClient {
   }
 
   @Override
+  public void invalidateLineageCacheAfterDelete() {
+    OSLineageGraphBuilder builder = lineageGraphBuilder;
+    if (builder != null) {
+      builder.invalidateLineageCacheAfterDelete();
+    } else {
+      RedisLineageGraphCache.invalidateEveryRootShared();
+    }
+  }
+
+  @Override
   public void invalidateLineageCache(String fqn) {
     OSLineageGraphBuilder builder = lineageGraphBuilder;
     if (builder != null) {
