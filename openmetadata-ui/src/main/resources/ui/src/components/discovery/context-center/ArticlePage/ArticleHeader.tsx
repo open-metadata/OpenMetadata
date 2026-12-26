@@ -32,6 +32,7 @@ import {
   ArticleSaveStatus,
   ArticleSocialActions,
 } from './ArticlePage.types';
+import PublishArticle from './PublishArticle';
 import ArticleModeMenu from './ArticleModeMenu';
 import ArticleMoreMenu from './ArticleMoreMenu';
 import SaveStatus from './SaveStatus';
@@ -56,7 +57,7 @@ interface ArticleHeaderProps {
   onMaximizedChange: (isMaximized: boolean) => void;
   onModeChange: (mode: ArticleMode) => void;
   onPanelChange: (panel?: ArticlePanel) => void;
-  onPublish: () => void;
+  onPublish: () => Promise<void>;
   onRetrySave: () => void;
 }
 
@@ -176,14 +177,11 @@ const ArticleHeader: FC<ArticleHeaderProps> = ({
         </button>
       )}
       {nextVersion && mode === 'editing' && (
-        <button
-          className={ARTICLE_BUTTON.main}
-          data-testid="publish-article"
-          disabled={saveStatus.state === 'conflict'}
-          type="button"
-          onClick={onPublish}>
-          {t('label.publish-version', { version: nextVersion })}
-        </button>
+        <PublishArticle
+          isBlocked={saveStatus.state === 'conflict'}
+          version={nextVersion}
+          onPublish={onPublish}
+        />
       )}
       {!article.deleted && (
         <ArticleMoreMenu

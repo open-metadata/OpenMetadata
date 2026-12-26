@@ -97,6 +97,15 @@ class AgentEditorTest {
   }
 
   @Test
+  void theModelReadsAnArticleStoredAsMarkdownAsItIs() {
+    ScriptedModel model = new ScriptedModel("[{\"replacement\": \"x\"}]");
+
+    new AgentEditor(model).edit(REQUEST, PASSAGE, "## Scope\n\n- a < b");
+
+    assertTrue(model.asked.contains("## Scope\\n\\n- a < b"), model.asked);
+  }
+
+  @Test
   void aRemarkOnWordsIsPlacedWhereTheEditorPutsThem() {
     List<CreateInlineReview> reviews =
         review(

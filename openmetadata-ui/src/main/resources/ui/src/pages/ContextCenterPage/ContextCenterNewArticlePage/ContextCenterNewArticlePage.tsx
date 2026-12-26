@@ -35,7 +35,6 @@ import { useDomainStore } from '../../../hooks/useDomainStore';
 import { PagePlacement } from '../../../interface/knowledge-center.interface';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
-import { showInfoToast } from '../../../utils/ToastUtils';
 
 /** Where an article starts in AI mode: described to an agent, from a template or from a file. */
 const ContextCenterNewArticlePage: FC = () => {
@@ -80,16 +79,7 @@ const ContextCenterNewArticlePage: FC = () => {
     );
 
   const startFromFile = (file: File) =>
-    void start(async () => {
-      const imported = await readImportedFile(file);
-      if (imported.omittedPictures > 0) {
-        showInfoToast(
-          t('message.pictures-left-out', { count: imported.omittedPictures })
-        );
-      }
-
-      return imported;
-    });
+    void start(() => readImportedFile(file));
 
   if (!canCreate) {
     return (

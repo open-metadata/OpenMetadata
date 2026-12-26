@@ -19,7 +19,7 @@ import { useLimitStore } from '../../../../context/LimitsProvider/useLimitsStore
 import { useApplicationStore } from '../../../../hooks/useApplicationStore';
 import { PagePlacement } from '../../../../interface/knowledge-center.interface';
 import { startArticle } from '../../../../utils/ContextCenterPureUtils';
-import { showErrorToast } from '../../../../utils/ToastUtils';
+import { showErrorToast, showInfoToast } from '../../../../utils/ToastUtils';
 import { toArticleContent } from './articleSource.utils';
 import { UnreadableFileError } from './importFile.utils';
 import { ArticleSource } from './NewArticle.types';
@@ -53,9 +53,16 @@ export const useStartArticle = (placement: PagePlacement) => {
       setIsStarting(true);
       try {
         const source = await getSource?.();
-        const content = source && (await toArticleContent(t, source));
+        const { content, omittedPictures = 0 } = source
+          ? await toArticleContent(t, source)
+          : {};
         if (hasLeft()) {
           return;
+        }
+        if (omittedPictures > 0) {
+          showInfoToast(
+            t('message.pictures-left-out', { count: omittedPictures })
+          );
         }
         await startArticle(
           userId,

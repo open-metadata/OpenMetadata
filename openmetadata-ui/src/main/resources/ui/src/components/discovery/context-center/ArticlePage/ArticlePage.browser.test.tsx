@@ -22,6 +22,7 @@ import { Kind, Status } from '../../../../generated/entity/feed/inlineReview';
 import { Operation } from '../../../../generated/entity/policies/policy';
 import {
   articleBody,
+  clickTwice,
   articleMode,
   AUTOSAVE_WAIT,
   goToArticle,
@@ -119,6 +120,20 @@ describe('Article page in AI mode', suiteTimeout(120_000), () => {
     await expect.poll(() => drafts.published).toEqual(['revision-1']);
     await expect.element(publish()).not.toBeInTheDocument();
     await expect.element(status()).toHaveTextContent('Approved');
+
+    await networkIdle();
+  });
+
+  test('a second click on Publish while the first is sent does nothing', async () => {
+    const { drafts } = await openArticle(ADMIN, ARTICLE);
+    await typeInArticle(' More.');
+
+    await expect.element(publish()).toBeVisible();
+
+    clickTwice(publish());
+
+    await expect.element(publish()).not.toBeInTheDocument();
+    expect(drafts.published).toEqual(['revision-1']);
 
     await networkIdle();
   });
@@ -317,6 +332,27 @@ describe(
         .toHaveTextContent('Follow0');
     });
 
+    test('the menu is used by keyboard, and Escape keeps the page maximized', async () => {
+      await openArticle(ADMIN, ARTICLE);
+      await userEvent.click(page.getByRole('button', { name: 'Maximize' }));
+      await openMenu();
+
+      await expect.element(menuItem('Copy link')).toHaveFocus();
+
+      await userEvent.keyboard('{ArrowDown}');
+
+      await expect.element(menuItem('Follow')).toHaveFocus();
+
+      await userEvent.keyboard('{Escape}');
+
+      await expect
+        .element(page.getByRole('button', { name: 'More actions' }))
+        .toHaveFocus();
+      await expect
+        .element(page.getByRole('button', { name: 'Exit' }))
+        .toBeVisible();
+    });
+
     test('an article nobody can read yet cannot be voted on', async () => {
       await openArticle(ADMIN, { ...ARTICLE, description: '' });
 
@@ -349,7 +385,7 @@ describe(
         child,
       ]);
       const dialog = page.getByRole('dialog', {
-        name: 'Delete “Bureau Guide”?',
+        name: 'Delete Bureau Guide',
       });
       await openMenu();
       await userEvent.click(menuItem('Delete article'));
@@ -393,7 +429,7 @@ describe(
       await userEvent.click(menuItem('Delete article'));
 
       await expect
-        .element(page.getByTestId('delete-article'))
+        .element(page.getByTestId('delete-modal'))
         .toHaveTextContent('Its sub-articles couldn’t be counted.');
     });
 
@@ -407,6 +443,11 @@ describe(
       await expect.element(social()).not.toBeInTheDocument();
       await expect.element(body()).toHaveAttribute('contenteditable', 'false');
 
+      await userEvent.click(articleMode());
+
+      expect(page.getByRole('menuitemradio').elements()).toHaveLength(1);
+
+      await userEvent.keyboard('{Escape}');
       await userEvent.click(note.getByRole('button', { name: 'Restore' }));
 
       await expect.element(social()).toBeVisible();
@@ -485,6 +526,27 @@ describe(
         '<p>Withhold address.</p>'
       );
       await expect.element(change('Withhold any address')).toBeVisible();
+
+      await networkIdle();
+    });
+
+    test('a second click on a decision that is being stored does nothing', async () => {
+      const { reviewed } = await openArticle(ADMIN, REVIEWED, [ADDRESS, DOB]);
+      clickTwice(body().getByRole('button', { name: 'Accept' }).first());
+
+      await expect.element(card('Accepted')).toBeVisible();
+
+      await userEvent.click(card('Mask dob and phone').getByRole('button'));
+      clickTwice(column().getByRole('button', { name: 'Reject' }));
+
+      await expect.element(card('Rejected')).toBeVisible();
+      expect(reviewed.decisions.map(({ ids }) => ids)).toEqual([
+        [ADDRESS.id],
+        [DOB.id],
+      ]);
+      await expect
+        .element(page.getByText('no longer in the text', { exact: false }))
+        .not.toBeInTheDocument();
 
       await networkIdle();
     });

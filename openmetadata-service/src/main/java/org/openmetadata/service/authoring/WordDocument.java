@@ -17,10 +17,10 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.math.BigInteger;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import org.apache.poi.UnsupportedFileFormatException;
 import org.apache.poi.ooxml.POIXMLException;
 import org.apache.poi.xwpf.usermodel.IBodyElement;
@@ -43,23 +43,21 @@ public final class WordDocument {
   private static final int MAX_SIZE = 20 * 1024 * 1024;
   private static final int DEEPEST_HEADING = 3;
 
-  /** Word has nine list levels. A file can name any number, and each one becomes an element. */
-  private static final int DEEPEST_LIST_LEVEL = 8;
-
   private static final Pattern HEADING = Pattern.compile("heading (\\d)");
   private static final String TITLE = "title";
-  private static final String BULLET = "bullet";
   private static final String HEADER_CELL = "th";
   private static final String CELL = "td";
 
   private final XWPFDocument document;
   private final Element content = new Element("div");
   private final WordLists lists = new WordLists(content);
+  private final WordNumbering numbering;
   private String title;
   private int omittedPictures;
 
   private WordDocument(XWPFDocument document) {
     this.document = document;
+    this.numbering = new WordNumbering(document);
   }
 
   public static ImportedArticle read(InputStream file) throws IOException {
@@ -102,17 +100,13 @@ public final class WordDocument {
       lists.end();
       int level = Math.min(Integer.parseInt(heading.group(1)) + 1, DEEPEST_HEADING);
       content.appendChild(words(paragraph, new Element("h" + level)));
-    } else if (paragraph.getNumID() != null) {
-      boolean isOrdered = !BULLET.equals(paragraph.getNumFmt());
-      lists.add(listLevelOf(paragraph), isOrdered, words(paragraph, new Element("p")));
     } else {
-      addText(words(paragraph, new Element("p")));
+      Element text = words(paragraph, new Element("p"));
+      numbering
+          .itemOf(paragraph)
+          .ifPresentOrElse(
+              item -> lists.add(item.level(), item.isOrdered(), text), () -> addText(text));
     }
-  }
-
-  private static int listLevelOf(XWPFParagraph paragraph) {
-    BigInteger level = paragraph.getNumIlvl();
-    return level == null ? 0 : Math.clamp(level.longValue(), 0, DEEPEST_LIST_LEVEL);
   }
 
   private void addText(Element text) {
@@ -142,9 +136,27 @@ public final class WordDocument {
 
   private Element cell(XWPFTableCell cell, String name) {
     Element result = new Element(name);
-    cell.getParagraphs()
-        .forEach(paragraph -> result.appendChild(words(paragraph, new Element("p"))));
+    cell.getBodyElements().forEach(block -> addToCell(block, result));
     return result;
+  }
+
+  /** An article has no table inside a table, so the inner one becomes a line for each row. */
+  private void addToCell(IBodyElement block, Element cell) {
+    if (block instanceof XWPFParagraph paragraph) {
+      cell.appendChild(words(paragraph, new Element("p")));
+    } else if (block instanceof XWPFTable table) {
+      table.getRows().forEach(row -> cell.appendChild(line(row)));
+    } else if (block instanceof XWPFSDT control) {
+      cell.appendChild(new Element("p").text(control.getContent().getText().strip()));
+    }
+  }
+
+  private static Element line(XWPFTableRow row) {
+    String text =
+        row.getTableCells().stream()
+            .map(cell -> cell.getText().strip())
+            .collect(Collectors.joining(" | "));
+    return new Element("p").text(text);
   }
 
   private Element words(XWPFParagraph paragraph, Element target) {

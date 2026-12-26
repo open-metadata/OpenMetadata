@@ -135,6 +135,14 @@ const code: RendererExtension = {
   },
 };
 
+/** The words of an item in a tight list are no paragraph, which is what makes blocks of images. */
+const toParagraph = (token: Token): Token =>
+  token.type === 'text' &&
+  'tokens' in token &&
+  token.tokens?.some(({ type }) => type === 'image')
+    ? { ...token, type: 'paragraph' }
+    : token;
+
 /** A list whose items are partly to-dos is several lists in the editor. */
 const list: RendererExtension = {
   name: 'list',
@@ -159,7 +167,7 @@ const list: RendererExtension = {
         return [
           isFirst ? before : '',
           `<li${attributes}>`,
-          this.parser.parse(item.tokens, item.loose),
+          this.parser.parse(item.tokens.map(toParagraph), item.loose),
           '</li>',
           isLast ? after : '',
         ].join('');

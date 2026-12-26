@@ -35,6 +35,8 @@ import {
   hasActiveDocumentsRow,
 } from '../../../../utils/ContextCenterMenuUtils';
 import { CONTEXT_CENTER_MENU_DOCUMENTS_QUERY_KEY } from '../../../../utils/ContextCenterQueryKeys';
+import { getDerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
+import { DEFAULT_ENTITY_PERMISSION } from '../../../../utils/PermissionsUtils';
 import CreateFolderModal from '../../../ContextCenter/CreateFolderModal/CreateFolderModal.component';
 import { Intent } from '../../../platform/ai-shell/AppModule.types';
 import { emitIntent } from '../../../platform/ai-shell/useIntent';
@@ -58,8 +60,8 @@ export const useContextCenterMenuTrees = (): Record<string, SubNavItemTree> => {
     (state) => state.setArticleFolderPlacement
   );
   const [isCreateFolderOpen, setIsCreateFolderOpen] = useState(false);
-  const canCreate = Boolean(
-    permissions?.[ResourceEntity.KNOWLEDGE_PAGE]?.Create
+  const { canCreate } = getDerivedPermissionFlags(
+    permissions?.[ResourceEntity.KNOWLEDGE_PAGE] ?? DEFAULT_ENTITY_PERMISSION
   );
 
   // Going to a list or to something in it opens its tree, so the menu shows where the person is.

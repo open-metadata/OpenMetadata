@@ -5644,7 +5644,6 @@
     "delete-message-question-mark": "Ta bort meddelande?",
     "delete-metric-children-message": "Eventuella underordnade mätvärden under \"{{metricName}}\" kommer också att {{deleteType}} tas bort.",
     "delete-metrics-warning": "Detta mjukraderar de valda mätvärdena tillsammans med deras underordnade mätvärden. Mjukraderade mätvärden kan återställas senare.",
-    "delete-named-question": "Ta bort ”{{name}}”?",
     "delete-persona-context-rule-confirmation": "Ta bort den här AI-kontextregeln?",
     "delete-scim-token": "Ta bort SCIM-token",
     "delete-team-message": "Eventuella team under \"{{teamName}}\" kommer också att {{deleteType}} tas bort.",

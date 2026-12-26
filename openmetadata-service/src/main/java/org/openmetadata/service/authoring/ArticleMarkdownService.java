@@ -42,13 +42,12 @@ public record ArticleMarkdownService(ViewPermissionFilter filter) {
   }
 
   /**
-   * The text for an agent's context: as Markdown when it has rules, notes for agents, verified
-   * queries or live items, which say nothing without their form, and otherwise as it is stored.
+   * The text for an agent's context, still encoded as it is stored. Its rules, notes for agents,
+   * verified queries and live items are written out, with the names the reader may see.
    */
   public String forAgents(SecurityContext reader, String text) {
-    boolean hasBlocks =
-        !nullOrEmpty(text) && ArticleMarkdown.hasArticleBlocks(ArticleMarkdown.parse(text));
-    return hasBlocks ? fromHtml(reader, text) : text;
+    return ArticleBlocks.writeOut(
+        text, article -> CatalogItemNames.visibleTo(reader, filter, article)::nameOf);
   }
 
   private String fromHtml(SecurityContext reader, String html) {

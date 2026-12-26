@@ -11,12 +11,17 @@
  *  limitations under the License.
  */
 
-import { FC, useCallback, useRef, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 import {
-  ARTICLE_BUTTON,
-  ARTICLE_DIALOG,
-} from '../ArticlePage/ArticlePage.styles';
+  Box,
+  Button,
+  Dialog,
+  Modal,
+  ModalOverlay,
+  Typography,
+} from '@openmetadata/ui-core-components';
+import { FC, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { ARTICLE_BUTTON } from '../ArticlePage/ArticlePage.styles';
 import { IMPORT_ORIGINS } from './NewArticle.constants';
 import { NEW_ARTICLE_STYLES } from './NewArticle.styles';
 import { ImportOrigin } from './NewArticle.types';
@@ -31,11 +36,7 @@ const ArticleImports: FC<ArticleImportsProps> = ({ isDisabled, onFile }) => {
   const { t } = useTranslation();
   const input = useRef<HTMLInputElement>(null);
   const [origin, setOrigin] = useState<ImportOrigin>();
-  const showDialog = useCallback((dialog: HTMLDialogElement | null) => {
-    if (dialog && !dialog.open) {
-      dialog.showModal();
-    }
-  }, []);
+  const close = () => setOrigin(undefined);
 
   const chooseFile = ({ accept }: ImportOrigin) => {
     if (input.current) {
@@ -43,7 +44,6 @@ const ArticleImports: FC<ArticleImportsProps> = ({ isDisabled, onFile }) => {
       input.current.click();
     }
   };
-  const title = t('label.import-from-name', { name: origin?.name });
 
   return (
     <div className={NEW_ARTICLE_STYLES.imports}>
@@ -67,36 +67,43 @@ const ArticleImports: FC<ArticleImportsProps> = ({ isDisabled, onFile }) => {
           const file = target.files?.[0];
           // The same file can be chosen again after it could not be read.
           target.value = '';
-          setOrigin(undefined);
+          close();
           if (file) {
             onFile(file);
           }
         }}
       />
-      {origin?.steps && (
-        <dialog
-          aria-label={title}
-          className={ARTICLE_DIALOG.frame}
-          ref={showDialog}
-          onClose={() => setOrigin(undefined)}>
-          <h2 className={ARTICLE_DIALOG.title}>{title}</h2>
-          <p className={ARTICLE_DIALOG.text}>{t(origin.steps)}</p>
-          <div className={ARTICLE_DIALOG.actions}>
-            <button
-              className={ARTICLE_BUTTON.neutral}
-              type="button"
-              onClick={() => setOrigin(undefined)}>
-              {t('label.cancel')}
-            </button>
-            <button
-              className={ARTICLE_BUTTON.main}
-              type="button"
-              onClick={() => chooseFile(origin)}>
-              {t('label.choose-file')}
-            </button>
-          </div>
-        </dialog>
-      )}
+      <ModalOverlay
+        isDismissable
+        isOpen={Boolean(origin)}
+        onOpenChange={(isOpen) => !isOpen && close()}>
+        <Modal>
+          <Dialog
+            dividers="scroll"
+            title={t('label.import-from-name', { name: origin?.name })}
+            width={480}
+            onClose={close}>
+            <Dialog.Content>
+              <Typography as="p" color="secondary" size="text-sm">
+                {origin?.steps && t(origin.steps)}
+              </Typography>
+            </Dialog.Content>
+            <Dialog.Footer>
+              <Box className="tw:col-span-2" gap={3} justify="end">
+                <Button color="secondary" size="sm" onPress={close}>
+                  {t('label.cancel')}
+                </Button>
+                <Button
+                  color="primary"
+                  size="sm"
+                  onPress={() => origin && chooseFile(origin)}>
+                  {t('label.choose-file')}
+                </Button>
+              </Box>
+            </Dialog.Footer>
+          </Dialog>
+        </Modal>
+      </ModalOverlay>
     </div>
   );
 };

@@ -57,16 +57,13 @@ interface ArticleHeadingProps {
   viewedVersion?: string;
   onArticleChange: ArticleChange;
   onRestored: () => void;
+  /** Enter in the title goes on to the text. */
+  onTitleLeave: () => void;
   onTitleChange: (title: string) => void;
 }
 
 const joinNames = (references: EntityReference[] = []) =>
   references.map(getEntityName).join(', ');
-
-const focusFirstBlock = () =>
-  document
-    .querySelector<HTMLElement>('[data-testid="article-body"] > *')
-    ?.focus();
 
 /** The title, what the article is right now, and its properties when they are open. */
 const ArticleHeading: FC<ArticleHeadingProps> = ({
@@ -85,6 +82,7 @@ const ArticleHeading: FC<ArticleHeadingProps> = ({
   viewedVersion,
   onArticleChange,
   onRestored,
+  onTitleLeave,
   onTitleChange,
 }) => {
   const { hash } = useCustomLocation();
@@ -98,7 +96,7 @@ const ArticleHeading: FC<ArticleHeadingProps> = ({
         isReadOnly={!canEditTitle || isTitleLocked}
         value={title}
         onChange={onTitleChange}
-        onLeave={focusFirstBlock}
+        onLeave={onTitleLeave}
       />
       <div className="tw:mt-3 tw:mb-[22px]">
         <ArticleStatusLine

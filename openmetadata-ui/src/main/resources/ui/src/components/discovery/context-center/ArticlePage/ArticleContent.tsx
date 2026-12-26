@@ -131,6 +131,7 @@ const ArticleContent: FC<ArticleContentProps> = ({
         onArticleChange={onArticleChange}
         onRestored={onRestored}
         onTitleChange={onTitleChange}
+        onTitleLeave={() => editor?.view.focus()}
       />
       {editor && viewed && (
         <VersionText compare={compare} editor={editor} version={viewed} />

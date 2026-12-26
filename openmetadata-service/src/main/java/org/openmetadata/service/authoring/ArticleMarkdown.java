@@ -38,7 +38,6 @@ final class ArticleMarkdown {
   private static final int SHORTEST_FENCE = 3;
   private static final String BLOCK_BREAK = "\n\n";
   private static final String LANGUAGE = "language-";
-  private static final String ARTICLE_BLOCKS = "div[data-type~=^(rule|agents|query|catalog-item)$]";
   private static final Pattern HTML = Pattern.compile("^\\s*<[a-zA-Z]");
   private static final Pattern LIST_START = Pattern.compile("\\d{1,9}");
   private static final Pattern LIST = Pattern.compile("^(- |\\d+\\. )");
@@ -75,13 +74,12 @@ final class ArticleMarkdown {
     return !HTML.matcher(text).find();
   }
 
-  /** Whether the text has blocks that lose what they mean when only their words are kept. */
-  static boolean hasArticleBlocks(Element article) {
-    return !article.select(ARTICLE_BLOCKS).isEmpty();
-  }
-
   static String write(Element article, Function<Element, Optional<String>> itemNames) {
     return new ArticleMarkdown(itemNames).blocks(article);
+  }
+
+  static String writeBlock(Element block, Function<Element, Optional<String>> itemNames) {
+    return new ArticleMarkdown(itemNames).block(block);
   }
 
   private String blocks(Element parent) {

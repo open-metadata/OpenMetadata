@@ -18,11 +18,11 @@ import {
   ArticleSuggesting,
   ArticleViewing,
 } from '@openmetadata/ui-core-components/icons';
-import { FC, KeyboardEvent, useCallback, useRef, useState } from 'react';
+import { FC } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ARTICLE_MODE } from './ArticlePage.styles';
 import { ArticleMode } from './ArticlePage.types';
-import { useCloseOutside } from './useCloseOutside';
+import { useActionsMenu } from './useActionsMenu';
 
 const MODES = {
   editing: {
@@ -42,17 +42,6 @@ const MODES = {
   },
 };
 
-const STEPS: Partial<Record<string, number>> = { ArrowDown: 1, ArrowUp: -1 };
-
-const focusChecked = (menu: HTMLElement | null) =>
-  menu?.querySelector<HTMLElement>('[aria-checked=true]')?.focus();
-
-const focusNext = (menu: HTMLElement, step: number) => {
-  const items = [...menu.querySelectorAll<HTMLElement>('[role=menuitemradio]')];
-  const at = items.findIndex((item) => item === document.activeElement);
-  items.at((at + step) % items.length)?.focus();
-};
-
 interface ArticleModeMenuProps {
   mode: ArticleMode;
   /** The modes this person may use; someone without edit rights never gets Editing. */
@@ -67,38 +56,18 @@ const ArticleModeMenu: FC<ArticleModeMenuProps> = ({
   onChange,
 }) => {
   const { t } = useTranslation();
-  const [isOpen, setIsOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const buttonRef = useRef<HTMLButtonElement>(null);
-  const close = useCallback(() => setIsOpen(false), []);
-  useCloseOutside(menuRef, isOpen, close);
-
-  const handleKey = (event: KeyboardEvent<HTMLDivElement>) => {
-    const step = STEPS[event.key];
-    if (step) {
-      event.preventDefault();
-      focusNext(event.currentTarget, step);
-    } else if (event.key === 'Escape') {
-      event.preventDefault();
-      close();
-      buttonRef.current?.focus();
-    } else if (event.key === 'Tab') {
-      close();
-    }
-  };
+  const { isOpen, closeToButton, containerRef, buttonProps, menuProps } =
+    useActionsMenu();
   const { Icon, labelKey } = MODES[mode];
 
   return (
     // Its own layer, so the menu covers the controls that float over the text.
-    <div className="tw:relative tw:z-50 tw:flex-none" ref={menuRef}>
+    <div className="tw:relative tw:z-50 tw:flex-none" ref={containerRef}>
       <button
-        aria-expanded={isOpen}
-        aria-haspopup="menu"
+        {...buttonProps}
         aria-label={t('label.mode-with-name', { mode: t(labelKey) })}
         className={ARTICLE_MODE.button}
-        ref={buttonRef}
-        type="button"
-        onClick={() => setIsOpen(!isOpen)}>
+        type="button">
         <Icon className="tw:text-article-text-muted" size={16} />
         {t(labelKey)}
         <ArticleOpen
@@ -108,12 +77,9 @@ const ArticleModeMenu: FC<ArticleModeMenuProps> = ({
       </button>
       {isOpen && (
         <div
+          {...menuProps}
           aria-label={t('label.mode')}
-          className={ARTICLE_MODE.menu}
-          ref={focusChecked}
-          role="menu"
-          tabIndex={-1}
-          onKeyDown={handleKey}>
+          className={ARTICLE_MODE.menu}>
           {modes.map((item) => {
             const { Icon: ItemIcon, ...keys } = MODES[item];
 
@@ -126,8 +92,7 @@ const ArticleModeMenu: FC<ArticleModeMenuProps> = ({
                 type="button"
                 onClick={() => {
                   onChange(item);
-                  close();
-                  buttonRef.current?.focus();
+                  closeToButton();
                 }}>
                 <ItemIcon className="tw:mt-0.5 tw:flex-none" size={18} />
                 <span className="tw:min-w-0 tw:flex-1">

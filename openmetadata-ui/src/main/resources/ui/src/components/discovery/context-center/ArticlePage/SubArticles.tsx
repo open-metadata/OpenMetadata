@@ -17,15 +17,16 @@ import {
 } from '@openmetadata/ui-core-components/icons';
 import { FC } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { EntityType } from '../../../../enums/entity.enum';
 import { ResourceEntity } from '../../../../enums/permissions.enum';
 import { usePermissionProvider } from '../../../../context/PermissionProvider/PermissionProvider';
-import { useApplicationStore } from '../../../../hooks/useApplicationStore';
+import { useCreateArticle } from '../../../../hooks/useCreateArticle';
 import { KnowledgePage } from '../../../../interface/knowledge-center.interface';
 import contextCenterClassBase from '../../../../utils/ContextCenterClassBase';
-import { createArticleKnowledgePage } from '../../../../utils/ContextCenterPureUtils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
+import { getDerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
+import { DEFAULT_ENTITY_PERMISSION } from '../../../../utils/PermissionsUtils';
 import {
   ARTICLE_BUTTON,
   ARTICLE_END,
@@ -42,21 +43,21 @@ interface SubArticlesProps {
 /** The articles under this one that the reader may open, and a way to add one. */
 const SubArticles: FC<SubArticlesProps> = ({ article, isOfferedEmpty }) => {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const { permissions } = usePermissionProvider();
-  const userId = useApplicationStore((state) => state.currentUser?.id ?? '');
+  const { createArticle, isCreating } = useCreateArticle();
   const subArticles = useSubArticles(article) ?? [];
 
-  const canAdd =
-    !article.deleted &&
-    Boolean(permissions?.[ResourceEntity.KNOWLEDGE_PAGE]?.Create);
+  const { canCreate } = getDerivedPermissionFlags(
+    permissions?.[ResourceEntity.KNOWLEDGE_PAGE] ?? DEFAULT_ENTITY_PERMISSION
+  );
+  const canAdd = !article.deleted && canCreate;
 
   if (subArticles.length === 0 && !(canAdd && isOfferedEmpty)) {
     return null;
   }
 
   const addSubArticle = () =>
-    void createArticleKnowledgePage(userId, navigate, undefined, {
+    void createArticle({
       parent: { id: article.id, type: EntityType.KNOWLEDGE_PAGE },
     });
 
@@ -80,6 +81,7 @@ const SubArticles: FC<SubArticlesProps> = ({ article, isOfferedEmpty }) => {
         {canAdd && (
           <button
             className={ARTICLE_BUTTON.quietSmall}
+            disabled={isCreating}
             type="button"
             onClick={addSubArticle}>
             <ArticleAdd size={14} />

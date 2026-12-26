@@ -5644,7 +5644,6 @@
     "delete-message-question-mark": "このメッセージを削除しますか？",
     "delete-metric-children-message": "\"{{metricName}}\" の下にあるすべての子メトリクスも {{deleteType}} により削除されます。",
     "delete-metrics-warning": "選択したメトリクスとその子メトリクスを論理削除します。論理削除したメトリクスは後で復元できます。",
-    "delete-named-question": "「{{name}}」を削除しますか？",
     "delete-persona-context-rule-confirmation": "この AI コンテキストルールを削除しますか？",
     "delete-scim-token": "SCIM トークンを削除",
     "delete-team-message": "\"{{teamName}}\" の下にあるすべてのチームも {{deleteType}} により削除されます。",

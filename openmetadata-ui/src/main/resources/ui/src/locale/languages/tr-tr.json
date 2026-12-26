@@ -5644,7 +5644,6 @@
     "delete-message-question-mark": "Mesaj Silinsin mi?",
     "delete-metric-children-message": "\"{{metricName}}\" altındaki tüm alt metrikler de {{deleteType}} olarak silinecektir.",
     "delete-metrics-warning": "Bu işlem seçilen metrikleri alt metrikleriyle birlikte geçici olarak silecektir. Geçici olarak silinen metrikler daha sonra geri yüklenebilir.",
-    "delete-named-question": "“{{name}}” silinsin mi?",
     "delete-persona-context-rule-confirmation": "Bu yapay zekâ bağlam kuralı silinsin mi?",
     "delete-scim-token": "SCIM Token Sil",
     "delete-team-message": "\"{{teamName}}\" altındaki tüm takımlar da {{deleteType}} olarak silinecektir.",

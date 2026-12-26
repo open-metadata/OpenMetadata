@@ -30,6 +30,7 @@ import org.apache.poi.xwpf.usermodel.XWPFParagraph;
 import org.apache.poi.xwpf.usermodel.XWPFRun;
 import org.apache.poi.xwpf.usermodel.XWPFStyle;
 import org.apache.poi.xwpf.usermodel.XWPFTable;
+import org.apache.poi.xwpf.usermodel.XWPFTableCell;
 import org.jsoup.Jsoup;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -37,6 +38,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.api.data.ImportedArticle;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTAbstractNum;
+import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTRow;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTSdtContentBlock;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTStyle;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.STNumberFormat;
@@ -83,6 +85,14 @@ class WordDocumentTest {
             "nested list",
             WordDocumentTest::writeNestedList,
             "<ul><li><p>a</p><ul><li><p>b</p></li></ul></li><li><p>c</p></li></ul><p>End</p>"),
+        new Text(
+            "list whose bullets come from the style",
+            WordDocumentTest::writeStyledList,
+            "<ul><li><p>a</p></li></ul><p>b</p>"),
+        new Text(
+            "table inside a table",
+            WordDocumentTest::writeTableInTable,
+            "<table><tbody><tr><th><p>Tiers</p><p>Gold | 5 days</p></th></tr></tbody></table>"),
         new Text(
             "table",
             WordDocumentTest::writeTable,
@@ -197,6 +207,34 @@ class WordDocumentTest {
     document.createParagraph().createRun().setText("End");
   }
 
+  /** The second paragraph has the same style, and was taken out of the list by hand. */
+  private static void writeStyledList(XWPFDocument document) {
+    CTAbstractNum bullets = CTAbstractNum.Factory.newInstance();
+    bullets.setAbstractNumId(BigInteger.ZERO);
+    addBullet(bullets, BigInteger.ZERO);
+    var numbering = document.createNumbering();
+    BigInteger list = numbering.addNum(numbering.addAbstractNum(new XWPFAbstractNum(bullets)));
+    CTStyle style = CTStyle.Factory.newInstance();
+    style.setStyleId("ListBullet");
+    style.addNewName().setVal("list bullet");
+    style.addNewPPr().addNewNumPr().addNewNumId().setVal(list);
+    CTStyle own = CTStyle.Factory.newInstance();
+    own.setStyleId("OwnBullet");
+    own.addNewName().setVal("own bullet");
+    own.addNewBasedOn().setVal("ListBullet");
+    document.createStyles().addStyle(new XWPFStyle(style));
+    document.getStyles().addStyle(new XWPFStyle(own));
+    writeStyledItem(document, "a");
+    writeStyledItem(document, "b").setNumID(BigInteger.ZERO);
+  }
+
+  private static XWPFParagraph writeStyledItem(XWPFDocument document, String text) {
+    XWPFParagraph item = document.createParagraph();
+    item.setStyle("OwnBullet");
+    item.createRun().setText(text);
+    return item;
+  }
+
   private static void addBullet(CTAbstractNum bullets, BigInteger depth) {
     var level = bullets.addNewLvl();
     level.setIlvl(depth);
@@ -221,6 +259,14 @@ class WordDocumentTest {
     XWPFTable table = document.createTable(2, 1);
     table.getRow(0).getCell(0).setText("Tier");
     table.getRow(1).getCell(0).setText("Gold");
+  }
+
+  private static void writeTableInTable(XWPFDocument document) {
+    XWPFTableCell cell = document.createTable(1, 1).getRow(0).getCell(0);
+    cell.setText("Tiers");
+    CTRow inner = cell.getCTTc().addNewTbl().addNewTr();
+    Stream.of("Gold", "5 days")
+        .forEach(text -> inner.addNewTc().addNewP().addNewR().addNewT().setStringValue(text));
   }
 
   private static void writePicture(XWPFDocument document) {

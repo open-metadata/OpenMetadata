@@ -12,7 +12,7 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
-import { FC, useCallback, useState } from 'react';
+import { FC, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { KnowledgePage } from '../../../../interface/knowledge-center.interface';
@@ -26,7 +26,7 @@ import { CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY } from '../../../../utils/Contex
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { removeFromKnowledgeCenterRecentViewed } from '../../../../utils/KnowledgePageUtils';
 import { showErrorToast, showSuccessToast } from '../../../../utils/ToastUtils';
-import { ARTICLE_BUTTON, ARTICLE_DIALOG } from './ArticlePage.styles';
+import DeleteModal from '../../../common/DeleteModal/DeleteModal';
 
 interface DeleteArticleProps {
   article: KnowledgePage;
@@ -47,16 +47,7 @@ const DeleteArticle: FC<DeleteArticleProps> = ({ article, onClose }) => {
     queryKey: [...CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY, 'count', parent],
     queryFn: () => getArticleCount({ parent }),
   });
-  const title = t('message.delete-named-question', {
-    name: getEntityName(article) || t('label.untitled'),
-  });
-  const showDialog = useCallback((dialog: HTMLDialogElement | null) => {
-    if (dialog && !dialog.open) {
-      // The page itself also listens for Escape, to leave its full page view.
-      dialog.addEventListener('keydown', (event) => event.stopPropagation());
-      dialog.showModal();
-    }
-  }, []);
+  const name = getEntityName(article) || t('label.untitled');
 
   const remove = async () => {
     setIsDeleting(true);
@@ -64,11 +55,7 @@ const DeleteArticle: FC<DeleteArticleProps> = ({ article, onClose }) => {
       await deleteKnowledgePage(article.id, true, false);
       removeFromKnowledgeCenterRecentViewed(article.id);
       refreshArticleCountAndMenu();
-      showSuccessToast(
-        t('message.article-moved-to-archive', {
-          name: getEntityName(article) || t('label.untitled'),
-        })
-      );
+      showSuccessToast(t('message.article-moved-to-archive', { name }));
       // A folder's page is the list of what it holds.
       navigate(
         article.parent?.fullyQualifiedName
@@ -84,37 +71,24 @@ const DeleteArticle: FC<DeleteArticleProps> = ({ article, onClose }) => {
   };
 
   return (
-    <dialog
-      aria-label={title}
-      className={ARTICLE_DIALOG.frame}
-      data-testid="delete-article"
-      ref={showDialog}
-      onClose={onClose}>
-      <h2 className={ARTICLE_DIALOG.title}>{title}</h2>
-      <p className={ARTICLE_DIALOG.text}>
-        {subArticleCount > 0 &&
-          `${t('message.delete-article-with-sub-articles', {
+    <DeleteModal
+      entityTitle={name}
+      isDeleting={isDeleting}
+      message={[
+        subArticleCount > 0 &&
+          t('message.delete-article-with-sub-articles', {
             count: subArticleCount,
-          })} `}
-        {isCountUnknown && `${t('message.sub-articles-not-counted')} `}
-        {t('message.delete-article-moves-to-archive')}
-      </p>
-      <div className={ARTICLE_DIALOG.actions}>
-        <button
-          className={ARTICLE_BUTTON.neutral}
-          type="button"
-          onClick={onClose}>
-          {t('label.cancel')}
-        </button>
-        <button
-          className={ARTICLE_BUTTON.remove}
-          disabled={isCounting || isDeleting}
-          type="button"
-          onClick={remove}>
-          {t('label.delete')}
-        </button>
-      </div>
-    </dialog>
+          }),
+        isCountUnknown && t('message.sub-articles-not-counted'),
+        t('message.delete-article-moves-to-archive'),
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      // Opens once it can say what goes along.
+      open={!isCounting}
+      onCancel={onClose}
+      onDelete={remove}
+    />
   );
 };
 

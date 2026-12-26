@@ -5644,7 +5644,6 @@
     "delete-message-question-mark": "Delete Message?",
     "delete-metric-children-message": "Any child metrics under \"{{metricName}}\" will be {{deleteType}} deleted as well.",
     "delete-metrics-warning": "This will soft delete the selected metrics along with their child metrics. Soft-deleted metrics can be restored later.",
-    "delete-named-question": "Delete “{{name}}”?",
     "delete-persona-context-rule-confirmation": "Delete this AI context rule?",
     "delete-scim-token": "Delete SCIM Token",
     "delete-team-message": "Any teams under \"{{teamName}}\" will be {{deleteType}} deleted as well.",

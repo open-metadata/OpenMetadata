@@ -152,6 +152,49 @@ describe('Blocks of an article', suiteTimeout(120_000), () => {
       .toBe('<p>Three</p><p>One</p><p>Two</p>');
   });
 
+  test('deleting a divider leaves the text after it', async () => {
+    const { drafts } = await open('<p>One</p><hr><p>Two</p>');
+    await userEvent.hover(articleBody().getByRole('separator'));
+    await userEvent.click(page.getByRole('button', { name: 'Block actions' }));
+    await userEvent.click(actions().getByRole('menuitem', { name: 'Delete' }));
+
+    await expect
+      .poll(() => drafts.saves.at(-1)?.content, AUTOSAVE_WAIT)
+      .toBe('<p>One</p><p>Two</p>');
+  });
+
+  test('the actions of a block are reached by keyboard, and Escape only closes them', async () => {
+    const { drafts } = await open('<p>One</p><p>Two</p>');
+    await userEvent.click(page.getByRole('button', { name: 'Maximize' }));
+    await openActions('Two');
+
+    await expect
+      .element(actions().getByRole('menuitemradio', { name: 'Text' }))
+      .toHaveFocus();
+
+    await userEvent.keyboard('{Escape}');
+
+    await expect.element(actions()).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole('button', { name: 'Block actions' }))
+      .toHaveFocus();
+    await expect
+      .element(page.getByRole('button', { name: 'Exit' }))
+      .toBeVisible();
+
+    await userEvent.keyboard('{Enter}{ArrowUp}');
+
+    await expect
+      .element(actions().getByRole('menuitem', { name: 'Delete' }))
+      .toHaveFocus();
+
+    await userEvent.keyboard('{Enter}');
+
+    await expect
+      .poll(() => drafts.saves.at(-1)?.content, AUTOSAVE_WAIT)
+      .toBe('<p>One</p>');
+  });
+
   test('the handle starts a comment on the words of its block', async () => {
     const { reviewed } = await open('<p>One</p><p>Two words</p>');
     await openActions('Two words');

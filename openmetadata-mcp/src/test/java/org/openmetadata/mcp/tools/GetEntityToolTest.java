@@ -399,14 +399,14 @@ class GetEntityToolTest {
             .withDescription(
                 "<p>Applies to a &amp; b.</p>"
                     + "<div data-type=\"rule\" data-level=\"must\">Mask the date.</div>"
-                    + "<div data-type=\"query\" data-question=\"How many?\"><pre>SELECT 1</pre></div>"
+                    + "<div data-type=\"query\" data-question=\"How many?\"><pre>SELECT 1 WHERE a &lt;b.x AND c&gt; 0</pre></div>"
                     + "<p><img src=\"data:image/png;base64,AAAA\" alt=\"Flow\"></p>");
 
     assertThat((String) queryArticle(page, List.of(), "markdown").get("content"))
         .contains(
             "Applies to a & b.",
             ":::rule{level=\"must\"}\nMask the date.\n:::",
-            "```sql verified question=\"How many?\"\nSELECT 1\n```")
+            "```sql verified question=\"How many?\"\nSELECT 1 WHERE a <b.x AND c> 0\n```")
         .doesNotContain("base64");
   }
 

@@ -14,19 +14,16 @@ import { Tree } from '@openmetadata/ui-core-components';
 import { FC } from 'react';
 import type { Selection } from 'react-aria-components';
 import { useTranslation } from 'react-i18next';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
 import { useApplicationStore } from '../../../../hooks/useApplicationStore';
+import { useCreateArticle } from '../../../../hooks/useCreateArticle';
 import { useContextCenterMenuStore } from '../../../../hooks/useContextCenterMenuStore';
-import { PagePlacement } from '../../../../interface/knowledge-center.interface';
 import contextCenterClassBase from '../../../../utils/ContextCenterClassBase';
 import {
   getActiveArticlesKey,
   PageLevelScope,
 } from '../../../../utils/ContextCenterMenuUtils';
-import {
-  createArticleKnowledgePage,
-  createFolderKnowledgePage,
-} from '../../../../utils/ContextCenterPureUtils';
+import { createFolderKnowledgePage } from '../../../../utils/ContextCenterPureUtils';
 import CreateFolderModal from '../../../ContextCenter/CreateFolderModal/CreateFolderModal.component';
 import ArticlePagesLevel from './ArticlePagesLevel';
 import { useActiveArticleChain } from './useActiveArticleChain';
@@ -40,7 +37,7 @@ export interface ArticlesMenuTreeProps {
 
 const ArticlesMenuTree: FC<ArticlesMenuTreeProps> = ({ canCreate }) => {
   const { t } = useTranslation();
-  const navigate = useNavigate();
+  const { createArticle } = useCreateArticle();
   const { pathname, search } = useLocation();
   const userId = useApplicationStore((state) => state.currentUser?.id) ?? '';
   const {
@@ -71,14 +68,7 @@ const ArticlesMenuTree: FC<ArticlesMenuTreeProps> = ({ canCreate }) => {
           canCreate={canCreate}
           levelKey="articles"
           scope={ALL_PAGES_SCOPE}
-          onCreateArticle={(placement: PagePlacement) =>
-            void createArticleKnowledgePage(
-              userId,
-              navigate,
-              undefined,
-              placement
-            )
-          }
+          onCreateArticle={createArticle}
           onCreateFolder={setArticleFolderPlacement}
         />
       </Tree>
