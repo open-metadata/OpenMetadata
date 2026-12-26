@@ -397,11 +397,12 @@ const GlossaryV1 = ({
     }
   };
 
+  const isEntityReadyForView =
+    isVersionsView ||
+    isSelectedDataForActiveView(isGlossaryActive, selectedData);
+
   useEffect(() => {
-    const isWaitingForEntity =
-      !isVersionsView &&
-      !isSelectedDataForActiveView(isGlossaryActive, selectedData);
-    if (id && !action && !isWaitingForEntity) {
+    if (id && !action && isEntityReadyForView) {
       // Clear terms when switching entities
       setGlossaryChildTerms([]);
       initializeGlossary();
@@ -411,7 +412,7 @@ const GlossaryV1 = ({
     return () => {
       setGlossaryChildTerms([]);
     };
-  }, [id, isGlossaryActive, isVersionsView, action]);
+  }, [id, isGlossaryActive, isVersionsView, action, isEntityReadyForView]);
 
   useEffect(() => {
     setGlossaryFunctionRef({

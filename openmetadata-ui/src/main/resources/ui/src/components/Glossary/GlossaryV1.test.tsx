@@ -406,6 +406,33 @@ describe('Glossary term permission', () => {
     );
   });
 
+  it('asks for the term permission once the term loads, even if the store id is unchanged', async () => {
+    const { container, rerender } = render(
+      <GlossaryV1
+        {...mockProps}
+        isGlossaryActive={false}
+        selectedData={mockedGlossaries[0]}
+      />,
+      { wrapper: MemoryRouter }
+    );
+
+    expect(mockGetEntityPermissionByFqn).not.toHaveBeenCalled();
+
+    rerender(
+      <GlossaryV1
+        {...mockProps}
+        isGlossaryActive={false}
+        selectedData={mockedGlossaryTerms[0]}
+      />
+    );
+
+    expect(await findByText(container, 'EditAll:true')).toBeInTheDocument();
+    expect(mockGetEntityPermissionByFqn).toHaveBeenCalledWith(
+      'glossaryTerm',
+      mockedGlossaryTerms[0].fullyQualifiedName
+    );
+  });
+
   it('keeps the newest term permission when an older request finishes later', async () => {
     let resolveFirst: (value: typeof mockFullPermission) => void = jest.fn();
     mockGetEntityPermissionByFqn
