@@ -20,6 +20,7 @@ import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.migration.MigrationConfiguration;
 import org.openmetadata.service.migration.api.MigrationWorkflow;
 import org.openmetadata.service.migration.utils.v212.DomainLineageRebuild;
+import org.openmetadata.service.migration.utils.v220.KnowledgeBaseLineageBackfill;
 
 /**
  * An upgrade from 2.1.1 runs the 2.1.2 domain lineage repair.
@@ -68,6 +69,9 @@ public class DomainLineageUpgradeIT {
         isRecorded(
             jdbi, "data-migration-step:" + REBUILD_VERSION + ":" + DomainLineageRebuild.STEP_NAME),
         "the rebuild step is recorded under 2.1.2");
+    assertTrue(
+        isRecorded(jdbi, "data-migration-step:2.2.0:" + KnowledgeBaseLineageBackfill.STEP_NAME),
+        "the knowledge base lineage step is recorded under 2.2.0");
     if (TestSuiteBootstrap.getConnectionType() == ConnectionType.POSTGRES) {
       DISCOVERY_INDEXES.forEach(
           index -> assertTrue(isValidIndex(jdbi, index), index + " is built and valid"));

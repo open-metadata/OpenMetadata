@@ -29,6 +29,7 @@ import org.openmetadata.service.migration.utils.IdBatches;
 import org.openmetadata.service.migration.utils.MigrationFile;
 import org.openmetadata.service.migration.utils.MigrationTableUtil;
 import org.openmetadata.service.migration.utils.v212.DomainLineageRebuild;
+import org.openmetadata.service.migration.utils.v220.KnowledgeBaseLineageBackfill;
 import org.openmetadata.service.resources.feeds.MessageParser;
 import org.openmetadata.service.util.FullyQualifiedName;
 
@@ -74,11 +75,18 @@ class MigrationArchitectureTest {
    *       (ADR:2026-11-20-a-domain-lineage-edge-counts-the-edges-its-domains-assets-hold-in-effect).
    *       A lineage row whose details do not parse fails the step instead of being skipped.
    *   <li>The 2.1.2 {@code Migration} classes run that step.
+   *   <li>{@link KnowledgeBaseLineageBackfill} runs that recount after it adds lineage edges, for the
+   *       same reason: an edge no rollup counts takes another edge's count when it is deleted. The
+   *       edges themselves are added with rows and SQL.
    * </ul>
    */
   private static final DescribedPredicate<JavaClass> EXCEPTIONS =
-      belongToAnyOf(DomainLineageRebuild.class)
+      belongToAnyOf(DomainLineageRebuild.class, KnowledgeBaseLineageBackfill.class)
           .or(nameMatching(Pattern.quote(MIGRATION) + "\\.(mysql|postgres)\\.v212\\.Migration"));
+
+  /** The exceptions a checked {@code Migration} class runs, so the class itself stays checked. */
+  private static final DescribedPredicate<JavaClass> RUN_BY_CHECKED_MIGRATIONS =
+      belongToAnyOf(KnowledgeBaseLineageBackfill.class);
 
   private static final DescribedPredicate<JavaClass> CHECKED_STEPS =
       VERSIONED_MIGRATIONS.and(not(WRITTEN_BEFORE_THE_RULE)).and(not(EXCEPTIONS));
@@ -120,7 +128,8 @@ class MigrationArchitectureTest {
       classes()
           .that(CHECKED_STEPS)
           .should()
-          .onlyDependOnClassesThat(CHECKED_STEPS.or(LIBRARIES).or(FRAMEWORK).or(CONTRACTS))
+          .onlyDependOnClassesThat(
+              CHECKED_STEPS.or(LIBRARIES).or(FRAMEWORK).or(CONTRACTS).or(RUN_BY_CHECKED_MIGRATIONS))
           .as("A versioned migration step uses only the classes MigrationArchitectureTest allows");
 
   @ArchTest

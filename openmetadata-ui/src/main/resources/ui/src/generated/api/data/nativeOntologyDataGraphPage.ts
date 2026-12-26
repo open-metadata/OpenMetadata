@@ -618,6 +618,7 @@ export enum Source {
     DashboardLineage = "DashboardLineage",
     DbtLineage = "DbtLineage",
     ExternalTableLineage = "ExternalTableLineage",
+    KnowledgeBaseLineage = "KnowledgeBaseLineage",
     Manual = "Manual",
     OpenLineage = "OpenLineage",
     PipelineLineage = "PipelineLineage",

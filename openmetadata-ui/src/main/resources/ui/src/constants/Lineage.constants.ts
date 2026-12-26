@@ -137,6 +137,7 @@ export const LINEAGE_SOURCE: { [key in Source]: string } = {
   [Source.OpenLineage]: 'OpenLineage',
   [Source.CrossDatabaseLineage]: 'Cross Database Lineage',
   [Source.ExternalTableLineage]: 'External Table Lineage',
+  [Source.KnowledgeBaseLineage]: 'Knowledge Base Lineage',
 };
 
 export const LINEAGE_COLUMN_NODE_SUPPORTED = [
