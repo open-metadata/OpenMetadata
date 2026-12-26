@@ -275,9 +275,12 @@ const SignInPage = () => {
           <Card.Content className="tw:p-10">
             <Box align="center" direction="col" gap={6}>
               <BrandImage isMonoGram height={50} width={50} />
+              {/* The negative margin gives the heading the card's full width, so it
+                  stays on one line wherever it fits and wraps instead of being
+                  clipped by the card when it does not (e.g. Russian). */}
               <Typography
                 as="h1"
-                className="tw:whitespace-nowrap tw:text-center"
+                className="tw:-mx-10 tw:text-balance tw:text-center"
                 size="display-sm"
                 weight="semibold">
                 {t('label.welcome-to')} {brandName}
