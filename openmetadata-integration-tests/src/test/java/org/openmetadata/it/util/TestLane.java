@@ -8,8 +8,9 @@ package org.openmetadata.it.util;
  * {@link #SEARCH_CLUSTER}, {@link #SCALE}, {@link #BENCHMARK} and {@link #LOAD}; the serial lane
  * runs only {@link #SERIAL}; the {@code rdf} lane runs only {@link #RDF}; the nightly {@code
  * search-it} suite runs only {@link #SEARCH_CLUSTER}.
- * Scale, benchmark and load tests are measurements that move to their own module and run on
- * demand; until then these tags keep them out of every CI lane
+ * Scale, benchmark and load tests are measurements that move to their own module; until then these
+ * tags keep them out of every merge-queue lane. The nightly {@code scale-it} suite runs every
+ * {@link #SCALE} test; the others run on demand
  * (ADR:2026-12-08-exclusive-integration-tests-run-in-the-serial-lane).
  */
 public final class TestLane {
@@ -35,7 +36,7 @@ public final class TestLane {
    */
   public static final String SEARCH_CLUSTER = "search-cluster";
 
-  /** Measures behaviour at scale; runs on demand, never in a merge-queue lane. */
+  /** Measures behaviour at scale; runs in the nightly {@code scale-it} suite. */
   public static final String SCALE = "scale";
 
   /** Measures cost or latency; runs on demand, never in a merge-queue lane. */
