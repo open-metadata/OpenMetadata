@@ -12,6 +12,7 @@
  */
 import type { Editor, EditorEvents } from '@tiptap/core';
 import type { Fragment } from '@tiptap/pm/model';
+import type { Mapping } from '@tiptap/pm/transform';
 import { useEffect, useMemo, useRef } from 'react';
 import { mapRange, TextRange } from './reviewAnchor.utils';
 
@@ -26,6 +27,8 @@ export interface AcceptedPlace {
   /** What stood there before, with its formats, links and images. */
   removed?: Fragment;
 }
+
+type PlacesCopy = Array<[id: string, place?: AcceptedPlace]>;
 
 /** Tiptap sets it when it loads text, which takes every place in the old one away. */
 const LOADS_TEXT = 'preventUpdate';
@@ -64,6 +67,26 @@ export const useAcceptedPlaces = (editor: Editor | null) => {
       get: (id: string) => places.current.get(id),
       add: (id: string, place: AcceptedPlace) => places.current.set(id, place),
       remove: (ids: string[]) => ids.forEach((id) => places.current.delete(id)),
+      /** What is known now, to be put back if the change that follows is refused. */
+      copy: (ids: string[]): PlacesCopy =>
+        ids.map((id) => {
+          const place = places.current.get(id);
+
+          return [id, place && { ...place }];
+        }),
+      /** `mapping` leads from the text of the copy to the text of now. */
+      putBack: (copy: PlacesCopy, mapping: Mapping) =>
+        copy
+          // One that is gone went with the text it was in, when another was loaded.
+          .filter(([id]) => places.current.has(id))
+          .forEach(([id, place]) => {
+            if (place) {
+              const range = place.range && mapRange(place.range, mapping);
+              places.current.set(id, { ...place, range });
+            } else {
+              places.current.delete(id);
+            }
+          }),
     }),
     []
   );

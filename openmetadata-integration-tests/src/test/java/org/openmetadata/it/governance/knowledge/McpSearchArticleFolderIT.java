@@ -73,8 +73,7 @@ class McpSearchArticleFolderIT extends McpTestBase {
         .untilAsserted(
             () ->
                 assertThat(hitOf(article, executeMcpRequest(search)).path("parent"))
-                    .extracting(JsonNode::asText)
-                    .isEqualTo(folderTitle));
+                    .isEqualTo(folder.path("name")));
 
     JsonNode found = hitOf(article, executeMcpRequest(search, "Bearer " + tokenFor(member)));
     assertThat(found.path("displayName").asText()).isEqualTo(articleTitle);

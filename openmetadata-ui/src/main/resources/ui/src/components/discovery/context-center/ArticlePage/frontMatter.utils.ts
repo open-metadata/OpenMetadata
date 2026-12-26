@@ -11,7 +11,9 @@
  *  limitations under the License.
  */
 
-const PLAIN = /^[\w(][\w ().,/&'-]*$/;
+/** Text YAML reads as it is, in a list too; not a number, or a word such as `no` or `null`. */
+const PLAIN =
+  /^(?!(?:true|false|yes|no|on|off|y|n|null)$)[a-z_(][\w ()./&'-]*$/i;
 
 /** Puts a value in quotes where YAML would otherwise read it as something else. */
 const toValue = (value: string) =>

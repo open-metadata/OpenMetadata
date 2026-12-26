@@ -574,6 +574,65 @@ describe(
       await networkIdle();
     });
 
+    test.each([
+      ['replaced words', 'Withhold address', 'Withhold any address'],
+      ['added words', '', ' of customers'],
+      ['deleted words', ' address', ''],
+    ])('a refused undo of %s can be tried again', async (_, quote, words) => {
+      const suggestion = makeSuggestion(1, quote, words);
+      if (!quote) {
+        suggestion.anchor = { quote, prefix: 'Withhold address', suffix: '.' };
+      }
+      const { drafts, reviewed } = await openArticle(ADMIN, REVIEWED, [
+        suggestion,
+      ]);
+      await userEvent.click(body().getByRole('button', { name: 'Accept' }));
+
+      await expect.poll(() => reviewed.decisions.length).toBe(1);
+      expect(drafts.saves.at(-1)?.content).not.toContain(
+        '<p>Withhold address.</p>'
+      );
+
+      const allowDecisions = reviewed.refuseDecisions(500);
+      const undo = card('Accepted').getByRole('button', { name: 'Undo' });
+      await userEvent.click(undo);
+
+      await expect.poll(reviewed.getFailedCount).toBe(1);
+
+      allowDecisions();
+      await userEvent.click(undo);
+
+      await expect.poll(() => reviewed.decisions.length).toBe(2);
+      expect(drafts.saves.at(-1)?.content).toBe(REVIEWED.description);
+
+      await networkIdle();
+    });
+
+    test('the undo shortcut can be tried again after it was refused', async () => {
+      const { drafts, reviewed } = await openArticle(ADMIN, REVIEWED, [
+        ADDRESS,
+      ]);
+      await userEvent.click(body().getByText('Mask dob.'));
+      await userEvent.click(body().getByRole('button', { name: 'Accept' }));
+
+      await expect.poll(() => reviewed.decisions.length).toBe(1);
+
+      const allowDecisions = reviewed.refuseDecisions(500);
+      await userEvent.click(body().getByText('Mask dob.'));
+      await userEvent.keyboard('{ControlOrMeta>}z{/ControlOrMeta}');
+
+      await expect.poll(reviewed.getFailedCount).toBe(1);
+      await expect.element(body()).toHaveTextContent('Withhold any address.');
+
+      allowDecisions();
+      await userEvent.keyboard('{ControlOrMeta>}z{/ControlOrMeta}');
+
+      await expect.poll(() => reviewed.decisions.length).toBe(2);
+      expect(drafts.saves.at(-1)?.content).toBe(REVIEWED.description);
+
+      await networkIdle();
+    });
+
     test('undo leaves the same words elsewhere alone once the accepted ones were changed', async () => {
       const article = {
         ...REVIEWED,

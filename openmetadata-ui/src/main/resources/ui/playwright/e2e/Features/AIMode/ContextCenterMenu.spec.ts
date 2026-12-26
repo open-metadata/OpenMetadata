@@ -22,6 +22,7 @@
 import { DOMAIN_TAGS } from '../../../constant/config';
 import { expect, test } from '../../../support/fixtures/userPages';
 import { getDefaultAdminAPIContext, uuid } from '../../../utils/common';
+import { okJson } from '../../../utils/apiResponse';
 import { deleteArticleByFqn } from '../../../utils/ContextCenterUtil';
 import { waitForSearchIndexed } from '../../../utils/polling';
 import { enableAiAppMode } from '../../Utils/appMode';
@@ -33,12 +34,16 @@ test.describe(
   { tag: ['@Features', DOMAIN_TAGS.DISCOVERY] },
   () => {
     const folderName = `pw_folder_${uuid()}`;
+    /** The server's name for the folder; the typed one is only shown. */
+    let folderFqn = '';
 
     test.afterAll(async ({ browser }) => {
       const { apiContext, afterAction } = await getDefaultAdminAPIContext(
         browser
       );
-      await deleteArticleByFqn(apiContext, folderName);
+      if (folderFqn) {
+        await deleteArticleByFqn(apiContext, folderFqn);
+      }
       await afterAction();
     });
 
@@ -49,7 +54,6 @@ test.describe(
       const articleTitle = `pw article ${uuid()}`;
       const text = `Refunds take five days ${uuid()}`;
       const articleText = page.getByTestId('article-body');
-      const folderList = `/context-center/articles?folder=${folderName}`;
       const folderRow = page.getByTestId(`menu-page-${folderName}`);
       const articleRow = page.getByTestId(`menu-page-${articleTitle}`);
       const { apiContext, afterAction } = await getDefaultAdminAPIContext(
@@ -67,12 +71,26 @@ test.describe(
           .getByTestId('folder-name-input')
           .getByRole('textbox')
           .fill(folderName);
+        const created = page.waitForResponse(
+          (response) =>
+            response.request().method() === 'POST' &&
+            response.url().endsWith('/api/v1/contextCenter/pages')
+        );
         await page.getByTestId('create-folder-btn').click();
+        const folder = await okJson<{ fullyQualifiedName: string }>(
+          await created,
+          'Create the folder'
+        );
+        folderFqn = folder.fullyQualifiedName;
 
         await expect(page.getByTestId('create-folder-btn')).toBeHidden();
 
-        await waitForSearchIndexed(apiContext, folderName, PAGE_INDEX);
+        await waitForSearchIndexed(apiContext, folderFqn, PAGE_INDEX);
       });
+
+      const folderList = `/context-center/articles?folder=${encodeURIComponent(
+        folderFqn
+      )}`;
 
       await test.step('Write an article in the folder and publish it', async () => {
         await page.goto(folderList);

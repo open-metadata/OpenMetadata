@@ -38,6 +38,21 @@ describe('writeFrontMatter', () => {
     expect(written).toContain('assets: [a.b, "#c"]');
   });
 
+  it.each(['No', 'null', 'TRUE', '2024', '1.5'])(
+    'keeps the title %s a text',
+    (title) => {
+      expect(writeFrontMatter({ ...ARTICLE, title })).toContain(
+        `title: "${title}"\n`
+      );
+    }
+  );
+
+  it('keeps an asset with a comma in its name one asset', () => {
+    expect(
+      writeFrontMatter({ ...ARTICLE, assets: ['bi.Sales, EMEA'] })
+    ).toContain('assets: ["bi.Sales, EMEA"]');
+  });
+
   it('leaves the owner empty when there is none', () => {
     expect(writeFrontMatter({ ...ARTICLE, owner: '' })).toContain('owner: \n');
   });

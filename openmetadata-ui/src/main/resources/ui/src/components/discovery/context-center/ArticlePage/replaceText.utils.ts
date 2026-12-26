@@ -34,8 +34,11 @@ export interface ReplacedText {
   removed: ReadonlyMap<TextReplacement, Fragment>;
   /** Ends the wait for the outcome; the new text stays. */
   keep: () => void;
-  /** Puts the old text back, wherever it is after what was typed in the meantime. */
-  revert: () => void;
+  /**
+   * Puts the old text back, wherever it is after what was typed in the meantime. The result moves
+   * places from before the change to after this.
+   */
+  revert: () => Mapping;
 }
 
 interface JoinedBlocks extends TextReplacement {
@@ -166,17 +169,22 @@ export const replaceText = (
         false
       );
       let toCurrent = [...later.maps];
+      const toReverted = new Mapping([...applied.mapping.maps, ...later.maps]);
       applied.steps
-        .map((step, index) => ({ step, before: applied.docs[index] }))
+        .map((step, index) => ({ step, index, before: applied.docs[index] }))
         .reverse()
-        .forEach(({ step, before }) => {
+        .forEach(({ step, index, before }) => {
           const back = step.invert(before).map(new Mapping(toCurrent));
           if (back) {
             reverted.step(back);
             toCurrent = [step.getMap(), ...toCurrent, back.getMap()];
+            // Paired with the step it takes back, or places in what is back would count as deleted.
+            toReverted.appendMap(back.getMap(), index);
           }
         });
       editor.view.dispatch(reverted);
+
+      return toReverted;
     },
   };
 };

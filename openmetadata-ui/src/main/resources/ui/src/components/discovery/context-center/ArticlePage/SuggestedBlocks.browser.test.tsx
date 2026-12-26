@@ -262,6 +262,29 @@ describe('New blocks in Suggesting mode', suiteTimeout(120_000), () => {
     await networkIdle();
   });
 
+  test('a refused undo of an accepted block can be tried again', async () => {
+    const { drafts, reviewed } = await openArticle(ADMIN, ARTICLE, [
+      suggestScope(),
+    ]);
+    await userEvent.click(suggested().getByRole('button', { name: 'Accept' }));
+
+    await expect.poll(() => reviewed.decisions.length).toBe(1);
+
+    const allowDecisions = reviewed.refuseDecisions(500);
+    const undo = cards().getByRole('button', { name: 'Undo' });
+    await userEvent.click(undo);
+
+    await expect.poll(reviewed.getFailedCount).toBe(1);
+
+    allowDecisions();
+    await userEvent.click(undo);
+
+    await expect.poll(() => reviewed.decisions.length).toBe(2);
+    expect(drafts.saves.at(-1)?.content).toBe(TEXT);
+
+    await networkIdle();
+  });
+
   test('rejecting leaves the text alone, and Viewing hides the block', async () => {
     const { drafts, reviewed } = await openArticle(ADMIN, ARTICLE, [
       suggestScope(),
