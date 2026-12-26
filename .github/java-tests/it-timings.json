@@ -14931,7 +14931,7 @@
     "org.openmetadata.it.governance.knowledge.KnowledgePageReviewIT": 16.59,
     "org.openmetadata.it.governance.knowledge.KnowledgePageTreeIT": 18.35,
     "org.openmetadata.it.governance.knowledge.KnowledgePageWordImportIT": 5.66,
-    "org.openmetadata.it.tests.mcp.McpSearchArticleFolderIT": 6.45,
-    "org.openmetadata.it.tests.migration.v220.PageDeletedFlagSqlMigrationIT": 0.36
+    "org.openmetadata.it.governance.knowledge.McpSearchArticleFolderIT": 6.45,
+    "org.openmetadata.it.platform.migration.PageDeletedFlagSqlMigrationIT": 0.36
   }
 }
