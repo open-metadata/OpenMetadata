@@ -5,6 +5,7 @@ import static org.openmetadata.service.search.SearchIndexRetryQueue.STATUS_PENDI
 import static org.openmetadata.service.search.SearchIndexRetryQueue.STATUS_PENDING_RETRY_2;
 import static org.openmetadata.service.search.SearchIndexRetryQueue.normalize;
 
+import com.google.common.annotations.VisibleForTesting;
 import es.co.elastic.clients.elasticsearch._types.ElasticsearchException;
 import io.dropwizard.lifecycle.Managed;
 import io.micrometer.core.instrument.Metrics;
@@ -236,7 +237,8 @@ public class SearchIndexRetryWorker implements Managed {
   // Record processing
   // ---------------------------------------------------------------------------
 
-  private void processRecord(SearchIndexRetryRecord record) {
+  @VisibleForTesting
+  void processRecord(SearchIndexRetryRecord record) {
     try {
       final var type = normalize(record.getEntityType());
       final var id = normalize(record.getEntityId());

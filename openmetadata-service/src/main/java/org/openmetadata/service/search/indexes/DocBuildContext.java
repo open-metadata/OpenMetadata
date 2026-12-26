@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Optional;
 import org.openmetadata.schema.api.lineage.EsLineageData;
 import org.openmetadata.schema.entity.type.Style;
+import org.openmetadata.schema.type.EntityReference;
 
 /**
  * Optional pre-fetched data threaded into {@link SearchIndex#buildSearchIndexDoc(DocBuildContext)}
@@ -34,13 +35,17 @@ import org.openmetadata.schema.entity.type.Style;
  * monotonic revision (including zero for no relationship changes yet) when the caller loaded it in
  * bulk.
  *
+ * <p>{@code prefetchedDomains} are the domains of the entity the document takes them from, an empty
+ * list when it has none, and {@code null} when they were not prefetched.
+ *
  * The context is passed by value down the doc-build call chain; nothing is stored in thread-local
  * state, so callers and mixins see the dependency in their method signatures.
  */
 public record DocBuildContext(
     List<EsLineageData> prefetchedUpstreamLineage,
     ServiceStylePrefetch serviceStylePrefetch,
-    Long relationshipRevision) {
+    Long relationshipRevision,
+    List<EntityReference> prefetchedDomains) {
 
   private static final DocBuildContext EMPTY =
       new DocBuildContext(null, ServiceStylePrefetch.notPrefetched(), null);
@@ -55,6 +60,13 @@ public record DocBuildContext(
     this(prefetchedUpstreamLineage, serviceStylePrefetch, null);
   }
 
+  public DocBuildContext(
+      List<EsLineageData> prefetchedUpstreamLineage,
+      ServiceStylePrefetch serviceStylePrefetch,
+      Long relationshipRevision) {
+    this(prefetchedUpstreamLineage, serviceStylePrefetch, relationshipRevision, null);
+  }
+
   public static DocBuildContext empty() {
     return EMPTY;
   }
@@ -65,6 +77,10 @@ public record DocBuildContext(
 
   public static DocBuildContext withRelationshipRevision(long relationshipRevision) {
     return new DocBuildContext(null, ServiceStylePrefetch.notPrefetched(), relationshipRevision);
+  }
+
+  public static DocBuildContext withDomains(final List<EntityReference> domains) {
+    return new DocBuildContext(null, ServiceStylePrefetch.notPrefetched(), null, domains);
   }
 
   public static DocBuildContext of(

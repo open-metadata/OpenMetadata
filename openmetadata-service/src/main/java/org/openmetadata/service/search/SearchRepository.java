@@ -175,6 +175,7 @@ import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
 import org.openmetadata.service.events.lifecycle.handlers.SearchIndexHandler;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.CustomPropertyReferences;
+import org.openmetadata.service.jdbi3.DataContractRepository;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.QueryRepository;
 import org.openmetadata.service.jdbi3.TestCaseRepository;
@@ -667,6 +668,7 @@ public class SearchRepository {
   private static final String TESTS = "tests";
   private static final String PROPAGATE_INHERITED_DOMAINS = "propagateInheritedDomainsToChildren";
   private static final String RECONCILE_MOVED_ASSETS = "reconcileMovedAssets";
+  private static final String REINDEX_DATA_CONTRACTS = "reindexDataContractsForDomainChange";
   private static final String TEST_SUITES_REVISION = "testSuitesRevision";
   private static final String TESTS_REVISION = "testsRevision";
   private static final RelationshipRevisionSpec TEST_CASE_RELATIONSHIP_REVISION =
@@ -2935,6 +2937,7 @@ public class SearchRepository {
         listOrEmpty(entity.getDomains()));
     reindexQueriesForDomainSource(
         entityReference.getType(), entityReference.getId(), entity.getFullyQualifiedName());
+    reindexDataContractsForDomainSources(List.of(entity.getEntityReference()));
     TestCaseResultDomains.afterChange(this, entity.getEntityReference());
   }
 
@@ -4950,6 +4953,7 @@ public class SearchRepository {
       assetIdsByType.forEach(
           (entityType, assetIds) ->
               propagateInheritedDomainsForType(entityType, assetIds, newDomains));
+      reindexDataContractsForDomainSources(assets);
       assets.forEach(asset -> TestCaseResultDomains.afterChange(this, asset));
       refreshMovedAssetsChunkAccess(assets);
     }
@@ -5453,6 +5457,7 @@ public class SearchRepository {
 
     if (hasFieldChange(changeDescription, FIELD_DOMAINS)) {
       reindexQueriesForDomainSource(entityType, entity.getId(), entity.getFullyQualifiedName());
+      reindexDataContractsOf(dataContractDomainSources(List.of(entity.getEntityReference())));
     }
     relabelReferenceCopies(entityType, changeDescription, entity);
 
@@ -5573,6 +5578,70 @@ public class SearchRepository {
           entityFqn,
           entityType);
     }
+  }
+
+  /**
+   * Reindexes the data contracts that take their domains from {@code sources}, once the open write
+   * commits. Sources whose contracts could not be reindexed are queued with their domain change, so
+   * that the retry goes through all of their contracts again: the walk below an entity that every
+   * retry makes stops after a number of entities.
+   */
+  public void reindexDataContractsForDomainSources(final List<EntityReference> sources) {
+    Lists.partition(dataContractDomainSources(sources), QueryRepository.DOMAIN_REINDEX_BATCH_SIZE)
+        .forEach(
+            batch ->
+                deferIfFlushScopeActive(
+                    () -> reindexDataContractsOrRequeue(batch),
+                    REINDEX_DATA_CONTRACTS,
+                    null,
+                    null,
+                    null));
+  }
+
+  private void reindexDataContractsOrRequeue(final List<EntityReference> sources) {
+    try {
+      reindexDataContractsOf(sources);
+    } catch (RuntimeException e) {
+      LOG.warn(
+          "Could not reindex the data contracts of {} entities in new domains; queued for retry",
+          sources.size(),
+          e);
+      final String reason = SearchIndexRetryQueue.failureReason(REINDEX_DATA_CONTRACTS, e);
+      sources.forEach(
+          source ->
+              SearchIndexRetryQueue.enqueueWithPropagation(
+                  source, domainChangeForReplay(), reason));
+    }
+  }
+
+  private void reindexDataContractsOf(final List<EntityReference> sources) {
+    dataContracts()
+        .forEachDataContractBatchForDomainSources(
+            sources,
+            this::passesDomainsToDataContracts,
+            batch -> updateEntitiesByReference(batch, Include.ALL));
+  }
+
+  private List<EntityReference> dataContractDomainSources(final List<EntityReference> entities) {
+    return entities.stream()
+        .filter(
+            entity ->
+                dataContracts().isEntityTypeSupported(entity.getType())
+                    || passesDomainsToDataContracts(entity.getType()))
+        .distinct()
+        .toList();
+  }
+
+  // An entity with a contract inherits its domains from a type above it in the search hierarchy.
+  private boolean passesDomainsToDataContracts(final String entityType) {
+    final IndexMapping index = entityIndexMap.get(entityType);
+    return index != null
+        && listOrEmpty(index.getChildAliases()).stream()
+            .anyMatch(dataContracts()::isEntityTypeSupported);
+  }
+
+  private static DataContractRepository dataContracts() {
+    return (DataContractRepository) Entity.getEntityRepository(Entity.DATA_CONTRACT);
   }
 
   private Pair<String, Map<String, Object>> getInheritedFieldChanges(
@@ -6224,15 +6293,32 @@ public class SearchRepository {
   }
 
   /**
+   * The global alias plus {@code data_contract_search_index}, each with its staged index, so
+   * domain-FQN rewrites reach data contract documents whose domains come from their governed
+   * entity.
+   */
+  public List<String> getDomainAssetWriteFanoutTargets() {
+    return globalAliasAndIndexesOutsideIt(Entity.DATA_CONTRACT::equals);
+  }
+
+  /**
    * The global alias, plus the indexes outside it whose entities have one of {@code fields} (user
-   * and team documents hold domains, teams and owners), each with its staged index.
+   * and team documents hold domains, teams and owners; data contracts hold their governed entity's
+   * domains), each with its staged index.
    */
   private List<String> referenceCopyTargets(List<String> fields) {
     return globalAliasAndIndexesOutsideIt(
         entityType ->
             Entity.hasEntityRepository(entityType)
                 && !Entity.isTimeSeriesEntity(entityType)
-                && fields.stream().anyMatch(field -> Entity.entityHasField(entityType, field)));
+                && fields.stream()
+                    .anyMatch(field -> entitySearchDocHasReferenceField(entityType, field)));
+  }
+
+  private static boolean entitySearchDocHasReferenceField(
+      final String entityType, final String field) {
+    return Entity.entityHasField(entityType, field)
+        || (Entity.DATA_CONTRACT.equals(entityType) && FIELD_DOMAINS.equals(field));
   }
 
   private List<String> globalAliasAndIndexesOutsideIt(Predicate<String> entityTypeFilter) {

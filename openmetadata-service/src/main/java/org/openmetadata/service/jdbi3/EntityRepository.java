@@ -5019,9 +5019,19 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         });
 
     refreshCountingParentsMovedInBatch(previousParents, updatedEntities);
+    reportImportedDomainMoves(domainMoves);
     // Approval reconstructs the full CSV edit from the version stored without field changes.
     recordImportedDataProductChangesForEvents(changedOriginals, updatedEntities);
     return updatedEntities;
+  }
+
+  // An import records no field changes, so the search update that follows does not see its moves.
+  private void reportImportedDomainMoves(final List<DomainMove> domainMoves) {
+    final List<EntityReference> moved =
+        domainMoves.stream().filter(DomainMove::changes).map(DomainMove::entity).toList();
+    if (!moved.isEmpty() && searchRepository != null) {
+      searchRepository.reindexDataContractsForDomainSources(moved);
+    }
   }
 
   private List<DomainMove> importDomainMoves(final List<T> originals, final List<T> updates) {

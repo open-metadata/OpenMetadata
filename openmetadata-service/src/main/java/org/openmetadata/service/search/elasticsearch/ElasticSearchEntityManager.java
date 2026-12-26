@@ -1593,10 +1593,11 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
     }
 
     try {
-      String indexName = Entity.getSearchRepository().getIndexOrAliasName(GLOBAL_SEARCH_ALIAS);
+      final List<String> indexNames =
+          Entity.getSearchRepository().getDomainAssetWriteFanoutTargets();
       LOG.info(
-          "Updating asset domain FQNs by prefix in search index: index={}, oldFqn={}, newFqn={}",
-          indexName,
+          "Updating asset domain FQNs by prefix in search indexes: indexes={}, oldFqn={}, newFqn={}",
+          indexNames,
           oldFqn,
           newFqn);
 
@@ -1610,7 +1611,7 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
       UpdateByQueryRequest request =
           UpdateByQueryRequest.of(
               req ->
-                  req.index(Entity.getSearchRepository().getWriteFanoutTargets(indexName))
+                  req.index(indexNames)
                       .query(matchingDomainQuery)
                       .conflicts(Conflicts.Proceed)
                       .script(

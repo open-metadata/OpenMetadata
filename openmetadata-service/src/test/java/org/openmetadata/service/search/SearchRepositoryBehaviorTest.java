@@ -149,6 +149,7 @@ import org.openmetadata.service.apps.bundles.searchIndex.OpenSearchBulkSink;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.CollectionDAO;
+import org.openmetadata.service.jdbi3.DataContractRepository;
 import org.openmetadata.service.jdbi3.EntityDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.QueryRepository;
@@ -346,7 +347,8 @@ class SearchRepositoryBehaviorTest {
           Entity.API_SERVICE,
           Entity.API_COLLECTION,
           Entity.API_ENDPOINT,
-          Entity.QUERY);
+          Entity.QUERY,
+          Entity.DATA_CONTRACT);
 
   private SearchClient searchClient;
   private RecordingEngine engine;
@@ -401,9 +403,11 @@ class SearchRepositoryBehaviorTest {
       for (String entityType : MOCK_ENTITY_TYPES) {
         List<PropagationDescriptor> descriptors = buildDescriptorsFor(entityType);
         EntityRepository<?> mockRepo =
-            Entity.QUERY.equals(entityType)
-                ? mock(QueryRepository.class)
-                : mock(EntityRepository.class);
+            switch (entityType) {
+              case Entity.QUERY -> mock(QueryRepository.class);
+              case Entity.DATA_CONTRACT -> mock(DataContractRepository.class);
+              default -> mock(EntityRepository.class);
+            };
         doReturn(descriptors).when(mockRepo).getSearchPropagationDescriptors();
         doReturn(mock(EntityDAO.class)).when(mockRepo).getDao();
         doReturn(true).when(mockRepo).isSearchIndexable(any());
