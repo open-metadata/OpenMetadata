@@ -48,11 +48,45 @@ const JOINED: Partial<Table> = {
   },
 };
 
+const OVERFLOW_COLUMN_NAMES = [
+  'customer_id',
+  'customer_name',
+  'customer_email',
+  'customer_phone',
+  'customer_address',
+];
+
+const JOINED_OVERFLOW: Partial<Table> = {
+  joins: {
+    startDate: new Date('2026-11-01T00:00:00Z'),
+    dayCount: 30,
+    columnJoins: [
+      {
+        columnName: JOINED_COLUMN,
+        joinedWith: OVERFLOW_COLUMN_NAMES.map((column) => ({
+          fullyQualifiedName: `${DIM_CUSTOMER}.${column}`,
+          joinCount: 3,
+        })),
+      },
+    ],
+    directTableJoins: [],
+  },
+};
+
 const mount = () =>
   mountEntityPage(
     {
       ...entityConfig('Table'),
       make: () => makeTable({ ...UNTOUCHED, ...JOINED }),
+    },
+    ADMIN
+  );
+
+const mountOverflow = () =>
+  mountEntityPage(
+    {
+      ...entityConfig('Table'),
+      make: () => makeTable({ ...UNTOUCHED, ...JOINED_OVERFLOW }),
     },
     ADMIN
   );
@@ -107,5 +141,31 @@ describe('Frequently joined', suiteTimeout(60_000), () => {
 
     await expect.poll(currentUrl).toBe(`/table/${FACT_ORDER}`);
     await expect.poll(() => reads).toContain(FACT_ORDER);
+  });
+
+  test('overflow popover links deep-link to the joined column when there are more than 3', async () => {
+    await mountOverflow();
+    const joined = page
+      .getByCSS(`[data-row-key="${TABLE_FQN}.${JOINED_COLUMN}"]`)
+      .getByTestId('frequently-joined-columns');
+
+    // The first 3 joined columns render inline; the 4th+ are behind "...".
+    await userEvent.click(joined.getByText('...'));
+
+    // The popover renders in a portal. Its links must use the full column FQN
+    // (the same form as the inline links), not table-fqn/column-name-as-tab.
+    const phoneLink = page.getByRole('link', {
+      name: 'ecommerce_db/dim_customer/customer_phone',
+    });
+    const addressLink = page.getByRole('link', {
+      name: 'ecommerce_db/dim_customer/customer_address',
+    });
+
+    await expect
+      .element(phoneLink)
+      .toHaveAttribute('href', `/table/${DIM_CUSTOMER}.customer_phone`);
+    await expect
+      .element(addressLink)
+      .toHaveAttribute('href', `/table/${DIM_CUSTOMER}.customer_address`);
   });
 });
