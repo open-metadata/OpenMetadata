@@ -635,6 +635,7 @@ describe('getELKLayoutedElements grouped by architecture layer', () => {
       await expect(ungrouped).rejects.toMatchObject({
         name: 'LayoutCancelledError',
       });
+
       await regrouped;
 
       expect(useLineageStore.getState().architectureLayerPartitions.size).toBe(
