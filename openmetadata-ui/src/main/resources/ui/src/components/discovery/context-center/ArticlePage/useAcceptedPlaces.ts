@@ -15,6 +15,7 @@ import type { Fragment } from '@tiptap/pm/model';
 import type { Mapping } from '@tiptap/pm/transform';
 import { useEffect, useMemo, useRef } from 'react';
 import { mapRange, TextRange } from './reviewAnchor.utils';
+import { LOADS_TEXT } from './suggestTyping';
 
 type FollowedEdit = Pick<
   EditorEvents['transaction'],
@@ -30,9 +31,6 @@ export interface AcceptedPlace {
 
 type PlacesCopy = Array<[id: string, place?: AcceptedPlace]>;
 
-/** Tiptap sets it when it loads text, which takes every place in the old one away. */
-const LOADS_TEXT = 'preventUpdate';
-
 /**
  * Where the words of accepted suggestions are, followed through every later edit. The same words
  * may stand elsewhere, so undoing by looking for them could change text nobody suggested about.
@@ -42,6 +40,7 @@ export const useAcceptedPlaces = (editor: Editor | null) => {
 
   useEffect(() => {
     const follow = ({ transaction, appendedTransactions }: FollowedEdit) => {
+      // Loading text takes every place in the old one away.
       if (transaction.getMeta(LOADS_TEXT)) {
         places.current.clear();
       }

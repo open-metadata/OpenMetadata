@@ -22,12 +22,14 @@ import {
   AUTOSAVE_WAIT,
   goToArticle,
   openArticle,
+  pickMode,
   typeInArticle,
 } from '../../../../test/browser/app-mode/articlePage';
 import { failContentDrafts } from '../../../../test/browser/fixtures/contentDrafts';
 import { makeSuggestion } from '../../../../test/browser/fixtures/inlineReviews';
 import {
   makeArticle,
+  makeQuickLink,
   PAGES_API,
 } from '../../../../test/browser/fixtures/knowledgePages';
 import { ADMIN } from '../../../../test/browser/fixtures/personas';
@@ -70,6 +72,56 @@ describe(
 
       await expect.element(articleBody()).toHaveTextContent(/^Refunds take$/);
       await expect.element(recoveredNote()).not.toBeInTheDocument();
+    });
+
+    test('a draft dropped while suggesting is gone from the text and from what is saved next', async () => {
+      createLocalTextStore(ADMIN.user.id).write(ARTICLE.id, {
+        content: '<p>Refunds take nine days.</p>',
+        base: 'published-0',
+        typedAt: new Date(2026, 11, 20, 9, 30).getTime(),
+      });
+      const { drafts } = await openArticle(ADMIN, {
+        ...ARTICLE,
+        description: '<p>Refunds take</p>',
+      });
+
+      await expect.element(articleBody()).toHaveTextContent('take nine days.');
+
+      await pickMode('Suggesting');
+      await userEvent.click(button('Discard draft'));
+
+      await expect.element(articleBody()).toHaveTextContent(/^Refunds take$/);
+
+      await pickMode('Editing');
+      await typeInArticle(' long');
+
+      await expect
+        .poll(() => drafts.saves.at(-1)?.content, AUTOSAVE_WAIT)
+        .toBe('<p>Refunds take long</p>');
+    });
+
+    test('the version chosen while suggesting is the text from then on', async () => {
+      const { drafts } = await openArticle(ADMIN, ARTICLE);
+      drafts.saveElsewhere('<p>Refunds take two days.</p>');
+      await typeInArticle(' Really.');
+
+      await expect
+        .element(page.getByTestId('other-text'), AUTOSAVE_WAIT)
+        .toHaveTextContent('two');
+
+      await pickMode('Suggesting');
+      await userEvent.click(button('Use this one'));
+
+      await expect
+        .element(articleBody())
+        .toHaveTextContent(/^Refunds take two days\.$/);
+
+      await pickMode('Editing');
+      await typeInArticle(' Yes.');
+
+      await expect
+        .poll(() => drafts.saves.at(-1)?.content, AUTOSAVE_WAIT)
+        .toBe('<p>Refunds take two days. Yes.</p>');
     });
 
     test('two edits to the same text show side by side and the chosen one is saved', async () => {
@@ -123,6 +175,23 @@ describe(
       await userEvent.click(button('Use this one'));
 
       await expect.element(publish).toBeEnabled();
+    });
+
+    test('the address of a quick link shows where it leads instead of an editor', async () => {
+      const quickLink = makeQuickLink(2, 'https://docs.example.com/refunds', {
+        displayName: 'Refund handbook',
+      });
+      await goToArticle(ADMIN, quickLink);
+
+      await expect
+        .element(page.getByTestId('open-quick-link'), {
+          timeout: scaled(60_000),
+        })
+        .toHaveAttribute('href', 'https://docs.example.com/refunds');
+      await expect
+        .element(page.getByTestId('quick-link-page'))
+        .toHaveTextContent('Refund handbook');
+      await expect.element(articleBody()).not.toBeInTheDocument();
     });
 
     test('an article whose draft cannot be loaded says so instead of loading for ever', async () => {

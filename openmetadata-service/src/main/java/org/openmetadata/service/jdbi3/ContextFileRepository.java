@@ -854,7 +854,10 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
     return updated;
   }
 
-  /** A moved file takes its folder's domain, also when a bot, whose PUT keeps the stored one, moves it. */
+  /**
+   * A moved file takes its folder's domain, also when a bot, whose PUT keeps the stored one, moves
+   * it.
+   */
   @Override
   protected List<EntityReference> writtenDomains(
       ContextFile original, ContextFile updated, Operation operation, boolean byBot) {

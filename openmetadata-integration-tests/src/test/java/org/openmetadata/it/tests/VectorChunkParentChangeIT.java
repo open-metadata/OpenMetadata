@@ -81,7 +81,9 @@ class VectorChunkParentChangeIT {
   private static final String LONG_TEXT = " orders ledger entry".repeat(400);
   private static final int PAGE = 50;
   private static final int DIMENSION = 32;
+  private static final Duration SETTLED = Duration.ofSeconds(8);
   private static final String DOMAINS_PATH = "/v1/domains/";
+  private static final String ARTICLES_PATH = "/v1/contextCenter/pages/";
   private static final String TABLES = "tables";
   private static final String TEST_SUITES = "dataQuality/testSuites";
   private static final String REVIEWERS = "reviewers";
@@ -243,6 +245,29 @@ class VectorChunkParentChangeIT {
    * A sub-domain inherits its parent domain's owners. Its {@code parent.id} is not in the static
    * domain mapping, so the listing must match it the way the update-by-query does.
    */
+  /** Restoring an article restores what is under it, whose chunks are written more than once. */
+  @Test
+  void aSubArticleRestoredWithItsParentKeepsItsDomainInItsChunks(TestNamespace ns)
+      throws Exception {
+    String domainFqn = fqnOf(DOMAINS_PATH, domain(ns, "articles"));
+    String parent = article(ns, "guide", domainFqn, null);
+    String child = article(ns, "chapter", domainFqn, parent);
+    awaitChunks(List.of(parent, child));
+
+    delete(ARTICLES_PATH + parent + "?recursive=true&hardDelete=false");
+    Awaitility.await("archived article " + child + " has no chunks")
+        .atMost(WAIT)
+        .pollInterval(Duration.ofSeconds(1))
+        .until(() -> !hasChunks(child));
+    put(ARTICLES_PATH + "restore", MAPPER.createObjectNode().put("id", parent));
+
+    Awaitility.await("restored article " + child + " still holds " + domainFqn)
+        .during(SETTLED)
+        .atMost(WAIT)
+        .pollInterval(Duration.ofSeconds(1))
+        .until(() -> hasChunks(child) && heldNames(child).contains(domainFqn));
+  }
+
   @Test
   void aDomainOwnerChangeReachesItsSubDomainsChunks(TestNamespace ns) throws Exception {
     String caller = user(ns, "subdomain_caller", "!isOwner()", List.of());
@@ -1069,6 +1094,20 @@ class VectorChunkParentChangeIT {
     return post("/v1/dataProducts", body).path("id").asText();
   }
 
+  private static String article(TestNamespace ns, String name, String domainFqn, String parentId)
+      throws Exception {
+    ObjectNode body = MAPPER.createObjectNode();
+    body.put("name", ns.shortPrefix(name));
+    body.put("pageType", "Article");
+    body.put("description", "orders ledger article " + name + LONG_TEXT);
+    body.putObject("page");
+    body.putArray("domains").add(domainFqn);
+    if (parentId != null) {
+      body.putObject("parent").put("id", parentId).put("type", Entity.PAGE);
+    }
+    return post("/v1/contextCenter/pages", body).path("id").asText();
+  }
+
   private static String user(
       TestNamespace ns, String name, String denyCondition, List<String> domainFqns)
       throws Exception {
@@ -1245,6 +1284,12 @@ class VectorChunkParentChangeIT {
   private static JsonNode get(String path) throws Exception {
     return MAPPER.readTree(
         SdkClients.adminClient().getHttpClient().executeForString(HttpMethod.GET, path, null));
+  }
+
+  private static void put(String path, ObjectNode body) throws Exception {
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(HttpMethod.PUT, path, body.toString());
   }
 
   private static JsonNode post(String path, ObjectNode body) throws Exception {

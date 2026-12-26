@@ -38,6 +38,7 @@ import { MenuIcon } from './ContextCenterMenu.types';
 import MenuTreeItem from './MenuTreeItem';
 import { getArticleCountQuery, usePageLevel } from './usePageLevel';
 import { usePageName } from './usePageName';
+import { useQuickLink } from './useQuickLink';
 
 const PAGE_ICONS: Record<PageType, MenuIcon> = {
   [PageType.ARTICLE]: Article,
@@ -74,6 +75,13 @@ const hasLevel = (page: PageHierarchy, activeChain: string[]): boolean =>
   isFolderPage(page) ||
   page.childrenCount > 0 ||
   isChainAncestor(activeChain, page.fullyQualifiedName);
+
+const getPageHref = (page: PageHierarchy): string =>
+  isFolderPage(page)
+    ? getArticlesListHref(contextCenterClassBase.getArticlesListPath(), {
+        parent: page.fullyQualifiedName,
+      })
+    : contextCenterClassBase.getArticlePath(page.fullyQualifiedName);
 
 const PageRow: FC<PageRowProps> = ({
   page,
@@ -112,8 +120,10 @@ const PageRow: FC<PageRowProps> = ({
     icon: FolderPlus,
     onAction: () => onCreateFolder(placement),
   };
+  const isQuickLink = page.pageType === PageType.QUICK_LINK;
+  const openQuickLink = useQuickLink(page.fullyQualifiedName, isQuickLink);
   const canOpen = hasLevel(page, activeChain);
-  const canAdd = canCreate && page.pageType !== PageType.QUICK_LINK;
+  const canAdd = canCreate && !isQuickLink;
   const addActions = isFolder ? [addArticle, addFolder] : [addArticle];
 
   return (
@@ -122,18 +132,13 @@ const PageRow: FC<PageRowProps> = ({
       addLabel={t('label.add-to-name', { name })}
       count={count}
       hasChildren={canOpen}
-      href={
-        isFolder
-          ? getArticlesListHref(contextCenterClassBase.getArticlesListPath(), {
-              parent: page.fullyQualifiedName,
-            })
-          : contextCenterClassBase.getArticlePath(page.fullyQualifiedName)
-      }
+      href={openQuickLink ? undefined : getPageHref(page)}
       icon={PAGE_ICONS[page.pageType]}
       id={key}
       isActive={activeKey === key}
       label={name}
-      testId={`menu-page-${name}`}>
+      testId={`menu-page-${name}`}
+      onAction={openQuickLink}>
       {isExpanded && canOpen
         ? renderLevel(key, { parent: page.fullyQualifiedName })
         : null}

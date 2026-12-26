@@ -21,7 +21,6 @@ import {
 import { ChevronDown } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
-import cryptoRandomString from 'crypto-random-string-with-promisify-polyfill';
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ReflexContainer, ReflexElement, ReflexSplitter } from 'react-reflex';
@@ -67,7 +66,6 @@ import { useFqn } from '../../../hooks/useFqn';
 import { useNewArticleCleanup } from '../../../hooks/useNewArticleCleanup';
 import {
   ContentChangeState,
-  CreateKnowledgePage,
   KnowledgeCenterPageProps,
   KnowledgeCenterPageRef,
   KnowledgePage,
@@ -76,16 +74,13 @@ import {
 } from '../../../interface/knowledge-center.interface';
 import { ExploreQuickFilterField } from '../../../interface/quickFilter.interface';
 import { queryClient } from '../../../queryClient';
-import {
-  getKnowledgePageByFqn,
-  postKnowledgePage,
-} from '../../../rest/knowledgeCenterAPI';
+import { getKnowledgePageByFqn } from '../../../rest/knowledgeCenterAPI';
 import contextCenterClassBase from '../../../utils/ContextCenterClassBase';
-import { createArticleKnowledgePage } from '../../../utils/ContextCenterPureUtils';
 import {
-  CONTEXT_CENTER_ARTICLES_COUNT_QUERY_KEY,
-  CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY,
-} from '../../../utils/ContextCenterQueryKeys';
+  createArticleKnowledgePage,
+  createQuickLinkKnowledgePage,
+} from '../../../utils/ContextCenterPureUtils';
+import { CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY } from '../../../utils/ContextCenterQueryKeys';
 import { getQuickFilterQuery } from '../../../utils/ExplorePureUtils';
 import { getLanguageDirection } from '../../../utils/i18next/i18nextUtil';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
@@ -291,27 +286,7 @@ const ArticlesPage = () => {
   const addQuickLinkKnowledgePage = useCallback(
     async (formData: QuickLinkFormModalFormData) => {
       try {
-        const tags = [
-          ...(formData.tags ?? []),
-          ...(formData.glossaryTerms ?? []),
-        ];
-        const data: CreateKnowledgePage = {
-          description: formData.description,
-          displayName: formData.displayName ?? '',
-          name: `${PageType.QUICK_LINK}_${cryptoRandomString({
-            length: 8,
-            type: 'alphanumeric',
-          })}`,
-          owners: [{ id: USERId, type: 'user' }],
-          page: { url: formData.url },
-          pageType: PageType.QUICK_LINK,
-          relatedEntities: formData?.relatedEntities,
-          tags,
-        };
-        const response = await postKnowledgePage(data);
-        queryClient.invalidateQueries({
-          queryKey: CONTEXT_CENTER_ARTICLES_COUNT_QUERY_KEY,
-        });
+        const response = await createQuickLinkKnowledgePage(formData, USERId);
         knowledgeCenterPageRef.current?.addKnowledgePage(response);
         knowledgePagesHierarchyRef.current?.fetchKnowledgePageHierarchy(true);
         showSuccessToast(

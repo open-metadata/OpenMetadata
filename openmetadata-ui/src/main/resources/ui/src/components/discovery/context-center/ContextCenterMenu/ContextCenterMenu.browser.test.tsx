@@ -18,7 +18,7 @@
  * mocked.
  */
 import { http, HttpResponse } from 'msw';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, onTestFinished, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { Folder } from '../../../../generated/entity/data/folder';
 import {
@@ -38,6 +38,7 @@ import {
   childOf,
   makeArticle,
   makeFolderPage,
+  makeQuickLink,
   servePages,
 } from '../../../../test/browser/fixtures/knowledgePages';
 import {
@@ -158,6 +159,27 @@ describe('Context Center menu trees', suiteTimeout(90_000), () => {
     await expect.element(row('menu-page-Credit risk')).toBeVisible();
 
     await networkIdle();
+  });
+
+  test('a quick link opens the address it leads to and stays on the page', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    onTestFinished(() => open.mockRestore());
+    const { server } = await openMenu({
+      pages: [
+        makeQuickLink(1, 'https://docs.example.com/', {
+          displayName: 'Handbook',
+        }),
+      ],
+    });
+    await userEvent.click(row('menu-page-Handbook').getByText('Handbook'));
+
+    await expect
+      .poll(() => open.mock.calls)
+      .toEqual([
+        ['https://docs.example.com/', '_blank', 'noopener,noreferrer'],
+      ]);
+    expect(currentUrl()).toBe(ARTICLES_URL);
+    expect(server.creates).toEqual([]);
   });
 
   test('a level lists its first three articles and links to the rest', async () => {
@@ -385,6 +407,35 @@ describe('Context Center menu trees', suiteTimeout(90_000), () => {
     await expect
       .element(row('menu-file-audit.pdf'))
       .toHaveTextContent(/audit\.pdf\s*PDF/);
+  });
+
+  test('+ on a document folder uploads into it, and the next upload goes to the top again', async () => {
+    const { drive } = await openMenu({
+      folders: [makeFolder(1, { name: 'reports' })],
+    });
+    const upload = async (name: string) => {
+      await userEvent.upload(
+        page.getByTestId('file-upload-input'),
+        new File(['a,b'], name, { type: 'text/csv' })
+      );
+      await userEvent.click(page.getByRole('button', { name: 'Attach Files' }));
+    };
+    await userEvent.click(toggle('documents'));
+    await userEvent.hover(row('menu-folder-reports'));
+    await userEvent.click(row('menu-folder-reports-add'));
+    await upload('in-folder.csv');
+
+    await expect
+      .poll(() => drive.sent.uploads)
+      .toMatchObject([{ name: 'in-folder.csv', folder: 'reports' }]);
+    await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
+
+    await userEvent.click(row('menu-documents-add'));
+    await userEvent.click(row('menu-documents-add-upload'));
+    await upload('at-the-top.csv');
+
+    await expect.poll(() => drive.sent.uploads.length).toBe(2);
+    expect(drive.sent.uploads[1].folder).toBeUndefined();
   });
 
   test('a person who may not create sees no +', async () => {

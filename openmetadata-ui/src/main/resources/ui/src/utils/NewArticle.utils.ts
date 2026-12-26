@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { isEmpty } from 'lodash';
+import { isEmpty, isEqual } from 'lodash';
 import { createLocalTextStore } from '../components/discovery/context-center/ArticlePage/localTextStore.utils';
 import { EntityType } from '../enums/entity.enum';
 import { useApplicationStore } from '../hooks/useApplicationStore';
@@ -19,7 +19,10 @@ import {
   ArticleDraft,
   useArticleDraftStore,
 } from '../hooks/useArticleDraftStore';
-import { useContextCenterMenuStore } from '../hooks/useContextCenterMenuStore';
+import {
+  NewArticle,
+  useContextCenterMenuStore,
+} from '../hooks/useContextCenterMenuStore';
 import { KnowledgePage } from '../interface/knowledge-center.interface';
 import { getContentDraft } from '../rest/contentDraftAPI';
 import { getInlineReviews } from '../rest/inlineReviewAPI';
@@ -27,7 +30,10 @@ import {
   deleteKnowledgePage,
   getKnowledgePageByFqn,
 } from '../rest/knowledgeCenterAPI';
-import { refreshArticleCountAndMenu } from './ContextCenterPureUtils';
+import {
+  getOwnersAndDomains,
+  refreshArticleCountAndMenu,
+} from './ContextCenterPureUtils';
 import { removeFromKnowledgeCenterRecentViewed } from './KnowledgePageUtils';
 import { getEncodedFqn } from './StringUtils';
 
@@ -40,8 +46,13 @@ const hasNoText = ({
 }: Pick<ArticleDraft, 'description' | 'displayName'>): boolean =>
   !displayName.trim() && EMPTY_BODIES.has(description.trim());
 
-export const isUntouchedArticle = (page: KnowledgePage): boolean =>
+/** Nothing was put in the article, and its owners and domains are those it was created with. */
+export const isUntouchedArticle = (
+  page: KnowledgePage,
+  ownersAndDomains: string[]
+): boolean =>
   hasNoText(page) &&
+  isEqual(getOwnersAndDomains(page), ownersAndDomains) &&
   [
     page.tags,
     page.relatedEntities,
@@ -70,10 +81,8 @@ const getTypedHere = (id: string, fqn: string): Partial<ArticleDraft>[] => {
 export const removeArticleIfUntouched = async ({
   id,
   fqn,
-}: {
-  id: string;
-  fqn: string;
-}): Promise<void> => {
+  ownersAndDomains,
+}: NewArticle): Promise<void> => {
   if (!getTypedHere(id, fqn).every(hasNoText)) {
     return;
   }
@@ -82,13 +91,13 @@ export const removeArticleIfUntouched = async ({
     const [page, draft, reviews] = await Promise.all([
       getKnowledgePageByFqn(getEncodedFqn(fqn), {
         fields:
-          'tags,relatedEntities,children,reviewers,dataProducts,certification',
+          'owners,domains,tags,relatedEntities,children,reviewers,dataProducts,certification',
       }),
       getContentDraft(EntityType.KNOWLEDGE_PAGE, id),
       getInlineReviews(EntityType.KNOWLEDGE_PAGE, id),
     ]);
     if (
-      isUntouchedArticle(page) &&
+      isUntouchedArticle(page, ownersAndDomains) &&
       hasNoText({ description: draft.content }) &&
       isEmpty(reviews)
     ) {

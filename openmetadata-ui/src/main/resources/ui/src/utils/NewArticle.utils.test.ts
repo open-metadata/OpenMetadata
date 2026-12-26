@@ -40,6 +40,10 @@ jest.mock('../rest/contentDraftAPI', () => ({ getContentDraft: jest.fn() }));
 
 jest.mock('../rest/inlineReviewAPI', () => ({ getInlineReviews: jest.fn() }));
 
+const owner = { id: 'owner-id', type: 'user' };
+const domain = { id: 'domain-id', type: 'domain' };
+const CREATED_WITH = ['domain-id', 'owner-id'];
+
 const article = (overrides: Partial<KnowledgePage> = {}) =>
   ({
     id: 'article-id',
@@ -48,6 +52,8 @@ const article = (overrides: Partial<KnowledgePage> = {}) =>
     displayName: '',
     description: '',
     pageType: PageType.ARTICLE,
+    owners: [owner],
+    domains: [domain],
     ...overrides,
   } as KnowledgePage);
 
@@ -71,11 +77,11 @@ describe('isUntouchedArticle', () => {
       { displayName: ' ', description: '<p></p>' },
     ],
     [
-      'the domain and owner it was created with',
-      { domains: [reference], owners: [reference] },
+      'a domain it has from its folder',
+      { domains: [domain, { ...reference, inherited: true }] },
     ],
   ])('is true for an article with %s', (_, overrides) => {
-    expect(isUntouchedArticle(article(overrides))).toBe(true);
+    expect(isUntouchedArticle(article(overrides), CREATED_WITH)).toBe(true);
   });
 
   it.each([
@@ -87,13 +93,20 @@ describe('isUntouchedArticle', () => {
     ['a reviewer', { reviewers: [reference] }],
     ['a data product', { dataProducts: [reference] }],
     ['a certification', { certification }],
+    ['another owner', { owners: [owner, reference] }],
+    ['another domain', { domains: [reference] }],
+    ['no owner any more', { owners: [] }],
   ])('is false for an article with %s', (_, overrides) => {
-    expect(isUntouchedArticle(article(overrides))).toBe(false);
+    expect(isUntouchedArticle(article(overrides), CREATED_WITH)).toBe(false);
   });
 });
 
 describe('removeArticleIfUntouched', () => {
-  const NEW_ARTICLE = { id: 'article-id', fqn: 'Article_ab12cd34' };
+  const NEW_ARTICLE = {
+    id: 'article-id',
+    fqn: 'Article_ab12cd34',
+    ownersAndDomains: CREATED_WITH,
+  };
 
   beforeEach(() => {
     jest.clearAllMocks();

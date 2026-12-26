@@ -147,6 +147,16 @@ export const refreshArticleCountAndMenu = () => {
 const createPageName = (type: PageType) =>
   `${type}_${cryptoRandomString({ length: 8, type: 'alphanumeric' })}`;
 
+/** Who owns a page and the domains it is in, leaving out what its folder gives it. */
+export const getOwnersAndDomains = ({
+  owners = [],
+  domains = [],
+}: Pick<KnowledgePage, 'domains' | 'owners'>): string[] =>
+  [...owners, ...domains]
+    .filter(({ inherited }) => !inherited)
+    .map(({ id }) => id)
+    .sort();
+
 interface ArticleStart {
   title?: string;
   /** Saved as a draft: nobody has published it yet. */
@@ -174,7 +184,8 @@ export const startArticle = async (
     pageType: PageType.ARTICLE,
     ...placement,
   };
-  const { id, fullyQualifiedName: fqn } = await postKnowledgePage(data);
+  const article = await postKnowledgePage(data);
+  const { id, fullyQualifiedName: fqn } = article;
   if (content) {
     try {
       await saveFirstDraft(id, content);
@@ -185,7 +196,11 @@ export const startArticle = async (
       throw error;
     }
   }
-  useContextCenterMenuStore.getState().setNewArticle({ id, fqn });
+  useContextCenterMenuStore.getState().setNewArticle({
+    id,
+    fqn,
+    ownersAndDomains: getOwnersAndDomains(article),
+  });
   refreshArticleCountAndMenu();
   navigate({
     hash: CREATE_PAGE_HASH,
