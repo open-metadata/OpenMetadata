@@ -46,7 +46,7 @@ The plugin enforces a structured development workflow:
 ```
 1. /planning          — Design before code (brainstorm, propose, get approval)
 2. /tdd               — Write failing test, implement, refactor
-3. /test-enforcement   — Verify 90% coverage, integration tests, browser tests, Playwright E2E
+3. /test-enforcement   — Find changed Java lines no test runs (E9), integration tests, browser tests, Playwright E2E
 4. /verification       — Show evidence of passing tests before claiming done
 5. /code-review        — Two-stage review (spec compliance + code quality)
 ```
