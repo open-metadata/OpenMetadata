@@ -27,7 +27,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const UI = 'openmetadata-ui/src/main/resources/ui/';
@@ -284,6 +284,25 @@ export const buildGraph = async (tests) => {
               path: args.path,
               external: true,
             })),
+        },
+        {
+          // Vite's `?worker` import starts the file as a Web Worker and
+          // gives back its constructor. Follow the file, so a change to the
+          // worker selects the tests that start it.
+          name: 'vite-worker-query',
+          setup: (b) => {
+            b.onResolve({ filter: /\?worker$/ }, (args) => ({
+              path: join(args.resolveDir, args.path.replace(/\?worker$/, '')),
+              namespace: 'vite-worker',
+            }));
+            b.onLoad({ filter: /.*/, namespace: 'vite-worker' }, (args) => ({
+              contents: `import ${JSON.stringify(
+                args.path
+              )}; export default class {}`,
+              resolveDir: dirname(args.path),
+              loader: 'js',
+            }));
+          },
         },
       ],
     });
