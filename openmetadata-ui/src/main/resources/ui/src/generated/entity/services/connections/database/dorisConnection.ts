@@ -53,6 +53,7 @@ export interface DorisConnection {
     sslConfig?:                      Config;
     supportsAutoPartitionDetection?: boolean;
     supportsDBTExtraction?:          boolean;
+    supportsLineageExtraction?:      boolean;
     supportsMetadataExtraction?:     boolean;
     supportsProfiler?:               boolean;
     supportsQueryComment?:           boolean;

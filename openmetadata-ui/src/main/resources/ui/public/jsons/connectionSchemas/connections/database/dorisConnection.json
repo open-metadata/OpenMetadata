@@ -228,6 +228,12 @@
       "type": "boolean",
       "default": true
     },
+    "supportsLineageExtraction": {
+      "title": "Supports Lineage Extraction",
+      "description": "Supports Lineage Extraction.",
+      "type": "boolean",
+      "default": true
+    },
     "supportsDBTExtraction": {
       "description": "Supports DBT Extraction.",
       "type": "boolean",

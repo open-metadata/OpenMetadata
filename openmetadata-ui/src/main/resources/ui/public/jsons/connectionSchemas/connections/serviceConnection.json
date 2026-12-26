@@ -19896,6 +19896,12 @@
                       "default": true,
                       "title": "Supports Usage Extraction"
                     },
+                    "supportsLineageExtraction": {
+                      "description": "Supports Lineage Extraction.",
+                      "type": "boolean",
+                      "default": true,
+                      "title": "Supports Lineage Extraction"
+                    },
                     "supportsDBTExtraction": {
                       "description": "Supports DBT Extraction.",
                       "type": "boolean",
@@ -59574,6 +59580,12 @@
                       "type": "boolean",
                       "default": true,
                       "title": "Supports Usage Extraction"
+                    },
+                    "supportsLineageExtraction": {
+                      "description": "Supports Lineage Extraction.",
+                      "type": "boolean",
+                      "default": true,
+                      "title": "Supports Lineage Extraction"
                     },
                     "supportsDBTExtraction": {
                       "description": "Supports DBT Extraction.",
