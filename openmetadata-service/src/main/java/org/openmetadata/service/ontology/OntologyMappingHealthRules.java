@@ -79,11 +79,11 @@ public final class OntologyMappingHealthRules {
 
   /**
    * An OBJECT property whose domain class ({@code conceptId}) and range class both have an identity
-   * table. {@code targetIdentity.table()} is null when the caller may not view the target table.
-   * {@code hasBindingOrJoin} is true when a table binding of the domain class already joins to the
-   * target identity table on {@code property} or already binds {@code property} without a join
-   * (which {@link OntologyMappingHealthEntryType#RELATION_COLUMN_WITHOUT_JOIN} reports on that
-   * column).
+   * table (ADR:2026-12-26-mapping-health-flags-unmapped-relations-between-mapped-classes). {@code
+   * targetIdentity.table()} is null when the caller may not view the target table. {@code
+   * hasBindingOrJoin} is true when a table binding of the domain class already joins to the target
+   * identity table on {@code property} or already binds {@code property} without a join (which
+   * {@link OntologyMappingHealthEntryType#RELATION_COLUMN_WITHOUT_JOIN} reports on that column).
    */
   public record MappedRelation(
       UUID conceptId,

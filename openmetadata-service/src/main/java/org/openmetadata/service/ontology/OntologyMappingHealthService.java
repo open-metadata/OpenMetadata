@@ -207,11 +207,22 @@ public final class OntologyMappingHealthService {
     if (rangeIris.isEmpty()) {
       return List.of();
     }
+    final List<OntologyConcept> rangeConcepts = store.liveConcepts(ontologyId, rangeIris);
+    final Map<UUID, OntologyConcept> viewableRangeConcepts =
+        typed(
+            targets.viewable(
+                access,
+                Entity.ONTOLOGY_CONCEPT,
+                rangeConcepts.stream().map(OntologyConcept::getId).toList()),
+            OntologyConcept.class);
     final Map<URI, OntologyConcept> rangeByIri = new HashMap<>();
-    for (final OntologyConcept target : store.liveConcepts(ontologyId, rangeIris)) {
-      if (target.getIri() != null) {
+    for (final OntologyConcept target : rangeConcepts) {
+      if (target.getIri() != null && viewableRangeConcepts.containsKey(target.getId())) {
         rangeByIri.putIfAbsent(target.getIri(), target);
       }
+    }
+    if (rangeByIri.isEmpty()) {
+      return List.of();
     }
     final List<UUID> rangeConceptIds =
         rangeByIri.values().stream().map(OntologyConcept::getId).distinct().toList();
