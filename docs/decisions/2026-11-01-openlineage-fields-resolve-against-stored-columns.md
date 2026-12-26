@@ -1,10 +1,10 @@
 # An OpenLineage field resolves through the stored columns, and a column it creates takes the connector's reserved-keyword name
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-01 (initial) · v2 2026-12-11 (every control character gets a keyword)
+- **Revisions:** v1 2026-11-01 (initial) · v2 2026-12-11 (every control character gets a keyword) · v3 2026-12-24 (the server matches a field ignoring case, like the connector)
 - **Deciders:** ccurve1870
-- **Guard:** `OpenLineageMapperTest`, `OpenLineageColumnMapperTest`, `test_custom_basemodel_validation.py::test_every_control_character_is_stored_in_a_name_the_server_accepts`, `test_openlineage.py::test_get_column_lineage_uses_stored_fqn_of_special_column_names`, `OpenLineageLineageResolutionIT#columnLineage_reachesStoredColumnsOfSpecialFieldNames`
-- **Related:** #36788, #35969, #30211
+- **Guard:** `OpenLineageMapperTest` (incl. `mapRunEvent_fieldInAnotherCase_reachesTheStoredColumn`), `OpenLineageColumnMapperTest`, `test_custom_basemodel_validation.py::test_every_control_character_is_stored_in_a_name_the_server_accepts`, `test_openlineage.py::test_get_column_lineage_uses_stored_fqn_of_special_column_names`, `OpenLineageLineageResolutionIT#columnLineage_reachesStoredColumnsOfSpecialFieldNames`
+- **Related:** #36788, #35969, #30211, #31651, #25447
 
 ## Context
 OpenLineage producers report columns as the source names them, so a field can be `a>b` or `c.d`.
@@ -19,8 +19,9 @@ not quoted.
 - A column FQN in OpenLineage lineage comes from the stored column, never from the field name
   alone.
 - On the server (`OpenLineageMapper`), a field resolves against a table's stored columns by the
-  dotted path of their names: first as sent, then with reserved keywords, and only then as
-  `<datasetFqn>.<field>`. Trying it as sent first keeps a column stored with a raw `>` matching.
+  dotted path of their names: first as sent, then with reserved keywords, then ignoring case (see
+  v3), and only then as `<datasetFqn>.<field>`. Trying it as sent first keeps a column stored with a
+  raw `>` matching.
   Datasets that are not tables always use `<datasetFqn>.<field>`.
 - In the connector (`OpenlineageSource._match_column_fqn`), a field matches a fetched column by
   case-insensitive name and takes that column's `fullyQualifiedName`. A fetched name has its
@@ -50,3 +51,12 @@ decoded back on fetch. Newline, carriage return and tab keep their named keyword
 before this still match. `OpenLineageColumnMapper.toStoredName` writes the same hex form, so an
 OpenLineage field holding one of these characters reaches its stored column, and a column created
 from an event takes the name a later metadata ingestion stores.
+
+v3 (2026-12-24): a producer can report a column in another case than the catalog stores it. Spark
+reads an Iceberg table's schema as written (`UserUUID`), while the Athena and Glue connectors store
+the same column as `useruuid`. The server built `<datasetFqn>.UserUUID`, `validateLineageDetails`
+dropped it, and only the table edge reached the lineage graph; the connector has matched ignoring
+case since #31651. The server now tries a field ignoring case (`equalsIgnoreCase` on the stored
+field paths) after its exact and reserved-keyword spellings, so an exact match still wins. A table
+is assumed not to hold two columns whose names differ only in case; if it does, the field reaches
+one of them.
