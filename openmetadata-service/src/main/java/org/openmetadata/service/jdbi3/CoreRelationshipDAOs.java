@@ -2272,20 +2272,45 @@ public interface CoreRelationshipDAOs {
         @Bind("source") String source,
         @Bind("relation") int relation);
 
+    /** Deletes the edges a pipeline or stored procedure reported, and those that end at it. */
+    @Transaction
+    default void deleteLineageBySourcePipeline(UUID toId, String source, int relation) {
+      deleteLineageByPipelineId(toId, source, relation);
+      deleteLineageByToId(toId, source, relation);
+    }
+
+    // Split and pinned for the same reason as deleteAllFrom and deleteAllTo: with an OR, or with
+    // few lineage rows, MySQL reads every lineage row and locks those of unrelated entities.
     @ConnectionAwareSqlUpdate(
         value =
-            "DELETE FROM entity_relationship "
-                + "WHERE (json->>'$.pipeline.id' = :toId "
-                + "OR toId = :toId) AND relation = :relation "
+            "DELETE /*+ INDEX(entity_relationship idx_entity_relationship_pipeline_relation) */ "
+                + "FROM entity_relationship "
+                + "WHERE json->>'$.pipeline.id' = :pipelineId AND relation = :relation "
                 + "AND JSON_UNQUOTE(JSON_EXTRACT(json, '$.source')) = :source",
         connectionType = MYSQL)
     @ConnectionAwareSqlUpdate(
         value =
             "DELETE FROM entity_relationship "
-                + "WHERE (json->'pipeline'->>'id' =:toId OR toId = :toId) AND relation = :relation "
+                + "WHERE json->'pipeline'->>'id' = :pipelineId AND relation = :relation "
                 + "AND json->>'source' = :source",
         connectionType = POSTGRES)
-    void deleteLineageBySourcePipeline(
+    void deleteLineageByPipelineId(
+        @BindUUID("pipelineId") UUID pipelineId,
+        @Bind("source") String source,
+        @Bind("relation") int relation);
+
+    @ConnectionAwareSqlUpdate(
+        value =
+            "DELETE /*+ INDEX(entity_relationship idx_entity_relationship_to_relation) */ "
+                + "FROM entity_relationship WHERE toId = :toId AND relation = :relation "
+                + "AND JSON_UNQUOTE(JSON_EXTRACT(json, '$.source')) = :source",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlUpdate(
+        value =
+            "DELETE FROM entity_relationship WHERE toId = :toId AND relation = :relation "
+                + "AND json->>'source' = :source",
+        connectionType = POSTGRES)
+    void deleteLineageByToId(
         @BindUUID("toId") UUID toId, @Bind("source") String source, @Bind("relation") int relation);
 
     class FromRelationshipMapper implements RowMapper<EntityRelationshipRecord> {

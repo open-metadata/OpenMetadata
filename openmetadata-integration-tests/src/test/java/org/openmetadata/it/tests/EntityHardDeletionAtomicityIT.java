@@ -257,7 +257,7 @@ class EntityHardDeletionAtomicityIT {
     try (var failure =
         SqlFailureProbe.forRequests(
             Entity.getJdbi(),
-            "DELETE FROM entity_relationship WHERE (json->",
+            "DELETE FROM entity_relationship WHERE json->",
             SqlFailureProbe.deadlock(),
             statement -> true)) {
       delete.run();
