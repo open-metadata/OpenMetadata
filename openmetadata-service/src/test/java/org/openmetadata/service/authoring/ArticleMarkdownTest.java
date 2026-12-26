@@ -68,6 +68,14 @@ class ArticleMarkdownTest {
         new Block(
             "agent note", "<div data-type=\"agents\">Cite this</div>", ":::agents\nCite this\n:::"),
         new Block(
+            "rule that holds blocks",
+            "<div data-type=\"rule\" data-level=\"must\"><p>One</p><ul><li><p>a</p></li></ul></div>",
+            ":::rule{level=\"must\"}\nOne\n\n- a\n:::"),
+        new Block(
+            "agent note that holds blocks",
+            "<div data-type=\"agents\"><p>One</p><p>Two</p></div>",
+            ":::agents\nOne\n\nTwo\n:::"),
+        new Block(
             "callout",
             "<div data-type=\"callout\" data-calloutType=\"warning\"><p>Careful</p></div>",
             "> [!WARNING]\n> Careful"),

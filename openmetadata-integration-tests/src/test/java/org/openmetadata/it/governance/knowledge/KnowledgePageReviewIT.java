@@ -319,6 +319,22 @@ class KnowledgePageReviewIT {
   }
 
   @Test
+  void anAgentIsNotToldWhatTheDraftSaysEvenForAnEditor(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    Caller person = RestrictedCallers.ordinary(ns);
+    RestClient editor = client(person);
+    RestClient agent = agentOf(person, ns);
+    Page article = createArticle(admin, ns);
+    draftWithMoved(admin, article, create(admin, article, comment("Is this still true?")));
+    create(admin, article, comment("Since when?").withAnchor(anchor(DRAFT_WORDS)));
+
+    assertEquals(List.of(DRAFT_WORDS, DRAFT_WORDS), quotes(editor, article));
+    assertEquals(List.of("five days"), quotes(agent, article));
+    assertEquals(List.of(2), openCounts(editor, article));
+    assertEquals(List.of(1), openCounts(agent, article));
+  }
+
+  @Test
   void publishingShowsReadersTheCommentsOnTheNewWords(TestNamespace ns) throws Exception {
     RestClient admin = RestClient.admin();
     RestClient reader = reader(ns);
@@ -433,9 +449,12 @@ class KnowledgePageReviewIT {
 
   /** An agent acting for a person who may edit articles. */
   static RestClient agentOfAnEditor(TestNamespace ns) {
-    User editor =
-        SdkClients.adminClient().users().getByName(RestrictedCallers.ordinary(ns).label());
-    return client(RestrictedCallers.impersonating(ns, editor));
+    return agentOf(RestrictedCallers.ordinary(ns), ns);
+  }
+
+  private static RestClient agentOf(Caller person, TestNamespace ns) {
+    User user = SdkClients.adminClient().users().getByName(person.label());
+    return client(RestrictedCallers.impersonating(ns, user));
   }
 
   private static RestClient reader(TestNamespace ns) {
