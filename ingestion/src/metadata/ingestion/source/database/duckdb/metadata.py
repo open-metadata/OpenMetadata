@@ -31,7 +31,7 @@ from metadata.generated.schema.metadataIngestion.workflow import (
 from metadata.ingestion.api.steps import InvalidSourceException
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.database.common_db_source import CommonDbSourceService
-from metadata.ingestion.source.database.duckdb.connection import get_database_name
+from metadata.ingestion.source.database.duckdb.connection import get_database_name, resolve_schema_name
 from metadata.ingestion.source.database.duckdb.queries import DUCKDB_COLUMNS
 from metadata.ingestion.source.database.duckdb.types import (
     FieldNames,
@@ -72,9 +72,9 @@ class DuckDBSource(CommonDbSourceService):
         type as DuckDB spells it; nested types carry the Hive-style form instead,
         which the shared parser expands into child columns.
         """
-        result = self.connection.execute(
-            DUCKDB_COLUMNS, {"schema_name": schema_name.rsplit(".", 1)[-1], "table_name": table_name}
-        )
+        connection = self.connection
+        schema_name = resolve_schema_name(connection, schema_name)
+        result = connection.execute(DUCKDB_COLUMNS, {"schema_name": schema_name, "table_name": table_name})
         columns = []
         for row in result:
             column_type = parse_duckdb_type(row.data_type)

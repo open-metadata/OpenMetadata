@@ -30,6 +30,21 @@ DUCKDB_SCHEMA_NAMES = text(
     """
 )
 
+DUCKDB_RESOLVE_SCHEMA_NAME = text(
+    """
+    SELECT CASE
+        WHEN starts_with(:schema_name, current_database() || '.')
+          AND NOT EXISTS (
+              SELECT 1
+              FROM duckdb_schemas()
+              WHERE database_name = current_database() AND schema_name = :schema_name
+          )
+        THEN substr(:schema_name, length(current_database()) + 2)
+        ELSE :schema_name
+    END
+    """
+)
+
 DUCKDB_TABLE_NAMES = text(
     """
     SELECT table_name
@@ -80,7 +95,7 @@ DUCKDB_TABLE_COMMENT = text(
 
 DUCKDB_CONSTRAINTS = text(
     """
-    SELECT constraint_column_names, referenced_table, referenced_column_names
+    SELECT schema_name, constraint_column_names, referenced_table, referenced_column_names
     FROM duckdb_constraints()
     WHERE database_name = current_database()
       AND schema_name = :schema_name
