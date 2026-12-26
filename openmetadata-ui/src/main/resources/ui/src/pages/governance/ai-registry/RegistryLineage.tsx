@@ -11,44 +11,36 @@
  *  limitations under the License.
  */
 
-import { Box } from '@openmetadata/ui-core-components';
-import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
-import SomethingWentWrongPlaceholder from '../../../components/common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
-import Loader from '../../../components/common/Loader/Loader';
-import LineageTabContent from '../../../components/Explore/EntitySummaryPanel/LineageTab/LineageTabContent';
-import { RegistryAssetType } from '../../../rest/aiRegistryAPI';
-import { getLineageDataByFQN } from '../../../rest/lineageAPI';
+import { lazy } from 'react';
+import { withSuspenseFallback } from '../../../components/AppRouter/withSuspenseFallback';
+import type { SourceType } from '../../../components/SearchedData/SearchedData.interface';
+import { AIRegistryEntityType } from '../../../constants/aiRegistry.constants';
+import { RegistryAsset } from '../../../rest/aiRegistryAPI';
+import { useRegistryEditor } from './RegistryDetailEditor';
+
+const EntityLineageTab = withSuspenseFallback(
+  lazy(() =>
+    import(
+      '../../../components/Lineage/EntityLineageTab/EntityLineageTab'
+    ).then((module) => ({ default: module.EntityLineageTab }))
+  )
+);
 
 export default function RegistryLineage({
+  asset,
   type,
-  fqn,
 }: {
-  type: RegistryAssetType;
-  fqn: string;
+  asset: RegistryAsset;
+  type: AIRegistryEntityType;
 }) {
-  const [filter, setFilter] = useState<'upstream' | 'downstream'>('upstream');
-  const query = useQuery({
-    queryKey: ['registry-lineage', type, fqn],
-    queryFn: () => getLineageDataByFQN({ entityType: type, fqn }),
-  });
-  if (query.isLoading) {
-    return <Loader />;
-  }
-  if (!query.data || query.isError) {
-    return (
-      <Box className="tw:relative tw:min-h-64">
-        <SomethingWentWrongPlaceholder onReload={() => void query.refetch()} />
-      </Box>
-    );
-  }
+  const { historical, permissions } = useRegistryEditor();
 
   return (
-    <LineageTabContent
-      entityFqn={fqn}
-      filter={filter}
-      lineageData={query.data}
-      onFilterChange={setFilter}
+    <EntityLineageTab
+      deleted={Boolean(asset.deleted)}
+      entity={asset as SourceType}
+      entityType={type}
+      hasEditAccess={!historical && permissions.canEditLineage}
     />
   );
 }

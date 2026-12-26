@@ -11,9 +11,35 @@
  *  limitations under the License.
  */
 
-import { AIApplication } from '../../../generated/entity/ai/aiApplication';
+import { capitalize, lowerCase } from 'lodash';
+import {
+  AIApplication,
+  Purpose,
+} from '../../../generated/entity/ai/aiApplication';
+import { EntityReference } from '../../../generated/type/entityReference';
 import { formatDateTime } from '../../../utils/date-time/DateTimeUtils';
-import { RegistryBlock, RegistrySection } from './RegistryDetail.types';
+import {
+  RegistryBlock,
+  RegistryRow,
+  RegistrySection,
+  RegistryValue,
+} from './RegistryDetail.types';
+
+export function money(value?: number, currency = 'USD') {
+  if (value == null) {
+    return undefined;
+  }
+  try {
+    return value.toLocaleString(undefined, {
+      style: 'currency',
+      currency,
+      maximumFractionDigits: 4,
+    });
+  } catch {
+    // An unknown currency code throws a RangeError.
+    return `${value.toLocaleString()} ${currency}`;
+  }
+}
 
 export const percentage = (ratio?: number) =>
   ratio == null
@@ -26,45 +52,86 @@ export const milliseconds = (value?: number) =>
   value == null ? undefined : `${value.toLocaleString()} ms`;
 
 function performanceBlocks(asset: AIApplication): RegistryBlock[] {
-  const { performanceMetrics: m, qualityMetrics: q, safetyMetrics: s } = asset;
-  const blocks: RegistryBlock[] = [];
-  if (m) {
-    blocks.push({
+  const {
+    performanceMetrics: m = {},
+    qualityMetrics: q = {},
+    safetyMetrics: s = {},
+  } = asset;
+  const count = (value?: number) => value?.toLocaleString();
+
+  return [
+    {
       title: 'label.performance',
+      layout: 'metrics',
       rows: [
-        ['label.execution-plural', m.totalExecutions],
+        ['label.run-plural', count(m.totalExecutions)],
         ['label.success-rate', percentage(m.successRate)],
-        ['label.latency', milliseconds(m.averageLatencyMs)],
-        ['P95', milliseconds(m.p95LatencyMs)],
-        ['P99', milliseconds(m.p99LatencyMs)],
-        [
-          'label.cost',
-          m.totalCost == null
-            ? undefined
-            : [m.totalCost, m.currency].filter((v) => v != null).join(' '),
-        ],
+        ['label.average-response-time', milliseconds(m.averageLatencyMs)],
+        ['label.slowest-5-percent-p95', milliseconds(m.p95LatencyMs)],
+        ['label.slowest-1-percent-p99', milliseconds(m.p99LatencyMs)],
+        ['label.total-cost', money(m.totalCost, m.currency)],
       ],
-    });
-  }
-  if (q) {
-    blocks.push({
+    },
+    {
       title: 'label.quality',
-      rows: Object.entries(q).map(([key, value]) => [key, percentage(value)]),
-    });
-  }
-  if (s) {
-    blocks.push({
-      title: 'label.safety',
+      layout: 'metrics',
       rows: [
-        ['piiLeakageRate', percentage(s.piiLeakageRate)],
-        ['harmfulContentRate', percentage(s.harmfulContentRate)],
-        ['promptInjectionAttempts', s.promptInjectionAttempts],
-        ['blockedRequests', s.blockedRequests],
+        ['label.answer-relevancy', percentage(q.answerRelevancy)],
+        ['label.context-precision', percentage(q.contextPrecision)],
+        ['label.faithfulness', percentage(q.faithfulness)],
+        ['label.hallucination-rate', percentage(q.hallucinationRate)],
       ],
-    });
+    },
+    {
+      title: 'label.safety',
+      layout: 'metrics',
+      rows: [
+        ['label.pii-leakage-rate', percentage(s.piiLeakageRate)],
+        ['label.harmful-content-rate', percentage(s.harmfulContentRate)],
+        [
+          'label.prompt-injection-attempt-plural',
+          count(s.promptInjectionAttempts),
+        ],
+        ['label.blocked-request-plural', count(s.blockedRequests)],
+      ],
+    },
+  ];
+}
+
+const titleCase = (key: string) => capitalize(lowerCase(key));
+
+function modelRecords(asset: AIApplication): RegistryValue[][] {
+  const models = asset.modelConfigurations?.length
+    ? asset.modelConfigurations
+    : [];
+  if (!models.length && asset.primaryModel) {
+    models.push({ model: asset.primaryModel, purpose: Purpose.Primary });
   }
 
-  return blocks;
+  return models.map((c) => [
+    [c.model],
+    titleCase(c.purpose),
+    Object.entries(c.parameters ?? {}).map(
+      ([key, value]) =>
+        `${titleCase(key)} ${
+          typeof value === 'number' ? value.toLocaleString() : value
+        }`
+    ),
+  ]);
+}
+
+function relatedRows(asset: AIApplication): RegistryRow[] {
+  const rows: [string, EntityReference[] | undefined][] = [
+    ['label.prompt-templates', asset.promptTemplates],
+    ['label.mcp-servers', asset.mcpServers],
+    ['label.tool-plural', asset.tools],
+    ['label.knowledge-base-plural', asset.knowledgeBases],
+    ['label.data-sources', asset.dataSources],
+    ['label.upstream', asset.upstreamApplications],
+    ['label.downstream', asset.downstreamApplications],
+  ];
+
+  return rows.map(([label, value]) => [label, value ?? []]);
 }
 
 export function applicationSections(asset: AIApplication): RegistrySection[] {
@@ -77,9 +144,15 @@ export function applicationSections(asset: AIApplication): RegistrySection[] {
       blocks: [
         {
           title: 'label.application',
+          layout: 'fields',
+          rowEditors: {
+            'label.application-type': 'applicationType',
+            'label.framework': 'framework.name',
+            'label.source-code': 'sourceCode',
+            'label.deployment': 'deploymentUrl',
+          },
           rows: [
             ['label.application-type', asset.applicationType],
-            ['label.stage', asset.developmentStage],
             [
               'label.framework',
               [
@@ -89,42 +162,33 @@ export function applicationSections(asset: AIApplication): RegistrySection[] {
                 .filter(Boolean)
                 .join(' · '),
             ],
-            ['label.source-code', asset.sourceCode],
-            ['label.deployment', asset.deploymentUrl],
-            ['label.documentation', asset.documentation],
-            ['label.test-suite-plural', asset.testSuites],
             [
               'label.last-run',
               asset.performanceMetrics?.lastExecutionAt == null
                 ? undefined
                 : formatDateTime(asset.performanceMetrics.lastExecutionAt),
             ],
+            ['label.source-code', asset.sourceCode],
+            ['label.deployment', asset.deploymentUrl],
+            ['label.documentation', asset.documentation],
+            ['label.test-suite-plural', asset.testSuites ?? []],
           ],
         },
         {
           title: 'label.model-plural',
           columns: ['label.model', 'label.purpose', 'label.parameter-plural'],
-          records:
-            asset.modelConfigurations?.map((c) => [
-              [c.model],
-              c.purpose,
-              c.parameters && JSON.stringify(c.parameters),
-            ]) ?? [],
-          rows: asset.primaryModel
-            ? [['label.primary-model', [asset.primaryModel]]]
-            : undefined,
+          records: modelRecords(asset),
         },
         {
           title: 'label.related-asset-plural',
-          rows: [
-            ['label.prompt-templates', asset.promptTemplates],
-            ['label.mcp-servers', asset.mcpServers],
-            ['label.tool-plural', asset.tools],
-            ['label.knowledge-base-plural', asset.knowledgeBases],
-            ['label.data-sources', asset.dataSources],
-            ['label.upstream', asset.upstreamApplications],
-            ['label.downstream', asset.downstreamApplications],
-          ],
+          layout: 'fields',
+          showTotal: true,
+          rowEditors: {
+            'label.prompt-templates': 'promptTemplates',
+            'label.mcp-servers': 'mcpServers',
+            'label.data-sources': 'dataSources',
+          },
+          rows: relatedRows(asset),
         },
       ],
     },

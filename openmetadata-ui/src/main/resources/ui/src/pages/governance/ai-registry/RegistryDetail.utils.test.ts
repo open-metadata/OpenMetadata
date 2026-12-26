@@ -131,6 +131,16 @@ describe('registry technical details', () => {
       'label.success-rate',
       '0%',
     ]);
+
+    const oddCurrency = getRegistrySections({
+      ...asset,
+      performanceMetrics: { totalCost: 12, currency: 'dollars' },
+    });
+
+    expect(oddCurrency[2].blocks?.[0].rows).toContainEqual([
+      'label.total-cost',
+      '12 dollars',
+    ]);
   });
 
   it('shows a model’s training data and server inventory on their corresponding tabs', () => {

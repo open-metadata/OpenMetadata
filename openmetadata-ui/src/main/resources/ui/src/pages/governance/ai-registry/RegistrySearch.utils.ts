@@ -16,10 +16,13 @@ import {
   isAIRegistryEntityType,
 } from '../../../constants/aiRegistry.constants';
 import { searchQuery } from '../../../rest/searchAPI';
+import { DISPLAY_NAME_SORT_FIELD } from '../../../utils/EntitySortUtils';
 import {
   buildRegistryFilter,
   RegistryFilters,
+  registryIndexTypes,
   RegistryRow,
+  RegistrySort,
 } from './RegistryBrowse.utils';
 import { REGISTRY_PAGE_SIZE } from './RegistryPresentation.constants';
 
@@ -87,11 +90,12 @@ export const fetchRegistryPage = async (
   filters: RegistryFilters,
   search: string,
   page: number,
+  sort: RegistrySort,
   signal: AbortSignal
 ) => {
-  const indexType = filters.type === 'agent' ? 'aiApplication' : filters.type;
+  const indexTypes = registryIndexTypes(filters.type);
   const indexes = AI_REGISTRY_ASSETS.filter(
-    (asset) => !indexType || asset.entityType === indexType
+    (asset) => !indexTypes.size || indexTypes.has(asset.entityType)
   ).map((asset) => asset.searchIndex);
   const response = await searchQuery({
     searchIndex: indexes,
@@ -99,6 +103,9 @@ export const fetchRegistryPage = async (
     queryFilter: buildRegistryFilter(filters),
     pageNumber: page,
     pageSize: REGISTRY_PAGE_SIZE,
+    ...(sort === 'name'
+      ? { sortField: DISPLAY_NAME_SORT_FIELD, sortOrder: 'asc' }
+      : { sortField: 'updatedAt', sortOrder: 'desc' }),
     trackTotalHits: true,
     signal,
     fetchSource: true,
@@ -121,6 +128,7 @@ export const fetchRegistryPage = async (
       'detection',
       'usageSummary',
       'governanceMetadata',
+      'updatedAt',
     ],
   });
   const rows: RegistryRow[] = response.hits.hits.flatMap(
@@ -149,6 +157,7 @@ export const fetchRegistryPage = async (
           ...deploymentSummary(source),
           weeklyUsage,
           accessesPII: governance?.dataClassification?.accessesPII,
+          riskLevel: governance?.riskAssessment?.riskLevel,
           registeredAt: governance?.registeredAt,
         },
       ];

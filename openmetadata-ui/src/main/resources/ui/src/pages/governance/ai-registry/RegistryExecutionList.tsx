@@ -13,8 +13,6 @@
 
 import { Box } from '@openmetadata/ui-core-components';
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
-import { useTranslation } from 'react-i18next';
 import NoDataPlaceholder from '../../../components/common/EmptyPlaceholder/NoDataPlaceholder';
 import SomethingWentWrongPlaceholder from '../../../components/common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import Loader from '../../../components/common/Loader/Loader';
@@ -22,7 +20,8 @@ import { AgentExecution } from '../../../generated/entity/ai/agentExecution';
 import { getRegistryExecutions } from '../../../rest/aiRegistryExecutionsAPI';
 import { formatDateTime } from '../../../utils/date-time/DateTimeUtils';
 import { milliseconds } from './RegistryApplicationDetail.utils';
-import type { RegistryBlock, RegistryValue } from './RegistryDetail.types';
+import type { RegistryValue } from './RegistryDetail.types';
+import RegistryRunList from './RegistryRunList';
 import { RegistrySpecification } from './RegistrySpecification';
 
 interface RegistryExecutionListProps {
@@ -79,63 +78,6 @@ function executionRow(
   ];
 }
 
-function executionBlocks(run: AgentExecution): RegistryBlock[] {
-  return [
-    {
-      title: 'label.model-plural',
-      columns: ['label.model', 'label.purpose', 'label.latency', 'label.cost'],
-      records: run.modelCalls?.map((call) => [
-        call.model && [call.model],
-        call.purpose,
-        milliseconds(call.latencyMs),
-        call.cost,
-      ]),
-    },
-    {
-      title: 'label.tool-plural',
-      columns: ['label.tool', 'label.latency', 'label.result', 'label.error'],
-      records: run.toolCalls?.map((call) => [
-        call.tool && [call.tool],
-        milliseconds(call.latencyMs),
-        call.result,
-        call.errorMessage,
-      ]),
-    },
-    {
-      title: 'label.data-access',
-      columns: [
-        'label.asset',
-        'label.access-type',
-        'label.column-plural',
-        'label.row-plural',
-        'label.pii-uppercase',
-      ],
-      records: run.dataAccessed?.map((access) => [
-        [access.dataSource],
-        access.accessType,
-        access.columns,
-        access.recordCount,
-        access.piiAccessed?.toString(),
-      ]),
-    },
-    {
-      title: 'label.validation',
-      columns: [
-        'label.name',
-        'label.passed',
-        'label.severity',
-        'label.details',
-      ],
-      records: run.complianceChecks?.map((check) => [
-        check.checkName,
-        check.passed?.toString(),
-        check.severity,
-        check.details,
-      ]),
-    },
-  ];
-}
-
 function ExecutionTable({
   data,
   type,
@@ -143,10 +85,6 @@ function ExecutionTable({
   data: Awaited<ReturnType<typeof getRegistryExecutions>>;
   type: RegistryExecutionListProps['type'];
 }) {
-  const { t } = useTranslation();
-  const [selectedId, setSelectedId] = useState<string>();
-  const selected =
-    data.find((run) => executionKey(run) === selectedId) ?? data[0];
   const agent = type === 'aiApplication';
   const columns = [
     'label.id',
@@ -173,18 +111,7 @@ function ExecutionTable({
           columns,
           records,
         }}
-        onSelectRecord={agent ? setSelectedId : undefined}
       />
-      {'agentId' in selected && (
-        <>
-          <h2 className="tw:m-0 tw:text-md tw:font-semibold">
-            {t('label.run-details')} · {executionKey(selected)}
-          </h2>
-          {executionBlocks(selected).map((block) => (
-            <RegistrySpecification block={block} key={block.title} />
-          ))}
-        </>
-      )}
     </Box>
   );
 }
@@ -212,5 +139,9 @@ export default function RegistryExecutionList({
     );
   }
 
-  return <ExecutionTable data={data} type={type} />;
+  return type === 'aiApplication' ? (
+    <RegistryRunList runs={data as AgentExecution[]} />
+  ) : (
+    <ExecutionTable data={data} type={type} />
+  );
 }

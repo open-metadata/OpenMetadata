@@ -31,6 +31,9 @@ export interface RegistryBlock {
   columns?: string[];
   records?: RegistryValue[][];
   editField?: string;
+  // 'fields' draws rows as an icon grid, 'metrics' as a row of large numbers.
+  layout?: 'fields' | 'metrics';
+  showTotal?: boolean;
 }
 export interface RegistrySection {
   id: string;

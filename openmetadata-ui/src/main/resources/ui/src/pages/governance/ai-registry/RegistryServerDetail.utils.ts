@@ -30,27 +30,35 @@ export function serverSections(asset: MCPServer): RegistrySection[] {
   const blocks: RegistryBlock[] = [
     {
       title: 'label.server',
+      layout: 'fields',
+      rowEditors: {
+        'label.server-type': 'serverType',
+        'label.transport-type': 'transportType',
+        'label.protocol-version': 'protocolVersion',
+        'label.endpoint': 'deploymentUrl',
+      },
       rows: [
-        ['label.type', asset.serverType],
+        ['label.server-type', asset.serverType],
         ['label.transport-type', asset.transportType],
         ['label.protocol-version', asset.protocolVersion],
-        ['label.endpoint', connection?.url ?? asset.deploymentUrl],
-        ['label.name', info?.serverName],
+        ['label.server-name', info?.serverName],
         ['label.version', info?.serverVersion],
         ['label.provider', info?.vendor],
-        ['label.repository-url', info?.repositoryUrl],
+        ['label.endpoint', connection?.url ?? asset.deploymentUrl],
+        ['label.repository', info?.repositoryUrl],
         ['label.documentation', info?.documentationUrl ?? asset.documentation],
-        ['label.timeout', connection?.timeout],
-        ['label.retry', connection?.retryAttempts],
+        ['label.timeout', milliseconds(connection?.timeout)],
+        ['label.retry-plural', connection?.retryAttempts],
       ],
     },
   ];
   if (access) {
     blocks.push({
       title: 'label.data-access',
+      layout: 'fields',
       rows: [
-        ['label.data-sources', access.dataSources],
-        ['label.type', access.accessPatterns],
+        ['label.data-sources', access.dataSources ?? []],
+        ['label.access', access.accessPatterns ?? []],
         ['label.sensitivity', access.sensitivityLevel],
       ],
     });
@@ -58,12 +66,13 @@ export function serverSections(asset: MCPServer): RegistrySection[] {
   if (usage) {
     blocks.push({
       title: 'label.usage',
+      layout: 'metrics',
       rows: [
-        ['label.count', usage.totalInvocations],
+        ['label.call-plural', usage.totalInvocations?.toLocaleString()],
         ['label.success-rate', percentage(usage.successRate)],
-        ['label.latency', milliseconds(usage.averageLatencyMs)],
-        ['P95', milliseconds(usage.p95LatencyMs)],
-        ['label.user-plural', usage.uniqueUsers],
+        ['label.user-plural', usage.uniqueUsers?.toLocaleString()],
+        ['label.average-response-time', milliseconds(usage.averageLatencyMs)],
+        ['label.p95-response-time', milliseconds(usage.p95LatencyMs)],
       ],
     });
   }

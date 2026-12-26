@@ -77,6 +77,8 @@ export enum HeaderPropertyId {
   FileExtension = 'fileExtension',
   FileVersion = 'fileVersion',
   MimeType = 'mimeType',
+  Reviewers = 'reviewers',
+  Stage = 'stage',
 }
 
 export enum HeaderPropertyFilter {

@@ -20,12 +20,20 @@ import type { RegistryAssetType } from '../../../rest/aiRegistryAPI';
 import { registryStatusFilter } from './RegistryStatus.utils';
 
 export type RegistryView = 'table' | 'cards' | 'board';
+export type RegistrySort = 'updated' | 'name';
+export type RegistryTypeFilter = RegistryAssetType | 'agent';
 export type RegistryFilters = {
-  domain?: string;
-  product?: string;
-  status?: string;
-  type?: RegistryAssetType | 'agent';
+  domain?: string[];
+  product?: string[];
+  status?: string[];
+  type?: RegistryTypeFilter[];
 };
+export const REGISTRY_FILTER_KEYS = [
+  'type',
+  'domain',
+  'product',
+  'status',
+] as const;
 
 export interface RegistryRow {
   id: string;
@@ -43,7 +51,9 @@ export interface RegistryRow {
   developmentStage?: string;
   weeklyUsage?: number | string;
   accessesPII?: boolean;
+  riskLevel?: string;
   registeredAt?: number;
+  updatedAt?: number;
 }
 
 export const formatReviewCreatedAt = (
@@ -83,34 +93,56 @@ export const formatReviewCreatedAt = (
 export const classifyApplication = (type?: string) =>
   type === 'Agent' || type === 'MultiAgent';
 
+const AGENT_TYPES = ['Agent', 'MultiAgent'];
+const anyOf = (clauses: object[]) =>
+  clauses.length === 1
+    ? clauses[0]
+    : { bool: { should: clauses, minimum_should_match: 1 } };
+
+// Agents and other applications share one index; picking only one of them hides the other.
+function applicationTypeFilter(type: RegistryTypeFilter[]) {
+  const agent = type.includes('agent');
+  const application = type.includes('aiApplication');
+  if (agent === application) {
+    return undefined;
+  }
+  const agents = { terms: { 'applicationType.keyword': AGENT_TYPES } };
+
+  return {
+    bool: {
+      must_not: [
+        application
+          ? agents
+          : {
+              bool: {
+                filter: [{ term: { entityType: 'aiApplication' } }],
+                must_not: [agents],
+              },
+            },
+      ],
+    },
+  };
+}
+
 export const buildRegistryFilter = ({
-  domain,
-  product,
-  status,
-  type,
+  domain = [],
+  product = [],
+  status = [],
+  type = [],
 }: RegistryFilters) => {
-  const filter = [];
-  if (domain) {
-    filter.push({ term: { 'domains.fullyQualifiedName': domain } });
+  const filter: object[] = [];
+  if (domain.length) {
+    filter.push({ terms: { 'domains.fullyQualifiedName': domain } });
   }
-  if (product) {
-    filter.push({ term: { 'dataProducts.fullyQualifiedName': product } });
+  if (product.length) {
+    filter.push({ terms: { 'dataProducts.fullyQualifiedName': product } });
   }
-  if (status) {
-    filter.push(registryStatusFilter(status));
+  if (status.length) {
+    filter.push(anyOf(status.map(registryStatusFilter)));
   }
-  if (type === 'agent') {
-    filter.push({
-      terms: { 'applicationType.keyword': ['Agent', 'MultiAgent'] },
-    });
-  } else if (type === 'aiApplication') {
-    filter.push({
-      bool: {
-        must_not: [
-          { terms: { 'applicationType.keyword': ['Agent', 'MultiAgent'] } },
-        ],
-      },
-    });
+  const application = applicationTypeFilter(type);
+  if (application) {
+    filter.push(application);
   }
 
   return filter.length ? { query: { bool: { filter } } } : undefined;
@@ -123,17 +155,24 @@ export const registryPageNumber = (value: string | null) => {
 };
 export const readRegistryFilters = (
   params: URLSearchParams
-): RegistryFilters => {
-  const type = params.get('type') ?? '';
+): RegistryFilters => ({
+  domain: params.getAll('domain').filter(Boolean),
+  product: params.getAll('product').filter(Boolean),
+  status: params.getAll('status').filter(Boolean),
+  type: params
+    .getAll('type')
+    .filter(
+      (type): type is RegistryTypeFilter =>
+        isAIRegistryEntityType(type) || type === 'agent'
+    ),
+});
 
-  return {
-    domain: params.get('domain') || undefined,
-    product: params.get('product') || undefined,
-    status: params.get('status') || undefined,
-    type: isAIRegistryEntityType(type) || type === 'agent' ? type : undefined,
-  };
-};
+/** Search indexes for the picked types; none picked means every registry index. */
+export const registryIndexTypes = (type: RegistryTypeFilter[] = []) =>
+  new Set(type.map((item) => (item === 'agent' ? 'aiApplication' : item)));
+
 export const registryView = (value: string | null): RegistryView =>
   value === 'cards' || value === 'board' ? value : 'table';
 
-export const singleFilterSelection = (value?: string) => (value ? [value] : []);
+export const registrySort = (value: string | null): RegistrySort =>
+  value === 'name' ? 'name' : 'updated';

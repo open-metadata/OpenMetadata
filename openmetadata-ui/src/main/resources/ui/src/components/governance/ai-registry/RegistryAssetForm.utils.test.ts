@@ -28,7 +28,13 @@ import {
   buildRegistryPatch,
   getRegistryFormDefaults,
   getRegistryLifecycle,
+  initialRegistryType,
+  inlineTypeName,
   keepsDataProducts,
+  registryDefaultKind,
+  registryKindDefaults,
+  syncPromptVariables,
+  toRegistryId,
 } from './RegistryAssetForm.utils';
 
 describe('registry authoring', () => {
@@ -383,5 +389,56 @@ describe('registry authoring', () => {
         brokenAssignmentRule(field, value, relaxed, domains)
       ).toBeUndefined();
     });
+  });
+
+  it('opens the form as an AI Application of type Agent when asked for an agent', () => {
+    expect(initialRegistryType('agent', ['llmModel'])).toBe('aiApplication');
+    expect(initialRegistryType(undefined, ['llmModel'])).toBe('llmModel');
+    expect(registryDefaultKind('aiApplication', undefined, 'agent')).toBe(
+      'agent'
+    );
+    expect(registryDefaultKind('aiApplication')).toBe('aiApplication');
+    expect(registryKindDefaults('agent')).toEqual({
+      applicationType: { id: 'Agent', label: 'Agent' },
+    });
+    expect(registryKindDefaults('llmModel')).toEqual({});
+  });
+});
+
+describe('new asset helpers', () => {
+  it('lowercases a type name mid-sentence but keeps acronyms', () => {
+    expect(inlineTypeName('LLM Model')).toBe('LLM model');
+    expect(inlineTypeName('Agent')).toBe('agent');
+    expect(inlineTypeName('AI Skill')).toBe('AI skill');
+  });
+
+  it('derives the saved ID from the name people type', () => {
+    expect(toRegistryId('  Support Triage Agent! ')).toBe(
+      'support_triage_agent'
+    );
+    expect(toRegistryId('GPT-4o mini')).toBe('gpt-4o_mini');
+    expect(toRegistryId('contract-review')).toBe('contract-review');
+    expect(toRegistryId('!!!')).toBe('');
+    expect(toRegistryId(undefined)).toBe('');
+  });
+
+  it('lists prompt variables in order and keeps what was filled in', () => {
+    const current = [
+      { name: 'customer', description: 'Who wrote in', required: false },
+    ];
+
+    expect(
+      syncPromptVariables(
+        'Hi {{ customer }}, re {{topic}} and {{customer}}',
+        current
+      )
+    ).toEqual([current[0], { name: 'topic', required: true }]);
+    expect(syncPromptVariables('No variables', current)).toEqual([]);
+  });
+
+  it('returns the same list when the prompt uses the same variables', () => {
+    const current = [{ name: 'topic' }];
+
+    expect(syncPromptVariables('About {{topic}}', current)).toBe(current);
   });
 });

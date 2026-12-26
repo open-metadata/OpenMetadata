@@ -19,11 +19,11 @@ import {
   Card,
   PageLayout,
   Tabs,
+  Typography,
 } from '@openmetadata/ui-core-components';
 import { ClockRewind, Edit01 } from '@openmetadata/ui-core-components/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
-import classNames from 'classnames';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -50,7 +50,6 @@ import {
 import { ROUTES } from '../../../constants/constants';
 import { UUID_REGEX } from '../../../constants/regex.constants';
 import { EntityTabs } from '../../../enums/entity.enum';
-import { useIsAiMode } from '../../../hooks/useAppMode';
 import {
   getRegistryAssetDetail,
   getRegistryAssetVersion,
@@ -68,7 +67,7 @@ import RegistryDetailContent from './RegistryDetailContent';
 import RegistryDetailEditor, {
   useRegistryEditor,
 } from './RegistryDetailEditor';
-import RegistryMetadata, { RegistryProperties } from './RegistryMetadata';
+import RegistryMetadata from './RegistryMetadata';
 import RegistrySocialActions from './RegistrySocialActions';
 import RegistryVersionHistory from './RegistryVersionHistory';
 
@@ -144,13 +143,10 @@ function RegistryDetailTabs({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const params = useParams();
-  const { editField, permissions } = useRegistryEditor();
+  const { editField } = useRegistryEditor();
   const descriptionEdit = editField('description');
   const sections: RegistrySection[] = [
     ...getRegistrySections(asset, metadataOnly),
-    ...(permissions.canViewCustomFields
-      ? [{ id: 'custom', label: 'label.custom-property-plural' }]
-      : []),
     {
       id: EntityTabs.ACTIVITY_FEED,
       label: 'label.activity-feed-and-task-plural',
@@ -170,18 +166,12 @@ function RegistryDetailTabs({
     <RegistryDetailContent
       asset={asset}
       current={current}
-      custom={<RegistryProperties asset={asset} type={type} />}
       fqn={fqn}
       historical={Boolean(version)}
       type={type}
       onRefresh={onRefresh}
     />
   );
-  const filesEdit =
-    current.id === 'files' &&
-    'instructions' in asset &&
-    asset.source?.type !== 'Git' &&
-    editField('files');
 
   return (
     <Tabs
@@ -204,17 +194,23 @@ function RegistryDetailTabs({
       </Tabs.List>
       <Tabs.Panel className="tw:@container tw:pt-3" id={current.id}>
         {current === sections[0] ? (
-          <div className="tw:grid tw:items-start tw:gap-3 tw:@2xl:grid-cols-[minmax(0,1fr)_minmax(16rem,21.25rem)]">
-            <Box className="tw:min-w-0" direction="col" gap={3}>
-              <Card className="tw:shadow-xs" size="sm">
+          <Box
+            className="tw:@2xl:flex-row tw:@2xl:items-start"
+            direction="col"
+            gap={3}>
+            <Box className="tw:min-w-0 tw:flex-1" direction="col" gap={3}>
+              <Card size="sm">
                 <Card.Header
-                  className="tw:px-5 tw:pt-4 tw:pb-0"
                   hasDivider={false}
                   title={
                     <Box align="center" gap={1}>
-                      <h2 className="tw:m-0 tw:text-sm tw:font-semibold">
+                      <Typography
+                        as="h2"
+                        className="not-prose tw:m-0"
+                        size="text-sm"
+                        weight="semibold">
                         {t('label.description')}
-                      </h2>
+                      </Typography>
                       {descriptionEdit && (
                         <ButtonUtility
                           icon={Edit01}
@@ -228,36 +224,25 @@ function RegistryDetailTabs({
                     </Box>
                   }
                 />
-                <Card.Content className="tw:px-5 tw:pt-2 tw:pb-4 tw:text-sm">
+                <Card.Content>
                   {asset.description ? (
                     <RichTextEditorPreviewerNew
                       enableSeeMoreVariant={false}
                       markdown={asset.description}
                     />
                   ) : (
-                    t('label.no-description')
+                    <Typography size="text-sm">
+                      {t('label.no-description')}
+                    </Typography>
                   )}
                 </Card.Content>
               </Card>
               {content}
             </Box>
             <RegistryMetadata asset={asset} fqn={fqn} type={type} />
-          </div>
-        ) : (
-          <Box direction="col" gap={3}>
-            {filesEdit && (
-              <Box>
-                <Button
-                  color="secondary"
-                  iconLeading={Edit01}
-                  size="sm"
-                  onPress={filesEdit}>
-                  {t('label.edit-entity', { entity: t('label.file-plural') })}
-                </Button>
-              </Box>
-            )}
-            {content}
           </Box>
+        ) : (
+          content
         )}
       </Tabs.Panel>
     </Tabs>
@@ -348,7 +333,6 @@ function AssetDetails({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const client = useQueryClient();
-  const isAiMode = useIsAiMode();
   const [editing, setEditing] = useState<RegistryAsset>();
   const [showVersions, setShowVersions] = useState(false);
   const [version, setVersion] = useState('');
@@ -415,14 +399,11 @@ function AssetDetails({
   };
 
   return (
-    // The asset header card carries the breadcrumb and the asset title, so AI
-    // mode needs no page header of its own.
-    <PageLayout className={classNames({ 'tw:p-0!': !isAiMode })}>
+    // The asset header card carries the breadcrumb and the asset title, so the
+    // page needs no page header of its own.
+    <PageLayout>
       <DocumentTitle title={name} />
-      <PageLayout.Content
-        className={classNames({
-          'tw:bg-canvas tw:px-3 tw:py-4 tw:md:px-5': !isAiMode,
-        })}>
+      <PageLayout.Content>
         <RegistryDetailEditor
           asset={asset}
           historical={Boolean(version)}
@@ -455,7 +436,7 @@ function AssetDetails({
               fqn={getFqn(asset)}
               toolbar={
                 <>
-                  {isAiMode && <RegistryAssetSearch asAction key={fqn} />}
+                  <RegistryAssetSearch key={fqn} />
                   <DetailToolbar
                     asset={asset}
                     fqn={fqn}
