@@ -18,8 +18,6 @@ import static org.openmetadata.service.events.ChangeEvents.getChangeEventFromRes
 
 import jakarta.ws.rs.container.ContainerRequestContext;
 import jakarta.ws.rs.container.ContainerResponseContext;
-import java.util.Optional;
-import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.type.ChangeEvent;
@@ -38,58 +36,54 @@ public class ChangeEventHandler implements EventHandler {
 
   public void init(OpenMetadataApplicationConfig config) {}
 
-  @SneakyThrows
   public Void process(
       ContainerRequestContext requestContext, ContainerResponseContext responseContext) {
-    // GET operations don't produce change events , Response has no entity to produce change event
-    // from
-    if (requestContext.getMethod().equals("GET") || responseContext.getEntity() == null) {
-      return null;
+    if (!"GET".equals(requestContext.getMethod()) && responseContext.getEntity() != null) {
+      websocketNotificationHandler.processNotifications(responseContext);
+      recordChangeEvent(requestContext, responseContext);
     }
+    return null;
+  }
 
-    // Send to Notification Handler
-    websocketNotificationHandler.processNotifications(responseContext);
-
-    // Send to Change Event Table
-    String loggedInUserName = requestContext.getSecurityContext().getUserPrincipal().getName();
-    String impersonatingBot = SecurityUtil.getImpersonatingBot(requestContext.getSecurityContext());
+  private static void recordChangeEvent(
+      ContainerRequestContext requestContext, ContainerResponseContext responseContext) {
+    final String loggedInUserName =
+        requestContext.getSecurityContext().getUserPrincipal().getName();
+    final String impersonatingBot =
+        SecurityUtil.getImpersonatingBot(requestContext.getSecurityContext());
     try {
-      Optional<ChangeEvent> optionalChangeEvent =
-          getChangeEventFromResponseContext(responseContext, loggedInUserName);
-      if (optionalChangeEvent.isPresent()) {
-        ChangeEvent changeEvent = optionalChangeEvent.get();
-        // Test Connection workflows shouldn't produce changeEvents (Entity.WORKFLOW)
-        if (changeEvent.getEntityType().equals(Entity.QUERY)
-            || changeEvent.getEntityType().equals(Entity.WORKFLOW)) {
-          return null;
-        }
-        // The event names the request that made the change. The entity can name an earlier
-        // writer: an edit undone in its session keeps the version it returns to.
-        changeEvent.setUserName(loggedInUserName);
-        changeEvent.setImpersonatedBy(impersonatingBot);
-        LOG.debug(
-            "Recording change event {}:{}:{}:{}",
-            changeEvent.getTimestamp(),
-            changeEvent.getEntityId(),
-            changeEvent.getEventType(),
-            changeEvent.getEntityType());
-        if (changeEvent.getEntity() != null) {
-          changeEvent = withMaskedEntity(changeEvent);
-        }
-
-        // Insert ChangeEvents if ENTITY Changed
-        // Audit log is written asynchronously by AuditLogConsumer from the change_event table
-        if (!changeEvent.getEventType().equals(EventType.ENTITY_NO_CHANGE)) {
-          Entity.getCollectionDAO().changeEventDAO().insert(JsonUtils.pojoToJson(changeEvent));
-        }
-      }
+      getChangeEventFromResponseContext(responseContext, loggedInUserName)
+          .filter(event -> !event.getEventType().equals(EventType.ENTITY_NO_CHANGE))
+          .filter(event -> !event.getEntityType().equals(Entity.QUERY))
+          // Test connection workflows do not produce change events.
+          .filter(event -> !event.getEntityType().equals(Entity.WORKFLOW))
+          .ifPresent(event -> insertChangeEvent(event, loggedInUserName, impersonatingBot));
     } catch (Exception e) {
       LOG.error(
           "Failed to capture the change event for method {} due to ",
           requestContext.getMethod(),
           e);
     }
-    return null;
+  }
+
+  private static void insertChangeEvent(
+      ChangeEvent changeEvent, String loggedInUserName, String impersonatingBot) {
+    // The event names the request that made the change. The entity can name an earlier
+    // writer: an edit undone in its session keeps the version it returns to.
+    changeEvent.setUserName(loggedInUserName);
+    changeEvent.setImpersonatedBy(impersonatingBot);
+    LOG.debug(
+        "Recording change event {}:{}:{}:{}",
+        changeEvent.getTimestamp(),
+        changeEvent.getEntityId(),
+        changeEvent.getEventType(),
+        changeEvent.getEntityType());
+    if (changeEvent.getEntity() != null) {
+      changeEvent = withMaskedEntity(changeEvent);
+    }
+
+    // Audit log is written asynchronously by AuditLogConsumer from the change_event table
+    Entity.getCollectionDAO().changeEventDAO().insert(JsonUtils.pojoToJson(changeEvent));
   }
 
   /**
