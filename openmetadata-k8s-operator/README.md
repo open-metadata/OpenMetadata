@@ -82,13 +82,16 @@ The operator is configured via environment variables:
 | `RECONCILIATION_THREADS` | `5` | Number of concurrent reconciliation threads |
 | `HEALTH_CHECK_PORT` | `8080` | Health check endpoint port |
 | `METRICS_PORT` | `8081` | Prometheus metrics port |
+| `PROGRESS_GRACE_SECONDS` | `300` | How long an OMJob or CronOMJob may go without a status before `/health` fails, counted from the later of its creation and the operator's start. Raise it if the operator restarts on liveness soon after each start because a throttled API server, or a very large number of kept OMJobs (finished OMJobs stay until their pipeline is deleted, and the operator reconciles all of them again on every start), keeps it from reaching new resources in time. `0` turns the check off. |
+| `PROGRESS_CHECK_INTERVAL_SECONDS` | `30` | How often the operator lists OMJobs and CronOMJobs in the watched namespaces for that check. Each listing reads every kept resource, so a longer interval costs the API server less and detects a stall later. |
 
 ### Health Checks
 
 The operator exposes health check endpoints:
 
-- `GET /health` - Liveness and readiness probe
-- `GET /metrics` - Prometheus metrics
+- `GET /health` - Liveness probe. Returns 503 while an OMJob or CronOMJob in the watched namespaces, not being deleted, has had no status for longer than `PROGRESS_GRACE_SECONDS`, so the kubelet restarts an operator that has stopped reconciling. Both controllers write a status on their first pass, so a resource without one was never picked up. If the listing fails (API server unreachable, missing RBAC), `/health` stays 200: a restart would not help, and `/ready` reports an unreachable API server.
+- `GET /ready` - Readiness probe: the operator has started and the Kubernetes API is reachable
+- `GET /metrics` - Prometheus metrics, including `omjob_operator_unreconciled_resources{kind}`, `omjob_operator_progress_check_failures_total` and `omjob_operator_progress_check_last_success_timestamp_seconds`
 - `GET /info` - Application information
 
 ## Deployment
