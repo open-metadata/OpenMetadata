@@ -34,7 +34,7 @@ function TeamTypeSelect({
   };
 
   const handleSubmit = () => {
-    updateTeamType && updateTeamType(value);
+    updateTeamType?.(value);
   };
 
   const options = useMemo(() => {

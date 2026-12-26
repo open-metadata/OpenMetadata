@@ -206,7 +206,7 @@ const DimensionalityTab = () => {
       ).toFormat('yyyy-MM-dd');
       const existing = dimensionMap.get(dimensionValue);
 
-      if (!existing || !existing.timestamp) {
+      if (!existing?.timestamp) {
         dimensionMap.set(dimensionValue, result);
       } else {
         const existingDate = DateTime.fromJSDate(

@@ -33,7 +33,7 @@ jest.mock('../../../utils/BlockEditorUtils', () => {
     formatValueBasedOnContent: (...args: unknown[]) =>
       actual.formatValueBasedOnContent(...args),
     setEditorContent: jest.fn((editor, content) => {
-      if (editor && editor.commands) {
+      if (editor?.commands) {
         editor.commands.setContent(content);
       }
     }),
@@ -75,7 +75,7 @@ jest.mock('../../BlockEditor/BlockEditor', () => {
               setValue(newContent);
               if (textareaRef.current) {
                 textareaRef.current.value = newContent;
-                onChange && onChange(newContent);
+                onChange?.(newContent);
               }
             },
           },
@@ -90,7 +90,7 @@ jest.mock('../../BlockEditor/BlockEditor', () => {
           value={value}
           onChange={(e) => {
             setValue(e.target.value);
-            onChange && onChange(e.target.value);
+            onChange?.(e.target.value);
           }}
           onFocus={onFocus}
         />

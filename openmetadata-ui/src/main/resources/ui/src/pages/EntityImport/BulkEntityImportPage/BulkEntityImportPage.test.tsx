@@ -1416,7 +1416,7 @@ describe('BulkEntityImportPage', () => {
       // Trigger CSV read completion
       await act(async () => {
         const readStringCall = mockReadString.mock.calls[0];
-        if (readStringCall && readStringCall[1]?.complete) {
+        if (readStringCall?.[1]?.complete) {
           readStringCall[1].complete({
             data: [
               ['name', 'description'],
@@ -1481,7 +1481,7 @@ describe('BulkEntityImportPage', () => {
 
       await act(async () => {
         const readStringCall = mockReadString.mock.calls[0];
-        if (readStringCall && readStringCall[1]?.complete) {
+        if (readStringCall?.[1]?.complete) {
           readStringCall[1].complete({
             data: [
               ['name', 'description'],

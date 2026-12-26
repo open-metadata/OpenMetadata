@@ -362,7 +362,7 @@ function deleteColumn(
   }
   const colIndex = Number.parseInt(colAttr, 10) - 1;
   const column = columns[colIndex];
-  if (!column || !column.editable) {
+  if (!column?.editable) {
     return;
   }
 
@@ -417,7 +417,7 @@ function deleteRangeSelection(
     if (row < newRows.length) {
       for (let col = startCol; col <= endCol; col++) {
         const column = columns[col];
-        if (column && column.editable) {
+        if (column?.editable) {
           newRows[row] = { ...newRows[row], [column.key]: '' };
         }
       }

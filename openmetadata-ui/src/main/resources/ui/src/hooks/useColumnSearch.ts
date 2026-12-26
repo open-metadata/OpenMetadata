@@ -10,7 +10,6 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { uniq } from 'lodash';
 import { Dispatch, SetStateAction, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SearchableField, searchInColumns } from '../utils/EntitySearchUtils';
@@ -43,10 +42,12 @@ export const useColumnSearch = <
   useEffect(() => {
     if (searchText && setExpandedRowKeys) {
       setExpandedRowKeys((prev) =>
-        uniq([
-          ...prev,
-          ...getAllRowKeysByKeyName(searchedData, 'fullyQualifiedName'),
-        ])
+        Array.from(
+          new Set([
+            ...prev,
+            ...getAllRowKeysByKeyName(searchedData, 'fullyQualifiedName'),
+          ])
+        )
       );
     }
   }, [searchText, searchedData, setExpandedRowKeys]);

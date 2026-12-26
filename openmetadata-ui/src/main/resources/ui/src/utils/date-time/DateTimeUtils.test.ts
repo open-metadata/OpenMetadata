@@ -488,7 +488,7 @@ describe('convertSecondsToHumanReadableFormat', () => {
           expect(result).toBe(expectedOutput);
           expect(result).not.toContain('12M');
 
-          const dayMatch = result.match(/(\d+)d/);
+          const dayMatch = /(\d+)d/.exec(result);
           if (dayMatch) {
             const days = Number.parseInt(dayMatch[1]);
 
@@ -516,13 +516,13 @@ describe('convertSecondsToHumanReadableFormat', () => {
           undefined,
           'late by '
         );
-        const monthMatch = result.match(/(\d+)M/);
+        const monthMatch = /(\d+)M/.exec(result);
         if (monthMatch) {
           const months = Number.parseInt(monthMatch[1]);
 
           expect(months).toBeLessThan(12);
         }
-        const dayMatch = result.match(/(\d+)d/);
+        const dayMatch = /(\d+)d/.exec(result);
         if (dayMatch) {
           const daysValue = Number.parseInt(dayMatch[1]);
 

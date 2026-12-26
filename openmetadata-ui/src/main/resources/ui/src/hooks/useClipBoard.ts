@@ -76,7 +76,7 @@ export const useClipboard = (
 
         if (success) {
           setHasCopied(true);
-          callBack && callBack();
+          callBack?.();
         } else {
           setHasCopied(false);
         }
@@ -86,7 +86,7 @@ export const useClipboard = (
           const success = fallbackCopyTextToClipboard(textToCopy);
           if (success) {
             setHasCopied(true);
-            callBack && callBack();
+            callBack?.();
           } else {
             setHasCopied(false);
           }

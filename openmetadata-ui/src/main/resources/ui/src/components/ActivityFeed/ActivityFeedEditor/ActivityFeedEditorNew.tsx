@@ -62,14 +62,14 @@ const ActivityFeedEditor = forwardRef<EditorContentRef, ActivityFeedEditorProp>(
     const onChangeHandler = (value: string) => {
       const markdown = HTMLToMarkdown.turndown(value);
       const backendFormat = getBackendFormat(markdown);
-      onTextChange && onTextChange(backendFormat);
+      onTextChange?.(backendFormat);
     };
 
     const onSaveHandler = () => {
-      if (editorRef.current && editorRef.current?.getEditorContent()) {
+      if (editorRef.current?.getEditorContent()) {
         editorRef.current?.clearEditorContent();
         const message = getBackendFormat(editorRef.current?.getEditorContent());
-        onSave && onSave(message);
+        onSave?.(message);
       }
     };
 

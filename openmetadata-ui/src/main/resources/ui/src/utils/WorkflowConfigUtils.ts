@@ -176,7 +176,7 @@ export const filterExcludeFields = (
   fields: Array<{ name?: string }>
 ): Array<{ name?: string }> => {
   return fields.filter((field) => {
-    if (!field || !field.name) {
+    if (!field?.name) {
       return false;
     }
 

@@ -84,7 +84,7 @@ export const getQuickFilterSourceFields = (
 // The filter value stays the raw tier FQN (tier.tier1); only the visible label becomes the tier name.
 const formatTierLabel = (value: string): string => {
   const tierName = getNameFromFQN(value);
-  const defaultTier = tierName.match(/^tier(\d+)$/i);
+  const defaultTier = /^tier(\d+)$/i.exec(tierName);
 
   return defaultTier ? `Tier${defaultTier[1]}` : tierName;
 };

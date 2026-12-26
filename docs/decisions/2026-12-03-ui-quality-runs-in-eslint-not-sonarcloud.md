@@ -1,7 +1,7 @@
 # UI code quality runs in ESLint with a suppression baseline, and UI coverage is a trend, not SonarCloud
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-03 (initial)
+- **Revisions:** v1 2026-12-03 (initial) · v2 2026-12-23 (decision 3: type-aware rules measured, not enabled)
 - **Deciders:** chirag-madlani
 - **Guard:** `ui / lint` (ESLint with `eslint-suppressions.json`); `scripts/coverage-trend.test.mjs`
 - **Related:** #39558; open-metadata/openmetadata-collate#8350; #39535, #39536 (closed);
@@ -40,3 +40,8 @@ before scanning.
 ## Consequences
 We give up Sonar's duplication percentage, its security-hotspot review and its dashboard. Revisit if
 a gate on new-code coverage or duplication is wanted, which ESLint cannot express per added line.
+
+## Amendment
+v2 (2026-12-23): decision 3 is closed. The cost of six type-aware rules was measured, and none is
+enabled: their results depend on files a pull request's lint does not read
+(ADR:2026-12-23-ui-lint-runs-no-type-aware-rules).
