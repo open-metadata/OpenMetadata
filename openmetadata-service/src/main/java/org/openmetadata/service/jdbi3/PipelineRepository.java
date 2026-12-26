@@ -724,12 +724,15 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
   protected void entitySpecificCleanup(Pipeline pipeline) {
     runs().deleteAll(pipeline.getId().toString());
     // When a pipeline is removed , the linege needs to be removed
-    daoCollection
-        .relationshipDAO()
-        .deleteLineageBySourcePipeline(
-            pipeline.getId(),
-            LineageDetails.Source.PIPELINE_LINEAGE.value(),
-            Relationship.UPSTREAM.ordinal());
+    // A cascading delete runs this outside a transaction, so a deadlock here needs its own retry.
+    flushInOneTransaction(
+        () ->
+            daoCollection
+                .relationshipDAO()
+                .deleteLineageBySourcePipeline(
+                    pipeline.getId(),
+                    LineageDetails.Source.PIPELINE_LINEAGE.value(),
+                    Relationship.UPSTREAM.ordinal()));
   }
 
   @Override

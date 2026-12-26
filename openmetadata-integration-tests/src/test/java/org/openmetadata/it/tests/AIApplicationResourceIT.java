@@ -217,14 +217,18 @@ public class AIApplicationResourceIT {
                     h.createQuery(mysql ? "SELECT CONNECTION_ID()" : "SELECT pg_backend_pid()")
                         .mapTo(Long.class)
                         .one());
-    // PostgreSQL queues a second row-lock waiter behind the first one.
+    // PostgreSQL queues a second row-lock waiter behind the first one. On MySQL the holder is found
+    // by its table locks: InnoDB refreshes innodb_trx only after 100 ms without a read, so polling
+    // it, here and in a concurrent test, can keep an old copy for good.
     final String blocked =
         mysql
             ? """
         SELECT COUNT(DISTINCT w.REQUESTING_ENGINE_TRANSACTION_ID)
-        FROM performance_schema.data_lock_waits w JOIN information_schema.innodb_trx t
-          ON t.trx_id = w.BLOCKING_ENGINE_TRANSACTION_ID
-        WHERE t.trx_mysql_thread_id = :holder
+        FROM performance_schema.data_lock_waits w
+        JOIN performance_schema.data_locks l
+          ON l.ENGINE_TRANSACTION_ID = w.BLOCKING_ENGINE_TRANSACTION_ID AND l.LOCK_TYPE = 'TABLE'
+        JOIN performance_schema.threads t ON t.THREAD_ID = l.THREAD_ID
+        WHERE t.PROCESSLIST_ID = :holder
         """
             : """
         WITH RECURSIVE waiting(pid) AS (

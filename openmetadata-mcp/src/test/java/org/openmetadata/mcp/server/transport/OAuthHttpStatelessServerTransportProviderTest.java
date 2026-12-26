@@ -33,6 +33,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.lang.reflect.Field;
@@ -360,12 +361,16 @@ class OAuthHttpStatelessServerTransportProviderTest {
   }
 
   @Test
-  void disabledRegistrationRejectsPostBeforeReadingBody() throws Exception {
+  void disabledRegistrationRejectsPostWithoutRegistering() throws Exception {
     var transport = transportWith(mock(UserSSOOAuthProvider.class));
     putField(transport, "objectMapper", new ObjectMapper());
+    RegistrationHandler registrationHandler = mock(RegistrationHandler.class);
+    putField(transport, "registrationHandler", registrationHandler);
     HttpServletRequest request = mock(HttpServletRequest.class);
     when(request.getContextPath()).thenReturn("");
     when(request.getRequestURI()).thenReturn("/mcp/register");
+    ByteArrayInputStream body = new ByteArrayInputStream("{}".getBytes());
+    when(request.getInputStream()).thenReturn(HttpServletStatelessServerTransportTest.bodyOf(body));
     HttpServletResponse response = mock(HttpServletResponse.class);
     when(response.getOutputStream()).thenReturn(mock(ServletOutputStream.class));
     try (var config = mockStatic(SecurityConfigurationManager.class)) {
@@ -375,7 +380,8 @@ class OAuthHttpStatelessServerTransportProviderTest {
       transport.doPost(request, response);
     }
     verify(response).setStatus(HttpServletResponse.SC_FORBIDDEN);
-    verify(request, never()).getInputStream();
+    verifyNoInteractions(registrationHandler);
+    assertThat(body.available()).as("the refused body is read").isZero();
   }
 
   @Test
@@ -545,6 +551,9 @@ class OAuthHttpStatelessServerTransportProviderTest {
     when(request.getContextPath()).thenReturn("");
     when(request.getRequestURI()).thenReturn("/mcp");
     when(request.getHeader("Origin")).thenReturn("https://evil.example");
+    when(request.getInputStream())
+        .thenReturn(
+            HttpServletStatelessServerTransportTest.bodyOf(new ByteArrayInputStream(new byte[0])));
     HttpServletResponse response = mock(HttpServletResponse.class);
     StringWriter body = new StringWriter();
     when(response.getWriter()).thenReturn(new PrintWriter(body));
@@ -1397,9 +1406,12 @@ class OAuthHttpStatelessServerTransportProviderTest {
     return entity;
   }
 
-  private static HttpServletRequest bearerRequest(String token) {
+  private static HttpServletRequest bearerRequest(String token) throws IOException {
     HttpServletRequest request = mock(HttpServletRequest.class);
     when(request.getHeader("Authorization")).thenReturn("Bearer " + token);
+    when(request.getInputStream())
+        .thenReturn(
+            HttpServletStatelessServerTransportTest.bodyOf(new ByteArrayInputStream(new byte[0])));
     return request;
   }
 

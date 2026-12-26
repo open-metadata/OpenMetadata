@@ -1,9 +1,14 @@
 package org.openmetadata.it.tests.mcp;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
+import java.io.InputStreamReader;
+import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpRequest;
@@ -26,6 +31,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.mcp.auth.RefreshToken;
 import org.openmetadata.mcp.server.auth.repository.McpPendingAuthRequestRepository;
@@ -458,6 +465,70 @@ public class McpOAuthIT extends McpTestBase {
                 + "\"error\":{\"code\":-32001,\"message\":\"Invalid or expired bearer token\"}}");
     // RFC 6750 section 3.1: a token was supplied and rejected, so the challenge says so.
     assertThat(challengeOf(response)).contains("error=\"invalid_token\"");
+  }
+
+  record Refusal(String reason, String status, String... headers) {
+    @Override
+    public String toString() {
+      return reason;
+    }
+  }
+
+  static Stream<Refusal> refusals() {
+    String json = "Content-Type: application/json";
+    String accept = "Accept: application/json, text/event-stream";
+    String token = "Authorization: Bearer " + SdkClients.getAdminToken();
+    return Stream.of(
+        new Refusal("no token", "401 Unauthorized", json, accept),
+        new Refusal(
+            "invalid token", "401 Unauthorized", json, accept, "Authorization: Bearer invalid"),
+        new Refusal(
+            "unlisted origin",
+            "403 Forbidden",
+            json,
+            accept,
+            token,
+            "Origin: https://unlisted.example"),
+        new Refusal(
+            "not JSON", "415 Unsupported Media Type", "Content-Type: text/plain", accept, token),
+        new Refusal("no accepted type", "400 Bad Request", json, "Accept: text/html", token));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("refusals")
+  void refusedRequestLeavesItsConnectionUsable(Refusal refusal) throws Exception {
+    String answer = "HTTP/1.1 " + refusal.status();
+    URI mcp = URI.create(getMcpUrl("/mcp"));
+    String body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}";
+    byte[] headers =
+        """
+        POST %s HTTP/1.1\r
+        Host: localhost\r
+        %s\r
+        Content-Length: %d\r
+        \r
+        """
+            .formatted(mcp.getPath(), String.join("\r\n", refusal.headers()), body.length())
+            .getBytes(StandardCharsets.US_ASCII);
+    try (Socket connection = new Socket(mcp.getHost(), mcp.getPort())) {
+      BufferedReader answers =
+          new BufferedReader(
+              new InputStreamReader(connection.getInputStream(), StandardCharsets.UTF_8));
+      connection.getOutputStream().write(headers);
+      connection.setSoTimeout(500);
+      assertThatThrownBy(answers::readLine)
+          .as("the server waits for the body before it answers")
+          .isInstanceOf(SocketTimeoutException.class);
+
+      connection.setSoTimeout(30_000);
+      connection.getOutputStream().write(body.getBytes(StandardCharsets.UTF_8));
+      assertThat(answers.readLine()).isEqualTo(answer);
+      connection.getOutputStream().write(headers);
+      connection.getOutputStream().write(body.getBytes(StandardCharsets.UTF_8));
+      assertThat(answers.lines().anyMatch(answer::equals))
+          .as("the same connection answers a second request")
+          .isTrue();
+    }
   }
 
   @Test

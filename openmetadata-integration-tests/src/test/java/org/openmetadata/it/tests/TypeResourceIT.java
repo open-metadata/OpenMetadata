@@ -1,5 +1,6 @@
 package org.openmetadata.it.tests;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -16,16 +17,19 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
 import org.jdbi.v3.core.Handle;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.function.ThrowingConsumer;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
@@ -937,6 +941,91 @@ public class TypeResourceIT {
               + "' was lost due to a concurrent update. Persisted: "
               + persistedNames);
     }
+  }
+
+  @Test
+  void test_addingAPropertyDoesNotRestoreOneDeletedMeanwhile(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Type type =
+        createType(
+            client,
+            new CreateType()
+                .withName(ns.prefix("racedType"))
+                .withCategory(Category.Entity)
+                .withDescription("Entity type whose properties are edited concurrently")
+                .withSchema(INT_TYPE.getSchema()));
+    List<String> deleted = IntStream.range(0, 10).mapToObj("deleted%02d"::formatted).toList();
+    List<String> kept = IntStream.range(0, 40).mapToObj("kept%02d"::formatted).toList();
+    for (String name : deleted) {
+      addString(client, type, name);
+    }
+
+    // Four writers keep an add in progress for as long as the deletes run.
+    CompletableFuture.allOf(
+            runAsyncForEach(kept.subList(0, 10), name -> addString(client, type, name)),
+            runAsyncForEach(kept.subList(10, 20), name -> addString(client, type, name)),
+            runAsyncForEach(kept.subList(20, 30), name -> addString(client, type, name)),
+            runAsyncForEach(kept.subList(30, 40), name -> addString(client, type, name)),
+            runAsyncForEach(
+                deleted,
+                name -> CustomPropertyTestSupport.deleteProperty(client, type.getName(), name)))
+        .get(60, TimeUnit.SECONDS);
+
+    assertEquals(
+        kept,
+        getTypeByName(client, type.getName(), "customProperties").getCustomProperties().stream()
+            .map(CustomProperty::getName)
+            .sorted()
+            .toList(),
+        "only the properties added, none of the deleted ones");
+  }
+
+  @Test
+  void test_seedingAStoredTypeKeepsItsIdAndCustomProperties(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    CreateType request =
+        new CreateType()
+            .withName(ns.prefix("seededType"))
+            .withCategory(Category.Entity)
+            .withDescription("Entity type a starting server seeds again")
+            .withSchema(INT_TYPE.getSchema());
+    Type stored = createType(client, request);
+    addString(client, stored, "kept");
+
+    // Only a starting server seeds, and only the types of the schemas, so no request reaches this.
+    ((TypeRepository) Entity.getEntityRepository(Entity.TYPE))
+        .seed(
+            new Type()
+                .withId(UUID.randomUUID())
+                .withName(stored.getName())
+                .withFullyQualifiedName(stored.getName())
+                .withCategory(Category.Entity)
+                .withDescription("Seeded")
+                .withSchema(stored.getSchema()));
+
+    Type seeded = getTypeByName(client, stored.getName(), "customProperties");
+    assertEquals(stored.getId(), seeded.getId());
+    assertEquals(
+        List.of("kept"),
+        seeded.getCustomProperties().stream().map(CustomProperty::getName).toList());
+  }
+
+  private static void addString(OpenMetadataClient client, Type type, String name)
+      throws Exception {
+    addCustomProperty(
+        client,
+        type.getId(),
+        new CustomProperty()
+            .withName(name)
+            .withDescription("Added by a concurrent writer")
+            .withPropertyType(STRING_TYPE.getEntityReference()));
+  }
+
+  private static CompletableFuture<Void> runAsyncForEach(
+      List<String> names, ThrowingConsumer<String> edit) {
+    return CompletableFuture.runAsync(
+        () -> names.forEach(name -> assertDoesNotThrow(() -> edit.accept(name))),
+        task -> Thread.ofVirtual().start(task));
   }
 
   @Test
