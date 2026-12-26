@@ -33,14 +33,17 @@ DUCKDB_SCHEMA_NAMES = text(
 DUCKDB_RESOLVE_SCHEMA_NAME = text(
     """
     SELECT CASE
-        WHEN starts_with(:schema_name, current_database() || '.')
-          AND NOT EXISTS (
-              SELECT 1
-              FROM duckdb_schemas()
-              WHERE database_name = current_database() AND schema_name = :schema_name
-          )
-        THEN substr(:schema_name, length(current_database()) + 2)
-        ELSE :schema_name
+        WHEN EXISTS (
+            SELECT 1
+            FROM duckdb_schemas()
+            WHERE database_name = current_database() AND schema_name = :schema_name
+        )
+        THEN :schema_name
+        ELSE coalesce((
+            SELECT substr(:schema_name, max(length(prefix)) + 2)
+            FROM (VALUES (current_database()), (:database_alias)) AS qualifiers(prefix)
+            WHERE starts_with(:schema_name, prefix || '.')
+        ), :schema_name)
     END
     """
 )

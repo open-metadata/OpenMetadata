@@ -62,13 +62,17 @@ from metadata.ingestion.source.database.duckdb.types import sqla_type_for
 from metadata.utils.constants import THREE_MIN
 
 IN_MEMORY_DATABASE = ":memory:"
+_DATABASE_ALIAS_OPTION = "duckdb_database_alias"
 
 
 def resolve_schema_name(connection: Connection, schema: str | None) -> str:
-    """Prefer literal schema names because DuckDB identifiers can contain dots."""
+    """Resolve schema names as described in ADR:2026-12-26-duckdb-reflection-prefers-literal-schema-names."""
     schema_name = schema or "main"
     if "." in schema_name:
-        return connection.execute(DUCKDB_RESOLVE_SCHEMA_NAME, {"schema_name": schema_name}).scalar_one()
+        database_alias = connection.get_execution_options().get(_DATABASE_ALIAS_OPTION)
+        return connection.execute(
+            DUCKDB_RESOLVE_SCHEMA_NAME, {"schema_name": schema_name, "database_alias": database_alias}
+        ).scalar_one()
     return schema_name
 
 
@@ -223,6 +227,7 @@ class DuckDBConnection(BaseConnection[DuckDBConnectionConfig, Engine]):
             connection=self.service_connection,
             get_connection_url_fn=get_connection_url,
             get_connection_args_fn=get_connection_args_common,
+            execution_options={_DATABASE_ALIAS_OPTION: self.service_connection.databaseName},
         )
 
     def test_connection(
