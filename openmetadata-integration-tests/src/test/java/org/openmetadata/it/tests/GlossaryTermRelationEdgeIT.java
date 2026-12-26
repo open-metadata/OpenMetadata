@@ -344,6 +344,21 @@ public class GlossaryTermRelationEdgeIT {
       TermRelation keptApproved = findEdge(b, a.getId(), type);
       assertEquals(EntityStatus.APPROVED, keptApproved.getStatus());
       assertEquals(RelationProvenance.IMPORTED, keptApproved.getProvenance());
+      // An explicit provenance still wins over the stored one, while the omitted
+      // status keeps the stored APPROVED.
+      GlossaryTerm explicit =
+          otherUser.glossaryTerms().getByName(b.getFullyQualifiedName(), "relatedTerms");
+      explicit.getRelatedTerms().stream()
+          .filter(relation -> a.getId().equals(relation.getTerm().getId()))
+          .forEach(
+              relation -> {
+                relation.setStatus(null);
+                relation.setProvenance(RelationProvenance.MANUAL);
+              });
+      otherUser.glossaryTerms().update(b.getId().toString(), explicit);
+      TermRelation explicitManual = findEdge(b, a.getId(), type);
+      assertEquals(EntityStatus.APPROVED, explicitManual.getStatus());
+      assertEquals(RelationProvenance.MANUAL, explicitManual.getProvenance());
       // Restoring an outgoing relation while adding a genuinely new one of the same
       // type still exceeds sourceMax=1.
       GlossaryTerm d = createTerm("CappedD");

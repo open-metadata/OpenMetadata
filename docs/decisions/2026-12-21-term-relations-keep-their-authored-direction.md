@@ -52,6 +52,10 @@ from the wrong side.
     non-matching id, a different other term, or an incompatible type takes the prepare-time
     defaults for omitted fields, even if it later restores a stored row by deleted-counterpart
     matching, so omission without the stored id does not preserve stored status or provenance.
+    `TermRelation.provenance` is therefore declared without a schema default, like
+    `TermRelationMetadata.authoredRelationType`: a default would make omission indistinguishable from an explicit
+    `Manual`. A new relation that omits provenance still defaults to `Manual` on the server when
+    it is stored.
   - Cardinality: a restored relation is an edit of a stored row, not a new addition, so it is
     skipped when counting additions against both `sourceMax` and `targetMax`; approving an
     incoming relation from its target does not count as a second outgoing relation of the
