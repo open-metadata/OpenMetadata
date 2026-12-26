@@ -60,6 +60,14 @@ public final class PolicyConditionUpdater {
 
   public static final Set<String> TAG_FUNCTIONS =
       Set.of("matchAnyTag", MATCH_ALL_TAGS, "matchAnyCertification", "matchAnyServiceTag");
+
+  /**
+   * Functions that name classifications themselves. Kept apart from {@link #TAG_FUNCTIONS}, which a
+   * glossary rename or delete also rewrites: a glossary sharing a classification's name must not
+   * turn a deny on that classification into {@code false}.
+   */
+  public static final Set<String> CLASSIFICATION_FUNCTIONS = Set.of("matchAnyClassification");
+
   public static final Set<String> ROLE_FUNCTIONS = Set.of("hasAnyRole");
   public static final Set<String> TEAM_FUNCTIONS = Set.of("inAnyTeam");
   public static final Set<String> SERVICE_FUNCTIONS = Set.of("matchAnyServiceName");

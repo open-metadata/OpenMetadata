@@ -130,6 +130,8 @@ import org.openmetadata.service.search.OntologyTermSearch;
 import org.openmetadata.service.search.PropagationDescriptor;
 import org.openmetadata.service.search.indexes.PipelineExecutionIndex;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.ChangeActor;
+import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.mask.PIIMasker;
 import org.openmetadata.service.util.AsyncService;
 import org.openmetadata.service.util.AsyncService.DatabaseOperation;
@@ -138,6 +140,7 @@ import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.JsonPatchUtils;
 import org.openmetadata.service.util.LikeEscape;
 import org.openmetadata.service.util.PostCommitActionQueue;
 import org.openmetadata.service.util.RestUtil;
@@ -1534,6 +1537,7 @@ public class TableRepository extends EntityRepository<Table> {
   public Table addDataModel(UUID tableId, DataModel dataModel, String updatedBy) {
     Table table = getWholeStoredTable(tableId);
     List<HeldTerm> heldTerms = holdUnapprovedModelTerms(table, dataModel);
+    authorizeModelTags(table, dataModel, updatedBy);
 
     // Update the sql fields only if correct value is present
     if (dataModel.getRawSql() == null || dataModel.getRawSql().isBlank()) {
@@ -1596,6 +1600,36 @@ public class TableRepository extends EntityRepository<Table> {
     setFieldsInternal(table, new Fields(Set.of(FIELD_OWNERS), FIELD_OWNERS));
     setFieldsInternal(table, new Fields(Set.of(FIELD_TAGS), FIELD_TAGS));
     return table;
+  }
+
+  /**
+   * Refuses a model whose tags change labels the writer may not change. The model is written outside
+   * the update pipeline, so it makes the pipeline's label check here, on the tags it would merge.
+   */
+  private void authorizeModelTags(Table stored, DataModel model, String updatedBy) {
+    Table merged = JsonUtils.deepCopy(stored, Table.class);
+    merged.setTags(mergeTagsWithIncomingPrecedence(stored.getTags(), model.getTags()));
+    for (Column modelColumn : listOrEmpty(model.getColumns())) {
+      storedColumn(merged, modelColumn)
+          .ifPresent(
+              column ->
+                  column.setTags(
+                      mergeTagsWithIncomingPrecedence(column.getTags(), modelColumn.getTags())));
+    }
+    authorizeTagWrite(
+        stored,
+        merged,
+        ChangeActor.recorded(updatedBy, ImpersonationContext.getImpersonatedBy()),
+        JsonPatchUtils.StoredLabels.REPLACED);
+  }
+
+  // TableUpdater.entitySpecificUpdate keeps the stored data model when a write sends none.
+  @Override
+  protected Table keptByUpdater(Table original, Table updated) {
+    boolean keepsModel = updated.getDataModel() == null && original.getDataModel() != null;
+    return keepsModel
+        ? JsonUtils.deepCopy(updated, Table.class).withDataModel(original.getDataModel())
+        : updated;
   }
 
   @Override

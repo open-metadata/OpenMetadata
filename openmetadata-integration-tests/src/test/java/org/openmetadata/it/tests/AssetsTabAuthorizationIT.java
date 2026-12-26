@@ -80,6 +80,7 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.config.OpenMetadataConfig;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
  * Each asset an Assets tab edit touches is authorized as the PATCH the user could make on that
@@ -212,6 +213,34 @@ public class AssetsTabAuthorizationIT {
     BulkOperationResult result = add(bot, target, open, protectedTable);
 
     assertOnlyFirstChanged(bot, target, result, open, protectedTable);
+  }
+
+  /**
+   * The tab's edit of each asset is checked with the labels it adds, so a deny on changing the tag's
+   * classification refuses the asset it applies to (here, the one the requester does not own).
+   */
+  @Test
+  void aDenyOnChangingTheTagsClassification_refusesTheTagOnTheAssetItGuards(TestNamespace ns)
+      throws Exception {
+    Target target = target(ns, AssetsTab.TAG, null, null);
+    Rule guardClassification =
+        new Rule()
+            .withName(ns.shortPrefix("guardcls"))
+            .withResources(List.of(Entity.TABLE))
+            .withOperations(List.of(MetadataOperation.EDIT_TAGS))
+            .withEffect(Rule.Effect.DENY)
+            .withCondition(
+                "matchAnyClassification('"
+                    + FullyQualifiedName.getRoot(target.fqn())
+                    + "') && !isOwner()");
+    Requester requester = requester(ns, "guardcls", List.of(guardClassification));
+    DatabaseSchema schema = createSchema(ns, null);
+    Table owned = createTable(ns, schema, "owned", requester.user(), null, null);
+    Table other = createTable(ns, schema, "other", null, null, null);
+
+    BulkOperationResult result = add(requester, target, owned, other);
+
+    assertOnlyFirstChanged(requester, target, result, owned, other);
   }
 
   // ---------------------------------------------------------------------------------------------

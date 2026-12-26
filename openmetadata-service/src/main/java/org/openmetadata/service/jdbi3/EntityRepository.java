@@ -309,6 +309,7 @@ import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.PatchRequester;
 import org.openmetadata.service.security.SecurityUtil;
 import org.openmetadata.service.security.ViewPermissionFilter;
+import org.openmetadata.service.security.policyevaluator.ChangedTagsResourceContext;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.PolicyEvaluator;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
@@ -324,6 +325,7 @@ import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.FreshReadScope;
 import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.JsonPatchUtils;
 import org.openmetadata.service.util.JsonStorageUtils;
 import org.openmetadata.service.util.LifeCycles;
 import org.openmetadata.service.util.LineageDomainCoordinator;
@@ -4930,12 +4932,14 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     } else {
       // 1. Batch lock manager check
       checkModificationsAllowed(updates);
-      authorizeImportedDomains(originals, updates, ChangeActor.recorded(updatedBy, impersonatedBy));
+      final ChangeActor actor = ChangeActor.recorded(updatedBy, impersonatedBy);
+      authorizeImportedDomains(originals, updates, actor);
 
       // Each original is a fresh read that nothing else holds, so it takes the relationships a PUT
       // or PATCH records in history in place. Serializing here keeps the transaction to the
       // inserts.
       setFieldsInBulk(putFields, originals);
+      authorizeImportedTags(originals, updates, actor);
 
       // Filter out rows whose CSV-imported state is strictly identical to the stored entity
       // (including custom properties, tags, and relationships), avoiding unnecessary DB writes,
@@ -5953,6 +5957,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     T updated = preparePatched(original, patch, actor.userName(), actor.impersonatedBy());
     authorizeDomainWrite(original, updated, actor, Edit.Kind.PATCH);
     final Edit edit = Edit.patch(JsonUtils.extractPatchedFields(patch));
+    authorizeTagWrite(original, updated, actor, edit);
     authorizeUserWrite(original, updated, actor, edit);
     return ApprovalGate.preview(original, updated, actor.userName(), edit);
   }
@@ -11372,21 +11377,83 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return references.stream().map(EntityReference::getId).collect(Collectors.toSet());
   }
 
-  // A user's write is never let through unchecked: without an authorizer it is refused.
   private void authorizeDomains(
       final T original, final List<List<EntityReference>> targets, final ChangeActor actor) {
-    final Authorizer authorizer = Entity.getAuthorizer();
-    if (authorizer == null) {
-      throw new IllegalStateException(
-          "No authorizer is registered to check the domain change by " + actor.userName());
-    }
-    // Loaded by id as a request is authorized: a PUT or bulk original carries no inherited owners,
-    // so an owner through the parent would not be seen.
-    final ResourceContextInterface stored =
-        new ResourceContext<>(entityType, original.getId(), null, ALL);
+    final Authorizer authorizer = writeAuthorizer(actor);
+    final ResourceContextInterface stored = storedResource(original);
     for (final List<EntityReference> target : targets) {
       authorizeMove(authorizer, actor, stored, target);
     }
+  }
+
+  // A user's write is never let through unchecked: without an authorizer it is refused.
+  private static Authorizer writeAuthorizer(final ChangeActor actor) {
+    final Authorizer authorizer = Entity.getAuthorizer();
+    if (authorizer == null) {
+      throw new IllegalStateException(
+          "No authorizer is registered to check the write by " + actor.userName());
+    }
+    return authorizer;
+  }
+
+  // Loaded by id as a request is authorized: a PUT or bulk original carries no inherited owners,
+  // so an owner through the parent would not be seen.
+  private ResourceContextInterface storedResource(final T original) {
+    return new ResourceContext<>(entityType, original.getId(), null, ALL);
+  }
+
+  /**
+   * Refuses a write that adds or removes labels its author may not change: the label operations of
+   * those labels, evaluated with them so matchAnyClassification() sees what the write changes. Every way of
+   * writing an entity calls this beside the domain move check. A system write is not checked. See
+   * ADR:2026-12-21-tag-conditions-on-a-write-see-the-labels-it-changes.
+   */
+  private void authorizeTagWrite(
+      final T original, final T updated, final ChangeActor actor, final Edit edit) {
+    authorizeTagWrite(original, updated, actor, storedLabelsKeptBy(edit));
+  }
+
+  protected final void authorizeTagWrite(
+      final T original,
+      final T updated,
+      final ChangeActor actor,
+      final JsonPatchUtils.StoredLabels stored) {
+    final List<TagLabel> changed =
+        checksTagsWrittenBy(actor)
+            ? JsonPatchUtils.changedLabels(original, keptByUpdater(original, updated), stored)
+            : List.of();
+    if (!changed.isEmpty()) {
+      final MetadataOperation[] operations =
+          changed.stream()
+              .map(JsonPatchUtils::mapTagToOperation)
+              .distinct()
+              .toArray(MetadataOperation[]::new);
+      writeAuthorizer(actor)
+          .authorizeActor(
+              actor,
+              new OperationContext(entityType, operations),
+              new ChangedTagsResourceContext(storedResource(original), changed));
+    }
+  }
+
+  private boolean checksTagsWrittenBy(final ChangeActor actor) {
+    return supportsTags && answersForWrite(actor);
+  }
+
+  /** The written entity with the fields its updater keeps when the write leaves them out. */
+  protected T keptByUpdater(final T original, final T updated) {
+    return updated;
+  }
+
+  // What each kind of write does to the stored labels it does not send, as EntityUpdater does it.
+  private static JsonPatchUtils.StoredLabels storedLabelsKeptBy(final Edit edit) {
+    return switch (edit.kind()) {
+      case PATCH -> JsonPatchUtils.StoredLabels.REPLACED;
+      case PUT -> edit.overrideMetadata()
+          ? JsonPatchUtils.StoredLabels.REPLACED_WITHIN_SENT_CLASSIFICATIONS
+          : JsonPatchUtils.StoredLabels.MERGED;
+      case IMPORT_UPDATE, IMPORT_ROW -> JsonPatchUtils.StoredLabels.REPLACED_AT_ENTITY;
+    };
   }
 
   private void authorizeMove(
@@ -11417,6 +11484,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   public final Optional<StagedChange> admit(
       final T original, final T updated, final ChangeActor actor, final Edit edit) {
     authorizeDomainWrite(original, updated, actor, edit.kind());
+    authorizeTagWrite(original, updated, actor, edit);
     if (!CSV_IMPORT_KINDS.contains(edit.kind())) {
       authorizeUserWrite(original, updated, actor, edit);
     }
@@ -11529,6 +11597,61 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
             actor,
             Edit.Kind.IMPORT_UPDATE);
       }
+    }
+  }
+
+  /**
+   * The checks a batched import makes of one row, for a CSV dry run: it stores nothing, so it
+   * refuses here what the import would refuse.
+   */
+  public final void authorizeImportedRow(
+      final T original, final T updated, final ChangeActor actor) {
+    authorizeImportedDomains(List.of(original), List.of(updated), actor);
+    final T stored = get(null, original.getId(), putFields, ALL, false);
+    authorizeImportedTags(List.of(stored), List.of(updated), actor);
+  }
+
+  /**
+   * The rows of a batched import whose label changes the importer may not make, each with the
+   * reason, so the import can fail those rows alone instead of the batch. The entities are loaded
+   * once, with the PUT fields.
+   */
+  public final Map<Integer, String> refusedImportedTagRows(
+      final List<T> originals, final List<T> updates, final ChangeActor actor) {
+    final Map<Integer, String> refused = new HashMap<>();
+    if (checksTagsWrittenBy(actor) && !updates.isEmpty()) {
+      final Map<UUID, T> stored =
+          get(
+                  null,
+                  originals.stream().map(EntityInterface::getId).distinct().toList(),
+                  putFields,
+                  ALL)
+              .stream()
+              .collect(Collectors.toMap(EntityInterface::getId, Function.identity()));
+      for (int row = 0; row < updates.size(); row++) {
+        try {
+          authorizeImportedTags(
+              List.of(storedEntity(stored, originals.get(row).getId())),
+              List.of(updates.get(row)),
+              actor);
+        } catch (AuthorizationException | EntityNotFoundException e) {
+          refused.put(row, e.getMessage());
+        }
+      }
+    }
+    return refused;
+  }
+
+  /**
+   * Refuses imported rows whose label changes the importer may not make. Each original carries the
+   * PUT fields, so the labels it is compared against are the stored ones. The batch replaces every
+   * label it writes, the columns' included (TableRepository.clearEntitySpecificRelationshipsForMany).
+   */
+  private void authorizeImportedTags(
+      final List<T> originals, final List<T> updates, final ChangeActor actor) {
+    for (int row = 0; row < updates.size(); row++) {
+      authorizeTagWrite(
+          originals.get(row), updates.get(row), actor, JsonPatchUtils.StoredLabels.REPLACED);
     }
   }
 
@@ -16927,8 +17050,10 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           EntityUtil.recordWriter(entity, userName);
           entity.setUpdatedAt(System.currentTimeMillis());
           final ChangeActor actor = ChangeActor.recorded(userName, entity.getImpersonatedBy());
+          final Edit edit = Edit.bulkPut(overrideMetadata);
           authorizeDomainWrite(original, entity, actor, Edit.Kind.PUT);
-          authorizeUserWrite(original, entity, actor, Edit.bulkPut(overrideMetadata));
+          authorizeTagWrite(original, entity, actor, edit);
+          authorizeUserWrite(original, entity, actor, edit);
 
           evaluatePutRulesDeferredUntilInherited(original, entity);
           if (Boolean.TRUE.equals(original.getDeleted())) {

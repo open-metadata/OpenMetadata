@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -29,17 +30,24 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
+import org.openmetadata.schema.entity.data.SearchIndex;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.data.Topic;
 import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.schema.entity.events.SubscriptionDestination;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.Column;
+import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.Field;
 import org.openmetadata.schema.type.FieldChange;
+import org.openmetadata.schema.type.FieldDataType;
 import org.openmetadata.schema.type.GlossaryTermProperty;
 import org.openmetadata.schema.type.GlossaryTermPropertyDatatype;
+import org.openmetadata.schema.type.MessageSchema;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.SearchIndexDataType;
+import org.openmetadata.schema.type.SearchIndexField;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -102,6 +110,200 @@ class JsonPatchUtilsTest {
           patchPathToOperation[1],
           JsonPatchUtils.getMetadataOperation((String) patchPathToOperation[0]));
     }
+  }
+
+  @Test
+  void changedLabelsReportsALabelAddedAtTheEntityOrAColumn() {
+    Table updated = JsonUtils.deepCopy(originalTable, Table.class);
+    updated.getTags().add(classificationLabel("PII.Sensitive"));
+    updated.getColumns().getFirst().getTags().add(classificationLabel("PII.Restricted"));
+
+    assertEquals(
+        Set.of("PII.Sensitive", "PII.Restricted"),
+        changedFqns(updated, JsonPatchUtils.StoredLabels.MERGED));
+  }
+
+  @Test
+  void changedLabelsReportsARemovalOnlyWhenTheWriteRemovesStoredLabels() {
+    Table updated = JsonUtils.deepCopy(originalTable, Table.class);
+    updated.setTags(listOf(classificationLabel("PII.Sensitive")));
+
+    assertEquals(
+        Set.of("PII.Sensitive", "Tier.Bronze"),
+        changedFqns(updated, JsonPatchUtils.StoredLabels.REPLACED));
+    assertEquals(Set.of("PII.Sensitive"), changedFqns(updated, JsonPatchUtils.StoredLabels.MERGED));
+  }
+
+  /** Columns are matched by name, as the updater matches them, so moving a label is a change. */
+  @Test
+  void changedLabelsReportALabelMovedToAnotherColumn() {
+    originalTable.getColumns().getFirst().setTags(listOf(classificationLabel("PII.Sensitive")));
+    originalTable.getColumns().add(new Column().withName("column2"));
+    Table updated = JsonUtils.deepCopy(originalTable, Table.class);
+    updated.setColumns(
+        listOf(
+            new Column().withName("column2").withTags(listOf(classificationLabel("PII.Sensitive"))),
+            new Column().withName("column1")));
+
+    assertEquals(
+        List.of("PII.Sensitive", "PII.Sensitive"),
+        JsonPatchUtils.changedLabels(originalTable, updated, JsonPatchUtils.StoredLabels.REPLACED)
+            .stream()
+            .map(TagLabel::getTagFQN)
+            .toList());
+  }
+
+  @Test
+  void changedLabelsIgnoreAColumnThatOnlyMovedWithItsLabels() {
+    originalTable.getColumns().getFirst().setTags(listOf(classificationLabel("PII.Sensitive")));
+    originalTable.getColumns().add(new Column().withName("column2"));
+    Table updated = JsonUtils.deepCopy(originalTable, Table.class);
+    updated.setColumns(listOf(updated.getColumns().get(1), updated.getColumns().get(0)));
+
+    assertEquals(Set.of(), changedFqns(updated, JsonPatchUtils.StoredLabels.MERGED));
+  }
+
+  /** Columns whose names differ only in case are different columns, so a label moving is seen. */
+  @Test
+  void changedLabelsReportALabelMovedBetweenColumnsNamedAlikeButForCase() {
+    originalTable.getColumns().getFirst().setName("ID");
+    originalTable.getColumns().getFirst().setTags(listOf(classificationLabel("PII.Sensitive")));
+    originalTable.getColumns().add(new Column().withName("id"));
+    Table updated = JsonUtils.deepCopy(originalTable, Table.class);
+    updated.getColumns().get(0).setTags(listOf());
+    updated.getColumns().get(1).setTags(listOf(classificationLabel("PII.Sensitive")));
+
+    assertEquals(Set.of("PII.Sensitive"), changedFqns(updated, JsonPatchUtils.StoredLabels.MERGED));
+  }
+
+  /** A column whose type changes is dropped and re-added, so even a PUT replaces its labels. */
+  @Test
+  void changedLabelsOfAPutReportLabelsOfAColumnItReadds() {
+    originalTable.getColumns().getFirst().setTags(listOf(classificationLabel("PII.Sensitive")));
+    Table updated = JsonUtils.deepCopy(originalTable, Table.class);
+    updated
+        .getColumns()
+        .getFirst()
+        .withDataType(ColumnDataType.BIGINT)
+        .setTags(listOf(classificationLabel("Other.Tag")));
+
+    assertEquals(
+        Set.of("PII.Sensitive", "Other.Tag"),
+        changedFqns(updated, JsonPatchUtils.StoredLabels.MERGED));
+  }
+
+  @Test
+  void changedLabelsOfAPutReportLabelsOfAColumnItDrops() {
+    originalTable.getColumns().getFirst().setTags(listOf(classificationLabel("PII.Sensitive")));
+    Table updated = JsonUtils.deepCopy(originalTable, Table.class);
+    updated.setColumns(listOf(new Column().withName("column2")));
+
+    assertEquals(Set.of("PII.Sensitive"), changedFqns(updated, JsonPatchUtils.StoredLabels.MERGED));
+  }
+
+  /** The updater carries a re-added column's labels forward when the write sends it none. */
+  @Test
+  void changedLabelsOfAPutKeepTheLabelsOfARetypedColumnSentWithout() {
+    originalTable.getColumns().getFirst().setTags(listOf(classificationLabel("PII.Sensitive")));
+    Table updated = JsonUtils.deepCopy(originalTable, Table.class);
+    updated.getColumns().getFirst().withDataType(ColumnDataType.BIGINT).setTags(null);
+
+    assertEquals(Set.of(), changedFqns(updated, JsonPatchUtils.StoredLabels.MERGED));
+  }
+
+  @Test
+  void changedLabelsOfAPutKeepTheLabelsOfARetypedSearchIndexFieldSentWithout() {
+    SearchIndex original =
+        new SearchIndex()
+            .withFields(
+                listOf(
+                    new SearchIndexField()
+                        .withName("f")
+                        .withDataType(SearchIndexDataType.TEXT)
+                        .withTags(listOf(classificationLabel("PII.Sensitive")))));
+    SearchIndex updated = JsonUtils.deepCopy(original, SearchIndex.class);
+    updated.getFields().getFirst().withDataType(SearchIndexDataType.NUMBER).setTags(null);
+
+    assertEquals(
+        List.of(),
+        JsonPatchUtils.changedLabels(original, updated, JsonPatchUtils.StoredLabels.MERGED));
+  }
+
+  /** A topic's re-added schema field does not carry its labels forward, so they are removed. */
+  @Test
+  void changedLabelsOfAPutReportTheLabelsOfARetypedTopicFieldSentWithout() {
+    Topic original =
+        new Topic()
+            .withMessageSchema(
+                new MessageSchema()
+                    .withSchemaFields(
+                        listOf(
+                            new Field()
+                                .withName("f")
+                                .withDataType(FieldDataType.INT)
+                                .withTags(listOf(classificationLabel("PII.Sensitive"))))));
+    Topic updated = JsonUtils.deepCopy(original, Topic.class);
+    updated.getMessageSchema().getSchemaFields().getFirst().withDataType(FieldDataType.LONG);
+    updated.getMessageSchema().getSchemaFields().getFirst().setTags(null);
+
+    assertEquals(
+        Set.of("PII.Sensitive"),
+        JsonPatchUtils.changedLabels(original, updated, JsonPatchUtils.StoredLabels.MERGED).stream()
+            .map(TagLabel::getTagFQN)
+            .collect(Collectors.toSet()));
+  }
+
+  /** A CSV import replaces the entity's own labels and keeps those of its columns. */
+  @Test
+  void changedLabelsOfAnImportRemoveOnlyTheEntitysOwnLabels() {
+    Table updated = JsonUtils.deepCopy(originalTable, Table.class);
+    updated.setTags(listOf(classificationLabel("PII.Sensitive")));
+    updated.getColumns().getFirst().setTags(null);
+
+    assertEquals(
+        Set.of("PII.Sensitive", "Tier.Bronze"),
+        changedFqns(updated, JsonPatchUtils.StoredLabels.REPLACED_AT_ENTITY));
+  }
+
+  /** An override PUT replaces stored labels only within the classifications it sends there. */
+  @Test
+  void changedLabelsOfAnOverrideRemoveOnlyWithinTheSentClassifications() {
+    originalTable.getTags().add(classificationLabel("PII.Sensitive"));
+    Table updated = JsonUtils.deepCopy(originalTable, Table.class);
+    updated.setTags(listOf(classificationLabel("Tier.Gold")));
+
+    assertEquals(
+        Set.of("Tier.Gold", "Tier.Bronze"),
+        changedFqns(updated, JsonPatchUtils.StoredLabels.REPLACED_WITHIN_SENT_CLASSIFICATIONS));
+  }
+
+  @Test
+  void changedLabelsIgnoreDerivedLabelsAndFieldsOtherThanTagAndSource() {
+    originalTable
+        .getTags()
+        .add(classificationLabel("PII.Sensitive").withLabelType(TagLabel.LabelType.DERIVED));
+    Table updated = JsonUtils.deepCopy(originalTable, Table.class);
+    updated.setTags(
+        listOf(
+            classificationLabel("Tier.Bronze")
+                .withDescription("described differently")
+                .withState(TagLabel.State.SUGGESTED)));
+
+    assertEquals(Set.of(), changedFqns(updated, JsonPatchUtils.StoredLabels.REPLACED));
+  }
+
+  private Set<String> changedFqns(Table updated, JsonPatchUtils.StoredLabels stored) {
+    return JsonPatchUtils.changedLabels(originalTable, updated, stored).stream()
+        .map(TagLabel::getTagFQN)
+        .collect(Collectors.toSet());
+  }
+
+  private static TagLabel classificationLabel(String tagFqn) {
+    return new TagLabel()
+        .withTagFQN(tagFqn)
+        .withSource(TagLabel.TagSource.CLASSIFICATION)
+        .withLabelType(TagLabel.LabelType.MANUAL)
+        .withState(TagLabel.State.CONFIRMED);
   }
 
   @Test

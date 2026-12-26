@@ -1,5 +1,6 @@
 package org.openmetadata.service.security.policyevaluator;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -18,6 +19,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.tuple.ImmutablePair;
@@ -27,6 +29,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.mockito.stubbing.Answer;
+import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Glossary;
@@ -603,6 +606,98 @@ class RuleEvaluatorTest {
             "!matchAnyCertification('Certification.Bronze', 'Certification.Silver')"));
     assertFalse(evaluateExpression("matchAnyCertification('Certification.Bronze')"));
     assertTrue(evaluateExpression("!matchAnyCertification('Certification.Bronze')"));
+  }
+
+  @Test
+  void test_matchAnyClassification_matchesAClassificationLabelTheWriteAddsOrRemoves() {
+    assertTrue(matchAnyClassification("'PII'", classificationLabel("PII.Sensitive")));
+    assertTrue(matchAnyClassification("'PII'", classificationLabel("PII.Sensitive.Restricted")));
+    assertTrue(matchAnyClassification("'Tier', 'PII'", classificationLabel("PII.Sensitive")));
+    assertTrue(
+        matchAnyClassification(
+            "'\"Data.Class\"'", classificationLabel("\"Data.Class\".Confidential")));
+  }
+
+  @Test
+  void test_matchAnyClassification_matchesANeedlesslyQuotedSpellingOnEitherSide() {
+    assertTrue(matchAnyClassification("'PII'", classificationLabel("\"PII\".Sensitive")));
+    assertTrue(matchAnyClassification("'\"PII\"'", classificationLabel("PII.Sensitive")));
+  }
+
+  @Test
+  void test_matchAnyClassification_ignoresLabelsOutsideTheClassification() {
+    assertFalse(matchAnyClassification("'PII'", classificationLabel("PersonalData.Personal")));
+    assertFalse(matchAnyClassification("'PII'", classificationLabel("PIIX.Sensitive")));
+    assertFalse(
+        matchAnyClassification(
+            "'PII'",
+            new TagLabel().withTagFQN("PII.Term").withSource(TagLabel.TagSource.GLOSSARY)));
+    assertFalse(
+        matchAnyClassification(
+            "'PII'",
+            classificationLabel("PII.Sensitive").withLabelType(TagLabel.LabelType.DERIVED)));
+  }
+
+  /** Before a write is built there are no changed labels, so the condition does not match. */
+  @Test
+  void test_matchAnyClassification_isFalseWhenTheRequestChangesNoLabels() {
+    ResourceContextInterface stored = mock(ResourceContextInterface.class);
+    Mockito.when(stored.getTags()).thenReturn(List.of(classificationLabel("PII.Sensitive")));
+    ResourceContextInterface unchanged = new UpdatedDomainsResourceContext(stored, List.of());
+
+    assertFalse(
+        parseExpression("matchAnyClassification('PII')")
+            .getValue(
+                new StandardEvaluationContext(new RuleEvaluator(null, subjectContext, unchanged)),
+                Boolean.class));
+    assertFalse(
+        parseExpression("matchAnyClassification('PII')")
+            .getValue(
+                new StandardEvaluationContext(new RuleEvaluator(null, subjectContext, null)),
+                Boolean.class));
+  }
+
+  @Test
+  void test_changedTagsResourceContext_delegatesEverythingButTheChangedLabels() {
+    ResourceContextInterface stored = mock(ResourceContextInterface.class);
+    List<EntityReference> owners = List.of(new EntityReference().withId(UUID.randomUUID()));
+    List<TagLabel> storedTags = List.of(classificationLabel("PersonalData.Personal"));
+    List<EntityReference> domains = List.of(new EntityReference().withId(UUID.randomUUID()));
+    Mockito.when(stored.getResource()).thenReturn(Entity.TABLE);
+    Mockito.when(stored.getOwners()).thenReturn(owners);
+    Mockito.when(stored.getTags()).thenReturn(storedTags);
+    Mockito.when(stored.getEntity()).thenReturn((EntityInterface) table);
+    Mockito.when(stored.getResolvedEntity()).thenReturn((EntityInterface) table);
+    Mockito.when(stored.getLoadedFields()).thenReturn(Set.of(Entity.FIELD_TAGS));
+    Mockito.when(stored.getDomains()).thenReturn(domains);
+    List<TagLabel> changed = List.of(classificationLabel("PII.Sensitive"));
+
+    ChangedTagsResourceContext context = new ChangedTagsResourceContext(stored, changed);
+
+    assertEquals(Entity.TABLE, context.getResource());
+    assertEquals(owners, context.getOwners());
+    assertEquals(storedTags, context.getTags());
+    assertEquals(table, context.getEntity());
+    assertEquals(table, context.getResolvedEntity());
+    assertEquals(Set.of(Entity.FIELD_TAGS), context.getLoadedFields());
+    assertEquals(domains, context.getDomains());
+    assertEquals(changed, context.getChangedTags());
+  }
+
+  private Boolean matchAnyClassification(String classifications, TagLabel changed) {
+    ResourceContextInterface context =
+        new ChangedTagsResourceContext(mock(ResourceContextInterface.class), List.of(changed));
+    return parseExpression("matchAnyClassification(" + classifications + ")")
+        .getValue(
+            new StandardEvaluationContext(new RuleEvaluator(null, subjectContext, context)),
+            Boolean.class);
+  }
+
+  private static TagLabel classificationLabel(String tagFqn) {
+    return new TagLabel()
+        .withTagFQN(tagFqn)
+        .withSource(TagLabel.TagSource.CLASSIFICATION)
+        .withLabelType(TagLabel.LabelType.MANUAL);
   }
 
   @Test

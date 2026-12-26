@@ -63,6 +63,27 @@ class PolicyPushdownTest {
         "Every @Function in RuleEvaluator must be mapped in ConditionTranslator.ConditionFunction");
   }
 
+  /** A read changes no labels, so a deny on the labels a write changes filters no row out. */
+  @Test
+  void aDenyOnChangedLabelsFiltersNoRowOutOfAList() {
+    ListTarget tables =
+        new ListTarget(Entity.TABLE, List.of(MetadataOperation.VIEW_BASIC), TABLE_STORAGE);
+    Caller allowOnly =
+        stubCaller(List.of(new PolicyRules(Entity.ROLE, "Reader", List.of(allow(null)))));
+    Caller guarded =
+        stubCaller(
+            List.of(
+                new PolicyRules(
+                    Entity.ROLE,
+                    "Reader",
+                    List.of(allow(null), deny("matchAnyClassification('PersonalData')")))));
+
+    RowFilter expected = new RowFilterCompiler(allowOnly, emptyTree(), List.of()).compile(tables);
+    RowFilter compiled = new RowFilterCompiler(guarded, emptyTree(), List.of()).compile(tables);
+
+    assertEquals(expected, compiled);
+  }
+
   @Test
   void sqlPushdownRendersMatchAnyDomainAsExactHashMatchWithoutSubdomainPrefix() {
     Caller caller =

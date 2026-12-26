@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.service.security.policyevaluator.PolicyConditionUpdater.CLASSIFICATION_FUNCTIONS;
 import static org.openmetadata.service.security.policyevaluator.PolicyConditionUpdater.DOMAIN_FUNCTIONS;
 import static org.openmetadata.service.security.policyevaluator.PolicyConditionUpdater.ROLE_FUNCTIONS;
 import static org.openmetadata.service.security.policyevaluator.PolicyConditionUpdater.SERVICE_FUNCTIONS;
@@ -207,7 +208,13 @@ class PolicyConditionUpdaterTest {
     Set<String> knownNotRewritten = Set.of("impersonatedBy");
 
     Set<String> rewritten = new HashSet<>();
-    List.of(TAG_FUNCTIONS, ROLE_FUNCTIONS, TEAM_FUNCTIONS, SERVICE_FUNCTIONS, DOMAIN_FUNCTIONS)
+    List.of(
+            TAG_FUNCTIONS,
+            CLASSIFICATION_FUNCTIONS,
+            ROLE_FUNCTIONS,
+            TEAM_FUNCTIONS,
+            SERVICE_FUNCTIONS,
+            DOMAIN_FUNCTIONS)
         .forEach(rewritten::addAll);
     Set<String> functionsTakingArguments =
         Arrays.stream(RuleEvaluator.class.getDeclaredMethods())

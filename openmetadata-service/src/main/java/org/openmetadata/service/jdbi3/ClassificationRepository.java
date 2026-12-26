@@ -37,6 +37,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.csv.CSVPrinter;
 import org.apache.commons.csv.CSVRecord;
@@ -78,6 +79,13 @@ import org.openmetadata.service.util.FullyQualifiedName;
 
 @Slf4j
 public class ClassificationRepository extends EntityRepository<Classification> {
+  // A classification is the prefix of its tags' FQNs and the argument of matchAnyClassification.
+  private static final Set<String> CONDITION_FUNCTIONS =
+      Stream.concat(
+              PolicyConditionUpdater.TAG_FUNCTIONS.stream(),
+              PolicyConditionUpdater.CLASSIFICATION_FUNCTIONS.stream())
+          .collect(Collectors.toUnmodifiableSet());
+
   public ClassificationRepository() {
     super(
         ClassificationResource.TAG_COLLECTION_PATH,
@@ -101,7 +109,7 @@ public class ClassificationRepository extends EntityRepository<Classification> {
       PolicyConditionUpdater.updateAllPolicyConditions(
           condition ->
               PolicyConditionUpdater.removeByPrefixFromCondition(
-                  condition, entity.getFullyQualifiedName(), PolicyConditionUpdater.TAG_FUNCTIONS));
+                  condition, entity.getFullyQualifiedName(), CONDITION_FUNCTIONS));
     }
   }
 
@@ -624,7 +632,7 @@ public class ClassificationRepository extends EntityRepository<Classification> {
       PolicyConditionUpdater.updateAllPolicyConditions(
           condition ->
               PolicyConditionUpdater.renamePrefixInCondition(
-                  condition, oldFqn, newFqn, PolicyConditionUpdater.TAG_FUNCTIONS));
+                  condition, oldFqn, newFqn, CONDITION_FUNCTIONS));
 
       invalidateClassification(updated.getId());
       EntityRepository.finishInvalidateCacheForRenameCascade(Entity.TAG, renamedTags);

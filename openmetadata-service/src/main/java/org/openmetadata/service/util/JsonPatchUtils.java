@@ -33,8 +33,11 @@ import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Predicate;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.type.MetadataOperation;
@@ -65,6 +68,18 @@ public class JsonPatchUtils {
   private static final String REMOVE_OPERATION = "remove";
   private static final String ROOT_POINTER = "/";
   private static final String TAGS_FIELD = "tags";
+  private static final String TAG_FQN_FIELD = "tagFQN";
+  private static final String SOURCE_FIELD = "source";
+  private static final String LABEL_TYPE_FIELD = "labelType";
+  private static final String DERIVED = TagLabel.LabelType.DERIVED.value();
+  private static final String NAME_FIELD = "name";
+  private static final String NAME_KEY = "@";
+  private static final String DATA_TYPE_FIELD = "dataType";
+  private static final String ARRAY_DATA_TYPE_FIELD = "arrayDataType";
+  // Updaters that give a re-added object its old labels when the write sends it none: columns
+  // (EntityRepository.updateColumns) and search index fields.
+  private static final String COLUMNS_SEGMENT = "/columns/";
+  private static final String SEARCH_INDEX_FIELDS = "/fields/";
   private static final String EXTENSION_POINTER = ROOT_POINTER + Entity.FIELD_EXTENSION;
   private static final Set<String> CHANGE_DESCRIPTIONS =
       Set.of("changeDescription", "incrementalChangeDescription");
@@ -410,39 +425,176 @@ public class JsonPatchUtils {
     return operations;
   }
 
+  /** What a write does to the stored labels it does not send. */
+  public enum StoredLabels {
+    /** Removes them: a PATCH. */
+    REPLACED,
+    /** Keeps them: a PUT. */
+    MERGED,
+    /** Removes the entity's own and keeps those of its columns and other nested objects: an import. */
+    REPLACED_AT_ENTITY,
+    /** Removes only those of a classification or glossary it sends at the same place. */
+    REPLACED_WITHIN_SENT_CLASSIFICATIONS
+  }
+
+  /** A label as the updater stores it: by tag and source, at the object that carries it. */
+  private record StoredLabel(String owner, String tagFqn, String source) {}
+
+  /**
+   * The labels a write adds to {@code original} or removes from it, matched by tag and source at
+   * the object that carries them, as the updater matches them: a nested object such as a column by
+   * its name, and one whose type changes as dropped and re-added (a column or search index field
+   * sent without labels keeps its old ones). DERIVED labels are never stored, so neither side counts
+   * them. See
+   * ADR:2026-12-21-tag-conditions-on-a-write-see-the-labels-it-changes.
+   */
+  public static List<TagLabel> changedLabels(
+      EntityInterface<?> original, EntityInterface<?> updated, StoredLabels stored) {
+    LabelWalk before = walk(JsonUtils.pojoToJsonNode(original));
+    LabelWalk after = walk(JsonUtils.pojoToJsonNode(updated));
+    Map<StoredLabel, JsonNode> beforeLabels = storedLabels(before);
+    Map<StoredLabel, JsonNode> afterLabels = storedLabels(after);
+    Set<String> labelled = new HashSet<>();
+    after.tags().forEach(located -> labelled.add(located.owner()));
+    Predicate<String> replacedCarrier = owner -> isReplacedCarrier(owner, before, after, labelled);
+    Stream<JsonNode> added =
+        afterLabels.entrySet().stream()
+            .filter(entry -> !beforeLabels.containsKey(entry.getKey()))
+            .map(Map.Entry::getValue);
+    Stream<JsonNode> removed =
+        beforeLabels.entrySet().stream()
+            .filter(
+                entry ->
+                    !afterLabels.containsKey(entry.getKey())
+                        && isRemoved(entry.getKey(), replacedCarrier, afterLabels.keySet(), stored))
+            .map(Map.Entry::getValue);
+    return Stream.concat(added, removed)
+        .map(JsonPatchUtils::tagLabel)
+        .filter(Objects::nonNull)
+        .toList();
+  }
+
+  // Keyed from the label's text so only the labels that changed are bound.
+  private static Map<StoredLabel, JsonNode> storedLabels(LabelWalk walk) {
+    Map<StoredLabel, JsonNode> labels = new HashMap<>();
+    for (LocatedTagNode located : walk.tags()) {
+      JsonNode tag = located.tag();
+      if (!DERIVED.equals(tag.path(LABEL_TYPE_FIELD).asText())) {
+        labels.put(
+            new StoredLabel(
+                located.owner(), tag.path(TAG_FQN_FIELD).asText(), tag.path(SOURCE_FIELD).asText()),
+            tag);
+      }
+    }
+    return labels;
+  }
+
+  private static boolean isRemoved(
+      StoredLabel storedLabel,
+      Predicate<String> replacedCarrier,
+      Set<StoredLabel> sent,
+      StoredLabels stored) {
+    String owner = storedLabel.owner();
+    return replacedCarrier.test(owner)
+        || switch (stored) {
+          case REPLACED -> true;
+          case MERGED -> false;
+          case REPLACED_AT_ENTITY -> owner.isEmpty();
+          case REPLACED_WITHIN_SENT_CLASSIFICATIONS -> sent.stream()
+              .anyMatch(
+                  label ->
+                      label.owner().equals(owner)
+                          && Objects.equals(rootOf(label.tagFqn()), rootOf(storedLabel.tagFqn())));
+        };
+  }
+
+  // The updater drops an object the write leaves out, and re-adds one it re-types: with the labels
+  // the write sends it, or its old ones where its updater carries them forward.
+  private static boolean isReplacedCarrier(
+      String owner, LabelWalk before, LabelWalk after, Set<String> labelled) {
+    String afterType = after.carriers().get(owner);
+    boolean retyped = afterType != null && !afterType.equals(before.carriers().get(owner));
+    boolean keptForward = retyped && carriesLabelsForward(owner) && !labelled.contains(owner);
+    return afterType == null || (retyped && !keptForward);
+  }
+
+  private static boolean carriesLabelsForward(String owner) {
+    return owner.contains(COLUMNS_SEGMENT) || owner.startsWith(SEARCH_INDEX_FIELDS);
+  }
+
+  private static String rootOf(String tagFqn) {
+    return tagFqn == null ? null : FullyQualifiedName.getRoot(tagFqn);
+  }
+
   /** A tag label and the JSON pointer of the object whose {@code tags} carry it. */
   private record LocatedTag(String owner, TagLabel tag) {}
 
+  /** A tag label's JSON, not yet bound, and the pointer of the object that carries it. */
+  private record LocatedTagNode(String owner, JsonNode tag) {}
+
   private static Set<LocatedTag> locatedTags(JsonNode entityJson) {
     Set<LocatedTag> tags = new HashSet<>();
-    collectTags(entityJson, "", tags);
+    for (LocatedTagNode located : locatedTagNodes(entityJson)) {
+      TagLabel tag = tagLabel(located.tag());
+      if (tag != null) {
+        tags.add(new LocatedTag(located.owner(), tag));
+      }
+    }
     return tags;
   }
 
-  private static void collectTags(JsonNode node, String pointer, Set<LocatedTag> tags) {
-    if (node == null || node.isNull()) {
-      return;
-    }
+  /** The labels of an entity and the type of every object that can carry them, by location. */
+  private record LabelWalk(List<LocatedTagNode> tags, Map<String, String> carriers) {}
+
+  // Binding every label is most of a walk's cost, so callers bind only the labels they need.
+  private static List<LocatedTagNode> locatedTagNodes(JsonNode entityJson) {
+    return walk(entityJson).tags();
+  }
+
+  private static LabelWalk walk(JsonNode entityJson) {
+    LabelWalk walk = new LabelWalk(new ArrayList<>(), new HashMap<>());
+    collectTags(entityJson, "", walk);
+    return walk;
+  }
+
+  private static void collectTags(JsonNode node, String pointer, LabelWalk walk) {
     if (node.isObject()) {
+      walk.carriers().put(pointer, typeOf(node));
       JsonNode tagArray = node.get(TAGS_FIELD);
       if (tagArray != null && tagArray.isArray()) {
         for (JsonNode tagNode : tagArray) {
-          TagLabel tag = tagLabel(tagNode);
-          if (tag != null) {
-            tags.add(new LocatedTag(pointer, tag));
-          }
+          walk.tags().add(new LocatedTagNode(pointer, tagNode));
         }
       }
       Iterator<Map.Entry<String, JsonNode>> fields = node.fields();
       while (fields.hasNext()) {
         Map.Entry<String, JsonNode> field = fields.next();
-        collectTags(field.getValue(), pointer + ROOT_POINTER + escape(field.getKey()), tags);
+        // Only objects and arrays can carry labels; skipping scalars spares building their pointer.
+        if (field.getValue().isContainerNode()) {
+          collectTags(field.getValue(), pointer + ROOT_POINTER + escape(field.getKey()), walk);
+        }
       }
     } else if (node.isArray()) {
       for (int i = 0; i < node.size(); i++) {
-        collectTags(node.get(i), pointer + ROOT_POINTER + i, tags);
+        JsonNode element = node.get(i);
+        if (element.isContainerNode()) {
+          collectTags(element, pointer + ROOT_POINTER + elementKey(element, i), walk);
+        }
       }
     }
+  }
+
+  // Columns and fields are matched by name, so their position is no part of where a label is (e.g.
+  // reordering columns moves no label). The name keeps its case: columns differing only in case are
+  // kept apart, at the cost of refusing a case-only rename of a column carrying a guarded label.
+  private static String elementKey(JsonNode element, int index) {
+    JsonNode name = element.path(NAME_FIELD);
+    return name.isTextual() ? NAME_KEY + escape(name.asText()) : String.valueOf(index);
+  }
+
+  // A column or field whose type changes is dropped and re-added (EntityUtil.columnMatch).
+  private static String typeOf(JsonNode node) {
+    return node.path(DATA_TYPE_FIELD).asText() + "|" + node.path(ARRAY_DATA_TYPE_FIELD).asText();
   }
 
   // Both entities come from typed objects, so every label of a declared tags field binds; what does

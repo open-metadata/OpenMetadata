@@ -1484,6 +1484,100 @@ public class PolicyResourceIT extends BaseEntityIT<Policy, CreatePolicy> {
     assertEquals(condition, getEntity(policyId).getRules().get(0).getCondition());
   }
 
+  @Test
+  void test_matchAnyClassificationNamingAnUnknownClassificationIsRejected(TestNamespace ns) {
+    assertMissingReferenceRejected(
+        () ->
+            createEntity(
+                conditionPolicy(
+                    ns, "badClassification", "matchAnyClassification('NoSuchClassification')")),
+        "NoSuchClassification",
+        "a condition naming a classification that does not exist must be rejected");
+  }
+
+  @Test
+  void test_renamedClassificationIsUpdatedInChangesAnyTagIn(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Classification classification = guardedClassification(ns, "RenamedGuard");
+    String policyId =
+        createEntity(
+                conditionPolicy(
+                    ns,
+                    "renamedGuard",
+                    "matchAnyClassification("
+                        + spelLiteral(classification.getFullyQualifiedName())
+                        + ")"))
+            .getId()
+            .toString();
+
+    classification.setName(ns.prefix("RenamedGuardNew"));
+    Classification renamed =
+        client.classifications().update(classification.getId().toString(), classification);
+
+    assertEquals(
+        "matchAnyClassification(" + spelLiteral(renamed.getFullyQualifiedName()) + ")",
+        getEntity(policyId).getRules().get(0).getCondition());
+  }
+
+  @Test
+  void test_deletedClassificationMakesChangesAnyTagInMatchNothing(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Classification classification = guardedClassification(ns, "DeletedGuard");
+    String policyId =
+        createEntity(
+                conditionPolicy(
+                    ns,
+                    "deletedGuard",
+                    "matchAnyClassification("
+                        + spelLiteral(classification.getFullyQualifiedName())
+                        + ")"))
+            .getId()
+            .toString();
+
+    client
+        .classifications()
+        .delete(
+            classification.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+
+    assertEquals("false", getEntity(policyId).getRules().get(0).getCondition());
+  }
+
+  /**
+   * matchAnyClassification names only classifications, so deleting a glossary that shares the name must not
+   * rewrite it to false and switch the deny off.
+   */
+  @Test
+  void test_deletedGlossaryNamedLikeAClassificationLeavesChangesAnyTagInAsWritten(
+      TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Classification classification = guardedClassification(ns, "SharedName");
+    Glossary glossary =
+        client
+            .glossaries()
+            .create(
+                new CreateGlossary()
+                    .withName(classification.getName())
+                    .withDescription("Glossary named like a classification"));
+    String condition =
+        "matchAnyClassification(" + spelLiteral(classification.getFullyQualifiedName()) + ")";
+    String policyId = createEntity(conditionPolicy(ns, "sharedName", condition)).getId().toString();
+
+    client
+        .glossaries()
+        .delete(glossary.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+
+    assertEquals(condition, getEntity(policyId).getRules().get(0).getCondition());
+  }
+
+  private static Classification guardedClassification(TestNamespace ns, String name) {
+    return SdkClients.adminClient()
+        .classifications()
+        .create(
+            new CreateClassification()
+                .withName(ns.prefix(name))
+                .withDescription("Classification named by matchAnyClassification"));
+  }
+
   /**
    * A soft-deleted team or role drops out of every membership, so the condition naming it matches
    * nothing while it is deleted without being rewritten, and applies again once it is restored.
