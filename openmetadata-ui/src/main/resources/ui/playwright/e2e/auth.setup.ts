@@ -23,6 +23,7 @@ import { UserClass } from '../support/user/UserClass';
 import { settleAll } from '../utils/apiResponse';
 import {
   disableEtagConditionalReads,
+  disableRoutePrefetch,
   getApiContext,
   getToken,
   uuid,
@@ -30,13 +31,17 @@ import {
 import { loginAsAdmin } from '../utils/initialSetup';
 
 /**
- * Opt every E2E session out of client-side conditional (If-None-Match) reads.
+ * Opt every E2E session out of client-side conditional (If-None-Match) reads
+ * and idle route-chunk prefetching.
  *
  * The server ETag only covers the entity's version/updatedAt, so it does not change for
  * relationship-only or child mutations (followers, votes, customMetrics, testSuite). A refetch
  * racing such a mutation can be answered "not modified" and render a stale body, which surfaces
- * as flaky assertions across the suite. Setting the flag here persists it into storageState, so
- * every spec in both OpenMetadata and Collate inherits it without a per-test helper.
+ * as flaky assertions across the suite. The route prefetch warms the Explore and EntityRouter
+ * lazy chunks during idle time — useful in production but unnecessary in E2E, where the chunks
+ * are local and the extra authenticated bundle requests inflate shard runtime. Setting both
+ * flags here persists them into storageState, so every spec in both OpenMetadata and Collate
+ * inherits them without a per-test helper.
  */
 const adminFile = 'playwright/.auth/admin.json';
 const dataConsumerFile = 'playwright/.auth/dataConsumer.json';
@@ -271,35 +276,43 @@ setup('authenticate all users', async ({ browser }) => {
 
     // Save admin state
     await disableEtagConditionalReads(newAdminPage);
+    await disableRoutePrefetch(newAdminPage);
     await saveStorageState(newAdminPage, adminFile);
 
     // Save states for each user sequentially to avoid file operation conflicts
     await dataConsumer.signIn(dataConsumerPage);
     await disableEtagConditionalReads(dataConsumerPage);
+    await disableRoutePrefetch(dataConsumerPage);
     await saveStorageState(dataConsumerPage, dataConsumerFile);
 
     await dataSteward.signIn(dataStewardPage);
     await disableEtagConditionalReads(dataStewardPage);
+    await disableRoutePrefetch(dataStewardPage);
     await saveStorageState(dataStewardPage, dataStewardFile);
 
     await editDescriptionUser.signIn(editDescriptionPage);
     await disableEtagConditionalReads(editDescriptionPage);
+    await disableRoutePrefetch(editDescriptionPage);
     await saveStorageState(editDescriptionPage, editDescriptionFile);
 
     await editTagsUser.signIn(editTagsPage);
     await disableEtagConditionalReads(editTagsPage);
+    await disableRoutePrefetch(editTagsPage);
     await saveStorageState(editTagsPage, editTagsFile);
 
     await editGlossaryTermUser.signIn(editGlossaryTermPage);
     await disableEtagConditionalReads(editGlossaryTermPage);
+    await disableRoutePrefetch(editGlossaryTermPage);
     await saveStorageState(editGlossaryTermPage, editGlossaryTermFile);
 
     await viewOnlyUser.signIn(viewOnlyPage);
     await disableEtagConditionalReads(viewOnlyPage);
+    await disableRoutePrefetch(viewOnlyPage);
     await saveStorageState(viewOnlyPage, viewOnlyFile);
 
     await ownerUser.signIn(ownerPage);
     await disableEtagConditionalReads(ownerPage);
+    await disableRoutePrefetch(ownerPage);
     await saveStorageState(ownerPage, ownerFile);
 
     await afterAction();

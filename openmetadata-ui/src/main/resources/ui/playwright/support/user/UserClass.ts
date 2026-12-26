@@ -26,6 +26,7 @@ import {
 import { signInViaApi } from '../../utils/apiSignIn';
 import {
   disableEtagConditionalReads,
+  disableRoutePrefetch,
   generateRandomUsername,
   suppressAiModeIntroVideo,
   suppressWelcomeScreen,
@@ -355,6 +356,7 @@ export class UserClass {
       .toBe(false);
 
     await disableEtagConditionalReads(page);
+    await disableRoutePrefetch(page);
 
     const modal = await page
       .getByRole('dialog')

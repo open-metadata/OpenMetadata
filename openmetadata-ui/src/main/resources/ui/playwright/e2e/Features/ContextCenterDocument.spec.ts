@@ -27,6 +27,7 @@ import { okJson } from '../../utils/apiResponse';
 import {
   clickIgnoringToasts,
   disableEtagConditionalReads,
+  disableRoutePrefetch,
   dismissToasts,
   getApiContext,
   redirectToHomePage,
@@ -287,6 +288,7 @@ test.describe('Context Center - Documents Page', () => {
 
   test.beforeEach(async ({ page }) => {
     await disableEtagConditionalReads(page);
+    await disableRoutePrefetch(page);
     await redirectToHomePage(page);
   });
 
