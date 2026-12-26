@@ -25,12 +25,16 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.factories.DashboardServiceTestFactory;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.factories.PipelineServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SqlFailureProbe;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.it.util.TransactionCounter;
+import org.openmetadata.schema.api.data.CreatePipeline;
+import org.openmetadata.schema.api.data.CreateStoredProcedure;
+import org.openmetadata.schema.api.data.StoredProcedureCode;
 import org.openmetadata.schema.api.tests.CreateTestCaseResolutionStatus;
 import org.openmetadata.schema.entity.data.Chart;
 import org.openmetadata.schema.tests.type.TestCaseResolutionStatusTypes;
@@ -50,6 +54,8 @@ import org.openmetadata.service.util.AsyncService;
 @ExtendWith(TestNamespaceExtension.class)
 class EntityHardDeletionAtomicityIT {
   private static final String EXTENSION = "delete.atomicity.probe";
+  private static final Map<String, String> HARD_DELETE_WITH_CHILDREN =
+      Map.of("hardDelete", "true", "recursive", "true");
 
   @BeforeAll
   static void initialize() {
@@ -202,6 +208,61 @@ class EntityHardDeletionAtomicityIT {
     assertEquals(
         original.getId(),
         SdkClients.adminClient().charts().getByName(original.getFullyQualifiedName()).getId());
+  }
+
+  @Test
+  void deadlockOnAPipelinesLineageIsRetriedWhenItsServiceIsDeleted(final TestNamespace ns) {
+    final var client = SdkClients.adminClient();
+    final var service = PipelineServiceTestFactory.createAirflow(ns);
+    final var pipeline =
+        client
+            .pipelines()
+            .create(
+                new CreatePipeline()
+                    .withName(ns.prefix("deadlocked"))
+                    .withService(service.getFullyQualifiedName()));
+
+    deleteWithDeadlockOnLineage(
+        () ->
+            client
+                .pipelineServices()
+                .delete(service.getId().toString(), HARD_DELETE_WITH_CHILDREN));
+
+    assertEquals(0, rowCount("pipeline_entity", pipeline.getId()));
+    assertEquals(0, rowCount("pipeline_service_entity", service.getId()));
+  }
+
+  @Test
+  void deadlockOnAProceduresLineageIsRetriedWhenItsSchemaIsDeleted(final TestNamespace ns) {
+    final var client = SdkClients.adminClient();
+    final var schema = DatabaseSchemaTestFactory.createSimple(ns);
+    final var procedure =
+        client
+            .storedProcedures()
+            .create(
+                new CreateStoredProcedure()
+                    .withName(ns.prefix("deadlocked"))
+                    .withDatabaseSchema(schema.getFullyQualifiedName())
+                    .withStoredProcedureCode(new StoredProcedureCode().withCode("SELECT 1")));
+
+    deleteWithDeadlockOnLineage(
+        () ->
+            client.databaseSchemas().delete(schema.getId().toString(), HARD_DELETE_WITH_CHILDREN));
+
+    assertEquals(0, rowCount("stored_procedure_entity", procedure.getId()));
+    assertEquals(0, rowCount("database_schema_entity", schema.getId()));
+  }
+
+  private static void deleteWithDeadlockOnLineage(final Runnable delete) {
+    try (var failure =
+        SqlFailureProbe.forRequests(
+            Entity.getJdbi(),
+            "DELETE FROM entity_relationship WHERE (json->",
+            SqlFailureProbe.deadlock(),
+            statement -> true)) {
+      delete.run();
+      assertTrue(failure.injected(), "the lineage delete ran and lost a deadlock");
+    }
   }
 
   @ParameterizedTest
