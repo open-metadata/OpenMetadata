@@ -5049,6 +5049,7 @@
     "article-saved-at": "已於 {{time}} 儲存。發佈後讀者和代理程式才看得到。",
     "article-saving": "已保留在此裝置，正在儲存。",
     "article-two-edits": "其他人修改了同一段文字。請選擇要保留的版本。",
+    "article-waits-for-approval": "已送交核准。核准後，讀者和代理程式將看到新文字。",
     "articles-deleted-forever_few": "已永久刪除 {{count}} 篇文章",
     "articles-deleted-forever_many": "已永久刪除 {{count}} 篇文章",
     "articles-deleted-forever_one": "已永久刪除 {{count}} 篇文章",

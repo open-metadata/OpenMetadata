@@ -17,23 +17,29 @@ import {
 } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { getFolderById, listFolders } from '../../../../rest/assetAPI';
+import { isLoadFailure, isMissingOrClosed } from '../../../../utils/APIUtils';
 import { CONTEXT_CENTER_MENU_DOCUMENTS_QUERY_KEY } from '../../../../utils/ContextCenterQueryKeys';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { FolderOption } from '../../../ContextCenter/DocumentsView/DocumentsView.interface';
 
 /** The folder the Documents list is filtered to. */
 export const useSelectedFolder = (folderId?: string) => {
-  const { data: folder, isError } = useQuery({
+  const {
+    data: folder,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: [...CONTEXT_CENTER_MENU_DOCUMENTS_QUERY_KEY, 'folder', folderId],
     queryFn: () => getFolderById(folderId ?? ''),
     enabled: Boolean(folderId),
-    retry: false,
   });
 
   return {
     folder: folderId ? folder : undefined,
     /** It was deleted, or is closed to the reader. */
-    isMissing: Boolean(folderId) && isError,
+    isMissing: Boolean(folderId) && isMissingOrClosed(error),
+    /** Set when it could not be read, to try that again. */
+    retry: isLoadFailure(error) && !folder ? () => void refetch() : undefined,
   };
 };
 

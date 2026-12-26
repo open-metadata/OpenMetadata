@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { AxiosError } from 'axios';
+import { AxiosError, HttpStatusCode } from 'axios';
 import { get, isArray, isObject, isString, transform } from 'lodash';
 import { SearchIndex } from '../enums/search.enum';
 import { DataProduct } from '../generated/entity/domains/dataProduct';
@@ -182,3 +182,13 @@ export const isClientError = (error: unknown): boolean => {
 
   return status !== undefined && status >= 400 && status < 500;
 };
+
+/** It does not exist or is closed to the person, as opposed to a request that failed. */
+export const isMissingOrClosed = (error: unknown): boolean =>
+  [HttpStatusCode.Forbidden, HttpStatusCode.NotFound].includes(
+    (error as AxiosError | undefined)?.response?.status ?? 0
+  );
+
+/** The request itself failed, so asking again can help. */
+export const isLoadFailure = (error: unknown): boolean =>
+  Boolean(error) && !isMissingOrClosed(error);

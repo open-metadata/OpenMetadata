@@ -53,6 +53,13 @@ interface ContainerToken extends Tokens.Generic {
 }
 
 const FRONT_MATTER = /^---\n(?:[\s\S]*?\n)?---[ \t]*(?:\n|$)/;
+/** Exactly what `writeFrontMatter` writes. */
+const OWN_FRONT_MATTER =
+  /^---\ntitle: .*\nstatus: .*\nversion: .*\nowner: .*\nassets: .*\n---[ \t]*(?:\n|$)/;
+/** The block HTML that is written here: what separates two lists, and a block Markdown lacks. */
+const HTML_BLOCK =
+  /^(?:<!-- -->|<(p|pre|table|div|ul|ol|h[1-6]|blockquote)(?: [^\n]*)?>[^\n]*<\/\1>)[ \t]*(?:\n+|$)/;
+const LINE_BREAK = /^<br *\/?>/i;
 const CONTAINER =
   /^(:{3,})(rule|agents|details)(?:\[(.*)\])?(?:\{level="(\w+)"\})?[ \t]*\n(?:([\s\S]*?)\n)?\1(?!:)[ \t]*(?:\n+|$)/;
 const ITEM =
@@ -201,6 +208,31 @@ const createParser = ({ names, images }: MarkdownContext) =>
   new Marked({
     gfm: true,
     breaks: true,
+    // Any other HTML stays as text: read as HTML, it would lose what is in the angle brackets, as
+    // in `List<String>` or `<tenant>`.
+    tokenizer: {
+      html(source) {
+        const [raw] = HTML_BLOCK.exec(source) ?? [];
+
+        return raw
+          ? { type: 'html', raw, text: raw, block: true, pre: false }
+          : undefined;
+      },
+      tag(source) {
+        const [raw] = LINE_BREAK.exec(source) ?? [];
+
+        return raw
+          ? {
+              type: 'html',
+              raw,
+              text: raw,
+              block: false,
+              inLink: false,
+              inRawBlock: false,
+            }
+          : undefined;
+      },
+    },
     extensions: [
       code,
       list,
@@ -361,14 +393,18 @@ const findMissing = (source: string, names: CatalogName[]) =>
     return isMissing ? [reference] : [];
   });
 
-/** Reads Markdown as an article's text. What it cannot read stays as text and is reported. */
+/**
+ * Reads Markdown as an article's text. What it cannot read stays as text and is reported. A piece
+ * of Markdown may start with a line that only looks like front matter, which then stays.
+ */
 export const createMarkdownReader = (context: MarkdownContext) => {
   const parser = createParser(context);
   const blocks = BlockParser.fromSchema(context.schema);
 
-  return (source: string): MarkdownDocument => {
+  return (source: string, isPiece = false): MarkdownDocument => {
     const text = removeReviewMarkup(source.replace(/\r\n?/g, '\n'));
-    const frontMatter = FRONT_MATTER.exec(text)?.[0] ?? '';
+    const pattern = isPiece ? OWN_FRONT_MATTER : FRONT_MATTER;
+    const frontMatter = pattern.exec(text)?.[0] ?? '';
     const body = text.slice(frontMatter.length);
     const tokens = parser.lexer(body);
     const html = parser.parser(tokens);

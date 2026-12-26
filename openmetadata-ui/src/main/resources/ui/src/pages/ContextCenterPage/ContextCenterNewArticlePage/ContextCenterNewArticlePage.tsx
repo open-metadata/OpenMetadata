@@ -17,6 +17,7 @@ import MissingFolder from '../../../components/discovery/context-center/EmptyLis
 import contextCenterClassBase from '../../../utils/ContextCenterClassBase';
 import DocumentTitle from '../../../components/common/DocumentTitle/DocumentTitle';
 import PermissionPlaceholder from '../../../components/common/EmptyPlaceholder/PermissionPlaceholder';
+import SomethingWentWrongPlaceholder from '../../../components/common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import { useReviewAgent } from '../../../components/discovery/context-center/ArticlePage/useReviewAgent';
 import { useArticlesScope } from '../../../components/discovery/context-center/ArticlesList/useArticlesScope';
 import ArticleDomain from '../../../components/discovery/context-center/NewArticle/ArticleDomain';
@@ -44,7 +45,13 @@ const ContextCenterNewArticlePage: FC = () => {
   const { canCreate } = getDerivedPermissionFlags(
     permissions?.[ResourceEntity.KNOWLEDGE_PAGE] ?? DEFAULT_ENTITY_PERMISSION
   );
-  const { isMissing, page: container, placement, scope } = useArticlesScope();
+  const {
+    isMissing,
+    page: container,
+    placement,
+    retry,
+    scope,
+  } = useArticlesScope();
   const [ownDomain, setOwnDomain] = useState<EntityReference | undefined>(
     () => {
       const { activeDomainEntityRef, userDomains } = useDomainStore.getState();
@@ -102,6 +109,14 @@ const ContextCenterNewArticlePage: FC = () => {
             listPath={contextCenterClassBase.getArticlesListPath()}
           />
         </div>
+      </main>
+    );
+  }
+
+  if (retry) {
+    return (
+      <main className="tw:relative tw:h-full">
+        <SomethingWentWrongPlaceholder onReload={retry} />
       </main>
     );
   }

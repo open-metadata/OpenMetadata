@@ -5049,6 +5049,7 @@
     "article-saved-at": "Saved at {{time}}. Readers and agents see it after you publish.",
     "article-saving": "Kept on this device. Saving now.",
     "article-two-edits": "Someone else changed the same text. Choose which version to keep.",
+    "article-waits-for-approval": "Sent for approval. Readers and agents see the new text once it’s approved.",
     "articles-deleted-forever_few": "{{count}} articles deleted forever",
     "articles-deleted-forever_many": "{{count}} articles deleted forever",
     "articles-deleted-forever_one": "{{count}} article deleted forever",

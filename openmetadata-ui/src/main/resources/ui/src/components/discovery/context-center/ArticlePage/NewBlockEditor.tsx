@@ -29,6 +29,8 @@ import { storeBlocks } from './suggestedBlocks.utils';
 import { useAddedContent } from './useAddedContent';
 
 interface NewBlockEditorProps {
+  /** While it is on its way to the server nothing about it can change. */
+  isSending: boolean;
   /** Gives what was typed since the block was asked for, which it goes on from. */
   takeEarly: () => string;
   onCancel: () => void;
@@ -56,6 +58,7 @@ const getKeyAction = (
 
 /** Writes new blocks as one suggestion, with everything a block of the article can be. */
 const NewBlockEditor: FC<NewBlockEditorProps> = ({
+  isSending,
   takeEarly,
   onCancel,
   onChange,
@@ -66,26 +69,18 @@ const NewBlockEditor: FC<NewBlockEditorProps> = ({
   const [isEmpty, setIsEmpty] = useState(true);
   /** Nothing at all, not even a block that has no words yet. */
   const [isBlank, setIsBlank] = useState(true);
-  const [isSending, setIsSending] = useState(false);
   const changeRef = useRef(onChange);
   changeRef.current = onChange;
   const editorRef = useRef<Editor | null>(null);
   const added = useAddedContent(() => true, editorRef);
 
-  const submit = async () => {
-    setIsSending(true);
-    if (!(await onSubmit())) {
-      setIsSending(false);
-    }
-  };
-
   const canSubmit = !isEmpty && !isSending;
   const handleKey = (event: KeyboardEvent): boolean => {
     const action = getKeyAction(event, isBlank);
-    if (action === 'cancel') {
+    if (action === 'cancel' && !isSending) {
       onCancel();
     } else if (action === 'submit' && canSubmit) {
-      void submit();
+      void onSubmit();
     }
 
     return Boolean(action);
@@ -128,6 +123,14 @@ const NewBlockEditor: FC<NewBlockEditorProps> = ({
     editor?.commands.focus('end');
   }, [editor]);
 
+  useEffect(() => {
+    editor?.setEditable(!isSending, false);
+    // It was refused, and the cursor went when the block was closed for typing.
+    if (editor && !isSending && document.activeElement === document.body) {
+      editor.commands.focus();
+    }
+  }, [editor, isSending]);
+
   return (
     <fieldset
       aria-label={t('label.new-block')}
@@ -143,11 +146,12 @@ const NewBlockEditor: FC<NewBlockEditorProps> = ({
           className={ARTICLE_BUTTON.mainSmall}
           disabled={!canSubmit}
           type="button"
-          onClick={submit}>
+          onClick={onSubmit}>
           {t('label.suggest')}
         </button>
         <button
           className={ARTICLE_BUTTON.neutralSmall}
+          disabled={isSending}
           type="button"
           onClick={onCancel}>
           {t('label.cancel')}

@@ -14,6 +14,7 @@ import { FC, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import MissingFolder from '../../../components/discovery/context-center/EmptyList/MissingFolder';
+import SomethingWentWrongPlaceholder from '../../../components/common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import DocumentTitle from '../../../components/common/DocumentTitle/DocumentTitle';
 import ActiveArticlesFilters from '../../../components/discovery/context-center/ArticlesList/ActiveArticlesFilters';
 import { getArticleCrumbs } from '../../../components/discovery/context-center/ArticlesList/articlePlace.utils';
@@ -63,7 +64,14 @@ const ContextCenterArticlesListPage: FC = () => {
     getDerivedPermissionFlags(knowledge);
 
   const listPath = contextCenterClassBase.getArticlesListPath();
-  const { folder, isMissing, label, page: parent, scope } = useArticlesScope();
+  const {
+    folder,
+    isMissing,
+    label,
+    page: parent,
+    retry,
+    scope,
+  } = useArticlesScope();
   const parentPlaces = useArticlePlaces(
     useMemo(() => (parent ? [parent] : []), [parent])
   );
@@ -226,6 +234,14 @@ const ContextCenterArticlesListPage: FC = () => {
           listLabel={t('label.view-all-article-plural')}
           listPath={listPath}
         />
+      );
+    }
+
+    if (retry) {
+      return (
+        <div className="tw:relative tw:min-h-80 tw:flex-1">
+          <SomethingWentWrongPlaceholder onReload={retry} />
+        </div>
       );
     }
 

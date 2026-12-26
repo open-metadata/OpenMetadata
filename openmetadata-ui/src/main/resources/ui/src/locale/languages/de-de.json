@@ -5049,6 +5049,7 @@
     "article-saved-at": "Um {{time}} gespeichert. Leser und Agenten sehen die Änderungen, nachdem Sie veröffentlicht haben.",
     "article-saving": "Auf diesem Gerät gesichert. Wird jetzt gespeichert.",
     "article-two-edits": "Jemand anderes hat denselben Text geändert. Wählen Sie, welche Version bleiben soll.",
+    "article-waits-for-approval": "Zur Genehmigung gesendet. Leser und Agenten sehen den neuen Text, sobald er genehmigt ist.",
     "articles-deleted-forever_few": "{{count}} Artikel endgültig gelöscht",
     "articles-deleted-forever_many": "{{count}} Artikel endgültig gelöscht",
     "articles-deleted-forever_one": "{{count}} Artikel endgültig gelöscht",

@@ -5049,6 +5049,7 @@
     "article-saved-at": "حُفظ في {{time}}. يراه القراء والوكلاء بعد النشر.",
     "article-saving": "محفوظ على هذا الجهاز. جارٍ الحفظ الآن.",
     "article-two-edits": "غيّر شخص آخر النص نفسه. اختر النسخة التي تريد الاحتفاظ بها.",
+    "article-waits-for-approval": "أُرسل للموافقة. سيرى القراء والوكلاء النص الجديد بعد الموافقة عليه.",
     "articles-deleted-forever_few": "حُذفت {{count}} مقالات نهائيًا",
     "articles-deleted-forever_many": "حُذف {{count}} مقالًا نهائيًا",
     "articles-deleted-forever_one": "حُذف {{count}} مقال نهائيًا",

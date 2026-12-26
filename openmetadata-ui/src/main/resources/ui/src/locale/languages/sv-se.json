@@ -5049,6 +5049,7 @@
     "article-saved-at": "Sparad {{time}}. Läsare och agenter ser den när du har publicerat.",
     "article-saving": "Sparat på den här enheten. Sparar nu.",
     "article-two-edits": "Någon annan har ändrat samma text. Välj vilken version som ska behållas.",
+    "article-waits-for-approval": "Skickat för godkännande. Läsare och agenter ser den nya texten när den har godkänts.",
     "articles-deleted-forever_few": "{{count}} artiklar borttagna permanent",
     "articles-deleted-forever_many": "{{count}} artiklar borttagna permanent",
     "articles-deleted-forever_one": "{{count}} artikel borttagen permanent",

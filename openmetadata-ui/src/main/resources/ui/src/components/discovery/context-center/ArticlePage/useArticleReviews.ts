@@ -57,6 +57,10 @@ import { useDecisionHistory } from './useDecisionHistory';
 
 const TYPE = EntityType.KNOWLEDGE_PAGE;
 
+/** What was loaded meanwhile can already hold them. */
+const addReviews = (reviews: InlineReview[], added: InlineReview[]) =>
+  uniqBy([...reviews, ...added], 'id');
+
 const isOpen = ({ status }: InlineReview) => status === Status.Open;
 
 type ReviewChange = TextReplacement & { id: string };
@@ -223,7 +227,7 @@ export const useArticleReviews = (
   const add = useCallback<AddReview>(
     async (request, { isBackground = false } = {}) => {
       const created = await postInlineReview(TYPE, articleId, request);
-      setReviews((previous) => [...previous, created]);
+      setReviews((previous) => addReviews(previous, [created]));
       if (!isBackground) {
         setSelectedId(created.id);
       }
@@ -245,7 +249,7 @@ export const useArticleReviews = (
       );
       try {
         const answers = await askAgent(TYPE, articleId, comment.id);
-        setReviews((previous) => [...previous, ...answers]);
+        setReviews((previous) => addReviews(previous, answers));
       } catch (error) {
         showErrorToast(error as AxiosError);
       }

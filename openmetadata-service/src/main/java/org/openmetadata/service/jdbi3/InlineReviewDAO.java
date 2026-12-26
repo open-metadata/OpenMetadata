@@ -31,7 +31,7 @@ public interface InlineReviewDAO {
   record ReviewRow(
       String id, String entityId, String entityType, String status, long createdAt, String json) {}
 
-  record OpenReviews(String entityId, int total) {}
+  record OpenReviews(String entityId, int total, int published) {}
 
   /** Open threads first, so that a limit never hides one that still needs a decision. */
   @SqlQuery(
@@ -70,9 +70,19 @@ public interface InlineReviewDAO {
   @SqlQuery("SELECT json FROM inline_review WHERE entityId = :entityId AND id IN (<ids>)")
   List<String> findByIds(@Bind("entityId") String entityId, @BindList("ids") List<String> ids);
 
-  @SqlQuery(
-      "SELECT entityId, COUNT(*) AS total FROM inline_review "
-          + "WHERE entityId IN (<entityIds>) AND status = 'Open' GROUP BY entityId")
+  /** With how many of them are not about words that only the draft has. */
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT entityId, COUNT(*) AS total, "
+              + "COUNT(CASE WHEN COALESCE(json ->> '$.onDraft', 'false') != 'true' THEN 1 END) AS published "
+              + "FROM inline_review WHERE entityId IN (<entityIds>) AND status = 'Open' GROUP BY entityId",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT entityId, COUNT(*) AS total, "
+              + "COUNT(CASE WHEN COALESCE(json ->> 'onDraft', 'false') != 'true' THEN 1 END) AS published "
+              + "FROM inline_review WHERE entityId IN (<entityIds>) AND status = 'Open' GROUP BY entityId",
+      connectionType = POSTGRES)
   @RegisterConstructorMapper(OpenReviews.class)
   List<OpenReviews> countOpen(@BindList("entityIds") List<String> entityIds);
 

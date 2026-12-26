@@ -1,7 +1,7 @@
 # Article text is drafted and reviewed beside the article, not inside it
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-24 (initial) · v2 2026-12-25 (publishing needs Create; status is not set by publishing; whole blocks are suggested) · v3 2026-12-25 (readers are not told what the draft says; publishing answers with the draft; 409 for a decided item; comments on the whole text) · v4 2026-12-25 (an approved draft is settled; an agent without a change comments)
+- **Revisions:** v1 2026-12-24 (initial) · v2 2026-12-25 (publishing needs Create; status is not set by publishing; whole blocks are suggested) · v3 2026-12-25 (readers are not told what the draft says; publishing answers with the draft; 409 for a decided item; comments on the whole text) · v4 2026-12-25 (an approved draft is settled; an agent without a change comments) · v5 2026-12-25 (the open count matches the list; a held publish says so)
 - **Deciders:** Sriharsha Chintalapani
 - **Guard:** `KnowledgePageDraftIT`, `KnowledgePageReviewIT`, `KnowledgePageAgentIT`, `ChangeRequestArticleDraftIT`, `ContentDraftServiceTest`, `AgentEditorTest`, `ArticleStatus.browser.test.tsx`, `SuggestedBlocks.browser.test.tsx`
 - **Related:** ADR:2026-12-24-context-center-content-takes-its-containers-domain
@@ -83,3 +83,10 @@ same rule as the draft: only a person who can edit the text gets them.
 - **An agent that has nothing to change answers with a comment** on the words it was asked about, with its
   reason. A model that fails or answers with something unusable is a 503, whose message does not repeat what
   the provider said.
+
+## Amendment (v5, 2026-12-25)
+- **The open count matches what the reader's list shows.** It leaves out what is about words only the
+  draft has, for a reader who cannot edit, so it does not tell them that a draft exists. This replaces
+  v3, which counted those too.
+- **A publish that an approval holds is announced as waiting**, never as published: the draft the
+  answer carries still has the revision that was sent.

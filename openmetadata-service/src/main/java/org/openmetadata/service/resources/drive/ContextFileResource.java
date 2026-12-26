@@ -93,6 +93,7 @@ import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.resources.EntityResource;
+import org.openmetadata.service.resources.SingleReferenceField;
 import org.openmetadata.service.resources.context.ContextMemoryResource;
 import org.openmetadata.service.resources.context.MemoryExtractionAccess;
 import org.openmetadata.service.security.AuthorizationException;
@@ -115,6 +116,8 @@ import org.openmetadata.service.util.RestUtil;
 @Collection(name = "contextCenterDriveFiles")
 @Slf4j
 public class ContextFileResource extends EntityResource<ContextFile, ContextFileRepository> {
+  private static final SingleReferenceField<ContextFile> FOLDER =
+      new SingleReferenceField<>("folder", ContextFile::getFolder, ContextFile::setFolder);
   public static final String COLLECTION_PATH = "v1/contextCenter/drive/files/";
 
   /**
@@ -197,13 +200,12 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
   @Override
   protected void retainViewableValues(
       SecurityContext securityContext, Fields fields, List<ContextFile> entities) {
-    clearHiddenReference(securityContext, entities, ContextFile::getFolder, ContextFile::setFolder);
+    clearHiddenReference(securityContext, entities, FOLDER);
   }
 
   @Override
   protected ContextFile viewableValues(SecurityContext securityContext, ContextFile entity) {
-    return withoutHiddenReference(
-        securityContext, entity, ContextFile::getFolder, ContextFile::setFolder);
+    return withoutHiddenReference(securityContext, entity, FOLDER);
   }
 
   @Override

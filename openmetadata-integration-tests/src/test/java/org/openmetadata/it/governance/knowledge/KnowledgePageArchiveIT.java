@@ -54,6 +54,8 @@ class KnowledgePageArchiveIT {
   private static final String TREE_LEVEL = PAGES + "/search/hierarchy?limit=1000&parent=";
   private static final Duration INDEXED_WITHIN = Duration.ofSeconds(60);
   private static final Duration INDEX_POLL = Duration.ofSeconds(1);
+  private static final String ARCHIVE = "&hardDelete=false";
+  private static final String DELETE = "&hardDelete=true";
   private static final int OK = 200;
   private static final int BAD_REQUEST = 400;
   private static final int NOT_FOUND = 404;
@@ -169,6 +171,34 @@ class KnowledgePageArchiveIT {
     assertEquals(NOT_FOUND, statusOf(PAGES + "/" + section.getId() + "?include=all"));
   }
 
+  @Test
+  void anArticleIsStillEditedWhenTheOneItWasMovedOutOfIsArchived() throws Exception {
+    move(section, guide);
+    delete(chapter, ARCHIVE);
+
+    assertRenamed(section, guide);
+  }
+
+  @Test
+  void anArticleIsStillEditedWhenTheOneItWasMovedOutOfIsDeleted() throws Exception {
+    move(section, guide);
+    delete(chapter, DELETE);
+
+    assertRenamed(section, guide);
+  }
+
+  private void assertRenamed(Page page, Page parent) throws Exception {
+    String original =
+        JsonUtils.pojoToJson(admin.getById(PAGES, page.getId(), "parent", Page.class));
+    Page renamed = JsonUtils.readValue(original, Page.class).withDisplayName("Refunds");
+
+    admin.patch(PAGES, page.getId(), original, renamed, Page.class);
+
+    Page stored = admin.getById(PAGES, page.getId(), "parent", Page.class);
+    assertEquals("Refunds", stored.getDisplayName());
+    assertEquals(parent.getId(), stored.getParent().getId());
+  }
+
   private static CreatePage article(String name) {
     return new CreatePage()
         .withName(name)
@@ -190,7 +220,7 @@ class KnowledgePageArchiveIT {
   }
 
   private void archive(Page page) {
-    delete(page, "&hardDelete=false");
+    delete(page, ARCHIVE);
   }
 
   private void delete(Page page, String options) {

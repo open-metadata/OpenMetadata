@@ -5049,6 +5049,7 @@
     "article-saved-at": "Opgeslagen om {{time}}. Lezers en agents zien het nadat je publiceert.",
     "article-saving": "Bewaard op dit apparaat. Bezig met opslaan.",
     "article-two-edits": "Iemand anders heeft dezelfde tekst gewijzigd. Kies welke versie je wilt behouden.",
+    "article-waits-for-approval": "Verzonden ter goedkeuring. Lezers en agents zien de nieuwe tekst zodra die is goedgekeurd.",
     "articles-deleted-forever_few": "{{count}} artikelen definitief verwijderd",
     "articles-deleted-forever_many": "{{count}} artikelen definitief verwijderd",
     "articles-deleted-forever_one": "{{count}} artikel definitief verwijderd",

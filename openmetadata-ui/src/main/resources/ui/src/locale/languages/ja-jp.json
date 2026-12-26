@@ -5049,6 +5049,7 @@
     "article-saved-at": "{{time}} に保存しました。公開すると、読者とエージェントに表示されます。",
     "article-saving": "この端末に保持しています。保存中です。",
     "article-two-edits": "他のユーザーが同じテキストを変更しました。残すバージョンを選択してください。",
+    "article-waits-for-approval": "承認のために送信しました。承認されると、読者とエージェントに新しいテキストが表示されます。",
     "articles-deleted-forever_few": "{{count}} 件の記事を完全に削除しました",
     "articles-deleted-forever_many": "{{count}} 件の記事を完全に削除しました",
     "articles-deleted-forever_one": "{{count}} 件の記事を完全に削除しました",

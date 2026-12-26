@@ -5049,6 +5049,7 @@
     "article-saved-at": "{{time}}에 저장했습니다. 게시한 후에 독자와 에이전트에게 표시됩니다.",
     "article-saving": "이 기기에 보관했습니다. 지금 저장 중입니다.",
     "article-two-edits": "다른 사용자가 같은 텍스트를 변경했습니다. 유지할 버전을 선택하세요.",
+    "article-waits-for-approval": "승인을 위해 보냈습니다. 승인되면 독자와 에이전트에게 새 텍스트가 표시됩니다.",
     "articles-deleted-forever_few": "문서 {{count}}개를 영구 삭제했습니다",
     "articles-deleted-forever_many": "문서 {{count}}개를 영구 삭제했습니다",
     "articles-deleted-forever_one": "문서 {{count}}개를 영구 삭제했습니다",

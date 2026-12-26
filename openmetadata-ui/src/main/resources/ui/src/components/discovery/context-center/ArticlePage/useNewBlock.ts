@@ -39,6 +39,7 @@ export const useNewBlock = (
 ) => {
   const userId = useApplicationStore((state) => state.currentUser?.id ?? '');
   const [block, setBlock] = useState<{ anchor: Anchor }>();
+  const [isSending, setIsSending] = useState(false);
   const writtenRef = useRef('');
   /** What was typed since the block was asked for, until its own editor has the cursor. */
   const earlyRef = useRef<string>();
@@ -75,6 +76,7 @@ export const useNewBlock = (
   const send = useCallback(
     async (request: CreateInlineReview) => {
       let isSent = false;
+      setIsSending(true);
       try {
         await add(request);
         close();
@@ -84,6 +86,7 @@ export const useNewBlock = (
         showErrorToast(error as AxiosError);
       } finally {
         sendingRef.current = undefined;
+        setIsSending(false);
       }
 
       return isSent;
@@ -163,6 +166,7 @@ export const useNewBlock = (
 
   return {
     review,
+    isSending,
     start,
     isOpening,
     typeEarly,

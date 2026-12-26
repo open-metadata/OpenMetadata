@@ -21,6 +21,7 @@ import { FC, useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
 import PermissionPlaceholder from '../../../components/common/EmptyPlaceholder/PermissionPlaceholder';
+import SomethingWentWrongPlaceholder from '../../../components/common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import DocumentTitle from '../../../components/common/DocumentTitle/DocumentTitle';
 import Loader from '../../../components/common/Loader/Loader';
 import { useContextCenterPageLayout } from '../../../components/ContextCenter/ContextCenterLayout/useContextCenterPageLayout';
@@ -167,10 +168,18 @@ const DocumentContent: FC<{
 const ContextCenterDocumentPage: FC = () => {
   const { t } = useTranslation();
   const { id = '' } = useParams<{ id: string }>();
-  const { file, isLoading, setFile, setStoredFile } = useDocument(id);
+  const { file, isLoading, retry, setFile, setStoredFile } = useDocument(id);
 
   if (isLoading) {
     return <Loader />;
+  }
+
+  if (retry) {
+    return (
+      <div className="tw:relative tw:h-full">
+        <SomethingWentWrongPlaceholder onReload={retry} />
+      </div>
+    );
   }
 
   // The same words for a missing and a refused file, so a link never tells which it is.

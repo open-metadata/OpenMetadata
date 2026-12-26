@@ -5049,6 +5049,7 @@
     "article-saved-at": "Enregistré à {{time}}. Les lecteurs et les agents le verront après publication.",
     "article-saving": "Conservé sur cet appareil. Enregistrement en cours.",
     "article-two-edits": "Quelqu’un d’autre a modifié le même texte. Choisissez la version à conserver.",
+    "article-waits-for-approval": "Envoyé pour approbation. Les lecteurs et les agents verront le nouveau texte une fois approuvé.",
     "articles-deleted-forever_few": "{{count}} articles supprimés définitivement",
     "articles-deleted-forever_many": "{{count}} articles supprimés définitivement",
     "articles-deleted-forever_one": "{{count}} article supprimé définitivement",

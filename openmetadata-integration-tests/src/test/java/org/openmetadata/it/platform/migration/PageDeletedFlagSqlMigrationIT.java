@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-package org.openmetadata.it.tests.migration.v220;
+package org.openmetadata.it.platform.migration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;

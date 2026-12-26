@@ -14,6 +14,7 @@
  * New blocks in Suggesting mode: writing one with the block menu, and deciding on it in the text.
  * The whole signed-in app is real; only the network is mocked.
  */
+import { http } from 'msw';
 import { beforeEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import {
@@ -32,6 +33,7 @@ import {
   ADMIN,
   DENIED_EVERY_OPERATION,
 } from '../../../../test/browser/fixtures/personas';
+import { worker } from '../../../../test/browser/msw';
 import { networkIdle } from '../../../../test/browser/network';
 import { suiteTimeout } from '../../../../test/browser/timeouts';
 
@@ -192,6 +194,36 @@ describe('New blocks in Suggesting mode', suiteTimeout(120_000), () => {
     await networkIdle();
 
     expect(reviewed.creates).toHaveLength(1);
+  });
+
+  test('nothing about a block changes while it is being sent', async () => {
+    const { reviewed } = await openArticle(ADMIN, ARTICLE);
+    let send: () => void = () => undefined;
+    const sending = new Promise<void>((resolve) => {
+      send = resolve;
+    });
+    worker.use(
+      http.post(`/api/v1/inlineReviews/page/${ARTICLE.id}`, async () => {
+        await sending;
+      })
+    );
+    await pickMode('Suggesting');
+    await addUnder('Mask dob.');
+    await userEvent.keyboard('Phone too.');
+    await suggest();
+
+    await expect
+      .element(newBlock().getByRole('button', { name: 'Cancel' }))
+      .toBeDisabled();
+    await expect.element(newText()).toHaveAttribute('contenteditable', 'false');
+
+    send();
+
+    await expect.poll(() => reviewed.creates.length).toBe(1);
+    await expect.element(newBlock()).not.toBeInTheDocument();
+    await expect.element(suggested()).toHaveTextContent('Phone too.');
+
+    await networkIdle();
   });
 
   test('leaving Suggesting sends the block that was written', async () => {

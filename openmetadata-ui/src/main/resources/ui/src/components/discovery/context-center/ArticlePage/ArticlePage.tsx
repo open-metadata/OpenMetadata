@@ -27,7 +27,7 @@ import SomethingWentWrongPlaceholder from '../../../common/EmptyPlaceholder/Some
 import Loader from '../../../common/Loader/Loader';
 import BlockedArticle from '../../../KnowledgeCenter/KnowledgePageDetailComponent/BlockedArticle';
 import ArticleDocument from './ArticleDocument';
-import { getNextVersion } from './ArticlePage.utils';
+import { formatVersion } from './ArticlePage.utils';
 import { useArticle } from './useArticle';
 import { useArticleDraft } from './useArticleDraft';
 
@@ -63,8 +63,10 @@ const ArticlePage: FC<{ fqn: string }> = ({ fqn }) => {
     changeArticle,
     changeTitle,
     reload,
+    retry,
     isBlocked,
     isMissing,
+    hasLoadFailed,
     isRefused,
     canEditStatus,
     canEditText,
@@ -96,13 +98,15 @@ const ArticlePage: FC<{ fqn: string }> = ({ fqn }) => {
       return;
     }
     try {
-      await sync.publish();
-      await reload();
+      const isPublished = await sync.publish();
+      const { version } = (await reload()) ?? article;
       refreshMenu();
       showSuccessToast(
-        t('message.article-published-agents-read', {
-          version: getNextVersion(article.version),
-        })
+        isPublished
+          ? t('message.article-published-agents-read', {
+              version: formatVersion(version),
+            })
+          : t('message.article-waits-for-approval')
       );
     } catch (error) {
       showErrorToast(error as AxiosError);
@@ -127,11 +131,11 @@ const ArticlePage: FC<{ fqn: string }> = ({ fqn }) => {
     );
   }
 
-  if (hasFailed) {
+  if (hasLoadFailed || hasFailed) {
     return (
       <div className="tw:relative tw:h-full tw:flex-1">
         <SomethingWentWrongPlaceholder
-          onReload={() => window.location.reload()}
+          onReload={hasLoadFailed ? retry : () => window.location.reload()}
         />
       </div>
     );

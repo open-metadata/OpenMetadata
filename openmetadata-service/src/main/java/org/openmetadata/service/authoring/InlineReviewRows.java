@@ -17,10 +17,12 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Predicate;
 import org.openmetadata.schema.api.feed.OpenReviewCount;
 import org.openmetadata.schema.entity.feed.InlineReview;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.jdbi3.CollectionDAO;
+import org.openmetadata.service.jdbi3.InlineReviewDAO.OpenReviews;
 import org.openmetadata.service.jdbi3.InlineReviewDAO.ReviewRow;
 
 /** Reads and writes comments and suggestions of one type of entity. */
@@ -50,16 +52,22 @@ record InlineReviewRows(CollectionDAO dao, String entityType) {
             InlineReview.class);
   }
 
-  List<OpenReviewCount> countOpen(List<UUID> entityIds) {
+  /** Only for an entity where it makes a difference is it asked whether the reader edits it. */
+  List<OpenReviewCount> countOpen(List<UUID> entityIds, Predicate<UUID> isEditor) {
     return nullOrEmpty(entityIds)
         ? List.of()
         : dao.inlineReviewDAO().countOpen(entityIds.stream().map(UUID::toString).toList()).stream()
-            .map(
-                open ->
-                    new OpenReviewCount()
-                        .withEntityId(UUID.fromString(open.entityId()))
-                        .withCount(open.total()))
+            .map(open -> toCount(open, isEditor))
+            .filter(open -> open.getCount() > 0)
             .toList();
+  }
+
+  private static OpenReviewCount toCount(OpenReviews open, Predicate<UUID> isEditor) {
+    UUID entityId = UUID.fromString(open.entityId());
+    boolean seesAll = open.total() == open.published() || isEditor.test(entityId);
+    return new OpenReviewCount()
+        .withEntityId(entityId)
+        .withCount(seesAll ? open.total() : open.published());
   }
 
   void insert(InlineReview review) {

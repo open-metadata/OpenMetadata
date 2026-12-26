@@ -35,7 +35,7 @@ export const getPastedMarkdown = (data: DataTransfer | null) => {
 export const pasteMarkdown = async (editor: Editor, source: string) => {
   const { from, to } = editor.state.selection;
   const getPlace = followRange(editor, { from, to });
-  const { content } = await readNamedMarkdown(editor.schema, source);
+  const { content } = await readNamedMarkdown(editor.schema, source, true);
   const place = getPlace();
 
   if (!editor.isDestroyed) {

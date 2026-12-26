@@ -19,10 +19,12 @@ import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, test } from 'vitest';
 import { cdp, page, userEvent } from 'vitest/browser';
 import { Kind, Status } from '../../../../generated/entity/feed/inlineReview';
+import { Operation } from '../../../../generated/entity/policies/policy';
 import {
   articleBody,
   articleMode,
   AUTOSAVE_WAIT,
+  goToArticle,
   moveCursor,
   openArticle,
   pickMode,
@@ -42,7 +44,7 @@ import {
 } from '../../../../test/browser/fixtures/personas';
 import { worker } from '../../../../test/browser/msw';
 import { networkIdle } from '../../../../test/browser/network';
-import { suiteTimeout } from '../../../../test/browser/timeouts';
+import { scaled, suiteTimeout } from '../../../../test/browser/timeouts';
 
 /** An AI model is configured, so the agent can be asked. */
 const serveAgent = () =>
@@ -117,6 +119,67 @@ describe('Article page in AI mode', suiteTimeout(120_000), () => {
     await expect.poll(() => drafts.published).toEqual(['revision-1']);
     await expect.element(publish()).not.toBeInTheDocument();
     await expect.element(status()).toHaveTextContent('Approved');
+
+    await networkIdle();
+  });
+
+  test('publishing says when the text first has to be approved', async () => {
+    const { drafts } = await openArticle(ADMIN, ARTICLE);
+    drafts.holdForApproval();
+    await typeInArticle(' More.');
+    await userEvent.click(publish());
+
+    await expect
+      .element(page.getByText('Sent for approval.', { exact: false }))
+      .toBeVisible();
+    expect(drafts.published).toEqual(['revision-1']);
+    await expect
+      .element(status())
+      .toHaveTextContent('Agents read v0.3 until you publish');
+    await expect.element(publish()).toBeVisible();
+
+    await networkIdle();
+  });
+
+  test('an article that could not be loaded says so and loads when asked again', async () => {
+    let isBroken = true;
+    await goToArticle(ADMIN, ARTICLE, [], () =>
+      worker.use(
+        http.get('/api/v1/contextCenter/pages/name/:fqn', () =>
+          isBroken
+            ? HttpResponse.json({ code: 500 }, { status: 500 })
+            : undefined
+        )
+      )
+    );
+    const reload = page.getByRole('button', { name: 'Reload' });
+
+    await expect.element(reload, { timeout: scaled(60_000) }).toBeVisible();
+    await expect.element(page.getByText('No Article')).not.toBeInTheDocument();
+
+    isBroken = false;
+    await userEvent.click(reload);
+
+    await expect.element(body()).toHaveTextContent('open tradelines');
+
+    await networkIdle();
+  });
+
+  test('someone who may only rename an article changes its title and not its text', async () => {
+    const { pages } = await openArticle(
+      {
+        ...DENIED_EVERY_OPERATION,
+        allowed: [Operation.ViewAll, Operation.EditDisplayName],
+        denied: [],
+      },
+      ARTICLE
+    );
+    await userEvent.fill(page.getByTestId('article-title'), 'Credit Rules');
+
+    await expect
+      .poll(() => pages.patches.at(-1)?.ops, AUTOSAVE_WAIT)
+      .toEqual([{ op: 'add', path: '/displayName', value: 'Credit Rules' }]);
+    await expect.element(body()).toHaveAttribute('contenteditable', 'false');
 
     await networkIdle();
   });
@@ -378,6 +441,21 @@ describe(
       column().getByRole('article').filter({ hasText: text });
     const change = (text: string) =>
       body().getByRole('insertion').filter({ hasText: text });
+    const askToSayInFull = async () => {
+      await userEvent.tripleClick(body().getByText('Mask dob.'));
+      await userEvent.click(
+        page
+          .getByRole('toolbar', { name: 'Selected text' })
+          .getByRole('button', { name: 'Ask agent' })
+      );
+      await userEvent.fill(
+        column().getByRole('textbox', { name: 'Ask an agent' }),
+        'Say it in full'
+      );
+      await userEvent.click(
+        column().getByRole('button', { name: 'Ask', exact: true })
+      );
+    };
 
     test('accepting beside the words changes only them, and undo puts the old words back', async () => {
       const { drafts, reviewed } = await openArticle(ADMIN, REVIEWED, [
@@ -525,6 +603,51 @@ describe(
         .toBeVisible();
 
       await networkIdle();
+    });
+
+    test('a suggestion to add words goes with the sentence that is deleted', async () => {
+      const added = makeSuggestion(1, '', 'home ', {
+        anchor: {
+          quote: '',
+          prefix: '\nWithhold ',
+          suffix: 'address.\nMask dob.',
+        },
+      });
+      const { drafts } = await openArticle(ADMIN, REVIEWED, [added]);
+
+      await expect.element(change('home')).toBeVisible();
+
+      await userEvent.tripleClick(body().getByText(/^Withhold/));
+      await userEvent.keyboard('{Delete}');
+
+      await expect
+        .poll(() => drafts.saves.at(-1)?.content, AUTOSAVE_WAIT)
+        .not.toContain('Withhold');
+      await expect.element(change('home')).not.toBeInTheDocument();
+      expect(drafts.saves.at(-1)?.movedReviews).toEqual([]);
+      await expect.element(card('home')).toBeVisible();
+
+      await networkIdle();
+    });
+
+    test('an answer that was already loaded shows once', async () => {
+      const answer = {
+        ...makeSuggestion(200, 'Mask dob.', 'agent words'),
+        byAgent: true,
+      };
+      const { reviewed } = await openArticle(
+        ADMIN,
+        REVIEWED,
+        [answer],
+        serveAgent
+      );
+      await askToSayInFull();
+
+      await expect.poll(() => reviewed.creates.length).toBe(1);
+
+      await networkIdle();
+
+      expect(card('agent words').elements()).toHaveLength(1);
     });
 
     test('accept all takes every open change in one step and leaves comments open', async () => {
@@ -675,17 +798,7 @@ describe(
         [],
         serveAgent
       );
-      await userEvent.tripleClick(body().getByText('Mask dob.'));
-      await userEvent.click(
-        page
-          .getByRole('toolbar', { name: 'Selected text' })
-          .getByRole('button', { name: 'Ask agent' })
-      );
-      await userEvent.fill(
-        column().getByRole('textbox', { name: 'Ask an agent' }),
-        'Say it in full'
-      );
-      await userEvent.click(column().getByRole('button', { name: 'Ask' }));
+      await askToSayInFull();
 
       await expect
         .element(card('@Governance Agent Say it in full'))
@@ -751,7 +864,9 @@ describe(
         .element(request)
         .toHaveValue('Review this article for gaps and anything out of date.');
 
-      await userEvent.click(column().getByRole('button', { name: 'Ask' }));
+      await userEvent.click(
+        column().getByRole('button', { name: 'Ask', exact: true })
+      );
 
       await expect
         .element(card('The retention period is missing.'))

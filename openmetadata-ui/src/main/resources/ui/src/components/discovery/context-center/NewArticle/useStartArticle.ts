@@ -12,7 +12,7 @@
  */
 
 import { AxiosError } from 'axios';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { useLimitStore } from '../../../../context/LimitsProvider/useLimitsStore';
@@ -24,31 +24,57 @@ import { toArticleContent } from './articleSource.utils';
 import { UnreadableFileError } from './importFile.utils';
 import { ArticleSource } from './NewArticle.types';
 
-/** Creates an article from the text it is given and opens it. One start runs at a time. */
+/**
+ * Creates an article from the text it is given and opens it. One start runs at a time. Whoever
+ * leaves while the text is still being written gets no article and stays where they went.
+ */
 export const useStartArticle = (placement: PagePlacement) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const userId = useApplicationStore((state) => state.currentUser?.id ?? '');
   const { getResourceLimit } = useLimitStore();
   const [isStarting, setIsStarting] = useState(false);
+  const isGoneRef = useRef(false);
+
+  useEffect(() => {
+    isGoneRef.current = false;
+
+    return () => {
+      isGoneRef.current = true;
+    };
+  }, []);
 
   const start = useCallback(
     async (getSource?: () => Promise<ArticleSource>) => {
+      const { href } = globalThis.location;
+      // This page stays, hidden, until the next one has loaded; the address changes at once.
+      const hasLeft = () =>
+        isGoneRef.current || globalThis.location.href !== href;
       setIsStarting(true);
       try {
         const source = await getSource?.();
-        await startArticle(userId, navigate, {
-          title: source?.title,
-          content: source && (await toArticleContent(t, source)),
-          placement,
-        });
+        const content = source && (await toArticleContent(t, source));
+        if (hasLeft()) {
+          return;
+        }
+        await startArticle(
+          userId,
+          (to) => {
+            if (!hasLeft()) {
+              navigate(to);
+            }
+          },
+          { title: source?.title, content, placement }
+        );
         void getResourceLimit('knowledgeCenter', true, true);
       } catch (error) {
-        showErrorToast(
-          error instanceof UnreadableFileError
-            ? t('message.file-can-not-be-imported', { name: error.message })
-            : (error as AxiosError)
-        );
+        if (!hasLeft()) {
+          showErrorToast(
+            error instanceof UnreadableFileError
+              ? t('message.file-can-not-be-imported', { name: error.message })
+              : (error as AxiosError)
+          );
+        }
       } finally {
         setIsStarting(false);
       }

@@ -12,10 +12,12 @@
  */
 
 import { Schema } from '@tiptap/pm/model';
+import { Transform } from '@tiptap/pm/transform';
 import {
   createAnchor,
   getReplacementMarks,
   locateAnchor,
+  mapRange,
   TextRange,
 } from './reviewAnchor.utils';
 
@@ -179,5 +181,29 @@ describe('getReplacementMarks', () => {
     expect(getReplacementMarks(doc, { from: 4, to: 4 })).toEqual([bold]);
     expect(getReplacementMarks(doc, { from: 6, to: 6 })).toEqual([]);
     expect(getReplacementMarks(doc, { from: 10, to: 10 })).toEqual([]);
+  });
+});
+
+describe('mapRange', () => {
+  const doc = docOf('Mask dob here.', 'Drop it.');
+  const gap = { from: 6, to: 6 };
+
+  it('moves a place between words along with an edit before it', () => {
+    const { mapping } = new Transform(doc).insert(1, schema.text('Do '));
+
+    expect(mapRange(gap, mapping)).toEqual({ from: 9, to: 9 });
+  });
+
+  it('keeps a place between words when only those on one side go', () => {
+    const { mapping } = new Transform(doc).delete(1, 6);
+
+    expect(mapRange(gap, mapping)).toEqual({ from: 1, to: 1 });
+  });
+
+  it('leaves nothing of a place whose sentence was deleted', () => {
+    const { mapping } = new Transform(doc).delete(1, 15);
+
+    expect(mapRange(gap, mapping)).toBeUndefined();
+    expect(mapRange({ from: 6, to: 9 }, mapping)).toBeUndefined();
   });
 });

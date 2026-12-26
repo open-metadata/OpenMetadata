@@ -5049,6 +5049,7 @@
     "article-saved-at": "{{time}} वाजता जतन केले. तुम्ही प्रकाशित केल्यावर वाचक आणि एजंट्सना ते दिसेल.",
     "article-saving": "या डिव्हाइसवर ठेवले आहे. आता जतन होत आहे.",
     "article-two-edits": "दुसऱ्या कोणीतरी तोच मजकूर बदलला आहे. कोणती आवृत्ती ठेवायची ते निवडा.",
+    "article-waits-for-approval": "मंजुरीसाठी पाठवले. मंजूर झाल्यावर वाचकांना आणि एजंटांना नवीन मजकूर दिसेल.",
     "articles-deleted-forever_few": "{{count}} लेख कायमचे हटवले",
     "articles-deleted-forever_many": "{{count}} लेख कायमचे हटवले",
     "articles-deleted-forever_one": "{{count}} लेख कायमचा हटवला",

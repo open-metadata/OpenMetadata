@@ -52,6 +52,10 @@ public record AuthoringAccess(Authorizer authorizer) {
     return List.copyOf(new ViewPermissionFilter(authorizer).viewableIds(securityContext, existing));
   }
 
+  public boolean isEditor(SecurityContext securityContext, String entityType, UUID id) {
+    return requireReviewer(securityContext, entityType, id).isEditor();
+  }
+
   /** An agent never changes the text itself: it has to suggest. */
   public Reviewer requireEditor(SecurityContext securityContext, String entityType, UUID id) {
     authorize(securityContext, entityType, id, MetadataOperation.EDIT_DESCRIPTION);

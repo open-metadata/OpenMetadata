@@ -329,12 +329,16 @@ export const servePages = (
     http.post(PAGES_API, async ({ request }) => {
       const body = (await request.json()) as CreateKnowledgePage;
       server.creates.push(body);
-      const created = makeArticle(900 + server.creates.length, {
+      const parent = server.current(body.parent?.id ?? '');
+      const page = makeArticle(900 + server.creates.length, {
         ...body,
         id: uid('a771cea7', server.creates.length),
-        fullyQualifiedName: body.name,
+        fullyQualifiedName: [parent?.fullyQualifiedName, body.name]
+          .filter(Boolean)
+          .join('.'),
         updatedAt: Date.now(),
       } as Partial<KnowledgePage>);
+      const created = parent ? childOf(page, parent) : page;
       pages = [created, ...pages];
 
       return HttpResponse.json(created, { status: 201 });

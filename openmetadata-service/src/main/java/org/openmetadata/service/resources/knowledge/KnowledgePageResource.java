@@ -38,8 +38,10 @@ import jakarta.ws.rs.core.UriInfo;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.common.utils.CommonUtil;
@@ -69,6 +71,7 @@ import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.resources.EntityResource;
+import org.openmetadata.service.resources.SingleReferenceField;
 import org.openmetadata.service.resources.context.MemoryExtractionAccess;
 import org.openmetadata.service.search.SearchListFilter;
 import org.openmetadata.service.search.SearchSortFilter;
@@ -89,6 +92,8 @@ import org.openmetadata.service.util.EntityUtil;
 @Consumes(MediaType.APPLICATION_JSON)
 @Collection(name = "contextCenterPages")
 public class KnowledgePageResource extends EntityResource<Page, KnowledgePageRepository> {
+  private static final SingleReferenceField<Page> PARENT =
+      new SingleReferenceField<>("parent", Page::getParent, Page::setParent);
   public static final String INVALID_ENTITY_MSG =
       "Given Entity Type : %s does not support Knowledge Pages.";
   public static final Set<String> EXCLUDED_ENTITIES = Set.of(USER, BOT, TEST_SUITE, TEST_CASE);
@@ -134,12 +139,18 @@ public class KnowledgePageResource extends EntityResource<Page, KnowledgePageRep
   @Override
   protected void retainViewableValues(
       SecurityContext securityContext, EntityUtil.Fields fields, List<Page> entities) {
-    clearHiddenReference(securityContext, entities, Page::getParent, Page::setParent);
+    clearHiddenReference(securityContext, entities, PARENT);
   }
 
   @Override
   protected Page viewableValues(SecurityContext securityContext, Page entity) {
-    return withoutHiddenReference(securityContext, entity, Page::getParent, Page::setParent);
+    return withoutHiddenReference(securityContext, entity, PARENT);
+  }
+
+  /** A stored version names its parent as a read of the page does. */
+  @Override
+  protected Optional<UnaryOperator<Page>> snapshotRedaction(SecurityContext securityContext) {
+    return withoutHiddenReferenceInSnapshots(securityContext, PARENT);
   }
 
   @Override

@@ -5049,6 +5049,7 @@
     "article-saved-at": "บันทึกเมื่อ {{time}} ผู้อ่านและเอเจนต์จะเห็นหลังจากคุณเผยแพร่",
     "article-saving": "เก็บไว้ในอุปกรณ์นี้แล้ว กำลังบันทึก",
     "article-two-edits": "มีผู้อื่นแก้ไขข้อความเดียวกัน เลือกเวอร์ชันที่จะเก็บไว้",
+    "article-waits-for-approval": "ส่งเพื่อขออนุมัติแล้ว ผู้อ่านและเอเจนต์จะเห็นข้อความใหม่เมื่อได้รับการอนุมัติ",
     "articles-deleted-forever_few": "ลบ {{count}} บทความอย่างถาวรแล้ว",
     "articles-deleted-forever_many": "ลบ {{count}} บทความอย่างถาวรแล้ว",
     "articles-deleted-forever_one": "ลบ {{count}} บทความอย่างถาวรแล้ว",

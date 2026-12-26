@@ -5049,6 +5049,7 @@
     "article-saved-at": "נשמר בשעה {{time}}. קוראים וסוכנים יראו זאת אחרי הפרסום.",
     "article-saving": "נשמר במכשיר זה. שומר כעת.",
     "article-two-edits": "מישהו אחר שינה את אותו טקסט. בחר איזו גרסה לשמור.",
+    "article-waits-for-approval": "נשלח לאישור. הקוראים והסוכנים יראו את הטקסט החדש לאחר שיאושר.",
     "articles-deleted-forever_few": "{{count}} מאמרים נמחקו לצמיתות",
     "articles-deleted-forever_many": "{{count}} מאמרים נמחקו לצמיתות",
     "articles-deleted-forever_one": "מאמר {{count}} נמחק לצמיתות",
