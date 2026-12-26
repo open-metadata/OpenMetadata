@@ -157,6 +157,91 @@ class GlossaryTermRepositoryOntologyTest {
     assertFalse(edge.orElseThrow().getRelationshipType().getId().toString().isBlank());
   }
 
+  @Test
+  void drawsOneWayRelationFromTheAuthoredSourceWhenTheRowIsReordered() {
+    UUID storedFrom = UUID.randomUUID();
+    UUID storedTo = UUID.randomUUID();
+    OntologyRelationRow relation = relation(storedFrom, storedTo, Relationship.RELATED_TO);
+    TermRelationMetadata metadata = semanticMetadata("produces", storedTo);
+
+    var edge =
+        GlossaryTermRepository.toOntologySemanticEdge(
+                relation, metadata, relationshipType("produces", null))
+            .orElseThrow();
+
+    assertEquals(storedTo, edge.getFrom());
+    assertEquals(storedFrom, edge.getTo());
+    assertEquals("produces", edge.getRelationType());
+  }
+
+  @Test
+  void keepsOneWayRelationAsStoredWhenTheAuthoredSourceIsTheRowSource() {
+    UUID storedFrom = UUID.randomUUID();
+    UUID storedTo = UUID.randomUUID();
+    OntologyRelationRow relation = relation(storedFrom, storedTo, Relationship.RELATED_TO);
+    TermRelationMetadata metadata = semanticMetadata("produces", storedFrom);
+
+    var edge =
+        GlossaryTermRepository.toOntologySemanticEdge(
+                relation, metadata, relationshipType("produces", null))
+            .orElseThrow();
+
+    assertEquals(storedFrom, edge.getFrom());
+    assertEquals(storedTo, edge.getTo());
+  }
+
+  @Test
+  void keepsRelationWithAnInverseAsStoredWhenTheRowIsReordered() {
+    UUID storedFrom = UUID.randomUUID();
+    UUID storedTo = UUID.randomUUID();
+    OntologyRelationRow relation = relation(storedFrom, storedTo, Relationship.RELATED_TO);
+    // The row was stored as the inverse type, so it already reads the right way.
+    TermRelationMetadata metadata = semanticMetadata("producedBy", storedTo);
+    EntityReference produces =
+        new EntityReference().withId(UUID.randomUUID()).withType("relationshipType");
+
+    var edge =
+        GlossaryTermRepository.toOntologySemanticEdge(
+                relation, metadata, relationshipType("producedBy", produces))
+            .orElseThrow();
+
+    assertEquals(storedFrom, edge.getFrom());
+    assertEquals(storedTo, edge.getTo());
+    assertEquals("producedBy", edge.getRelationType());
+  }
+
+  @Test
+  void keepsRelationAsStoredWhenItHasNoAuthoredSource() {
+    UUID storedFrom = UUID.randomUUID();
+    UUID storedTo = UUID.randomUUID();
+    OntologyRelationRow relation = relation(storedFrom, storedTo, Relationship.RELATED_TO);
+    TermRelationMetadata metadata = semanticMetadata("produces", null);
+
+    var edge =
+        GlossaryTermRepository.toOntologySemanticEdge(
+                relation, metadata, relationshipType("produces", null))
+            .orElseThrow();
+
+    assertEquals(storedFrom, edge.getFrom());
+    assertEquals(storedTo, edge.getTo());
+  }
+
+  private static TermRelationMetadata semanticMetadata(String relationType, UUID sourceTermId) {
+    return new TermRelationMetadata()
+        .withRelationType(relationType)
+        .withSourceTermId(sourceTermId)
+        .withProvenance(RelationProvenance.MANUAL)
+        .withStatus(EntityStatus.APPROVED);
+  }
+
+  private static RelationshipType relationshipType(String name, EntityReference inverse) {
+    return new RelationshipType()
+        .withId(UUID.randomUUID())
+        .withName(name)
+        .withFullyQualifiedName(name)
+        .withInverse(inverse);
+  }
+
   private static OntologyRelationRow relation(UUID from, UUID to, Relationship relationship) {
     return new OntologyRelationRow(from.toString(), to.toString(), relationship.ordinal(), null);
   }

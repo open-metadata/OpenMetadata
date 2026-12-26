@@ -544,17 +544,31 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     if (relationshipType == null) {
       return Optional.empty();
     }
+    final UUID storedFrom = UUID.fromString(relation.fromId());
+    final UUID storedTo = UUID.fromString(relation.toId());
+    final boolean reversed = isReversedOneWayRelation(storedTo, metadata, relationshipType);
     return Optional.of(
         new GlossaryTermRelationGraphEdge()
             .withId(Objects.requireNonNullElseGet(metadata.getId(), () -> ontologyEdgeId(relation)))
-            .withFrom(UUID.fromString(relation.fromId()))
-            .withTo(UUID.fromString(relation.toId()))
+            .withFrom(reversed ? storedTo : storedFrom)
+            .withTo(reversed ? storedFrom : storedTo)
             .withRelationType(metadata.getRelationType())
             .withRelationshipType(relationshipType.getEntityReference())
             .withProvenance(metadata.getProvenance())
             .withStatus(metadata.getStatus())
             .withCreatedBy(metadata.getCreatedBy())
             .withCreatedAt(metadata.getCreatedAt()));
+  }
+
+  /**
+   * The relationship row stores the two term ids in UUID order. When the order swaps the authored
+   * terms, a type with an inverse is stored as its inverse, so the row still reads the right way. A
+   * type without an inverse keeps its name, so the row reads backwards: the authored source term is
+   * the row's target.
+   */
+  static boolean isReversedOneWayRelation(
+      UUID storedTo, TermRelationMetadata metadata, RelationshipType relationshipType) {
+    return relationshipType.getInverse() == null && storedTo.equals(metadata.getSourceTermId());
   }
 
   static GlossaryTermRelationGraphEdge toOntologyParentEdge(OntologyRelationRow relation) {
