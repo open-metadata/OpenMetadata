@@ -2,6 +2,7 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -42,6 +43,7 @@ import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventHandler;
+import org.openmetadata.service.search.SearchIndexRetryQueue;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.elasticsearch.ElasticSearchClient;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
@@ -96,6 +98,7 @@ class VectorChunkParentChangeIT {
       RequestOptions.builder().header("Content-Type", "application/json-patch+json").build();
 
   private SearchRepository search;
+  private HashedWordsProvider provider;
   private AbstractVectorIndexService service;
   private Object foundVectorService;
   private Object foundSearchHandler;
@@ -132,10 +135,23 @@ class VectorChunkParentChangeIT {
   private record Audience(
       OpenMetadataClient caller, String collection, String entityType, List<String> ids) {}
 
-  /** Words hashed into a small vector, so a query shares dimensions with the text it names. */
+  /**
+   * Words hashed into a small vector, so a query shares dimensions with the text it names. Text
+   * that holds a refused word fails to embed, as a provider error would.
+   */
   private static final class HashedWordsProvider extends EmbeddingClient {
+    private volatile String refusedWord;
+
+    void refuseTextHolding(String word) {
+      refusedWord = word;
+    }
+
     @Override
     protected float[] doEmbed(String text) {
+      final String refused = refusedWord;
+      if (refused != null && text.contains(refused)) {
+        throw new IllegalStateException("The provider refuses text that holds " + refused);
+      }
       float[] vector = new float[DIMENSION];
       vector[0] = 0.01f;
       for (String word : text.toLowerCase(Locale.ROOT).split("[^a-z]+")) {
@@ -181,7 +197,8 @@ class VectorChunkParentChangeIT {
     search = Entity.getSearchRepository();
     ElasticSearchConfiguration config = search.getSearchConfiguration();
     foundNaturalLanguageSearch = config.getNaturalLanguageSearch();
-    service = vectorServiceOverTheServersCluster(search);
+    provider = new HashedWordsProvider();
+    service = vectorServiceOverTheServersCluster(search, provider);
     VectorEmbeddingHandler handler = new VectorEmbeddingHandler(service);
     foundVectorService = swap("vectorIndexService", service);
     foundSearchHandler = swap("vectorEmbeddingHandler", handler);
@@ -351,6 +368,44 @@ class VectorChunkParentChangeIT {
     rename("domains", top, ns.shortPrefix("rn_top_renamed"));
 
     awaitEach(audiences, expected);
+  }
+
+  /**
+   * After a domain rename the sub-domain below it has a new name of its own, which the access
+   * filter reads on its chunks. When its chunks cannot be embedded again, the rename still writes
+   * the new name over them, so a caller allowed only the renamed sub-domain still finds it. A
+   * retry of the sub-domain, as a failed rewrite of its chunks queues, writes the new name over
+   * chunks that still hold the old one.
+   */
+  @Test
+  void aSubDomainWhoseChunksCannotBeEmbeddedAfterItsParentsRenameTakesItsNewName(TestNamespace ns)
+      throws Exception {
+    final String top = domain(ns, "rf_top");
+    final String sub = domain(ns, "rf_sub", fqnOf(DOMAINS_PATH, top), null);
+    final String oldSubFqn = fqnOf(DOMAINS_PATH, sub);
+    final String onlySub =
+        user(ns, "rf_dom_only_sub", "!matchAnyDomain('" + oldSubFqn + "')", List.of());
+    final Audience audience = new Audience(client(onlySub), "domains", Entity.DOMAIN, List.of(sub));
+    awaitChunks(List.of(sub));
+    awaitVectorSearchAgreesWithThePermissionCheck(audience, Set.of(sub));
+    provider.refuseTextHolding(ns.shortPrefix("rf_sub"));
+    try {
+      rename("domains", top, ns.shortPrefix("rf_top_renamed"));
+
+      final String newSubFqn = fqnOf(DOMAINS_PATH, sub);
+      assertNotEquals(oldSubFqn, newSubFqn, "the sub-domain takes a new name");
+      awaitEveryChunkNamed(sub, newSubFqn);
+      awaitVectorSearchAgreesWithThePermissionCheck(audience, Set.of(sub));
+
+      nameEveryChunkWithAStaleHeader(sub, oldSubFqn);
+      SearchIndexRetryQueue.enqueue(
+          sub, newSubFqn, Entity.DOMAIN, "the rewrite of the sub-domain's chunks failed");
+
+      awaitEveryChunkNamed(sub, newSubFqn);
+      awaitVectorSearchAgreesWithThePermissionCheck(audience, Set.of(sub));
+    } finally {
+      provider.refuseTextHolding(null);
+    }
   }
 
   /** What a rename renames: a tag, a classification (every tag under it), or a glossary term. */
@@ -816,6 +871,44 @@ class VectorChunkParentChangeIT {
             valueOf(header, field), valueOf(other, field), parentId + "_" + i + " " + field);
       }
     }
+  }
+
+  /** Every chunk of the entity is there and carries {@code fqn} as the entity's own name. */
+  private void awaitEveryChunkNamed(String parentId, String fqn) {
+    Awaitility.await(parentId + " has every chunk named " + fqn)
+        .atMost(WAIT)
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(
+            () -> {
+              final int count = chunk(parentId, 0).path("chunkCount").asInt();
+              assertTrue(count >= 3, parentId + " has several chunks");
+              for (int i = 0; i < count; i++) {
+                assertEquals(
+                    fqn,
+                    chunk(parentId, i).path("fullyQualifiedName").asText(),
+                    parentId + "_" + i);
+              }
+            });
+  }
+
+  /**
+   * Puts {@code fqn} back on every chunk of the entity and clears the access fingerprint of its
+   * header, as a rewrite that failed part way leaves them.
+   */
+  private void nameEveryChunkWithAStaleHeader(String parentId, String fqn) throws Exception {
+    final ObjectNode body = MAPPER.createObjectNode();
+    body.putObject("query").putObject("term").put("parentId", parentId);
+    final ObjectNode script = body.putObject("script");
+    script.put("lang", "painless");
+    script.put(
+        "source",
+        "ctx._source.fullyQualifiedName = params.fqn; ctx._source.accessFingerprint = null;");
+    script.putObject("params").put("fqn", fqn);
+    service.executeGenericRequest(
+        "POST",
+        "/" + service.getChunkIndexName() + "/_update_by_query?refresh=true&conflicts=proceed",
+        body.toString());
+    awaitEveryChunkNamed(parentId, fqn);
   }
 
   /** Every chunk of the entity is there and none holds {@code name} in an access field. */
@@ -1288,16 +1381,14 @@ class VectorChunkParentChangeIT {
   }
 
   private static AbstractVectorIndexService vectorServiceOverTheServersCluster(
-      SearchRepository search) {
+      SearchRepository search, HashedWordsProvider provider) {
     String chunkIndex = CHUNK_INDEX_PREFIX + UUID.randomUUID().toString().substring(0, 8);
     ChunkIndexCleanup cleanup =
         new ChunkIndexCleanup(
             new RepositoryLiveEntities(), FreeLease::new, pass -> {}, (period, check) -> {});
     return search.getSearchConfiguration().getSearchType() == SearchType.OPENSEARCH
         ? new OpenSearchVectorService(
-            ((OpenSearchClient) search.getSearchClient()).getNewClient(),
-            new HashedWordsProvider(),
-            cleanup) {
+            ((OpenSearchClient) search.getSearchClient()).getNewClient(), provider, cleanup) {
           @Override
           public String getChunkIndexName() {
             return chunkIndex;
@@ -1309,9 +1400,7 @@ class VectorChunkParentChangeIT {
           }
         }
         : new ElasticSearchVectorService(
-            ((ElasticSearchClient) search.getSearchClient()).getNewClient(),
-            new HashedWordsProvider(),
-            cleanup) {
+            ((ElasticSearchClient) search.getSearchClient()).getNewClient(), provider, cleanup) {
           @Override
           public String getChunkIndexName() {
             return chunkIndex;

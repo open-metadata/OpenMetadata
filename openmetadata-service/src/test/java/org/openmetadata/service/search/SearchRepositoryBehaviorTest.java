@@ -1566,7 +1566,9 @@ class SearchRepositoryBehaviorTest {
 
   /**
    * After a rename only the chunks still hold the old name. The refresh of their entities reads the
-   * database, so it is scheduled once the rename commits, not while it is in flight.
+   * database, so it is scheduled once the rename commits, not while it is in flight. A domain's
+   * rename also lists the chunks of the domains whose own name is the old one or below it, so the
+   * sub-domains take their new names whether or not their embedding is written again.
    */
   @Test
   void aRenameRefreshesTheChunksThatHoldTheOldNameOnceItCommits() throws Exception {
@@ -1597,7 +1599,8 @@ class SearchRepositoryBehaviorTest {
         List.of(
             List.of(
                 new ChildChunkAccessRefresh.HeldName(
-                    List.of("domains.fullyQualifiedName"), "Sales")),
+                    List.of("domains.fullyQualifiedName"), "Sales"),
+                DOMAIN_OWN_NAME_SALES),
             List.of(new ChildChunkAccessRefresh.HeldName(LABEL_NAME_FIELDS, "G.term"))),
         scheduled.getAllValues().stream().map(ChildChunkAccessRefresh.Refresh::heldNames).toList());
   }
@@ -1791,6 +1794,9 @@ class SearchRepositoryBehaviorTest {
   }
 
   private static final List<String> DOMAIN_NAME_FIELDS = List.of("domains.fullyQualifiedName");
+  private static final ChildChunkAccessRefresh.HeldName DOMAIN_OWN_NAME_SALES =
+      new ChildChunkAccessRefresh.HeldName(
+          List.of("fullyQualifiedName"), "Sales", true, List.of(Entity.DOMAIN));
 
   /**
    * A queued domain delete is replayed for the domain's fields even when another entity, here a
@@ -1900,7 +1906,10 @@ class SearchRepositoryBehaviorTest {
         chunkAccess.scheduledWhile(() -> rows.processWith(repository, null));
 
     assertEquals(
-        List.of(List.of(new ChildChunkAccessRefresh.HeldName(DOMAIN_NAME_FIELDS, "Sales"))),
+        List.of(
+            List.of(
+                new ChildChunkAccessRefresh.HeldName(DOMAIN_NAME_FIELDS, "Sales"),
+                DOMAIN_OWN_NAME_SALES)),
         replayed.stream().map(ChildChunkAccessRefresh.Refresh::heldNames).toList());
   }
 
