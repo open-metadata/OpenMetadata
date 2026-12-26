@@ -6307,8 +6307,8 @@ export interface AirflowConnectionObject {
     /**
      * Migrate lineage curated in Purview, including column lineage, between existing assets.
      *
-     * Add table-level lineage from the SageMaker Unified Studio lineage graph between assets
-     * that exist in OpenMetadata.
+     * Add lineage from the SageMaker Unified Studio lineage graph between assets that exist in
+     * OpenMetadata, with column-level links when the lineage event carried them.
      */
     includeLineage?: boolean;
     /**
@@ -6321,11 +6321,12 @@ export interface AirflowConnectionObject {
      * Replace existing curated descriptions when true. Existing owners and labels are retained
      * and merged.
      *
-     * Replace existing descriptions and display names with the ones from SageMaker Unified
-     * Studio, and replace an entity's domain with its SageMaker Unified Studio domain. Without
-     * it, existing descriptions, display names and domains are kept. Owners are added unless
-     * the entity is owned by a team, tags are always added, and custom property values from
-     * SageMaker Unified Studio are always written.
+     * Replace existing descriptions with the ones from SageMaker Unified Studio, and replace an
+     * entity's domain with its SageMaker Unified Studio domain. Without it, existing
+     * descriptions and domains are kept. Display names are never written, because the default
+     * bot policy does not allow it. Owners are added unless the entity is owned by a team, tags
+     * are always added, and custom property values from SageMaker Unified Studio are always
+     * written.
      */
     overwriteMetadata?:     boolean;
     requestTimeoutSeconds?: number;
@@ -6337,9 +6338,9 @@ export interface AirflowConnectionObject {
      * and skipped.
      *
      * Optional. Names of the OpenMetadata services that hold the assets this domain describes,
-     * for example the Glue, Athena, Redshift and SageMaker services. Leave empty to consider
-     * every service of those types. An asset that matches no table or model, or more than one,
-     * is reported and skipped.
+     * for example the Glue, Athena, Redshift, S3 and SageMaker services. Leave empty to
+     * consider every service of those types. An asset that matches no table, container or
+     * model, or more than one, is reported and skipped.
      */
     targetServices?:         Array<TargetService | string>;
     unifiedCatalogEndpoint?: string;

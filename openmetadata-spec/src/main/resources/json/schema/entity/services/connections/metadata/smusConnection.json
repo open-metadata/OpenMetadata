@@ -32,7 +32,7 @@
     },
     "targetServices": {
       "title": "Target Services",
-      "description": "Optional. Names of the OpenMetadata services that hold the assets this domain describes, for example the Glue, Athena, Redshift and SageMaker services. Leave empty to consider every service of those types. An asset that matches no table or model, or more than one, is reported and skipped.",
+      "description": "Optional. Names of the OpenMetadata services that hold the assets this domain describes, for example the Glue, Athena, Redshift, S3 and SageMaker services. Leave empty to consider every service of those types. An asset that matches no table, container or model, or more than one, is reported and skipped.",
       "type": "array",
       "items": {
         "type": "string"
@@ -52,7 +52,7 @@
     },
     "overwriteMetadata": {
       "title": "Overwrite Metadata",
-      "description": "Replace existing descriptions and display names with the ones from SageMaker Unified Studio, and replace an entity's domain with its SageMaker Unified Studio domain. Without it, existing descriptions, display names and domains are kept. Owners are added unless the entity is owned by a team, tags are always added, and custom property values from SageMaker Unified Studio are always written.",
+      "description": "Replace existing descriptions with the ones from SageMaker Unified Studio, and replace an entity's domain with its SageMaker Unified Studio domain. Without it, existing descriptions and domains are kept. Display names are never written, because the default bot policy does not allow it. Owners are added unless the entity is owned by a team, tags are always added, and custom property values from SageMaker Unified Studio are always written.",
       "type": "boolean",
       "default": false
     },
@@ -64,7 +64,7 @@
     },
     "includeLineage": {
       "title": "Include Lineage",
-      "description": "Add table-level lineage from the SageMaker Unified Studio lineage graph between assets that exist in OpenMetadata.",
+      "description": "Add lineage from the SageMaker Unified Studio lineage graph between assets that exist in OpenMetadata, with column-level links when the lineage event carried them.",
       "type": "boolean",
       "default": true
     },
