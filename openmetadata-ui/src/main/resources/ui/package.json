@@ -275,7 +275,7 @@
     "babel-jest": "^29.7.0",
     "dotenv": "^18.0.10",
     "esbuild": "^0.28.2",
-    "eslint": "^9.39.0",
+    "eslint": "^10.17.0",
     "eslint-config-prettier": "^9.1.0",
     "eslint-plugin-i18next": "^6.1.5",
     "eslint-plugin-jest": "^29.18.2",
