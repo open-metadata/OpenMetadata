@@ -27,6 +27,7 @@
         "org.openmetadata.it.factories.LineageGraphLoaderTest": 0.03,
         "org.openmetadata.it.factories.SeededLineageGraphTest": 0.03,
         "org.openmetadata.it.factories.SizeFactorTest": 0.06,
+        "org.openmetadata.it.governance.WorkflowApprovalRunIT": 76.5,
         "org.openmetadata.it.k8s.K8sEnvVarSerializationIT": 0.34,
         "org.openmetadata.it.k8s.K8sPipelineEnvVarIT": 0.07,
         "org.openmetadata.it.knowledge.KnowledgeCenterIT": 15.61,
@@ -648,6 +649,7 @@
         "org.openmetadata.it.tests.TaskCommentsIT": 3.9,
         "org.openmetadata.it.tests.TaskEntityTypeResolutionIT": 69.0,
         "org.openmetadata.it.tests.TaskFormSchemaResourceIT": 3.29,
+        "org.openmetadata.it.tests.TaskIdGeneratorIT": 0.06,
         "org.openmetadata.it.tests.TaskNestedFieldResolutionIT": 19.17,
         "org.openmetadata.it.tests.TaskPermissionsIT": 0.86,
         "org.openmetadata.it.tests.TaskResourceIT": 249.38,
@@ -682,8 +684,11 @@
         "org.openmetadata.it.tests.TopicFieldCustomPropertiesIT": 17.85,
         "org.openmetadata.it.tests.TopicResourceIT": 160.12,
         "org.openmetadata.it.tests.TopicServiceHydrationIT": 13.11,
+        "org.openmetadata.it.tests.TransactionIsolationIT": 0.01,
         "org.openmetadata.it.tests.TypeCustomPropertiesPermissionIT": 3.19,
         "org.openmetadata.it.tests.TypeResourceIT": 329.5,
+        "org.openmetadata.it.tests.UnitOfWorkFailureIT": 15.42,
+        "org.openmetadata.it.tests.UnitOfWorkLockWaitIT": 16.03,
         "org.openmetadata.it.tests.UnitOfWorkRollbackIT": 1.15,
         "org.openmetadata.it.tests.UsageResourceIT": 47.05,
         "org.openmetadata.it.tests.UserDefaultTeamAssignmentIT": 1.07,
@@ -699,7 +704,11 @@
         "org.openmetadata.it.tests.VectorChunkServerDeleteIT": 3.13,
         "org.openmetadata.it.tests.VectorEmbeddingIntegrationIT": 52.17,
         "org.openmetadata.it.tests.WebAnalyticEventResourceIT": 0.92,
+        "org.openmetadata.it.tests.WorkflowCommandTransactionIT": 74.36,
         "org.openmetadata.it.tests.WorkflowDefinitionResourceIT": 631.53,
+        "org.openmetadata.it.tests.WorkflowFollowUpIT": 37.82,
+        "org.openmetadata.it.tests.WorkflowLifecycleTransactionIT": 4.52,
+        "org.openmetadata.it.tests.WorkflowPipelineNodeIT": 3.15,
         "org.openmetadata.it.tests.WorkflowReadScopeIT": 2.88,
         "org.openmetadata.it.tests.WorkflowRedeploySignalIT": 82.72,
         "org.openmetadata.it.tests.WorkflowResourceIT": 15.16,
@@ -711,6 +720,7 @@
         "org.openmetadata.it.tests.WorkflowTriggerPermissionsIT": 21.82,
         "org.openmetadata.it.tests.WorkflowTriggeringBotsIT": 27.15,
         "org.openmetadata.it.tests.WorkflowTriggeringBotsTermReviewIT": 3.98,
+        "org.openmetadata.it.tests.WorkflowWaitLoopUpgradeIT": 11.51,
         "org.openmetadata.it.tests.WorksheetResourceIT": 123.22,
         "org.openmetadata.it.tests.WritePathBenchmarkIT": 0.02,
         "org.openmetadata.it.tests.alerts.AlertBacklogMigrationIT": 6.52,
@@ -1001,6 +1011,12 @@
             0.02
           ],
           "seen": "50619653302"
+        },
+        "org.openmetadata.it.governance.WorkflowApprovalRunIT": {
+          "seconds": [
+            76.5
+          ],
+          "seen": "51779221813"
         },
         "org.openmetadata.it.k8s.K8sEnvVarSerializationIT": {
           "seconds": [
@@ -5348,6 +5364,12 @@
           ],
           "seen": "50619653302"
         },
+        "org.openmetadata.it.tests.TaskIdGeneratorIT": {
+          "seconds": [
+            0.06
+          ],
+          "seen": "51779221813"
+        },
         "org.openmetadata.it.tests.TaskNestedFieldResolutionIT": {
           "seconds": [
             18.93,
@@ -5586,6 +5608,12 @@
           ],
           "seen": "50619653302"
         },
+        "org.openmetadata.it.tests.TransactionIsolationIT": {
+          "seconds": [
+            0.01
+          ],
+          "seen": "51779221813"
+        },
         "org.openmetadata.it.tests.TypeCustomPropertiesPermissionIT": {
           "seconds": [
             3.13,
@@ -5599,6 +5627,18 @@
             311.25
           ],
           "seen": "50619653302"
+        },
+        "org.openmetadata.it.tests.UnitOfWorkFailureIT": {
+          "seconds": [
+            15.42
+          ],
+          "seen": "51779221813"
+        },
+        "org.openmetadata.it.tests.UnitOfWorkLockWaitIT": {
+          "seconds": [
+            16.03
+          ],
+          "seen": "51779221813"
         },
         "org.openmetadata.it.tests.UnitOfWorkRollbackIT": {
           "seconds": [
@@ -5705,12 +5745,36 @@
           ],
           "seen": "50619653302"
         },
+        "org.openmetadata.it.tests.WorkflowCommandTransactionIT": {
+          "seconds": [
+            74.36
+          ],
+          "seen": "51779221813"
+        },
         "org.openmetadata.it.tests.WorkflowDefinitionResourceIT": {
           "seconds": [
             679.3,
             583.77
           ],
           "seen": "50619653302"
+        },
+        "org.openmetadata.it.tests.WorkflowFollowUpIT": {
+          "seconds": [
+            37.82
+          ],
+          "seen": "51779221813"
+        },
+        "org.openmetadata.it.tests.WorkflowLifecycleTransactionIT": {
+          "seconds": [
+            4.52
+          ],
+          "seen": "51779221813"
+        },
+        "org.openmetadata.it.tests.WorkflowPipelineNodeIT": {
+          "seconds": [
+            3.15
+          ],
+          "seen": "51779221813"
         },
         "org.openmetadata.it.tests.WorkflowReadScopeIT": {
           "seconds": [
@@ -5788,6 +5852,12 @@
             4.08
           ],
           "seen": "50619653302"
+        },
+        "org.openmetadata.it.tests.WorkflowWaitLoopUpgradeIT": {
+          "seconds": [
+            11.51
+          ],
+          "seen": "51779221813"
         },
         "org.openmetadata.it.tests.WorksheetResourceIT": {
           "seconds": [
@@ -7044,6 +7114,7 @@
         "org.openmetadata.it.factories.LineageGraphLoaderTest": 0.03,
         "org.openmetadata.it.factories.SeededLineageGraphTest": 0.07,
         "org.openmetadata.it.factories.SizeFactorTest": 0.03,
+        "org.openmetadata.it.governance.WorkflowApprovalRunIT": 23.39,
         "org.openmetadata.it.k8s.K8sEnvVarSerializationIT": 0.32,
         "org.openmetadata.it.k8s.K8sPipelineEnvVarIT": 0.09,
         "org.openmetadata.it.knowledge.KnowledgeCenterIT": 21.43,
@@ -7665,6 +7736,7 @@
         "org.openmetadata.it.tests.TaskCommentsIT": 5.54,
         "org.openmetadata.it.tests.TaskEntityTypeResolutionIT": 78.85,
         "org.openmetadata.it.tests.TaskFormSchemaResourceIT": 4.62,
+        "org.openmetadata.it.tests.TaskIdGeneratorIT": 0.1,
         "org.openmetadata.it.tests.TaskNestedFieldResolutionIT": 13.93,
         "org.openmetadata.it.tests.TaskPermissionsIT": 0.61,
         "org.openmetadata.it.tests.TaskResourceIT": 189.12,
@@ -7699,8 +7771,11 @@
         "org.openmetadata.it.tests.TopicFieldCustomPropertiesIT": 15.25,
         "org.openmetadata.it.tests.TopicResourceIT": 178.01,
         "org.openmetadata.it.tests.TopicServiceHydrationIT": 13.38,
+        "org.openmetadata.it.tests.TransactionIsolationIT": 0.03,
         "org.openmetadata.it.tests.TypeCustomPropertiesPermissionIT": 5.1,
         "org.openmetadata.it.tests.TypeResourceIT": 301.12,
+        "org.openmetadata.it.tests.UnitOfWorkFailureIT": 15.28,
+        "org.openmetadata.it.tests.UnitOfWorkLockWaitIT": 15.6,
         "org.openmetadata.it.tests.UnitOfWorkRollbackIT": 1.18,
         "org.openmetadata.it.tests.UsageResourceIT": 47.06,
         "org.openmetadata.it.tests.UserDefaultTeamAssignmentIT": 1.16,
@@ -7716,7 +7791,11 @@
         "org.openmetadata.it.tests.VectorChunkServerDeleteIT": 3.08,
         "org.openmetadata.it.tests.VectorEmbeddingIntegrationIT": 35.72,
         "org.openmetadata.it.tests.WebAnalyticEventResourceIT": 1.47,
+        "org.openmetadata.it.tests.WorkflowCommandTransactionIT": 33.22,
         "org.openmetadata.it.tests.WorkflowDefinitionResourceIT": 419.02,
+        "org.openmetadata.it.tests.WorkflowFollowUpIT": 33.65,
+        "org.openmetadata.it.tests.WorkflowLifecycleTransactionIT": 1.81,
+        "org.openmetadata.it.tests.WorkflowPipelineNodeIT": 3.34,
         "org.openmetadata.it.tests.WorkflowReadScopeIT": 2.71,
         "org.openmetadata.it.tests.WorkflowRedeploySignalIT": 73.36,
         "org.openmetadata.it.tests.WorkflowResourceIT": 10.65,
@@ -7728,6 +7807,7 @@
         "org.openmetadata.it.tests.WorkflowTriggerPermissionsIT": 24.95,
         "org.openmetadata.it.tests.WorkflowTriggeringBotsIT": 24.15,
         "org.openmetadata.it.tests.WorkflowTriggeringBotsTermReviewIT": 3.9,
+        "org.openmetadata.it.tests.WorkflowWaitLoopUpgradeIT": 9.5,
         "org.openmetadata.it.tests.WorksheetResourceIT": 112.59,
         "org.openmetadata.it.tests.WritePathBenchmarkIT": 0.03,
         "org.openmetadata.it.tests.alerts.AlertBacklogMigrationIT": 6.46,
@@ -8018,6 +8098,12 @@
             0.02
           ],
           "seen": "50619653302"
+        },
+        "org.openmetadata.it.governance.WorkflowApprovalRunIT": {
+          "seconds": [
+            23.39
+          ],
+          "seen": "51779221813"
         },
         "org.openmetadata.it.k8s.K8sEnvVarSerializationIT": {
           "seconds": [
@@ -12365,6 +12451,12 @@
           ],
           "seen": "50619653302"
         },
+        "org.openmetadata.it.tests.TaskIdGeneratorIT": {
+          "seconds": [
+            0.1
+          ],
+          "seen": "51779221813"
+        },
         "org.openmetadata.it.tests.TaskNestedFieldResolutionIT": {
           "seconds": [
             16.32,
@@ -12603,6 +12695,12 @@
           ],
           "seen": "50619653302"
         },
+        "org.openmetadata.it.tests.TransactionIsolationIT": {
+          "seconds": [
+            0.03
+          ],
+          "seen": "51779221813"
+        },
         "org.openmetadata.it.tests.TypeCustomPropertiesPermissionIT": {
           "seconds": [
             4.72,
@@ -12616,6 +12714,18 @@
             305.56
           ],
           "seen": "50619653302"
+        },
+        "org.openmetadata.it.tests.UnitOfWorkFailureIT": {
+          "seconds": [
+            15.28
+          ],
+          "seen": "51779221813"
+        },
+        "org.openmetadata.it.tests.UnitOfWorkLockWaitIT": {
+          "seconds": [
+            15.6
+          ],
+          "seen": "51779221813"
         },
         "org.openmetadata.it.tests.UnitOfWorkRollbackIT": {
           "seconds": [
@@ -12722,12 +12832,36 @@
           ],
           "seen": "50619653302"
         },
+        "org.openmetadata.it.tests.WorkflowCommandTransactionIT": {
+          "seconds": [
+            33.22
+          ],
+          "seen": "51779221813"
+        },
         "org.openmetadata.it.tests.WorkflowDefinitionResourceIT": {
           "seconds": [
             397.55,
             440.5
           ],
           "seen": "50619653302"
+        },
+        "org.openmetadata.it.tests.WorkflowFollowUpIT": {
+          "seconds": [
+            33.65
+          ],
+          "seen": "51779221813"
+        },
+        "org.openmetadata.it.tests.WorkflowLifecycleTransactionIT": {
+          "seconds": [
+            1.81
+          ],
+          "seen": "51779221813"
+        },
+        "org.openmetadata.it.tests.WorkflowPipelineNodeIT": {
+          "seconds": [
+            3.34
+          ],
+          "seen": "51779221813"
         },
         "org.openmetadata.it.tests.WorkflowReadScopeIT": {
           "seconds": [
@@ -12805,6 +12939,12 @@
             3.51
           ],
           "seen": "50619653302"
+        },
+        "org.openmetadata.it.tests.WorkflowWaitLoopUpgradeIT": {
+          "seconds": [
+            9.5
+          ],
+          "seen": "51779221813"
         },
         "org.openmetadata.it.tests.WorksheetResourceIT": {
           "seconds": [
@@ -14057,6 +14197,7 @@
     "org.openmetadata.it.factories.LineageGraphLoaderTest": 0.03,
     "org.openmetadata.it.factories.SeededLineageGraphTest": 0.07,
     "org.openmetadata.it.factories.SizeFactorTest": 0.06,
+    "org.openmetadata.it.governance.WorkflowApprovalRunIT": 76.5,
     "org.openmetadata.it.k8s.K8sEnvVarSerializationIT": 0.34,
     "org.openmetadata.it.k8s.K8sPipelineEnvVarIT": 0.09,
     "org.openmetadata.it.knowledge.KnowledgeCenterIT": 21.43,
@@ -14678,6 +14819,7 @@
     "org.openmetadata.it.tests.TaskCommentsIT": 5.54,
     "org.openmetadata.it.tests.TaskEntityTypeResolutionIT": 78.85,
     "org.openmetadata.it.tests.TaskFormSchemaResourceIT": 4.62,
+    "org.openmetadata.it.tests.TaskIdGeneratorIT": 0.1,
     "org.openmetadata.it.tests.TaskNestedFieldResolutionIT": 19.17,
     "org.openmetadata.it.tests.TaskPermissionsIT": 0.86,
     "org.openmetadata.it.tests.TaskResourceIT": 249.38,
@@ -14712,8 +14854,11 @@
     "org.openmetadata.it.tests.TopicFieldCustomPropertiesIT": 17.85,
     "org.openmetadata.it.tests.TopicResourceIT": 178.01,
     "org.openmetadata.it.tests.TopicServiceHydrationIT": 13.38,
+    "org.openmetadata.it.tests.TransactionIsolationIT": 0.03,
     "org.openmetadata.it.tests.TypeCustomPropertiesPermissionIT": 5.1,
     "org.openmetadata.it.tests.TypeResourceIT": 329.5,
+    "org.openmetadata.it.tests.UnitOfWorkFailureIT": 15.42,
+    "org.openmetadata.it.tests.UnitOfWorkLockWaitIT": 16.03,
     "org.openmetadata.it.tests.UnitOfWorkRollbackIT": 1.18,
     "org.openmetadata.it.tests.UsageResourceIT": 47.06,
     "org.openmetadata.it.tests.UserDefaultTeamAssignmentIT": 1.16,
@@ -14729,7 +14874,11 @@
     "org.openmetadata.it.tests.VectorChunkServerDeleteIT": 3.13,
     "org.openmetadata.it.tests.VectorEmbeddingIntegrationIT": 52.17,
     "org.openmetadata.it.tests.WebAnalyticEventResourceIT": 1.47,
+    "org.openmetadata.it.tests.WorkflowCommandTransactionIT": 74.36,
     "org.openmetadata.it.tests.WorkflowDefinitionResourceIT": 631.53,
+    "org.openmetadata.it.tests.WorkflowFollowUpIT": 37.82,
+    "org.openmetadata.it.tests.WorkflowLifecycleTransactionIT": 4.52,
+    "org.openmetadata.it.tests.WorkflowPipelineNodeIT": 3.34,
     "org.openmetadata.it.tests.WorkflowReadScopeIT": 2.88,
     "org.openmetadata.it.tests.WorkflowRedeploySignalIT": 82.72,
     "org.openmetadata.it.tests.WorkflowResourceIT": 15.16,
@@ -14741,6 +14890,7 @@
     "org.openmetadata.it.tests.WorkflowTriggerPermissionsIT": 24.95,
     "org.openmetadata.it.tests.WorkflowTriggeringBotsIT": 27.15,
     "org.openmetadata.it.tests.WorkflowTriggeringBotsTermReviewIT": 3.98,
+    "org.openmetadata.it.tests.WorkflowWaitLoopUpgradeIT": 11.51,
     "org.openmetadata.it.tests.WorksheetResourceIT": 123.22,
     "org.openmetadata.it.tests.WritePathBenchmarkIT": 0.03,
     "org.openmetadata.it.tests.alerts.AlertBacklogMigrationIT": 6.52,
