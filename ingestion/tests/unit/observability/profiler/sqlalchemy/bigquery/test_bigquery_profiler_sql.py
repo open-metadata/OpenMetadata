@@ -38,6 +38,7 @@ from metadata.profiler.interface.sqlalchemy.profiler_interface import (
 from metadata.profiler.metrics.registry import Metrics
 from metadata.profiler.metrics.static.unique_count import UniqueCount
 from metadata.profiler.metrics.system.bigquery.system import BigQuerySystemMetricsComputer
+from metadata.profiler.metrics.system.system import TABLE_BATCH_WINDOW
 from metadata.profiler.source.database.bigquery.profiler_source import BigQueryProfilerSource
 
 TABLE_NAME = "users"
@@ -317,7 +318,9 @@ def test_system_metrics_query_is_scoped_to_the_exact_table_on_the_worker_session
     interface.session.execute.assert_not_called()
     assert worker.execute.call_count == 1
     statement, parameters = worker.execute.call_args.args
-    branches = _compile(statement, literal_binds=False).split(" UNION ALL ")
+    sql = _compile(statement, literal_binds=False)
+    assert "LIMIT" not in sql and "OFFSET" not in sql
+    branches = sql.split(" UNION ALL ")
     assert len(branches) == len(projects)
     for branch, project in zip(branches, projects, strict=True):
         assert f"`{project}`.`region-{location.lower()}`.INFORMATION_SCHEMA.JOBS" in branch
@@ -330,11 +333,11 @@ def test_system_metrics_query_is_scoped_to_the_exact_table_on_the_worker_session
             "error_result IS NULL",
             "statement_type IN ('INSERT', 'UPDATE', 'DELETE', 'MERGE')",
             "creation_time >= %(creation_lower_bound:TIMESTAMP)s",
+            "creation_time < %(window_end:TIMESTAMP)s",
             "start_time >= %(window_start:TIMESTAMP)s",
             "start_time < %(window_end:TIMESTAMP)s",
         ):
             assert predicate in branch
-    assert branches[-1].endswith("LIMIT 50001")
     assert parameters == {
         "project_id": "table-project",
         "dataset_id": "table_dataset",
@@ -376,3 +379,33 @@ def test_system_metrics_skip_sharded_tables():
         == []
     )
     worker.execute.assert_not_called()
+
+
+def test_bigquery_workers_share_the_registered_batch_with_exact_bound_pairs():
+    interface = _system_metrics_interface("EU", {})
+    names = ["bigquery.table-project.table_dataset.orders", "bigquery.table-project.archive.sales"]
+    batch = TABLE_BATCH_WINDOW.register(names)
+    worker = Mock(spec=Session)
+    worker.execute.return_value = nullcontext(SimpleNamespace(mappings=list))
+    try:
+        for name in names:
+            _, _, dataset, table = name.split(".")
+            interface.table_entity.fullyQualifiedName = name
+            interface.table_entity.databaseSchema.name = dataset
+            assert (
+                BigQueryProfilerInterface._compute_system_metrics(
+                    interface, metrics=Metrics.system.value, runner=SimpleNamespace(table_name=table), session=worker
+                )
+                == []
+            )
+        assert worker.execute.call_count == 1
+        statement, parameters = worker.execute.call_args.args
+        sql = _compile(statement, literal_binds=False)
+        assert (
+            "destination_table.dataset_id = %(dataset_id_1:STRING)s AND destination_table.table_id = %(table_id_1:STRING)s"
+            in sql
+        )
+        assert (parameters["dataset_id"], parameters["table_id"]) == ("table_dataset", "orders")
+        assert (parameters["dataset_id_1"], parameters["table_id_1"]) == ("archive", "sales")
+    finally:
+        TABLE_BATCH_WINDOW.discard(batch)

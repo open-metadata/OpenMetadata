@@ -22,6 +22,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useForm, UseFormReturn } from 'react-hook-form';
 import { Table } from '../../../../generated/entity/data/table';
 import { TestDefinition } from '../../../../generated/tests/testDefinition';
@@ -397,6 +398,59 @@ describe('TestCaseFormBody', () => {
     expect(mockGetListTestDefinitions).toHaveBeenLastCalledWith(
       expect.objectContaining({ supportedDataType: 'VARCHAR' })
     );
+  });
+
+  it('shows loading instead of the previous tables from the keystroke until the search answers', async () => {
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    await act(async () => {
+      renderBody();
+    });
+    const input = document.getElementById('root/table') as HTMLInputElement;
+    await user.type(input, 'cust');
+    await act(async () => {
+      jest.advanceTimersByTime(500);
+    });
+
+    expect(
+      await screen.findByRole('option', { name: TABLE_FQN })
+    ).toBeInTheDocument();
+
+    let answerSearch: () => void = () => undefined;
+    mockSearchQuery.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answerSearch = () =>
+          resolve({
+            hits: {
+              total: { value: 1 },
+              hits: [
+                {
+                  _source: {
+                    name: 'orders',
+                    fullyQualifiedName: 'svc.db.sc.orders',
+                  },
+                },
+              ],
+            },
+          } as never);
+      }) as never
+    );
+    await user.clear(input);
+    await user.type(input, 'ord');
+
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('option', { name: TABLE_FQN })
+    ).not.toBeInTheDocument();
+
+    await act(async () => {
+      jest.advanceTimersByTime(500);
+    });
+    await act(async () => answerSearch());
+
+    expect(
+      await screen.findByRole('option', { name: 'svc.db.sc.orders' })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
   it('disables column select and dimension columns select when no table is selected', async () => {

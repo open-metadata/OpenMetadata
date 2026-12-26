@@ -76,6 +76,7 @@ const renderFailedContent = (
       key: 'request',
       render: (record: EntityReference) => (
         <Link
+          rel="noopener noreferrer"
           target="_blank"
           to={getEntityLinkFromType(
             record.fullyQualifiedName ?? '',

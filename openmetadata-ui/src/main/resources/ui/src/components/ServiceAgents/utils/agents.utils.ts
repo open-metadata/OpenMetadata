@@ -138,8 +138,14 @@ export const shouldShowLastRunMetric = (
   agent: Agent,
   isSuccess: boolean,
   isNone: boolean
-): boolean =>
-  isSuccess || (isNone && (agent.assets > 0 || Boolean(agent.finishedAt)));
+): boolean => {
+  const showFailedClassification =
+    Boolean(agent.isDatabaseAutoClassification) && agent.status === 'failed';
+  const hasPreviousRun =
+    isNone && (agent.assets > 0 || Boolean(agent.finishedAt));
+
+  return isSuccess || showFailedClassification || hasPreviousRun;
+};
 
 export const getFinishedSuffix = (agent: Agent, t: TFunction): string =>
   agent.finishedAt

@@ -1099,6 +1099,7 @@
         "openmetadata-spec/src/main/resources/json/schema/metadataIngestion/**",
         "openmetadata-spec/src/main/resources/json/schema/entity/automations/**",
         "openmetadata-spec/src/main/resources/json/schema/entity/services/ingestionPipelines/**",
+        "openmetadata-spec/src/main/resources/json/schema/api/services/ingestionPipelines/**",
         "openmetadata-spec/src/main/resources/json/schema/api/automations/**",
         "openmetadata-spec/src/main/java/org/openmetadata/sdk/**"
       ],

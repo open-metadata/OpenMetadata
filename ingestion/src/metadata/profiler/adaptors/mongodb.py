@@ -35,6 +35,57 @@ else:
     Cursor = None
 
 
+# Allow declarative find predicates and their options, excluding $where and
+# $expr because they can execute server-side JavaScript.
+_ALLOWED_FILTER_OPERATORS = frozenset(
+    {
+        "$all",
+        "$and",
+        "$bitsAllClear",
+        "$bitsAllSet",
+        "$bitsAnyClear",
+        "$bitsAnySet",
+        "$box",
+        "$caseSensitive",
+        "$center",
+        "$centerSphere",
+        "$comment",
+        "$diacriticSensitive",
+        "$elemMatch",
+        "$eq",
+        "$exists",
+        "$geoIntersects",
+        "$geoWithin",
+        "$geometry",
+        "$gt",
+        "$gte",
+        "$in",
+        "$jsonSchema",
+        "$language",
+        "$lt",
+        "$lte",
+        "$maxDistance",
+        "$minDistance",
+        "$mod",
+        "$ne",
+        "$near",
+        "$nearSphere",
+        "$nin",
+        "$nor",
+        "$not",
+        "$options",
+        "$or",
+        "$polygon",
+        "$regex",
+        "$sampleRate",
+        "$search",
+        "$size",
+        "$text",
+        "$type",
+    }
+)
+
+
 class AggregationFunction(Enum):
     SUM = "$sum"
     MEAN = "$avg"
@@ -106,7 +157,7 @@ class MongoDB(NoSQLAdaptor):
 
     def query(self, table: Table, columns: list[Column], query: any, limit: int) -> list[dict[str, any]]:
         try:
-            json_query = json.loads(query)
+            json_query = json.loads(query, object_hook=self._validate_filter_operators)
         except json.JSONDecodeError:
             raise ValueError("Invalid JSON query")  # noqa: B904
         return self.execute(
@@ -117,6 +168,13 @@ class MongoDB(NoSQLAdaptor):
                 limit=limit,
             )
         )
+
+    @staticmethod
+    def _validate_filter_operators(query_filter: dict[str, Any]) -> dict[str, Any]:
+        for key in query_filter:
+            if key.startswith("$") and key not in _ALLOWED_FILTER_OPERATORS:
+                raise ValueError(f"Unsupported MongoDB filter operator: {key}")
+        return query_filter
 
     @staticmethod
     def _normalize_aggregate_value(

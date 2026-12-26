@@ -13,6 +13,8 @@
 Validator for column value median to be between test case
 """
 
+from typing import TYPE_CHECKING, cast
+
 from sqlalchemy import Column, select
 
 from metadata.data_quality.validations.base_test_handler import (
@@ -28,6 +30,9 @@ from metadata.generated.schema.tests.dimensionResult import DimensionResult
 from metadata.profiler.metrics.core import add_props
 from metadata.profiler.metrics.registry import Metrics
 from metadata.utils.logger import test_suite_logger
+
+if TYPE_CHECKING:
+    from metadata.profiler.processor.runner import QueryRunner
 
 logger = test_suite_logger()
 
@@ -81,11 +86,8 @@ class ColumnValueMedianToBeBetweenValidator(BaseColumnValueMedianToBeBetweenVali
         Returns:
             List[DimensionResult]: Top N dimensions plus "Others" with accurate median
         """
-        # Handle both Table and CTE/Alias cases (when partitioning is enabled)
-        if hasattr(self.runner.dataset, "__table__"):
-            table = self.runner.dataset.__table__
-        else:
-            table = self.runner.dataset
+        dataset = cast("QueryRunner", self.runner).dataset
+        table = getattr(dataset, "__table__", dataset)
 
         normalized_dimension = self._get_normalized_dimension_expression(dimension_col)
 

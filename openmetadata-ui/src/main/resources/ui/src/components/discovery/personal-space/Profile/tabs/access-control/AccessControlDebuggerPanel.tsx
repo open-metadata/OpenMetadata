@@ -42,6 +42,8 @@ const AccessControlDebuggerPanel: FC = () => {
     useState<PermissionEvaluationDebugInfo>();
   const [loadingEvaluation, setLoadingEvaluation] = useState(false);
   const [userOptions, setUserOptions] = useState<SelectItemType[]>([]);
+  const [isSearchingUsers, setIsSearchingUsers] = useState(false);
+  const userSearchIdRef = useRef(0);
 
   const evaluationRequestIdRef = useRef(0);
 
@@ -54,8 +56,11 @@ const AccessControlDebuggerPanel: FC = () => {
   const searchUsers = useMemo(
     () =>
       debounce(async (searchText: string) => {
+        // Each keystroke bumps the id, so a response from an older search cannot replace the list or end loading.
+        const requestId = userSearchIdRef.current;
         if (!searchText) {
           setUserOptions([]);
+          setIsSearchingUsers(false);
 
           return;
         }
@@ -84,9 +89,17 @@ const AccessControlDebuggerPanel: FC = () => {
             })
           );
 
-          setUserOptions(options);
+          if (requestId === userSearchIdRef.current) {
+            setUserOptions(options);
+          }
         } catch {
-          setUserOptions([]);
+          if (requestId === userSearchIdRef.current) {
+            setUserOptions([]);
+          }
+        } finally {
+          if (requestId === userSearchIdRef.current) {
+            setIsSearchingUsers(false);
+          }
         }
       }, 300),
     []
@@ -375,11 +388,18 @@ const AccessControlDebuggerPanel: FC = () => {
                 showSearchIcon
                 aria-label={t('label.select-user-to-debug-permissions')}
                 className="tw:min-w-80"
+                entityLabel={t('label.user-plural')}
+                isLoading={isSearchingUsers}
                 items={userOptions}
                 placeholder={t('label.search-entity', {
                   entity: t('label.user'),
                 })}
-                onInputChange={(v) => searchUsers(v)}
+                onInputChange={(v) => {
+                  // Loading from the keystroke, so a user of the previous search cannot be picked meanwhile.
+                  userSearchIdRef.current += 1;
+                  setIsSearchingUsers(Boolean(v));
+                  searchUsers(v);
+                }}
                 onSelectionChange={(key) =>
                   key && handleUserSelect(String(key))
                 }>

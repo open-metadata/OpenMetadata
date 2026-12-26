@@ -30,6 +30,14 @@ cast_dict = {
 }
 
 
+class MssqlMoney(sqlalchemy.NUMERIC):
+    """Preserve numeric behavior while identifying MONEY for metric configuration."""
+
+
+class MssqlBit(sqlalchemy.BOOLEAN):
+    """Preserve boolean behavior while identifying BIT for metric configuration."""
+
+
 class MssqlMapTypes(CommonMapTypes):
     """
     Mssql type mapper
@@ -40,8 +48,8 @@ class MssqlMapTypes(CommonMapTypes):
 
     _TYPE_MAP_OVERRIDE = {  # noqa: RUF012
         DataType.TIMESTAMP: CustomTypes.TIMESTAMP.value,
-        DataType.MONEY: sqlalchemy.NUMERIC,
-        DataType.BIT: sqlalchemy.BOOLEAN,
+        DataType.MONEY: MssqlMoney,
+        DataType.BIT: MssqlBit,
     }
     _TYPE_MAP = {  # noqa: RUF012
         **CommonMapTypes._TYPE_MAP,

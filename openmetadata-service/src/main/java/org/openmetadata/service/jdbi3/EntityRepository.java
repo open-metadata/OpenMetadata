@@ -4121,9 +4121,9 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * closes the wide pre-update window (seconds, dominated by search-index walks) that CI
    * traced as the failure mode, but a residual race remains: a concurrent reader landing
    * between the {@code finish} pass and commit can still see the pre-rename row under
-   * READ COMMITTED and repopulate the cache. The window is on the order of milliseconds and
-   * we have no integration failures attributed to it; a true after-commit hook would close it
-   * fully and is tracked as a follow-up.
+   * READ COMMITTED and repopulate the cache. The deferral scope evicts the same keys again after
+   * the commit, yet a child read right after a parent's rename has still answered with its old FQN
+   * for some milliseconds, on the PostgreSQL and Redis lane.
    *
    * @param entityType type name (e.g. {@code domain}, {@code dataProduct}, {@code tag})
    * @param oldPrefix fully qualified name prefix the rename is moving away from
@@ -16343,16 +16343,22 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
   protected Map<UUID, List<EntityReference>> batchFetchFromIdsManyToOne(
       List<T> entities, Relationship relationship, String toEntityType) {
+    // Use Include.ALL to get all relationships including those for soft-deleted entities
+    return batchFetchFromIdsManyToOne(entities, relationship, toEntityType, ALL);
+  }
+
+  protected Map<UUID, List<EntityReference>> batchFetchFromIdsManyToOne(
+      List<T> entities, Relationship relationship, String toEntityType, Include edgeInclude) {
     var resultMap = new HashMap<UUID, List<EntityReference>>();
     if (entities == null || entities.isEmpty()) {
       return resultMap;
     }
 
-    // Use Include.ALL to get all relationships including those for soft-deleted entities
     var records =
         daoCollection
             .relationshipDAO()
-            .findToBatch(entityListToStrings(entities), relationship.ordinal(), toEntityType, ALL);
+            .findToBatch(
+                entityListToStrings(entities), relationship.ordinal(), toEntityType, edgeInclude);
 
     var idReferenceMap =
         Entity.getEntityReferencesByIds(

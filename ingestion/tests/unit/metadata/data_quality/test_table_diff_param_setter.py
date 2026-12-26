@@ -3,7 +3,8 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import Column as SAColumn
-from sqlalchemy import MetaData, String, create_engine
+from sqlalchemy import MetaData, String, column, create_engine, select
+from sqlalchemy.dialects import mssql, postgresql
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import DeclarativeBase
 
@@ -215,6 +216,26 @@ def test_partitioned_where_clause(input, expected):
             ],
         )
         assert setter.build_where_clause(test_case) == expected
+
+
+def test_shared_partition_where_clause_for_mssql_and_postgresql():
+    region = column("RegionCode", String())
+    query = select(region).where(region.in_(["foo", "bar"]))
+    sampler = Mock()
+    sampler.connection.dialect = mssql.dialect()
+    sampler.partition_details = PartitionProfilerConfig(
+        enablePartitioning=True,
+        partitionIntervalType=PartitionIntervalTypes.COLUMN_VALUE,
+        partitionColumnName="RegionCode",
+        partitionValues=["foo", "bar"],
+    )
+    sampler.get_partitioned_query.return_value = query
+    setter = TableDiffParamsSetter(None, None, MOCK_TABLE, sampler)
+
+    where_clause = setter.build_where_clause(TestCase.model_construct(parameterValues=[]))
+
+    target_predicate = query.whereclause.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
+    assert where_clause == f"({target_predicate})"
 
 
 @pytest.mark.parametrize(

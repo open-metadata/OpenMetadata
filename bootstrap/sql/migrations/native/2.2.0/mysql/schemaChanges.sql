@@ -171,3 +171,27 @@ CREATE TABLE IF NOT EXISTS ai_registry_skill_entity (
 -- expression index on PostgreSQL) is added by the v220 Java data migration
 -- (migration/utils/v220/DisplayNameSortKeys), per
 -- ADR:2026-10-22-guarded-index-ddl-runs-from-a-java-data-migration.
+
+-- The lane of a queued live graph write. A team's membership edges, and the deletes of teams and
+-- users that remove them, are drained ahead of other queued writes. The column is nullable with no
+-- default: a row queued before this migration, or by an older server, has no lane, and no
+-- membership write is drained ahead of it.
+-- ADR:2026-12-22-team-membership-graph-writes-have-their-own-lane
+-- The guarded DDL block is allowed here by
+-- ADR:2026-10-22-mysql-guarded-blocks-run-as-one-migration-unit
+SET @rdf_live_write_queue_lane_ddl = (
+  SELECT IF(
+    EXISTS (
+      SELECT 1
+      FROM information_schema.columns
+      WHERE table_schema = DATABASE()
+        AND table_name = 'rdf_live_write_queue'
+        AND column_name = 'lane'
+    ),
+    'SELECT 1',
+    'ALTER TABLE rdf_live_write_queue ADD COLUMN lane SMALLINT NULL, ADD INDEX idx_rdf_live_write_queue_lane (lane, id)'
+  )
+);
+PREPARE rdf_live_write_queue_lane_stmt FROM @rdf_live_write_queue_lane_ddl;
+EXECUTE rdf_live_write_queue_lane_stmt;
+DEALLOCATE PREPARE rdf_live_write_queue_lane_stmt;

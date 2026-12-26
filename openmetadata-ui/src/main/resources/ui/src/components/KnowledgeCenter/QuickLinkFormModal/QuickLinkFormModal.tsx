@@ -25,8 +25,8 @@ import {
 } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
 import { compare } from 'fast-json-patch';
-import { cloneDeep, debounce, isEqual, isNil, isUndefined } from 'lodash';
-import { FC, useCallback, useEffect, useMemo, useState } from 'react';
+import { cloneDeep, isEqual, isNil, isUndefined } from 'lodash';
+import { FC, useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import {
@@ -39,6 +39,7 @@ import { EntityType } from '../../../enums/entity.enum';
 import { SearchIndex } from '../../../enums/search.enum';
 import { EntityReference } from '../../../generated/entity/type';
 import { TagLabel } from '../../../generated/type/tagLabel';
+import { useSearchPicker } from '../../../hooks/useSearchPicker';
 import {
   CreateKnowledgePage,
   KnowledgePage,
@@ -106,6 +107,27 @@ const mapEntityReferenceToSelectItem = (
   value: ref,
 });
 
+const fetchAssetOptions = async (
+  searchText: string
+): Promise<QuickLinkFormSelectItem[]> => {
+  const escaped = escapeESReservedCharacters(searchText);
+  const response = await searchQuery({
+    query: escaped ? `*${escaped}*` : '*',
+    pageNumber: 1,
+    pageSize: PAGE_SIZE,
+    searchIndex: SearchIndex.DATA_ASSET,
+  });
+
+  return response.hits.hits.map(({ _source }) =>
+    mapEntityReferenceToSelectItem(
+      getEntityReferenceFromEntity(
+        _source as EntityReference,
+        _source.entityType as EntityType
+      )
+    )
+  );
+};
+
 export const QuickLinkFormModal: FC<QuickLinkFormModalProps> = ({
   isOpen,
   quickLink,
@@ -115,8 +137,9 @@ export const QuickLinkFormModal: FC<QuickLinkFormModalProps> = ({
 }) => {
   const { t } = useTranslation('translation', { i18n });
   const [isUpdating, setIsUpdating] = useState(false);
-  const [assetOptions, setAssetOptions] = useState<QuickLinkFormSelectItem[]>(
-    []
+  const assetPicker = useSearchPicker(
+    'quick-link-asset-options',
+    fetchAssetOptions
   );
 
   // Named-flag derivation (Task 8 sweep): `permissions` is the raw OperationPermission this
@@ -200,42 +223,6 @@ export const QuickLinkFormModal: FC<QuickLinkFormModalProps> = ({
       tagClassBase.setFilterClassification([KNOWLEDGE_CENTER_CLASSIFICATION]);
     };
   }, [isOpen]);
-
-  const fetchAssetOptions = useCallback(async (searchText = '') => {
-    try {
-      const escaped = escapeESReservedCharacters(searchText);
-      const response = await searchQuery({
-        query: escaped ? `*${escaped}*` : '*',
-        pageNumber: 1,
-        pageSize: PAGE_SIZE,
-        searchIndex: SearchIndex.DATA_ASSET,
-      });
-      const options = response.hits.hits.map(({ _source }) => {
-        const ref = getEntityReferenceFromEntity(
-          _source as EntityReference,
-          _source.entityType as EntityType
-        );
-
-        return mapEntityReferenceToSelectItem(ref);
-      });
-
-      setAssetOptions(options);
-    } catch {
-      setAssetOptions([]);
-    }
-  }, []);
-
-  const debouncedAssetSearch = useMemo(
-    () => debounce((text: string) => void fetchAssetOptions(text), 250),
-    [fetchAssetOptions]
-  );
-
-  useEffect(
-    () => () => {
-      debouncedAssetSearch.cancel();
-    },
-    [debouncedAssetSearch]
-  );
 
   const handleQuickLinkUpdate = async (
     knowledgePage: KnowledgePage,
@@ -381,11 +368,12 @@ export const QuickLinkFormModal: FC<QuickLinkFormModalProps> = ({
     type: FieldTypes.ASYNC_SELECT,
     props: {
       'data-testid': 'related-entities-container',
-      filterOption: () => true,
+      entityLabel: t('label.data-asset-plural'),
+      isLoading: assetPicker.isFetching,
       multiple: true,
-      onFocus: () => void fetchAssetOptions(),
-      onSearchChange: (text: string) => debouncedAssetSearch(text),
-      options: assetOptions,
+      onFocus: assetPicker.onFocus,
+      onSearchChange: assetPicker.onSearchChange,
+      options: assetPicker.options,
       renderItem: (item: FormSelectItem) => (
         <Autocomplete.Item
           id={item.id}

@@ -252,6 +252,15 @@ class ODCSSlaMapperTest {
     assertEquals(1, ODCSSlaMapper.toOdcs(sla).get(0).getValue());
   }
 
+  @Test
+  void maxLatencyAliasImportsAsMaxLatency() {
+    ContractSLA sla =
+        toSla(new ODCSSlaProperty().withProperty("maxLatency").withValue("30").withUnit("minute"));
+
+    assertEquals(
+        new MaxLatency().withValue(30).withUnit(MaxLatency.Unit.MINUTE), sla.getMaxLatency());
+  }
+
   @ParameterizedTest
   @MethodSource("unrepresentableNumbers")
   void unrepresentableNumberIsOmittedAndReported(Object value) {

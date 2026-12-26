@@ -17,8 +17,6 @@ import {
   FieldTypes,
   FormSelectItem,
 } from '@openmetadata/ui-core-components';
-import { debounce } from 'lodash';
-import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { PAGE_SIZE_MEDIUM } from '../constants/constants';
 import { EntityType } from '../enums/entity.enum';
@@ -28,6 +26,7 @@ import { searchQuery } from '../rest/searchAPI';
 import { getRandomColor } from '../utils/ColorUtils';
 import { getEntityName } from '../utils/EntityNameUtils';
 import { getTermQuery } from '../utils/SearchPureUtils';
+import { useSearchPicker } from './useSearchPicker';
 
 export interface PersonaUserOption extends FormSelectItem {
   value: EntityReference;
@@ -39,65 +38,54 @@ export const PERSONA_USERS_FIELD = 'users';
 export const getPersonaUserRefs = (options: PersonaUserOption[] = []) =>
   options.map((option) => option.value);
 
+const fetchUserOptions = async (
+  searchText: string
+): Promise<PersonaUserOption[]> => {
+  const response = await searchQuery({
+    pageNumber: 1,
+    pageSize: PAGE_SIZE_MEDIUM,
+    query: searchText,
+    queryFilter: getTermQuery({ isBot: 'false' }),
+    searchIndex: SearchIndex.USER,
+    sortField: 'displayName.keyword',
+    sortOrder: 'asc',
+  });
+
+  return response.hits.hits.map(({ _source: user }) => {
+    const { color, backgroundColor, character } = getRandomColor(
+      user.displayName ?? user.name ?? ''
+    );
+
+    return {
+      id: user.id,
+      label: getEntityName(user),
+      supportingText: user.fullyQualifiedName ?? EntityType.USER,
+      icon: (
+        <Avatar
+          initials={character}
+          size="xs"
+          src={user.profile?.images?.image ?? undefined}
+          style={{ color, backgroundColor }} // style-guard-allow: per-user avatar colour computed at runtime
+        />
+      ),
+      value: {
+        id: user.id,
+        type: EntityType.USER,
+        name: user.name,
+        displayName: user.displayName,
+        fullyQualifiedName: user.fullyQualifiedName,
+      },
+    };
+  });
+};
+
 /**
  * The user-only owner picker used by AddDomainForm ("experts"), as a
  * react-hook-form field for the persona forms.
  */
 export const usePersonaUsersField = (dataTestId: string): FieldProp => {
   const { t } = useTranslation();
-  const [options, setOptions] = useState<PersonaUserOption[]>([]);
-
-  const fetchUsers = useCallback(async (searchText = '') => {
-    try {
-      const response = await searchQuery({
-        pageNumber: 1,
-        pageSize: PAGE_SIZE_MEDIUM,
-        query: searchText,
-        queryFilter: getTermQuery({ isBot: 'false' }),
-        searchIndex: SearchIndex.USER,
-        sortField: 'displayName.keyword',
-        sortOrder: 'asc',
-      });
-
-      setOptions(
-        response.hits.hits.map(({ _source: user }) => {
-          const { color, backgroundColor, character } = getRandomColor(
-            user.displayName ?? user.name ?? ''
-          );
-
-          return {
-            id: user.id,
-            label: getEntityName(user),
-            supportingText: user.fullyQualifiedName ?? EntityType.USER,
-            icon: (
-              <Avatar
-                initials={character}
-                size="xs"
-                src={user.profile?.images?.image ?? undefined}
-                style={{ color, backgroundColor }}
-              />
-            ),
-            value: {
-              id: user.id,
-              type: EntityType.USER,
-              name: user.name,
-              displayName: user.displayName,
-              fullyQualifiedName: user.fullyQualifiedName,
-            },
-          };
-        })
-      );
-    } catch {
-      setOptions([]);
-    }
-  }, []);
-
-  const debouncedSearch = useMemo(
-    () => debounce((searchText: string) => void fetchUsers(searchText), 250),
-    [fetchUsers]
-  );
-
-  useEffect(() => () => debouncedSearch.cancel(), [debouncedSearch]);
+  const usersPicker = useSearchPicker('persona-user-options', fetchUserOptions);
 
   return {
     id: `root/${PERSONA_USERS_FIELD}`,
@@ -108,11 +96,12 @@ export const usePersonaUsersField = (dataTestId: string): FieldProp => {
     type: FieldTypes.USER_TEAM_SELECT,
     props: {
       'data-testid': dataTestId,
-      filterOption: () => true,
+      entityLabel: t('label.user-plural'),
+      isLoading: usersPicker.isFetching,
       multiple: true,
-      onFocus: () => void fetchUsers(),
-      onSearchChange: (searchText: string) => debouncedSearch(searchText),
-      options,
+      onFocus: usersPicker.onFocus,
+      onSearchChange: usersPicker.onSearchChange,
+      options: usersPicker.options,
     },
   };
 };
