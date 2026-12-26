@@ -616,6 +616,35 @@ describe('getELKLayoutedElements grouped by architecture layer', () => {
   );
 
   it(
+    'keeps the columns when grouping comes back on before the ungrouped layout finishes',
+    async () => {
+      const group = (isGroupedByArchitectureLayer: boolean) =>
+        useLineageStore.setState({
+          activeLayer: [LineageLayer.ArchitectureLayer],
+          isGroupedByArchitectureLayer,
+        });
+      group(true);
+      await getELKLayoutedElements(nodes, edges);
+
+      group(false);
+      const ungrouped = getELKLayoutedElements(nodes, edges);
+      group(true);
+      // Reuses the first layout, so it never reaches ELK itself.
+      const regrouped = getELKLayoutedElements(nodes, edges);
+
+      await expect(ungrouped).rejects.toMatchObject({
+        name: 'LayoutCancelledError',
+      });
+      await regrouped;
+
+      expect(useLineageStore.getState().architectureLayerPartitions.size).toBe(
+        3
+      );
+    },
+    ELK_LAYOUT_TIMEOUT_MS
+  );
+
+  it(
     'does not group while the Architecture Layer overlay is off',
     async () => {
       useLineageStore.setState({

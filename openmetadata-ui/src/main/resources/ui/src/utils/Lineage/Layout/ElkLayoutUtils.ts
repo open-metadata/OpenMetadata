@@ -331,6 +331,9 @@ export const getELKLayoutedElements = async (
   try {
     let layouted = layoutCache.get(cacheKey);
     if (layouted) {
+      // A layout still running is for an older redraw; left alone, it would
+      // write its architecture-layer partitions over this one's.
+      (await loadElkLayout()).cancelRunning();
       // A worker answers in a later task; callers that unmount and remount
       // the canvas around a redraw rely on that, so a reused layout does too.
       await new Promise((resolve) => setTimeout(resolve, 0));

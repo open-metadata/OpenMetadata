@@ -104,16 +104,22 @@ class ELKLayout {
    * once instead of queueing behind work nobody will draw. Runs on its own
    * worker, so it never ends a `layoutGraph` call.
    */
+  /** Rejects the running `layoutLatestGraph` call and ends its worker. */
+  static cancelRunning() {
+    if (ELKLayout.cancelLatest) {
+      ELKLayout.cancelLatest();
+      ELKLayout.cancelLatest = undefined;
+      ELKLayout.latestElk?.terminateWorker();
+      ELKLayout.latestElk = undefined;
+    }
+  }
+
   static async layoutLatestGraph(
     nodes: ElkNode[],
     edges: ElkExtendedEdge[],
     layoutOptions?: LayoutOptions
   ) {
-    if (ELKLayout.cancelLatest) {
-      ELKLayout.cancelLatest();
-      ELKLayout.latestElk?.terminateWorker();
-      ELKLayout.latestElk = undefined;
-    }
+    ELKLayout.cancelRunning();
     ELKLayout.latestElk ??= new ELKGraph({ workerFactory: createElkWorker });
 
     let cancel = () => undefined as void;
