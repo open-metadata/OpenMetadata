@@ -210,15 +210,23 @@ public final class AlertJobs {
     Lock lock = LOCKS.get(alertId);
     lock.lock();
     try {
-      EventSubscription stored = AlertRows.readOrNull(alertId);
-      Optional<Trigger> restarted =
-          restarted(scheduler.getTrigger(triggerKey(alertId)), stored, now);
-      if (restarted.isPresent()) {
-        scheduler.rescheduleJob(triggerKey(alertId), restarted.get());
-        settleIfMoved(alertId, stored);
+      // A trigger written meanwhile has never fired, so it cannot turn behind: one that is not
+      // behind now needs no row, and an idle tick reads none.
+      if (EventSubscriptionScheduler.behind(scheduler.getTrigger(triggerKey(alertId)), now)) {
+        restartFromRow(alertId, now);
       }
     } finally {
       lock.unlock();
+    }
+  }
+
+  // The row first and the trigger after it, so a save landing in between is seen in the trigger.
+  private void restartFromRow(UUID alertId, long now) throws SchedulerException {
+    EventSubscription stored = AlertRows.readOrNull(alertId);
+    Optional<Trigger> restarted = restarted(scheduler.getTrigger(triggerKey(alertId)), stored, now);
+    if (restarted.isPresent()) {
+      scheduler.rescheduleJob(triggerKey(alertId), restarted.get());
+      settleIfMoved(alertId, stored);
     }
   }
 

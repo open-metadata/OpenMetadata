@@ -57,6 +57,9 @@ public abstract class AbstractEventConsumer implements Job {
   protected AlertLedger ledger;
   // Offsets of the events the last poll returned, in the same order.
   private List<Long> polledOffsets = List.of();
+  // The newest offset the tick read just before its read of events, which nothing then lay past. It
+  // answers that one read only: a consumer that reads again in the same tick reads the table.
+  private long newestBeforeRead = Long.MAX_VALUE;
   private TickStopSignal stopSignal;
   private boolean stoppedEarly;
   // Set while the reader has pointed the ledger past events no handler has finished.
@@ -145,7 +148,12 @@ public abstract class AbstractEventConsumer implements Job {
   }
 
   public ResultList<ChangeEvent> pollEvents(long offset, long batchSize) {
-    var records = Entity.getCollectionDAO().changeEventDAO().listWithOffset(batchSize, offset);
+    long newest = newestBeforeRead;
+    newestBeforeRead = Long.MAX_VALUE;
+    List<ChangeEventRecord> records =
+        offset < newest
+            ? Entity.getCollectionDAO().changeEventDAO().listWithOffset(batchSize, offset)
+            : List.of();
     CursorPlan cursorPlan =
         planCursor(offset, ledger.gapWaitSince(), records, System.currentTimeMillis());
     ledger.readUpTo(cursorPlan.offset(), cursorPlan.pendingGapSince());
@@ -267,6 +275,7 @@ public abstract class AbstractEventConsumer implements Job {
     this.stopSignal = TickStopSignal.startingNow(AlertingSettings.current());
     this.stoppedEarly = false;
     this.batchUnfinished = false;
+    this.newestBeforeRead = Long.MAX_VALUE;
   }
 
   /** Set when this tick should end after the event, or the batch, it is working on. */
@@ -277,6 +286,7 @@ public abstract class AbstractEventConsumer implements Job {
   private void readAndPublish(JobExecutionContext context) {
     int interruptedBefore = ledger.interruptedAttempts();
     long latestOffset = Entity.getCollectionDAO().changeEventDAO().getLatestOffset();
+    newestBeforeRead = latestOffset;
     AlertTelemetry.lag(latestOffset - ledger.position());
     if (latestOffset > ledger.position()) {
       ledger.noteOpening();
