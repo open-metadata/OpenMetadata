@@ -22,6 +22,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
@@ -32,6 +33,7 @@ import org.openmetadata.it.factories.PolicyTestFactory;
 import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.api.teams.CreateRole;
@@ -336,17 +338,23 @@ public class PermissionsResourceIT {
     assertFalse(permissions.isEmpty());
   }
 
+  private static Policy createGrant(
+      OpenMetadataClient client, TestNamespace ns, MetadataOperation operation) {
+    String name = ns.prefix(operation.value());
+    Rule grant = rule(operation.value(), Rule.Effect.ALLOW, operation);
+    return ns.trackRoot(
+        Entity.POLICY,
+        client.policies().create(new CreatePolicy().withName(name).withRules(List.of(grant))));
+  }
+
   @Test
-  void testGetPermissionsForMultiplePolicies() throws Exception {
+  @ExtendWith(TestNamespaceExtension.class)
+  void testGetPermissionsForMultiplePolicies(TestNamespace ns) throws Exception {
     OpenMetadataClient adminClient = SdkClients.adminClient();
-    TestNamespace ns = new TestNamespace("PermissionsResourceIT");
-
-    Policy dataConsumerPolicy = PolicyTestFactory.getDataConsumerPolicy(ns);
-    Policy dataStewardPolicy = PolicyTestFactory.getDataStewardPolicy(ns);
-
+    Policy query = createGrant(adminClient, ns, MetadataOperation.EXECUTE_SPARQL_QUERY);
+    Policy edit = createGrant(adminClient, ns, MetadataOperation.EDIT_DISPLAY_NAME);
     List<ResourcePermission> permissions =
-        getPermissionsForPolicies(
-            adminClient, List.of(dataConsumerPolicy.getId(), dataStewardPolicy.getId()));
+        getPermissionsForPolicies(adminClient, List.of(query.getId(), edit.getId()));
 
     Map<String, Map<MetadataOperation, Permission.Access>> byResource =
         permissions.stream()
