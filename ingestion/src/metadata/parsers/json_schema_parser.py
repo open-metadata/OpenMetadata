@@ -16,6 +16,7 @@ Utils module to parse the jsonschema
 import json
 import traceback
 from enum import Enum
+from typing import cast
 
 from pydantic import BaseModel
 
@@ -47,6 +48,7 @@ def _resolve_data_type(schema: dict) -> JsonSchemaDataTypes:
     ``type`` may be a list (e.g. ``["string", "null"]`` for a nullable
     field); the first non-null entry wins. Unrecognized types resolve to
     UNKNOWN instead of raising, so the field is kept rather than dropped.
+    See ADR:2026-12-26-json-schema-fields-are-kept-with-a-single-fallback-type.
     """
     if "type" not in schema and "properties" in schema:
         return JsonSchemaDataTypes.RECORD
@@ -68,6 +70,11 @@ def parse_json_schema(schema_text: str, cls: type[BaseModel] = FieldModel) -> li
     """
     try:
         json_schema_data = json.loads(schema_text)
+        if not isinstance(json_schema_data, dict):
+            # Boolean schemas (true/false) are valid JSON Schema; other
+            # non-object top levels are not, but keep both as one UNKNOWN
+            # field instead of dropping the whole schema.
+            return cast("list[FieldModel]", [cls(name="default", dataType=JsonSchemaDataTypes.UNKNOWN.name)])
         field_models = [
             cls(
                 name=json_schema_data.get("title", "default"),
@@ -149,7 +156,7 @@ def get_child_models(key, value, field_models, cls: type[BaseModel] = FieldModel
 def get_json_schema_array_fields(
     array_items,
     cls: type[BaseModel] = FieldModel,
-) -> tuple[str, list[FieldModel]] | None:
+) -> tuple[str, list[FieldModel] | None]:
     """
     Recursively convert the parsed array schema into required models
     """

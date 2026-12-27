@@ -300,3 +300,14 @@ class JsonSchemaParserTests(TestCase):
         self.assertEqual(children[2].dataTypeDisplay, "ARRAY<UNKNOWN>")
         self.assertEqual(children[3].dataType.name, "RECORD")
         self.assertEqual(children[3].children[0].name.root, "inner")
+
+    def test_top_level_non_dict_schemas_are_kept(self):
+        for schema_text in ("true", "false", '[{"type": "string"}]'):
+            parsed = parse_json_schema(schema_text)
+            self.assertEqual(len(parsed), 1)
+            self.assertEqual(parsed[0].name.root, "default")
+            self.assertEqual(parsed[0].dataType.name, "UNKNOWN")
+
+        parsed_column = parse_json_schema("true", Column)
+        self.assertEqual(parsed_column[0].name.root, "default")
+        self.assertEqual(parsed_column[0].dataType.name, "UNKNOWN")
