@@ -246,6 +246,25 @@ EXPECTED_COLUMN_VALUE = [
         customMetrics=None,
         profile=None,
     ),
+    Column(
+        name=ColumnName("Code__c"),
+        displayName="Code",
+        dataType=DataType.VARCHAR,
+        arrayDataType=None,
+        dataLength=10,
+        precision=None,
+        scale=None,
+        dataTypeDisplay="string",
+        description=None,
+        fullyQualifiedName=None,
+        tags=[],
+        constraint=Constraint.NOT_NULL_UNIQUE,
+        ordinalPosition=5,
+        jsonSchema=None,
+        children=None,
+        customMetrics=None,
+        profile=None,
+    ),
 ]
 
 from collections import OrderedDict  # noqa: E402
@@ -487,10 +506,20 @@ SALESFORCE_FIELDS = [
             ("writeRequiresMasterRead", False),
         ]
     ),
+    OrderedDict(
+        [
+            ("label", "Code"),
+            ("length", 10),
+            ("name", "Code__c"),
+            ("nillable", False),
+            ("type", "string"),
+            ("unique", True),
+        ]
+    ),
 ]
 
 
-EXPECTED_COLUMN_TYPE = ["VARCHAR", "VARCHAR", "VARCHAR", "UNKNOWN"]
+EXPECTED_COLUMN_TYPE = ["VARCHAR", "VARCHAR", "VARCHAR", "UNKNOWN", "VARCHAR"]
 
 
 class SalesforceUnitTest(TestCase):
