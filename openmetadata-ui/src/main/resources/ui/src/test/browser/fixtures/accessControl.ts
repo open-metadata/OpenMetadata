@@ -583,8 +583,14 @@ export const serveAccessControl = ({
             name: 'table',
             operations: [Operation.ViewAll, Operation.EditAll],
           },
+          { name: 'rdf', operations: [Operation.ExecuteSparqlQuery] },
+          {
+            name: 'agentStrategy',
+            operations: [Operation.ViewAll],
+            internal: true,
+          },
         ],
-        paging: { total: 2 },
+        paging: { total: 4 },
       })
     ),
     http.get('/api/v1/policies/functions', () =>
