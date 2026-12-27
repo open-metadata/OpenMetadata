@@ -16,8 +16,6 @@ package org.openmetadata.service.bench;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.util.RawValue;
-import com.google.common.base.Utf8;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
@@ -28,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.search.SearchIndexUtils;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.opensearch.OsUtils;
 import os.org.opensearch.client.json.JsonData;
@@ -35,7 +34,7 @@ import os.org.opensearch.client.json.jackson.JacksonJsonpMapper;
 
 /**
  * OpenSearch document preparation only, from already serialized table JSON to the queued payload.
- * Run with {@code mvn -pl openmetadata-service test -Dtest=BulkDocumentBenchmark}.
+ * The class name falls outside the service Surefire includes. Run on demand with {@code mvn -pl openmetadata-service test -Dtest=BulkDocumentBenchmark}.
  */
 @Tag("benchmark")
 class BulkDocumentBenchmark {
@@ -82,9 +81,10 @@ class BulkDocumentBenchmark {
         document = () -> parsed;
         batch[i] = OsUtils.toJsonData(json);
       } else {
-        bytes += Utf8.encodedLength(json);
+        final var measured = SearchIndexUtils.measureUtf8(json);
+        bytes += measured.bytes();
         document = () -> JsonUtils.getMapFromJson(json);
-        batch[i] = JsonData.of(new RawValue(json), mapper);
+        batch[i] = JsonData.of(measured.jsonValue(), mapper);
       }
       if (SearchRepository.buildBulkRelationshipDocumentUpdate(table, Entity.TABLE, document)
           != null) {

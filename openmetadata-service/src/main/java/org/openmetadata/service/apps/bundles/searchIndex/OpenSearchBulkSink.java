@@ -2,6 +2,7 @@ package org.openmetadata.service.apps.bundles.searchIndex;
 
 import static org.openmetadata.service.apps.bundles.searchIndex.BulkSink.RELATIONSHIP_REVISIONS_CONTEXT_KEY;
 import static org.openmetadata.service.apps.bundles.searchIndex.BulkSink.SCRIPTED_PARTIAL_UPDATES_CONTEXT_KEY;
+import static org.openmetadata.service.search.SearchIndexUtils.measureUtf8;
 import static org.openmetadata.service.workflows.searchIndex.ReindexingUtil.ENTITY_TYPE_KEY;
 import static org.openmetadata.service.workflows.searchIndex.ReindexingUtil.RECREATE_CONTEXT;
 import static org.openmetadata.service.workflows.searchIndex.ReindexingUtil.TARGET_INDEX_KEY;
@@ -9,8 +10,6 @@ import static org.openmetadata.service.workflows.searchIndex.ReindexingUtil.isSt
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.util.RawValue;
-import com.google.common.base.Utf8;
 import jakarta.json.stream.JsonGenerator;
 import java.io.StringWriter;
 import java.util.ArrayList;
@@ -54,6 +53,7 @@ import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.exception.SearchIndexException;
 import org.openmetadata.service.search.ReindexContext;
 import org.openmetadata.service.search.SearchIndexUtils;
+import org.openmetadata.service.search.SearchIndexUtils.Utf8Text;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.indexes.ColumnSearchIndex;
 import org.openmetadata.service.search.indexes.DocBuildContext;
@@ -532,22 +532,22 @@ public class OpenSearchBulkSink implements BulkSink {
                 EmbeddingTargets.of(indexName, reindexContext));
       }
 
-      long rawDocSize = Utf8.encodedLength(json);
-      long estimatedSize = rawDocSize + BULK_OPERATION_METADATA_OVERHEAD;
+      Utf8Text document = measureUtf8(json);
+      long estimatedSize = (long) document.bytes() + BULK_OPERATION_METADATA_OVERHEAD;
 
-      if (rawDocSize > 1024 * 1024) {
+      if (document.bytes() > 1024 * 1024) {
         LOG.warn(
             "Large indexed doc: entityType={}, docId={}, size={}MB",
             entityType,
             docId,
-            rawDocSize / (1024 * 1024));
+            document.bytes() / (1024 * 1024));
       }
 
       if (estimatedSize > maxPayloadSizeBytes) {
         long sizeLimit = maxPayloadSizeBytes - BULK_OPERATION_METADATA_OVERHEAD;
         json = SearchIndexUtils.stripLineageForSize(json, sizeLimit, docId, entityType);
-        rawDocSize = Utf8.encodedLength(json);
-        estimatedSize = rawDocSize + BULK_OPERATION_METADATA_OVERHEAD;
+        document = measureUtf8(json);
+        estimatedSize = (long) document.bytes() + BULK_OPERATION_METADATA_OVERHEAD;
       }
 
       if (scriptedPartialUpdates) {
@@ -567,10 +567,10 @@ public class OpenSearchBulkSink implements BulkSink {
         }
       }
 
-      final String indexableJson = json;
+      final Utf8Text indexable = document;
       SearchRepository.ScriptedPartialUpdate relationshipDocumentUpdate =
           SearchRepository.buildBulkRelationshipDocumentUpdate(
-              entity, entityType, () -> JsonUtils.getMapFromJson(indexableJson));
+              entity, entityType, () -> JsonUtils.getMapFromJson(indexable.text()));
       if (relationshipDocumentUpdate != null) {
         addScriptedPartialUpdate(
             indexName, docId, entityType, relationshipDocumentUpdate, json, tracker);
@@ -586,12 +586,12 @@ public class OpenSearchBulkSink implements BulkSink {
             "Document {} of type {} is too large for bulk ({} bytes), sending directly",
             docId,
             entityType,
-            rawDocSize);
+            document.bytes());
         totalSubmitted.incrementAndGet();
         if (tracker != null) {
           tracker.incrementPendingSink();
         }
-        indexDocumentDirectly(indexName, docId, json, entityType, tracker);
+        indexDocumentDirectly(indexName, docId, indexable, entityType, tracker);
         processSuccess.incrementAndGet();
         if (tracker != null) {
           tracker.recordProcess(StatsResult.SUCCESS);
@@ -601,8 +601,7 @@ public class OpenSearchBulkSink implements BulkSink {
 
       BulkOperation operation =
           BulkOperation.of(
-              op ->
-                  op.index(idx -> idx.index(indexName).id(docId).document(rawJson(indexableJson))));
+              op -> op.index(idx -> idx.index(indexName).id(docId).document(jsonData(indexable))));
       if (tracker != null) {
         tracker.incrementPendingSink();
       }
@@ -638,8 +637,8 @@ public class OpenSearchBulkSink implements BulkSink {
     }
   }
 
-  private static JsonData rawJson(String json) {
-    return JsonData.of(new RawValue(json), JACKSON_JSONP_MAPPER);
+  private static JsonData jsonData(Utf8Text document) {
+    return JsonData.of(document.jsonValue(), JACKSON_JSONP_MAPPER);
   }
 
   private void addScriptedPartialUpdate(
@@ -649,12 +648,13 @@ public class OpenSearchBulkSink implements BulkSink {
       SearchRepository.ScriptedPartialUpdate partialUpdate,
       String upsertDocument,
       StageStatsTracker tracker) {
-    String effectiveUpsertDocument = partialUpdate.scriptedUpsert() ? "{}" : upsertDocument;
+    final Utf8Text effectiveUpsertDocument =
+        measureUtf8(partialUpdate.scriptedUpsert() ? "{}" : upsertDocument);
     Map<String, Object> scriptParameters = partialUpdate.parametersForIndexing();
     long estimatedSize =
-        (long) Utf8.encodedLength(effectiveUpsertDocument)
-            + Utf8.encodedLength(JsonUtils.pojoToJson(scriptParameters))
-            + Utf8.encodedLength(partialUpdate.script())
+        (long) effectiveUpsertDocument.bytes()
+            + measureUtf8(JsonUtils.pojoToJson(scriptParameters)).bytes()
+            + measureUtf8(partialUpdate.script()).bytes()
             + BULK_OPERATION_METADATA_OVERHEAD;
     Map<String, JsonData> params = new HashMap<>();
     scriptParameters.forEach(
@@ -694,7 +694,7 @@ public class OpenSearchBulkSink implements BulkSink {
                             .id(docId)
                             .retryOnConflict(3)
                             .scriptedUpsert(partialUpdate.scriptedUpsert())
-                            .upsert(rawJson(effectiveUpsertDocument))
+                            .upsert(jsonData(effectiveUpsertDocument))
                             .script(
                                 Script.of(
                                     script ->
@@ -718,12 +718,12 @@ public class OpenSearchBulkSink implements BulkSink {
       String docId,
       String entityType,
       SearchRepository.ScriptedPartialUpdate partialUpdate,
-      String upsertDocument,
+      Utf8Text upsertDocument,
       Map<String, JsonData> params,
       StageStatsTracker tracker,
       long estimatedSize) {
     try {
-      final JsonData upsert = rawJson(upsertDocument);
+      final JsonData upsert = jsonData(upsertDocument);
       searchClient
           .getNewClient()
           .update(
@@ -802,11 +802,15 @@ public class OpenSearchBulkSink implements BulkSink {
   }
 
   private void indexDocumentDirectly(
-      String indexName, String docId, String json, String entityType, StageStatsTracker tracker) {
+      String indexName,
+      String docId,
+      Utf8Text document,
+      String entityType,
+      StageStatsTracker tracker) {
     try {
       searchClient
           .getNewClient()
-          .index(idx -> idx.index(indexName).id(docId).document(rawJson(json)));
+          .index(idx -> idx.index(indexName).id(docId).document(jsonData(document)));
       totalSuccess.incrementAndGet();
       updateStats();
       if (tracker != null) {
@@ -836,7 +840,7 @@ public class OpenSearchBulkSink implements BulkSink {
             null,
             String.format(
                 "Document too large for bulk (%d bytes); direct index failed: %s",
-                Utf8.encodedLength(json), e.getMessage()),
+                document.bytes(), e.getMessage()),
             IndexingFailureRecorder.FailureStage.SINK);
       }
     }
@@ -849,13 +853,13 @@ public class OpenSearchBulkSink implements BulkSink {
       StageStatsTracker tracker) {
     try {
       Object searchIndexDoc = Entity.buildSearchIndex(entityType, entity).buildSearchIndexDoc();
-      String json = JsonUtils.pojoToJson(searchIndexDoc);
+      final Utf8Text document = measureUtf8(JsonUtils.pojoToJson(searchIndexDoc));
       String docId = entity.getId().toString();
-      long estimatedSize = (long) Utf8.encodedLength(json) + BULK_OPERATION_METADATA_OVERHEAD;
+      long estimatedSize = (long) document.bytes() + BULK_OPERATION_METADATA_OVERHEAD;
 
       BulkOperation operation =
           BulkOperation.of(
-              op -> op.index(idx -> idx.index(indexName).id(docId).document(rawJson(json))));
+              op -> op.index(idx -> idx.index(indexName).id(docId).document(jsonData(document))));
 
       if (tracker != null) {
         tracker.incrementPendingSink();
@@ -965,14 +969,15 @@ public class OpenSearchBulkSink implements BulkSink {
       try {
         ColumnSearchIndex columnIndex = new ColumnSearchIndex(column, table, tablePolicyTags);
         Map<String, Object> searchIndexDoc = columnIndex.buildSearchIndexDoc();
-        String json = JsonUtils.pojoToJson(searchIndexDoc);
+        final Utf8Text document = measureUtf8(JsonUtils.pojoToJson(searchIndexDoc));
         String docId = searchIndexDoc.get("id").toString();
 
         BulkOperation operation =
             BulkOperation.of(
                 op ->
-                    op.index(idx -> idx.index(columnIndexName).id(docId).document(rawJson(json))));
-        long estimatedSize = (long) Utf8.encodedLength(json) + BULK_OPERATION_METADATA_OVERHEAD;
+                    op.index(
+                        idx -> idx.index(columnIndexName).id(docId).document(jsonData(document))));
+        long estimatedSize = (long) document.bytes() + BULK_OPERATION_METADATA_OVERHEAD;
         columnBulkProcessor.add(operation, docId, Entity.TABLE_COLUMN, null, estimatedSize);
       } catch (Exception e) {
         columnBuildFailed.incrementAndGet();
@@ -1321,7 +1326,7 @@ public class OpenSearchBulkSink implements BulkSink {
         JsonGenerator generator = JACKSON_JSONP_MAPPER.jsonProvider().createGenerator(writer);
         operation.serialize(generator, JACKSON_JSONP_MAPPER);
         generator.close();
-        return Utf8.encodedLength(writer.toString());
+        return measureUtf8(writer.toString()).bytes();
       } catch (Exception e) {
         LOG.warn("Failed to estimate bulk operation size, using default: {}", e.getMessage());
         return 1024;
