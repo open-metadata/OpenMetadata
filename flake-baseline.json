@@ -1,14 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-26T03:20:13Z",
+  "generatedAt": "2026-12-27T03:18:35Z",
   "window": 10,
   "threshold": 2,
   "runs": [
-    {
-      "runId": "49960493957",
-      "sourceSha": "3c3778d2633aec82c56c40b5f5c0d26895ef1fae",
-      "recordedAt": "2026-12-17T03:22:29Z"
-    },
     {
       "runId": "50210547825",
       "sourceSha": "5769fe57b756bec748378c106a04fd9d619ee595",
@@ -53,19 +48,14 @@
       "runId": "51884761712",
       "sourceSha": "98652e9b5b12c87fcdf67e82eee490190160b5c0",
       "recordedAt": "2026-12-26T03:20:13Z"
+    },
+    {
+      "runId": "52045188860",
+      "sourceSha": "64ec9810cf0da84e7445c5b7b886dcd4525d9482",
+      "recordedAt": "2026-12-27T03:18:35Z"
     }
   ],
   "entries": {
-    "Basic :: Pages/Lineage/LineageLargeResponse.spec.ts :: Lineage tab with a very large lineage response \u203a keeps the page responsive while it processes 52,550 edges": {
-      "observations": [
-        "49960493957"
-      ],
-      "project": "Basic",
-      "file": "Pages/Lineage/LineageLargeResponse.spec.ts",
-      "title": "Lineage tab with a very large lineage response \u203a keeps the page responsive while it processes 52,550 edges",
-      "lastSeenSha": "3c3778d2633aec82c56c40b5f5c0d26895ef1fae",
-      "hardFailure": true
-    },
     "GlobalSettings :: Features/Workflows/ChangeRequestReviewLifecycle.spec.ts :: Change request review lifecycle \u203a an edit that needs two approvals is published only after the second": {
       "observations": [
         "50432498991"
@@ -74,16 +64,6 @@
       "file": "Features/Workflows/ChangeRequestReviewLifecycle.spec.ts",
       "title": "Change request review lifecycle \u203a an edit that needs two approvals is published only after the second",
       "lastSeenSha": "e4f776a3e19203696058381e7f1e9069683df9f1",
-      "hardFailure": false
-    },
-    "Knowledge Graph :: Features/KnowledgeGraph.spec.ts :: Knowledge Graph \u203a hover reveals the exact predicate and clicking a canvas edge pins it": {
-      "observations": [
-        "49960493957"
-      ],
-      "project": "Knowledge Graph",
-      "file": "Features/KnowledgeGraph.spec.ts",
-      "title": "Knowledge Graph \u203a hover reveals the exact predicate and clicking a canvas edge pins it",
-      "lastSeenSha": "3c3778d2633aec82c56c40b5f5c0d26895ef1fae",
       "hardFailure": false
     },
     "chromium :: Features/ContextCenterDocument.spec.ts :: Context Center - Documents Page \u203a Folder pagination \u203a scrolling the bulk \"Move\" dropdown loads the next page and reveals the page-2 folder": {
@@ -98,12 +78,13 @@
     },
     "chromium :: Features/CuratedAssets.spec.ts :: Curated Assets Widget \u203a Complex nested groups": {
       "observations": [
-        "51884761712"
+        "51884761712",
+        "52045188860"
       ],
       "project": "chromium",
       "file": "Features/CuratedAssets.spec.ts",
       "title": "Curated Assets Widget \u203a Complex nested groups",
-      "lastSeenSha": "98652e9b5b12c87fcdf67e82eee490190160b5c0",
+      "lastSeenSha": "64ec9810cf0da84e7445c5b7b886dcd4525d9482",
       "hardFailure": false
     },
     "chromium :: Pages/CustomProperties.spec.ts :: Add update and delete custom properties for pipeline \u203a Create custom property and configure search for Pipeline": {
@@ -117,6 +98,8 @@
       "hardFailure": false
     }
   },
-  "stableIds": [],
+  "stableIds": [
+    "chromium :: Features/CuratedAssets.spec.ts :: Curated Assets Widget \u203a Complex nested groups"
+  ],
   "hardFailureStableIds": []
 }
