@@ -885,8 +885,14 @@ class Planner:
                 f"{len(selected)} of the {len(lane_its)} merge-queue ITs were selected"
             ] = set()
         if plan.full_suite:
+            engines = {
+                engine
+                for area in self.map["areas"]
+                if area["name"] in plan.full_suite_areas
+                for engine in area.get("engines", [])
+            }
             for relative in lane_its:
-                self._add_it(plan, relative, "full suite", set())
+                self._add_it(plan, relative, "full suite", engines)
         self._drop_unrunnable(plan)
         plan.commands = self._commands(plan)
         if scope == "focused":

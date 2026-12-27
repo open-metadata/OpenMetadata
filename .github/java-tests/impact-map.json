@@ -309,6 +309,7 @@
       "context": "platform",
       "itPackage": "platform.core",
       "fullSuite": true,
+      "engines": ["mysql-elasticsearch", "postgres-os-redis"],
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/Entity.java",
         "openmetadata-service/src/main/java/org/openmetadata/service/TypeRegistry.java",

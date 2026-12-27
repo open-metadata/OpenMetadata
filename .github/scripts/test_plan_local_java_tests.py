@@ -702,6 +702,12 @@ def test_core_framework_change_runs_the_full_suite() -> None:
 
     assert "area core" in plan.full_suite
     assert set(its(plan)) >= lane_its()
+    profiles = {
+        command.engine
+        for command in plan.commands
+        if "PermissionsResourceIT" in command.expected_classes
+    }
+    assert profiles == {"mysql-elasticsearch", "postgres-os-redis"}
 
 
 def test_a_file_no_area_owns_is_a_gap_that_runs_the_full_suite() -> None:
