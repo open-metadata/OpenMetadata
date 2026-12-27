@@ -1,5 +1,6 @@
 package org.openmetadata.service.apps.bundles.searchIndex;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -23,9 +24,12 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import es.co.elastic.clients.elasticsearch.ElasticsearchClient;
+import es.co.elastic.clients.elasticsearch.core.IndexRequest;
+import es.co.elastic.clients.elasticsearch.core.UpdateRequest;
 import es.co.elastic.clients.elasticsearch.core.bulk.BulkOperation;
 import es.co.elastic.clients.json.JsonData;
 import es.co.elastic.clients.json.jackson.JacksonJsonpMapper;
+import es.co.elastic.clients.util.ObjectBuilder;
 import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -38,6 +42,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -124,8 +129,13 @@ class ElasticSearchBulkSinkBehaviorTest {
     }
   }
 
-  @Test
-  void addEntityRecordsSuccessAndProcessStats() throws Exception {
+  private record TableWrite(
+      ElasticSearchBulkSink sink,
+      ElasticSearchBulkSink.CustomBulkProcessor processor,
+      StageStatsTracker tracker,
+      UUID entityId) {}
+
+  private TableWrite submitTable(long maxPayload, Map<String, Object> fields) throws Exception {
     EntityInterface<?> entity = mock(EntityInterface.class);
     StageStatsTracker tracker = mock(StageStatsTracker.class);
     UUID entityId = UUID.randomUUID();
@@ -134,12 +144,12 @@ class ElasticSearchBulkSinkBehaviorTest {
     try (MockedConstruction<ElasticSearchBulkSink.CustomBulkProcessor> processorConstruction =
             mockConstruction(ElasticSearchBulkSink.CustomBulkProcessor.class);
         MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
-      ElasticSearchBulkSink sink = new ElasticSearchBulkSink(searchRepository, 10, 2, 1000L);
+      ElasticSearchBulkSink sink = new ElasticSearchBulkSink(searchRepository, 10, 2, maxPayload);
       ElasticSearchBulkSink.CustomBulkProcessor processor =
           processorConstruction.constructed().getFirst();
 
       entityMock.when(Entity::getSearchRepository).thenReturn(searchRepository);
-      SearchIndex searchIndex = new StubSearchIndex(Map.of("東京🚀", new BigDecimal("1.2300")));
+      SearchIndex searchIndex = new StubSearchIndex(fields);
       entityMock.when(() -> Entity.getEntityTypeFromObject(entity)).thenReturn(ENTITY_TYPE);
       entityMock.when(() -> Entity.buildSearchIndex(ENTITY_TYPE, entity)).thenReturn(searchIndex);
 
@@ -167,27 +177,52 @@ class ElasticSearchBulkSinkBehaviorTest {
           false,
           Map.of());
 
-      final ArgumentCaptor<BulkOperation> operation = ArgumentCaptor.forClass(BulkOperation.class);
-      final ArgumentCaptor<Long> estimatedSize = ArgumentCaptor.forClass(Long.class);
-      verify(processor)
-          .add(
-              operation.capture(),
-              eq(entityId.toString()),
-              eq(ENTITY_TYPE),
-              eq(tracker),
-              estimatedSize.capture());
-      final JacksonJsonpMapper mapper = new JacksonJsonpMapper();
-      final ByteArrayOutputStream body = new ByteArrayOutputStream();
-      try (var generator = mapper.jsonProvider().createGenerator(body)) {
-        mapper.serialize(operation.getValue().index().document(), generator);
-      }
-      assertEquals("{\"東京🚀\":1.2300}", body.toString(StandardCharsets.UTF_8));
-      assertEquals(150L + body.size(), estimatedSize.getValue());
-      verify(tracker).incrementPendingSink();
-      verify(tracker).recordProcess(StatsResult.SUCCESS);
-      assertEquals(1, sink.getProcessStats().getSuccessRecords());
-      assertEquals(0, sink.getProcessStats().getFailedRecords());
+      return new TableWrite(sink, processor, tracker, entityId);
     }
+  }
+
+  private static byte[] serialize(Object request) {
+    final JacksonJsonpMapper mapper = new JacksonJsonpMapper();
+    final ByteArrayOutputStream body = new ByteArrayOutputStream();
+    try (var generator = mapper.jsonProvider().createGenerator(body)) {
+      mapper.serialize(request, generator);
+    }
+    return body.toByteArray();
+  }
+
+  @Test
+  void addEntityRecordsSuccessAndProcessStats() throws Exception {
+    final var write = submitTable(1000L, Map.of("東京🚀", new BigDecimal("1.2300")));
+    final ArgumentCaptor<BulkOperation> operation = ArgumentCaptor.captor();
+    final ArgumentCaptor<Long> estimatedSize = ArgumentCaptor.captor();
+    verify(write.processor())
+        .add(
+            operation.capture(),
+            eq(write.entityId().toString()),
+            eq(ENTITY_TYPE),
+            eq(write.tracker()),
+            estimatedSize.capture());
+    final byte[] body = serialize(operation.getValue().index().document());
+    assertArrayEquals("{\"東京🚀\":1.2300}".getBytes(StandardCharsets.UTF_8), body);
+    assertEquals(150L + body.length, estimatedSize.getValue());
+    verify(write.tracker()).incrementPendingSink();
+    verify(write.tracker()).recordProcess(StatsResult.SUCCESS);
+    assertEquals(1, write.sink().getProcessStats().getSuccessRecords());
+    assertEquals(0, write.sink().getProcessStats().getFailedRecords());
+  }
+
+  @Test
+  void oversizedTableIsIndexedDirectlyWithItsSerializedBody() throws Exception {
+    final var rawClient = mock(ElasticsearchClient.class);
+    when(searchClient.getNewClient()).thenReturn(rawClient);
+    final var write = submitTable(160L, Map.of("name", "東京🚀"));
+    final ArgumentCaptor<
+            Function<IndexRequest.Builder<JsonData>, ObjectBuilder<IndexRequest<JsonData>>>>
+        request = ArgumentCaptor.captor();
+    verify(rawClient).index(request.capture());
+    final var index = IndexRequest.of(request.getValue());
+    assertEquals(write.entityId().toString(), index.id());
+    assertArrayEquals("{\"name\":\"東京🚀\"}".getBytes(StandardCharsets.UTF_8), serialize(index));
   }
 
   @Test
@@ -387,7 +422,6 @@ class ElasticSearchBulkSinkBehaviorTest {
   }
 
   @Test
-  @SuppressWarnings({"rawtypes", "unchecked"})
   void oversizedScriptedUpdateIsSentDirectlyInsteadOfPoisoningTheBulkBatch() throws Exception {
     ElasticsearchClient rawClient = mock(ElasticsearchClient.class);
     StageStatsTracker tracker = mock(StageStatsTracker.class);
@@ -415,12 +449,19 @@ class ElasticSearchBulkSinkBehaviorTest {
           "suite-id",
           Entity.TEST_SUITE,
           partialUpdate,
-          "{\"name\":\"suite\"}",
+          "{\"東京🚀\":1.2300}",
           tracker);
 
       verify(processorConstruction.constructed().getFirst(), never())
           .add(any(), any(), any(), any(), anyLong());
-      verify(rawClient).update(any(java.util.function.Function.class), eq(JsonData.class));
+      final ArgumentCaptor<
+              Function<
+                  UpdateRequest.Builder<JsonData, Object>,
+                  ObjectBuilder<UpdateRequest<JsonData, Object>>>>
+          request = ArgumentCaptor.captor();
+      verify(rawClient).update(request.capture(), eq(JsonData.class));
+      final byte[] body = serialize(UpdateRequest.of(request.getValue()));
+      assertTrue(new String(body, StandardCharsets.UTF_8).contains("\"upsert\":{\"東京🚀\":1.2300}"));
       verify(tracker).incrementPendingSink();
       verify(tracker).recordSink(StatsResult.SUCCESS);
       assertEquals(1, sink.getStats().getTotalRecords());
