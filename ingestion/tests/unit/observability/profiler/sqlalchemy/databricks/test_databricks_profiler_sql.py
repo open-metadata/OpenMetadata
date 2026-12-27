@@ -12,11 +12,14 @@
 Validate the SQL the profiler emits against the real Databricks dialect.
 """
 
+from types import SimpleNamespace
+
 import pytest
 import sqlalchemy as sa
 from databricks.sqlalchemy import DatabricksDialect
 from sqlalchemy import quoted_name
 
+from metadata.generated.schema.entity.data.table import Column, DataType
 from metadata.profiler.interface.sqlalchemy.databricks.profiler_interface import (
     DatabricksProfilerInterface,
 )
@@ -66,6 +69,42 @@ def test_struct_children_are_quoted_individually(dialect):
     query = compile_select(dialect, table, nested)
 
     assert "SELECT `MySchema`.`MyTable`.`addr`.`city`" in query
+
+
+@pytest.mark.parametrize(
+    ("parent", "nested", "leaf", "expected"),
+    [
+        ("addr", "location", "city", "`addr`.`location`.`city`"),
+        ("addr", "location", "evil`; DROP TABLE x;--", "`addr`.`location`.`evil``; DROP TABLE x;--`"),
+        ("addr`", "location`", "city", "`addr```.`location```.`city`"),
+        ("a.b", "c.d", "e.f", "`a.b`.`c.d`.`e.f`"),
+    ],
+)
+def test_struct_field_names_compile_as_escaped_identifiers(dialect, parent, nested, leaf, expected):
+    table = sa.Table("MyTable", sa.MetaData(), sa.Column(parent, sa.JSON), schema="MySchema")
+    profiler = object.__new__(DatabricksProfilerInterface)
+    profiler._table = SimpleNamespace(__table__=table)
+    profiler.table_entity = SimpleNamespace(
+        columns=[
+            Column(
+                name=parent,
+                dataType=DataType.STRUCT,
+                children=[
+                    Column(
+                        name=nested,
+                        dataType=DataType.STRUCT,
+                        children=[Column(name=leaf, dataType=DataType.STRING)],
+                    )
+                ],
+            )
+        ]
+    )
+
+    for _ in range(2):
+        (column,) = profiler.get_columns()
+        query = str(sa.select(column).compile(dialect=dialect))
+
+        assert query == f"SELECT `MySchema`.`MyTable`.{expected} \nFROM `MySchema`.`MyTable`"
 
 
 def test_modulo_compiles_to_a_spark_function(dialect):

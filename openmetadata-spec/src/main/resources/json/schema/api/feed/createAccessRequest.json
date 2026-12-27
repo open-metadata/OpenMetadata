@@ -1,0 +1,19 @@
+{
+  "$id": "https://open-metadata.org/schema/api/feed/createAccessRequest.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CreateAccessRequest",
+  "description": "Asks the owners of something the caller can't open for access to it.",
+  "javaType": "org.openmetadata.schema.api.feed.CreateAccessRequest",
+  "type": "object",
+  "properties": {
+    "reason": {
+      "description": "Why the caller needs access.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 5000,
+      "pattern": "^[\\s\\S]*\\S[\\s\\S]*$"
+    }
+  },
+  "required": ["reason"],
+  "additionalProperties": false
+}

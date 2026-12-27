@@ -34,6 +34,7 @@ jest.mock('@openmetadata/ui-core-components', () => {
     selectedItems: { items: Array<{ id: string; label?: string }> };
     'data-testid'?: string;
     filterOption?: () => boolean;
+    isLoading?: boolean;
     onSearchChange?: (search: string) => void;
     onItemInserted?: (key: string | number) => void;
     onItemCleared?: (key: string | number) => void;
@@ -43,7 +44,9 @@ jest.mock('@openmetadata/ui-core-components', () => {
     capturedFilterOption = props.filterOption;
 
     return (
-      <div data-testid={props['data-testid'] ?? 'autocomplete'}>
+      <div
+        data-loading={String(Boolean(props.isLoading))}
+        data-testid={props['data-testid'] ?? 'autocomplete'}>
         {props.items.map((item) => (
           <button
             data-testid={`option-${item.id}`}
@@ -334,6 +337,41 @@ describe('ConditionBuilder — server-side tag search', () => {
     const lastCall = calls[calls.length - 1];
 
     expect(lastCall[0]).toBe('PII');
+  });
+
+  it('reports loading from the keystroke, before the search debounce fires', async () => {
+    const tagFieldDef = makeTagFieldDef({ supportsSearch: true });
+
+    await act(async () => {
+      render(
+        <ConditionBuilder
+          fieldDefinitions={[tagFieldDef]}
+          value={null}
+          onChange={onChange}
+        />
+      );
+    });
+    await selectTagsField();
+    await act(async () => {
+      jest.runAllTimers();
+    });
+    const picker = screen.getByTestId('condition-builder-row-0-value');
+
+    expect(picker).toHaveAttribute('data-loading', 'false');
+
+    act(() => {
+      capturedOnSearchChange?.('PII');
+    });
+
+    expect(tagFieldDef.fetchOptions).toHaveBeenCalledTimes(1);
+    expect(picker).toHaveAttribute('data-loading', 'true');
+
+    await act(async () => {
+      jest.runAllTimers();
+    });
+
+    expect(tagFieldDef.fetchOptions).toHaveBeenLastCalledWith('PII');
+    expect(picker).toHaveAttribute('data-loading', 'false');
   });
 
   it('does NOT pass onSearchChange for fields with supportsSearch=false', async () => {

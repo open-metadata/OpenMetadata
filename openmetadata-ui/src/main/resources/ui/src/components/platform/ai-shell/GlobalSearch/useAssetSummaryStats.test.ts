@@ -64,6 +64,8 @@ describe('useAssetSummaryStats', () => {
     expect(getLineagePagingData).toHaveBeenCalledWith({
       fqn: 'svc.db.schema.orders',
       type: EntityType.TABLE,
+      upstreamDepth: 1,
+      downstreamDepth: 1,
     });
     expect(getListTestCaseIncidentStatus).toHaveBeenCalledWith(
       expect.objectContaining({

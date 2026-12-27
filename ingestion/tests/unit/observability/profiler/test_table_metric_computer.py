@@ -38,6 +38,7 @@ from metadata.profiler.orm.functions.table_metric_computer import (
     PostgresTableMetricComputer,
     SAPHanaTableMetricComputer,
     TeradataTableMetricComputer,
+    TimescaleTableMetricComputer,
     TrinoTableMetricComputer,
     VerticaTableMetricComputer,
     table_metric_computer_factory,
@@ -1095,6 +1096,31 @@ class TestPostgresTableMetricComputer:
         computer = _build_computer(session, PostgresTableMetricComputer)
         with patch.object(BaseTableMetricComputer, "compute", return_value="fallback"):
             assert computer.compute() is result
+
+
+class TestTimescaleTableMetricComputer:
+    @pytest.mark.parametrize(
+        "schema_name, table_name, expected_fqn",
+        [
+            ("public", "events", '"public"."events"'),
+            ('sch"ema', "events", '"sch""ema"."events"'),
+            ("public", 'ta"ble', '"public"."ta""ble"'),
+            ('Mixed.Schema"Name', 'Table""%Name', '"Mixed.Schema""Name"."Table""""%Name"'),
+        ],
+    )
+    def test_approximate_metrics_quote_regclass_identifier(self, schema_name: str, table_name: str, expected_fqn: str):
+        session = _build_mock_session()
+        session.execute.return_value.first.side_effect = [(1,), Mock(row_count=7, size_bytes=100)]
+        computer = _build_computer(session, TimescaleTableMetricComputer)
+        computer._schema_name = schema_name
+        computer._table_name = table_name
+
+        result = computer.compute()
+
+        assert result is not None
+        assert result.rowCount == 7
+        assert result.sizeInBytes == 100
+        assert session.execute.call_args.args[1] == {"fqn": expected_fqn}
 
 
 class TestMSSQLTableMetricComputer:

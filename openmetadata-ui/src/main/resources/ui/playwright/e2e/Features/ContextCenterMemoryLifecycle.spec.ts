@@ -67,6 +67,16 @@ const isStatusPatchOf = (id: string) => (response: Response) =>
   response.request().method() === 'PATCH' &&
   new URL(response.url()).pathname === `${MEMORIES_API}/${id}`;
 
+const isListSearchFor = (query: string) => (response: Response) => {
+  const url = new URL(response.url());
+
+  return (
+    response.request().method() === 'GET' &&
+    url.pathname === MEMORIES_API &&
+    url.searchParams.get('q') === query
+  );
+};
+
 test.describe(
   'Context Center - Memory lifecycle',
   { tag: ['@Features', '@Governance'] },
@@ -377,49 +387,100 @@ test.describe(
         stage: 'Rejected',
       },
     ]) {
-      test(
-        `an admin ${verb} an unprocessed memory from its panel`,
-        migratedTo.split(
-          'src/pages/ContextCenterPage/ContextCenterMemoriesPage/ContextCenterMemoriesPage.lifecycle.browser.test.tsx',
-          'ContextMemoryLifecycleIT#anUnprocessedMemoryIsDecidedByTheVersionGuardedStatusPatch'
-        ),
-        async ({ browser, page }) => {
-          const { apiContext, afterAction } = await createNewPage(browser);
-          try {
-            const memory = await createPendingMemory(apiContext, kind);
-            await waitForMemoriesListed(apiContext, memory.title, [memory.id]);
+      test(`an admin ${verb} an unprocessed memory from its panel`, async ({
+        browser,
+        page,
+      }) => {
+        const { apiContext, afterAction } = await createNewPage(browser);
+        try {
+          const memory = await createPendingMemory(apiContext, kind);
+          await waitForMemoriesListed(apiContext, memory.title, [memory.id]);
 
-            await navigateToMemories(page);
-            const row = await searchAndGetMemoryRow(
-              page,
-              memory.title,
-              memory.id
-            );
-            await row.click();
-            const dialog = getMemoryDialog(page);
-            await expect(
-              dialog.getByTestId('memory-lifecycle-status')
-            ).toContainText('Unprocessed');
-            await expect(
-              dialog.getByTestId('memory-approve-btn')
-            ).toBeVisible();
-            await expect(dialog.getByTestId('memory-reject-btn')).toBeVisible();
+          await navigateToMemories(page);
+          const row = await searchAndGetMemoryRow(
+            page,
+            memory.title,
+            memory.id
+          );
+          await row.click();
+          const dialog = getMemoryDialog(page);
+          await expect(
+            dialog.getByTestId('memory-lifecycle-status')
+          ).toContainText('Unprocessed');
+          await expect(dialog.getByTestId('memory-approve-btn')).toBeVisible();
+          await expect(dialog.getByTestId('memory-reject-btn')).toBeVisible();
 
-            const decided = waitForResponseWithStatus(
-              page,
-              isStatusPatchOf(memory.id),
-              200
-            );
-            await clickIgnoringToasts(dialog.getByTestId(button));
-            await decided;
+          const decided = waitForResponseWithStatus(
+            page,
+            isStatusPatchOf(memory.id),
+            200
+          );
+          await clickIgnoringToasts(dialog.getByTestId(button));
+          await decided;
 
-            await expect(dialog).not.toBeVisible();
-            expect(await getMemoryStatus(apiContext, memory.id)).toBe(stage);
-          } finally {
-            await afterAction();
-          }
+          await expect(dialog).not.toBeVisible();
+          expect(await getMemoryStatus(apiContext, memory.id)).toBe(stage);
+        } finally {
+          await afterAction();
         }
-      );
+      });
     }
+
+    test('approving the pending memories listed approves the unprocessed ones and leaves a draft alone', async ({
+      browser,
+      page,
+    }) => {
+      const { apiContext, afterAction } = await createNewPage(browser);
+      try {
+        // A search term only these memories carry keeps other workers' memories out of the count.
+        const term = `cc_lifecycle_pending_${uuid()}`;
+        const first = await createPendingMemory(apiContext, 'pending_first', {
+          title: `${term} first`,
+        });
+        const second = await createPendingMemory(apiContext, 'pending_second', {
+          title: `${term} second`,
+        });
+        const draft = await createPendingMemory(apiContext, 'pending_draft', {
+          title: `${term} draft`,
+          entityStatus: 'Draft',
+        });
+        await waitForMemoriesListed(apiContext, term, [
+          first.id,
+          second.id,
+          draft.id,
+        ]);
+
+        await navigateToMemories(page);
+        const draftRow = await searchAndGetMemoryRow(page, term, draft.id);
+        await expect(
+          draftRow.getByTestId(`memory-status-${draft.id}`)
+        ).toContainText('Draft');
+        for (const memory of [first, second]) {
+          await expect(
+            page.getByTestId(`memory-status-${memory.id}`)
+          ).toContainText('Unprocessed');
+        }
+        const approvePending = page.getByTestId('approve-pending-memories-btn');
+        await expect(approvePending).toHaveText(/\b2 pending\b/);
+
+        const approvals = [first, second].map((memory) =>
+          waitForResponseWithStatus(page, isStatusPatchOf(memory.id), 200)
+        );
+        // The list refetches once every approval has settled, so a write to the draft has landed too.
+        const refreshed = waitForResponseWithStatus(
+          page,
+          isListSearchFor(term),
+          200
+        );
+        await clickIgnoringToasts(approvePending);
+        await Promise.all([...approvals, refreshed]);
+
+        expect(await getMemoryStatus(apiContext, first.id)).toBe('Approved');
+        expect(await getMemoryStatus(apiContext, second.id)).toBe('Approved');
+        expect(await getMemoryStatus(apiContext, draft.id)).toBe('Draft');
+      } finally {
+        await afterAction();
+      }
+    });
   }
 );

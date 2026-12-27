@@ -59,8 +59,27 @@ describe('resolveRenderer', () => {
     expect(resolve({ fileType: FileType.CSV })).toBe(PreviewRendererId.Csv);
   });
 
-  it('returns Unsupported for file types with no renderer yet', () => {
-    expect(resolve({ fileType: FileType.Document })).toBe(
+  it('maps a .docx file to the Word renderer', () => {
+    expect(
+      resolve({ fileType: FileType.Document, fileExtension: 'docx' })
+    ).toBe(PreviewRendererId.Word);
+  });
+
+  it.each(['json', '.YAML', 'sql', 'log'])(
+    'reads a %s file as text, though it is stored without a type',
+    (fileExtension) => {
+      expect(resolve({ fileType: FileType.Other, fileExtension })).toBe(
+        PreviewRendererId.Text
+      );
+    }
+  );
+
+  it.each([
+    [FileType.Document, 'doc'],
+    [FileType.Spreadsheet, 'xlsx'],
+    [FileType.Presentation, 'pptx'],
+  ])('returns Unsupported for a %s with extension %s', (fileType, ext) => {
+    expect(resolve({ fileType, fileExtension: ext })).toBe(
       PreviewRendererId.Unsupported
     );
   });

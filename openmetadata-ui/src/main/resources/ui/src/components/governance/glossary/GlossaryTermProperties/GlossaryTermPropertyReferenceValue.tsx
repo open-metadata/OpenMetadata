@@ -43,6 +43,8 @@ const GlossaryTermPropertyReferenceValue = ({
       references.map((reference) => [reference.id, getEntityName(reference)])
     )
   );
+  const [isSearching, setIsSearching] = useState(false);
+  // Bumped on focus and on every keystroke, so only the newest search may set options or end loading.
   const requestId = useRef(0);
   const ids = useMemo(
     () => toPropertyValues(property, value),
@@ -53,7 +55,7 @@ const GlossaryTermPropertyReferenceValue = ({
 
   const fetchOptions = useCallback(
     async (searchText = '') => {
-      const currentRequestId = ++requestId.current;
+      const currentRequestId = requestId.current;
       try {
         const found = await searchGlossaryPropertyReferences(
           entityTypes ?? [],
@@ -65,6 +67,10 @@ const GlossaryTermPropertyReferenceValue = ({
       } catch {
         if (currentRequestId === requestId.current) {
           setOptions([]);
+        }
+      } finally {
+        if (currentRequestId === requestId.current) {
+          setIsSearching(false);
         }
       }
     },
@@ -83,6 +89,21 @@ const GlossaryTermPropertyReferenceValue = ({
     },
     [debouncedSearch]
   );
+
+  const startSearch = () => {
+    requestId.current++;
+    setIsSearching(true);
+  };
+
+  const handleFocus = () => {
+    startSearch();
+    void fetchOptions();
+  };
+
+  const handleSearchChange = (text: string) => {
+    startSearch();
+    debouncedSearch(text);
+  };
 
   const selectedItems = useMemo(
     () => ids.map((id) => ({ id, label: labels[id] ?? id })),
@@ -105,21 +126,23 @@ const GlossaryTermPropertyReferenceValue = ({
   return (
     <Autocomplete
       data-testid={testId}
+      entityLabel={t('label.entity-plural')}
       filterOption={() => true}
       hint={errorMessage}
       isInvalid={Boolean(error)}
+      isLoading={isSearching}
       isRequired={isRequired}
       items={items}
       label={label}
       multiple={isMulti}
       placeholder={t('label.search-for-type', { type: t('label.entity') })}
       selectedItems={selectedItems}
-      onFocus={() => void fetchOptions()}
+      onFocus={handleFocus}
       onItemCleared={(key: Key) =>
         onChange(ids.filter((id) => id !== String(key)).join(', '))
       }
       onItemInserted={handleInsert}
-      onSearchChange={debouncedSearch}>
+      onSearchChange={handleSearchChange}>
       {(item) => (
         <Autocomplete.Item
           id={item.id}

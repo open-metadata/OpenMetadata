@@ -68,7 +68,6 @@ if (process.env.PLAYWRIGHT_IS_OSS) {
       await expect(page.getByTestId('ontology-explorer-header')).toContainText(
         'Ontology Explorer'
       );
-      await expect(page.getByTestId('beta-badge')).toBeVisible();
       await waitForGraphLoaded(page);
       await expect(page.getByTestId('ontology-explorer-stats')).toContainText(
         'Terms'

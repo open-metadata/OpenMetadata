@@ -12,6 +12,7 @@
  */
 
 import {
+  Alert,
   Badge,
   Box,
   Card,
@@ -23,6 +24,7 @@ import { FC, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getLandingIconColor } from '../../../../../../constants/LandingIcon.constants';
 import { PolicyEnforcement } from '../../../../../../generated/configuration/rbacPreferences';
+import { useIsAiMode } from '../../../../../../hooks/useAppMode';
 import {
   getRbacPreferences,
   PolicyEnforcementSurface,
@@ -114,6 +116,7 @@ const PolicyEnforcementSection: FC<PolicyEnforcementSectionProps> = ({
   className = 'tw:px-8 tw:pb-8',
 }) => {
   const { t } = useTranslation();
+  const isAiMode = useIsAiMode();
   const [enforcement, setEnforcement] = useState<PolicyEnforcement>();
   const [savingSurface, setSavingSurface] =
     useState<PolicyEnforcementSurface>();
@@ -173,6 +176,14 @@ const PolicyEnforcementSection: FC<PolicyEnforcementSectionProps> = ({
           })}
         </Typography>
       </Box>
+      {isAiMode && enforcement && !isEnabled('search') ? (
+        <Alert
+          data-testid="search-enforcement-off-warning"
+          title={t('message.search-enforcement-off')}
+          variant="warning">
+          {t('message.search-enforcement-off-description')}
+        </Alert>
+      ) : null}
       <Card
         className="tw:flex tw:flex-col tw:divide-y tw:divide-secondary"
         variant="muted">

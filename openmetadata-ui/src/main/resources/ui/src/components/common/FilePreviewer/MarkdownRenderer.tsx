@@ -11,39 +11,21 @@
  *  limitations under the License.
  */
 
-import { useEffect, useState } from 'react';
+import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import ReactMarkdown from 'react-markdown';
-import { getCustomMarkdownComponents } from '../MarkdownEditor/markdownComponents';
-import { MAX_PREVIEW_TEXT_CHARS } from './FilePreviewer.constants';
 import { PreviewRendererProps } from './FilePreviewer.types';
+import HtmlDocument from './HtmlDocument';
+import { readMarkdownFile } from './htmlDocument.utils';
+import { usePreviewText } from './usePreviewText';
 
 const MarkdownRenderer = ({ content }: PreviewRendererProps) => {
   const { t } = useTranslation();
-  const [text, setText] = useState('');
-  const [isTruncated, setIsTruncated] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    content.text().then((fullText) => {
-      if (!active) {
-        return;
-      }
-      const truncated = fullText.length > MAX_PREVIEW_TEXT_CHARS;
-      setText(truncated ? fullText.slice(0, MAX_PREVIEW_TEXT_CHARS) : fullText);
-      setIsTruncated(truncated);
-    });
-
-    return () => {
-      active = false;
-    };
-  }, [content]);
+  const { text, isTruncated } = usePreviewText(content);
+  const html = useMemo(() => readMarkdownFile(text), [text]);
 
   return (
-    <div className="prose tw:max-w-none tw:p-4" data-testid="markdown-preview">
-      <ReactMarkdown components={getCustomMarkdownComponents()}>
-        {text}
-      </ReactMarkdown>
+    <div className="tw:p-4" data-testid="markdown-preview">
+      <HtmlDocument html={html} variant="text" />
       {isTruncated && (
         <div className="tw:text-center tw:text-sm tw:text-secondary">
           {t('message.file-preview-text-truncated')}

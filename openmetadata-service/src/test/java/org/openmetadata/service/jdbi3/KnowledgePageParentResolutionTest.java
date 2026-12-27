@@ -3,6 +3,7 @@ package org.openmetadata.service.jdbi3;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
@@ -72,6 +73,10 @@ class KnowledgePageParentResolutionTest {
       entity
           .when(() -> Entity.getEntityReference(any(), eq(Include.NON_DELETED)))
           .thenAnswer(call -> call.getArgument(0) == null ? null : resolvedParent);
+      // A new page is put in its parent's domains, so the parent itself is read too.
+      entity
+          .when(() -> Entity.getEntity(eq(resolvedParent), anyString(), eq(Include.ALL)))
+          .thenReturn(article());
       repository.prepare(page, false);
     }
   }

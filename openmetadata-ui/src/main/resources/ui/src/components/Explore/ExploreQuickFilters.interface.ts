@@ -18,6 +18,7 @@ import { SearchIndex } from '../../enums/search.enum';
 import { AggregationRequest } from '../../generated/search/aggregationRequest';
 import { ExploreSearchIndex } from '../../interface/discovery/explore.interface';
 import { Aggregations, SearchResponse } from '../../interface/search.interface';
+import { SearchDropdownOption } from '../SearchDropdown/SearchDropdown.interface';
 import { ExploreQuickFilterField } from './ExplorePage.interface';
 
 /** Posts an independent filter's option aggregation and returns its buckets. */
@@ -46,6 +47,12 @@ export interface ExploreQuickFiltersProps {
   untitledDropdown?: boolean;
   // Draw a visible border around each filter trigger instead of the borderless look.
   bordered?: boolean;
+  // Draws each filter's button in place of the built-in one, given its label and
+  // what is picked in it. The filters then lie in the caller's own row.
+  renderTrigger?: (
+    label: string,
+    selected: SearchDropdownOption[]
+  ) => ReactNode;
   // Query the facet counts narrow to, for hosts outside Explore whose URL
   // carries no `search` param (e.g. the AI-mode global search).
   searchText?: string;

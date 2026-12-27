@@ -26,6 +26,7 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URI;
 import java.net.URLEncoder;
+import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
@@ -434,8 +435,19 @@ class AIContextFindOwnershipIT extends McpTestBase {
     return request;
   }
 
+  // The server can answer 401 before it reads the body and then drops the connection unannounced,
+  // so
+  // a request without a token does not leave a connection for the next one to reuse.
   private static HttpResponse<String> send(HttpRequest request) throws Exception {
-    return HTTP_CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
+    HttpResponse<String> response;
+    if (request.headers().firstValue("Authorization").isPresent()) {
+      response = HTTP_CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
+    } else {
+      try (HttpClient client = HttpClient.newHttpClient()) {
+        response = client.send(request, HttpResponse.BodyHandlers.ofString());
+      }
+    }
+    return response;
   }
 
   private interface Check {

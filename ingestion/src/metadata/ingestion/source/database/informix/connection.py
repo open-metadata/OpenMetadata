@@ -12,6 +12,7 @@
 Source connection handler
 """
 
+from contextlib import closing
 from urllib.parse import quote, quote_plus
 
 from sqlalchemy import event
@@ -64,6 +65,10 @@ _SSL_VERIFY_MODES = {SslMode.verify_ca, SslMode.verify_full}
 # plaintext.
 _SSL_UNVERIFIED_MODES = {SslMode.require, SslMode.allow, SslMode.prefer}
 
+# ADR:2026-12-23-informix-reads-wait-for-locked-rows
+_LOCK_WAIT_OPTION = "IFX_LOCK_MODE_WAIT"
+_DEFAULT_LOCK_WAIT_SECONDS = "30"
+
 
 def _ssl_params(connection: InformixConnectionConfig) -> dict[str, str]:
     """The driver's SSL properties for the configured sslMode.
@@ -115,22 +120,21 @@ def get_connection_url(connection: InformixConnectionConfig) -> str:
 
     params = {"INFORMIXSERVER": connection.serverName, **_ssl_params(connection)}
     params.update(get_connection_options_dict(connection) or {})
+    # JDBC property names are case-insensitive, so do not append a second value.
+    if not any(key.upper() == _LOCK_WAIT_OPTION and value for key, value in params.items()):
+        params[_LOCK_WAIT_OPTION] = _DEFAULT_LOCK_WAIT_SECONDS
     url += "?" + "&".join(f"{key}={quote_plus(str(value))}" for key, value in params.items() if value)
     return url
 
 
 def _use_committed_read(engine: Engine) -> None:
-    """Stop read-only connections holding locks for their whole lifetime.
-
-    We chose committed read instead of autocommit to prevent accidental writes
-    """
+    """Apply Committed Read without enabling autocommit."""
 
     @event.listens_for(engine, "connect")
     def _(dbapi_connection, _):
         try:
-            cursor = dbapi_connection.cursor()
-            cursor.execute("SET ISOLATION TO COMMITTED READ")
-            cursor.close()
+            with closing(dbapi_connection.cursor()) as cursor:
+                cursor.execute("SET ISOLATION TO COMMITTED READ")
         except Exception as exc:
             logger.warning("Could not set Committed Read; reads may hold locks until the connection closes: %s", exc)
 

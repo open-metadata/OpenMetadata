@@ -14,7 +14,7 @@ Entity Fetcher Strategy
 
 import traceback
 from abc import ABC, abstractmethod
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from datetime import datetime, timezone
 from typing import Any, cast
 
@@ -61,6 +61,9 @@ logger = profiler_logger()
 
 FIELDS = ["tableProfilerConfig", "columns", "customMetrics"]
 CONTAINER_FIELDS = ["dataModel", "tags"]
+
+# The callback tracks recovered tables and returns the fresh tables and recovered count.
+TableBatchFilter = Callable[[list[Table]], tuple[list[Table], int]]
 
 
 class RegexFilter(BaseModel):
@@ -146,6 +149,8 @@ class FetcherStrategy(ABC):
 class DatabaseFetcherStrategy(FetcherStrategy):
     """Database fetcher strategy"""
 
+    table_batch_filter: TableBatchFilter | None = None
+
     def __init__(
         self,
         config: OpenMetadataWorkflowConfig,
@@ -189,15 +194,14 @@ class DatabaseFetcherStrategy(FetcherStrategy):
             raise ValueError("serviceName must be provided in the source configuration")
 
         params = self._build_database_params()
-        databases = self.metadata.list_all_entities(
-            entity=Database,
-            params=params,
-        )
-
         count = 0
-        for database in databases:
-            count += 1
-            yield database
+        try:
+            for database in self.metadata.list_all_entities(entity=Database, params=params):
+                count += 1
+                yield database
+        except Exception:
+            self.progress.mark_inventory_incomplete(Table.__name__)
+            raise
 
         if count == 0:
             raise ValueError(
@@ -359,6 +363,7 @@ class DatabaseFetcherStrategy(FetcherStrategy):
 
     def fetch(self) -> Iterator[Either[ProfilerSourceAndEntity]]:
         """Fetch database entity"""
+        table_batch_filter = self.table_batch_filter
         run_started_at = datetime.now(timezone.utc)
         for database in self._get_database_entities():
             db_fqn = getattr(database.fullyQualifiedName, "root", None) or str(database.name.root)
@@ -376,7 +381,13 @@ class DatabaseFetcherStrategy(FetcherStrategy):
                 profiler_source.run_started_at = run_started_at
 
                 listing_started = True
-                for batch in self._batched(self._get_table_entities(database)):
+                for discovered_batch in self._batched(self._get_table_entities(database)):
+                    batch, recovered = (
+                        table_batch_filter(discovered_batch)
+                        if table_batch_filter is not None
+                        else (discovered_batch, 0)
+                    )
+                    observed += recovered
                     registered_batch = TABLE_BATCH_WINDOW.register(
                         [table.fullyQualifiedName.root for table in batch if table.fullyQualifiedName]
                     )
@@ -396,9 +407,7 @@ class DatabaseFetcherStrategy(FetcherStrategy):
             except Exception as exc:
                 if listing_started:
                     self.progress.mark_inventory_incomplete(Table.__name__)
-                    error = (
-                        f"Incomplete table discovery for database `{db_fqn}` after emitting {observed} tables: [{exc}]"
-                    )
+                    error = f"Incomplete table discovery for database `{db_fqn}` after discovering {observed} tables: [{exc}]"
                 else:
                     error = f"Error listing source and entities for database due to [{exc}]"
                 yield Either(

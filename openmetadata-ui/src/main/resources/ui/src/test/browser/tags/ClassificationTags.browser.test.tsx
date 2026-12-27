@@ -172,7 +172,7 @@ describe('Classification tags', suiteTimeout(150_000), () => {
       page.getByRole('option', { name: domain.displayName ?? domain.name })
     );
     // The autocomplete keeps its listbox open on a pick; close it first.
-    await userEvent.click(page.getByTestId('drawer-heading'));
+    await userEvent.click(page.getByTestId('form-heading'));
 
     await expect.element(page.getByRole('listbox')).not.toBeInTheDocument();
 

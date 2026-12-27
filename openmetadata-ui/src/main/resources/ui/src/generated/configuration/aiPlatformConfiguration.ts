@@ -44,6 +44,10 @@ export interface AIPlatformConfiguration {
      */
     port: number;
     /**
+     * Text limits for answers streamed into Slack.
+     */
+    slackStream?: SlackStreamConfiguration;
+    /**
      * Path to the TLS certificate for the AI Platform server
      */
     tlsCertPath?: string;
@@ -125,4 +129,22 @@ export interface PipelineTriageConfiguration {
      * Triage failed pipeline runs with the AI Platform soon after they fail.
      */
     enabled?: boolean;
+}
+
+/**
+ * Text limits for answers streamed into Slack.
+ *
+ * Text limits for an answer streamed into Slack.
+ */
+export interface SlackStreamConfiguration {
+    /**
+     * Characters of that total kept free for the status line sent when the stream ends on a
+     * timeout or error.
+     */
+    stopTextReserve?: number;
+    /**
+     * Most markdown characters one streamed Slack message may hold in total. Slack's own limit
+     * is 12,000.
+     */
+    textLimit?: number;
 }

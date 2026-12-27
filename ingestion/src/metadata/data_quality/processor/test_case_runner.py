@@ -30,6 +30,7 @@ from metadata.data_quality.runner.base_test_suite_source import BaseTestSuiteRun
 from metadata.data_quality.runner.core import DataTestsRunner
 from metadata.generated.schema.api.tests.createTestCase import CreateTestCaseRequest
 from metadata.generated.schema.entity.data.table import Table
+from metadata.generated.schema.entity.services.databaseService import DatabaseServiceType
 from metadata.generated.schema.entity.services.ingestionPipelines.status import (
     StackTraceError,
 )
@@ -50,6 +51,7 @@ from metadata.ingestion.api.step import Step  # noqa: TC001
 from metadata.ingestion.api.steps import Processor
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.ometa.utils import model_str
+from metadata.profiler.orm.converter.base import resolve_om_column
 from metadata.utils import entity_link
 from metadata.utils.entity_reference import require_entity_reference_id
 from metadata.utils.logger import test_suite_logger
@@ -352,9 +354,9 @@ class TestCaseRunner(Processor):
                 result.append(tc)
                 continue
             column_path = entity_link.get_column_name_or_none(tc.entityLink.root)
-            column, nested_depth = entity_link.resolve_column_path(table, column_path)
+            resolved = resolve_om_column(table, column_path)
 
-            if column is None:
+            if resolved is None:
                 table_fqn = model_str(table.fullyQualifiedName) if table.fullyQualifiedName else "unknown"
                 self.status.failed(
                     StackTraceError(
@@ -366,20 +368,24 @@ class TestCaseRunner(Processor):
                 )
                 continue
 
-            if nested_depth > 0:
-                # A nested path cannot be executed here: no validator resolves its column beyond
-                # the top-level SQLAlchemy ones. Fail it cleanly instead of crashing the filter.
+            nested_supported = table.serviceType in {
+                DatabaseServiceType.BigQuery,
+                DatabaseServiceType.Databricks,
+                DatabaseServiceType.UnityCatalog,
+                DatabaseServiceType.Athena,
+            }
+            if resolved.depth and (not nested_supported or resolved.nested_projection is None):
                 self.status.failed(
                     StackTraceError(
                         name="Incompatible Column for Test Case",
                         error=f"Test case {tc.name.root} of type {test_definition.name.root}"
-                        f" targets nested column {column_path}; running tests on nested"
-                        f" columns is not supported yet",
+                        f" targets nested column {column_path}; this nested path is not supported for {table.serviceType}",
                     )
                 )
                 continue
 
             # An empty supportedDataTypes declares no restriction: every column type is compatible.
+            column = resolved.column
             supported_data_types = test_definition.supportedDataTypes
             is_compatible = not supported_data_types or column.dataType in supported_data_types
 
