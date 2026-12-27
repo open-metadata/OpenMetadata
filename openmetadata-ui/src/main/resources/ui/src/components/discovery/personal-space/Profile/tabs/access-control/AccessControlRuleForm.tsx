@@ -28,7 +28,7 @@ import {
 import { AxiosError } from 'axios';
 import { debounce, uniq } from 'lodash';
 import { FC, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { type Key, useFilter } from 'react-aria-components';
+import { useFilter, type Key } from 'react-aria-components';
 import { UseFormReturn, useWatch } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import {
