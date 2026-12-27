@@ -26,9 +26,9 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
-import { debounce, startCase, uniq } from 'lodash';
+import { debounce, uniq } from 'lodash';
 import { FC, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Key } from 'react-aria-components';
+import { useFilter, type Key } from 'react-aria-components';
 import { UseFormReturn, useWatch } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import {
@@ -43,6 +43,7 @@ import {
   getPolicyResources,
   validateRuleCondition,
 } from '../../../../../../rest/rolesAPIV1';
+import { getEntityNameLabel } from '../../../../../../utils/EntityNameUtils';
 import { ALL_TYPE_RESOURCE_LIST } from '../../../../../../utils/PermissionsUtils';
 import { getErrorText } from '../../../../../../utils/StringUtils';
 import { showErrorToast } from '../../../../../../utils/ToastUtils';
@@ -101,14 +102,23 @@ const AccessControlRuleForm: FC<AccessControlRuleFormProps> = ({
     defaultValue: [],
   });
 
+  const { contains } = useFilter({ sensitivity: 'base' });
+
+  // The docs and the API name a resource by its id, such as `rdf`, so a search by id finds it too.
+  const matchesResource = useCallback(
+    (item: SelectItemType, filterText: string) =>
+      contains(item.label ?? '', filterText) || contains(item.id, filterText),
+    [contains]
+  );
+
   const resourceItems = useMemo<SelectItemType[]>(() => {
     const resources = policyResources.filter(
-      (r) => !ALL_TYPE_RESOURCE_LIST.includes(r.name || '')
+      (r) => !r.internal && !ALL_TYPE_RESOURCE_LIST.includes(r.name || '')
     );
     const allItem: SelectItemType = { id: 'All', label: t('label.all') };
     const childItems: SelectItemType[] = resources.map((r) => ({
       id: r.name ?? '',
-      label: startCase(r.name),
+      label: getEntityNameLabel(r.name),
     }));
 
     return [allItem, ...childItems];
@@ -148,7 +158,7 @@ const AccessControlRuleForm: FC<AccessControlRuleFormProps> = ({
     () =>
       selectedResources.map((r) => ({
         id: r,
-        label: r === 'All' ? t('label.all') : startCase(r),
+        label: r === 'All' ? t('label.all') : getEntityNameLabel(r),
       })),
     [selectedResources, t]
   );
@@ -343,6 +353,7 @@ const AccessControlRuleForm: FC<AccessControlRuleFormProps> = ({
               <Autocomplete
                 aria-label={t('label.resource-plural')}
                 data-testid="resources"
+                filterOption={matchesResource}
                 items={resourceItems}
                 maxVisibleItems={5}
                 placeholder={t('label.select-field', {

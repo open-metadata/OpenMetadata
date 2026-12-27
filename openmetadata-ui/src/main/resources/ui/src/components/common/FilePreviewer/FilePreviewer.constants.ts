@@ -15,3 +15,30 @@ export const MAX_PREVIEW_TEXT_CHARS = 100000;
 // ADR:2026-12-15-csv-previews-cap-at-500-rows-and-the-text-character-limit
 export const MAX_PREVIEW_CSV_ROWS = 500;
 export const MAX_PREVIEW_CSV_CELLS = 50000;
+/** Files that are plain text, whatever type they were stored with. */
+export const TEXT_EXTENSIONS = new Set([
+  'avsc',
+  'cfg',
+  'conf',
+  'css',
+  'ini',
+  'java',
+  'js',
+  'json',
+  'jsonl',
+  'log',
+  'ndjson',
+  'proto',
+  'py',
+  'r',
+  'scala',
+  'sh',
+  'sql',
+  'toml',
+  'ts',
+  'tsv',
+  'txt',
+  'xml',
+  'yaml',
+  'yml',
+]);
