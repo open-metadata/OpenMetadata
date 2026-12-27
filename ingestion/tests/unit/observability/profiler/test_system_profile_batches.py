@@ -599,23 +599,29 @@ def test_close_waits_for_futures_added_after_close_starts(base_table):
     assert disposals == [True]
 
 
-def test_process_deferred_system_returns_none_when_no_system_metrics(base_table):
+def test_process_deferred_system_raises_when_no_system_metrics(base_table):
     client = ProfileClient(base_table)
     record = make_record(client, list(events(1)), metrics=(RowCount,))
     runner = record.profiler_source.get_profiler_runner(base_table, None)
     try:
-        assert runner.process_deferred_system() is None
+        with pytest.raises(RuntimeError, match="No system metric available for deferred scan"):
+            runner.process_deferred_system()
     finally:
         runner.close()
 
 
-def test_prior_ordinary_failure_does_not_mask_incomplete_deferred_scan(base_table):
+def test_unrelated_failures_do_not_mask_incomplete_deferred_scan(base_table):
     client = ProfileClient(base_table)
     record = make_record(client, list(events(1)), metrics=(System,))
     runner = record.profiler_source.get_profiler_runner(base_table, None)
     try:
         runner.profiler_interface.status.failed_profiler("ordinary column metric failed")
-        runner.profiler_interface.get_all_metrics = lambda _metrics: {}
+
+        def incomplete_with_late_worker_failure(_metrics):
+            runner.profiler_interface.status.failed_profiler("late failure from earlier worker")
+            return {}
+
+        runner.profiler_interface.get_all_metrics = incomplete_with_late_worker_failure
         with pytest.raises(RuntimeError, match="Deferred system scan did not complete"):
             runner.process_deferred_system()
     finally:

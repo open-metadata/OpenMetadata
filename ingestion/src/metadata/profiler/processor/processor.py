@@ -52,7 +52,8 @@ logger = profiler_logger()
 
 # Each database source owns a connection configuration and a temporary file.
 MAX_DEFERRED_SOURCES = 50
-# Bound in-memory FQN tracking per spool file so unreadable-file errors name affected tables without unbounded memory.
+# Per-source deferred scans track at most 1000 table FQNs for failure attribution;
+# scans beyond that are reported only as an aggregate count (ADR:2026-12-23-stage-system-profiles-per-scan).
 MAX_TRACKED_DEFERRED_FQNS = 1000
 
 

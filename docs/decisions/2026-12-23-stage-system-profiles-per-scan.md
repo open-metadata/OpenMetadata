@@ -1,7 +1,7 @@
 # Publish system profiles atomically from zero-based batches
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-23 (initial) · v2 2026-12-23 (scan expiry) · v3 2026-12-23 (deferred scans)
+- **Revisions:** v1 2026-12-23 (initial) · v2 2026-12-23 (scan expiry) · v3 2026-12-23 (deferred scans) · v4 2026-12-26 (deferred FQN tracking cap)
 - **Deciders:** PR #41647
 - **Guard:** TableResourceIT.systemProfile_batchesPublishOnlyCompleteScans, OrphanedTimeSeriesCleanupIT, test_system_profile_batches.py
 - **Related:** #41601, #41647, #36374
@@ -57,6 +57,8 @@ file, so this limit bounds file descriptors and retained connection configuratio
 allowing ordinary profiling to continue across databases. It does not limit tables per
 file. At the limit or end of input, wait for a worker. If the file cannot be created or
 written, wait and run the scan inline. A permanently blocked worker can delay completion.
-Temporary files are local to one run. Report corrupt snapshots individually and report
-affected tables (plus any remaining count past the bounded FQN tracker) if an entire file
-becomes unreadable. Replay affected tables in a new run.
+Temporary files are local to one run. Per-source deferred system scans track at most 1000
+table FQNs (`MAX_TRACKED_DEFERRED_FQNS`) for failure attribution; scans beyond that are
+reported only as an aggregate count. Report corrupt snapshots individually and report
+affected tables (plus any remaining count past the 1000-FQN cap) if an entire file becomes
+unreadable. Replay affected tables in a new run.

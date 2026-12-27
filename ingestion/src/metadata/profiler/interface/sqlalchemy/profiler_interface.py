@@ -70,6 +70,15 @@ from metadata.utils.logger import profiler_interface_registry_logger
 logger = profiler_interface_registry_logger()
 thread_local = threading.local()
 
+
+class _StagingRunState(threading.Event):
+    """Per-call stop signal that tracks whether this call recorded a system failure."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.system_failure_recorded = False
+
+
 OVERFLOW_ERROR_CODES = {
     "snowflake": {100046, 100058},
 }
@@ -496,6 +505,8 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
                     )
                     logger.error(error)
                     self.status.failed_profiler(error, traceback.format_exc())
+                    if metric_func.metric_type == MetricTypes.System and isinstance(stop, _StagingRunState):
+                        stop.system_failure_recorded = True
                     break
                 finally:
                     # Force garbage collection to help with memory management
@@ -548,7 +559,8 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
         if self.stage_system_profiles:
             # A blocked upload must not monopolize the only worker ahead of ordinary metrics.
             metrics.sort(key=lambda metric: metric.metric_type == MetricTypes.System)
-        stop_staging = threading.Event()
+        stop_staging = _StagingRunState()
+        self.system_failure_recorded = False
         pool = concurrent.futures.ThreadPoolExecutor(max_workers=thread_count)
         futures = {}
         try:
@@ -575,6 +587,7 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
                             f"System profile staging timed out after {self.timeout_seconds} seconds",
                             traceback.format_exc(),
                         )
+                        stop_staging.system_failure_recorded = True
                         continue
                     raise concurrent.futures.TimeoutError(
                         f"{requested_type.value} metric timed out after {self.timeout_seconds} seconds"
@@ -585,9 +598,11 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
                     stop_staging.set()
                     system_failed = True
                     self.status.failed_profiler(f"System profile worker failed: {exc}", traceback.format_exc())
+                    stop_staging.system_failure_recorded = True
         finally:
             # An ordinary metric can fail while another worker is using a live cursor or uploading.
             stop_staging.set()
+            self.system_failure_recorded = stop_staging.system_failure_recorded
             staging = self.stage_system_profiles and MetricTypes.System in futures.values()
             pool.shutdown(wait=not staging, cancel_futures=True)
             with self._staging_lock:

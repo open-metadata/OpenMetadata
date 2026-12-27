@@ -91,6 +91,7 @@ class ProfilerInterface(Root, ABC):
         """Required attribute for the interface"""
         self.pending_staging: list[Future] = []
         self._staging_lock = threading.Lock()
+        self.system_failure_recorded: bool = False
         self._thread_count = thread_count
         self.table_entity = entity
         self.ometa_client = ometa_client
