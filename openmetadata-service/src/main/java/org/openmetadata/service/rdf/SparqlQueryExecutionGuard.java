@@ -14,47 +14,26 @@
 package org.openmetadata.service.rdf;
 
 import java.util.Objects;
-import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.concurrent.FutureTask;
-import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
-/** Bounded admission and runtime guard for user-authored SPARQL. */
+/** Runtime deadline and cancellation guard for SPARQL queries. */
 public final class SparqlQueryExecutionGuard {
-  private static final int GLOBAL_CONCURRENCY = 8;
-  private static final int PRINCIPAL_CONCURRENCY = 2;
-  private static final int PRINCIPAL_STRIPES = 64;
   private static final ExecutorService EXECUTOR =
       Executors.newThreadPerTaskExecutor(
           Thread.ofVirtual().name("sparql-user-query-", 0).factory());
   private static final SparqlQueryExecutionGuard INSTANCE =
-      new SparqlQueryExecutionGuard(
-          GLOBAL_CONCURRENCY,
-          PRINCIPAL_CONCURRENCY,
-          PRINCIPAL_STRIPES,
-          SparqlQueryLimits.TIMEOUT_MILLIS,
-          EXECUTOR);
+      new SparqlQueryExecutionGuard(SparqlQueryLimits.TIMEOUT_MILLIS, EXECUTOR);
 
-  private final Semaphore globalPermits;
-  private final Semaphore[] principalPermits;
   private final long timeoutMillis;
   private final ExecutorService executor;
 
-  SparqlQueryExecutionGuard(
-      final int globalConcurrency,
-      final int principalConcurrency,
-      final int principalStripes,
-      final long timeoutMillis,
-      final ExecutorService executor) {
-    globalPermits = new Semaphore(globalConcurrency);
-    principalPermits = createStripes(principalConcurrency, principalStripes);
+  SparqlQueryExecutionGuard(final long timeoutMillis, final ExecutorService executor) {
     this.timeoutMillis = timeoutMillis;
     this.executor = Objects.requireNonNull(executor);
   }
@@ -64,50 +43,9 @@ public final class SparqlQueryExecutionGuard {
   }
 
   public <T> T execute(final String principal, final Supplier<T> query) {
-    final Semaphore principalPermit = permitFor(principal);
-    acquire(principalPermit);
-    final Future<T> future = submit(query, principalPermit);
+    Objects.requireNonNull(principal);
+    final Future<T> future = executor.submit(query::get);
     return await(future);
-  }
-
-  private <T> Future<T> submit(final Supplier<T> query, final Semaphore principalPermit) {
-    final var state = new AtomicReference<>(AdmissionState.QUEUED);
-    final FutureTask<T> task =
-        new FutureTask<>(() -> executeAndRelease(query, principalPermit, state)) {
-          @Override
-          protected void done() {
-            if (state.compareAndSet(AdmissionState.QUEUED, AdmissionState.RELEASED)) {
-              release(principalPermit);
-            }
-          }
-        };
-    try {
-      executor.execute(task);
-      return task;
-    } catch (final RuntimeException exception) {
-      task.cancel(false);
-      throw exception;
-    }
-  }
-
-  private <T> T executeAndRelease(
-      final Supplier<T> query,
-      final Semaphore principalPermit,
-      final AtomicReference<AdmissionState> state) {
-    if (!state.compareAndSet(AdmissionState.QUEUED, AdmissionState.RUNNING)) {
-      throw new CancellationException();
-    }
-    try {
-      return query.get();
-    } finally {
-      state.set(AdmissionState.RELEASED);
-      release(principalPermit);
-    }
-  }
-
-  private void release(final Semaphore principalPermit) {
-    principalPermit.release();
-    globalPermits.release();
   }
 
   private <T> T await(final Future<T> future) {
@@ -123,30 +61,6 @@ public final class SparqlQueryExecutionGuard {
     } catch (final ExecutionException exception) {
       throw propagate(exception);
     }
-  }
-
-  private void acquire(final Semaphore principalPermit) {
-    if (!globalPermits.tryAcquire()) {
-      throw new QueryCapacityException("SPARQL server concurrency limit reached");
-    }
-    if (!principalPermit.tryAcquire()) {
-      globalPermits.release();
-      throw new QueryCapacityException("SPARQL principal concurrency limit reached");
-    }
-  }
-
-  private Semaphore permitFor(final String principal) {
-    final int index =
-        Math.floorMod(Objects.requireNonNull(principal).hashCode(), principalPermits.length);
-    return principalPermits[index];
-  }
-
-  private static Semaphore[] createStripes(final int concurrency, final int stripeCount) {
-    final Semaphore[] stripes = new Semaphore[stripeCount];
-    for (int index = 0; index < stripeCount; index++) {
-      stripes[index] = new Semaphore(concurrency);
-    }
-    return stripes;
   }
 
   /**
@@ -167,12 +81,6 @@ public final class SparqlQueryExecutionGuard {
       return runtimeException;
     }
     return new IllegalStateException("SPARQL query execution failed", cause);
-  }
-
-  private enum AdmissionState {
-    QUEUED,
-    RUNNING,
-    RELEASED
   }
 
   public static final class QueryCapacityException extends RuntimeException {
