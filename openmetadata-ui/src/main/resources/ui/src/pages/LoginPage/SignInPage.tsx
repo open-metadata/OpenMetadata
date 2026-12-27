@@ -277,7 +277,9 @@ const SignInPage = () => {
               <BrandImage isMonoGram height={50} width={50} />
               {/* The negative margin gives the heading the card's full width, so it
                   stays on one line wherever it fits and wraps instead of being
-                  clipped by the card when it does not (e.g. Russian). */}
+                  clipped by the card when it does not (e.g. Russian). It must
+                  equal Card.Content's horizontal padding (p-10): a smaller
+                  margin such as -mx-4 also wraps de-de, fr-fr, pt-br and sv-se. */}
               <Typography
                 as="h1"
                 className="tw:-mx-10 tw:text-balance tw:text-center"
