@@ -32,6 +32,7 @@ import org.quartz.JobBuilder;
 import org.quartz.JobDetail;
 import org.quartz.JobExecutionContext;
 import org.quartz.JobKey;
+import org.quartz.ObjectAlreadyExistsException;
 import org.quartz.Scheduler;
 import org.quartz.SchedulerException;
 import org.quartz.Trigger;
@@ -57,6 +58,8 @@ import org.quartz.TriggerKey;
 public final class AlertJobs {
   public static final String JOB_GROUP = "OMAlertJobGroup";
   public static final String TRIGGER_GROUP = "OMAlertJobGroup";
+  // Apart from the timetable, which the reconciler reads by its own key.
+  static final String WAKE_GROUP = "OMAlertWakeGroup";
   private static final int PRINTABLE_LENGTH = 64;
 
   // Bounded by construction rather than a per-id map that grows with the catalog.
@@ -143,9 +146,70 @@ public final class AlertJobs {
         : Optional.empty();
   }
 
-  /** Runs a tick that stopped for its time budget again at once, from the scheduler that ran it. */
+  /**
+   * Runs a tick that stopped for its time budget again at once, from the scheduler that ran it,
+   * through the alert's one wake trigger: budget stops and wakes asked for meanwhile share it, so
+   * a run of stops leaves one trigger behind, not one per stop. A job that names no alert, which
+   * has no wake trigger, gets a one-off trigger of its own.
+   */
   public static void runAgainNow(JobExecutionContext tick) throws SchedulerException {
-    tick.getScheduler().triggerJob(tick.getJobDetail().getKey());
+    Optional<UUID> alertId = alertOf(tick);
+    if (alertId.isPresent()) {
+      wake(tick.getScheduler(), alertId.get());
+    } else {
+      tick.getScheduler().triggerJob(tick.getJobDetail().getKey());
+    }
+  }
+
+  /**
+   * Runs the alert's job once more, soon, through the alert's one wake trigger, so a cluster holds
+   * at most one wake per alert however many servers ask. A wake still waiting to fire covers the
+   * request: the tick it starts has not read yet. A wake that has fired belongs to a tick that may
+   * have read already, so it is written again and fires once that tick ends; so is a wake that
+   * cannot fire. Quartz keeps a fired trigger written again during its tick
+   * (ADR:2026-12-27-the-workflow-alert-wakes-on-insert).
+   */
+  static void wake(Scheduler scheduler, UUID alertId) throws SchedulerException {
+    if (!wakeCovers(scheduler, alertId)) {
+      writeWake(scheduler, alertId, storedJobKey(scheduler, alertId));
+    }
+  }
+
+  private static boolean wakeCovers(Scheduler scheduler, UUID alertId) throws SchedulerException {
+    Trigger stored = scheduler.getTrigger(wakeKey(alertId));
+    return stored != null && stored.getNextFireTime() != null && isWaiting(scheduler, alertId);
+  }
+
+  // The wake keeps the alert's canonical name but names the job by the key it is stored under:
+  // a case-insensitive store reads a case variant of the id as the alert's job, and Quartz
+  // rewrites a trigger only with one for that job's own key.
+  private static void writeWake(Scheduler scheduler, UUID alertId, JobKey job)
+      throws SchedulerException {
+    Trigger wake =
+        TriggerBuilder.newTrigger().withIdentity(wakeKey(alertId)).forJob(job).startNow().build();
+    if (scheduler.rescheduleJob(wakeKey(alertId), wake) == null) {
+      scheduleUnlessAPeerDid(scheduler, wake);
+    }
+  }
+
+  private static JobKey storedJobKey(Scheduler scheduler, UUID alertId) throws SchedulerException {
+    return new AlertJobView(scheduler).job(alertId).map(JobDetail::getKey).orElse(jobKey(alertId));
+  }
+
+  // Waiting to fire, or held behind the alert's running tick. A wake whose job Quartz could not
+  // load is left in ERROR with its fire time still set and never fires, so it is written again.
+  private static boolean isWaiting(Scheduler scheduler, UUID alertId) throws SchedulerException {
+    Trigger.TriggerState state = scheduler.getTriggerState(wakeKey(alertId));
+    return state == Trigger.TriggerState.NORMAL || state == Trigger.TriggerState.BLOCKED;
+  }
+
+  private static void scheduleUnlessAPeerDid(Scheduler scheduler, Trigger wake)
+      throws SchedulerException {
+    try {
+      scheduler.scheduleJob(wake);
+    } catch (ObjectAlreadyExistsException peerWokeIt) {
+      LOG.debug("Alert wake {} was written by another server", wake.getKey(), peerWokeIt);
+    }
   }
 
   static AlertJobView view() {
@@ -158,6 +222,10 @@ public final class AlertJobs {
 
   static TriggerKey triggerKey(UUID alertId) {
     return new TriggerKey(alertId.toString(), TRIGGER_GROUP);
+  }
+
+  static TriggerKey wakeKey(UUID alertId) {
+    return new TriggerKey(alertId.toString(), WAKE_GROUP);
   }
 
   // UUID.fromString also reads forms such as "1-2-3-4-5" or upper case, which are other keys.
@@ -286,6 +354,7 @@ public final class AlertJobs {
    */
   private void remove(UUID alertId) throws SchedulerException {
     scheduler.unscheduleJob(triggerKey(alertId));
+    scheduler.unscheduleJob(wakeKey(alertId));
     try {
       scheduler.deleteJob(jobKey(alertId));
     } catch (SchedulerException lostRace) {

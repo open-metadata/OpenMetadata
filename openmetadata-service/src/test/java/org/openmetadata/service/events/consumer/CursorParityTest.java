@@ -33,6 +33,7 @@ import java.util.NavigableMap;
 import java.util.Objects;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.function.IntSupplier;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.events.AlertGapWait;
 import org.openmetadata.schema.entity.events.EventSubscription;
@@ -43,6 +44,7 @@ import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.events.consumer.ledger.AlertLedger;
 import org.openmetadata.service.events.consumer.ledger.LedgerKeys;
+import org.openmetadata.service.events.consumer.schedule.RecordingAlertWakes;
 import org.openmetadata.service.jdbi3.AccessControlDAOs.ChangeEventDAO;
 import org.openmetadata.service.jdbi3.AccessControlDAOs.ChangeEventDAO.ChangeEventRecord;
 import org.openmetadata.service.jdbi3.AccessControlDAOs.ChangeEventDAO.ChangeEventSize;
@@ -57,11 +59,14 @@ import org.openmetadata.service.util.DIContainer;
  */
 class CursorParityTest {
   private static final long SMALL = 100L;
+  private static final String WORKFLOW_ALERT = "WorkflowEventConsumer";
   private static final long OVER_HALF_THE_BUDGET = ChangeEventDAO.MAX_BYTES_PER_READ / 2 + 1;
 
   private final NavigableMap<Long, Long> changeEventBytes = new TreeMap<>();
   private final Map<String, String> alertRows = new HashMap<>();
   private final List<Integer> eventReadsPerTick = new ArrayList<>();
+  private final List<Integer> followUpsPerTick = new ArrayList<>();
+  private IntSupplier followUpsRequested = () -> 0;
   private final EventSubscription alert =
       new EventSubscription().withId(UUID.randomUUID()).withName("parity").withBatchSize(100);
 
@@ -103,6 +108,50 @@ class CursorParityTest {
     assertEquals(List.of(1, 1, 0), eventReadsPerTick, "only the tick at the newest reads none");
   }
 
+  // An alert woken on insert gets no insert for events already committed behind its position, so
+  // it asks for its own next tick rather than waiting for its fallback poll.
+  @Test
+  void aWokenAlertLeftBehindByItsBatchAsksForTheNextTickAtOnce() {
+    events(1, 101, SMALL);
+    position(0L);
+
+    try (RecordingAlertWakes wakes = RecordingAlertWakes.install()) {
+      followUpsRequested = wakes::requested;
+      alert.withName(WORKFLOW_ALERT);
+      assertEquals(List.of(100L, 101L, 101L), positionsAfterTicks(3));
+    }
+
+    assertEquals(List.of(1, 0, 0), followUpsPerTick, "only the tick left behind asks again");
+  }
+
+  @Test
+  void aWokenAlertHeldAtAGapAsksForTheNextTickEachTime() {
+    events(8, 8, SMALL);
+    events(10, 10, SMALL);
+    position(7L);
+
+    try (RecordingAlertWakes wakes = RecordingAlertWakes.install()) {
+      followUpsRequested = wakes::requested;
+      alert.withName(WORKFLOW_ALERT);
+      assertEquals(List.of(8L, 8L, 8L), positionsAfterTicks(3));
+    }
+
+    assertEquals(List.of(1, 1, 1), followUpsPerTick, "it looks again each second, as it polled");
+  }
+
+  @Test
+  void anAlertNotWokenOnInsertKeepsItsPoll() {
+    events(1, 101, SMALL);
+    position(0L);
+
+    try (RecordingAlertWakes wakes = RecordingAlertWakes.install()) {
+      followUpsRequested = wakes::requested;
+      assertEquals(List.of(100L, 101L), positionsAfterTicks(2));
+    }
+
+    assertEquals(List.of(0, 0), followUpsPerTick, "its own poll runs it again");
+  }
+
   // Only the read right after the newest offset was taken can be skipped: an event committed after
   // it is read by a consumer that reads again in the same tick, as it was before.
   @Test
@@ -121,8 +170,10 @@ class CursorParityTest {
     List<Long> positions = new ArrayList<>();
     for (int tick = 0; tick < ticks; tick++) {
       long readsBefore = eventReads(changeEvents);
+      int followUpsBefore = followUpsRequested.getAsInt();
       tick(new SilentConsumer(), changeEvents);
       eventReadsPerTick.add((int) (eventReads(changeEvents) - readsBefore));
+      followUpsPerTick.add(followUpsRequested.getAsInt() - followUpsBefore);
       positions.add(storedPosition());
     }
     return positions;
