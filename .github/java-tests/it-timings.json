@@ -14057,6 +14057,7 @@
     "org.openmetadata.it.factories.LineageGraphLoaderTest": 0.03,
     "org.openmetadata.it.factories.SeededLineageGraphTest": 0.07,
     "org.openmetadata.it.factories.SizeFactorTest": 0.06,
+    "org.openmetadata.it.governance.AIRegistrySoftDeleteApprovalIT": 10.0,
     "org.openmetadata.it.k8s.K8sEnvVarSerializationIT": 0.34,
     "org.openmetadata.it.k8s.K8sPipelineEnvVarIT": 0.09,
     "org.openmetadata.it.knowledge.KnowledgeCenterIT": 21.43,
