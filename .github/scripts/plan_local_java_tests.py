@@ -152,6 +152,7 @@ class Plan:
     changed_files: list[str]
     scope: str = "full"
     deferred_commands: list[Command] = field(default_factory=list)
+    full_suite_areas: set[str] = field(default_factory=set)
     unit_tests: dict[str, dict[str, set[str]]] = field(default_factory=dict)
     full_unit_modules: dict[str, set[str]] = field(default_factory=dict)
     integration_tests: dict[str, Selection] = field(default_factory=dict)
@@ -931,6 +932,7 @@ class Planner:
         focused.deferred_commands = [
             c for c in broad.commands if tuple(c.argv) not in selected
         ]
+        focused.full_suite_areas = broad.full_suite_areas
         if broad.commands and not focused.commands:
             raise SystemExit(
                 "Focused scope found no runnable tests; select --add-it or --add-unit with --reason, or use --scope full."
@@ -1149,6 +1151,7 @@ class Planner:
         trigger: str,
     ) -> None:
         if area.get("fullSuite"):
+            plan.full_suite_areas.add(area["name"])
             plan.full_suite.setdefault(f"area {area['name']}", set()).add(trigger)
         area_engines = set(area.get("engines", [])) | engines
         for pattern in area["tests"]:
@@ -2541,6 +2544,14 @@ def overall_status(plan: Plan, results: list[StepResult]) -> str:
     return "PASSED"
 
 
+def report_status(plan: Plan, results: list[StepResult]) -> str:
+    """A focused command can succeed while a required full-suite run is outstanding."""
+    status = overall_status(plan, results)
+    if status == "PASSED" and plan.deferred_commands and plan.full_suite_areas:
+        return "INCOMPLETE"
+    return status
+
+
 def display_command(argv: list[str]) -> str:
     """A step's command as the PR shows it; a full-suite class list would fill the body."""
     shown = [
@@ -2614,7 +2625,7 @@ def render_block(
     """The PR description's block: the verdict, a row per step, and what failed. The classes
     each step ran, why the plan chose them and the commands are in the details
     (render_details), which --update-pr posts as a PR comment and links from here."""
-    status = overall_status(plan, results)
+    status = report_status(plan, results)
     run_minutes = round(sum(r.minutes for r in results), 1)
     lines = [
         BLOCK_START,
@@ -2626,6 +2637,12 @@ def render_block(
     if details_url:
         lines.append(
             f"- [Details]({details_url}): the classes each step ran, why these tests, the commands"
+        )
+    if plan.deferred_commands and plan.full_suite_areas:
+        areas = ", ".join(sorted(plan.full_suite_areas))
+        lines.append(
+            f"- **Full integration suite required before merge** for {areas}. "
+            'Use the merge queue or run `make java_affected_run ARGS="--scope full"`.'
         )
     if plan.scope == "focused":
         lines.append(
@@ -2686,7 +2703,7 @@ def render_details(
     chose them, the impacted tests it doesn't run locally, and the commands that repeat it."""
     lines = [
         DETAILS_MARKER,
-        f"**Local Java test run: {overall_status(plan, results)} — details**",
+        f"**Local Java test run: {report_status(plan, results)} — details**",
         "",
         commit_line(commit, base, dirty),
         "- The summary is in the PR description.",

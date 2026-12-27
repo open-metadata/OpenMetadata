@@ -348,20 +348,18 @@ public class PermissionsResourceIT {
         getPermissionsForPolicies(
             adminClient, List.of(dataConsumerPolicy.getId(), dataStewardPolicy.getId()));
 
-    assertNotNull(permissions);
-    assertFalse(permissions.isEmpty());
+    Map<String, Map<MetadataOperation, Permission.Access>> byResource =
+        permissions.stream()
+            .collect(
+                Collectors.toMap(
+                    ResourcePermission::getResource, PermissionsResourceIT::accessByOperation));
 
-    permissions.forEach(
-        rp -> {
-          assertNotNull(rp.getResource());
-          assertNotNull(rp.getPermissions());
-
-          List<Permission> allowedPerms =
-              rp.getPermissions().stream()
-                  .filter(p -> p.getAccess() == Permission.Access.ALLOW)
-                  .toList();
-          assertFalse(allowedPerms.isEmpty(), "Should have some ALLOW permissions from policies");
-        });
+    assertEquals(
+        Permission.Access.ALLOW, byResource.get("rdf").get(MetadataOperation.EXECUTE_SPARQL_QUERY));
+    assertEquals(
+        Permission.Access.ALLOW, byResource.get("table").get(MetadataOperation.EDIT_DISPLAY_NAME));
+    assertEquals(
+        Permission.Access.NOT_ALLOW, byResource.get("auditLog").get(MetadataOperation.AUDIT_LOGS));
   }
 
   @Test

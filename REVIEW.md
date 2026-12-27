@@ -698,6 +698,11 @@ run in the merge queue, so run them with
 - that a new spec directory is collected by a Playwright project;
 - that each new IT and source file is owned in the impact maps.
 
+- 🔴 Block a direct merge when a changed source belongs to a `fullSuite` area in
+  `.github/java-tests/impact-map.json` and the exact head lacks passing evidence for the full
+  impacted Java plan on both database profiles. A focused run leaves this requirement open.
+  The merge queue can supply the evidence by running both required profiles on the merge group.
+
 A local Java test report where every test was skipped, or a selected class produced no report,
 exercised nothing.
 
