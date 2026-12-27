@@ -23,6 +23,21 @@
         <sonar.skip>true</sonar.skip>
     </properties>
     <dependencies>
+        <!-- The generator reads swagger.json from the service build. Order the reactor
+             without adding the service or its dependencies to the client classpath. -->
+        <dependency>
+            <groupId>org.open-metadata</groupId>
+            <artifactId>openmetadata-service</artifactId>
+            <version>${project.version}</version>
+            <type>pom</type>
+            <scope>test</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>*</groupId>
+                    <artifactId>*</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
         <dependency>
             <groupId>org.open-metadata</groupId>
             <artifactId>openmetadata-spec</artifactId>
@@ -148,6 +163,7 @@
                         </goals>
                         <configuration>
                             <ignoredDependencies>
+                                <ignoredDependency>org.open-metadata:openmetadata-service:pom</ignoredDependency>
                                 <ignoredDependency>org.projectlombok:lombok</ignoredDependency>
                             </ignoredDependencies>
                         </configuration>
