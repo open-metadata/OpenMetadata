@@ -117,7 +117,8 @@ rebuilds. Older pods do not participate in the mutation journal or routing fence
 ## Access to the agent SPARQL endpoint
 
 `POST /v1/rdf/sparql/agent` is the read-only endpoint the AI agent's knowledge-graph tool calls as
-the signed-in user. It requires the `ExecuteSparqlQuery` operation on the `rdf` resource.
+the signed-in user. It requires the `ExecuteSparqlQuery` operation on the `rdf` resource, which the
+policy editor lists as **Knowledge Graph (SPARQL)**.
 
 - **Default.** The Data Consumer policy grants it through its own rule,
   `DataConsumerPolicy-ExecuteSparqlQuery-Rule`. Every user inherits Data Consumer through the

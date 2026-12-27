@@ -28,7 +28,7 @@ import {
 import { AxiosError } from 'axios';
 import { debounce, uniq } from 'lodash';
 import { FC, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Key } from 'react-aria-components';
+import { type Key, useFilter } from 'react-aria-components';
 import { UseFormReturn, useWatch } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import {
@@ -101,6 +101,15 @@ const AccessControlRuleForm: FC<AccessControlRuleFormProps> = ({
     name: 'operations',
     defaultValue: [],
   });
+
+  const { contains } = useFilter({ sensitivity: 'base' });
+
+  // The docs and the API name a resource by its id, such as `rdf`, so a search by id finds it too.
+  const matchesResource = useCallback(
+    (item: SelectItemType, filterText: string) =>
+      contains(item.label ?? '', filterText) || contains(item.id, filterText),
+    [contains]
+  );
 
   const resourceItems = useMemo<SelectItemType[]>(() => {
     const resources = policyResources.filter(
@@ -344,6 +353,7 @@ const AccessControlRuleForm: FC<AccessControlRuleFormProps> = ({
               <Autocomplete
                 aria-label={t('label.resource-plural')}
                 data-testid="resources"
+                filterOption={matchesResource}
                 items={resourceItems}
                 maxVisibleItems={5}
                 placeholder={t('label.select-field', {

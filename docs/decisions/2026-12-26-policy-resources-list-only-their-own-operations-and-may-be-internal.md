@@ -3,7 +3,8 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-26 (initial)
 - **Deciders:** Policy and access control maintainers
-- **Guard:** `ResourceRegistryTaskOperationsTest`, `AccessControlSettings.browser.test.tsx`
+- **Guard:** `PolicyResourceIT`, `ResourceRegistryTaskOperationsTest`,
+  `AccessControlSettings.browser.test.tsx`
 - **Related:** `GET /v1/policies/resources`, `resourceDescriptor.json`
 
 ## Context

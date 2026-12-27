@@ -1009,6 +1009,20 @@ describe('Access Control › policies', suiteTimeout(150_000), () => {
       .not.toBeInTheDocument();
   });
 
+  test('finds a resource by the name the API uses', async () => {
+    serveAccessControl({ policies: [POLICY] });
+    await mount(policyHash(POLICY), policyDetail());
+    await userEvent.click(page.getByTestId('add-rule'));
+    await userEvent.fill(
+      page.getByTestId('resources').getByRole('combobox'),
+      'rdf'
+    );
+
+    await expect
+      .element(page.getByRole('option', { name: 'Knowledge Graph (SPARQL)' }))
+      .toBeVisible();
+  });
+
   test('shows an internal resource an existing rule already names', async () => {
     const internalRule = {
       ...VIEW_ALL_RULE,
