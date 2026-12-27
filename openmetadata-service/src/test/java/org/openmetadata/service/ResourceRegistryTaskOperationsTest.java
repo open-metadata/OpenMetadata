@@ -12,6 +12,7 @@
  */
 package org.openmetadata.service;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Collections;
@@ -36,5 +37,30 @@ class ResourceRegistryTaskOperationsTest {
     assertTrue(
         ops.contains(MetadataOperation.EDIT_TASK),
         "EditTask must be exposed on every entity so per-entity authz works");
+  }
+
+  @Test
+  void non_entity_resource_exposes_only_its_own_operations() {
+    ResourceRegistry.addNonEntityResource(
+        "nonEntityResourceTest", List.of(MetadataOperation.EXECUTE_SPARQL_QUERY));
+
+    assertEquals(
+        List.of(MetadataOperation.EXECUTE_SPARQL_QUERY),
+        ResourceRegistry.getResourceDescriptor("nonEntityResourceTest").getOperations());
+  }
+
+  @Test
+  void internal_resource_stays_listed_and_is_flagged() {
+    ResourceRegistry.addNonEntityResource(
+        "internalResourceTest", List.of(MetadataOperation.VIEW_ALL));
+
+    ResourceRegistry.markInternal("internalResourceTest");
+
+    assertEquals(
+        List.of(true),
+        ResourceRegistry.listResourceDescriptors().stream()
+            .filter(descriptor -> "internalResourceTest".equals(descriptor.getName()))
+            .map(ResourceDescriptor::getInternal)
+            .toList());
   }
 }

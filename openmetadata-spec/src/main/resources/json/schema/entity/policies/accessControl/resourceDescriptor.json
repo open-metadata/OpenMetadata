@@ -96,6 +96,11 @@
       "items": {
         "$ref": "#/definitions/operation"
       }
+    },
+    "internal": {
+      "description": "Whether the resource is internal to the system. The policy editor does not offer internal resources for new rules, but policies that name them are still enforced.",
+      "type": "boolean",
+      "default": false
     }
   },
   "additionalProperties": false

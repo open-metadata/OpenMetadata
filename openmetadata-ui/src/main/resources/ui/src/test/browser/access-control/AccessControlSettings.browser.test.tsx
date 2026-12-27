@@ -995,6 +995,36 @@ describe('Access Control › policies', suiteTimeout(150_000), () => {
     ]);
   });
 
+  test('offers readable resources and leaves internal ones out', async () => {
+    serveAccessControl({ policies: [POLICY] });
+    await mount(policyHash(POLICY), policyDetail());
+    await userEvent.click(page.getByTestId('add-rule'));
+    await userEvent.click(page.getByTestId('resources').getByRole('combobox'));
+
+    await expect
+      .element(page.getByRole('option', { name: 'Knowledge Graph (SPARQL)' }))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole('option', { name: 'Agent Strategy' }))
+      .not.toBeInTheDocument();
+  });
+
+  test('shows an internal resource an existing rule already names', async () => {
+    const internalRule = {
+      ...VIEW_ALL_RULE,
+      resources: ['agentStrategy'],
+    };
+    serveAccessControl({ policies: [{ ...POLICY, rules: [internalRule] }] });
+    await mount(policyHash(POLICY), policyDetail());
+    await userEvent.click(page.getByTestId(`edit-rule-${internalRule.name}`));
+
+    await expect
+      .element(
+        page.getByTestId('resources').getByTestId('autocomplete-selected-item')
+      )
+      .toHaveTextContent('Agent Strategy');
+  });
+
   test('edits a rule from the rule page, prefilled', async () => {
     const server = serveAccessControl({ policies: [POLICY] });
     await mount(policyHash(POLICY), policyDetail());

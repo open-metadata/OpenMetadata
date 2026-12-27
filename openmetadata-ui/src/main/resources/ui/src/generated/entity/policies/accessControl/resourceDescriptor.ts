@@ -15,6 +15,11 @@
  */
 export interface ResourceDescriptor {
     /**
+     * Whether the resource is internal to the system. The policy editor does not offer internal
+     * resources for new rules, but policies that name them are still enforced.
+     */
+    internal?: boolean;
+    /**
      * Name of the resource. For entity related resources, resource name is same as the entity
      * name. Some resources such as lineage are not entities but are resources.
      */

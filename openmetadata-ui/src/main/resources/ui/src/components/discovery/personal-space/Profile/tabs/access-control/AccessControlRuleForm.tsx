@@ -26,7 +26,7 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
-import { debounce, startCase, uniq } from 'lodash';
+import { debounce, uniq } from 'lodash';
 import { FC, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Key } from 'react-aria-components';
 import { UseFormReturn, useWatch } from 'react-hook-form';
@@ -43,6 +43,7 @@ import {
   getPolicyResources,
   validateRuleCondition,
 } from '../../../../../../rest/rolesAPIV1';
+import { getEntityNameLabel } from '../../../../../../utils/EntityNameUtils';
 import { ALL_TYPE_RESOURCE_LIST } from '../../../../../../utils/PermissionsUtils';
 import { getErrorText } from '../../../../../../utils/StringUtils';
 import { showErrorToast } from '../../../../../../utils/ToastUtils';
@@ -103,12 +104,12 @@ const AccessControlRuleForm: FC<AccessControlRuleFormProps> = ({
 
   const resourceItems = useMemo<SelectItemType[]>(() => {
     const resources = policyResources.filter(
-      (r) => !ALL_TYPE_RESOURCE_LIST.includes(r.name || '')
+      (r) => !r.internal && !ALL_TYPE_RESOURCE_LIST.includes(r.name || '')
     );
     const allItem: SelectItemType = { id: 'All', label: t('label.all') };
     const childItems: SelectItemType[] = resources.map((r) => ({
       id: r.name ?? '',
-      label: startCase(r.name),
+      label: getEntityNameLabel(r.name),
     }));
 
     return [allItem, ...childItems];
@@ -148,7 +149,7 @@ const AccessControlRuleForm: FC<AccessControlRuleFormProps> = ({
     () =>
       selectedResources.map((r) => ({
         id: r,
-        label: r === 'All' ? t('label.all') : startCase(r),
+        label: r === 'All' ? t('label.all') : getEntityNameLabel(r),
       })),
     [selectedResources, t]
   );
