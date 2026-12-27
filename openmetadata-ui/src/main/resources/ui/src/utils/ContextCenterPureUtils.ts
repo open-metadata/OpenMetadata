@@ -14,8 +14,9 @@
 import { AxiosError } from 'axios';
 import cryptoRandomString from 'crypto-random-string-with-promisify-polyfill';
 import { Operation } from 'fast-json-patch';
-import { isNull, isUndefined } from 'lodash';
+import { isNull, isUndefined, noop } from 'lodash';
 import { MemorySortBy } from '../components/ContextCenter/MemoriesView/MemoriesView.interface';
+import type { QuickLinkFormModalFormData } from '../components/KnowledgeCenter/QuickLinkFormModal/QuickLinkFormModal';
 import { CREATE_PAGE_HASH } from '../constants/constants';
 import { EntityType } from '../enums/entity.enum';
 import type { Asset } from '../generated/attachments/asset';
@@ -25,17 +26,28 @@ import type {
   ContextMemoryStatus,
 } from '../generated/entity/context/contextMemory';
 import type { ContextFile } from '../generated/entity/data/contextFile';
+import { useContextCenterMenuStore } from '../hooks/useContextCenterMenuStore';
 import { ListParams } from '../interface/API.interface';
 import type {
   CreateKnowledgePage,
+  KnowledgePage,
+  PagePlacement,
   QuickLink,
 } from '../interface/knowledge-center.interface';
 import { PageType } from '../interface/knowledge-center.interface';
 import { queryClient } from '../queryClient';
 import { downloadDriveFile, listAssetsByFqn } from '../rest/assetAPI';
-import { postKnowledgePage } from '../rest/knowledgeCenterAPI';
+import { getContentDraft, saveContentDraft } from '../rest/contentDraftAPI';
+import {
+  deleteKnowledgePage,
+  postKnowledgePage,
+} from '../rest/knowledgeCenterAPI';
 import contextCenterClassBase from './ContextCenterClassBase';
-import { CONTEXT_CENTER_ARTICLES_COUNT_QUERY_KEY } from './ContextCenterQueryKeys';
+import {
+  CONTEXT_CENTER_ARCHIVE_COUNT_QUERY_KEY,
+  CONTEXT_CENTER_ARTICLES_COUNT_QUERY_KEY,
+  CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY,
+} from './ContextCenterQueryKeys';
 import EntityLink from './EntityLink';
 import { getEntityName } from './EntityNameUtils';
 import { showErrorToast } from './ToastUtils';
@@ -120,37 +132,138 @@ export const fetchContextCenterDocuments = async (
   );
 };
 
+export const refreshArticleCountAndMenu = () => {
+  queryClient.invalidateQueries({
+    queryKey: CONTEXT_CENTER_ARTICLES_COUNT_QUERY_KEY,
+  });
+  queryClient.invalidateQueries({
+    queryKey: CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY,
+  });
+  queryClient.invalidateQueries({
+    queryKey: CONTEXT_CENTER_ARCHIVE_COUNT_QUERY_KEY,
+  });
+};
+
+const createPageName = (type: PageType) =>
+  `${type}_${cryptoRandomString({ length: 8, type: 'alphanumeric' })}`;
+
+/** Who owns a page and the domains it is in, leaving out what its folder gives it. */
+export const getOwnersAndDomains = ({
+  owners = [],
+  domains = [],
+}: Pick<KnowledgePage, 'domains' | 'owners'>): string[] =>
+  [...owners, ...domains]
+    .filter(({ inherited }) => !inherited)
+    .map(({ id }) => id)
+    .sort();
+
+interface ArticleStart {
+  title?: string;
+  /** Saved as a draft: nobody has published it yet. */
+  content?: string;
+  placement?: PagePlacement;
+}
+
+const saveFirstDraft = async (id: string, content: string) => {
+  const { base } = await getContentDraft(EntityType.KNOWLEDGE_PAGE, id);
+  await saveContentDraft(EntityType.KNOWLEDGE_PAGE, id, { base, content });
+};
+
+/** Creates an article that belongs to the person, with the text it starts with, and opens it. */
+export const startArticle = async (
+  userId: string,
+  navigate: (to: { hash: string; pathname: string }) => void,
+  { title = '', content, placement }: ArticleStart
+): Promise<void> => {
+  const data: CreateKnowledgePage = {
+    description: '',
+    displayName: title,
+    name: createPageName(PageType.ARTICLE),
+    owners: [{ id: userId, type: 'user' }],
+    page: { publicationDate: new Date(), relatedArticles: [] },
+    pageType: PageType.ARTICLE,
+    ...placement,
+  };
+  const article = await postKnowledgePage(data);
+  const { id, fullyQualifiedName: fqn } = article;
+  if (content) {
+    try {
+      await saveFirstDraft(id, content);
+    } catch (error) {
+      // Without its text the article is not what was asked for, and trying again makes a new one.
+      await deleteKnowledgePage(id, false, true).catch(noop);
+
+      throw error;
+    }
+  }
+  useContextCenterMenuStore.getState().setNewArticle({
+    id,
+    fqn,
+    ownersAndDomains: getOwnersAndDomains(article),
+  });
+  refreshArticleCountAndMenu();
+  navigate({
+    hash: CREATE_PAGE_HASH,
+    pathname: contextCenterClassBase.getArticlePath(fqn),
+  });
+};
+
 export const createArticleKnowledgePage = async (
   userId: string,
   navigate: (to: { hash: string; pathname: string }) => void,
-  onResourceLimit?: () => void
+  onResourceLimit?: () => void,
+  placement: PagePlacement = {}
 ): Promise<void> => {
   try {
-    const data: CreateKnowledgePage = {
-      description: '',
-      displayName: '',
-      name: `${PageType.ARTICLE}_${cryptoRandomString({
-        length: 8,
-        type: 'alphanumeric',
-      })}`,
-      owners: [{ id: userId, type: 'user' }],
-      page: { publicationDate: new Date(), relatedArticles: [] },
-      pageType: PageType.ARTICLE,
-    };
-    const response = await postKnowledgePage(data);
-    queryClient.invalidateQueries({
-      queryKey: CONTEXT_CENTER_ARTICLES_COUNT_QUERY_KEY,
-    });
+    await startArticle(userId, navigate, { placement });
     onResourceLimit?.();
-    navigate({
-      hash: CREATE_PAGE_HASH,
-      pathname: contextCenterClassBase.getArticlePath(
-        response.fullyQualifiedName
-      ),
-    });
   } catch (error) {
     showErrorToast(error as AxiosError);
   }
+};
+
+/**
+ * Creates a folder page: it only holds other pages, so it has no body. What a person calls it is
+ * its display name, since the name is part of the address of everything in it. Throws on failure.
+ */
+export const createFolderKnowledgePage = async (
+  displayName: string,
+  userId: string,
+  placement: PagePlacement = {}
+): Promise<KnowledgePage> => {
+  const folder = await postKnowledgePage({
+    name: createPageName(PageType.FOLDER),
+    displayName,
+    owners: [{ id: userId, type: 'user' }],
+    page: {},
+    pageType: PageType.FOLDER,
+    ...placement,
+  });
+  refreshArticleCountAndMenu();
+
+  return folder;
+};
+
+/** Creates a quick link from its form. Throws on failure. */
+export const createQuickLinkKnowledgePage = async (
+  formData: QuickLinkFormModalFormData,
+  userId?: string,
+  placement: PagePlacement = {}
+): Promise<KnowledgePage> => {
+  const quickLink = await postKnowledgePage({
+    name: createPageName(PageType.QUICK_LINK),
+    displayName: formData.displayName ?? '',
+    description: formData.description,
+    owners: userId ? [{ id: userId, type: 'user' }] : [],
+    page: { url: formData.url },
+    pageType: PageType.QUICK_LINK,
+    relatedEntities: formData.relatedEntities,
+    tags: [...(formData.tags ?? []), ...(formData.glossaryTerms ?? [])],
+    ...placement,
+  });
+  refreshArticleCountAndMenu();
+
+  return quickLink;
 };
 
 const DOWNLOAD_URL_REVOKE_DELAY_MS = 1000;

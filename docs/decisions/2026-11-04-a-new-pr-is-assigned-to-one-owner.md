@@ -1,7 +1,7 @@
 # A new PR is assigned to one owner: its author, or GitHub's selected code reviewer
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-04 (initial) · v2 2026-11-12 (team owners resolve through GitHub teams listed in `team-config.yml`) · v3 2026-12-23 (follow GitHub's selected reviewer) · v4 2026-12-23 (choose fairly among multiple reviewers)
+- **Revisions:** v1 2026-11-04 (initial) · v2 2026-11-12 (team owners resolve through GitHub teams listed in `team-config.yml`) · v3 2026-12-23 (follow GitHub's selected reviewer) · v4 2026-12-23 (choose fairly among multiple reviewers) · v5 2026-12-24 (set the assignee with `issues.update`)
 - **Deciders:** Chirag Madlani
 - **Guard:** reviewer
 - **Related:** #37048, #37131, ADR:2026-10-14-pr-code-never-runs-on-pull-request-target
@@ -67,3 +67,10 @@ workflow now collects the current requested individual reviewers, adds the revie
 event payload, removes users who cannot be assigned, sorts the remaining logins, and chooses one
 using the PR number modulo the candidate count. The assignee remains singular, but it is no longer
 dependent on which team's event arrived last.
+
+## Amendment — v5: set the assignee with `issues.update`
+
+The `setAssignees` method named in v3 is not an Octokit method, so the workflow threw a `TypeError`
+whenever it had to change an assignee. It now calls `issues.update`, whose `assignees` field
+replaces the whole set. `addAssignees` is not equivalent: it keeps the existing assignees, so the
+PR could end up with more than one owner.

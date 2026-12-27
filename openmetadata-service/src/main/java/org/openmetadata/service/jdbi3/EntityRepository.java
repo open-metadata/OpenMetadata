@@ -508,8 +508,9 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
   }
 
-  // Fields whose change rewrites a glossary term's FQN during move operations.
-  private static final Set<String> GLOSSARY_TERM_MOVE_FIELDS = Set.of("parent", "glossary");
+  /** By entity type, the fields whose change moves the entity and so rewrites its FQN. */
+  private static final Map<String, Set<String>> MOVE_FIELDS =
+      Map.of(Entity.GLOSSARY_TERM, Set.of("parent", "glossary"), Entity.PAGE, Set.of("parent"));
 
   /**
    * Canonical {@link #CACHE_WITH_NAME} key. User FQNs are lowercased at the DB layer
@@ -4121,9 +4122,9 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * closes the wide pre-update window (seconds, dominated by search-index walks) that CI
    * traced as the failure mode, but a residual race remains: a concurrent reader landing
    * between the {@code finish} pass and commit can still see the pre-rename row under
-   * READ COMMITTED and repopulate the cache. The window is on the order of milliseconds and
-   * we have no integration failures attributed to it; a true after-commit hook would close it
-   * fully and is tracked as a follow-up.
+   * READ COMMITTED and repopulate the cache. The deferral scope evicts the same keys again after
+   * the commit, yet a child read right after a parent's rename has still answered with its old FQN
+   * for some milliseconds, on the PostgreSQL and Redis lane.
    *
    * @param entityType type name (e.g. {@code domain}, {@code dataProduct}, {@code tag})
    * @param oldPrefix fully qualified name prefix the rename is moving away from
@@ -11302,7 +11303,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * EditDomains, evaluated on the entity as the write leaves it. Every way of writing an entity
    * calls this before the write is stored or held for approval. A system write is not checked.
    */
-  private void authorizeDomainWrite(
+  protected final void authorizeDomainWrite(
       final T original, final T updated, final ChangeActor actor, final Edit.Kind kind) {
     final List<EntityReference> written =
         checksDomainsWrittenBy(actor) ? domainsWrittenBy(original, updated, actor, kind) : null;
@@ -14630,8 +14631,9 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
                 .anyMatch(
                     fieldChange ->
                         "name".equals(fieldChange.getName())
-                            || (Entity.GLOSSARY_TERM.equals(entityType)
-                                && GLOSSARY_TERM_MOVE_FIELDS.contains(fieldChange.getName())));
+                            || MOVE_FIELDS
+                                .getOrDefault(entityType, Set.of())
+                                .contains(fieldChange.getName()));
       }
       return affected;
     }

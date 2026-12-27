@@ -1286,7 +1286,7 @@ public class OpenSearchClient implements SearchClient {
     Query pages =
         OpenSearchRbacQueries.withAccessPolicies(
             buildPageHierarchyBoolQuery(parentFqn, pageType), caller, rbacConditionEvaluator);
-    return getPageHierarchyFromSearch(pages, sortFilter, offset, limit);
+    return getPageHierarchyFromSearch(pages, caller, sortFilter, offset, limit);
   }
 
   @Override
@@ -1304,7 +1304,7 @@ public class OpenSearchClient implements SearchClient {
             buildPageHierarchyBoolQueryForActivePage(activeFqn, pageType),
             caller,
             rbacConditionEvaluator);
-    return getPageHierarchyFromSearchForActivePage(pages, sortFilter, offset, limit);
+    return getPageHierarchyFromSearchForActivePage(pages, caller, sortFilter, offset, limit);
   }
 
   private List<SortOptions> buildPageHierarchySortOptions(SearchSortFilter sortFilter) {
@@ -1330,7 +1330,8 @@ public class OpenSearchClient implements SearchClient {
   }
 
   private ResultList<PageHierarchy> getPageHierarchyFromSearch(
-      Query boolQuery, SearchSortFilter sortFilter, int offset, int limit) throws IOException {
+      Query boolQuery, SubjectContext caller, SearchSortFilter sortFilter, int offset, int limit)
+      throws IOException {
     List<SortOptions> sortOptions = buildPageHierarchySortOptions(sortFilter);
 
     os.org.opensearch.client.opensearch.core.SearchRequest searchRequest =
@@ -1346,7 +1347,7 @@ public class OpenSearchClient implements SearchClient {
                     .size(limit));
 
     SearchResponse<JsonData> searchResponse = newClient.search(searchRequest, JsonData.class);
-    List<PageHierarchy> pageHierarchies = processPageHierarchyHits(searchResponse);
+    List<PageHierarchy> pageHierarchies = processPageHierarchyHits(searchResponse, caller);
     int total = 0;
     if (searchResponse != null
         && searchResponse.hits() != null
@@ -1357,7 +1358,8 @@ public class OpenSearchClient implements SearchClient {
   }
 
   private ResultList<PageHierarchy> getPageHierarchyFromSearchForActivePage(
-      Query boolQuery, SearchSortFilter sortFilter, int offset, int limit) throws IOException {
+      Query boolQuery, SubjectContext caller, SearchSortFilter sortFilter, int offset, int limit)
+      throws IOException {
     List<SortOptions> sortOptions = buildPageHierarchySortOptions(sortFilter);
 
     os.org.opensearch.client.opensearch.core.SearchRequest searchRequest =
@@ -1373,7 +1375,7 @@ public class OpenSearchClient implements SearchClient {
                     .size(limit));
 
     SearchResponse<JsonData> searchResponse = newClient.search(searchRequest, JsonData.class);
-    List<PageHierarchy> pageHierarchies = processPageHierarchyHits(searchResponse);
+    List<PageHierarchy> pageHierarchies = processPageHierarchyHits(searchResponse, caller);
     pageHierarchies = buildPageNestedSearchHierarchy(pageHierarchies);
     int total = 0;
     if (searchResponse != null
@@ -1384,8 +1386,13 @@ public class OpenSearchClient implements SearchClient {
     return new ResultList<>(pageHierarchies, offset, pageHierarchies.size(), total);
   }
 
+  private static Query archivedPages() {
+    return Query.of(q -> q.term(t -> t.field(Entity.FIELD_DELETED).value(FieldValue.of(true))));
+  }
+
   private Query buildPageHierarchyBoolQuery(String parentFqn, String pageType) {
     BoolQuery.Builder boolQueryBuilder = new BoolQuery.Builder();
+    boolQueryBuilder.mustNot(archivedPages());
 
     if (CommonUtil.nullOrEmpty(parentFqn)) {
       boolQueryBuilder.must(
@@ -1408,6 +1415,7 @@ public class OpenSearchClient implements SearchClient {
 
   private Query buildPageHierarchyBoolQueryForActivePage(String activeFqn, String pageType) {
     BoolQuery.Builder boolQueryBuilder = new BoolQuery.Builder();
+    boolQueryBuilder.mustNot(archivedPages());
 
     String rootParentFqn = FullyQualifiedName.split(activeFqn)[0];
     boolQueryBuilder.should(
@@ -1424,8 +1432,8 @@ public class OpenSearchClient implements SearchClient {
     return Query.of(q -> q.bool(boolQueryBuilder.build()));
   }
 
-  private List<PageHierarchy> processPageHierarchyHits(SearchResponse<JsonData> searchResponse)
-      throws IOException {
+  private List<PageHierarchy> processPageHierarchyHits(
+      SearchResponse<JsonData> searchResponse, SubjectContext caller) throws IOException {
     List<PageHierarchy> pageHierarchies = new ArrayList<>();
 
     if (searchResponse != null && searchResponse.hits() != null) {
@@ -1438,16 +1446,19 @@ public class OpenSearchClient implements SearchClient {
       }
     }
 
-    populateChildrenCounts(pageHierarchies);
+    populateChildrenCounts(pageHierarchies, caller);
     return pageHierarchies;
   }
 
   /**
    * Populate {@code childrenCount} on each page using a single aggregation round-trip
    * instead of one search per page (N+1). Uses a filters aggregation keyed by page id,
-   * where each bucket matches descendants via the page's fullyQualifiedName prefix.
+   * where each bucket matches descendants via the page's fullyQualifiedName prefix. The
+   * aggregation runs under the caller's access policies, so a count never includes a child the
+   * caller cannot read.
    */
-  private void populateChildrenCounts(List<PageHierarchy> pageHierarchies) throws IOException {
+  private void populateChildrenCounts(List<PageHierarchy> pageHierarchies, SubjectContext caller)
+      throws IOException {
     if (pageHierarchies.isEmpty()) {
       return;
     }
@@ -1488,17 +1499,23 @@ public class OpenSearchClient implements SearchClient {
       return;
     }
 
+    Query readableChildren =
+        OpenSearchRbacQueries.withAccessPolicies(
+            Query.of(q -> q.bool(b -> b.mustNot(archivedPages()))), caller, rbacConditionEvaluator);
     os.org.opensearch.client.opensearch.core.SearchRequest aggregationRequest =
         os.org.opensearch.client.opensearch.core.SearchRequest.of(
-            s ->
-                s.index(
-                        Entity.getSearchRepository()
-                            .getIndexOrAliasName(
-                                KnowledgePageRepository.KNOWLEDGE_PAGE_TERM_SEARCH_INDEX))
-                    .size(0)
-                    .aggregations(
-                        "children_by_parent",
-                        a -> a.filters(f -> f.filters(fs -> fs.keyed(filters)))));
+            s -> {
+              s.index(
+                      Entity.getSearchRepository()
+                          .getIndexOrAliasName(
+                              KnowledgePageRepository.KNOWLEDGE_PAGE_TERM_SEARCH_INDEX))
+                  .size(0)
+                  .aggregations(
+                      "children_by_parent",
+                      a -> a.filters(f -> f.filters(fs -> fs.keyed(filters))));
+              s.query(readableChildren);
+              return s;
+            });
 
     SearchResponse<JsonData> aggregationResponse =
         newClient.search(aggregationRequest, JsonData.class);

@@ -64,7 +64,7 @@ jobs:
               if (alreadyAssigned) {
                 core.info(`#${pr.number} is already assigned to ${username}`);
               } else {
-                await github.rest.issues.setAssignees({
+                await github.rest.issues.update({
                   owner,
                   repo,
                   issue_number: pr.number,

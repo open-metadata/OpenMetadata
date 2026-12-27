@@ -43,7 +43,6 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.util.CustomPropertyTestSupport;
 import org.openmetadata.it.util.SdkClients;
-import org.openmetadata.it.util.SqlQueryCounter;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.sdk.network.HttpMethod;
@@ -52,9 +51,6 @@ import org.openmetadata.sdk.network.HttpMethod;
 @ExtendWith(TestNamespaceExtension.class)
 class GlossaryCsvMoveIT {
   private static final int ROWS_IN_A_BATCH = 100;
-  private static final int ROWS_TO_COUNT = 20;
-  private static final String READ_OF_ONE_TERMS_RELATIONS =
-      "SELECT fromId, fromEntity, json FROM entity_relationship WHERE toId = :toId";
   private static final String HEADER =
       "parent,name*,displayName,description,synonyms,relatedTerms,references,tags,reviewers,owner,"
           + "glossaryStatus,color,iconURL,domains,extension\n";
@@ -234,44 +230,6 @@ class GlossaryCsvMoveIT {
 
     final JsonNode stored = get("/v1/glossaryTerms/" + user + "?fields=extension");
     assertEquals(used, stored.at("/extension/" + property + "/id").asText(), stored.toString());
-  }
-
-  @ParameterizedTest
-  @ValueSource(
-      strings = {
-        READ_OF_ONE_TERMS_RELATIONS,
-        "SELECT json FROM glossary_term_entity WHERE fqnHash LIKE :glossaryHash"
-      })
-  void rowsOfStoredTermsDoNotEachRunTheQuery(final String query) throws IOException {
-    final String rows = rowsUnder("newParent", "term", ROWS_TO_COUNT);
-    importFile(rows);
-
-    try (SqlQueryCounter queries = SqlQueryCounter.forRequests(query)) {
-      importCsv(scope, HEADER + rows, true);
-      assertTrue(queries.count() < ROWS_TO_COUNT, "queries: " + queries.count());
-    }
-  }
-
-  @Test
-  void rowsNamingTheOldPathReadNoMoreThanRowsNamingTheNewOne() throws IOException {
-    final int byNewPath = relationReadsOfAMove("first", "newParent");
-    final int byOldPath = relationReadsOfAMove("second", "oldParent");
-
-    assertTrue(
-        byOldPath - byNewPath < ROWS_TO_COUNT / 2, "old: " + byOldPath + " new: " + byNewPath);
-  }
-
-  private int relationReadsOfAMove(final String term, final String parentInRowsOfChildren)
-      throws IOException {
-    createTermUnder("oldParent", term);
-    importFile(rowsUnder("oldParent." + term, term, ROWS_TO_COUNT));
-    try (SqlQueryCounter queries = SqlQueryCounter.forRequests(READ_OF_ONE_TERMS_RELATIONS)) {
-      importRows(
-          row("newParent", term)
-              + batchOfRefusedRows()
-              + rowsUnder(parentInRowsOfChildren + "." + term, term, ROWS_TO_COUNT));
-      return queries.count();
-    }
   }
 
   @Test

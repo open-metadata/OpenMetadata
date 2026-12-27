@@ -106,6 +106,28 @@ class PromptTextTest {
   }
 
   @Test
+  void blocksOfAnArticleKeepWhatTheyMeanAndTheirWordsAsWritten() {
+    String article =
+        "<p>Before &amp; after</p>"
+            + "<div data-type=\"rule\" data-level=\"never\">Join on <strong>email</strong>.</div>"
+            + "<div data-type=\"query\" data-question=\"How many?\">"
+            + "<pre>SELECT 1 WHERE a &lt;b.x AND c&gt; 0 AND n = &#39;&amp;lt;&#39;</pre></div>"
+            + "<div data-type=\"catalog-item\" data-kind=\"metric\" data-id=\"m-1\"></div>"
+            + "<table><tr><td><p>one</p><p>two</p></td></tr></table>";
+    String read = PromptText.forContentRead(article);
+
+    assertTrue(read.contains(":::rule{level=\"never\"}\nJoin on **email**.\n:::"), read);
+    assertTrue(
+        read.contains(
+            "```sql verified question=\"How many?\"\n"
+                + "SELECT 1 WHERE a <b.x AND c> 0 AND n = '&lt;'\n```"),
+        read);
+    assertTrue(read.contains("::metric{id=\"m-1\"}"), read);
+    assertTrue(read.contains("<td><p>one</p><p>two</p></td>"), read);
+    assertEquals(read, PromptText.withoutImages(read));
+  }
+
+  @Test
   void contentReadStaysLinearOnManyUnclosedImages() {
     // Timed against plain text of the same length, so a slow runner slows both sides alike: the
     // linear scan measures 1.2-1.5x plain text, a backtracking pattern 400-800x.

@@ -58,6 +58,11 @@ export const PERMISSION_OPERATIONS = [
   Operation.EditPage,
   Operation.EditIngestionPipelineStatus,
 
+  // Review operations
+  Operation.CollaborateAll,
+  Operation.Comment,
+  Operation.Suggest,
+
   // Delete operations
   Operation.Delete,
   Operation.DeleteTestCaseFailedRowsSample,

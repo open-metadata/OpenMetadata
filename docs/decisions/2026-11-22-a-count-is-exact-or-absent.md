@@ -1,7 +1,7 @@
 # A record or link count comes from the stored profiles when they are exact, and is absent when they are not
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-22 (initial); v2 2026-11-22 (a class cut by the first read is read again, a deleted table holds no join, a distinct count taken after a transform is not exact); v3 2026-11-23 (a table profiled through a dataframe or from catalog statistics, including SAS, gives no exact count, and the second-read and limit paragraphs say what they do)
+- **Revisions:** v1 2026-11-22 (initial); v2 2026-11-22 (a class cut by the first read is read again, a deleted table holds no join, a distinct count taken after a transform is not exact); v3 2026-11-23 (a table profiled through a dataframe or from catalog statistics, including SAS, gives no exact count, and the second-read and limit paragraphs say what they do); v4 2026-12-25 (same-run column profile timestamps allow up to 5 minutes after the table profile timestamp)
 - **Deciders:** Ontology Studio maintainers
 - **Guard:** `OntologyCountRulesTest`, `NativeOntologyDataGraphCountIT`, `NativeOntologyDataGraphCountBoundIT`, `IndependentOntologyTableBindingIT`
 - **Related:** ADR:2026-11-21-graph-table-assets-carry-latest-profile-facts (the profile facts this record does not reuse), ADR:2026-11-21-a-table-binding-says-how-its-rows-become-records (the roles, subject key and joins that a count reads), ADR:2026-11-22-record-statements-start-from-the-identity-table (the identity table and the join that a count follows)
@@ -42,11 +42,13 @@ not a count over the rows.
 A class that binds no table has no `records`. An edge whose first class the page does not hold has
 no `links`. A name, id or column path of a hidden table is never in a count.
 
-**A column's metrics covered the whole table** when the latest table profile and the latest column
-profile have one timestamp, and the table profile records no sample, a `PERCENTAGE` of 100 or more,
-or a `ROWS` cap that the column's `valuesCount` plus `nullCount` stays below, and the table has no
-`tablePartition`, and its profiler configuration names no `profileQuery` and enables no
-partitioning.
+**A column's metrics covered the whole table** when the latest column profile belongs to the same
+profile run as the latest table profile — its timestamp is at or up to 5 minutes after the table
+profile timestamp (the profiler timestamps `TableProfile` when profiling starts and each
+`ColumnProfile` as that column finishes, so same-run timestamps are routinely a few seconds apart)
+— and the table profile records no sample, a `PERCENTAGE` of 100 or more, or a `ROWS` cap that
+the column's `valuesCount` plus `nullCount` stays below, and the table has no `tablePartition`,
+and its profiler configuration names no `profileQuery` and enables no partitioning.
 
 **A declared key counts only on an engine that checks it.** Postgres, Timescale, Cockroach,
 Greenplum, MySQL, MariaDB, SingleStore, SQL Server, Azure SQL, Oracle, Db2 and SQLite check a
