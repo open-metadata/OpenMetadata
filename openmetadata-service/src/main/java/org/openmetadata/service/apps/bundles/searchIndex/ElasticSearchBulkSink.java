@@ -3,6 +3,7 @@ package org.openmetadata.service.apps.bundles.searchIndex;
 import static org.openmetadata.service.apps.bundles.searchIndex.BulkSink.RELATIONSHIP_REVISIONS_CONTEXT_KEY;
 import static org.openmetadata.service.apps.bundles.searchIndex.BulkSink.SCRIPTED_PARTIAL_UPDATES_CONTEXT_KEY;
 import static org.openmetadata.service.search.SearchIndexUtils.measureUtf8;
+import static org.openmetadata.service.search.elasticsearch.EsUtils.wrapJsonValue;
 import static org.openmetadata.service.workflows.searchIndex.ReindexingUtil.ENTITY_TYPE_KEY;
 import static org.openmetadata.service.workflows.searchIndex.ReindexingUtil.RECREATE_CONTEXT;
 import static org.openmetadata.service.workflows.searchIndex.ReindexingUtil.TARGET_INDEX_KEY;
@@ -567,7 +568,12 @@ public class ElasticSearchBulkSink implements BulkSink {
 
       BulkOperation operation =
           BulkOperation.of(
-              op -> op.index(idx -> idx.index(indexName).id(docId).document(jsonData(indexable))));
+              op ->
+                  op.index(
+                      idx ->
+                          idx.index(indexName)
+                              .id(docId)
+                              .document(wrapJsonValue(indexable.jsonValue()))));
       if (tracker != null) {
         tracker.incrementPendingSink();
       }
@@ -603,10 +609,6 @@ public class ElasticSearchBulkSink implements BulkSink {
     }
   }
 
-  private static JsonData jsonData(Utf8Text document) {
-    return JsonData.of(document.jsonValue(), JACKSON_JSONP_MAPPER);
-  }
-
   private void addScriptedPartialUpdate(
       String indexName,
       String docId,
@@ -626,7 +628,7 @@ public class ElasticSearchBulkSink implements BulkSink {
     scriptParameters.forEach(
         (key, value) -> {
           if (value != null) {
-            params.put(key, JsonData.of(value, JACKSON_JSONP_MAPPER));
+            params.put(key, wrapJsonValue(value));
           }
         });
     if (estimatedSize > maxPayloadSizeBytes) {
@@ -663,7 +665,7 @@ public class ElasticSearchBulkSink implements BulkSink {
                                 action ->
                                     action
                                         .scriptedUpsert(partialUpdate.scriptedUpsert())
-                                        .upsert(jsonData(effectiveUpsertDocument))
+                                        .upsert(wrapJsonValue(effectiveUpsertDocument.jsonValue()))
                                         .script(
                                             script ->
                                                 script
@@ -689,7 +691,7 @@ public class ElasticSearchBulkSink implements BulkSink {
       StageStatsTracker tracker,
       long estimatedSize) {
     try {
-      final JsonData upsert = jsonData(upsertDocument);
+      final JsonData upsert = wrapJsonValue(upsertDocument.jsonValue());
       searchClient
           .getNewClient()
           .update(
@@ -772,7 +774,8 @@ public class ElasticSearchBulkSink implements BulkSink {
     try {
       searchClient
           .getNewClient()
-          .index(idx -> idx.index(indexName).id(docId).document(jsonData(document)));
+          .index(
+              idx -> idx.index(indexName).id(docId).document(wrapJsonValue(document.jsonValue())));
       totalSuccess.incrementAndGet();
       updateStats();
       if (tracker != null) {
@@ -821,7 +824,12 @@ public class ElasticSearchBulkSink implements BulkSink {
 
       BulkOperation operation =
           BulkOperation.of(
-              op -> op.index(idx -> idx.index(indexName).id(docId).document(jsonData(document))));
+              op ->
+                  op.index(
+                      idx ->
+                          idx.index(indexName)
+                              .id(docId)
+                              .document(wrapJsonValue(document.jsonValue()))));
 
       if (tracker != null) {
         tracker.incrementPendingSink();
@@ -938,7 +946,10 @@ public class ElasticSearchBulkSink implements BulkSink {
             BulkOperation.of(
                 op ->
                     op.index(
-                        idx -> idx.index(columnIndexName).id(docId).document(jsonData(document))));
+                        idx ->
+                            idx.index(columnIndexName)
+                                .id(docId)
+                                .document(wrapJsonValue(document.jsonValue()))));
         long estimatedSize = (long) document.bytes() + BULK_OPERATION_METADATA_OVERHEAD;
         columnBulkProcessor.add(operation, docId, Entity.TABLE_COLUMN, null, estimatedSize);
       } catch (Exception e) {
