@@ -97,9 +97,9 @@ public class ResourceRegistry {
 
   private static void register(String resourceName, List<MetadataOperation> operations) {
     if (RESOURCE_DESCRIPTORS.stream().noneMatch(d -> d.getName().equals(resourceName))) {
-      RESOURCE_DESCRIPTORS.sort(Comparator.comparing(ResourceDescriptor::getName));
       RESOURCE_DESCRIPTORS.add(
           new ResourceDescriptor().withName(resourceName).withOperations(operations));
+      RESOURCE_DESCRIPTORS.sort(Comparator.comparing(ResourceDescriptor::getName));
     }
   }
 

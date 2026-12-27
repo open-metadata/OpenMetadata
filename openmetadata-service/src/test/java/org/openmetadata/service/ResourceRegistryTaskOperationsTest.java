@@ -50,6 +50,19 @@ class ResourceRegistryTaskOperationsTest {
   }
 
   @Test
+  void last_registered_resource_is_listed_in_name_order() {
+    ResourceRegistry.addNonEntityResource("orderTestB", List.of(MetadataOperation.VIEW_ALL));
+    ResourceRegistry.addNonEntityResource("orderTestA", List.of(MetadataOperation.VIEW_ALL));
+
+    assertEquals(
+        List.of("orderTestA", "orderTestB"),
+        ResourceRegistry.listResourceDescriptors().stream()
+            .map(ResourceDescriptor::getName)
+            .filter(name -> name.startsWith("orderTest"))
+            .toList());
+  }
+
+  @Test
   void internal_resource_stays_listed_and_is_flagged() {
     ResourceRegistry.addNonEntityResource(
         "internalResourceTest", List.of(MetadataOperation.VIEW_ALL));
