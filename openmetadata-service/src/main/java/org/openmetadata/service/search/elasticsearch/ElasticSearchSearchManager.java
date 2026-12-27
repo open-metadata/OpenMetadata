@@ -898,8 +898,9 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
         ElasticSearchRequestBuilder requestBuilder =
             buildNlqRequestBuilder(request, policy, transformedQuery);
 
-        // Add aggregations for NLQ query
-        addAggregationsToNLQQuery(requestBuilder, request.getIndex());
+        if (!Boolean.FALSE.equals(request.getIncludeAggregations())) {
+          addAggregationsToNLQQuery(requestBuilder, request.getIndex());
+        }
 
         SearchRequest searchRequest = requestBuilder.build(request.getIndex());
         SearchResponse<JsonData> response;

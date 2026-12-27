@@ -18,6 +18,9 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.api.search.AssetTypeConfiguration;
 import org.openmetadata.schema.api.search.FieldBoost;
 import org.openmetadata.schema.api.search.RankingConfiguration;
@@ -684,5 +687,53 @@ class SearchRankingHelperTest {
     assertTrue(
         probeCursors.contains(false),
         "the probe must drop the cursor so it reads the actual top: " + probeCursors);
+  }
+
+  /**
+   * The builders answer {@code *} and a blank query with match_all, which no ranking stage shapes,
+   * so a probe could never change the result and must not cost a second round trip.
+   */
+  @ParameterizedTest(name = "query=[{0}]")
+  @NullSource
+  @ValueSource(strings = {"*", " * ", "", "  ", "\u0000"})
+  void aMatchAllQueryRunsOnePassWithTheRequestedSettings(String query) throws IOException {
+    SearchSettings settings = settingsWithStages("exactName", "fuzzyName");
+    List<String> passes = new ArrayList<>();
+    SearchRankingHelper.SearchPass<List<String>> pass =
+        (used, window) -> {
+          passes.add(
+              window.from() + ":" + window.size() + ":" + (used == settings ? "full" : "pruned"));
+          return List.of("*");
+        };
+
+    SearchRankingHelper.searchWithIdentifierPrecision(
+        query, settings, new SearchRankingHelper.SearchWindow(15, 15, false), pass, List::stream);
+
+    assertEquals(List.of("15:15:full"), passes, "match-all must be one pass: " + passes);
+  }
+
+  /**
+   * U+2003 is whitespace to isBlank() but survives trim(), so the builders rank it as text and the
+   * full and pruned requests differ: the probe must still run.
+   */
+  @Test
+  void anEmSpaceQueryIsRankedTextAndKeepsTheProbe() throws IOException {
+    SearchSettings settings = settingsWithStages("exactName", "fuzzyName");
+    List<String> passes = new ArrayList<>();
+    SearchRankingHelper.SearchPass<List<String>> pass =
+        (used, window) -> {
+          passes.add(
+              window.from() + ":" + window.size() + ":" + (used == settings ? "full" : "pruned"));
+          return List.of("orders");
+        };
+
+    SearchRankingHelper.searchWithIdentifierPrecision(
+        "\u2003",
+        settings,
+        new SearchRankingHelper.SearchWindow(15, 15, false),
+        pass,
+        List::stream);
+
+    assertEquals(List.of("0:10:full", "15:15:full"), passes, "probe then page: " + passes);
   }
 }

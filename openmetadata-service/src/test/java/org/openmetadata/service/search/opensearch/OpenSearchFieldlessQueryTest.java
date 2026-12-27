@@ -20,6 +20,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.MockedStatic;
 import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.schema.api.search.SearchSettings;
@@ -128,6 +130,36 @@ class OpenSearchFieldlessQueryTest {
       assertTrue(
           withWrappersDecoded(json).contains("owners.name"), "query_filter missing: " + json);
     }
+  }
+
+  @ParameterizedTest(name = "includeAggregations={0} -> aggregations sent: {1}")
+  @CsvSource({", true", "false, false", "true, true"})
+  void nlqSearchComputesAggregationsOnlyWhenTheRequestAsksForThem(
+      Boolean includeAggregations, boolean expectAggregations) throws Exception {
+    NLQService nlqService = mock(NLQService.class);
+    when(nlqService.transformNaturalLanguageQuery(any(), any()))
+        .thenReturn("{\"query\":{\"term\":{\"name\":\"nlq_transformed_orders\"}}}");
+    OpenSearchSearchManager manager = new OpenSearchSearchManager(client, null, "", nlqService);
+    org.openmetadata.schema.search.SearchRequest request =
+        new org.openmetadata.schema.search.SearchRequest()
+            .withQuery("tables named orders")
+            .withIndex(TABLE_INDEX)
+            .withFrom(0)
+            .withSize(10)
+            .withIncludeAggregations(includeAggregations);
+
+    try (Response response = manager.searchWithNLQ(request, AccessScope.forUser(subject()))) {
+      assertEquals(200, response.getStatus());
+    }
+
+    assertEquals(1, sent.size(), "one NLQ request, no fallback: " + sent.size());
+    assertTrue(
+        withWrappersDecoded(json(sent.getFirst())).contains("nlq_transformed_orders"),
+        "transformed query missing: " + json(sent.getFirst()));
+    assertEquals(
+        expectAggregations,
+        json(sent.getFirst()).has("aggregations"),
+        "aggregations in " + json(sent.getFirst()));
   }
 
   @Test
