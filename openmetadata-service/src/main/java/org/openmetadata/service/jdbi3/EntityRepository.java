@@ -508,8 +508,9 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
   }
 
-  // Fields whose change rewrites a glossary term's FQN during move operations.
-  private static final Set<String> GLOSSARY_TERM_MOVE_FIELDS = Set.of("parent", "glossary");
+  /** By entity type, the fields whose change moves the entity and so rewrites its FQN. */
+  private static final Map<String, Set<String>> MOVE_FIELDS =
+      Map.of(Entity.GLOSSARY_TERM, Set.of("parent", "glossary"), Entity.PAGE, Set.of("parent"));
 
   /**
    * Canonical {@link #CACHE_WITH_NAME} key. User FQNs are lowercased at the DB layer
@@ -11302,7 +11303,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * EditDomains, evaluated on the entity as the write leaves it. Every way of writing an entity
    * calls this before the write is stored or held for approval. A system write is not checked.
    */
-  private void authorizeDomainWrite(
+  protected final void authorizeDomainWrite(
       final T original, final T updated, final ChangeActor actor, final Edit.Kind kind) {
     final List<EntityReference> written =
         checksDomainsWrittenBy(actor) ? domainsWrittenBy(original, updated, actor, kind) : null;
@@ -14630,8 +14631,9 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
                 .anyMatch(
                     fieldChange ->
                         "name".equals(fieldChange.getName())
-                            || (Entity.GLOSSARY_TERM.equals(entityType)
-                                && GLOSSARY_TERM_MOVE_FIELDS.contains(fieldChange.getName())));
+                            || MOVE_FIELDS
+                                .getOrDefault(entityType, Set.of())
+                                .contains(fieldChange.getName()));
       }
       return affected;
     }

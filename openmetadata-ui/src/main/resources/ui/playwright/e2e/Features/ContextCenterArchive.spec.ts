@@ -483,7 +483,8 @@ test.describe('Context Center - Archive Page Lazy Loading', () => {
     // Each upload waits up to 90s for context extraction before it can be
     // archived, and 18 queued at once outrun the default 60s hook timeout.
     test.setTimeout(3 * 60 * 1000);
-    const namePrefix = `archive-lazy-load-${uuid()}`;
+    // Shares no word with the other files here: the list search matches single words.
+    const namePrefix = `pwscroll-${uuid()}`;
     const { apiContext, afterAction } = await createNewPage(browser);
 
     const uploads = Array.from({ length: 18 }, (_, i) =>

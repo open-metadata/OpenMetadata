@@ -260,13 +260,24 @@ public class AIContextFinder {
   }
 
   static String content(Map<String, Object> hit) {
-    String content = asString(hit.get("textToLLMContext"));
-    if (nullOrEmpty(content)) {
-      content = asString(hit.get("description"));
-    }
+    String passage = asString(hit.get("textToLLMContext"));
+    String content =
+        nullOrEmpty(passage)
+            ? PromptText.forContentRead(asString(hit.get("description")))
+            : readPassage(asString(hit.get("entityType")), passage);
     return content == null || content.length() <= MAX_CONTENT_CHARS
         ? content
         : content.substring(0, MAX_CONTENT_CHARS) + "…";
+  }
+
+  /**
+   * An article's passage is indexed as it is stored. Others lost their tags on the way, and that of
+   * a metric holds its formula as written, where {@code a <b AND c> d} is no markup.
+   */
+  private static String readPassage(String entityType, String passage) {
+    return Entity.PAGE.equals(entityType)
+        ? PromptText.forContentRead(passage)
+        : PromptText.withoutImages(AIContextBuilder.unescapeRichText(passage));
   }
 
   private List<CandidateAsset> routeToAssets(Map<String, Object> hit, KnowledgeItem item) {

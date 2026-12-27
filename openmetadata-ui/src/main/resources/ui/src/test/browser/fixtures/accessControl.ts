@@ -101,6 +101,11 @@ export const DATA_CONSUMER_POLICY = policy('DataConsumerPolicy', 1, {
       ['contextMemory'],
       [Operation.Create]
     ),
+    rule(
+      'DataConsumerPolicy-Collaborate-Rule',
+      ['all'],
+      [Operation.CollaborateAll]
+    ),
   ],
 });
 export const DATA_STEWARD_POLICY = policy('DataStewardPolicy', 2, {
@@ -122,6 +127,11 @@ export const DATA_STEWARD_POLICY = policy('DataStewardPolicy', 2, {
       ]
     ),
     rule('DataStewardPolicy-TriggerRule', ['all'], [Operation.Trigger]),
+    rule(
+      'DataStewardPolicy-Collaborate-Rule',
+      ['all'],
+      [Operation.CollaborateAll]
+    ),
   ],
 });
 export const ORGANIZATION_POLICY = policy('OrganizationPolicy', 3, {

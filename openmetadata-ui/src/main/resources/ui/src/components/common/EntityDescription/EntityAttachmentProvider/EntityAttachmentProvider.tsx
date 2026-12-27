@@ -28,6 +28,7 @@ import { EntityType } from '../../../../enums/entity.enum';
 import { showErrorToast } from '../../../../utils/ToastUtils';
 import { FileType } from '../../../BlockEditor/BlockEditor.interface';
 import imageClassBase from '../../../BlockEditor/Extensions/image/ImageClassBase';
+import { ENDS_UPLOAD } from './EntityAttachmentProvider.constants';
 
 export interface EntityAttachmentType {
   entityType: EntityType;
@@ -51,6 +52,8 @@ interface EntityAttachmentProps {
   entityType: EntityType;
   entityFqn?: string;
   allowFileUpload?: boolean;
+  /** False for someone the server would refuse, who can still add an image by its address. */
+  canUploadImages?: boolean;
 }
 
 const findTempNodePosition = (view: EditorView, file: File): number => {
@@ -75,6 +78,7 @@ export const EntityAttachmentProvider = ({
   entityType,
   entityFqn,
   allowFileUpload = false,
+  canUploadImages = true,
 }: EntityAttachmentProps) => {
   const { t } = useTranslation();
   const { onImageUpload, allowImageUpload } = useMemo(() => {
@@ -83,9 +87,9 @@ export const EntityAttachmentProvider = ({
 
     return {
       onImageUpload: props.onImageUpload ?? noop,
-      allowImageUpload: props.allowImageUpload ?? false,
+      allowImageUpload: canUploadImages && (props.allowImageUpload ?? false),
     };
-  }, [entityType]);
+  }, [canUploadImages, entityType]);
   const [errorMessage, setErrorMessage] = useState<string>();
   const isPopoverOpenRef = useRef<boolean>(false);
 
@@ -116,7 +120,7 @@ export const EntityAttachmentProvider = ({
       if (tempNodePos !== -1) {
         // Remove the temporary node on error
         currentTr.delete(tempNodePos, tempNodePos + 1);
-        view.dispatch(currentTr);
+        view.dispatch(currentTr.setMeta(ENDS_UPLOAD, true));
       }
 
       const hasErrorMessage =
@@ -225,7 +229,7 @@ export const EntityAttachmentProvider = ({
 
         // Replace the temporary node with the final node at the correct position
         currentTr.replaceWith(tempNodePos, tempNodePos + 1, finalNode);
-        view.dispatch(currentTr);
+        view.dispatch(currentTr.setMeta(ENDS_UPLOAD, true));
       } catch (error) {
         handleUploadError(view, file, error, showInlineAlert);
       }

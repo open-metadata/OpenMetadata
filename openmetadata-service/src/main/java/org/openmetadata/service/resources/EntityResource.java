@@ -439,6 +439,56 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
   protected void retainViewableValues(
       SecurityContext securityContext, Fields fields, List<T> entities) {}
 
+  /**
+   * For {@link #retainViewableValues}: clears the one entity each of {@code entities} names in
+   * {@code field}, such as its parent, where the caller may not view it.
+   */
+  protected final void clearHiddenReference(
+      SecurityContext securityContext, List<T> entities, SingleReferenceField<T> field) {
+    Set<UUID> hidden =
+        viewPermissionFilter.hiddenIds(
+            securityContext,
+            entities.stream().flatMap(entity -> field.namedBy(entity).stream()).toList());
+    if (!hidden.isEmpty()) {
+      entities.forEach(entity -> field.clear(entity, hidden));
+    }
+  }
+
+  /** For {@link #viewableValues}: a copy without that reference, or the entity when it is shown. */
+  protected final T withoutHiddenReference(
+      SecurityContext securityContext, T entity, SingleReferenceField<T> field) {
+    return withoutReferences(
+        entity, field, viewPermissionFilter.hiddenIds(securityContext, field.namedBy(entity)));
+  }
+
+  /**
+   * For {@link #snapshotRedaction}. One request applies it to every version it returns, and most
+   * name the same entity, so each is checked once.
+   */
+  protected final Optional<UnaryOperator<T>> withoutHiddenReferenceInSnapshots(
+      SecurityContext securityContext, SingleReferenceField<T> field) {
+    Set<UUID> checked = new HashSet<>();
+    Set<UUID> hidden = new HashSet<>();
+    return Optional.of(
+        snapshot -> {
+          List<EntityReference> unchecked =
+              field.namedBy(snapshot).stream()
+                  .filter(reference -> checked.add(reference.getId()))
+                  .toList();
+          hidden.addAll(viewPermissionFilter.hiddenIds(securityContext, unchecked));
+          return withoutReferences(snapshot, field, hidden);
+        });
+  }
+
+  private T withoutReferences(T entity, SingleReferenceField<T> field, Set<UUID> hidden) {
+    T shown = entity;
+    if (field.namedBy(entity).stream().map(EntityReference::getId).anyMatch(hidden::contains)) {
+      shown = JsonUtils.deepCopy(entity, entityClass);
+      field.clear(shown, hidden);
+    }
+    return shown;
+  }
+
   /** The entity as a write response shows it to the caller; the entity itself when nothing hides. */
   protected T viewableValues(SecurityContext securityContext, T entity) {
     return entity;
@@ -469,7 +519,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
     return shown;
   }
 
-  private static Response showing(Response response, Object callerView) {
+  protected static Response showing(Response response, Object callerView) {
     return Response.fromResponse(response)
         .entity(RecordedEntity.shownAs(callerView, response.getEntity()))
         .build();
@@ -1217,6 +1267,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
             queryString,
             securityContext);
     retainReadableRows(securityContext, fields, resultList);
+    retainViewableReferences(securityContext, fields, resultList.getData());
     removeDeniedCustomProperties(securityContext, resultList.getData());
     return addPermissions(uriInfo, securityContext, resultList);
   }
@@ -1555,12 +1606,26 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
   }
 
   public Response create(UriInfo uriInfo, SecurityContext securityContext, T entity) {
+    authorizeCreate(securityContext, entity);
+    return createAuthorized(uriInfo, securityContext, entity);
+  }
+
+  /**
+   * {@code entity} must be as the request describes it: once the repository has prepared it, it can
+   * hold domains of its container, which the caller did not ask for.
+   */
+  protected final void authorizeCreate(SecurityContext securityContext, T entity) {
     OperationContext operationContext = new OperationContext(entityType, CREATE);
     CreateResourceContext<T> createResourceContext =
         new CreateResourceContext<>(entityType, entity);
     limits.enforceLimits(securityContext, createResourceContext, operationContext);
     authorizer.authorize(securityContext, operationContext, createResourceContext);
     authorizeCreateOrUpdate(securityContext, entity, null);
+  }
+
+  /** Stores what {@link #authorizeCreate} has allowed. */
+  protected final Response createAuthorized(
+      UriInfo uriInfo, SecurityContext securityContext, T entity) {
     String impersonatedBy = ImpersonationContext.getImpersonatedBy();
     T createdEntity =
         addHref(
