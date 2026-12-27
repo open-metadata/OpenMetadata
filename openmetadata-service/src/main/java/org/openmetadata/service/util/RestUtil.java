@@ -186,11 +186,7 @@ public final class RestUtil {
       if (pendingChangeRequestId != null) {
         responseBuilder.header(PENDING_CHANGE_HEADER, pendingChangeRequestId.toString());
       }
-      // EntityInterface is an optional capability of T; the ETag applies when the body is an
-      // entity.
-      if (entity instanceof EntityInterface<?> entityInterface) {
-        EntityETag.addETagHeader(responseBuilder, entityInterface);
-      }
+      // ETagResponseFilter hashes the caller's view after reference filtering and masking.
       return responseBuilder.build();
     }
   }

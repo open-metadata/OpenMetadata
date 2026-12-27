@@ -23,6 +23,7 @@ import java.util.Set;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.service.monitoring.RequestLatencyContext;
 import org.openmetadata.service.util.EntityETag;
+import org.openmetadata.service.util.RestUtil.MaskedEntity;
 
 /**
  * JAX-RS filter that adds an {@code ETag} header to entity GET responses and to successful
@@ -57,8 +58,12 @@ public class ETagResponseFilter implements ContainerResponseFilter {
   public void filter(
       ContainerRequestContext requestContext, ContainerResponseContext responseContext) {
     try (var ignored = RequestLatencyContext.phase("etagGeneration")) {
-      if (shouldEmitETag(requestContext, responseContext)) {
-        applyETag(requestContext, responseContext);
+      final Object body = responseContext.getEntity();
+      final Object visible =
+          body instanceof MaskedEntity<?> masked ? masked.serializedEntity() : body;
+      if (visible instanceof EntityInterface<?> entity
+          && shouldEmitETag(requestContext, responseContext)) {
+        applyETag(requestContext, responseContext, entity);
       }
     }
   }
@@ -71,24 +76,22 @@ public class ETagResponseFilter implements ContainerResponseFilter {
    */
   private static boolean shouldEmitETag(
       ContainerRequestContext requestContext, ContainerResponseContext responseContext) {
-    boolean result = false;
-    if (responseContext.getEntity() instanceof EntityInterface<?>) {
-      String method = requestContext.getMethod();
-      int status = responseContext.getStatus();
-      boolean successfulRead = GET.equals(method) && status == Response.Status.OK.getStatusCode();
-      boolean successfulMutation =
-          MUTATION_METHODS.contains(method)
-              && (status == Response.Status.OK.getStatusCode()
-                  || status == Response.Status.CREATED.getStatusCode()
-                  || status == Response.Status.ACCEPTED.getStatusCode());
-      result = successfulRead || successfulMutation;
-    }
-    return result;
+    String method = requestContext.getMethod();
+    int status = responseContext.getStatus();
+    boolean successfulRead = GET.equals(method) && status == Response.Status.OK.getStatusCode();
+    boolean successfulMutation =
+        MUTATION_METHODS.contains(method)
+            && (status == Response.Status.OK.getStatusCode()
+                || status == Response.Status.CREATED.getStatusCode()
+                || status == Response.Status.ACCEPTED.getStatusCode());
+    return successfulRead || successfulMutation;
   }
 
   private static void applyETag(
-      ContainerRequestContext requestContext, ContainerResponseContext responseContext) {
-    String etag = EntityETag.generateETag((EntityInterface<?>) responseContext.getEntity());
+      ContainerRequestContext requestContext,
+      ContainerResponseContext responseContext,
+      EntityInterface<?> entity) {
+    String etag = EntityETag.generateETag(entity);
     if (etag != null) {
       responseContext.getHeaders().putSingle(HttpHeaders.ETAG, etag);
       responseContext.getHeaders().putSingle(HttpHeaders.CACHE_CONTROL, CACHE_CONTROL_VALUE);
