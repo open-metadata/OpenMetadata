@@ -3,7 +3,7 @@
 - **Status:** Accepted for a scoped first implementation (2026-09-16, review 3). Code is
   reviewed separately.
 - **Revisions:** v1 2026-09-16 (initial) · v2 2026-09-29 (§2a: default grant through Data
-  Consumer, [OpenMetadata #34231](https://github.com/open-metadata/OpenMetadata/issues/34231)) · v3 2026-10-13 (MCP knowledge-graph tools, #34270; reconciled with current column projection) · v4 2026-10-21 (the test profile runs the published Fuseki image) · v5 2026-11-06 (the inspector and the federation guard share one query walker) · v6 2026-11-13 (§A4: MCP applies `X-Impersonate-User`)
+  Consumer, [OpenMetadata #34231](https://github.com/open-metadata/OpenMetadata/issues/34231)) · v3 2026-10-13 (MCP knowledge-graph tools, #34270; reconciled with current column projection) · v4 2026-10-21 (the test profile runs the published Fuseki image) · v5 2026-11-06 (the inspector and the federation guard share one query walker) · v6 2026-11-13 (§A4: MCP applies `X-Impersonate-User`) · v7 2026-12-27 (`SparqlQueryExecutionGuard` drops hardcoded concurrency caps; ADR:2026-12-27-sparql-execution-guard-enforces-deadlines-without-concurrency-caps)
 - **Deciders:** OpenMetadata maintainers
 - **Guard:** `AgentSparqlResourceIT`, `AgentSparqlServiceTest`, `AgentSparqlQueryValidatorTest`,
   `AgentSparqlQueryInspectorTest`, `AgentSparqlTransportTest`
@@ -15,7 +15,9 @@
   [OpenMetadata #33436](https://github.com/open-metadata/OpenMetadata/issues/33436)
   (one query walker for the inspector and the federation guard — see the 2026-11-06 amendment),
   [OpenMetadata #37764](https://github.com/open-metadata/OpenMetadata/issues/37764) (MCP applies
-  `X-Impersonate-User`, see the 2026-11-13 amendment).
+  `X-Impersonate-User`, see the 2026-11-13 amendment),
+  ADR:2026-12-27-sparql-execution-guard-enforces-deadlines-without-concurrency-caps
+  (`SparqlQueryExecutionGuard` drops hardcoded concurrency caps — see the 2026-12-27 amendment).
 - **Related:** ai-platform epic #224, ai-platform #1299, ai-platform PR #1310 (design, pinned at
   `0056ceb9`); OpenMetadata #33224 (asset-level RBAC — parallel work, explicitly **not** a
   prerequisite and **not** provided here).
@@ -648,6 +650,14 @@ call with a bot token and the header now runs as the target, by REST's rules
 (ADR:2026-10-26-impersonated-requests-never-reach-credentials-or-grant-privileges, v4), so the
 SPARQL tools authorize it on the target's policies, as the agent endpoint does. A bot calling
 without the header is still authorized on its own policies, as §A4 describes.
+
+## Amendment — 2026-12-27: SparqlQueryExecutionGuard drops hardcoded concurrency caps
+
+The 8 global / 2 per-principal concurrency limits noted in Context and §A3 are superseded by
+ADR:2026-12-27-sparql-execution-guard-enforces-deadlines-without-concurrency-caps.
+`SparqlQueryExecutionGuard` remains the shared 30 s runtime deadline and cancellation guard,
+`SparqlQueryLimits` query/row/output bounds remain unchanged, and `EXECUTION_CAPACITY_EXHAUSTED` /
+`QueryCapacityException` mappings stay in place for local ontology query capacity bounds.
 
 ## Review log
 

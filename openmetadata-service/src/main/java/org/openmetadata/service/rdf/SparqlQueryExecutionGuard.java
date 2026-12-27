@@ -22,7 +22,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
 
-/** Runtime deadline and cancellation guard for SPARQL queries. */
+/**
+ * Runtime deadline and cancellation guard for SPARQL queries
+ * (ADR:2026-12-27-sparql-execution-guard-enforces-deadlines-without-concurrency-caps).
+ */
 public final class SparqlQueryExecutionGuard {
   private static final ExecutorService EXECUTOR =
       Executors.newThreadPerTaskExecutor(

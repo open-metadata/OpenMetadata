@@ -35,7 +35,7 @@ import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 
-/** Shared authorization, RDF readiness and admission guards for graph tools. */
+/** Shared authorization, RDF readiness and execution guards for graph tools. */
 public abstract class RdfMcpTool<T> implements TypedMcpTool<T> {
 
   /**
@@ -158,8 +158,9 @@ public abstract class RdfMcpTool<T> implements TypedMcpTool<T> {
   }
 
   /**
-   * Runs a triplestore read under the shared admission guard (global and per-principal concurrency
-   * plus a hard timeout).
+   * Runs a triplestore read under the shared execution guard (runtime deadline and caller
+   * cancellation;
+   * ADR:2026-12-27-sparql-execution-guard-enforces-deadlines-without-concurrency-caps).
    *
    * <p>Only {@code SparqlQueryTool} was guarded originally, leaving the expensive surfaces open:
    * {@code EntityNeighborhoodTool} emits up to fourteen UNION branches of unbounded {@code ?s ?p ?o}
@@ -171,7 +172,7 @@ public abstract class RdfMcpTool<T> implements TypedMcpTool<T> {
         .execute(guardKey(securityContext), ImpersonationContext.propagateResult(read));
   }
 
-  /** Keys admission by principal, with a shared fallback for direct guarded reads. */
+  /** Keys guard execution by principal, with a shared fallback for direct guarded reads. */
   private static String guardKey(final CatalogSecurityContext securityContext) {
     return securityContext == null || securityContext.getUserPrincipal() == null
         ? "anonymous"
