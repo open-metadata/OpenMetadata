@@ -11,15 +11,29 @@ import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.openmetadata.it.factories.AIRegistryAssetTestFactory;
+import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.policies.CreatePolicy;
+import org.openmetadata.schema.api.teams.CreateRole;
+import org.openmetadata.schema.api.teams.CreateUser;
+import org.openmetadata.schema.entity.policies.Policy;
+import org.openmetadata.schema.entity.policies.accessControl.Rule;
+import org.openmetadata.schema.entity.teams.Role;
+import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.service.Entity;
 
 @ExtendWith(TestNamespaceExtension.class)
 class AIRegistryWriteContractIT {
@@ -228,6 +242,167 @@ class AIRegistryWriteContractIT {
     JsonNode saved = http(HttpMethod.GET, child, null);
     assertEquals(parent, saved.path("parentTemplate").path("id").asText());
     assertEquals(0.85, saved.path("metrics").path("successRate").asDouble());
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "aiApplication,aiApplications,/applicationType,Agent",
+    "llmModel,llmModels,/baseModel,other",
+    "mcpServer,mcpServers,/serverType,Database",
+    "promptTemplate,promptTemplates,/templateContent,Other",
+    "aiSkill,aiSkills,/instructions,Other"
+  })
+  @ResourceLock(
+      value = SharedResourceLocks.GOVERNANCE_HOOK_WORKFLOWS,
+      mode = ResourceAccessMode.READ)
+  void aUserWhoMayEditOnlySomeAttributesCanRequestAReview(
+      String type, String collection, String field, String value, TestNamespace ns) {
+    final Map<String, Object> request =
+        new HashMap<>(
+            AIRegistryAssetTestFactory.createRequest(type, ns.shortPrefix("partial"), ns));
+    request.put(
+        "reviewers",
+        List.of(Map.of("id", UserTestFactory.createUser(ns, "reviewer").getId(), "type", "user")));
+    final String draft = List.of("promptTemplate", "aiSkill").contains(type) ? "" : "?asDraft=true";
+    final String id = create(type, "/v1/" + collection + draft, request, ns).path("id").asText();
+    final User editor = UserTestFactory.createUser(ns, "editor");
+    final var reader =
+        SdkClients.createClient(editor.getName(), editor.getEmail(), new String[] {})
+            .getHttpClient();
+    final var definition =
+        JsonUtils.valueToTree(List.of(Map.of("op", "replace", "path", field, "value", value)));
+
+    assertThrows(
+        ForbiddenException.class,
+        () ->
+            reader.execute(
+                HttpMethod.PATCH, "/v1/" + collection + "/" + id, definition, JsonNode.class));
+    final JsonNode submitted =
+        reader.execute(
+            HttpMethod.POST,
+            "/v1/aiGovernance/" + type + "/" + id + "/submitForReview",
+            null,
+            JsonNode.class);
+    assertEquals("In Review", submitted.path("entityStatus").asText());
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "stage,EditStatus",
+    "view,ViewAll;ViewBasic",
+    "task_only,EditAll;EditDescription;EditTags;EditGlossaryTerms;EditTier;EditCertification"
+  })
+  void aDeniedUserCannotRequestAReview(String label, String denied, TestNamespace ns) {
+    final Map<String, Object> request =
+        new HashMap<>(
+            AIRegistryAssetTestFactory.createRequest("aiSkill", ns.shortPrefix(label), ns));
+    request.put(
+        "reviewers",
+        List.of(Map.of("id", UserTestFactory.createUser(ns, "reviewer").getId(), "type", "user")));
+    final String id = create("aiSkill", "/v1/aiSkills", request, ns).path("id").asText();
+    final User user = userDenied(ns, label, List.of(denied.split(";")));
+    final var caller =
+        SdkClients.createClient(user.getName(), user.getEmail(), new String[] {}).getHttpClient();
+
+    assertThrows(
+        ForbiddenException.class,
+        () ->
+            caller.execute(
+                HttpMethod.POST,
+                "/v1/aiGovernance/aiSkill/" + id + "/submitForReview",
+                null,
+                JsonNode.class));
+    assertEquals(
+        "Draft", http(HttpMethod.GET, "/v1/aiSkills/" + id, null).path("entityStatus").asText());
+  }
+
+  /** The edit right alone would admit the submission: a named deny must win over it. */
+  @Test
+  void aDeniedStageRefusesASubmitterWhoMayStillEditTheAsset(TestNamespace ns) {
+    final Map<String, Object> request =
+        new HashMap<>(
+            AIRegistryAssetTestFactory.createRequest("aiSkill", ns.shortPrefix("editor"), ns));
+    request.put(
+        "reviewers",
+        List.of(Map.of("id", UserTestFactory.createUser(ns, "reviewer").getId(), "type", "user")));
+    final String id = create("aiSkill", "/v1/aiSkills", request, ns).path("id").asText();
+    final User user = userDenied(ns, "editor", List.of("EditStatus"));
+    final var caller =
+        SdkClients.createClient(user.getName(), user.getEmail(), new String[] {}).getHttpClient();
+    final var description =
+        JsonUtils.valueToTree(
+            List.of(Map.of("op", "add", "path", "/description", "value", "Edited")));
+    caller.execute(HttpMethod.PATCH, "/v1/aiSkills/" + id, description, JsonNode.class);
+
+    assertThrows(
+        ForbiddenException.class,
+        () ->
+            caller.execute(
+                HttpMethod.POST,
+                "/v1/aiGovernance/aiSkill/" + id + "/submitForReview",
+                null,
+                JsonNode.class));
+    final JsonNode saved = http(HttpMethod.GET, "/v1/aiSkills/" + id, null);
+    assertEquals("Edited", saved.path("description").asText());
+    assertEquals("Draft", saved.path("entityStatus").asText());
+  }
+
+  private static User userDenied(TestNamespace ns, String label, List<String> operations) {
+    final var admin = SdkClients.adminClient();
+    final Policy policy =
+        ns.trackRoot(
+            Entity.POLICY,
+            admin
+                .policies()
+                .create(
+                    new CreatePolicy()
+                        .withName(ns.shortPrefix(label + "_policy"))
+                        .withRules(
+                            List.of(
+                                new Rule()
+                                    .withName("deny")
+                                    .withResources(List.of(Entity.AI_SKILL))
+                                    .withOperations(
+                                        operations.stream()
+                                            .map(MetadataOperation::fromValue)
+                                            .toList())
+                                    .withEffect(Rule.Effect.DENY)))));
+    final Role role =
+        ns.trackRoot(
+            Entity.ROLE,
+            admin
+                .roles()
+                .create(
+                    new CreateRole()
+                        .withName(ns.shortPrefix(label + "_role"))
+                        .withPolicies(List.of(policy.getFullyQualifiedName()))));
+    final String name = label + "_" + UUID.randomUUID().toString().substring(0, 8);
+    return ns.trackRoot(
+        Entity.USER,
+        admin
+            .users()
+            .create(
+                new CreateUser()
+                    .withName(name)
+                    .withEmail(name + "@test.om.org")
+                    .withRoles(List.of(role.getId()))));
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "aiApplication,aiApplications",
+    "llmModel,llmModels",
+    "mcpServer,mcpServers",
+    "promptTemplate,promptTemplates",
+    "aiSkill,aiSkills"
+  })
+  void aNameCannotBeBlank(String type, String collection, TestNamespace ns) {
+    final Map<String, Object> request =
+        new HashMap<>(AIRegistryAssetTestFactory.createRequest(type, ns.shortPrefix("blank"), ns));
+    for (String name : List.of("   ", "\u00a0", "\u200b")) {
+      request.put("name", name);
+      invalid(HttpMethod.POST, "/v1/" + collection, request, "name");
+    }
   }
 
   private static JsonNode create(

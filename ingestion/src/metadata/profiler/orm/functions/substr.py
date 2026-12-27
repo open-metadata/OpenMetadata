@@ -10,7 +10,7 @@
 #  limitations under the License.
 
 """
-Define Concat function
+Define Substr function
 """
 # Keep SQA docs style defining custom constructs
 
@@ -22,9 +22,6 @@ from sqlalchemy.sql.functions import FunctionElement
 
 from metadata.profiler.metrics.core import CACHE
 from metadata.profiler.orm.registry import PythonDialects
-from metadata.utils.logger import profiler_logger
-
-logger = profiler_logger()
 
 
 class Substr(FunctionElement):

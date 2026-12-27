@@ -342,51 +342,116 @@ public interface EntityDAO<T extends EntityInterface<?>> {
    * One page, in name-hash order after {@code afterHash}, of the non-deleted entities under {@code
    * scopeFqn}; empty for entity types whose name-hash column is not {@code fqnHash}. Paging by the
    * hash follows its index, so a page reads only its own rows however many sit under the scope.
+   * Each row carries its stored hash, the cursor of the next page.
    */
   default List<EntityIdFqnPair> listDescendantsAfter(String scopeFqn, String afterHash, int limit) {
+    return listDescendantsAfter(scopeFqn, afterHash, limit, false);
+  }
+
+  /** As above, with soft-deleted entities as well when {@code includeDeleted}. */
+  default List<EntityIdFqnPair> listDescendantsAfter(
+      final String scopeFqn,
+      final String afterHash,
+      final int limit,
+      final boolean includeDeleted) {
     List<EntityIdFqnPair> page = List.of();
     if (getNameHashColumn().equals("fqnHash")) {
       page =
           listIdFqnByPrefixHashAfter(
               getTableName(),
               getNameHashColumn(),
-              FullyQualifiedName.buildHash(scopeFqn) + ".%",
-              afterHash == null ? "" : afterHash,
-              limit);
+              new HashPage(
+                  FullyQualifiedName.buildHash(scopeFqn) + ".%",
+                  afterHash == null ? "" : afterHash,
+                  limit,
+                  includeDeleted));
     }
     return page;
   }
 
   @ConnectionAwareSqlQuery(
       value =
-          "SELECT id, JSON_UNQUOTE(JSON_EXTRACT(json, '$.fullyQualifiedName')) AS fqn FROM <table> "
+          "SELECT id, JSON_UNQUOTE(JSON_EXTRACT(json, '$.fullyQualifiedName')) AS fqn, "
+              + "<nameHashColumn> AS nameHash FROM <table> "
               + "WHERE <nameHashColumn> LIKE :prefix AND <nameHashColumn> > :afterHash "
-              + "AND (JSON_EXTRACT(json, '$.deleted') IS NULL "
+              + "AND (:includeDeleted OR JSON_EXTRACT(json, '$.deleted') IS NULL "
               + "OR JSON_UNQUOTE(JSON_EXTRACT(json, '$.deleted')) = 'false') "
               + "ORDER BY <nameHashColumn> LIMIT :limit",
       connectionType = MYSQL)
   @ConnectionAwareSqlQuery(
       value =
-          "SELECT id, json->>'fullyQualifiedName' AS fqn FROM <table> "
+          "SELECT id, json->>'fullyQualifiedName' AS fqn, <nameHashColumn> AS nameHash "
+              + "FROM <table> "
               + "WHERE <nameHashColumn> LIKE :prefix AND <nameHashColumn> > :afterHash "
-              + "AND (json->>'deleted' IS NULL OR json->>'deleted' = 'false') "
+              + "AND (:includeDeleted OR json->>'deleted' IS NULL OR json->>'deleted' = 'false') "
               + "ORDER BY <nameHashColumn> LIMIT :limit",
       connectionType = POSTGRES)
-  @RegisterRowMapper(EntityIdFqnPairMapper.class)
+  @RegisterRowMapper(EntityIdFqnHashMapper.class)
   List<EntityIdFqnPair> listIdFqnByPrefixHashAfter(
       @Define("table") String table,
       @Define("nameHashColumn") String nameHashColumn,
-      @Bind("prefix") String prefix,
-      @Bind("afterHash") String afterHash,
-      @Bind("limit") int limit);
+      @BindMethods HashPage page);
+
+  /** The options of one page of {@link #listIdFqnByPrefixHashAfter}, bound by name. */
+  record HashPage(String prefix, String afterHash, int limit, boolean includeDeleted) {}
+
+  /** The version and last update time of each entity in {@code ids}. */
+  default List<VersionStamp> listVersionStamps(List<String> ids) {
+    return queryInChunks(ids, chunk -> listVersionStampsInternal(getTableName(), chunk));
+  }
+
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT id, JSON_UNQUOTE(JSON_EXTRACT(json, '$.version')) AS version, "
+              + "JSON_UNQUOTE(JSON_EXTRACT(json, '$.updatedAt')) AS updatedAt "
+              + "FROM <table> WHERE id IN (<ids>)",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT id, json->>'version' AS version, json->>'updatedAt' AS updatedAt "
+              + "FROM <table> WHERE id IN (<ids>)",
+      connectionType = POSTGRES)
+  @RegisterRowMapper(VersionStampMapper.class)
+  List<VersionStamp> listVersionStampsInternal(
+      @Define("table") String table, @BindList("ids") List<String> ids);
+
+  /** An entity's version and the time of the change that produced it; either may be null. */
+  record VersionStamp(UUID id, Double version, Long updatedAt) {}
+
+  class VersionStampMapper implements RowMapper<VersionStamp> {
+    @Override
+    public VersionStamp map(ResultSet rs, StatementContext ctx) throws SQLException {
+      String version = rs.getString("version");
+      String updatedAt = rs.getString("updatedAt");
+      return new VersionStamp(
+          UUID.fromString(rs.getString("id")),
+          version == null ? null : Double.valueOf(version),
+          updatedAt == null ? null : Long.valueOf(updatedAt));
+    }
+  }
 
   final class EntityIdFqnPair {
     public final UUID id;
     public final String fqn;
+    // The stored name hash, set only by the queries that page on it; null otherwise.
+    public final String nameHash;
 
     public EntityIdFqnPair(UUID id, String fqn) {
+      this(id, fqn, null);
+    }
+
+    public EntityIdFqnPair(final UUID id, final String fqn, final String nameHash) {
       this.id = id;
       this.fqn = fqn;
+      this.nameHash = nameHash;
+    }
+  }
+
+  class EntityIdFqnHashMapper implements RowMapper<EntityIdFqnPair> {
+    @Override
+    public EntityIdFqnPair map(final ResultSet rs, final StatementContext ctx) throws SQLException {
+      return new EntityIdFqnPair(
+          UUID.fromString(rs.getString("id")), rs.getString("fqn"), rs.getString("nameHash"));
     }
   }
 

@@ -48,6 +48,9 @@ class NoSQLSampler(SamplerInterface):
         Get random sample from user query
         """
         limit = self._get_limit()
+        if limit is not None and limit > 0:
+            # A positive fractional sample must not become an unbounded MongoDB query.
+            limit = max(1, int(limit))
         return self.client.query(self.raw_dataset, self.raw_dataset.columns, self.sample_query, limit)  # pyright: ignore[reportAttributeAccessIssue]
 
     def _fetch_sample_data_from_user_query(self) -> TableData:

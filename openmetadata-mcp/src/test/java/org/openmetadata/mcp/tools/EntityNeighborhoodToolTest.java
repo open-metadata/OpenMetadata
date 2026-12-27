@@ -27,6 +27,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.apache.jena.query.Dataset;
@@ -46,7 +49,6 @@ import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.api.rdf.RdfProjectionState;
 import org.openmetadata.service.rdf.RdfRepository;
-import org.openmetadata.service.rdf.SparqlQueryExecutionGuard;
 import org.openmetadata.service.rdf.storage.RdfStorageUnsupportedException;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
@@ -408,23 +410,36 @@ class EntityNeighborhoodToolTest {
   }
 
   @Test
-  void bothGraphReadsRunInsideTheSharedAdmissionGuard() throws Exception {
+  void bothGraphReadsRunInsideTheSharedExecutionGuard() throws Exception {
     final CatalogSecurityContext caller = RdfToolAuthorization.caller("neighborhood-user");
     final RdfRepository repository = enabledRepository();
+    final List<Thread> executionThreads = Collections.synchronizedList(new ArrayList<>());
+    when(repository.executeSparqlQueryDirect(
+            anyString(), org.mockito.ArgumentMatchers.eq("text/turtle"), any(AccessScope.class)))
+        .thenAnswer(
+            invocation -> {
+              executionThreads.add(Thread.currentThread());
+              return "";
+            });
+    when(repository.executeSparqlQueryDirect(
+            anyString(),
+            org.mockito.ArgumentMatchers.eq("application/sparql-results+json"),
+            any(AccessScope.class)))
+        .thenAnswer(
+            invocation -> {
+              executionThreads.add(Thread.currentThread());
+              return "{\"results\":{\"bindings\":[]}}";
+            });
 
-    try (var saturation = RdfToolAuthorization.saturateGuardFor("neighborhood-user")) {
-      assertThrows(
-          SparqlQueryExecutionGuard.QueryCapacityException.class,
-          () ->
-              tool(repository)
-                  .execute(
-                      AUTHORIZER,
-                      caller,
-                      Map.of("entityId", UUID.randomUUID().toString(), "entityType", "table")));
-    }
+    tool(repository)
+        .execute(
+            AUTHORIZER,
+            caller,
+            Map.of("entityId", UUID.randomUUID().toString(), "entityType", "table"));
 
-    verify(repository, never())
-        .executeSparqlQueryDirect(anyString(), anyString(), any(AccessScope.class));
+    assertEquals(2, executionThreads.size());
+    assertSame(executionThreads.get(0), executionThreads.get(1));
+    RdfToolAuthorization.assertGuardWorkerThread(executionThreads.get(0), Thread.currentThread());
   }
 
   private static EntityNeighborhoodTool tool(RdfRepository repository) {

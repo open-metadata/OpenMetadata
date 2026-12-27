@@ -886,7 +886,19 @@ public class TeamRepository extends EntityRepository<Team> {
   @Override
   protected void postRestore(Team entity) {
     super.postRestore(entity);
+    evictOwnedAssets(entity.getId());
     SubjectCache.invalidateAll();
+  }
+
+  @Override
+  protected Runnable preparePostDeleteCleanup(List<Team> teams) {
+    return prepareOwnedAssetsEviction(teams.stream().map(Team::getId).toList());
+  }
+
+  // A recursive soft delete of a parent reaches its child teams here, not through postDelete.
+  @Override
+  protected void softDeleteAdditionalChildren(UUID teamId, String deletedBy) {
+    evictOwnedAssets(teamId);
   }
 
   @Override

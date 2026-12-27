@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.openmetadata.service.authoring.CatalogItems;
 import org.owasp.html.HtmlPolicyBuilder;
 import org.owasp.html.PolicyFactory;
 
@@ -25,6 +26,9 @@ import org.owasp.html.PolicyFactory;
  * markdown-generated HTML elements while stripping dangerous tags, attributes, and event handlers.
  */
 public final class DescriptionSanitizer {
+
+  private static final Pattern COLUMN_WIDTH =
+      Pattern.compile("(min-)?width: ?\\d{1,4}(\\.\\d{1,4})?px;?");
 
   private static final PolicyFactory MARKDOWN_POLICY =
       new HtmlPolicyBuilder()
@@ -43,6 +47,10 @@ public final class DescriptionSanitizer {
           // Tables
           .allowElements(
               "table", "thead", "tbody", "tfoot", "tr", "th", "td", "caption", "colgroup", "col")
+          // How wide someone made a column, and nothing else a style can say
+          .allowAttributes("style")
+          .matching(COLUMN_WIDTH)
+          .onElements("col")
           // Links
           .allowElements("a")
           .allowAttributes("href")
@@ -110,8 +118,29 @@ public final class DescriptionSanitizer {
               "data-upload-progress",
               "data-is-image",
               "data-alt",
-              "data-callouttype")
+              "data-callouttype",
+              "data-question")
           .onElements("div")
+          // Article blocks: how strict a rule is, and what a live catalog block shows
+          .allowAttributes("data-level")
+          .matching(false, "must", "should", "never")
+          .onElements("div")
+          .allowAttributes("data-kind")
+          .matching(false, "table", "metric", "term", "lineage", "quality")
+          .onElements("div")
+          .allowAttributes("data-asset-type")
+          .matching(false, CatalogItems.ASSET_TYPES)
+          .onElements("div")
+          // To-do lists, which are plain bullets without these
+          .allowAttributes("data-type")
+          .matching(false, "taskList")
+          .onElements("ul")
+          .allowAttributes("data-type")
+          .matching(false, "taskItem")
+          .onElements("li")
+          .allowAttributes("data-checked")
+          .matching(false, "true", "false")
+          .onElements("li")
           .allowAttributes("data-url")
           .matching(
               (elementName, attributeName, value) -> {

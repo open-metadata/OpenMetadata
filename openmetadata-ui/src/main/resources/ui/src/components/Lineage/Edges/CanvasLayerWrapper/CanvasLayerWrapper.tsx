@@ -22,6 +22,7 @@ export const CanvasLayerWrapper = ({
   nodes,
   pathHighlightedEdgeIds,
   isPathHighlightActive,
+  showArchitectureLayerBands,
 }: {
   dqHighlightedEdges: Set<string>;
   onEdgeClick?: (edge: Edge, event: MouseEvent) => void;
@@ -31,6 +32,7 @@ export const CanvasLayerWrapper = ({
   nodes?: Node[];
   pathHighlightedEdgeIds?: Set<string>;
   isPathHighlightActive?: boolean;
+  showArchitectureLayerBands?: boolean;
 }) => {
   return (
     <CanvasEdgeRenderer
@@ -40,6 +42,7 @@ export const CanvasLayerWrapper = ({
       isPathHighlightActive={isPathHighlightActive}
       nodes={nodes}
       pathHighlightedEdgeIds={pathHighlightedEdgeIds}
+      showArchitectureLayerBands={showArchitectureLayerBands}
       onEdgeClick={onEdgeClick}
       onEdgeHover={onEdgeHover}
     />

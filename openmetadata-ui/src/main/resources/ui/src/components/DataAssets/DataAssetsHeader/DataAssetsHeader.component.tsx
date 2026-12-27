@@ -74,8 +74,9 @@ import { useCustomPages } from '../../../hooks/useCustomPages';
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
 import { useEntityRules } from '../../../hooks/useEntityRules';
 import { QueryVoteType } from '../../../interface/entity/vote.interface';
+import { queryClient } from '../../../queryClient';
 import { triggerOnDemandApp } from '../../../rest/applicationAPI';
-import { getDataQualityLineage } from '../../../rest/lineageAPI';
+import { dataQualityLineageQuery } from '../../../rest/queries/lineageQuery';
 import { getContainerAncestors } from '../../../rest/storageAPI';
 import {
   getDataAssetsHeaderInfo,
@@ -292,12 +293,12 @@ export const DataAssetsHeader = ({
 
     // Todo: Remove this once we have support for count in API
     try {
-      const data = await getDataQualityLineage(
-        dataAsset.fullyQualifiedName ?? '',
-        {
+      const data = await queryClient.fetchQuery(
+        dataQualityLineageQuery({
+          fqn: dataAsset.fullyQualifiedName ?? '',
           upstreamDepth: 1,
           type: entityType,
-        }
+        })
       );
 
       const updatedNodes =

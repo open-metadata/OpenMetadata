@@ -56,6 +56,7 @@ import org.openmetadata.schema.governance.changeRequest.ReviewPolicy;
 import org.openmetadata.schema.governance.workflows.WorkflowInstance;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.RegistryReviewNotes;
@@ -381,6 +382,44 @@ public final class ChangeRequestService {
           requeued,
           workflowDefinitionId);
     }
+  }
+
+  /**
+   * Hands back to the workflow the pending requests whose review task a redeploy just ended, so a
+   * new run reviews them; otherwise the request stays Pending and Delivered with no open task, and
+   * the recovery scan never picks it up. A review the reviewer decided meanwhile is left alone.
+   */
+  public static void redeliverReviewsEnded(List<UUID> endedTaskIds) {
+    if (!nullOrEmpty(endedTaskIds)) {
+      TaskRepository tasks = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
+      long now = System.currentTimeMillis();
+      List<UUID> due =
+          dao()
+              .changeRequestDAO()
+              .listByTaskIds(endedTaskIds.stream().map(UUID::toString).toList())
+              .stream()
+              .filter(request -> request.getStatus() == ChangeRequestStatus.PENDING)
+              .filter(request -> isEndedReview(tasks.findCommittedTask(request.getTaskId())))
+              .map(ChangeRequest::getId)
+              .toList();
+      // Every request is marked due first, so the recovery scan delivers any this call does not.
+      due.forEach(id -> dao().changeRequestDAO().markDeliveryDue(id, now));
+      due.forEach(ChangeRequestService::deliverNow);
+    }
+  }
+
+  // Delivered now rather than on the next recovery scan; the claim is compare-and-set, so a scan
+  // running at the same time cannot deliver it twice. A failure leaves it to the scan.
+  private static void deliverNow(UUID changeRequestId) {
+    try {
+      ChangeRequestDelivery.deliver(changeRequestId);
+    } catch (RuntimeException e) {
+      LOG.warn("[ChangeRequest] Redelivery of {} after a redeploy failed", changeRequestId, e);
+    }
+  }
+
+  private static boolean isEndedReview(Task task) {
+    return task == null || task.getStatus() == TaskEntityStatus.Cancelled;
   }
 
   /** Closes a review task whose revision can no longer be decided, off the calling thread. */

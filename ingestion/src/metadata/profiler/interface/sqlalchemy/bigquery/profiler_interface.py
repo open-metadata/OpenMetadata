@@ -30,6 +30,7 @@ from metadata.ingestion.ometa.utils import model_str
 from metadata.profiler.interface.sqlalchemy.profiler_interface import (
     SQAProfilerInterface,
 )
+from metadata.profiler.metrics.system.system import TABLE_BATCH_WINDOW
 from metadata.profiler.orm.converter.base import build_column_info
 from metadata.utils.logger import profiler_interface_registry_logger
 from metadata.utils.ssl_manager import get_ssl_connection
@@ -84,7 +85,12 @@ class BigQueryProfilerInterface(SQAProfilerInterface):
         computer = cast("type[BigQuerySystemMetricsComputer]", self.system_metrics_class)
         connection = cast("BigQueryConnection", self.service_connection_config)
         return computer(
-            session, destination, connection, self.system_metrics_window, self.source_config.systemMetricsJobProjectIds
+            session,
+            destination,
+            connection,
+            self.system_metrics_window,
+            self.source_config.systemMetricsJobProjectIds,
+            batch=TABLE_BATCH_WINDOW.batch_for(model_str(self.table_entity.fullyQualifiedName)),
         ).get_system_metrics()
 
     def _get_struct_columns(

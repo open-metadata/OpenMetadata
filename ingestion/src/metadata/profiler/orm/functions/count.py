@@ -24,9 +24,6 @@ from metadata.profiler.orm.types.custom_hex_byte_string import HexByteString
 # Keep SQA docs style defining custom constructs
 # pylint: disable=consider-using-f-string,duplicate-code
 from metadata.profiler.orm.types.custom_image import CustomImage
-from metadata.utils.logger import profiler_logger
-
-logger = profiler_logger()
 
 
 class CountFn(FunctionElement):

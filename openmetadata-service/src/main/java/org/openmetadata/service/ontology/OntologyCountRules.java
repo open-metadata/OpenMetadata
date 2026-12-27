@@ -66,6 +66,14 @@ final class OntologyCountRules {
   static final int JOIN_HOLDERS_PER_CLASS = OntologyMappingReader.MAX_CONTRIBUTING_TABLES + 2;
 
   /**
+   * Maximum gap between the table profile timestamp (captured when profiling starts) and a column
+   * profile timestamp (captured when that column's queries finish) for both to belong to the same
+   * profile run. Five minutes accommodates per-column query duration while rejecting a column
+   * profile written by a separate later run.
+   */
+  static final long MAX_PROFILE_RUN_GAP_MS = 5L * 60L * 1000L;
+
+  /**
    * The engines that check a declared primary or unique key, so a duplicate row cannot exist
    * beside one. Snowflake, BigQuery, Redshift, Databricks, Unity Catalog, Synapse and Fabric store
    * a declared key and never check it, so a table there can hold a duplicate that its declared key
@@ -552,11 +560,26 @@ final class OntologyCountRules {
           config != null
               && config.getPartitioning() != null
               && Boolean.TRUE.equals(config.getPartitioning().getEnablePartitioning());
-      return Objects.equals(profile.getTimestamp(), column.getTimestamp())
+      return sameProfileRun(column)
           && !partitionedRead
           && !queried
           && !windowed
           && readTheWholeTable(column);
+    }
+
+    /**
+     * Table profiles are timestamped when profiling starts while column profiles are timestamped
+     * as each column finishes, so same-run column timestamps sit at or shortly after the table
+     * profile timestamp.
+     */
+    private boolean sameProfileRun(final ColumnProfile column) {
+      final Long tableTs = profile.getTimestamp();
+      final Long columnTs = column.getTimestamp();
+      if (tableTs == null || columnTs == null) {
+        return false;
+      }
+      final long delta = columnTs - tableTs;
+      return delta >= 0 && delta <= MAX_PROFILE_RUN_GAP_MS;
     }
 
     /** No sample, a full percentage, or a row cap that the column's rows stay below. */

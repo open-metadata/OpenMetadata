@@ -68,7 +68,10 @@ const CoreRadioWidget = ({
       {displayLabel && <Label isRequired={required}>{displayLabel}</Label>}
 
       <RadioGroup
-        {...getWidgetAriaProps({ label, schema })}
+        aria-label={
+          displayLabel ||
+          getWidgetAriaProps({ hideLabel, label, schema })['aria-label']
+        }
         className={
           isHorizontal
             ? 'tw:flex tw:flex-row tw:flex-wrap tw:gap-3'

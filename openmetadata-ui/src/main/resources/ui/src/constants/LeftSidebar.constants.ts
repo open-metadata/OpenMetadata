@@ -17,7 +17,6 @@ import {
   Article,
   Building01,
   Classification,
-  Column,
   Compass03,
   ContextCenter,
   CpuChip01,
@@ -204,13 +203,6 @@ export const SIDEBAR_LIST: Array<LeftSidebarItem> = [
         redirect_url: ROUTES.METRICS,
         icon: Metric,
         dataTestId: `app-bar-item-${SidebarItem.METRICS}`,
-      },
-      {
-        key: ROUTES.COLUMN_BULK_OPERATIONS,
-        title: 'label.column-bulk-operations',
-        redirect_url: ROUTES.COLUMN_BULK_OPERATIONS,
-        icon: Column,
-        dataTestId: `app-bar-item-${SidebarItem.COLUMN_BULK_OPERATIONS}`,
       },
       {
         key: ROUTES.WORKFLOWS,

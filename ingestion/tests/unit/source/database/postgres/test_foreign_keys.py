@@ -19,7 +19,7 @@ from sqlalchemy.dialects.postgresql.base import PGDialect
 from metadata.ingestion.source.database.postgres.utils import get_foreign_keys
 
 
-def _reflect(condef: str, schema: str = "public") -> dict:
+def _reflect(condef: str, schema: str | None = "public", target_schema: str = "public") -> dict:
     dialect = PGDialect()
     fake_self = SimpleNamespace(
         identifier_preparer=dialect.identifier_preparer,
@@ -27,7 +27,7 @@ def _reflect(condef: str, schema: str = "public") -> dict:
         get_table_oid=lambda *_args, **_kwargs: 1,
     )
     connection = MagicMock()
-    connection.execute.return_value.fetchall.return_value = [("fk_child_parent", condef, schema, "db")]
+    connection.execute.return_value.fetchall.return_value = [("fk_child_parent", condef, target_schema, "db")]
     (fkey,) = get_foreign_keys(fake_self, connection, "child", schema=schema)
     return fkey
 
@@ -44,12 +44,19 @@ def _reflect(condef: str, schema: str = "public") -> dict:
     ],
 )
 def test_referred_table_with_dots_inside_quotes(condef, referred_schema, referred_table):
-    fkey = _reflect(condef)
+    fkey = _reflect(condef, target_schema=referred_schema)
 
     assert fkey["referred_schema"] == referred_schema
     assert fkey["referred_table"] == referred_table
     assert fkey["referred_columns"] == ["id"]
     assert fkey["constrained_columns"] == ["parent_id"]
+
+
+@pytest.mark.parametrize(("schema", "expected"), [("other", "public"), (None, None)])
+def test_target_schema_omitted_from_constraint_definition(schema, expected):
+    fkey = _reflect("FOREIGN KEY (parent_id) REFERENCES parent(id)", schema=schema)
+
+    assert fkey["referred_schema"] == expected
 
 
 def test_options_after_quoted_dotted_table_are_kept():

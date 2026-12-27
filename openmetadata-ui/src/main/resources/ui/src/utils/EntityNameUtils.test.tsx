@@ -14,7 +14,9 @@ import { DEFAULT_DOMAIN_VALUE } from '../constants/constants';
 import {
   getColumnDisplayName,
   getDomainDisplayName,
+  getEntityNameLabel,
   getReadableColumnName,
+  hasDistinctDisplayName,
 } from './EntityNameUtils';
 
 jest.mock('../constants/constants', () => ({
@@ -34,6 +36,34 @@ jest.mock('i18next', () => ({
 }));
 
 describe('EntityNameUtils unit tests', () => {
+  describe('getEntityNameLabel', () => {
+    it.each([
+      ['dynamicAgent', 'label.ai-agent'],
+      ['auditLog', 'label.audit-log'],
+      ['rdf', 'label.knowledge-graph-sparql'],
+      ['aiDashboard', 'AI Dashboard'],
+      ['mcpExecution', 'MCP Execution'],
+      ['scim', 'SCIM'],
+      ['agentHarness', 'Agent Harness'],
+    ])('labels %s as %s', (entityType, expected) => {
+      expect(getEntityNameLabel(entityType)).toBe(expected);
+    });
+  });
+
+  describe('hasDistinctDisplayName', () => {
+    it.each([
+      [{ name: 'report_id', displayName: 'Sales Report' }, true],
+      [{ name: 'report_id', displayName: 'report_id' }, false],
+      [{ name: 'report_id', displayName: ' report_id ' }, false],
+      [{ name: 'report_id', displayName: '   ' }, false],
+      [{ name: 'report_id', displayName: '' }, false],
+      [{ name: 'report_id' }, false],
+      [undefined, false],
+    ])('returns the expected result for %o', (entity, expected) => {
+      expect(hasDistinctDisplayName(entity)).toBe(expected);
+    });
+  });
+
   describe('getDomainDisplayName', () => {
     it('should return entity name when activeDomainEntityRef is provided', () => {
       const mockEntityRef = {

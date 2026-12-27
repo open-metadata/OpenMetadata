@@ -30,10 +30,13 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.openmetadata.schema.api.data.ContractSLA;
+import org.openmetadata.schema.api.data.RefreshFrequency;
 import org.openmetadata.schema.entity.data.DataContract;
 import org.openmetadata.schema.entity.datacontract.odcs.ODCSCustomProperty;
 import org.openmetadata.schema.entity.datacontract.odcs.ODCSQualityRule;
 import org.openmetadata.schema.entity.datacontract.odcs.ODCSQualityRuleArguments;
+import org.openmetadata.schema.entity.datacontract.odcs.ODCSTeamMember;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnConstraint;
 import org.openmetadata.schema.type.ColumnDataType;
@@ -89,6 +92,45 @@ class ODCSVersionedImportTest {
     assertEquals(0.0, imported.getOdcsQualityRules().getFirst().getMustBe());
     assertTrue(exporter.export(imported, version, ODCSExportContext.EMPTY).valid());
     assertEquals(version, imported.getOdcsPreservedFields().path("sourceVersion").asText());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"v3.1.0", "v3.0.2", "v3.0.1", "v3.0.0", "v2.2.2", "v2.2.1"})
+  void ownerFreshnessAndTableRuleImportFromEveryVersion(String version) {
+    DataContract nativeContract =
+        contract()
+            .withOwners(List.of(new EntityReference().withType("user").withName("admin")))
+            .withSla(
+                new ContractSLA()
+                    .withRefreshFrequency(
+                        new RefreshFrequency()
+                            .withInterval(24)
+                            .withUnit(RefreshFrequency.Unit.HOUR)))
+            .withOdcsQualityRules(
+                List.of(
+                    contract().getOdcsQualityRules().getFirst(),
+                    new ODCSQualityRule()
+                        .withId("table-check-id")
+                        .withName("row_count")
+                        .withColumn("customers")
+                        .withType(ODCSQualityRule.Type.LIBRARY)
+                        .withMetric(ODCSQualityRule.OdcsQualityMetric.ROW_COUNT)
+                        .withMustBeGreaterOrEqualTo(1.0)));
+    JsonNode document =
+        exporter.export(nativeContract, version, ODCSExportContext.EMPTY).requireValid();
+
+    ODCSImportService.Document read = ODCSImportService.readOrReject(JSON, document);
+    DataContract imported = read(document, nativeContract.getEntity());
+
+    ODCSTeamMember owner = read.contract().getTeam().getMembers().getFirst();
+    assertEquals("admin", owner.getUsername());
+    assertEquals("owner", owner.getRole());
+    assertEquals(
+        new RefreshFrequency().withInterval(24).withUnit(RefreshFrequency.Unit.HOUR),
+        imported.getSla().getRefreshFrequency());
+    assertEquals(
+        List.of("external-check-id", "table-check-id"),
+        imported.getOdcsQualityRules().stream().map(ODCSQualityRule::getId).sorted().toList());
   }
 
   @Test
@@ -625,6 +667,24 @@ class ODCSVersionedImportTest {
   }
 
   @Test
+  void stringMaxLengthWithoutTimezoneSurvivesARoundTrip() {
+    DataContract fixture =
+        contract()
+            .withOdcsQualityRules(null)
+            .withSchema(
+                List.of(
+                    new Column()
+                        .withName("email")
+                        .withDataType(ColumnDataType.VARCHAR)
+                        .withDataLength(255)));
+    JsonNode source = exporter.export(fixture, "v3.1.0", ODCSExportContext.EMPTY).requireValid();
+
+    DataContract imported = read(source, fixture.getEntity());
+
+    assertEquals(255, imported.getSchema().getFirst().getDataLength());
+  }
+
+  @Test
   void legacyRulesWithoutSchemaRetainTheirScopeWithoutInventingNativeColumns() {
     ObjectNode source =
         (ObjectNode)
@@ -828,6 +888,43 @@ class ODCSVersionedImportTest {
             .put("mustBe", 0);
     if (field.equals("column")) rule.put(field, 42);
     else rule.put(field, "invalid");
+    assertThrows(IllegalArgumentException.class, () -> read(source, contract().getEntity()));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"v3.1.0", "v3.0.2", "v3.0.1", "v3.0.0", "v2.2.2", "v2.2.1"})
+  void documentWithoutItsVersionIsRejectedInEveryProfile(String version) {
+    ObjectNode source =
+        (ObjectNode) exporter.export(contract(), version, ODCSExportContext.EMPTY).requireValid();
+    source.remove("version");
+
+    String error =
+        assertThrows(IllegalArgumentException.class, () -> read(source, contract().getEntity()))
+            .getMessage();
+
+    assertTrue(error.contains("version"), error);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"v3.1.0", "v3.0.2", "v3.0.1", "v3.0.0"})
+  void schemaLessRuleWithAnUnknownFieldIsRejectedInEveryV3Profile(String version) {
+    ObjectNode source =
+        (ObjectNode)
+            exporter
+                .export(
+                    contract().withSchema(List.of()).withOdcsQualityRules(null),
+                    version,
+                    ODCSExportContext.EMPTY)
+                .requireValid();
+    source
+        .withArray("quality")
+        .addObject()
+        .put("type", "library")
+        .put("metric", "nullValues")
+        .put("column", "id")
+        .put("mustBe", 0)
+        .put("unexpectedField", "invalid");
+
     assertThrows(IllegalArgumentException.class, () -> read(source, contract().getEntity()));
   }
 

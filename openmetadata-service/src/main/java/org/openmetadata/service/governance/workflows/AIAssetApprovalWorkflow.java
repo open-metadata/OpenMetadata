@@ -24,11 +24,13 @@ import org.openmetadata.schema.type.TaskReviewVoteDecision;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.BadRequestException;
+import org.openmetadata.service.exception.TaskStateConflictException;
 import org.openmetadata.service.governance.approval.ChangeRequestRun;
 import org.openmetadata.service.governance.approval.ChangeRequestTasks;
 import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
 import org.openmetadata.service.governance.workflows.elements.triggers.WorkflowTriggerFilters;
 import org.openmetadata.service.jdbi3.AISkillRepository;
+import org.openmetadata.service.jdbi3.RegistryDefinition;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 import org.openmetadata.service.security.AuthorizationException;
@@ -53,6 +55,8 @@ public final class AIAssetApprovalWorkflow {
   private static final String EVENT_STATUS = "registryEventEntityStatus";
 
   private static final String EVENT_TIME = "registryEventUpdatedAt";
+
+  private static final String REVIEWED_DEFINITION = "registry.reviewedDefinition";
 
   private AIAssetApprovalWorkflow() {}
 
@@ -183,9 +187,49 @@ public final class AIAssetApprovalWorkflow {
                   && dao.jsonToEntity(json, about.getId()).getEntityStatus()
                       == EntityStatus.IN_REVIEW
                   && reviewsLatestEvent(task)
-              ? create.get()
+              ? withReviewedDefinition(create.get())
               : null;
         });
+  }
+
+  private static Task withReviewedDefinition(Task task) {
+    if (task != null && !Entity.AI_SKILL.equals(task.getAbout().getType())) {
+      Entity.getCollectionDAO()
+          .entityExtensionDAO()
+          .insert(
+              task.getId(),
+              REVIEWED_DEFINITION,
+              REVIEWED_DEFINITION,
+              JsonUtils.pojoToJson(currentDefinition(task)));
+    }
+    return task;
+  }
+
+  /**
+   * An edit during a review can reach the asset before its new task replaces this one, and an edit
+   * by a bot opens no task at all. Rejecting stays possible, so the asset can be submitted again.
+   */
+  public static void requireReviewedDefinition(Task task) {
+    if (task.getAbout() != null && ASSET_TYPES.contains(task.getAbout().getType())) {
+      final String reviewed =
+          Entity.getCollectionDAO()
+              .entityExtensionDAO()
+              .getExtension(task.getId(), REVIEWED_DEFINITION);
+      if (reviewed != null
+          && !currentDefinition(task).equals(JsonUtils.readValue(reviewed, String.class))) {
+        throw TaskStateConflictException.of(
+            "This asset changed after its review was requested. Review the new version in its"
+                + " latest task, or reject this one so it can be submitted again.");
+      }
+    }
+  }
+
+  private static String currentDefinition(Task task) {
+    final var about = task.getAbout();
+    final var repository = Entity.getEntityRepository(about.getType());
+    return RegistryDefinition.fingerprint(
+        about.getType(),
+        repository.get(null, about.getId(), repository.getFields("*"), Include.ALL, false));
   }
 
   private static boolean reviewsLatestEvent(Task task) {

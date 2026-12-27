@@ -54,7 +54,7 @@ describe('OntologyExplorerPage', () => {
 
     expect(screen.getByTestId('ontology-explorer')).toBeInTheDocument();
     expect(explorerProps?.scope).toBe('global');
-    expect(screen.getByTestId('beta-badge')).toHaveTextContent('LABEL.BETA');
+    expect(screen.queryByTestId('beta-badge')).not.toBeInTheDocument();
   });
 
   it('shows skeletons until the graph reports its stats, then each count with its label', () => {

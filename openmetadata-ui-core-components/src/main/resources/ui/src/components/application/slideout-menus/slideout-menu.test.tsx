@@ -16,6 +16,16 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { SlideoutMenu } from './slideout-menu';
 
+// The backdrop is the dialog's nearest full-viewport ancestor.
+const findBackdrop = () => {
+  let el: HTMLElement | null = screen.getByRole('dialog');
+  while (el && !el.classList.contains('tw:inset-0')) {
+    el = el.parentElement;
+  }
+
+  return el;
+};
+
 describe('SlideoutMenu', () => {
   it('labels the dialog from its header and respects custom close controls', () => {
     render(
@@ -117,6 +127,24 @@ describe('SlideoutMenu', () => {
       );
     });
   });
+
+  it.each(['default', 'floating'] as const)(
+    'puts the %s variant over the shared 50% backdrop (ADR:2026-12-22-every-backdrop-is-bg-overlay-at-50-percent)',
+    (variant) => {
+      render(
+        <SlideoutMenu isOpen aria-label="Backdrop" variant={variant}>
+          <SlideoutMenu.Content>Body</SlideoutMenu.Content>
+        </SlideoutMenu>
+      );
+
+      const backdrop = findBackdrop();
+
+      expect(backdrop).toHaveClass('tw:bg-overlay/50');
+      expect(backdrop?.className.match(/bg-overlay\/\d+/g)).toEqual([
+        'bg-overlay/50',
+      ]);
+    }
+  );
 
   describe('guide variants', () => {
     const renderGuide = (

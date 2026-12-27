@@ -19,10 +19,6 @@ from sqlalchemy import ARRAY
 from sqlalchemy.engine import Dialect
 from sqlalchemy.sql.sqltypes import String, TypeDecorator
 
-from metadata.utils.logger import ingestion_logger
-
-logger = ingestion_logger()
-
 
 class TrinoTypesMixin:
     def process_result_value(self, value: Any, dialect: Dialect) -> Any:

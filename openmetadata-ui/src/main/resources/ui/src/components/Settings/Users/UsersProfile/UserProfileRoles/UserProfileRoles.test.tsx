@@ -11,16 +11,11 @@
  *  limitations under the License.
  */
 
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { useAuth } from '../../../../../hooks/authHooks';
 import { MOCK_USER_ROLE } from '../../../../../mocks/User.mock';
 import { searchRoles } from '../../../../../rest/rolesAPIV1';
+import { renderWithQueryClient } from '../../../../../test/unit/test-utils';
 import UserProfileRoles from './UserProfileRoles.component';
 import { UserProfileRolesProps } from './UserProfileRoles.interface';
 
@@ -54,7 +49,9 @@ jest.mock('../../../../common/Chip/Chip.component', () => {
 });
 
 jest.mock('../../../../../utils/EntityNameUtils', () => ({
-  getEntityName: jest.fn().mockReturnValue('roleName'),
+  getEntityName: jest.fn(
+    (entity?: { displayName?: string }) => entity?.displayName ?? 'roleName'
+  ),
 }));
 
 jest.mock('../../../../../utils/ToastUtils', () => ({
@@ -67,13 +64,13 @@ jest.mock('../../../../../rest/rolesAPIV1', () => ({
 
 describe('Test User Profile Roles Component', () => {
   it('should render user profile roles component', async () => {
-    render(<UserProfileRoles {...mockPropsData} />);
+    renderWithQueryClient(<UserProfileRoles {...mockPropsData} />);
 
     expect(screen.getByTestId('user-profile-roles')).toBeInTheDocument();
   });
 
   it('should render chip component', async () => {
-    render(<UserProfileRoles {...mockPropsData} />);
+    renderWithQueryClient(<UserProfileRoles {...mockPropsData} />);
 
     expect(screen.getByTestId('user-profile-roles')).toBeInTheDocument();
 
@@ -81,7 +78,7 @@ describe('Test User Profile Roles Component', () => {
   });
 
   it('should not render roles edit button if non admin user', async () => {
-    render(<UserProfileRoles {...mockPropsData} />);
+    renderWithQueryClient(<UserProfileRoles {...mockPropsData} />);
 
     expect(screen.getByTestId('user-profile-roles')).toBeInTheDocument();
 
@@ -89,7 +86,9 @@ describe('Test User Profile Roles Component', () => {
   });
 
   it('should not render roles edit button if user is deleted', async () => {
-    render(<UserProfileRoles {...mockPropsData} isDeletedUser />);
+    renderWithQueryClient(
+      <UserProfileRoles {...mockPropsData} isDeletedUser />
+    );
 
     expect(screen.getByTestId('user-profile-roles')).toBeInTheDocument();
 
@@ -101,7 +100,7 @@ describe('Test User Profile Roles Component', () => {
       isAdminUser: true,
     }));
 
-    render(<UserProfileRoles {...mockPropsData} />);
+    renderWithQueryClient(<UserProfileRoles {...mockPropsData} />);
 
     expect(screen.getByTestId('user-profile-roles')).toBeInTheDocument();
 
@@ -113,7 +112,7 @@ describe('Test User Profile Roles Component', () => {
       isAdminUser: true,
     }));
 
-    render(<UserProfileRoles {...mockPropsData} />);
+    renderWithQueryClient(<UserProfileRoles {...mockPropsData} />);
 
     expect(screen.getByTestId('user-profile-roles')).toBeInTheDocument();
 
@@ -130,7 +129,7 @@ describe('Test User Profile Roles Component', () => {
     (useAuth as jest.Mock).mockImplementation(() => ({
       isAdminUser: true,
     }));
-    render(<UserProfileRoles {...mockPropsData} />);
+    renderWithQueryClient(<UserProfileRoles {...mockPropsData} />);
 
     fireEvent.click(screen.getByTestId('edit-roles-button'));
 
@@ -153,7 +152,7 @@ describe('Test User Profile Roles Component', () => {
       isAdminUser: true,
     }));
 
-    render(<UserProfileRoles {...mockPropsData} />);
+    renderWithQueryClient(<UserProfileRoles {...mockPropsData} />);
 
     expect(screen.getByTestId('user-profile-roles')).toBeInTheDocument();
 
@@ -163,7 +162,7 @@ describe('Test User Profile Roles Component', () => {
 
     fireEvent.click(editButton);
 
-    expect(searchRoles).toHaveBeenCalledWith('');
+    await waitFor(() => expect(searchRoles).toHaveBeenCalledWith('', 50));
 
     expect(screen.getByTestId('user-profile-edit-popover')).toBeInTheDocument();
   });
@@ -173,7 +172,7 @@ describe('Test User Profile Roles Component', () => {
       isAdminUser: true,
     }));
 
-    render(
+    renderWithQueryClient(
       <UserProfileRoles
         {...mockPropsData}
         userRoles={MOCK_USER_ROLE.slice(0, 2)}
@@ -199,5 +198,42 @@ describe('Test User Profile Roles Component', () => {
 
     // Verify the component is still rendered with initial state
     expect(screen.getByTestId('user-profile-roles')).toBeInTheDocument();
+  });
+
+  it('shows loading instead of the previous roles until the search answers', async () => {
+    (useAuth as jest.Mock).mockImplementation(() => ({
+      isAdminUser: true,
+    }));
+    (searchRoles as jest.Mock).mockResolvedValueOnce([
+      { id: 'r1', name: 'steward', displayName: 'Steward' },
+    ]);
+    renderWithQueryClient(<UserProfileRoles {...mockPropsData} isUserAdmin />);
+
+    fireEvent.click(screen.getByTestId('edit-roles-button'));
+    const input = screen.getByRole('combobox');
+    fireEvent.focus(input);
+    fireEvent.mouseDown(input);
+
+    expect(await screen.findByText('Steward')).toBeInTheDocument();
+
+    let answerSearch: () => void = () => undefined;
+    (searchRoles as jest.Mock).mockReturnValueOnce(
+      new Promise((resolve) => {
+        answerSearch = () =>
+          resolve([{ id: 'r2', name: 'auditor', displayName: 'Auditor' }]);
+      })
+    );
+    fireEvent.change(input, { target: { value: 'aud' } });
+
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(screen.queryByText('Steward')).not.toBeInTheDocument();
+
+    await act(async () => {
+      jest.advanceTimersByTime(250);
+    });
+    await act(async () => answerSearch());
+
+    expect(await screen.findByText('Auditor')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 });

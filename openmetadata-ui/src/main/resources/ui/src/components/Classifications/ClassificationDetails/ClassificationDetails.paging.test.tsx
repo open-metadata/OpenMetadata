@@ -11,8 +11,10 @@
  *  limitations under the License.
  */
 
-import { fireEvent, screen, waitFor } from '@testing-library/react';
-import React from 'react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { noop } from 'lodash';
+import { PagingResponse } from 'Models';
+import React, { createRef } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { ProviderType } from '../../../generated/entity/bot';
 import { Classification } from '../../../generated/entity/classification/classification';
@@ -21,6 +23,7 @@ import { ENTITY_PERMISSIONS } from '../../../mocks/Permissions.mock';
 import { getTags } from '../../../rest/tagAPI';
 import { renderWithQueryClient as render } from '../../../test/unit/test-utils';
 import ClassificationDetails from './ClassificationDetails';
+import { ClassificationDetailsRef } from './ClassificationDetails.interface';
 
 jest.mock('@openmetadata/ui-core-components', () => ({
   // Spread the real module: TableV2 pulls Table/Button/Dropdown/Typography
@@ -223,6 +226,9 @@ jest.mock('../../common/Table/TableV2', () =>
         }>
         Next
       </button>
+      <span data-testid="current-page">
+        {customPaginationProps?.currentPage}
+      </span>
     </div>
   ))
 );
@@ -361,5 +367,195 @@ describe('ClassificationDetails paging', () => {
         expect.objectContaining({ parent: 'Other', after: 'cursor-2' })
       )
     );
+  });
+
+  it('stays on the current page when the tags are refreshed after a tag change', async () => {
+    const pageTwoTag: Tag = {
+      id: 'tag-16',
+      name: 'Tag16',
+      description: 'Tag on the second page',
+      fullyQualifiedName: 'TestClassification.Tag16',
+      provider: ProviderType.User,
+    };
+    mockGetTags.mockImplementation(async ({ after }) =>
+      after === 'cursor-2'
+        ? { data: [pageTwoTag], paging: { total: 30, before: 'cursor-1' } }
+        : { data: mockTags, paging: { total: 30, after: 'cursor-2' } }
+    );
+    const ref = createRef<ClassificationDetailsRef>();
+
+    render(
+      <MemoryRouter>
+        <ClassificationDetails {...defaultProps} ref={ref} />
+      </MemoryRouter>
+    );
+
+    // Next only carries a cursor once page 1 has loaded its paging
+    expect(await screen.findByTestId('tag-row-Tag1')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('next'));
+
+    expect(await screen.findByTestId('tag-row-Tag16')).toBeInTheDocument();
+
+    act(() => ref.current?.refreshClassificationTags());
+
+    expect(await screen.findByTestId('tag-row-Tag16')).toBeInTheDocument();
+    expect(screen.queryByTestId('tag-row-Tag1')).not.toBeInTheDocument();
+    expect(screen.getByTestId('current-page')).toHaveTextContent('2');
+  });
+
+  it('goes back to the first page when a refresh finds the current page empty', async () => {
+    let isPageTwoEmpty = false;
+    mockGetTags.mockImplementation(async ({ after }) =>
+      after === 'cursor-2'
+        ? {
+            data: isPageTwoEmpty
+              ? []
+              : [{ ...mockTags[0], id: 'tag-16', name: 'Tag16' }],
+            paging: { total: isPageTwoEmpty ? 2 : 3, before: 'cursor-1' },
+          }
+        : { data: mockTags, paging: { total: 3, after: 'cursor-2' } }
+    );
+    const ref = createRef<ClassificationDetailsRef>();
+
+    render(
+      <MemoryRouter>
+        <ClassificationDetails {...defaultProps} ref={ref} />
+      </MemoryRouter>
+    );
+
+    // Next only carries a cursor once page 1 has loaded its paging
+    expect(await screen.findByTestId('tag-row-Tag1')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('next'));
+
+    expect(await screen.findByTestId('tag-row-Tag16')).toBeInTheDocument();
+
+    isPageTwoEmpty = true;
+    act(() => ref.current?.refreshClassificationTags());
+
+    expect(await screen.findByTestId('tag-row-Tag1')).toBeInTheDocument();
+    expect(screen.getByTestId('current-page')).toHaveTextContent('1');
+    expect(
+      screen.queryByTestId('empty-tags-placeholder')
+    ).not.toBeInTheDocument();
+  });
+
+  it('ignores a refresh that answers after the user switched classification', async () => {
+    const otherClassification = {
+      ...mockClassification,
+      id: 'classification-id-2',
+      name: 'Other',
+      fullyQualifiedName: 'Other',
+    };
+    let answerRefresh: (response: PagingResponse<Tag[]>) => void = noop;
+    let isRefreshing = false;
+    mockGetTags.mockImplementation(({ after, parent }) => {
+      if (parent === 'Other') {
+        return Promise.resolve({
+          data: [{ ...mockTags[0], id: 'other-tag', name: 'OtherTag' }],
+          paging: { total: 1 },
+        });
+      }
+      if (after === 'cursor-2' && isRefreshing) {
+        return new Promise((resolve) => {
+          answerRefresh = resolve;
+        });
+      }
+
+      return Promise.resolve(
+        after === 'cursor-2'
+          ? {
+              data: [{ ...mockTags[0], id: 'tag-16', name: 'Tag16' }],
+              paging: { total: 3, before: 'cursor-1' },
+            }
+          : { data: mockTags, paging: { total: 3, after: 'cursor-2' } }
+      );
+    });
+    const ref = createRef<ClassificationDetailsRef>();
+
+    const { rerender } = render(
+      <MemoryRouter>
+        <ClassificationDetails {...defaultProps} ref={ref} />
+      </MemoryRouter>
+    );
+
+    // Next only carries a cursor once page 1 has loaded its paging
+    expect(await screen.findByTestId('tag-row-Tag1')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('next'));
+
+    expect(await screen.findByTestId('tag-row-Tag16')).toBeInTheDocument();
+
+    isRefreshing = true;
+    act(() => ref.current?.refreshClassificationTags());
+    rerender(
+      <MemoryRouter>
+        <ClassificationDetails
+          {...defaultProps}
+          currentClassification={otherClassification}
+          ref={ref}
+        />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByTestId('tag-row-OtherTag')).toBeInTheDocument();
+
+    mockGetTags.mockClear();
+    // The page the refresh asked for has emptied in the meantime
+    await act(async () => answerRefresh({ data: [], paging: { total: 2 } }));
+
+    expect(screen.getByTestId('tag-row-OtherTag')).toBeInTheDocument();
+    expect(screen.queryByTestId('tag-row-Tag1')).not.toBeInTheDocument();
+    expect(screen.getByTestId('current-page')).toHaveTextContent('1');
+    expect(mockGetTags).not.toHaveBeenCalled();
+  });
+
+  it('still fetches the next page after an emptied page reset while a tag was being added', async () => {
+    let isPageTwoEmpty = false;
+    mockGetTags.mockImplementation(async ({ after }) =>
+      after === 'cursor-2'
+        ? {
+            data: isPageTwoEmpty
+              ? []
+              : [{ ...mockTags[0], id: 'tag-16', name: 'Tag16' }],
+            paging: { total: 3, before: 'cursor-1' },
+          }
+        : { data: mockTags, paging: { total: 3, after: 'cursor-2' } }
+    );
+    const ref = createRef<ClassificationDetailsRef>();
+    const renderDetails = (isAddingTag: boolean) => (
+      <MemoryRouter>
+        <ClassificationDetails
+          {...defaultProps}
+          isAddingTag={isAddingTag}
+          ref={ref}
+        />
+      </MemoryRouter>
+    );
+
+    const { rerender } = render(renderDetails(false));
+
+    // Next only carries a cursor once page 1 has loaded its paging
+    expect(await screen.findByTestId('tag-row-Tag1')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('next'));
+
+    expect(await screen.findByTestId('tag-row-Tag16')).toBeInTheDocument();
+
+    // The paging effect does nothing while a tag is being added, so the reset to page 1 below
+    // never reaches it
+    rerender(renderDetails(true));
+    isPageTwoEmpty = true;
+    act(() => ref.current?.refreshClassificationTags());
+
+    expect(await screen.findByTestId('tag-row-Tag1')).toBeInTheDocument();
+
+    rerender(renderDetails(false));
+    isPageTwoEmpty = false;
+    fireEvent.click(screen.getByTestId('next'));
+
+    expect(await screen.findByTestId('tag-row-Tag16')).toBeInTheDocument();
+    expect(screen.getByTestId('current-page')).toHaveTextContent('2');
   });
 });

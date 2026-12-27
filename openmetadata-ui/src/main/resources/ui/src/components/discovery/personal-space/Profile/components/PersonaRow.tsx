@@ -14,7 +14,13 @@
 import { Autocomplete } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
 import { debounce, isEmpty, uniqBy, xor } from 'lodash';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Key } from 'react-aria-components';
 import { useTranslation } from 'react-i18next';
 import { EntityType } from '../../../../../enums/entity.enum';
@@ -77,6 +83,8 @@ const PersonaRow: React.FC<PersonaRowProps> = ({
   const [draftPersonaIds, setDraftPersonaIds] =
     useState<string[]>(initialPersonaIds);
   const [personaResults, setPersonaResults] = useState<Persona[]>([]);
+  const [isSearching, setIsSearching] = useState(false);
+  const latestRequest = useRef(0);
   // Accumulates every persona ref the search has returned so a selected persona
   // keeps its full ref (name/FQN) on save even after the query changes — the save
   // endpoint sorts by name and 500s on a bare {id, type} ref.
@@ -87,13 +95,24 @@ const PersonaRow: React.FC<PersonaRowProps> = ({
   // The persona list only feeds the edit dropdown, so fetch page 1 lazily when
   // the row enters edit mode — not on every profile page load.
   const fetchPersonas = useCallback((query: string) => {
+    // Only the newest search may replace the list or end the loading state.
+    const request = ++latestRequest.current;
+    setIsSearching(true);
     searchPersonas(query, 50)
       .then((res) => {
+        if (request !== latestRequest.current) {
+          return;
+        }
         const list = res ?? [];
         setPersonaResults(list);
         setFetchedById(mergeFetchedPersonas(list));
       })
-      .catch((err) => showErrorToast(err as AxiosError));
+      .catch((err) => showErrorToast(err as AxiosError))
+      .finally(() => {
+        if (request === latestRequest.current) {
+          setIsSearching(false);
+        }
+      });
   }, []);
 
   // `draftPersonaIds` is seeded once at mount, and ProfilePage mounts this row
@@ -115,6 +134,12 @@ const PersonaRow: React.FC<PersonaRowProps> = ({
     () => () => searchPersonasDebounced.cancel(),
     [searchPersonasDebounced]
   );
+
+  // Loading from the keystroke, so a persona of the previous search cannot be picked meanwhile.
+  const handleSearchChange = (query: string) => {
+    setIsSearching(true);
+    searchPersonasDebounced(query);
+  };
 
   const resolvedById = useMemo(() => {
     const map = new Map<string, EntityReference>();
@@ -191,7 +216,9 @@ const PersonaRow: React.FC<PersonaRowProps> = ({
           multiple
           aria-label={t('label.persona')}
           data-testid="persona-multiselect"
+          entityLabel={t('label.persona-plural')}
           filterOption={() => true}
+          isLoading={isSearching}
           items={options}
           maxVisibleItems={3}
           placeholder={t('label.select-entity', {
@@ -200,7 +227,7 @@ const PersonaRow: React.FC<PersonaRowProps> = ({
           selectedItems={selectedItems}
           onItemCleared={handleItemCleared}
           onItemInserted={handleItemInserted}
-          onSearchChange={searchPersonasDebounced}>
+          onSearchChange={handleSearchChange}>
           {(item) => (
             <Autocomplete.Item id={item.id}>{item.label}</Autocomplete.Item>
           )}

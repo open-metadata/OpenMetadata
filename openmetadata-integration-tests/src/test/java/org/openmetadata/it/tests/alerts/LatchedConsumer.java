@@ -31,6 +31,10 @@ public class LatchedConsumer extends AlertPublisher {
       return reached.await(60, TimeUnit.SECONDS);
     }
 
+    boolean isReached() {
+      return reached.getCount() == 0;
+    }
+
     void open() {
       release.countDown();
     }

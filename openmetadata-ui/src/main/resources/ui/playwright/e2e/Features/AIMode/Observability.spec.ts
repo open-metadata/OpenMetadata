@@ -318,54 +318,66 @@ test.describe('AI mode Observability', () => {
     // took the open form — and whatever had been typed into it — with it.
     // The Test Library renders test DEFINITIONS and nothing derived from
     // testCase/testSuite, so it must not react to them at all.
-    test('drawer survives a testCase/testSuite invalidation', async ({
-      page,
-    }) => {
-      await page.goto('/observability/test-library', {
-        waitUntil: 'domcontentloaded',
-      });
-      await waitForAllLoadersToDisappear(page);
+    // The invalidation listener is mounted only by Collate, so the replacement
+    // browser test lives in open-metadata/openmetadata-collate (path from its
+    // collate-ui UI root).
+    test(
+      'drawer survives a testCase/testSuite invalidation',
+      migratedTo.browser(
+        'open-metadata/openmetadata-collate:src/plugins/ai-chat/hooks/useAIDataInvalidation.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await page.goto('/observability/test-library', {
+          waitUntil: 'domcontentloaded',
+        });
+        await waitForAllLoadersToDisappear(page);
 
-      const { apiContext } = await getApiContext(page);
+        const { apiContext } = await getApiContext(page);
 
-      await page.getByTestId('add-test-definition-button').click();
-      await page
-        .getByTestId('test-definition-form-body')
-        .waitFor({ state: 'visible' });
+        await page.getByTestId('add-test-definition-button').click();
+        await page
+          .getByTestId('test-definition-form-body')
+          .waitFor({ state: 'visible' });
 
-      const typedName = `SurvivesInvalidation${uuid()}`;
-      await page
-        .getByTestId('test-definition-name')
-        .locator('input')
-        .fill(typedName);
+        const typedName = `SurvivesInvalidation${uuid()}`;
+        await page
+          .getByTestId('test-definition-name')
+          .locator('input')
+          .fill(typedName);
 
-      // Emit a real invalidation: create + delete a logical test suite. The
-      // server broadcasts testSuite create AND delete to every client, so this
-      // is the same signal a colleague's action produces.
-      const suiteName = `InvalidationProbe${uuid()}`;
-      const created = await apiContext.post('/api/v1/dataQuality/testSuites', {
-        data: { name: suiteName },
-      });
+        // Emit a real invalidation: create + delete a logical test suite. The
+        // server broadcasts testSuite create AND delete to every client, so this
+        // is the same signal a colleague's action produces.
+        const suiteName = `InvalidationProbe${uuid()}`;
+        const created = await apiContext.post(
+          '/api/v1/dataQuality/testSuites',
+          {
+            data: { name: suiteName },
+          }
+        );
 
-      expect(created.status()).toBe(201);
+        expect(created.status()).toBe(201);
 
-      const { id: suiteId } = await created.json();
-      await apiContext.delete(
-        `/api/v1/dataQuality/testSuites/${suiteId}?hardDelete=true&recursive=true`
-      );
+        const { id: suiteId } = await created.json();
+        await apiContext.delete(
+          `/api/v1/dataQuality/testSuites/${suiteId}?hardDelete=true&recursive=true`
+        );
 
-      // Server coalesces bursts over 500ms and the client over 300ms; give the
-      // signal room to land so a pass can't just be the test outrunning it.
-      // eslint-disable-next-line playwright/no-wait-for-timeout -- the debounce being verified has no observable signal: the point is that nothing arrives during the window, so there is no response or DOM change to await
-      await page.waitForTimeout(3000);
+        // Server coalesces bursts over 500ms and the client over 300ms; give the
+        // signal room to land so a pass can't just be the test outrunning it.
+        // eslint-disable-next-line playwright/no-wait-for-timeout -- the debounce being verified has no observable signal: the point is that nothing arrives during the window, so there is no response or DOM change to await
+        await page.waitForTimeout(3000);
 
-      await expect(page.getByTestId('test-definition-form-body')).toBeVisible();
-      await expect(
-        page.getByTestId('test-definition-name').locator('input')
-      ).toHaveValue(typedName);
+        await expect(
+          page.getByTestId('test-definition-form-body')
+        ).toBeVisible();
+        await expect(
+          page.getByTestId('test-definition-name').locator('input')
+        ).toHaveValue(typedName);
 
-      await page.getByTestId('cancel-btn').click();
-    });
+        await page.getByTestId('cancel-btn').click();
+      }
+    );
   });
 
   test.describe('Data Quality Tab Navigation', () => {

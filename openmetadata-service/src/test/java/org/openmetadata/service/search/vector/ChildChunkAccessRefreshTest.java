@@ -631,6 +631,48 @@ class ChildChunkAccessRefreshTest {
   }
 
   /**
+   * A change that failed goes to its {@code requeue}, which counts an attempt on a replayed row; a
+   * change a stop cut short goes to its {@code released}, which does not.
+   */
+  @Test
+  void aFailedChangeIsRequeuedAndOneAStopCutShortIsReleased() {
+    List<String> handedBack = new ArrayList<>();
+    List<RuntimeException> escaped = new ArrayList<>();
+    new ChildChunkAccessRefresh(
+            () -> vectorService,
+            pages(List.of()),
+            (entities, operation, work) -> {
+              throw new IllegalStateException("the lanes are closed");
+            },
+            (type, ids) -> List.of(),
+            asThePoolThreadRuns(escaped))
+        .schedule(
+            Refresh.ofEntities(
+                refs(table()), () -> handedBack.add("failed"), () -> handedBack.add("released")));
+    try {
+      new ChildChunkAccessRefresh(
+              () -> vectorService,
+              pages(List.of(refs(table()))),
+              (entities, operation, work) -> {
+                Thread.currentThread().interrupt();
+                return new CompletableFuture<>();
+              },
+              (type, ids) -> List.of(),
+              asThePoolThreadRuns(escaped))
+          .schedule(
+              Refresh.ofListed(
+                  List.of(SCHEMA_CHILDREN),
+                  List.of(),
+                  () -> handedBack.add("failed"),
+                  () -> handedBack.add("released")));
+    } finally {
+      Thread.interrupted();
+    }
+
+    assertEquals(List.of("failed", "released"), handedBack);
+  }
+
+  /**
    * At a server stop the change in progress and every queued one go to the retry queue, whose
    * replay on the next server schedules them again.
    */
@@ -750,6 +792,8 @@ class ChildChunkAccessRefreshTest {
     children.schedule(ofSchemaChildren());
 
     assertEquals(1, requeued.get(), "the change goes to the durable retry queue");
+    assertEquals(1, missed("stopped"));
+    assertEquals(0, missed("queue_full"));
   }
 
   /** Runs a task as a pool thread does: what it throws ends the task, not the caller. */

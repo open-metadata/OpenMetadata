@@ -1003,10 +1003,13 @@ describe('DataAssetsHeader component', () => {
       render(<DataAssetsHeader isDqAlertSupported {...mockProps} />);
     });
 
-    expect(getDataQualityLineage).toHaveBeenCalledWith('fullyQualifiedName', {
-      upstreamDepth: 1,
-      type: EntityType.CONTAINER,
-    });
+    expect(getDataQualityLineage).toHaveBeenCalledWith(
+      'fullyQualifiedName',
+      { upstreamDepth: 1, type: EntityType.CONTAINER },
+      undefined,
+      undefined,
+      undefined
+    );
 
     mockIsAlertSupported = false;
   });

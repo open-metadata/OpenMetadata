@@ -16,13 +16,11 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.openmetadata.it.tests.InheritedFieldPropagationFixture.CHILDREN;
 import static org.openmetadata.it.tests.InheritedFieldPropagationFixture.MAPPER;
-import static org.openmetadata.it.tests.InheritedFieldPropagationFixture.MAX_TRIALS;
 import static org.openmetadata.it.tests.InheritedFieldPropagationFixture.TABLE_INDEX;
-import static org.openmetadata.it.tests.InheritedFieldPropagationFixture.assumeTheRaceWasReproduced;
-import static org.openmetadata.it.tests.InheritedFieldPropagationFixture.changeWhileChildrenAreWritten;
 import static org.openmetadata.it.tests.InheritedFieldPropagationFixture.createSchema;
 import static org.openmetadata.it.tests.InheritedFieldPropagationFixture.createTables;
 import static org.openmetadata.it.tests.InheritedFieldPropagationFixture.hits;
+import static org.openmetadata.it.tests.InheritedFieldPropagationFixture.updateWhileChildrenAreWritten;
 
 import java.time.Duration;
 import java.util.ArrayDeque;
@@ -39,7 +37,6 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.openmetadata.it.tests.InheritedFieldPropagationFixture.Trial;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.SdkClients;
@@ -55,9 +52,10 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 
 /**
- * A domain change whose propagation skipped children on version conflicts is replayed, after which
- * search shows the children to callers of the schema's domain only. Split out of {@code
- * InheritedFieldPropagationConflictIT}; its propagation tasks are found by its own domain's id.
+ * A schema's domain change reaches every child although the children's documents are written
+ * throughout it, after which search shows the children to callers of the schema's domain only. The
+ * reconcile that writes them retries version conflicts, and is replayed when it runs out of retries
+ * (ADR:2026-12-16-inherited-owners-and-domains-in-search-follow-the-nearest-source).
  *
  * <p>Serial: the test turns on the server-wide search RBAC preference, which every other class's
  * searches would see while it is on. It cannot be scoped to this test's callers.
@@ -75,7 +73,7 @@ public class InheritedDomainReplayVisibilityIT {
   }
 
   @Test
-  void aReplayedDomainChangeShowsTheChildrenOnlyToTheSchemasDomain(TestNamespace ns)
+  void aDomainChangeUnderChildWritesShowsTheChildrenOnlyToTheSchemasDomain(TestNamespace ns)
       throws Exception {
     Assumptions.assumeTrue(
         !OssTestServer.isExternalMode(),
@@ -97,23 +95,11 @@ public class InheritedDomainReplayVisibilityIT {
           RbacPreferencesFixture.enforceUntilRestored(
               admin, RbacPreferencesFixture.Surface.SEARCH));
 
-      int current = 0;
-      Trial trial = new Trial(0, 0);
-      for (int attempt = 0; attempt < MAX_TRIALS && trial.skipped() == 0; attempt++) {
-        current = 1 - current;
-        Domain domain = domains.get(current);
-        trial =
-            changeWhileChildrenAreWritten(
-                tables,
-                schema.withDomains(List.of(domain.getEntityReference())),
-                admin,
-                domain.getId().toString());
-        log.info("Trial {}: the domain propagation skipped {} children", attempt, trial.skipped());
-      }
-      assumeTheRaceWasReproduced(trial);
+      updateWhileChildrenAreWritten(
+          tables, schema.withDomains(List.of(domains.getLast().getEntityReference())), admin);
 
-      OpenMetadataClient schemasDomain = callers.get(current);
-      OpenMetadataClient otherDomain = callers.get(1 - current);
+      OpenMetadataClient schemasDomain = callers.getLast();
+      OpenMetadataClient otherDomain = callers.getFirst();
       Set<String> everyChild = Set.copyOf(tables);
       Awaitility.await("the schema's domain finds every child and the other domain none")
           .atMost(Duration.ofSeconds(120))

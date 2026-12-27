@@ -1,7 +1,7 @@
 # Lobster reads exports from a local path, S3 or Azure Blob, and OSS merges before the Collate connector
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-04 (initial)
+- **Revisions:** v1 2026-12-04 (initial) · v2 2026-12-16 (`exportConnection` renamed to `connection`, which also offers a Lobster database)
 - **Deciders:** Akash Verma
 - **Guard:** `LobsterConnectionClassConverterTest`; `NestedSecretConverterCoverageTest`; Collate `test_lobster_connection.py::TestChecks::test_every_definition_step_has_a_check`; merge-order review
 - **Related:** [OpenMetadata #39701](https://github.com/open-metadata/OpenMetadata/pull/39701), [Collate #9254](https://github.com/open-metadata/openmetadata-collate/pull/9254), ADR:2026-11-02-ssis-package-storage-accepts-adls-and-oss-merges-before-collate
@@ -49,3 +49,12 @@ and format problems only on the first run. Revisit the listing-only test when th
 root is confirmed across Lobster versions and users need those problems reported before a run.
 Moving the source to OpenMetadata would mean removing `Lobster` from `unSupportedServices` and the
 exclusion fixture, and superseding this record.
+
+## Amendment — 2026-12-16: one `connection` field, which also offers a Lobster database
+
+ADR:2026-12-16-lobster-connection-also-offers-a-lobster-database renames `exportConnection` to
+`connection` and adds `mssqlConnection` to its `oneOf`, so a service reads either the export
+location or a Lobster database. The converter lists `S3Connection`, `ADLSConnection`,
+`MssqlConnection` and `String`. `CheckAccess` lists whichever source is chosen.
+`exportFileFilterPattern` is removed, so `CheckAccess` passes when the location holds any `.xml`
+file. The merge order above still holds.

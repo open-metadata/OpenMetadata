@@ -1327,29 +1327,6 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
   }
 
   @Test
-  void test_pickNarrowsColumnGrid(TestNamespace ns) {
-    // Column Bulk Operations edits the occurrences its grid lists, so the grid must follow the
-    // pick.
-    Domain picked = createAggregateDomain(ns.prefix("navColumn"));
-    Domain other = createAggregateDomain(ns.prefix("navColumnOther"));
-    String column = "navcol_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
-    Table pickedTable = createTableInDomain(ns, "navColPicked", column, picked);
-    Table otherTable = createTableInDomain(ns, "navColOther", column, other);
-    User user = createEntity(selfLoginUserRequest());
-    user.setDefaultDomain(new EntityReference().withId(picked.getId()).withType("domain"));
-    patchDefaultDomainAsSelf(user);
-    String grid = "/v1/columns/grid?entityTypes=table&columnNamePattern=" + column;
-    Awaitility.await("both tables indexed")
-        .atMost(Duration.ofSeconds(60))
-        .pollInterval(Duration.ofSeconds(2))
-        .until(() -> getAsAdmin(grid).contains(otherTable.getFullyQualifiedName()));
-
-    String scoped = getAs(user, grid);
-    assertTrue(scoped.contains(pickedTable.getFullyQualifiedName()));
-    assertFalse(scoped.contains(otherTable.getFullyQualifiedName()));
-  }
-
-  @Test
   void test_pickNarrowsDataInsightCharts(TestNamespace ns) {
     // Data Insights and the Home data estate count assets from search, so they follow the pick.
     Domain picked = createAggregateDomain(ns.prefix("navChart"));

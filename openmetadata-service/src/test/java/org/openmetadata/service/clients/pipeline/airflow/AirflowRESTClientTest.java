@@ -65,6 +65,21 @@ import org.openmetadata.service.exception.IngestionPipelineDeploymentException;
 
 class AirflowRESTClientTest {
 
+  @ParameterizedTest(name = "{0}")
+  @CsvSource(
+      delimiter = '|',
+      nullValues = "none",
+      value = {
+        "a DAG that was paused | {\"message\":\"m\",\"wasPaused\":true} | false",
+        "a DAG that was running | {\"message\":\"m\",\"wasPaused\":false} | true",
+        "an older plugin that does not say | {\"message\":\"m\"} | none",
+        "a reply that is not JSON | DAG disabled | none"
+      })
+  void aToggleReportsWhetherTheDagWasRunning(
+      final String reply, final String body, final Boolean wasRunning) {
+    assertEquals(wasRunning, AirflowRESTClient.wasRunning(body), reply);
+  }
+
   @Test
   void buildUriDetectsPluginsV2EndpointsAndReportsHealthyStatus() throws Exception {
     try (AirflowTestServer server = new AirflowTestServer()) {

@@ -270,7 +270,6 @@ class PandasProfilerInterface(ProfilerInterface, PandasInterfaceMixin):
         Returns:
             dictionnary of results
         """
-        col_metric = None
         col_metric = metric(column).df_fn(runner)
         if not col_metric:
             return None
@@ -429,7 +428,7 @@ class PandasProfilerInterface(ProfilerInterface, PandasInterfaceMixin):
             if profile:
                 if metric_type == MetricTypes.Table.value:
                     profile_results["table"].update(profile)
-                if metric_type == MetricTypes.System.value:
+                elif metric_type == MetricTypes.System.value:
                     profile_results["system"] = profile
                 elif metric_type == MetricTypes.Custom.value and column is None:
                     profile_results["table"].update(profile)

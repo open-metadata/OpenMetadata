@@ -47,7 +47,7 @@ test('Edit a user classification from the manage button', async ({ page }) => {
 
   // The same drawer used for "Add" opens in edit mode and pre-filled
   await expect(page.getByTestId('tags-form')).toBeVisible();
-  await expect(page.getByTestId('drawer-heading')).toContainText(
+  await expect(page.getByTestId('form-heading')).toContainText(
     'Edit Classification'
   );
 

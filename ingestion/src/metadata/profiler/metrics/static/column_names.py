@@ -51,10 +51,14 @@ def _(element, compiler, **kw):
 
 @compiles(ColunNameFn, Dialects.Informix)
 def _(element, compiler, **kw):
-    """Informix JDBC rejects ? in SELECT expressions. literal_binds=True inlines
-    the value directly into SQL so no bind parameter placeholder is generated."""
-    kw["literal_binds"] = True
-    return compiler.process(element.clauses, **kw)
+    """Informix JDBC accepts typed parameters in SELECT projections.
+
+    Bypass the compiler's projection inlining with an explicit cast so column
+    names remain bound data. Use the maximum LVARCHAR length for wide tables.
+    """
+    kw["within_columns_clause"] = False
+    proc = compiler.process(element.clauses, **kw)
+    return f"CAST({proc} AS LVARCHAR(32739))"
 
 
 class ColumnNames(StaticMetric):

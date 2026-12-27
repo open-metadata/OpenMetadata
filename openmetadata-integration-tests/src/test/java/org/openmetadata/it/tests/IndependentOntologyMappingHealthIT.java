@@ -228,6 +228,26 @@ class IndependentOntologyMappingHealthIT extends BaseOntologyApprovalIT {
   }
 
   @Test
+  void anUnmappedRelationBetweenTwoMappedClassesIsReported(final TestNamespace ns) {
+    final var ontology = createOntology(ns);
+    final var order = declareClass(ontology, "Order", ORDER);
+    final var customer = declareClass(ontology, "Customer", CUSTOMER);
+    final var schema = schema(ns);
+    final Table orders = orders(schema);
+    final Table customers = customers(schema);
+    final var placedBy = objectProperty(ontology, "placedBy", order, customer);
+    setMappingSource(admin(), ontology, schema.getDatabase());
+    put(admin(), order, binding(orders, OntologyBindingRole.IDENTITY, "order_id"), 0L);
+    put(admin(), customer, binding(customers, OntologyBindingRole.IDENTITY, "id"), 0L);
+
+    final var entries = health(admin(), ontology, "").getEntries();
+
+    assertEquals(List.of("relationWithoutJoin Order orders"), summary(entries));
+    assertEquals(placedBy.getId(), entries.getFirst().getProperty().getId());
+    assertEquals(customers.getId(), entries.getFirst().getRelatedAsset().getId());
+  }
+
+  @Test
   void pagesReportAClassOnceAndASpanOfDatabasesWheneverAPageFindsANewOne(final TestNamespace ns) {
     final var ontology = createOntology(ns);
     final var order = declareClass(ontology, "Order", ORDER);

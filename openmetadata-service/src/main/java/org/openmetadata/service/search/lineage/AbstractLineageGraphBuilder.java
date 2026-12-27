@@ -8,16 +8,17 @@ import static org.openmetadata.service.search.SearchUtils.PIPELINE_AS_EDGE_KEY;
 import static org.openmetadata.service.search.SearchUtils.buildDirectionToFqnSet;
 import static org.openmetadata.service.search.SearchUtils.getRelationshipRef;
 import static org.openmetadata.service.search.SearchUtils.getUpstreamLineageListIfExist;
+import static org.openmetadata.service.search.SearchUtils.isConnectedVia;
 import static org.openmetadata.service.util.LineageUtil.getNodeInformation;
 
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -26,8 +27,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiFunction;
-import java.util.function.Function;
-import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
@@ -47,6 +46,7 @@ import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.search.ColumnMetadataCache.EntityDocumentFetcher;
 import org.openmetadata.service.search.lineage.LineageFilterClassifier.FilterClassification;
 import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.LineageUtil;
 
 /**
  * Abstract base class for lineage graph builders.
@@ -57,16 +57,26 @@ import org.openmetadata.service.util.FullyQualifiedName;
 @Slf4j
 public abstract class AbstractLineageGraphBuilder implements LineageGraphExecutor {
 
+  /** The search document's id, which is the id of the entity it holds. */
+  protected static final String DOCUMENT_ID = LineageDepthWalk.DOCUMENT_ID;
+
   /** The field each traversal key matches when the hop starts from the root, by its id. */
   private static final Map<String, String> ROOT_ID_KEYS =
       Map.of(
-          FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD, "_id",
+          FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD, DOCUMENT_ID,
           DOWNSTREAM_NODE_KEY, "upstreamLineage.fromEntity.id.keyword",
           PIPELINE_AS_EDGE_KEY, "upstreamLineage.pipeline.id.keyword");
 
   protected final LineageGraphConfiguration config;
   protected final LineageStrategySelector strategySelector;
   protected final LineageGraphCache cache;
+
+  private final LineageDepthWalk depthWalk =
+      new LineageDepthWalk(
+          this::walkHop,
+          this::documentsById,
+          this::documentsByHash,
+          LineageEntities::firstExisting);
 
   protected AbstractLineageGraphBuilder() {
     this(LineageGraphConfiguration.fromSettings(), null);
@@ -225,19 +235,6 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
   }
 
   /**
-   * Sorts any lineage payload by depth and then by fully qualified name for deterministic paging.
-   */
-  protected <T> List<T> sortEntitiesByDepthThenName(
-      List<T> entities, ToIntFunction<T> depthExtractor, Function<T, String> fqnExtractor) {
-    List<T> sorted = new ArrayList<>(entities);
-    sorted.sort(
-        Comparator.<T, Integer>comparing(entity -> Math.abs(depthExtractor.applyAsInt(entity)))
-            .thenComparing(
-                entity -> fqnExtractor.apply(entity), Comparator.nullsLast(String::compareTo)));
-    return sorted;
-  }
-
-  /**
    * Reports progress for lineage query execution.
    * Delegates to the progress tracker in the context if available.
    */
@@ -311,109 +308,23 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
   public void invalidateLineageCacheForFqn(String fqn) {
     if (!nullOrEmpty(fqn)) {
       cache.invalidateIfGraphContains(fqn);
+      depthWalk.forget();
     }
   }
 
   /** Drops the entire lineage graph cache. */
   public void invalidateAllLineageCache() {
     cache.invalidateAll();
+    depthWalk.forget();
   }
 
-  protected SearchLineageResult applyEntityCountPagination(
-      SearchLineageResult result, EntityCountLineageRequest request) {
-
-    if (result == null || result.getNodes() == null) {
-      return result;
-    }
-
-    if (request.getNodeDepth() != null) {
-      applyDepthFilter(result, request.getFqn(), Math.abs(request.getNodeDepth()));
-    }
-
-    List<String> sortedFqns = sortNodesByDepthThenName(result.getNodes(), request.getFqn());
-    int from = request.getFrom() != null ? request.getFrom() : 0;
-    int size = request.getSize() != null ? request.getSize() : 50;
-
-    List<String> pageFqns = paginateNodeFqns(sortedFqns, from, size);
-    pageFqns.add(request.getFqn());
-
-    setNodesFromFqns(result, pageFqns);
-    filterEdgesToMatchNodes(result);
-    return result;
-  }
-
-  private void applyDepthFilter(SearchLineageResult result, String rootFqn, int maxDepth) {
-    Map<String, NodeInformation> filtered = new HashMap<>();
-    for (Map.Entry<String, NodeInformation> entry : result.getNodes().entrySet()) {
-      NodeInformation node = entry.getValue();
-      int nodeDepth = node.getNodeDepth() != null ? Math.abs(node.getNodeDepth()) : 0;
-      if (nodeDepth <= maxDepth || entry.getKey().equals(rootFqn)) {
-        filtered.put(entry.getKey(), node);
-      }
-    }
-    result.setNodes(filtered);
-    filterEdgesToMatchNodes(result);
-  }
-
-  private List<String> sortNodesByDepthThenName(
-      Map<String, NodeInformation> nodes, String rootFqn) {
-    List<String> fqns = new ArrayList<>(nodes.keySet());
-    fqns.remove(rootFqn);
-    fqns.sort(
-        Comparator.<String, Integer>comparing(
-                fqn -> {
-                  NodeInformation node = nodes.get(fqn);
-                  int depth = node != null && node.getNodeDepth() != null ? node.getNodeDepth() : 0;
-                  return Math.abs(depth);
-                })
-            .thenComparing(Comparator.naturalOrder()));
-    return fqns;
-  }
-
-  private List<String> paginateNodeFqns(List<String> sortedFqns, int from, int size) {
-    if (from >= sortedFqns.size()) {
-      return new ArrayList<>();
-    }
-    int toIndex = Math.min(from + size, sortedFqns.size());
-    return new ArrayList<>(sortedFqns.subList(from, toIndex));
-  }
-
-  private void setNodesFromFqns(SearchLineageResult result, List<String> fqns) {
-    Map<String, NodeInformation> selected = new HashMap<>();
-    for (String fqn : fqns) {
-      if (result.getNodes().containsKey(fqn)) {
-        selected.put(fqn, result.getNodes().get(fqn));
-      }
-    }
-    result.setNodes(selected);
-  }
-
-  private void filterEdgesToMatchNodes(SearchLineageResult result) {
-    Set<String> nodeFqns = result.getNodes().keySet();
-    if (result.getUpstreamEdges() != null) {
-      result.setUpstreamEdges(retainConnectedEdges(result.getUpstreamEdges(), nodeFqns));
-    }
-    if (result.getDownstreamEdges() != null) {
-      result.setDownstreamEdges(retainConnectedEdges(result.getDownstreamEdges(), nodeFqns));
-    }
-  }
-
-  private Map<String, EsLineageData> retainConnectedEdges(
-      Map<String, EsLineageData> edges, Set<String> nodeFqns) {
-    Map<String, EsLineageData> filtered = new HashMap<>();
-    for (Map.Entry<String, EsLineageData> entry : edges.entrySet()) {
-      EsLineageData edge = entry.getValue();
-      String fromFqn =
-          edge.getFromEntity() != null ? edge.getFromEntity().getFullyQualifiedName() : null;
-      String toFqn = edge.getToEntity() != null ? edge.getToEntity().getFullyQualifiedName() : null;
-      if (fromFqn != null
-          && toFqn != null
-          && nodeFqns.contains(fromFqn)
-          && nodeFqns.contains(toFqn)) {
-        filtered.put(entry.getKey(), edge);
-      }
-    }
-    return filtered;
+  /**
+   * Drops what a deleted, soft-deleted or restored asset can leave stale: every cached lineage page,
+   * since any root's page may list the asset, and every walk.
+   */
+  public void invalidateLineageCacheAfterDelete() {
+    cache.invalidateEveryRoot();
+    depthWalk.forget();
   }
 
   /**
@@ -502,40 +413,406 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
           "upstreamLineage.createdAt",
           "upstreamLineage.updatedAt");
 
+  /** Whole documents for at most one search window of entity ids, keyed by id. */
+  protected abstract Map<String, Map<String, Object>> documentsById(
+      Set<String> ids, List<String> includeFields, Boolean includeDeleted) throws IOException;
+
+  /** Whole documents for at most one search window of FQN hashes, keyed by FQN. */
+  protected abstract Map<String, Map<String, Object>> documentsByHash(
+      Set<String> hashes, List<String> includeFields, Boolean includeDeleted) throws IOException;
+
+  /** One hop of a lineage walk: the documents these traversal terms match, with {@code fields}. */
+  protected abstract List<Map<String, Object>> walkHop(
+      LineageDirection direction,
+      Map<String, Set<String>> terms,
+      String queryFilter,
+      boolean includeDeleted,
+      List<String> fields)
+      throws IOException;
+
+  /** The nodes a walk reaches; see {@link LineageDepthWalk#depths}. */
+  protected LineageDepths walkDepths(LineageWalkKey key, Set<String> counted) throws IOException {
+    return depthWalk.depths(key, counted);
+  }
+
   /**
-   * The page's whole documents, with the fields the caller asked for. The root keeps the document
-   * it was loaded with; an upstream walk also passes through it, but only with the walk's fields.
+   * Builds one entity-count page into {@code result} and returns its direction's counts by depth.
+   * The page is cut, by depth then name, from the walked nodes that match the request's node-level
+   * filter; whole documents and edges are loaded for that page only.
    */
-  protected Map<String, Map<String, Object>> pageDocuments(
-      List<String> pageFqns, EntityCountLineageRequest request, SearchLineageResult result)
+  protected Map<Integer, Integer> entityCountPage(
+      SearchLineageResult result, EntityCountLineageRequest request, Set<String> counted)
       throws IOException {
-    Map<String, Map<String, Object>> documents = new HashMap<>();
-    NodeInformation root = result.getNodes().get(request.getFqn());
-    if (root != null) {
-      documents.put(request.getFqn(), JsonUtils.getMap(root.getEntity()));
-    }
-    Set<String> hashes = new HashSet<>();
-    for (String fqn : pageFqns) {
-      if (!documents.containsKey(fqn)) {
-        hashes.add(FullyQualifiedName.buildHash(fqn));
+    boolean nodeFilter = hasNodeLevelFilters(request.getQueryFilter());
+    int depth =
+        nodeFilter
+            ? getTraversalDepth(request.getNodeDepth(), request.getMaxDepth())
+            : readDepth(request.getNodeDepth(), request.getMaxDepth());
+    LineageDepths depths = walkDepths(walkKey(request, request.getDirection(), depth), counted);
+    Collection<String> shown = shownNodes(depths, depth, request.getQueryFilter(), counted);
+    Map<String, Integer> depthByFqn = new HashMap<>();
+    shown.forEach(fqn -> depthByFqn.put(fqn, depths.depthOf(fqn)));
+    List<String> page =
+        paginateList(
+            sortEntityFqnsByDepthThenName(new ArrayList<>(shown), depthByFqn),
+            Optional.ofNullable(request.getFrom()).orElse(0),
+            Optional.ofNullable(request.getSize()).orElse(50));
+
+    // A page node's edges toward the root are drawn from wherever in the walk they start, so a
+    // node a filter shows keeps them even when its neighbour on that side is filtered out.
+    Set<String> walked = new HashSet<>(depths.within(depth, counted));
+    walked.add(request.getFqn());
+    Map<String, Map<String, Object>> documents =
+        depthWalk.pageDocuments(
+            page,
+            request.getIncludeSourceFields().stream().toList(),
+            rootDocument(request, result),
+            depths);
+    for (String fqn : page) {
+      Map<String, Object> document = documents.get(fqn);
+      if (document != null) {
+        int nodeDepth = depthByFqn.get(fqn);
+        result
+            .getNodes()
+            .put(
+                fqn,
+                getNodeInformation(
+                    document,
+                    null,
+                    null,
+                    request.getDirection() == LineageDirection.UPSTREAM ? -nodeDepth : nodeDepth));
+        if (request.getDirection() != LineageDirection.UPSTREAM) {
+          addEntityCountEdges(result, document, request, walked);
+        }
       }
     }
-    if (!hashes.isEmpty()) {
-      documents.putAll(
-          documentsByHash(
-              hashes,
-              request.getIncludeSourceFields().stream().toList(),
-              request.getIncludeDeleted()));
+    if (request.getDirection() == LineageDirection.UPSTREAM) {
+      addEdgesTowardRoot(result, request, page, walked, depths);
+    }
+    LineageUtil.replaceWithEntityLevelTagsBatch(pageEntityDocuments(result));
+    return depths.countByDepth(shown);
+  }
+
+  /** The root's document as it was loaded, which the page keeps. */
+  private static Map<String, Map<String, Object>> rootDocument(
+      EntityCountLineageRequest request, SearchLineageResult result) {
+    NodeInformation root = result.getNodes().get(request.getFqn());
+    return root == null ? Map.of() : Map.of(request.getFqn(), JsonUtils.getMap(root.getEntity()));
+  }
+
+  /** The fields that place an upstream page node's edge toward the root, held by its child. */
+  private static final List<String> CHILD_EDGE_FIELDS =
+      List.of("id", Entity.FIELD_ENTITY_TYPE, FQN_FIELD, "upstreamLineage");
+
+  /**
+   * Draws each upstream page node's edges to its walked children. An edge is held by its child's
+   * document, so the children are read: the root, and the walked nodes with an edge from the page.
+   * The search keeps only walked nodes, so a widely used parent's other children, outside this
+   * lineage, are never read.
+   */
+  private void addEdgesTowardRoot(
+      SearchLineageResult result,
+      EntityCountLineageRequest request,
+      List<String> page,
+      Set<String> walked,
+      LineageDepths depths)
+      throws IOException {
+    if (!page.isEmpty()) {
+      List<Map<String, Object>> children = new ArrayList<>(rootDocument(request, result).values());
+      Set<String> pageHashes =
+          page.stream().map(FullyQualifiedName::buildHash).collect(Collectors.toSet());
+      for (String walkedOnly : walkedNodeFilters(walked, request.getFqn(), depths)) {
+        children.addAll(
+            walkHop(
+                LineageDirection.DOWNSTREAM,
+                hopTerms(Set.of(DOWNSTREAM_NODE_KEY), pageHashes, null),
+                walkedOnly,
+                Boolean.TRUE.equals(request.getIncludeDeleted()),
+                CHILD_EDGE_FIELDS));
+      }
+      Set<String> pageFqns = new HashSet<>(page);
+      children.stream()
+          .filter(child -> walked.contains(String.valueOf(child.get(FQN_FIELD))))
+          .forEach(child -> addEntityCountEdges(result, child, request, pageFqns));
+    }
+  }
+
+  /**
+   * Filters that keep only the walked nodes other than the root, in batches a terms query takes: by
+   * id, or by FQN hash for a node the walk read without an id.
+   */
+  private static List<String> walkedNodeFilters(
+      Set<String> walked, String rootFqn, LineageDepths depths) {
+    List<String> ids = new ArrayList<>();
+    List<String> hashes = new ArrayList<>();
+    walked.stream()
+        .filter(fqn -> !fqn.equals(rootFqn))
+        .forEach(
+            fqn ->
+                Optional.ofNullable(depths.idOf(fqn))
+                    .ifPresentOrElse(
+                        ids::add, () -> hashes.add(FullyQualifiedName.buildHash(fqn))));
+    return Stream.concat(
+            batches(ids).stream().map(batch -> termsFilter(DOCUMENT_ID, batch)),
+            batches(hashes).stream()
+                .map(batch -> termsFilter(FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD, batch)))
+        .toList();
+  }
+
+  private static String termsFilter(String field, Set<String> values) {
+    return JsonUtils.pojoToJson(
+        Map.of(
+            "query",
+            Map.of("bool", Map.of("filter", List.of(Map.of("terms", Map.of(field, values)))))));
+  }
+
+  /**
+   * Counts by depth, in one direction, of the nodes a walk reaches within {@code key.depth()} that
+   * match {@code queryFilter}'s node-level filter and {@code counted} holds.
+   */
+  protected Map<Integer, Integer> walkedDepthCounts(
+      LineageWalkKey key, String queryFilter, Set<String> counted) throws IOException {
+    LineageDepths depths = walkDepths(key, counted);
+    return depths.countByDepth(shownNodes(depths, key.depth(), queryFilter, counted));
+  }
+
+  /**
+   * The pagination info of an entity-count page: its own direction's counts as the page counted
+   * them, the other direction's walked to the depth the request asks there.
+   */
+  protected LineagePaginationInfo entityCountPaginationInfo(
+      EntityCountLineageRequest request,
+      Map<Integer, Integer> pageDirectionCounts,
+      LineageVisibility visibility)
+      throws IOException {
+    Map<LineageDirection, Map<Integer, Integer>> counts = new EnumMap<>(LineageDirection.class);
+    for (LineageDirection direction :
+        List.of(LineageDirection.UPSTREAM, LineageDirection.DOWNSTREAM)) {
+      Map<Integer, Integer> directionCounts = new LinkedHashMap<>(Map.of(0, 1));
+      int depth = getRequestedDepthForDirection(request, direction);
+      if (depth > 0) {
+        directionCounts.putAll(
+            direction == request.getDirection()
+                ? pageDirectionCounts
+                : walkedDepthCounts(
+                    walkKey(request, direction, depth),
+                    request.getQueryFilter(),
+                    visibility.countedIn(direction)));
+      }
+      counts.put(direction, directionCounts);
+    }
+    return buildPaginationInfo(
+        counts.get(LineageDirection.UPSTREAM), counts.get(LineageDirection.DOWNSTREAM));
+  }
+
+  public LineagePaginationInfo getLineagePaginationInfo(
+      String fqn,
+      int upstreamDepth,
+      int downstreamDepth,
+      String queryFilter,
+      boolean includeDeleted,
+      String entityType)
+      throws IOException {
+    return getLineagePaginationInfo(
+        fqn, upstreamDepth, downstreamDepth, queryFilter, includeDeleted, entityType, null, null);
+  }
+
+  public LineagePaginationInfo getLineagePaginationInfo(
+      String fqn,
+      int upstreamDepth,
+      int downstreamDepth,
+      String queryFilter,
+      boolean includeDeleted,
+      String entityType,
+      Long startTime,
+      Long endTime)
+      throws IOException {
+    return getLineagePaginationInfo(
+        fqn,
+        upstreamDepth,
+        downstreamDepth,
+        queryFilter,
+        includeDeleted,
+        entityType,
+        startTime,
+        endTime,
+        null);
+  }
+
+  /** Counts from {@code rootId} when the caller resolved it, else from the root found by FQN. */
+  public LineagePaginationInfo getLineagePaginationInfo(
+      String fqn,
+      int upstreamDepth,
+      int downstreamDepth,
+      String queryFilter,
+      boolean includeDeleted,
+      String entityType,
+      Long startTime,
+      Long endTime,
+      UUID resolvedRootId)
+      throws IOException {
+    return getLineagePaginationInfo(
+        new SearchLineageRequest()
+            .withFqn(fqn)
+            .withUpstreamDepth(upstreamDepth)
+            .withDownstreamDepth(downstreamDepth)
+            .withQueryFilter(queryFilter)
+            .withIncludeDeleted(includeDeleted)
+            .withEntityType(entityType)
+            .withStartTime(startTime)
+            .withEndTime(endTime)
+            .withRootId(resolvedRootId),
+        LineageVisibility.EVERYTHING);
+  }
+
+  /**
+   * The pagination info of the lineage {@code counted} describes (its root, depths, filter and time
+   * window), counting in each direction only the nodes {@code visibility} counts there. Counts from
+   * its root id when the caller resolved it, else from the root found by FQN.
+   */
+  public LineagePaginationInfo getLineagePaginationInfo(
+      SearchLineageRequest counted, LineageVisibility visibility) throws IOException {
+    SearchLineageRequest rooted =
+        JsonUtils.deepCopy(counted, SearchLineageRequest.class).withRootId(resolvedRootId(counted));
+    return buildPaginationInfo(
+        directionCounts(rooted, LineageDirection.UPSTREAM, counted.getUpstreamDepth(), visibility),
+        directionCounts(
+            rooted, LineageDirection.DOWNSTREAM, counted.getDownstreamDepth(), visibility));
+  }
+
+  private UUID resolvedRootId(SearchLineageRequest counted) throws IOException {
+    return counted.getRootId() != null
+        ? counted.getRootId()
+        : LineageUtil.selectLineageRoot(
+                rootCandidates(
+                    counted.getFqn(), counted.getEntityType(), LineageUtil.ROOT_SOURCE_FIELDS))
+            .map(AbstractLineageGraphBuilder::rootIdOf)
+            .orElse(null);
+  }
+
+  /** One direction's counts of a rooted lineage, by depth, with the root at depth 0. */
+  private Map<Integer, Integer> directionCounts(
+      SearchLineageRequest rooted,
+      LineageDirection direction,
+      int depth,
+      LineageVisibility visibility)
+      throws IOException {
+    Map<Integer, Integer> counts = new HashMap<>(Map.of(0, 1));
+    if (depth > 0) {
+      counts.putAll(
+          walkedDepthCounts(
+              new LineageWalkKey(
+                  rooted.getFqn(),
+                  rooted.getRootId(),
+                  direction,
+                  depth,
+                  getStructuralFilterOnly(rooted.getQueryFilter()),
+                  Boolean.TRUE.equals(rooted.getIncludeDeleted()),
+                  isConnectedVia(rooted.getEntityType()),
+                  rooted.getStartTime(),
+                  rooted.getEndTime()),
+              rooted.getQueryFilter(),
+              visibility.countedIn(direction)));
+    }
+    return counts;
+  }
+
+  /** The documents a lineage root may be, by its FQN and, when given, its entity type. */
+  protected abstract List<Map<String, Object>> rootCandidates(
+      String fqn, String entityType, List<String> fields) throws IOException;
+
+  /** The walk key for {@code direction} of an entity-count request, its page and its counts. */
+  protected LineageWalkKey walkKey(
+      EntityCountLineageRequest request, LineageDirection direction, int depth) {
+    return new LineageWalkKey(
+        request.getFqn(),
+        request.getRootId(),
+        direction,
+        depth,
+        getStructuralFilterOnly(request.getQueryFilter()),
+        Boolean.TRUE.equals(request.getIncludeDeleted()),
+        Boolean.TRUE.equals(request.getIsConnectedVia()),
+        request.getStartTime(),
+        request.getEndTime());
+  }
+
+  private Collection<String> shownNodes(
+      LineageDepths depths, int depth, String queryFilter, Set<String> counted) throws IOException {
+    List<String> reached = depths.within(depth, counted);
+    return hasNodeLevelFilters(queryFilter) && !reached.isEmpty()
+        ? matchingReached(depths, reached, queryFilter)
+        : reached;
+  }
+
+  /**
+   * The walked nodes whose reached entity matches {@code queryFilter}'s node-level filter, judged
+   * by id: another entity sharing a node's FQN neither adds it nor leaves it out.
+   */
+  private Set<String> matchingReached(LineageDepths depths, List<String> fqns, String queryFilter)
+      throws IOException {
+    Map<String, String> fqnById = new HashMap<>();
+    Set<String> withoutId = new HashSet<>();
+    for (String fqn : fqns) {
+      String id = depths.idOf(fqn);
+      if (id == null) {
+        withoutId.add(fqn);
+      } else {
+        fqnById.put(id, fqn);
+      }
+    }
+    Set<String> matches = new HashSet<>();
+    for (Set<String> batch : batches(new ArrayList<>(fqnById.keySet()))) {
+      for (String id : searchMatchingIds(batch, queryFilter)) {
+        Optional.ofNullable(fqnById.get(id)).ifPresent(matches::add);
+      }
+    }
+    if (!withoutId.isEmpty()) {
+      matches.addAll(searchMatchingFqns(withoutId, queryFilter));
+    }
+    return matches;
+  }
+
+  @SuppressWarnings("unchecked")
+  private static List<Map<String, Object>> pageEntityDocuments(SearchLineageResult result) {
+    List<Map<String, Object>> documents = new ArrayList<>();
+    for (NodeInformation node : result.getNodes().values()) {
+      if (node.getEntity() instanceof Map) {
+        documents.add((Map<String, Object>) node.getEntity());
+      }
     }
     return documents;
   }
 
-  /** Whole documents for these FQN hashes, with the given fields, keyed by FQN. */
-  protected abstract Map<String, Map<String, Object>> documentsByHash(
-      Set<String> hashes, List<String> includeFields, Boolean includeDeleted) throws IOException;
+  /**
+   * Adds the edges {@code entityDoc} holds, in the request's direction, whose other end is one of
+   * {@code collected}: an entity's document holds the edges from its upstream parents.
+   */
+  protected static void addEntityCountEdges(
+      SearchLineageResult result,
+      Map<String, Object> entityDoc,
+      EntityCountLineageRequest request,
+      Set<String> collected) {
+    Map<String, EsLineageData> edges =
+        request.getDirection() == LineageDirection.UPSTREAM
+            ? result.getUpstreamEdges()
+            : result.getDownstreamEdges();
+    RelationshipRef current = null;
+    for (EsLineageData data :
+        getUpstreamLineageListIfExist(entityDoc, request.getStartTime(), request.getEndTime())) {
+      if (data.getFromEntity() != null
+          && collected.contains(data.getFromEntity().getFullyQualifiedName())) {
+        current = current == null ? getRelationshipRef(entityDoc) : current;
+        edges.putIfAbsent(data.getDocId(), data.withToEntity(current));
+      }
+    }
+  }
 
   /** The FQNs, among these FQN hashes, of the documents that match the query filter. */
   protected abstract Set<String> searchFqnsByHash(Set<String> hashes, String queryFilter)
+      throws IOException;
+
+  /** The ids, among these entity ids, of the documents that match the query filter. */
+  protected abstract Set<String> searchMatchingIds(Set<String> ids, String queryFilter)
       throws IOException;
 
   /** Walks a lineage graph for a request; the ES and OS builders pass their own walk. */
@@ -800,7 +1077,7 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
     return matches;
   }
 
-  /** FQN hashes in batches no larger than one search returns. */
+  /** Search terms (FQN hashes or ids) in batches no larger than one search returns. */
   protected static List<Set<String>> batches(List<String> hashes) {
     List<Set<String>> batches = new ArrayList<>();
     for (int start = 0; start < hashes.size(); start += MAX_SEARCH_HITS) {
@@ -963,78 +1240,6 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
     }
 
     return Math.min(selectedDepth, boundedMaxDepth);
-  }
-
-  protected Map<Integer, List<String>> dedupeEntitiesByDepth(
-      Map<Integer, List<String>> entitiesByDepth) {
-    Map<Integer, List<String>> deduped = new LinkedHashMap<>();
-    for (Map.Entry<Integer, List<String>> entry : entitiesByDepth.entrySet()) {
-      deduped.put(entry.getKey(), new ArrayList<>(new LinkedHashSet<>(entry.getValue())));
-    }
-
-    return deduped;
-  }
-
-  /**
-   * {@code entitiesByDepth} with only the entities {@code counted} holds, at the depths the walk
-   * found them; a null {@code counted} keeps every entity (see {@link
-   * LineageVisibility#countedIn}).
-   */
-  protected static Map<Integer, List<String>> retainCounted(
-      Map<Integer, List<String>> entitiesByDepth, Set<String> counted) {
-    Map<Integer, List<String>> retained = entitiesByDepth;
-    if (counted != null) {
-      retained = new LinkedHashMap<>();
-      for (Map.Entry<Integer, List<String>> depth : entitiesByDepth.entrySet()) {
-        retained.put(
-            depth.getKey(),
-            depth.getValue().stream().filter(counted::contains).collect(Collectors.toList()));
-      }
-    }
-    return retained;
-  }
-
-  /**
-   * Whether a traversal counted over {@code counted} goes on from {@code fqn} to the next depth. It
-   * goes on only through counted nodes, so a node is found at the depth the root reaches it through
-   * nodes the caller may see, and not through one it may not.
-   */
-  protected static boolean expands(Set<String> counted, String fqn) {
-    return LineageVisibility.counts(counted, fqn);
-  }
-
-  /** How many of {@code fqns} {@code counted} holds; all of them when it is null. */
-  protected static int countCounted(Collection<String> fqns, Set<String> counted) {
-    return counted == null ? fqns.size() : (int) fqns.stream().filter(counted::contains).count();
-  }
-
-  protected Map<Integer, Integer> toDepthCounts(Map<Integer, List<String>> entitiesByDepth) {
-    Map<Integer, Integer> depthCounts = new LinkedHashMap<>();
-    for (Map.Entry<Integer, List<String>> entry : entitiesByDepth.entrySet()) {
-      if (!entry.getValue().isEmpty()) {
-        depthCounts.put(entry.getKey(), entry.getValue().size());
-      }
-    }
-
-    return depthCounts;
-  }
-
-  protected Map<Integer, Integer> countMatchingEntitiesByDepth(
-      Map<Integer, List<String>> entitiesByDepth, Set<String> matchingFqns) {
-    Map<Integer, Integer> depthCounts = new LinkedHashMap<>();
-    for (Map.Entry<Integer, List<String>> entry : entitiesByDepth.entrySet()) {
-      int count = 0;
-      for (String entityFqn : entry.getValue()) {
-        if (matchingFqns.contains(entityFqn)) {
-          count++;
-        }
-      }
-      if (count > 0) {
-        depthCounts.put(entry.getKey(), count);
-      }
-    }
-
-    return depthCounts;
   }
 
   protected LineagePaginationInfo buildPaginationInfo(

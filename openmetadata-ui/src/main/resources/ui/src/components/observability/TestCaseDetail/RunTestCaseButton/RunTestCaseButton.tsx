@@ -12,7 +12,6 @@
  */
 import { Button, Tooltip } from '@openmetadata/ui-core-components';
 import { Play } from '@openmetadata/ui-core-components/icons';
-import { Focusable } from 'react-aria-components';
 import { useTranslation } from 'react-i18next';
 import { TestCase } from '../../../../generated/tests/testCase';
 import { getRunButtonLabelKey } from './RunTestCaseButton.utils';
@@ -51,20 +50,12 @@ const RunTestCaseButton = ({ testCase }: RunTestCaseButtonProps) => {
     </Button>
   );
 
-  // A disabled button ignores the tooltip's trigger context, so the tooltip would
-  // never open on it. Focusable hands that context to the span instead, keeping
-  // the reason reachable by hover and keyboard without nesting a button in a button.
+  // Tooltip wraps a disabled child in a focusable span, so the reason stays
+  // reachable by hover and keyboard.
   if (disabledReasonKey) {
     return (
       <Tooltip placement="top" title={t(disabledReasonKey)}>
-        <Focusable>
-          <span
-            aria-label={t(disabledReasonKey)}
-            className="tw:inline-flex"
-            role="group">
-            {button}
-          </span>
-        </Focusable>
+        {button}
       </Tooltip>
     );
   }

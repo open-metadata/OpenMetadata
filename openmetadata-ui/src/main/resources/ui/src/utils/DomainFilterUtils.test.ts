@@ -13,6 +13,7 @@
 
 import { EntityType } from '../enums/entity.enum';
 import {
+  domainBuildESQuery,
   getDomainFqnsWithAncestors,
   getQueryFilterToIncludeDomain,
   isOutsideSelectedDomain,
@@ -180,4 +181,50 @@ describe('isOutsideSelectedDomain', () => {
     expect(isOutsideSelectedDomain([], 'Sales', ALL)).toBe(false);
     expect(isOutsideSelectedDomain(undefined, 'Sales', ALL)).toBe(false);
   });
+});
+
+describe('domainBuildESQuery', () => {
+  const baseClause = { term: { entityType: 'domain' } };
+  const baseFilter = JSON.stringify({
+    query: { bool: { must: [baseClause] } },
+  });
+
+  it('keeps an "any" custom property filter as one required clause', () => {
+    const anyOf = {
+      bool: {
+        should: [
+          { term: { 'extension.region': 'emea' } },
+          { term: { 'extension.region': 'apac' } },
+        ],
+      },
+    };
+
+    expect(
+      domainBuildESQuery(
+        { 'owners.name': ['alice'], 'tags.tagFQN': ['a', 'b'] },
+        baseFilter,
+        JSON.stringify({ query: anyOf })
+      )
+    ).toEqual({
+      query: {
+        bool: {
+          must: [
+            baseClause,
+            { term: { 'owners.name': 'alice' } },
+            { terms: { 'tags.tagFQN': ['a', 'b'] } },
+            { bool: { must: [anyOf] } },
+          ],
+        },
+      },
+    });
+  });
+
+  it.each([undefined, '', 'not json'])(
+    'adds no clause for the custom property filter %p',
+    (customPropertyFilter) => {
+      expect(domainBuildESQuery({}, baseFilter, customPropertyFilter)).toEqual({
+        query: { bool: { must: [baseClause] } },
+      });
+    }
+  );
 });

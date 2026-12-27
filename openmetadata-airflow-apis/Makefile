@@ -1,9 +1,9 @@
 .PHONY: test coverage
 
 PYTHON ?= python3
-UV = $(shell $(PYTHON) ../scripts/python_tools.py uv-path)
 
-test coverage:
-	"$(UV)" run --exact --locked --python "$(shell $(PYTHON) -c 'import sys; print(sys.executable)')" --group test nox -s tests -- $(COVERAGE_ARGS) $(ARGS)
+test:
+	$(MAKE) -C .. run_apis_tests PYTHON="$(PYTHON)"
 
-coverage: COVERAGE_ARGS = --coverage
+coverage:
+	$(MAKE) -C .. coverage_apis PYTHON="$(PYTHON)"

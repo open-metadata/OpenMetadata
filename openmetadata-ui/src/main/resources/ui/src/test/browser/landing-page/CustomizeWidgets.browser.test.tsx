@@ -145,8 +145,8 @@ interface WidgetData {
  * rather than its empty state: an event on the viewer's table, a KPI with two
  * days of results, assets in the totals chart, domains and data products.
  */
-const serveWidgetData = (): WidgetData => {
-  const data: WidgetData = { feeds: [], kpis: serveKpis([KPI]) };
+const serveWidgetData = (kpis = [KPI]): WidgetData => {
+  const data: WidgetData = { feeds: [], kpis: serveKpis(kpis) };
   serveDomainsAndProducts();
   worker.use(
     http.get('/api/v1/activity/my-feed', ({ request }) => {
@@ -237,6 +237,19 @@ describe('Landing page widgets', suiteTimeout(150_000), () => {
       .element(card.getByTestId('kpi-window-filter'))
       .toHaveTextContent('Last 90 days');
     await expect.element(card.getByTestId(`kpi-${KPI.id}`)).toBeVisible();
+  });
+
+  test('KPI labels a KPI with no display name by its name', async () => {
+    const unnamed = makeKpi(2, 'description', '');
+    serveLandingPage(USER);
+    serveWidgetData([unnamed]);
+    await openHome();
+
+    await expect
+      .element(
+        widgetCell('KnowledgePanel.KPI').getByTestId(`kpi-${unnamed.id}`)
+      )
+      .toHaveTextContent(unnamed.name);
   });
 
   test('Domains lists the domains it read', async () => {

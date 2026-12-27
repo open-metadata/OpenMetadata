@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-11 (initial) · v2 2026-11-11 (direct adapter resolution)
 - **Deciders:** Teddy Crepineau
-- **Guard:** ODCSImportPipelineTest; ODCSVersionedImportTest; ODCSCrossVersionRoundTripTest; DataContractResourceIT#testVersionedODCSImportMatrix
+- **Guard:** ODCSImportPipelineTest; ODCSVersionedImportTest; ODCSCrossVersionRoundTripTest; DataContractOdcsImportIT#testLegacyODCSChildBeforeParentArraysRetainNativeTypes
 - **Related:** [#37450](https://github.com/open-metadata/OpenMetadata/pull/37450); ADR:2026-11-09-odcs-imports-validate-declared-published-profiles
 
 ## Context

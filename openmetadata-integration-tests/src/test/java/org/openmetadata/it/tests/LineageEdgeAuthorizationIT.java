@@ -112,6 +112,43 @@ public class LineageEdgeAuthorizationIT {
   }
 
   @Test
+  void edgeWriteById_deniedOnTheDownstreamEndOnly_isForbidden(TestNamespace ns) {
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    Table plain = createTable(ns, schema, "plain", List.of());
+    Table sensitive = createTable(ns, schema, "sensitive", List.of(piiSensitive()));
+    addEdge(plain.getEntityReference(), sensitive.getEntityReference());
+    OpenMetadataClient denied =
+        DenyPolicyPrincipals.clientDeniedWhen(
+            ns.shortPrefix("writebyid"),
+            Entity.TABLE,
+            MetadataOperation.EDIT_LINEAGE,
+            DENIED_WHEN_SENSITIVE);
+    String edge = LINEAGE_PATH + "/table/" + plain.getId() + "/table/" + sensitive.getId();
+
+    assertStatus(
+        denied, 403, HttpMethod.PATCH, edge, JsonUtils.readTree(DESCRIPTION_PATCH), JSON_PATCH);
+    assertStatus(denied, 403, HttpMethod.DELETE, edge, null, null);
+    assertEdgeReadable(SdkClients.adminClient(), plain, sensitive);
+  }
+
+  @Test
+  void deleteByName_deniedUpstream_isForbiddenWithoutTellingThatDownstreamIsMissing(
+      TestNamespace ns) {
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    Table from = createTable(ns, schema, "from", List.of());
+    End missing =
+        new End(
+            Entity.TABLE,
+            FullyQualifiedName.add(schema.getFullyQualifiedName(), ns.prefix("missing")));
+    OpenMetadataClient cannotEdit =
+        DenyPolicyPrincipals.clientDenied(
+            ns.shortPrefix("delorder"), Entity.TABLE, MetadataOperation.EDIT_LINEAGE);
+    String edge = byNamePath(new End(Entity.TABLE, from.getFullyQualifiedName()), missing);
+
+    assertStatus(cannotEdit, 403, HttpMethod.DELETE, LINEAGE_PATH + edge, null, null);
+  }
+
+  @Test
   void edgeWrite_ownerConditionedDeny_seesDirectAndInheritedOwners(TestNamespace ns) {
     User user =
         DenyPolicyPrincipals.userDeniedWhen(

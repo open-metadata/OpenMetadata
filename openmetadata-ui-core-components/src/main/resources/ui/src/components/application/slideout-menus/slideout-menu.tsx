@@ -34,7 +34,7 @@ import {
 /**
  * - `default`: the bare panel used by previews, feeds and filters.
  * - `floating`: the creation drawer from the side drawer guide — inset 12px,
- *   radius 16, light scrim; fixed 72px header and footer around a 24px-padded
+ *   radius 16, the shared `bg-overlay/50` backdrop; fixed 72px header and footer around a 24px-padded
  *   body, with edge shadows while the body hides content. Edge to edge below
  *   768px.
  */
@@ -84,7 +84,7 @@ export const ModalOverlay = (props: ModalOverlayProps) => {
       {...props}
       className={(state) =>
         cx(
-          'tw:fixed tw:inset-0 tw:z-50 tw:flex tw:min-h-dvh tw:w-full tw:items-center tw:justify-end tw:bg-overlay/70 tw:pl-6 tw:outline-hidden tw:ease-linear tw:md:pl-10',
+          'tw:fixed tw:inset-0 tw:z-50 tw:flex tw:min-h-dvh tw:w-full tw:items-center tw:justify-end tw:bg-overlay/50 tw:pl-6 tw:outline-hidden tw:ease-linear tw:md:pl-10',
           state.isEntering && 'tw:duration-300 tw:animate-in tw:fade-in',
           state.isExiting && 'tw:duration-500 tw:animate-out tw:fade-out',
           typeof props.className === 'function'
@@ -144,7 +144,7 @@ const variantStyles: Record<
   // Header, Content and Footer carry their own rules, so the dialog stops
   // spacing and scrolling them; only Content scrolls.
   floating: {
-    overlay: 'tw:pl-0 tw:md:p-3 tw:bg-overlay/30',
+    overlay: 'tw:pl-0 tw:md:p-3',
     modal: 'tw:max-w-full tw:shadow-2xl tw:md:rounded-2xl',
     dialog:
       'tw:items-stretch tw:gap-0 tw:overflow-hidden tw:outline-0 tw:border-l tw:border-secondary tw:md:rounded-2xl tw:md:border',

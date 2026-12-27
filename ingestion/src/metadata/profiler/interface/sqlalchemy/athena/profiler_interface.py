@@ -86,7 +86,7 @@ class AthenaProfilerInterface(SQAProfilerInterface):
                     idx=1,
                     col=col,
                     table_service_type=DatabaseServiceType.Athena,
-                    _quote=False,
+                    _quote=True,
                 )
                 self.table.__table__.append_column(sqa_col, replace_existing=True)
                 columns_list.append(sqa_col)

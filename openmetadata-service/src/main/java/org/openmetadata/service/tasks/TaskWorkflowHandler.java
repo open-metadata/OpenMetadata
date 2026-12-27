@@ -458,11 +458,16 @@ public class TaskWorkflowHandler {
 
     Map<String, Object> variables = new HashMap<>();
     AIAssetApprovalWorkflow.recordSkillReview(task, user, variables);
+    final String workflowResult = resolveWorkflowResult(task, transitionId, resolutionType);
+    if (isPositiveResolution(resolutionType)
+        || TaskReviewVotes.decisionForResult(workflowResult) == TaskReviewVoteDecision.Approved) {
+      AIAssetApprovalWorkflow.requireReviewedDefinition(task);
+    }
     if (payloadAssignees != null && !payloadAssignees.isEmpty()) {
       task = persistWorkflowAssignees(taskRepository, task, payloadAssignees, user);
     }
 
-    variables.put(RESULT_VARIABLE, resolveWorkflowResult(task, transitionId, resolutionType));
+    variables.put(RESULT_VARIABLE, workflowResult);
     variables.put(UPDATED_BY_VARIABLE, user);
     if (transitionId != null) {
       variables.put("transitionId", transitionId);
@@ -1049,8 +1054,9 @@ public class TaskWorkflowHandler {
     } catch (Exception e) {
       LOG.error(
           "[TaskWorkflowHandler] Failed to apply entity changes for task '{}'", task.getId(), e);
-      if (TableConstraintSuggestion.isKeyRestricted(task)) {
-        // The task stays open: approving it must not report a constraint that was not added.
+      if (TableConstraintSuggestion.isKeyRestricted(task)
+          || StatusUpdateTasks.isMoveStillPending(task)) {
+        // The task stays open: approving it must not report a change that was not applied.
         throw e;
       }
     }
@@ -1508,6 +1514,11 @@ public class TaskWorkflowHandler {
           task.getId(),
           e.getMessage(),
           e);
+      if (StatusUpdateTasks.isMoveStillPending(task)) {
+        // The stage move is the entire resolution: approving it must not report a move that
+        // was not applied.
+        throw e;
+      }
     }
   }
 

@@ -1,6 +1,6 @@
 # Context Center stays in Collate's visible AI-mode sidebar
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR:2026-12-22-context-center-follows-connections-in-the-ai-mode-sidebar
 - **Revisions:** v1 2026-12-21 (initial)
 - **Deciders:** UI maintainers
 - **Guard:** `AppModeSidebarPersonaCustomization.spec.ts` › *the default persona sidebar shows the default visible items in order* (Collate nightly, `COLLATE_APP_MODE_SIDEBAR_DEFAULT_VISIBLE_NAV_KEYS`); OSS order in `SidebarSubMenuVisibility.browser.test.tsx`

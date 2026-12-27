@@ -15,6 +15,7 @@ package org.openmetadata.service.resources.databases;
 
 import static org.openmetadata.common.utils.CommonUtil.listOf;
 import static org.openmetadata.service.search.SearchUtils.getRequiredEntityRelationshipFields;
+import static org.openmetadata.service.security.DefaultAuthorizer.getSubjectContext;
 
 import io.swagger.v3.oas.annotations.ExternalDocumentation;
 import io.swagger.v3.oas.annotations.Operation;
@@ -93,6 +94,7 @@ import org.openmetadata.service.monitoring.LatencyPhase;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.resources.EntityListSortParams;
 import org.openmetadata.service.resources.EntityResource;
+import org.openmetadata.service.search.EntityRelationshipPermissionFilter;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.ColumnFieldAccess;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
@@ -1968,17 +1970,21 @@ public class TableResource extends EntityResource<Table, TableRepository> {
     }
     authorizeEntityRelationshipRoot(securityContext, fqn, deleted);
 
-    return Entity.getSearchRepository()
-        .searchEntityRelationship(
-            new SearchEntityRelationshipRequest()
-                .withFqn(fqn)
-                .withUpstreamDepth(upstreamDepth)
-                .withDownstreamDepth(downstreamDepth)
-                .withQueryFilter(queryFilter)
-                .withIncludeDeleted(deleted)
-                .withLayerFrom(from)
-                .withLayerSize(size)
-                .withIncludeSourceFields(getRequiredEntityRelationshipFields(includeSourceFields)));
+    return visibleToCaller(
+        securityContext,
+        fqn,
+        Entity.getSearchRepository()
+            .searchEntityRelationship(
+                new SearchEntityRelationshipRequest()
+                    .withFqn(fqn)
+                    .withUpstreamDepth(upstreamDepth)
+                    .withDownstreamDepth(downstreamDepth)
+                    .withQueryFilter(queryFilter)
+                    .withIncludeDeleted(deleted)
+                    .withLayerFrom(from)
+                    .withLayerSize(size)
+                    .withIncludeSourceFields(
+                        getRequiredEntityRelationshipFields(includeSourceFields))));
   }
 
   @GET
@@ -2034,18 +2040,28 @@ public class TableResource extends EntityResource<Table, TableRepository> {
     }
     authorizeEntityRelationshipRoot(securityContext, fqn, deleted);
 
-    return Entity.getSearchRepository()
-        .searchEntityRelationshipWithDirection(
-            new SearchEntityRelationshipRequest()
-                .withFqn(fqn)
-                .withUpstreamDepth(upstreamDepth)
-                .withDownstreamDepth(downstreamDepth)
-                .withQueryFilter(queryFilter)
-                .withIncludeDeleted(deleted)
-                .withDirection(direction)
-                .withLayerFrom(from)
-                .withLayerSize(size)
-                .withIncludeSourceFields(getRequiredEntityRelationshipFields(includeSourceFields)));
+    return visibleToCaller(
+        securityContext,
+        fqn,
+        Entity.getSearchRepository()
+            .searchEntityRelationshipWithDirection(
+                new SearchEntityRelationshipRequest()
+                    .withFqn(fqn)
+                    .withUpstreamDepth(upstreamDepth)
+                    .withDownstreamDepth(downstreamDepth)
+                    .withQueryFilter(queryFilter)
+                    .withIncludeDeleted(deleted)
+                    .withDirection(direction)
+                    .withLayerFrom(from)
+                    .withLayerSize(size)
+                    .withIncludeSourceFields(
+                        getRequiredEntityRelationshipFields(includeSourceFields))));
+  }
+
+  private SearchEntityRelationshipResult visibleToCaller(
+      SecurityContext securityContext, String fqn, SearchEntityRelationshipResult graph) {
+    return new EntityRelationshipPermissionFilter(authorizer)
+        .filter(securityContext, getSubjectContext(securityContext), graph, Set.of(fqn));
   }
 
   private void authorizeEntityRelationshipRoot(

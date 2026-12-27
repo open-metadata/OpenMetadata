@@ -23,6 +23,7 @@ from google.cloud.bigquery.table import RowIterator
 from sqlalchemy import create_engine, func, select, text
 
 from metadata.data_quality.builders.validator_builder import ValidatorBuilder
+from metadata.data_quality.validations.mixins.failed_row_sampler_mixin import SQARowSamplerMixin
 from metadata.generated.schema.configuration.profilerConfiguration import SampleDataIngestionConfig
 from metadata.generated.schema.entity.data.database import Database
 from metadata.generated.schema.entity.data.databaseSchema import DatabaseSchema
@@ -171,6 +172,25 @@ def construct(table_context, sdk_engine, sample_config=None):
 def close(suite, sampler):
     suite.session.close()
     sampler.close()
+
+
+def test_failed_row_inspection_uses_sampled_project(table_context, sdk_engine):
+    _, queries, _, _ = sdk_engine
+    suite, sampler = construct(table_context, sdk_engine)
+
+    class Validator(SQARowSamplerMixin):
+        def filter(self):
+            return sampler.raw_dataset.amount < 0
+
+    try:
+        validator = Validator()
+        validator.runner = suite.runner
+        validator._get_failed_rows_sample()
+        reference = "`target.dataset`.`amounts`"
+        assert reference in queries[-1][1]
+        assert reference in validator._inspection_query
+    finally:
+        close(suite, sampler)
 
 
 @pytest.mark.parametrize("entity_type", [EntityType.TABLE, EntityType.COLUMN])

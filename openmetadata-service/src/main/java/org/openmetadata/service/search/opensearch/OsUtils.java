@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.common.utils.CommonUtil;
@@ -127,13 +128,19 @@ public class OsUtils {
         : DOWNSTREAM_ENTITY_RELATIONSHIP_KEY;
   }
 
+  /**
+   * One page of {@code index}, sorted by name. {@code callerAccess} wraps the whole query, the
+   * query filter included, so the offset, the page and the total count the same documents, and a
+   * query filter that cannot be parsed never drops it.
+   */
   public static SearchResponse<JsonData> searchEntitiesWithLimitOffset(
       os.org.opensearch.client.opensearch.OpenSearchClient client,
       String index,
       String queryFilter,
       int offset,
       int limit,
-      boolean deleted)
+      boolean deleted,
+      UnaryOperator<Query> callerAccess)
       throws IOException {
     Query baseQuery =
         Query.of(
@@ -148,7 +155,7 @@ public class OsUtils {
             .index(index)
             .from(offset)
             .size(limit)
-            .query(baseQuery)
+            .query(callerAccess.apply(withQueryFilter(baseQuery, queryFilter)))
             .sort(
                 s ->
                     s.field(
@@ -156,22 +163,6 @@ public class OsUtils {
                             f.field("name.keyword")
                                 .order(SortOrder.Asc)
                                 .unmappedType(FieldType.Keyword)));
-
-    // Apply query filter if present
-    if (!nullOrEmpty(queryFilter) && !queryFilter.equals("{}")) {
-      try {
-        Query filterQuery;
-        if (queryFilter.trim().startsWith("{")) {
-          String queryToProcess = parseJsonQuery(queryFilter);
-          filterQuery = Query.of(q -> q.wrapper(w -> w.query(queryToProcess)));
-        } else {
-          filterQuery = Query.of(q -> q.queryString(qs -> qs.query(queryFilter)));
-        }
-        searchRequestBuilder.query(q -> q.bool(b -> b.must(baseQuery).filter(filterQuery)));
-      } catch (Exception ex) {
-        LOG.warn("Error parsing query_filter from query parameters, ignoring filter", ex);
-      }
-    }
 
     Timer.Sample searchTimerSample = RequestLatencyContext.startSearchOperation();
     try {
@@ -182,6 +173,25 @@ public class OsUtils {
         RequestLatencyContext.endSearchOperation(searchTimerSample);
       }
     }
+  }
+
+  private static Query withQueryFilter(Query baseQuery, String queryFilter) {
+    Query query = baseQuery;
+    if (!nullOrEmpty(queryFilter) && !queryFilter.equals("{}")) {
+      try {
+        Query filterQuery;
+        if (queryFilter.trim().startsWith("{")) {
+          String queryToProcess = parseJsonQuery(queryFilter);
+          filterQuery = Query.of(q -> q.wrapper(w -> w.query(queryToProcess)));
+        } else {
+          filterQuery = Query.of(q -> q.queryString(qs -> qs.query(queryFilter)));
+        }
+        query = Query.of(q -> q.bool(b -> b.must(baseQuery).filter(filterQuery)));
+      } catch (Exception ex) {
+        LOG.warn("Error parsing query_filter from query parameters, ignoring filter", ex);
+      }
+    }
+    return query;
   }
 
   public static Map<String, Object> searchEREntityByKey(

@@ -134,7 +134,7 @@ public class OntologyImpactQueryBudgetIT {
         () -> caller.ontologyImpacts().deleteGlossaryTerm(parent.getId(), request));
     try (var queries =
         SqlQueryCounter.forRequests(
-            Entity.getJdbi(), "select", SqlQueryCounter.excludingSubjectCacheReloads())) {
+            Entity.getJdbi(), "select", SqlQueryCounter.excludingCacheReloads())) {
       assertThrows(
           ForbiddenException.class,
           () -> caller.ontologyImpacts().deleteGlossaryTerm(parent.getId(), request));

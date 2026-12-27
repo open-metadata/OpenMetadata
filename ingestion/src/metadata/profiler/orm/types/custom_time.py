@@ -19,10 +19,6 @@ import datetime
 
 from sqlalchemy.sql.sqltypes import TIME, TypeDecorator
 
-from metadata.utils.logger import profiler_logger
-
-logger = profiler_logger()
-
 
 class CustomTime(TypeDecorator):
     """Convert datetime.timedelta values or integer seconds to datetime.time.
