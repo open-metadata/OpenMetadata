@@ -45,6 +45,7 @@ def test_scan_falls_back_when_substitutions_exceed_limit(base_table):
         (ProfileSampleType.ROWS, None, 5),
         (ProfileSampleType.ROWS, 2, 2),
         (ProfileSampleType.PERCENTAGE, 25, 2),
+        (ProfileSampleType.PERCENTAGE, 5, 1),
     ],
 )
 def test_sampler_resolves_row_limit(base_table, profile_sample_type, profile_sample, expected_limit):

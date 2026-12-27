@@ -97,7 +97,8 @@ class NoSQLSampler(SamplerInterface):
             limit = static.profileSample
         else:
             limit = self.sample_limit
-        return int(limit)
+        # A zero limit leaves MongoDB queries unbounded and is invalid for DynamoDB scans.
+        return 1 if 0 < limit < 1 else int(limit)
 
     def _get_asset_row_count(self) -> int:
         """Get the total number of rows in the asset.
