@@ -408,7 +408,7 @@ grpcio-tools==1.81.1
 grpcio==1.85.1
 grpclib==0.4.9
 gssapi==1.12.0
-gunicorn==26.2.0
+gunicorn==27.0.1
 h11==0.16.0
 h2==4.4.1
 hdfs==2.7.3
