@@ -312,7 +312,7 @@ class DatabaseFetcherStrategy(FetcherStrategy):
         """One table the client cannot parse must not cost the rest of the database."""
         self.status.failed(
             StackTraceError(
-                name=raw_table.get("fullyQualifiedName", "<unknown table>"),
+                name=raw_table.get("fullyQualifiedName") or "<unknown table>",
                 error=f"Skipping table the client could not parse: {exc}",
                 stackTrace=traceback.format_exc(),
             )
