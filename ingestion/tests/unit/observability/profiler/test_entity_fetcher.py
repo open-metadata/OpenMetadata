@@ -105,14 +105,19 @@ def get_db_fetcher(source_config):
     )
 
 
-def test_include_views():
+@pytest.mark.parametrize(
+    "view_type",
+    [TableType.View, TableType.SecureView, TableType.MaterializedView, TableType.SemanticView],
+)
+def test_include_views(view_type):
     """Validate we can include/exclude views"""
+    view = VIEW.model_copy(update={"tableType": view_type})
     config = DatabaseServiceAutoClassificationPipeline(
         includeViews=False,
     )
     fetcher = get_db_fetcher(config)
 
-    assert fetcher._filter_views(VIEW)
+    assert fetcher._filter_views(view)
     assert not fetcher._filter_views(TABLE)
 
     config = DatabaseServiceAutoClassificationPipeline(
@@ -120,7 +125,7 @@ def test_include_views():
     )
     fetcher = get_db_fetcher(config)
 
-    assert not fetcher._filter_views(VIEW)
+    assert not fetcher._filter_views(view)
     assert not fetcher._filter_views(TABLE)
 
 

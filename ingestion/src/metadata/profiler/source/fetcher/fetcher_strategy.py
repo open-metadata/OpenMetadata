@@ -182,7 +182,12 @@ class DatabaseFetcherStrategy(FetcherStrategy):
             return False
 
         # Otherwise, filter out views
-        if table.tableType == TableType.View:
+        if table.tableType in (
+            TableType.View,
+            TableType.SecureView,
+            TableType.MaterializedView,
+            TableType.SemanticView,
+        ):
             self.status.filter(table.name.root, f"We are not including views {table.name.root}")
             return True
 
