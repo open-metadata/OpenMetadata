@@ -331,7 +331,10 @@ class OdooSource(DatabaseServiceSource):
             )
         else:
             logger.debug(
-                f"Skipping [{pending.table_name}.{pending.column_name}]: [{pending.referred_table_name}] not ingested"
+                "Skipping [%s.%s]: [%s] not ingested",
+                pending.table_name,
+                pending.column_name,
+                pending.referred_table_name,
             )
         return constraint
 

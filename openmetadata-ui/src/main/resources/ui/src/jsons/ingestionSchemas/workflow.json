@@ -13384,7 +13384,7 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/36/definitions/sapS4HanaApplicationType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/37/definitions/sapS4HanaApplicationType",
                           "default": "SapS4HanaApplication"
                         },
                         "hostPort": {
@@ -13463,13 +13463,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/37/definitions/mongoDBType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/38/definitions/mongoDBType",
                           "default": "MongoDB"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "Mongo connection scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/37/definitions/mongoDBScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/38/definitions/mongoDBScheme",
                           "default": "mongodb"
                         },
                         "username": {
@@ -13564,7 +13564,7 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/38/definitions/cassandraType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/39/definitions/cassandraType",
                           "default": "Cassandra"
                         },
                         "username": {
@@ -13701,13 +13701,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/39/definitions/couchbaseType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/40/definitions/couchbaseType",
                           "default": "Couchbase"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "Couchbase driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/39/definitions/couchbaseScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/40/definitions/couchbaseScheme",
                           "default": "couchbase"
                         },
                         "bucket": {
@@ -13791,13 +13791,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/40/definitions/greenplumType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/41/definitions/greenplumType",
                           "default": "Greenplum"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/40/definitions/greenplumScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/41/definitions/greenplumScheme",
                           "default": "postgresql+psycopg2"
                         },
                         "username": {
@@ -13937,13 +13937,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/41/definitions/dorisType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/42/definitions/dorisType",
                           "default": "Doris"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/41/definitions/dorisScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/42/definitions/dorisScheme",
                           "default": "doris"
                         },
                         "username": {
@@ -14069,13 +14069,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/42/definitions/starrocksType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/43/definitions/starrocksType",
                           "default": "StarRocks"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/42/definitions/starrocksScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/43/definitions/starrocksScheme",
                           "default": "mysql+pymysql"
                         },
                         "username": {
@@ -14195,13 +14195,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/43/definitions/databricksType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/44/definitions/databricksType",
                           "default": "UnityCatalog"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/43/definitions/databricksScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/44/definitions/databricksScheme",
                           "default": "databricks"
                         },
                         "hostPort": {
@@ -14354,7 +14354,7 @@
                       "properties": {
                         "type": {
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/44/definitions/sasType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/45/definitions/sasType",
                           "default": "SAS"
                         },
                         "username": {
@@ -14488,13 +14488,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/45/definitions/teradataType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/46/definitions/teradataType",
                           "default": "Teradata"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/45/definitions/teradataScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/46/definitions/teradataScheme",
                           "default": "teradatasql"
                         },
                         "username": {
@@ -14657,7 +14657,7 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/46/definitions/sapErpType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/47/definitions/sapErpType",
                           "default": "SapErp"
                         },
                         "hostPort": {
@@ -14753,13 +14753,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/47/definitions/synapseType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/48/definitions/synapseType",
                           "default": "Synapse"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/47/definitions/synapseScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/48/definitions/synapseScheme",
                           "default": "mssql+pyodbc"
                         },
                         "username": {
@@ -14947,13 +14947,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/48/definitions/exasolType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/49/definitions/exasolType",
                           "default": "Exasol"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/48/definitions/exasolScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/49/definitions/exasolScheme",
                           "default": "exa+websocket"
                         },
                         "username": {
@@ -15063,13 +15063,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/49/definitions/cockroachType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/50/definitions/cockroachType",
                           "default": "Cockroach"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/49/definitions/cockroachScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/50/definitions/cockroachScheme",
                           "default": "cockroachdb+psycopg2"
                         },
                         "username": {
@@ -15191,7 +15191,7 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/50/definitions/SSASType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/51/definitions/SSASType",
                           "default": "SSAS"
                         },
                         "httpConnection": {
@@ -15245,7 +15245,7 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/51/definitions/epicType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/52/definitions/epicType",
                           "default": "Epic"
                         },
                         "fhirServerUrl": {
@@ -15308,7 +15308,7 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/52/definitions/serviceNowType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/53/definitions/serviceNowType",
                           "default": "ServiceNow"
                         },
                         "hostPort": {
@@ -15388,7 +15388,7 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/53/definitions/dremioType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/54/definitions/dremioType",
                           "default": "Dremio"
                         },
                         "authType": {
@@ -15539,13 +15539,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/54/definitions/microsoftFabricType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/55/definitions/microsoftFabricType",
                           "default": "MicrosoftFabric"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/54/definitions/microsoftFabricScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/55/definitions/microsoftFabricScheme",
                           "default": "mssql+pyodbc"
                         },
                         "hostPort": {
@@ -15676,7 +15676,7 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/55/definitions/burstIQType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/56/definitions/burstIQType",
                           "default": "BurstIQ"
                         },
                         "username": {
@@ -15764,13 +15764,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/56/definitions/informixType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/57/definitions/informixType",
                           "default": "Informix"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/56/definitions/informixScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/57/definitions/informixScheme",
                           "default": "informix"
                         },
                         "username": {
@@ -15916,7 +15916,7 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/57/definitions/iometeType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/58/definitions/iometeType",
                           "default": "Iomete"
                         },
                         "hostPort": {
@@ -16016,13 +16016,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/58/definitions/questDBType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/59/definitions/questDBType",
                           "default": "QuestDB"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/58/definitions/questDBScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/59/definitions/questDBScheme",
                           "default": "postgresql+psycopg2"
                         },
                         "username": {
@@ -16092,7 +16092,7 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/59/definitions/data360Type",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/60/definitions/data360Type",
                           "default": "Data360"
                         },
                         "consumerKey": {
@@ -16157,7 +16157,7 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/60/definitions/sapBw4HanaType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/61/definitions/sapBw4HanaType",
                           "default": "SapBw4Hana"
                         },
                         "hostPort": {
@@ -16249,13 +16249,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/61/definitions/neo4jType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/62/definitions/neo4jType",
                           "default": "Neo4j"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "Neo4j driver URI scheme. Use `neo4j+s` for Neo4j Aura.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/61/definitions/neo4jScheme",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/62/definitions/neo4jScheme",
                           "default": "neo4j"
                         },
                         "hostPort": {
