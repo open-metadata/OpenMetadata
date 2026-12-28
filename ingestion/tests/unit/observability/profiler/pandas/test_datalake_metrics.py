@@ -102,6 +102,15 @@ def test_null_ratio_requires_both_counts(results, expected):
     assert Metrics.nullProportion().fn(results) == expected
 
 
+def test_sum_returns_none_on_invalid_middle_chunk():
+    def frames():
+        yield DataFrame({"id": [10]})
+        yield DataFrame({"id": [1, "bad"]})
+        yield DataFrame({"id": [5]})
+
+    assert Metrics.sum(Column("id", Integer)).df_fn(PandasRunner(frames, frames)) is None
+
+
 def test_sum_logs_unknown_column_when_unset(caplog):
     def frames():
         yield DataFrame({"id": [1, 2]})
