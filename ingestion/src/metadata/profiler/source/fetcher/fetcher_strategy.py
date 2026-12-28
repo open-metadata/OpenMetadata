@@ -607,7 +607,9 @@ class MessagingFetcherStrategy(FetcherStrategy):
                 self.global_profiler_config,
             )
 
+            self.progress.set_total(Topic.__name__, None)
             for topic in self._get_topic_entities():
+                self.progress.track_asset(Topic.__name__)
                 yield Either(
                     left=None,
                     right=ProfilerSourceAndEntity(
