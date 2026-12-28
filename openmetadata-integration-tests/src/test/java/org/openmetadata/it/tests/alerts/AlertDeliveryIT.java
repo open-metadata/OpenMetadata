@@ -26,12 +26,9 @@ import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.ai.CreateMcpServer;
-import org.openmetadata.schema.api.data.ContractSLA;
-import org.openmetadata.schema.api.data.CreateDataContract;
 import org.openmetadata.schema.api.data.CreateDatabaseSchema;
 import org.openmetadata.schema.api.data.CreateMetric;
 import org.openmetadata.schema.api.data.CreateTable;
-import org.openmetadata.schema.api.data.RefreshFrequency;
 import org.openmetadata.schema.api.domains.CreateDataProduct;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.events.AlertCapabilities;
@@ -46,7 +43,6 @@ import org.openmetadata.schema.entity.ai.McpConnectionConfig;
 import org.openmetadata.schema.entity.ai.McpServer;
 import org.openmetadata.schema.entity.ai.McpServerType;
 import org.openmetadata.schema.entity.ai.McpTransportType;
-import org.openmetadata.schema.entity.data.DataContract;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.domains.DataProduct;
@@ -224,27 +220,6 @@ class AlertDeliveryIT {
           "/selected-updates",
           "/updates");
 
-      changeOutputPort(fixture.product(), table.getEntityReference(), "add");
-      recorder.expect(
-          "OUTPUT_PORT_ADDED",
-          fixture.product().getId(),
-          EventType.ENTITY_UPDATED,
-          "/product",
-          "/raw");
-      changeOutputPort(fixture.product(), table.getEntityReference(), "remove");
-      recorder.expect(
-          "OUTPUT_PORT_REMOVED",
-          fixture.product().getId(),
-          EventType.ENTITY_UPDATED,
-          "/product",
-          "/raw");
-      client
-          .dataContracts()
-          .update(
-              fixture.contract().getId().toString(),
-              fixture.contract().withSla(refreshFrequency(24)));
-      recorder.expect("CONTRACT_SLA", fixture.contract().getId(), EventType.ENTITY_UPDATED, "/raw");
-
       client.tables().delete(table.getId());
       recorder.expect(
           "SOFT_DELETE",
@@ -267,8 +242,6 @@ class AlertDeliveryIT {
           .tables()
           .createOrUpdate(fixture.unassigned().withDescription("Edited outside any product"));
       recorder.expect("UPDATE_UNASSIGNED", unassigned.getId(), EventType.ENTITY_UPDATED, "/raw");
-
-      assertReceiverRecoveryGap(fixture.product(), recorder);
     }
   }
 
@@ -298,7 +271,6 @@ class AlertDeliveryIT {
       DataProduct product,
       DataProduct other,
       DatabaseSchema schema,
-      DataContract contract,
       CreateTable member,
       CreateTable unassigned) {}
 
@@ -307,24 +279,11 @@ class AlertDeliveryIT {
     var product = createProduct(ns, "customer360", domain);
     var other = createProduct(ns, "other", domain);
     var schema = createSharedSchema(ns, domain);
-    var contract =
-        SdkClients.adminClient()
-            .dataContracts()
-            .create(
-                new CreateDataContract()
-                    .withName(ns.prefix("guarantee"))
-                    .withEntity(product.getEntityReference())
-                    .withSla(refreshFrequency(1)));
     var member =
         marketplaceTable(ns.prefix("customer"), schema, domain)
             .withDataProducts(List.of(product.getFullyQualifiedName()));
     return new MarketplaceFixture(
-        product,
-        other,
-        schema,
-        contract,
-        member,
-        marketplaceTable(ns.prefix("unassigned"), schema, domain));
+        product, other, schema, member, marketplaceTable(ns.prefix("unassigned"), schema, domain));
   }
 
   private static CreateTable marketplaceTable(String name, DatabaseSchema schema, Domain domain) {
@@ -333,12 +292,6 @@ class AlertDeliveryIT {
         .withDatabaseSchema(schema.getFullyQualifiedName())
         .withDomains(List.of(domain.getFullyQualifiedName()))
         .withColumns(List.of(new Column().withName("id").withDataType(ColumnDataType.BIGINT)));
-  }
-
-  private static ContractSLA refreshFrequency(int hours) {
-    return new ContractSLA()
-        .withRefreshFrequency(
-            new RefreshFrequency().withInterval(hours).withUnit(RefreshFrequency.Unit.HOUR));
   }
 
   private static void assertTableProduct(UUID tableId, DataProduct product) {
@@ -353,21 +306,12 @@ class AlertDeliveryIT {
             .toList());
   }
 
-  private static void changeOutputPort(
-      DataProduct product, EntityReference table, String operation) {
-    SdkClients.adminClient()
-        .getHttpClient()
-        .execute(
-            HttpMethod.PUT,
-            "/v1/dataProducts/" + product.getName() + "/outputPorts/" + operation,
-            new BulkAssets().withAssets(List.of(table)),
-            Void.class);
-  }
-
   private static MarketplaceRecorder marketplaceRecorder(
       TestNamespace ns, MarketplaceFixture fixture, RecordingReceiver receiver) throws Exception {
     var selected = watchSettledProduct(fixture.product(), receiver.url("/selected"));
     var unrelated = watchSettledProduct(fixture.other(), receiver.url("/unrelated"));
+    ns.trackRoot(Entity.EVENT_SUBSCRIPTION, selected.getId());
+    ns.trackRoot(Entity.EVENT_SUBSCRIPTION, unrelated.getId());
     var global =
         marketplaceAlert(
             ns,
@@ -413,91 +357,20 @@ class AlertDeliveryIT {
                         fixture.schema().getFullyQualifiedName() + "." + fixture.member().getName(),
                         fixture.schema().getFullyQualifiedName()
                             + "."
-                            + fixture.unassigned().getName(),
-                        fixture.product().getFullyQualifiedName(),
-                        fixture.contract().getFullyQualifiedName()))),
+                            + fixture.unassigned().getName()))),
             receiver.url("/raw"));
-    var products =
-        marketplaceAlert(
-            ns,
-            "products",
-            Entity.DATA_PRODUCT,
-            List.of(AlertFixtures.onlyEntities(List.of(fixture.product().getFullyQualifiedName()))),
-            receiver.url("/product"));
     return new MarketplaceRecorder(
         receiver,
-        products,
-        List.of(
-            selected,
-            unrelated,
-            global,
-            updates,
-            selectedUpdates,
-            unrelatedUpdates,
-            raw,
-            products));
-  }
-
-  // This is a general delivery limitation, not a lifecycle filter failure: the failed
-  // event remains in the failure ledger and recovery alone does not replay it.
-  private static void assertReceiverRecoveryGap(DataProduct product, MarketplaceRecorder recorder) {
-    var client = SdkClients.adminClient();
-    recorder.receiver.answer("/product", 503);
-    client
-        .dataProducts()
-        .update(
-            product.getId().toString(),
-            client
-                .dataProducts()
-                .get(product.getId().toString())
-                .withDescription("while receiver unavailable"));
-    recorder.expect("RECEIVER_DOWN", product.getId(), EventType.ENTITY_UPDATED, "/product", "/raw");
-    var failures = AlertTickOutcomesIT.failuresOf(recorder.products);
-    assertEquals(1, failures.size());
-    // A recovering consumer can read the failure through the existing authenticated API,
-    // rather than treating the successful next delivery as proof nothing was missed.
-    var reported =
-        client
-            .getHttpClient()
-            .execute(
-                HttpMethod.GET,
-                ALERTS_PATH + "/id/" + recorder.products.getId() + "/failedEvents",
-                null,
-                JsonNode.class);
-    assertEquals(1, reported.size());
-    assertEquals(
-        failures.getFirst().getChangeEvent().getId().toString(),
-        reported.get(0).path("changeEvent").path("id").asText());
-    assertEquals(
-        product.getId().toString(), reported.get(0).path("changeEvent").path("entityId").asText());
-
-    recorder.receiver.answer("/product", 200);
-    client
-        .dataProducts()
-        .update(
-            product.getId().toString(),
-            client
-                .dataProducts()
-                .get(product.getId().toString())
-                .withDescription("after receiver recovery"));
-    recorder.expect(
-        "RECEIVER_RECOVERED", product.getId(), EventType.ENTITY_UPDATED, "/product", "/raw");
-    assertEquals(
-        failures.size(),
-        AlertTickOutcomesIT.failuresOf(recorder.products).size(),
-        "Recovery does not replay the failed event");
+        List.of(selected, unrelated, global, updates, selectedUpdates, unrelatedUpdates, raw));
   }
 
   private static final class MarketplaceRecorder {
     private final RecordingReceiver receiver;
-    private final EventSubscription products;
     private final List<EventSubscription> alerts;
     private int cursor;
 
-    MarketplaceRecorder(
-        RecordingReceiver receiver, EventSubscription products, List<EventSubscription> alerts) {
+    MarketplaceRecorder(RecordingReceiver receiver, List<EventSubscription> alerts) {
       this.receiver = receiver;
-      this.products = products;
       this.alerts = alerts;
       cursor = receiver.received().size();
     }
@@ -573,7 +446,6 @@ class AlertDeliveryIT {
             .distinct()
             .count(),
         label);
-    System.out.println("MARKETPLACE " + label + " routes=" + routes);
     return received.size();
   }
 

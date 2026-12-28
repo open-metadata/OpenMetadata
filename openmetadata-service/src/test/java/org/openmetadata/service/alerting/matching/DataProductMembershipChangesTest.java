@@ -24,6 +24,8 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.openmetadata.schema.api.events.AlertFilteringInput;
 import org.openmetadata.schema.entity.events.AlertType;
 import org.openmetadata.schema.entity.events.Argument;
@@ -126,33 +128,40 @@ class DataProductMembershipChangesTest {
         matches(filter, added(Entity.THREAD, PRODUCT_A).withEventType(EventType.THREAD_CREATED)));
   }
 
-  @Test
-  void lifecycleEventsMatchProductIdsFromTheirSnapshots() {
+  @ParameterizedTest
+  @EnumSource(
+      value = EventType.class,
+      names = {"ENTITY_CREATED", "ENTITY_SOFT_DELETED", "ENTITY_DELETED", "ENTITY_RESTORED"})
+  void lifecycleEventsMatchProductIdsFromTheirSnapshots(EventType type) {
     var all = compile(ALL_FILTER, List.of());
     var selected = compile(SELECTED_FILTER, List.of(PRODUCT_A));
     var other = compile(SELECTED_FILTER, List.of(PRODUCT_C));
-    for (EventType type :
-        List.of(
-            EventType.ENTITY_CREATED,
-            EventType.ENTITY_SOFT_DELETED,
-            EventType.ENTITY_DELETED,
-            EventType.ENTITY_RESTORED)) {
-      var event =
-          new ChangeEvent()
-              .withEntityType(Entity.TABLE)
-              .withEventType(type)
-              .withEntity(
-                  JsonUtils.pojoToJson(
-                      Map.of(
-                          "dataProducts",
-                          List.of(Map.of("id", PRODUCT_A), Map.of("id", PRODUCT_B)))));
-      assertTrue(matches(all, event), type.value());
-      assertTrue(matches(selected, event), type.value());
-      assertFalse(matches(other, event), type.value());
-      assertFalse(matches(all, event.withEntity(Map.of("dataProducts", List.of()))));
-      assertFalse(matches(all, event.withEntity("{")));
-      assertFalse(matches(all, event.withEntity(null)));
-    }
+    var event =
+        new ChangeEvent()
+            .withEntityType(Entity.TABLE)
+            .withEventType(type)
+            .withEntity(
+                JsonUtils.pojoToJson(
+                    Map.of(
+                        "dataProducts",
+                        List.of(Map.of("id", PRODUCT_A), Map.of("id", PRODUCT_B)))));
+    assertTrue(matches(all, event));
+    assertTrue(matches(selected, event));
+    assertFalse(matches(other, event));
+    assertFalse(matches(all, event.withEntity(Map.of("dataProducts", List.of()))));
+    assertFalse(matches(all, event.withEntity(Map.of("dataProducts", Map.of("id", PRODUCT_A)))));
+    assertFalse(matches(all, event.withEntity("{")));
+    assertFalse(matches(all, event.withEntity(null)));
+  }
+
+  @Test
+  void membershipUpdateAlsoMatchesTheCurrentProductsAssetUpdateFilter() {
+    var update =
+        added(Entity.TABLE, PRODUCT_A)
+            .withEntity(Map.of("dataProducts", List.of(Map.of("id", PRODUCT_A))));
+    assertTrue(matches(compile(SELECTED_FILTER, List.of(PRODUCT_A)), update));
+    assertTrue(matches(compile(SELECTED_UPDATES, List.of(PRODUCT_A)), update));
+    assertFalse(matches(compile(SELECTED_UPDATES, List.of(PRODUCT_B)), update));
   }
 
   @Test

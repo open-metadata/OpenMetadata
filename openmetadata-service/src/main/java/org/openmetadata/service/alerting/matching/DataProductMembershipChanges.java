@@ -24,18 +24,16 @@ final class DataProductMembershipChanges {
   private DataProductMembershipChanges() {}
 
   static boolean matches(ChangeEvent event, Predicate<Set<String>> matchesIds) {
-    if (!isAssetEvent(event) || event.getEventType() == null) {
-      return false;
-    }
-    return switch (event.getEventType()) {
-      case ENTITY_UPDATED -> event.getChangeDescription() != null
-          && matchesIds.test(changedIds(event.getChangeDescription()));
-        // These lifecycle events change the availability of the asset in its products, even
-        // when the relationship is not recorded as a dataProducts field delta.
-      case ENTITY_CREATED, ENTITY_SOFT_DELETED, ENTITY_DELETED, ENTITY_RESTORED -> matchesIds.test(
-          snapshotProductIds(event, false));
-      default -> false;
-    };
+    return isAssetEvent(event)
+        && event.getEventType() != null
+        && switch (event.getEventType()) {
+          case ENTITY_UPDATED -> event.getChangeDescription() != null
+              && matchesIds.test(changedIds(event.getChangeDescription()));
+            // A lifecycle event changes asset availability even without a relationship delta.
+          case ENTITY_CREATED, ENTITY_SOFT_DELETED, ENTITY_DELETED, ENTITY_RESTORED -> matchesIds
+              .test(snapshotProductIds(event, false));
+          default -> false;
+        };
   }
 
   static boolean matchesAssetUpdate(ChangeEvent event, Predicate<Set<String>> matchesIds) {
@@ -55,18 +53,18 @@ final class DataProductMembershipChanges {
   // Read the event snapshot, not the current repository or search index: an asset may be
   // deleted or have moved to another product before the alert is evaluated.
   private static Set<String> snapshotProductIds(ChangeEvent event, boolean requireLiveAsset) {
+    Set<String> ids = Set.of();
     try {
       JsonNode entity = JsonUtils.readOrConvertValue(event.getEntity(), JsonNode.class);
-      if (entity == null
-          || !entity.isObject()
-          || (requireLiveAsset && entity.path("deleted").asBoolean(false))) {
-        return Set.of();
+      if (entity != null
+          && entity.isObject()
+          && (!requireLiveAsset || !entity.path("deleted").asBoolean(false))) {
+        ids = productIds(entity.get(FIELD_DATA_PRODUCTS));
       }
-      return productIds(entity.get(FIELD_DATA_PRODUCTS));
     } catch (IllegalArgumentException | JsonParsingException e) {
       LOG.warn("Skipping unreadable asset membership snapshot ({})", e.getClass().getSimpleName());
-      return Set.of();
     }
+    return ids;
   }
 
   private static Set<String> changedIds(ChangeDescription change) {
