@@ -1,9 +1,10 @@
 # The Looker bulk parser scopes view refinements to each model's include graph and falls back to project-wide path order
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-26 (initial)
+- **Revisions:** v1 2026-11-26 (initial) · v2 2026-12-28 (view references and `extends` chains per model)
 - **Deciders:** Christopher Zerafa
-- **Guard:** `ingestion/tests/unit/topology/dashboard/test_looker_bulk_parser_refinements.py`
+- **Guard:** `ingestion/tests/unit/topology/dashboard/test_looker_bulk_parser_refinements.py`,
+  `ingestion/tests/unit/topology/dashboard/test_looker_model_scoping.py`
 - **Related:** ADR:2026-10-17-looker-refinements-apply-project-wide-in-path-order; issue #38745
 
 ## Context
@@ -38,3 +39,17 @@ models and let whichever refinement came last alphabetically overwrite the other
 Each model's `DashboardDataModel` (`<model>_<view>_view`) reflects only the base view and refinements
 included by that model, including explicit `//project/...` includes from imported projects. Callers
 or tests without `.model.lkml` files retain the project-wide fallback behavior.
+
+## Amendment (v2, 2026-12-28)
+A view's own model also decides what it reads and which parents it extends:
+
+- `${view.SQL_TABLE_NAME}` in a view's `sql_table_name` or `derived_table.sql`, also through
+  intermediate views, is read from that model's view definitions in the LookML project, not from the
+  views parsed so far, which are keyed by bare view name and hold whichever model came last. Only a
+  reference the project cannot resolve (e.g. a view of an imported project not in
+  `additionalRepositories`) still waits for that view to be parsed.
+- The `extends` parents of an `extends`-only parent are emitted for the model as well, so a chain
+  `child -> middle -> orders` creates every view that model needs when only another model explores
+  `orders`.
+- Under the bare view name, `extends` lineage accepts only the model's own `<model>_<parent>_view`
+  data model, never another model's data model that happens to carry the same name as the view.

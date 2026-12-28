@@ -52,7 +52,7 @@ class LookerExtendsLineageTest(TestCase):
         # Create mock base view data model
         base_view_model = DashboardDataModel(
             id=uuid.uuid4(),
-            name="base_view",
+            name="test_model_base_view_view",
             displayName="base_view",
             service=EntityReference(id=uuid.uuid4(), type="dashboardService"),
             dataModelType=DataModelType.LookMlView,
@@ -116,7 +116,7 @@ class LookerExtendsLineageTest(TestCase):
         # Create mock base view data models
         base_view_1 = DashboardDataModel(
             id=uuid.uuid4(),
-            name="base_view_1",
+            name="test_model_base_view_1_view",
             displayName="base_view_1",
             service=EntityReference(id=uuid.uuid4(), type="dashboardService"),
             dataModelType=DataModelType.LookMlView,
@@ -125,7 +125,7 @@ class LookerExtendsLineageTest(TestCase):
 
         base_view_2 = DashboardDataModel(
             id=uuid.uuid4(),
-            name="base_view_2",
+            name="test_model_base_view_2_view",
             displayName="base_view_2",
             service=EntityReference(id=uuid.uuid4(), type="dashboardService"),
             dataModelType=DataModelType.LookMlView,

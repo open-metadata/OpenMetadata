@@ -132,6 +132,65 @@ def explore(name: str, model_name: str, view_name: str) -> LookmlModelExplore:
     )
 
 
+def table(fqn_name: str) -> Table:
+    return Table(
+        id=uuid.uuid4(),
+        name=fqn_name.rsplit(".", 1)[-1],
+        databaseSchema=EntityReference(id=uuid.uuid4(), type="databaseSchema"),
+        columns=[Column(name="id", dataType=DataType.BIGINT)],
+    )
+
+
+def sweep(looker, parser, explores, tables=None, dialect=Dialect.ANSI):
+    """Drive the bulk data-model stage the way the workflow does: explores, then the sentinel.
+
+    Data models only become readable once the Barrier has been yielded, as in the sink. Returns the
+    yielded records, the index of the Barrier among them, and the catalog of data models by name.
+    `tables` maps the source table names the lineage parser can find to their Table entities.
+    """
+    looker._project_parsers = {"my_project": parser}
+    looker._all_lookml_models = [
+        SimpleNamespace(name=model_name, explores=[SimpleNamespace(name=name)]) for model_name, name, _view in explores
+    ]
+    catalog: dict[str, DashboardDataModel] = {}
+    flushed = False
+
+    def build_data_model(name):
+        return catalog.setdefault(name, data_model(name)) if flushed else None
+
+    def resolve_source_tables(source, _prefix):
+        return [tables[source]] if tables and source in tables else []
+
+    records = []
+    barrier_index = None
+    with (
+        patch.object(LookerSource, "register_record_datamodel", return_value=None),
+        patch.object(LookerSource, "_get_explore_sql", return_value=None),
+        patch.object(LookerSource, "_build_data_model", side_effect=build_data_model),
+        patch.object(LookerSource, "get_db_service_prefixes", return_value=["svc.db"] if tables else []),
+        patch.object(LookerSource, "_get_db_dialect", return_value=dialect),
+        patch.object(LookerSource, "_resolve_source_tables", side_effect=resolve_source_tables),
+    ):
+        for node_entity in (
+            *(explore(name, model_name, view_name) for model_name, name, view_name in explores),
+            DATAMODEL_LINEAGE_SENTINEL,
+        ):
+            for either in looker.yield_bulk_datamodel(node_entity):
+                if either.right is not None and isinstance(either.right, Barrier):
+                    flushed = True
+                    barrier_index = len(records)
+                records.append(either)
+
+    return records, barrier_index, catalog
+
+
+def edges(records) -> set[tuple[uuid.UUID, uuid.UUID]]:
+    return {
+        (request.edge.fromEntity.id.root, request.edge.toEntity.id.root)
+        for request in rights(records, AddLineageRequest)
+    }
+
+
 # ---------------------------------------------------------------------------
 # `extends` parents only reachable through `extends`
 # ---------------------------------------------------------------------------
@@ -237,6 +296,77 @@ explore: orders {}
     assert edges, "main_orders_view -> main_child_view lineage should be emitted"
 
 
+def test_extends_chain_explored_only_by_another_model_creates_every_view_and_both_edges(looker, tmp_path):
+    """`main` explores only `child`, which extends `middle`, which extends `orders`.
+
+    `sandbox` explores `orders` directly. All three views must still be created for `main`
+    (with `main`'s refinement of `orders`) before the Barrier, and both same-model `extends`
+    edges, `orders -> middle` and `middle -> child`, must be emitted after it.
+    """
+    parser = parse(
+        tmp_path,
+        {
+            "views/orders.view.lkml": """
+view: orders {
+  sql_table_name: raw.orders ;;
+  dimension: id { type: number sql: ${TABLE}.id ;; }
+}
+""",
+            "views/middle.view.lkml": """
+view: middle {
+  extends: [orders]
+  dimension: middle_id { type: number sql: ${TABLE}.middle_id ;; }
+}
+""",
+            "views/child.view.lkml": """
+view: child {
+  extends: [middle]
+  dimension: child_id { type: number sql: ${TABLE}.child_id ;; }
+}
+""",
+            "refinements/main_orders.lkml": "view: +orders { dimension: vat_id { type: string sql: ${TABLE}.vat_id ;; } }",
+            "refinements/sandbox_orders.lkml": """
+view: +orders {
+  sql_table_name: sandbox.orders ;;
+  dimension: sales_tax { type: number sql: ${TABLE}.sales_tax ;; }
+}
+""",
+            "models/main.model.lkml": """
+include: "/views/orders.view.lkml"
+include: "/views/middle.view.lkml"
+include: "/views/child.view.lkml"
+include: "/refinements/main_orders.lkml"
+explore: child {}
+""",
+            "models/sandbox.model.lkml": """
+include: "/views/orders.view.lkml"
+include: "/refinements/sandbox_orders.lkml"
+explore: orders {}
+""",
+        },
+    )
+
+    records, barrier_index, catalog = sweep(
+        looker, parser, [("main", "child", "child"), ("sandbox", "orders", "orders")]
+    )
+
+    creates = rights(records, CreateDashboardDataModelRequest)
+    created = {request.name.root: request for request in creates}
+    for name in ("main_orders_view", "main_middle_view", "main_child_view", "sandbox_orders_view"):
+        assert name in created, f"created data models: {sorted(created)}"
+        assert creates.index(created[name]) < barrier_index, f"{name} must be written before the Barrier"
+    assert [request.name.root for request in creates].count("main_orders_view") == 1
+
+    main_orders_columns = {column.name.root for column in created["main_orders_view"].columns}
+    assert "vat_id" in main_orders_columns, "the main model's refinement must be applied"
+    assert "sales_tax" not in main_orders_columns, "the sandbox model's refinement must not leak"
+
+    emitted = edges(records)
+    assert (catalog["main_orders_view"].id.root, catalog["main_middle_view"].id.root) in emitted
+    assert (catalog["main_middle_view"].id.root, catalog["main_child_view"].id.root) in emitted
+    assert (catalog["sandbox_orders_view"].id.root, catalog["main_middle_view"].id.root) not in emitted
+
+
 # ---------------------------------------------------------------------------
 # `${view.SQL_TABLE_NAME}` references
 # ---------------------------------------------------------------------------
@@ -291,6 +421,180 @@ include: "/refinements/sandbox_orders.lkml"
 
     assert table_name is None
     assert derived_sql == "SELECT id FROM main.raw.orders"
+
+
+ORDERS_REFINEMENTS = {
+    # What `orders` reads in each model, and the table the lineage parser finds behind it.
+    "table": {
+        "base": "view: orders { sql_table_name: raw.orders ;; }",
+        "main": "view: +orders { sql_table_name: main.orders_clean ;; }",
+        "sandbox": "view: +orders { sql_table_name: sandbox.orders_clean ;; }",
+        "tables": {"main": "main.orders_clean", "sandbox": "sandbox.orders_clean"},
+    },
+    "derived": {
+        "base": "view: orders { derived_table: { sql: SELECT id FROM raw.orders ;; } }",
+        "main": "view: +orders { derived_table: { sql: SELECT id FROM main.orders_raw ;; } }",
+        "sandbox": "view: +orders { derived_table: { sql: SELECT id FROM sandbox.orders_raw ;; } }",
+        "tables": {"main": "main.orders_raw", "sandbox": "sandbox.orders_raw"},
+    },
+}
+
+CHILD_VIEWS = {
+    # `sql_table_name` is the whole reference; `derived_table.sql` embeds it in the child's own SQL.
+    "sql_table_name": "view: child { sql_table_name: ${orders.SQL_TABLE_NAME} ;; }",
+    "derived_table_sql": "view: child { derived_table: { sql: SELECT id FROM ${orders.SQL_TABLE_NAME} ;; } }",
+}
+
+
+@pytest.mark.parametrize("child_kind", CHILD_VIEWS)
+@pytest.mark.parametrize("orders_kind", ORDERS_REFINEMENTS)
+def test_view_reference_lineage_points_to_the_table_of_its_own_model(looker, tmp_path, orders_kind, child_kind):
+    """Both models refine `orders` and `sandbox`, which explores it, is processed last.
+
+    `main.child` reads `${orders.SQL_TABLE_NAME}` either as its whole `sql_table_name` or inside
+    its own `derived_table.sql`. Either way its lineage must come from `main`'s `orders` and never
+    from the table `sandbox` refines it to, whatever the sandbox pass leaves behind.
+    """
+    orders = ORDERS_REFINEMENTS[orders_kind]
+    parser = parse(
+        tmp_path,
+        {
+            "views/orders.view.lkml": orders["base"],
+            "views/child.view.lkml": CHILD_VIEWS[child_kind],
+            "refinements/main_orders.lkml": orders["main"],
+            "refinements/sandbox_orders.lkml": orders["sandbox"],
+            "models/main.model.lkml": """
+include: "/views/orders.view.lkml"
+include: "/views/child.view.lkml"
+include: "/refinements/main_orders.lkml"
+explore: child {}
+""",
+            "models/sandbox.model.lkml": """
+include: "/views/orders.view.lkml"
+include: "/refinements/sandbox_orders.lkml"
+explore: orders {}
+""",
+        },
+    )
+    tables = {name: table(name) for name in orders["tables"].values()}
+    main_table, sandbox_table = (tables[orders["tables"][model]] for model in ("main", "sandbox"))
+
+    records, _, catalog = sweep(
+        looker, parser, [("main", "child", "child"), ("sandbox", "orders", "orders")], tables=tables
+    )
+
+    emitted = edges(records)
+    # The sandbox pass ran, and read the sandbox refinement of `orders`
+    assert (sandbox_table.id.root, catalog["sandbox_orders_view"].id.root) in emitted
+    assert (main_table.id.root, catalog["main_child_view"].id.root) in emitted, f"emitted lineage: {emitted}"
+    assert (sandbox_table.id.root, catalog["main_child_view"].id.root) not in emitted
+
+
+def test_view_reference_in_derived_sql_reads_a_quoted_table_of_its_own_model(looker, tmp_path):
+    """The quoted BigQuery table `main` refines `orders` to is what the child's own SQL reads."""
+    parser = parse(
+        tmp_path,
+        {
+            "views/orders.view.lkml": "view: orders { sql_table_name: `raw.orders` ;; }",
+            "views/child.view.lkml": "view: child { derived_table: { sql: SELECT id FROM ${orders.SQL_TABLE_NAME} ;; } }",
+            "refinements/main_orders.lkml": "view: +orders { sql_table_name: `proj.main.orders` ;; }",
+            "refinements/sandbox_orders.lkml": "view: +orders { sql_table_name: `proj.sandbox.orders` ;; }",
+            "models/main.model.lkml": """
+include: "/views/orders.view.lkml"
+include: "/views/child.view.lkml"
+include: "/refinements/main_orders.lkml"
+explore: child {}
+""",
+            "models/sandbox.model.lkml": """
+include: "/views/orders.view.lkml"
+include: "/refinements/sandbox_orders.lkml"
+explore: orders {}
+""",
+        },
+    )
+    tables = {name: table(name) for name in ("proj.main.orders", "proj.sandbox.orders")}
+
+    records, _, catalog = sweep(
+        looker,
+        parser,
+        [("main", "child", "child"), ("sandbox", "orders", "orders")],
+        tables=tables,
+        dialect=Dialect.BIGQUERY,
+    )
+
+    emitted = edges(records)
+    assert (tables["proj.sandbox.orders"].id.root, catalog["sandbox_orders_view"].id.root) in emitted
+    assert (tables["proj.sandbox.orders"].id.root, catalog["main_child_view"].id.root) not in emitted
+    assert (tables["proj.main.orders"].id.root, catalog["main_child_view"].id.root) in emitted, f"emitted: {emitted}"
+
+
+@pytest.mark.parametrize("sandbox_explores_mid", [False, True])
+def test_view_reference_through_an_intermediate_view_reads_the_table_of_its_own_model(
+    looker, tmp_path, sandbox_explores_mid
+):
+    """`main.child` reads `mid`, which reads `orders`; `sandbox`, processed last, refines `orders`.
+
+    The reference inside `mid`'s SQL is read from `main` too, whether or not `sandbox` also explores
+    `mid`, which is what leaves `mid` behind in the views parsed so far.
+    """
+    parser = parse(
+        tmp_path,
+        {
+            "views/orders.view.lkml": "view: orders { sql_table_name: raw.orders ;; }",
+            "views/mid.view.lkml": "view: mid { derived_table: { sql: SELECT id FROM ${orders.SQL_TABLE_NAME} ;; } }",
+            "views/child.view.lkml": "view: child { derived_table: { sql: SELECT id FROM ${mid.SQL_TABLE_NAME} ;; } }",
+            "refinements/main_orders.lkml": "view: +orders { sql_table_name: main.orders_clean ;; }",
+            "refinements/sandbox_orders.lkml": "view: +orders { sql_table_name: sandbox.orders_clean ;; }",
+            "models/main.model.lkml": """
+include: "/views/orders.view.lkml"
+include: "/views/mid.view.lkml"
+include: "/views/child.view.lkml"
+include: "/refinements/main_orders.lkml"
+explore: child {}
+""",
+            "models/sandbox.model.lkml": """
+include: "/views/orders.view.lkml"
+include: "/views/mid.view.lkml"
+include: "/refinements/sandbox_orders.lkml"
+explore: orders {}
+explore: mid {}
+""",
+        },
+    )
+    tables = {name: table(name) for name in ("main.orders_clean", "sandbox.orders_clean")}
+    explores = [("main", "child", "child"), ("sandbox", "orders", "orders")]
+    if sandbox_explores_mid:
+        explores.append(("sandbox", "mid", "mid"))
+
+    records, _, catalog = sweep(looker, parser, explores, tables=tables)
+
+    emitted = edges(records)
+    assert (tables["sandbox.orders_clean"].id.root, catalog["sandbox_orders_view"].id.root) in emitted
+    assert (tables["sandbox.orders_clean"].id.root, catalog["main_child_view"].id.root) not in emitted
+    assert (tables["main.orders_clean"].id.root, catalog["main_child_view"].id.root) in emitted, f"emitted: {emitted}"
+
+
+def test_derived_references_that_loop_are_left_unresolved(looker, tmp_path):
+    """`a` and `b` read each other: the reference is not expanded forever, and stays as written."""
+    looker._project_parsers = {
+        "my_project": parse(
+            tmp_path,
+            {
+                "views/a.view.lkml": "view: a { derived_table: { sql: SELECT 1 FROM ${b.SQL_TABLE_NAME} ;; } }",
+                "views/b.view.lkml": "view: b { derived_table: { sql: SELECT 1 FROM ${a.SQL_TABLE_NAME} ;; } }",
+                "models/main.model.lkml": 'include: "/views/*.view.lkml"\nexplore: a {}\n',
+            },
+        )
+    }
+    sql = "SELECT id FROM ${a.SQL_TABLE_NAME}"
+
+    with patch.object(
+        LookerSource, "_resolve_view_reference", autospec=True, side_effect=LookerSource._resolve_view_reference
+    ) as resolve:
+        replaced = looker.replace_derived_references(sql, "child", "my_project", "main")
+
+    assert replaced == sql
+    assert resolve.call_count == 2, "each view of the loop is expanded once"
 
 
 # ---------------------------------------------------------------------------
@@ -373,6 +677,65 @@ def test_extends_lineage_ignores_other_model_view_named_like_the_parent_datamode
     assert len(lineage) == 1
     assert lineage[0].edge.fromEntity.id.root == main_parent.id.root
     assert lineage[0].edge.toEntity.id.root == child.id.root
+
+
+def test_extends_does_not_link_another_models_data_model_named_like_the_extended_view(looker):
+    """`sandbox.child` extends a view literally named `main_orders_view`, which `sandbox` never resolved.
+
+    `main`'s `orders` data model has that very name and sits under that bare key, but it belongs
+    to another model: no edge is better than one from `main`'s `orders`.
+    """
+    main_parent = data_model("main_orders_view")
+    child = data_model("sandbox_child_view")
+    looker._views_cache["main_orders_view"] = main_parent
+    looker._view_data_model = child
+
+    explore_ref = SimpleNamespace(model_name="sandbox", name="child", project_name="my_project")
+    view = LookMlView(name="child", extends__all=[["main_orders_view"]], measures=[], dimensions=[])
+
+    with (
+        patch.object(LookerSource, "get_db_service_prefixes", return_value=[]),
+        patch.object(LookerSource, "_build_data_model", return_value=None),
+    ):
+        results = list(looker.add_view_lineage(view, explore_ref))
+
+    assert [result.right for result in results if isinstance(result.right, AddLineageRequest)] == []
+
+
+def test_extends_edge_points_to_the_catalog_parent_when_another_model_view_is_named_like_it(looker, tmp_path):
+    """End to end: `sandbox` has a LookML view literally named `main_orders_view` and is resolved last.
+
+    `_views_cache` ends up with the sandbox view under `main_orders_view`, the key of `main`'s own
+    `orders` data model. `main.child extends orders` must still be linked to `main_orders_view`.
+    """
+    parser = parse(
+        tmp_path,
+        {
+            "views/orders.view.lkml": "view: orders { sql_table_name: raw.orders ;; }",
+            "views/child.view.lkml": "view: child { extends: [orders] }",
+            "views/main_orders_view.view.lkml": "view: main_orders_view { sql_table_name: sandbox.lookalike ;; }",
+            "models/main.model.lkml": """
+include: "/views/orders.view.lkml"
+include: "/views/child.view.lkml"
+explore: child {}
+""",
+            "models/sandbox.model.lkml": """
+include: "/views/main_orders_view.view.lkml"
+explore: main_orders_view {}
+""",
+        },
+    )
+
+    records, _, catalog = sweep(
+        looker, parser, [("main", "child", "child"), ("sandbox", "main_orders_view", "main_orders_view")]
+    )
+
+    created = {request.name.root for request in rights(records, CreateDashboardDataModelRequest)}
+    assert {"main_orders_view", "sandbox_main_orders_view_view"} <= created, f"created data models: {sorted(created)}"
+
+    emitted = edges(records)
+    assert (catalog["main_orders_view"].id.root, catalog["main_child_view"].id.root) in emitted
+    assert (catalog["sandbox_main_orders_view_view"].id.root, catalog["main_child_view"].id.root) not in emitted
 
 
 # ---------------------------------------------------------------------------

@@ -1206,10 +1206,7 @@ class LookerSource(DashboardServiceSource):
         model_name: str | None = None,
     ) -> LookMlView | None:
         if model_name:
-            try:
-                return project_parser.find_view(view_name=view_name, model_name=model_name)
-            except TypeError:
-                pass
+            return project_parser.find_view(view_name=view_name, model_name=model_name)
         return project_parser.find_view(view_name=view_name)
 
     def _resolve_extended_view_model(
@@ -1228,10 +1225,10 @@ class LookerSource(DashboardServiceSource):
             return same_model
 
         cached = self._views_cache.get(extended_view_name)
-        if cached is not None:
-            cached_name = model_str(cached.name)
-            if not extended_datamodel_name or cached_name in (extended_view_name, extended_datamodel_name):
-                return cached
+        # With a model, only its own data model is acceptable under the bare view name: a view of
+        # another model may be named like this data model, or be resolved last.
+        if cached is not None and (not extended_datamodel_name or model_str(cached.name) == extended_datamodel_name):
+            return cached
 
         if extended_datamodel_name:
             try:
@@ -1289,6 +1286,7 @@ class LookerSource(DashboardServiceSource):
         pass never emits it and the extends lineage has no parent data model to point at. The
         request is yielded inside the bulk-write stage, so the Barrier commits it with the
         child and `_resolve_pending_datamodels` fills `_views_cache` before lineage runs.
+        The parents of a parent are emitted the same way, so a chain is created in full.
         """
         if not model_name:
             return
@@ -1321,6 +1319,9 @@ class LookerSource(DashboardServiceSource):
                 # of a view this model already emitted, while other models' explore passes still
                 # build their own `<model>_<parent>_view` data models.
                 self._processed_view_names.add(parent.name)
+                # The parent may extend further (`child -> middle -> orders`), and nothing else
+                # emits those ancestors for this model when another model explores them.
+                yield from self._yield_extends_parent_datamodels(parent, project_parser, project_name, model_name)
 
     def _process_view(
         self, view_name: ViewName, explore: LookmlModelExplore
@@ -1371,21 +1372,73 @@ class LookerSource(DashboardServiceSource):
                     "It may be defined in an imported project not listed in 'additionalRepositories'."
                 )
 
-    def replace_derived_references(self, sql_query):
+    def _resolve_scoped_reference(
+        self,
+        view_name: str,
+        referenced_name: str,
+        project_name: str | None,
+        model_name: str | None,
+        explore_name: str | None,
+        visited: frozenset[str] = frozenset(),
+    ) -> str | None:
+        """
+        What `${referenced_name.SQL_TABLE_NAME}` reads for `view_name` in `model_name`: its table
+        name, or its derived SQL. None when the LookML project can't tell.
+
+        `_parsed_views` is keyed by bare view name and holds whichever model's view was processed
+        last, so it can't tell two models' refinements of the same view apart.
+        """
+        project_parser = (self.parser or {}).get(project_name) if project_name and model_name else None
+        if (
+            project_parser is None
+            or self._find_project_view(project_parser, ViewName(referenced_name), model_name) is None
+        ):
+            return None
+        table_name, derived_sql = self._resolve_view_reference(
+            view_name, f"${{{referenced_name}.SQL_TABLE_NAME}}", project_name, model_name, explore_name, visited
+        )
+        if derived_sql is not None:
+            return derived_sql
+        return self._clean_table_name(table_name) if table_name else None
+
+    def replace_derived_references(
+        self,
+        sql_query,
+        view_name: str | None = None,
+        project_name: str | None = None,
+        model_name: str | None = None,
+        explore_name: str | None = None,
+        visited: frozenset[str] = frozenset(),
+    ):
         """
         Replace all derived references with the parsed views sql query
         will replace the derived references in the SQL query using regex
         for e.g. It will replace ${view_name.SQL_TABLE_NAME} with the parsed view query for view_name
         https://cloud.google.com/looker/docs/derived-tables#referencing_derived_tables_in_other_derived_tables
+
+        When the view being processed and its model are given, a reference is read from that model's
+        view definitions, so it doesn't depend on which model's view was parsed last. Otherwise, or
+        when the project can't resolve it, the views parsed so far are used. `visited` holds the
+        views being expanded, so a reference that loops back to one of them is left as it is.
         """
-        try:
-            sql_query = re.sub(
-                DERIVED_REFERENCES,
-                # from `${view_name.SQL_TABLE_NAME}` we want the `view_name`.
-                # match.group(1) will give us the `view_name`
-                lambda match: f"({self._parsed_views.get(match.group(1), match.group(0))})",
-                sql_query,
+
+        def replacement(match: re.Match[str]) -> str:
+            # from `${view_name.SQL_TABLE_NAME}` we want the `view_name`.
+            # match.group(1) will give us the `view_name`
+            referenced_name = match.group(1)
+            scoped = (
+                self._resolve_scoped_reference(
+                    view_name or "", referenced_name, project_name, model_name, explore_name, visited
+                )
+                if model_name and referenced_name != view_name and referenced_name not in visited
+                else None
             )
+            if scoped is None:
+                scoped = self._parsed_views.get(referenced_name)
+            return match.group(0) if scoped is None else f"({scoped})"
+
+        try:
+            sql_query = re.sub(DERIVED_REFERENCES, replacement, sql_query)
         except Exception as e:
             logger.warning(f"Something went wrong while replacing derived view references: {e}")
         return sql_query
@@ -1397,6 +1450,7 @@ class LookerSource(DashboardServiceSource):
         project_name: str | None,
         model_name: str | None,
         explore_name: str | None = None,
+        visited: frozenset[str] = frozenset(),
     ) -> tuple[str | None, str | None]:
         """
         Follow `sql_table_name: ${other_view.SQL_TABLE_NAME} ;;` to what the other view reads.
@@ -1404,9 +1458,11 @@ class LookerSource(DashboardServiceSource):
         The referenced view is read from the LookML project rather than from what this run has
         already processed, so the result doesn't depend on view order, and its `sql_table_name`
         is rendered in this view's model and explore, since its Liquid may branch on them.
+        The same goes for the references inside the SQL it reads. `visited` holds the views
+        already being expanded by the caller.
         Returns `(table_name, derived_sql)`; both are None when the reference can't be resolved.
         """
-        seen = {view_name}
+        seen = {view_name, *visited}
         while match := re.fullmatch(rf"\s*{DERIVED_REFERENCES}\s*", sql_table_name):
             referenced_name = match.group(1)
             project_parser = (self.parser or {}).get(project_name) if project_name else None
@@ -1436,7 +1492,12 @@ class LookerSource(DashboardServiceSource):
                 logger.warning("View [%s] has neither sql_table_name nor derived SQL.", referenced_name)
                 return None, None
             derived_sql = self.replace_derived_references(
-                self._resolve_lookml_constants(derived_sql, strip_unresolved=False)
+                self._resolve_lookml_constants(derived_sql, strip_unresolved=False),
+                referenced_name,
+                project_name,
+                model_name,
+                explore_name,
+                frozenset(seen),
             )
             if find_derived_references(derived_sql):
                 logger.warning(
@@ -1448,7 +1509,9 @@ class LookerSource(DashboardServiceSource):
             return None, derived_sql
         # Looker accepts a parenthesised subquery as `sql_table_name`; it is SQL, not a table name
         if (stripped := sql_table_name.strip()).startswith("(") and stripped.endswith(")"):
-            return None, self.replace_derived_references(stripped)
+            return None, self.replace_derived_references(
+                stripped, view_name, project_name, model_name, explore_name, frozenset(seen)
+            )
         return sql_table_name, None
 
     def build_lineage_for_unparsed_views(self) -> Iterable[Either[AddLineageRequest]]:
@@ -1703,7 +1766,7 @@ class LookerSource(DashboardServiceSource):
                     return
                 sql_query = self._resolve_lookml_constants(sql_query, strip_unresolved=False)
                 if find_derived_references(sql_query):
-                    sql_query = self.replace_derived_references(sql_query)
+                    sql_query = self.replace_derived_references(sql_query, view.name, project_name, model_name)
                     if view_references := find_derived_references(sql_query):
                         self._defer_view(view, sql_query, view_references)
                         logger.warning(
@@ -1844,7 +1907,9 @@ class LookerSource(DashboardServiceSource):
                     return
                 sql_query = self._resolve_lookml_constants(sql_query, strip_unresolved=False)
                 if find_derived_references(sql_query):
-                    sql_query = self.replace_derived_references(sql_query)
+                    sql_query = self.replace_derived_references(
+                        sql_query, view.name, explore.project_name, explore.model_name, explore.name
+                    )
                     # If we still have derived references, we cannot process the view
                     if view_references := find_derived_references(sql_query):
                         self._defer_view(view, sql_query, view_references)

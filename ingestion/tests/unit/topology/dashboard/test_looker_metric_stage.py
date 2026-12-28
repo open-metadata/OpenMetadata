@@ -217,7 +217,7 @@ def _run_bulk_stage(
 
     views = views if views is not None else _views()
 
-    def find_view(view_name):
+    def find_view(view_name, model_name=None):
         """`_process_view` calls this by keyword, so `views.get` cannot stand in."""
         return views.get(view_name)
 

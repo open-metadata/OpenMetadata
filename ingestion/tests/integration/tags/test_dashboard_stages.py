@@ -224,7 +224,9 @@ def test_looker_explore_referenced_view_standalone_view_and_metric_tags_persist(
             "my_view": LookMlView(name="my_view", tags=["New"]),
             "standalone": LookMlView(name="standalone", tags=["Shared"]),
         }
-        parser = SimpleNamespace(_views_cache=views, parsed_files={}, find_view=lambda view_name: views[view_name])
+        parser = SimpleNamespace(
+            _views_cache=views, parsed_files={}, find_view=lambda view_name, model_name=None: views[view_name]
+        )
         source._project_parsers = {"my_project": parser}
         source._repo_credentials = object()
         source._all_lookml_models = [LookmlModel(name="my_model", project_name="my_project")]
