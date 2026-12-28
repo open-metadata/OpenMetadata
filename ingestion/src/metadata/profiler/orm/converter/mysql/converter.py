@@ -30,8 +30,9 @@ class MySQLTime(mysql.TIME):
     MIN and MAX compile a TIME column to ``TIME_TO_SEC(col)`` on MySQL, but the
     expression keeps the column's type, so SQLAlchemy's MySQL TIME reader receives
     an int (a Decimal for fractional seconds) and fails on ``value.microseconds``,
-    which loses every static metric of the column. Only driver timedeltas are read
-    as ``datetime.time``; anything else passes through, so seconds stay seconds.
+    which loses every static metric of the column. Only timedeltas with zero days fit
+    in ``datetime.time``. Negative durations normalize to negative days, so passing
+    through nonzero days preserves both negative and multi-day durations.
     It subclasses ``mysql.TIME`` so the dialect keeps it as is and
     ``isinstance(..., TIME)`` checks still hold.
     """
@@ -40,7 +41,7 @@ class MySQLTime(mysql.TIME):
         read_time = super().result_processor(dialect, coltype)
 
         def process(value):
-            if isinstance(value, timedelta):
+            if isinstance(value, timedelta) and value.days == 0:
                 return read_time(value)
             return value
 
