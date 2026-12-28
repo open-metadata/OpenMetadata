@@ -191,7 +191,7 @@ class SnowflakeTableResovler:
         Returns:
             bool: True if the table exists in Snowflake
         """
-        key = f"{db}.{schema}.{table}"
+        key = (db, schema, table)
         if key in self._cache:
             return self._cache.get(key)
         exists = self.show_tables(db, schema, table) is not None
