@@ -15,6 +15,7 @@ Map Types to convert/cast azuresql related data types to relevant data types
 
 from typing import Any, ClassVar
 
+from sqlalchemy.dialects.mssql import NTEXT
 from sqlalchemy.sql.sqltypes import TypeEngine
 
 from metadata.generated.schema.entity.data.table import DataType
@@ -35,6 +36,7 @@ class AzureSqlMapTypes(CommonMapTypes):
         DataType.TIMESTAMP: CustomTypes.TIMESTAMP.value,
         DataType.MONEY: MssqlMoney,
         DataType.BIT: MssqlBit,
+        DataType.NTEXT: NTEXT,
     }
     _TYPE_MAP = {  # noqa: RUF012
         **CommonMapTypes._TYPE_MAP,

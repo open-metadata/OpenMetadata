@@ -133,15 +133,22 @@ class TestDialectStringValidation:
 
 
 class TestDB2TableMetricComputer:
-    def test_compute_returns_result(self):
-        session = _build_mock_session()
-        mock_result = MagicMock()
-        mock_result.rowCount = 1000
-        session.execute.return_value.first.return_value = mock_result
-        computer = _build_computer(session, DB2TableMetricComputer)
-        result = computer.compute()
-        assert result is mock_result
-        assert result.rowCount == 1000
+    @pytest.mark.parametrize(("tablespace", "expected_bytes"), [("SMALL", 409_600), ("LARGE", 1_638_400), (None, None)])
+    def test_compute_uses_tablespace_page_size(self, tablespace, expected_bytes):
+        with Session(create_engine("sqlite://")) as session:
+            session.execute(text("ATTACH ':memory:' AS SYSCAT"))
+            session.execute(text("CREATE TABLE SYSCAT.TABLES (TABSCHEMA, TABNAME, TBSPACE, CARD, FPAGES, CREATE_TIME)"))
+            session.execute(text("CREATE TABLE SYSCAT.TABLESPACES (TBSPACE, PAGESIZE)"))
+            session.execute(text("INSERT INTO SYSCAT.TABLESPACES VALUES ('SMALL', 4096), ('LARGE', 16384)"))
+            session.execute(
+                text("INSERT INTO SYSCAT.TABLES VALUES ('TEST_SCHEMA', 'TEST_TABLE', :space, 1000, 100, NULL)"),
+                {"space": tablespace},
+            )
+
+            result = _build_computer(session, DB2TableMetricComputer).compute()
+
+            assert result.rowCount == 1000
+            assert result.sizeInBytes == expected_bytes
 
     def test_compute_returns_none_when_no_result(self):
         session = _build_mock_session()

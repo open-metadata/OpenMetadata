@@ -23,12 +23,14 @@ import java.util.NoSuchElementException;
 import java.util.UUID;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
+import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 /** Subject context used for Access Control Policies */
@@ -155,6 +157,25 @@ public record SubjectContext(User user, String impersonatedBy, String requestedP
       }
     }
     return false;
+  }
+
+  /** Whether the subject can act without an allow rule on this persisted asset. */
+  public boolean isAssignedReviewer(ResourceContextInterface resource) {
+    // Caller-supplied reviewers on CREATE cannot grant access. Ontology edits require edit rights.
+    final String type = resource.getResource();
+    final boolean requiresEditRight =
+        type != null && DefaultAuthorizer.EDIT_RIGHT_REQUIRED_RESOURCES.contains(type);
+    final EntityInterface<?> asset =
+        resource instanceof CreateResourceContext || requiresEditRight
+            ? null
+            : resource.getEntity();
+    final UUID userId = user.getId();
+    // A user who shares a reviewer team's name must not inherit its access
+    // (ADR:2026-11-03-a-reviewer-is-matched-by-user-id).
+    return asset != null
+        && userId != null
+        && listOrEmpty(asset.getReviewers()).stream()
+            .anyMatch(ref -> Entity.USER.equals(ref.getType()) && userId.equals(ref.getId()));
   }
 
   public boolean isReviewer(List<EntityReference> reviewers) {

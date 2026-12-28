@@ -448,6 +448,39 @@ def datalake_profiler_interface():
         )
 
 
+def test_casts_each_frame_by_column_name(datalake_profiler_interface: PandasProfilerInterface):
+    import pandas as pd
+
+    frames = [
+        pd.DataFrame({"user_##age": ["42"]}),
+        pd.DataFrame({"age": ["23"], "extra": [7], "fullname": ["Ada"], "nickname": ["A"], "name": ["0012"]}),
+    ]
+    dataset = datalake_profiler_interface._type_casted_dataset(lambda: iter(frames))
+
+    first, second = dataset()
+
+    assert first["age"].tolist() == [42]
+    assert second["name"].tolist() == ["0012"]
+    assert second["age"].tolist() == [23]
+    assert second["extra"].tolist() == [7]
+
+
+def test_normalizes_new_complex_columns_in_later_frames(datalake_profiler_interface: PandasProfilerInterface):
+    import pandas as pd
+
+    frames = [
+        pd.DataFrame({"user_##name": ["Ada"]}),
+        pd.DataFrame({"user_##name": ["Grace"], "user_##address_##city": ["New York"], "id": [2]}),
+    ]
+    dataset = datalake_profiler_interface._type_casted_dataset(lambda: iter(frames))
+
+    first, second = dataset()
+
+    assert first["name"].tolist() == ["Ada"]
+    assert second.columns.tolist() == ["name", "address.city", "id"]
+    assert second["address.city"].tolist() == ["New York"]
+
+
 class TestPandasObjectStats:
     """Storage level stats are merged into the table metrics"""
 

@@ -54,7 +54,7 @@ from metadata.utils.filters import (
     filter_by_topic,
     validate_regex,
 )
-from metadata.utils.fqn import split
+from metadata.utils.fqn import FQN_SEPARATOR, split
 from metadata.utils.logger import profiler_logger
 
 logger = profiler_logger()
@@ -182,7 +182,12 @@ class DatabaseFetcherStrategy(FetcherStrategy):
             return False
 
         # Otherwise, filter out views
-        if table.tableType == TableType.View:
+        if table.tableType in (
+            TableType.View,
+            TableType.SecureView,
+            TableType.MaterializedView,
+            TableType.SemanticView,
+        ):
             self.status.filter(table.name.root, f"We are not including views {table.name.root}")
             return True
 
@@ -312,7 +317,7 @@ class DatabaseFetcherStrategy(FetcherStrategy):
         """One table the client cannot parse must not cost the rest of the database."""
         self.status.failed(
             StackTraceError(
-                name=raw_table.get("fullyQualifiedName", "<unknown table>"),
+                name=raw_table.get("fullyQualifiedName") or "<unknown table>",
                 error=f"Skipping table the client could not parse: {exc}",
                 stackTrace=traceback.format_exc(),
             )
@@ -451,7 +456,8 @@ class StorageFetcherStrategy(FetcherStrategy):
 
         fqn_parts = split(container.fullyQualifiedName.root)
         if len(fqn_parts) >= 2:
-            bucket_name = fqn_parts[1]
+            use_fqn_for_filtering = getattr(self.source_config, "useFqnForFiltering", False)
+            bucket_name = FQN_SEPARATOR.join(fqn_parts[:2]) if use_fqn_for_filtering else fqn_parts[1]
         else:
             bucket_name = container.name.root
 
@@ -569,7 +575,7 @@ class MessagingFetcherStrategy(FetcherStrategy):
         super().__init__(config, metadata, global_profiler_config, status, progress)
 
     def _get_topic_entities(self) -> Iterable[Topic]:
-        """Get topic entities for the service, applying topicFilterPattern and skipping schema-less topics."""
+        """Yield topics with schema fields that pass the topic and classification filters."""
         service_name = self.config.source.serviceName
         topics = self.metadata.list_all_entities(
             entity=Topic,
@@ -585,6 +591,8 @@ class MessagingFetcherStrategy(FetcherStrategy):
             name = topic.fullyQualifiedName.root if use_fqn and topic.fullyQualifiedName else topic.name.root
             if topic_filter and filter_by_topic(topic_filter, name):
                 self.status.filter(name, "Topic pattern not allowed")
+                continue
+            if self.filter_classifications(topic):
                 continue
             yield topic
 

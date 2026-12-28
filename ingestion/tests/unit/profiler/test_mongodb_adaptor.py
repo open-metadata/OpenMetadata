@@ -36,7 +36,7 @@ from metadata.generated.schema.type.basic import ProfileSampleType
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.samplingConfig import ProfileSampleConfig, SampleConfigType
 from metadata.generated.schema.type.staticSamplingConfig import StaticSamplingConfig
-from metadata.profiler.adaptors.mongodb import AggregationFunction, MongoDB
+from metadata.profiler.adaptors.mongodb import Aggregation, AggregationFunction, MongoDB
 from metadata.profiler.metrics.registry import Metrics
 from metadata.sampler.models import SampleConfig
 from metadata.sampler.nosql.sampler import NoSQLSampler
@@ -166,6 +166,22 @@ def test_custom_query_requires_json_object(query):
         MongoDB(client).query(table, table.columns, query, 2)
 
     client["analytics"]["events"].find.assert_not_called()
+
+
+def test_count_uses_empty_document_alongside_field_accumulators():
+    client = MagicMock()
+    aggregation = Aggregation(
+        database="analytics",
+        collection="events",
+        column="price",
+        aggregations=[AggregationFunction.COUNT, AggregationFunction.SUM],
+    )
+
+    aggregation.to_executable(client)
+
+    client["analytics"]["events"].aggregate.assert_called_once_with(
+        [{"$group": {"_id": None, "count": {"$count": {}}, "sum": {"$sum": "$price"}}}]
+    )
 
 
 def test_get_aggregates_converts_bson_objectid_for_column_profile():

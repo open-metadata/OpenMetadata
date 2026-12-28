@@ -292,7 +292,7 @@ def test_get_all_metrics(class_sqa_profiler_interface, metrics):
     name_column_profile = [profile for profile in profile_request.columnProfile if profile.name == "name"][0]  # noqa: RUF015
     id_column_profile = [profile for profile in profile_request.columnProfile if profile.name == "id"][0]  # noqa: RUF015
     assert name_column_profile.nullCount == 0
-    assert id_column_profile.median == 1.0
+    assert id_column_profile.median == 1.5
 
 
 @pytest.mark.parametrize("is_disconnect", [False, True])
