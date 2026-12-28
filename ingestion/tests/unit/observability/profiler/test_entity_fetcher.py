@@ -372,9 +372,16 @@ def test_topic_classification_excludes_matching_tags():
     )
     metadata = MagicMock()
     metadata.list_all_entities.return_value = iter([excluded, allowed])
-    fetcher = MessagingFetcherStrategy(config, metadata, None, Status(), ManualProgress(ProgressRegistry()))
+    registry = ProgressRegistry()
+    fetcher = MessagingFetcherStrategy(config, metadata, None, Status(), ManualProgress(registry))
 
-    assert list(fetcher._get_topic_entities()) == [allowed]
+    with patch(
+        "metadata.profiler.source.fetcher.fetcher_strategy.profiler_source_factory.create",
+        return_value=MagicMock(spec=ProfilerSourceInterface),
+    ):
+        assert [record.right.entity for record in fetcher.fetch()] == [allowed]
+    assert registry.global_counters() == [("Topic", 1, None)]
+    assert registry.assets_ingested() == 1
     assert fetcher.status.filtered == [{"kafka.customers": "Classification pattern not allowed"}]
 
 
