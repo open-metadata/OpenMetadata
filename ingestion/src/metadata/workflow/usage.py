@@ -12,6 +12,9 @@
 Usage Workflow Definition
 """
 
+import uuid
+from pathlib import Path
+
 from metadata.config.common import WorkflowExecutionError
 from metadata.ingestion.api.steps import BulkSink, Processor, Source, Stage
 from metadata.ingestion.bulksink.metadata_usage import MetadataUsageBulkSink
@@ -76,11 +79,30 @@ class UsageWorkflow(IngestionWorkflow):
 
         return processor
 
+    def _isolate_staging_dir(self, config: dict) -> dict:
+        """Point a step at a per-execution staging subdirectory.
+
+        The table-usage stage clears its staging directory on startup and
+        the metadata-usage bulk sink removes it on close. When concurrent
+        executions share the configured directory, one execution therefore
+        deletes the other's staged files (FileNotFoundError / lost usage
+        data). Giving each execution its own subdirectory under the
+        configured base keeps the stage and its bulk sink together while
+        isolating concurrent executions from each other.
+        """
+        base = config.get("filename")
+        if not base:
+            return config
+        if getattr(self, "_staging_base", None) != base:
+            self._staging_base = base
+            self._staging_dir = str(Path(base) / uuid.uuid4().hex)
+        return {**config, "filename": self._staging_dir}
+
     def _get_stage(self) -> Stage:
         """Load the Stage class"""
         stage_type = self.config.stage.type
         stage_class = import_stage_class(stage_type=stage_type)
-        stage_config = self.config.stage.model_dump().get("config", {})
+        stage_config = self._isolate_staging_dir(self.config.stage.model_dump().get("config", {}))
         stage: Stage = stage_class.create(stage_config, self.metadata)
         logger.debug(f"Stage Type: {stage_type}, {stage_class} configured")
 
@@ -90,7 +112,7 @@ class UsageWorkflow(IngestionWorkflow):
         """Load the BulkSink class"""
         bulk_sink_type = self.config.bulkSink.type
         bulk_sink_class = import_bulk_sink_type(bulk_sink_type=bulk_sink_type)
-        bulk_sink_config = self.config.bulkSink.model_dump().get("config", {})
+        bulk_sink_config = self._isolate_staging_dir(self.config.bulkSink.model_dump().get("config", {}))
         bulk_sink: BulkSink = bulk_sink_class.create(bulk_sink_config, self.metadata)
         if isinstance(bulk_sink, MetadataUsageBulkSink) and self.config.source.serviceName:
             connection = self.config.source.serviceConnection
