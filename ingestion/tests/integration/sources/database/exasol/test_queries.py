@@ -25,6 +25,7 @@ from metadata.ingestion.source.database.exasol.queries import (
     EXASOL_SYSTEM_METRICS_QUERY,
     EXASOL_TEST_GET_QUERIES,
 )
+from metadata.profiler.metrics.system.exasol.system import ExasolSystemMetricsComputer
 from metadata.profiler.metrics.system.system import SystemMetricsWindow
 
 
@@ -119,7 +120,7 @@ class TestExasolQueries(ExasolTestBase):
             "schema": SCHEMA_NAME,
             "table": TABLE_NAME,
             "operation": "DELETE",
-            "table_match_pattern": rf"(?s).*\b{SCHEMA_NAME}\.{TABLE_NAME}\b.*",
+            "table_match_pattern": ExasolSystemMetricsComputer._get_table_match_pattern(SCHEMA_NAME, TABLE_NAME),
         }
 
         rows = wait_for_system_table(
