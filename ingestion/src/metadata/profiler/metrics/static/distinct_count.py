@@ -58,7 +58,7 @@ class DistinctCount(StaticMetric):
         """
         Distinct Count metric for Datalake
         """
-        if dfs is None:
+        if dfs is None or self.col is None:
             return None
         try:
             distinct_values = set()
