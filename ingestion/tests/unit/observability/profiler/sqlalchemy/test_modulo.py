@@ -10,7 +10,7 @@
 #  limitations under the License.
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, literal, select
 from sqlalchemy.dialects import mssql
 from sqlalchemy.engine.default import DefaultDialect
 
@@ -20,6 +20,9 @@ from metadata.profiler.orm.functions.modulo import ModuloFn
 def test_sqlite_modulo_precedence():
     with create_engine("sqlite://").connect() as connection:
         assert connection.scalar(select(4 * ModuloFn(5, 3))) == 8
+        assert connection.scalar(select(12 / ModuloFn(5, 3))) == 6
+        assert connection.scalar(select(ModuloFn(literal(2) + literal(3), 2))) == 1
+        assert connection.scalar(select(ModuloFn(5, literal(2) * literal(2)))) == 1
 
 
 @pytest.mark.parametrize(
@@ -34,4 +37,12 @@ def test_infix_modulo_grouping(driver, operator):
 
     expression = 4 * ModuloFn(5, 3)
     compiled = expression.compile(dialect=dialect, compile_kwargs={"literal_binds": True})
-    assert str(compiled) == f"4 * (5 {operator} 3)"
+    assert str(compiled) == f"4 * ((5) {operator} (3))"
+
+    compound_value = ModuloFn(literal(2) + literal(3), 2)
+    compiled_value = compound_value.compile(dialect=dialect, compile_kwargs={"literal_binds": True})
+    assert str(compiled_value) == f"((2 + 3) {operator} (2))"
+
+    compound_base = ModuloFn(5, literal(2) * literal(2))
+    compiled_base = compound_base.compile(dialect=dialect, compile_kwargs={"literal_binds": True})
+    assert str(compiled_base) == f"((5) {operator} (2 * 2))"
