@@ -87,6 +87,27 @@ public class RuleEvaluator {
   }
 
   @Function(
+      name = "isServiceOwner",
+      input = "none",
+      description = "Returns true if the caller owns the service that contains this resource.",
+      examples = {"isServiceOwner()", "!isServiceOwner()"})
+  public boolean isServiceOwner() {
+    boolean ownsService = false;
+    if (!expressionValidation && subjectContext != null && resourceContext != null) {
+      final EntityReference reference = resourceContext.getServiceReference();
+      if (reference != null
+          && reference.getType() != null
+          && Entity.getServiceEntityTypes().contains(reference.getType())) {
+        // Explicit pipeline owners can differ from the owners of the service supplying credentials.
+        final EntityInterface<?> service =
+            Entity.getEntityOrNull(reference, Entity.FIELD_OWNERS, NON_DELETED);
+        ownsService = service != null && subjectContext.isOwner(service.getOwners());
+      }
+    }
+    return ownsService;
+  }
+
+  @Function(
       name = "isReviewer",
       input = "none",
       description = "Returns true if the logged in user is a reviewer of the entity being accessed",
