@@ -75,7 +75,7 @@ def _normalize_dml_sql(query: str) -> str:
     2. Strip -- single-line comments (remove to end of line, leave the newline).
     3. Strip leading/trailing whitespace so re.match() can find the DML keyword
        at position 0.
-    4. Collapse whitespace after a dot so qualified names split by a block
+    4. Collapse whitespace around a dot so qualified names split by a block
        comment are rejoined.
 
     This prevents comment bodies (e.g. commented-out SQL snippets) from being
@@ -92,8 +92,7 @@ def _normalize_dml_sql(query: str) -> str:
     query = re.sub(r"/\*.*?\*/", " ", query, flags=re.DOTALL)
     query = re.sub(r"--[^\n]*", "", query)
     query = query.strip()
-    # Clean up whitespace inserted by block-comment removal inside qualified names,
-    # e.g. "my_schema./*c*/my_table" → "my_schema. my_table" → "my_schema.my_table"
+    query = re.sub(r'(?<=[\w"])\s+\.', ".", query)
     return re.sub(r"\.\s+", ".", query)
 
 

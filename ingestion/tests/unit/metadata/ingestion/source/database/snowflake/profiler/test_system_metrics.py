@@ -772,6 +772,10 @@ def test_it_turns_sql_alchemy_response_to_snowflake_dynamic_table_refresh_entrie
         ),
         # --- Block comments inside qualified identifiers ---
         (
+            "UPDATE S/* note */.T SET x=1",
+            "S.T",
+        ),
+        (
             "INSERT INTO my_schema./*inline*/my_table VALUES (1)",
             "my_schema.my_table",
         ),
