@@ -21,7 +21,7 @@ from sqlalchemy import column, func
 from sqlalchemy.orm import Session
 
 from metadata.generated.schema.configuration.profilerConfiguration import MetricType
-from metadata.profiler.metrics.core import QueryMetric
+from metadata.profiler.metrics.core import QueryMetric, resolve_sample_column
 from metadata.profiler.metrics.pandas_metric_protocol import PandasComputation
 from metadata.profiler.orm.functions.unique_count import (
     UNIQUE_COUNT_GROUP_ALIAS,
@@ -66,7 +66,7 @@ class UniqueCount(QueryMetric):
             return None
 
         # Run all queries on top of the sampled data
-        col = column(self.col.name, self.col.type)
+        col = resolve_sample_column(sample, self.col)
 
         # TODO: Move all connectors from subquery to COUNT(IF) or COUNTIF for performance
         if session.get_bind().dialect.name == Dialects.BigQuery:

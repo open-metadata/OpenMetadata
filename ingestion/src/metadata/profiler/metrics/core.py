@@ -21,7 +21,7 @@ from enum import Enum
 from functools import wraps
 from typing import Any, TypeVar
 
-from sqlalchemy import Column
+from sqlalchemy import Column, column, inspect
 from sqlalchemy.orm import Session
 
 from metadata.generated.schema.entity.data.table import Table
@@ -29,6 +29,31 @@ from metadata.profiler.adaptors.nosql_adaptor import NoSQLAdaptor
 
 # When creating complex metrics, use inherit_cache = CACHE
 CACHE = True
+
+
+def resolve_sample_column(sample: Any, col: Column):
+    """Resolve a metric's column against the sampled dataset's column collection.
+
+    Preserves custom Column subclasses (such as Athena struct columns) bound to
+    the dataset and binds references to CTE columns when sampling/partitioning.
+    Falls back to an unbound ColumnClause when the column is absent from sample.
+    """
+    if sample is not None:
+        inspected = inspect(sample, raiseerr=False)
+        dataset_columns = getattr(inspected, "c", None) if inspected is not None else None
+        if dataset_columns is None and inspected is not None:
+            selectable = getattr(inspected, "selectable", None)
+            dataset_columns = getattr(selectable, "c", None) if selectable is not None else None
+        if dataset_columns is not None:
+            col_key = getattr(col, "key", None)
+            if col_key is not None:
+                for dataset_col in dataset_columns:
+                    if dataset_col.key == col_key:
+                        return dataset_col
+            for dataset_col in dataset_columns:
+                if dataset_col.name == col.name:
+                    return dataset_col
+    return column(col.name, col.type)
 
 
 def _label(_fn):
