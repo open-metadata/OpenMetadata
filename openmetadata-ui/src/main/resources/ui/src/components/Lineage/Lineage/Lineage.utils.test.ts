@@ -10,7 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { getTracedNodeIds } from './Lineage.utils';
+import type { Node, ReactFlowInstance } from 'reactflow';
+import { getTracedNodeIds, recenterLineage } from './Lineage.utils';
 
 const nodes = ['a', 'b', 'c', 'd', 'e', 'x'].map((id) => ({ id }));
 
@@ -63,5 +64,54 @@ describe('getTracedNodeIds', () => {
     ];
 
     expect(getTracedNodeIds('a', nodes, edges)).toEqual(new Set(['a']));
+  });
+});
+
+describe('recenterLineage fitting the whole graph', () => {
+  const drawn = [{ id: 'a', position: { x: 0, y: 0 }, data: {} }] as Node[];
+
+  // React Flow holds `applied` for node `a` once it has taken the redraw.
+  const flowShowing = (applied: { x: number; y: number }) => {
+    const fitView = jest.fn();
+    const instance = {
+      fitView,
+      getNode: () => ({ id: 'a', position: applied }),
+    } as unknown as ReactFlowInstance;
+
+    return { instance, fitView };
+  };
+
+  beforeAll(() => {
+    jest.useRealTimers();
+  });
+
+  afterAll(() => {
+    jest.useFakeTimers();
+  });
+
+  it('fits once React Flow has the drawn positions', async () => {
+    const { instance, fitView } = flowShowing({ x: 0, y: 0 });
+
+    await recenterLineage(true, drawn, instance, 0.65, () => true);
+
+    expect(fitView).toHaveBeenCalledWith(
+      expect.objectContaining({ maxZoom: 0.65 })
+    );
+  });
+
+  it('does not fit a drawing a newer redraw replaced', async () => {
+    const { instance, fitView } = flowShowing({ x: 0, y: 0 });
+
+    await recenterLineage(true, drawn, instance, 0.65, () => false);
+
+    expect(fitView).not.toHaveBeenCalled();
+  });
+
+  it('does not fit while React Flow still shows other positions', async () => {
+    const { instance, fitView } = flowShowing({ x: 680, y: 0 });
+
+    await recenterLineage(true, drawn, instance, 0.65, () => true);
+
+    expect(fitView).not.toHaveBeenCalled();
   });
 });

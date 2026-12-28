@@ -53,6 +53,7 @@ from metadata.profiler.constants import (
     SIZE_IN_BYTES,
 )
 from metadata.profiler.metrics.registry import Metrics
+from metadata.profiler.metrics.static.column_names import serialize_column_names
 from metadata.profiler.orm.registry import Dialects
 from metadata.profiler.processor.runner import QueryRunner
 from metadata.profiler.registry import MetricRegistry
@@ -161,9 +162,9 @@ class AbstractTableMetricComputer(ABC):
         Returns:
             Tuple[str, int]
         """
-        col_names = literal(",".join(col.name for col in inspect(self.runner.raw_dataset).c), type_=String).label(
-            COLUMN_NAMES
-        )
+        col_names = literal(
+            serialize_column_names(col.name for col in inspect(self.runner.raw_dataset).c), type_=String
+        ).label(COLUMN_NAMES)
         col_count = literal(len(inspect(self.runner.raw_dataset).c)).label(COLUMN_COUNT)
         return col_names, col_count
 
@@ -494,7 +495,7 @@ class TimescaleTableMetricComputer(PostgresTableMetricComputer):
             ).first()
 
             if result and result.row_count is not None:
-                col_names_val = ",".join(col.name for col in inspect(self.runner.raw_dataset).c)
+                col_names_val = serialize_column_names(col.name for col in inspect(self.runner.raw_dataset).c)
                 col_count_val = len(inspect(self.runner.raw_dataset).c)
                 Row = namedtuple(
                     "Row",
@@ -716,11 +717,13 @@ class DB2TableMetricComputer(BaseTableMetricComputer):
     """DB2 Table Metric Computer"""
 
     def compute(self):
-        """compute table metrics for DB2 using SYSCAT.TABLES"""
+        """Compute DB2 table metrics using the primary tablespace's page size."""
+        tables = Table("TABLES", MetaData(), Column("TBSPACE"), Column("CREATE_TIME"), schema="SYSCAT")
+        tablespaces = Table("TABLESPACES", MetaData(), Column("TBSPACE"), Column("PAGESIZE"), schema="SYSCAT")
         columns = [
             Column("CARD").cast(BigInteger).label(ROW_COUNT),
-            (Column("FPAGES") * 4096).label(SIZE_IN_BYTES),
-            Column("CREATE_TIME").label(CREATE_DATETIME),
+            (Column("FPAGES") * tablespaces.c.PAGESIZE).label(SIZE_IN_BYTES),
+            tables.c.CREATE_TIME.label(CREATE_DATETIME),
             *self._get_col_names_and_count(),
         ]
 
@@ -729,10 +732,8 @@ class DB2TableMetricComputer(BaseTableMetricComputer):
             func.upper(Column("TABNAME")) == self.table_name.upper(),
         ]
 
-        query = self._build_query(
-            columns,
-            self._build_table("TABLES", "SYSCAT"),
-            where_clause,
+        query = self._build_query(columns, tables, where_clause).outerjoin(
+            tablespaces, tables.c.TBSPACE == tablespaces.c.TBSPACE
         )
 
         res = self.runner._session.execute(query).first()
@@ -875,7 +876,7 @@ class InformixTableMetricComputer(BaseTableMetricComputer):
         from metadata.profiler.metrics.static.column_names import ColunNameFn
 
         col_names = ColunNameFn(
-            literal(",".join(col.name for col in inspect(self.runner.raw_dataset).c), type_=String)
+            literal(serialize_column_names(col.name for col in inspect(self.runner.raw_dataset).c), type_=String)
         ).label(COLUMN_NAMES)
         col_count = ColumnCountFn(literal(len(inspect(self.runner.raw_dataset).c))).label(COLUMN_COUNT)
         return col_names, col_count
@@ -1046,7 +1047,7 @@ class TeradataTableMetricComputer(BaseTableMetricComputer):
         return Result(
             rowCount=stats_res.rowCount,
             sizeInBytes=size_in_bytes,
-            columnNames=",".join(col.name for col in inspect(self.runner.raw_dataset).c),
+            columnNames=serialize_column_names(col.name for col in inspect(self.runner.raw_dataset).c),
             columnCount=len(inspect(self.runner.raw_dataset).c),
         )
 
@@ -1061,7 +1062,7 @@ class _StatsBasedTableMetricComputer(BaseTableMetricComputer):
         return Result(
             rowCount=row_count,
             columnCount=len(col_names),
-            columnNames=",".join(col_names),
+            columnNames=serialize_column_names(col_names),
         )
 
 

@@ -25,13 +25,14 @@ DIALECTS = [
 
 
 @pytest.mark.parametrize(("dialect", "delimiter"), DIALECTS)
-def test_median_quotes_table_identifier(dialect, delimiter):
+@pytest.mark.parametrize("percentile", [0.25, 0.5])
+def test_median_quotes_table_identifier(dialect, delimiter, percentile):
     table = f"Signal{delimiter} WHERE 1=1 -- "
     quoted_table = f"{delimiter}Signal{delimiter * 2} WHERE 1=1 -- {delimiter}"
 
-    sql = str(MedianFn(column("value"), table, 0.5).compile(dialect=dialect))
+    sql = str(MedianFn(column("value"), table, percentile).compile(dialect=dialect))
 
-    table_references = 2 if dialect.name == "sqlite" else 1
+    table_references = 2 if dialect.name == "sqlite" and percentile != 0.5 else 1
     assert sql.count(f"FROM {quoted_table}\n") == table_references
 
 

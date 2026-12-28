@@ -22,3 +22,6 @@ export const ADMIN_USER: User = {
   teams: [],
   roles: [],
 };
+
+/** The admin as an owner of something. */
+export const ADMIN_OWNER = { id: ADMIN_USER.id, type: 'user', name: 'admin' };

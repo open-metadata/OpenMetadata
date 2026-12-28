@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 from pydantic import BaseModel
-from sqlalchemy import DATE, DATETIME, MetaData
+from sqlalchemy import DATE, DATETIME, TIMESTAMP, MetaData
 from sqlalchemy import Column as SQAColumn
 from sqlalchemy import Table as SQATable
 from sqlalchemy.engine.default import DefaultDialect
@@ -45,7 +45,6 @@ from metadata.generated.schema.metadataIngestion.databaseServiceProfilerPipeline
     DatabaseServiceProfilerPipeline,
 )
 from metadata.generated.schema.type.basic import FullyQualifiedEntityName
-from metadata.profiler.orm.types.custom_timestamp import CustomTimestamp
 from metadata.profiler.processor.handle_partition import build_partition_predicate
 from metadata.profiler.source.database.base.profiler_source import ProfilerSource
 from metadata.sampler.models import TableConfig
@@ -444,7 +443,7 @@ def test_inferred_partition_compiles_for_supported_dialects(service_type, dialec
         PartitionColumnDetails(columnName="ORDER_DATE", intervalType=PartitionIntervalTypes.TIME_UNIT),
         {"order_date": data_type},
     )
-    sqa_type = {DataType.DATE: DATE, DataType.DATETIME: DATETIME}.get(data_type, CustomTimestamp)
+    sqa_type = {DataType.DATE: DATE, DataType.DATETIME: DATETIME}.get(data_type, TIMESTAMP)
     columns = SQATable("orders", MetaData(), SQAColumn("order_date", sqa_type())).c
     dialect = DefaultDialect()
     dialect.name = dialect_name

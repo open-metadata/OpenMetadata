@@ -84,6 +84,7 @@ export const DATA_STEWARD: Persona = {
     Operation.EditGlossaryTerms,
     Operation.EditCertification,
     Operation.Trigger,
+    Operation.CollaborateAll,
   ],
 };
 
@@ -148,6 +149,7 @@ export const DATA_CONSUMER: Persona = {
     Operation.CreateTask,
     Operation.EditTask,
     Operation.ExecuteSparqlQuery,
+    Operation.CollaborateAll,
   ],
   allowedOn: {
     task: [Operation.Create],
@@ -171,7 +173,7 @@ const EXPLICIT_ONLY = new Set([
  * every View* and `EditAll` every Edit* one. Unmatched operations come back
  * `notAllow`, not `deny`; `deny` only results from an explicit deny rule.
  */
-/** The rules that match `operation` by subsumption: All, ViewAll for View*, EditAll for Edit*. */
+/** The rules that match `operation` by subsumption: All, and ViewAll, EditAll or CollaborateAll. */
 const subsumersOf = (operation: Operation): Operation[] => {
   if (operation.startsWith('View')) {
     return [Operation.All, Operation.ViewAll, operation];
@@ -179,6 +181,10 @@ const subsumersOf = (operation: Operation): Operation[] => {
 
   if (operation.startsWith('Edit')) {
     return [Operation.All, Operation.EditAll, operation];
+  }
+
+  if (operation === Operation.Comment || operation === Operation.Suggest) {
+    return [Operation.All, Operation.CollaborateAll, operation];
   }
 
   return [Operation.All, operation];
@@ -366,11 +372,12 @@ export const ALLOWED_EVERY_OPERATION: Persona = {
 };
 
 /**
- * A user whose only role allows ViewAll and denies every entity operation;
- * the deny beats ViewAll, so the View* operations in the list are closed too.
+ * A user whose role allows ViewAll and denies every entity operation; the deny
+ * beats ViewAll, so the View* operations in the list are closed too. They
+ * comment and suggest, which every user may through the Organization team.
  */
 export const DENIED_EVERY_OPERATION: Persona = {
   user: DATA_CONSUMER.user,
-  allowed: [Operation.ViewAll],
+  allowed: [Operation.ViewAll, Operation.CollaborateAll],
   denied: ENTITY_OPERATIONS,
 };

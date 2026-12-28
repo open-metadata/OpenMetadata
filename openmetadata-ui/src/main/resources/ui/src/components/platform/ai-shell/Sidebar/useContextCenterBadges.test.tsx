@@ -27,13 +27,17 @@ jest.mock('../../../../rest/contextMemoryAPI', () => ({
 jest.mock('../../../../rest/assetAPI', () => ({
   listContextFiles: jest
     .fn()
-    .mockResolvedValue({ data: [], paging: { total: 0 } }),
+    .mockImplementation(({ include }) =>
+      Promise.resolve({ data: [], paging: { total: include ? 2 : 0 } })
+    ),
 }));
 
 jest.mock('../../../../rest/knowledgeCenterAPI', () => ({
   getListKnowledgePages: jest
     .fn()
-    .mockResolvedValue({ data: [], paging: { total: 0 } }),
+    .mockImplementation(({ include }) =>
+      Promise.resolve({ data: [], paging: { total: include ? 3 : 0 } })
+    ),
 }));
 
 const wrapper = ({ children }: { children: ReactNode }) => (
@@ -58,5 +62,13 @@ describe('useContextCenterBadges', () => {
         ContextMemoryStatus.Unprocessed,
       ].join(','),
     });
+  });
+
+  it('counts archived articles and documents together', async () => {
+    const { result } = renderHook(() => useContextCenterBadges(true), {
+      wrapper,
+    });
+
+    await waitFor(() => expect(result.current.archive).toBe(5));
   });
 });

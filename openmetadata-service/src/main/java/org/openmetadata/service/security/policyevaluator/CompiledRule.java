@@ -327,20 +327,8 @@ public class CompiledRule extends Rule {
 
   private static boolean matchesBySubsumption(
       final List<MetadataOperation> operations, final MetadataOperation operation) {
-    boolean matched = false;
-    if (operations.contains(MetadataOperation.ALL)) {
-      LOG.debug("matched all operations");
-      matched = true;
-    } else if (operations.contains(MetadataOperation.EDIT_ALL)
-        && OperationContext.isEditOperation(operation)) {
-      LOG.debug("matched editAll operations");
-      matched = true;
-    } else if (operations.contains(MetadataOperation.VIEW_ALL)
-        && OperationContext.isViewOperation(operation)) {
-      LOG.debug("matched viewAll operations");
-      matched = true;
-    }
-    return matched;
+    return operations.contains(MetadataOperation.ALL)
+        || OperationContext.isRedundant(operation, operations);
   }
 
   private boolean matchExpression(

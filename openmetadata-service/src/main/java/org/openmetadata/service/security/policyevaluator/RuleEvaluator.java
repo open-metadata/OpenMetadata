@@ -87,6 +87,48 @@ public class RuleEvaluator {
   }
 
   @Function(
+      name = "matchAnyServiceEntityType",
+      input = "Service entity types",
+      description = "Checks the resource's service entity type, independent of connector type.",
+      examples = {"matchAnyServiceEntityType('databaseService', 'dashboardService')"})
+  public boolean matchAnyServiceEntityType(String... types) {
+    boolean matched = false;
+    if (expressionValidation) {
+      if (types.length == 0 || !Entity.getServiceEntityTypes().containsAll(Arrays.asList(types))) {
+        throw new IllegalArgumentException("Expected registered service entity types");
+      }
+    } else if (resourceContext != null) {
+      final EntityReference service = resourceContext.getServiceReference();
+      matched =
+          service != null
+              && service.getType() != null
+              && Arrays.asList(types).contains(service.getType());
+    }
+    return matched;
+  }
+
+  @Function(
+      name = "isServiceOwner",
+      input = "none",
+      description = "Returns true if the caller owns the service that contains this resource.",
+      examples = {"isServiceOwner()", "!isServiceOwner()"})
+  public boolean isServiceOwner() {
+    boolean ownsService = false;
+    if (!expressionValidation && subjectContext != null && resourceContext != null) {
+      final EntityReference reference = resourceContext.getServiceReference();
+      if (reference != null
+          && reference.getType() != null
+          && Entity.getServiceEntityTypes().contains(reference.getType())) {
+        // Explicit pipeline owners can differ from the owners of the service supplying credentials.
+        final EntityInterface<?> service =
+            Entity.getEntityOrNull(reference, Entity.FIELD_OWNERS, NON_DELETED);
+        ownsService = service != null && subjectContext.isOwner(service.getOwners());
+      }
+    }
+    return ownsService;
+  }
+
+  @Function(
       name = "isReviewer",
       input = "none",
       description = "Returns true if the logged in user is a reviewer of the entity being accessed",

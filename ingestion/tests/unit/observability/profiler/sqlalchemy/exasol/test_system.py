@@ -2,6 +2,7 @@
 Test Exasol system metrics computer.
 """
 
+import re
 from datetime import datetime, timezone
 from unittest.mock import Mock
 
@@ -60,7 +61,7 @@ class TestExasolSystemMetricsComputer:
         assert params["schema"] == "TEST.SCHEMA"
         assert params["table"] == "TEST.TABLE"
         assert params["operation"] == DatabaseDMLOperations.INSERT.value
-        assert params["table_match_pattern"] == r"(?s).*\bTEST\.SCHEMA\.TEST\.TABLE\b.*"
+        assert re.fullmatch(params["table_match_pattern"], "INSERT INTO TEST.SCHEMA.TEST.TABLE VALUES (1)")
         assert runner.schema_name == "test.schema"
         assert runner.table_name == "test.table"
 
@@ -77,7 +78,22 @@ class TestExasolSystemMetricsComputer:
     def test_get_table_match_pattern_escapes_regex_characters(self, computer):
         pattern = computer._get_table_match_pattern("TEST.SCHEMA", "TABLE+1")
 
-        assert pattern == r"(?s).*\bTEST\.SCHEMA\.TABLE\+1\b.*"
+        assert re.fullmatch(pattern, "INSERT INTO TEST.SCHEMA.TABLE+1 VALUES (1)")
+        assert not re.fullmatch(pattern, "INSERT INTO TESTXSCHEMA.TABLE1 VALUES (1)")
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "INSERT INTO S.DEST SELECT * FROM S.SRC",
+            '-- INSERT INTO S.SRC\nINSERT /* LOAD */ INTO "S"."DEST"(X) SELECT X FROM "S"."SRC"',
+            "  UPDATE\nS.DEST SET X = (SELECT MAX(X) FROM S.SRC)",
+            "DELETE FROM S.DEST WHERE X IN (SELECT X FROM S.SRC)",
+        ],
+    )
+    def test_table_match_pattern_only_matches_dml_target(self, computer, sql):
+        assert re.fullmatch(computer._get_table_match_pattern("S", "DEST"), sql)
+        assert not re.fullmatch(computer._get_table_match_pattern("S", "SRC"), sql)
+        assert not re.fullmatch(computer._get_table_match_pattern("S", "DES"), sql)
 
 
 class TestGetMetricResult:
