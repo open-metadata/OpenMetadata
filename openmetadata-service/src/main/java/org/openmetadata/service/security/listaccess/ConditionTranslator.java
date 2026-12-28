@@ -182,6 +182,9 @@ final class ConditionTranslator {
       ConditionFunction function, List<String> arguments, PolicyRules policy) {
     return switch (function) {
       case NO_OWNER -> new NoOwner();
+        // A row owner can differ from its service owner, and a connector type is not an entity
+        // type.
+      case IS_SERVICE_OWNER, MATCH_ANY_SERVICE_ENTITY_TYPE -> unknown(UNTRANSLATED_CONDITION);
       case IS_OWNER -> RowPredicate.ownedBy(caller.selfAndDirectTeams());
       case IS_REVIEWER -> RowPredicate.reviewedBy(caller.selfAndDirectTeams());
       case HAS_DOMAIN -> hasDomain();
@@ -264,6 +267,8 @@ final class ConditionTranslator {
   enum ConditionFunction {
     NO_OWNER("noOwner", true),
     IS_OWNER("isOwner", true),
+    IS_SERVICE_OWNER("isServiceOwner", true),
+    MATCH_ANY_SERVICE_ENTITY_TYPE("matchAnyServiceEntityType", false),
     IS_REVIEWER("isReviewer", true),
     HAS_DOMAIN("hasDomain", true),
     NO_DOMAIN("noDomain", true),

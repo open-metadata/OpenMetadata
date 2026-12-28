@@ -87,6 +87,27 @@ public class RuleEvaluator {
   }
 
   @Function(
+      name = "matchAnyServiceEntityType",
+      input = "Service entity types",
+      description = "Checks the resource's service entity type, independent of connector type.",
+      examples = {"matchAnyServiceEntityType('databaseService', 'dashboardService')"})
+  public boolean matchAnyServiceEntityType(String... types) {
+    boolean matched = false;
+    if (expressionValidation) {
+      if (types.length == 0 || !Entity.getServiceEntityTypes().containsAll(Arrays.asList(types))) {
+        throw new IllegalArgumentException("Expected registered service entity types");
+      }
+    } else if (resourceContext != null) {
+      final EntityReference service = resourceContext.getServiceReference();
+      matched =
+          service != null
+              && service.getType() != null
+              && Arrays.asList(types).contains(service.getType());
+    }
+    return matched;
+  }
+
+  @Function(
       name = "isServiceOwner",
       input = "none",
       description = "Returns true if the caller owns the service that contains this resource.",
