@@ -192,6 +192,20 @@ class DataProductMembershipChangesTest {
   }
 
   @Test
+  void unrelatedEventTypesAndIncompleteSnapshotsDoNotInventMembershipChanges() {
+    var filter = compile(ALL_FILTER, List.of());
+    var snapshot = Map.of("dataProducts", List.of(Map.of("id", PRODUCT_A)));
+    var event = new ChangeEvent().withEntityType(Entity.TABLE).withEntity(snapshot);
+    assertFalse(matches(filter, event));
+    assertFalse(matches(filter, event.withEventType(EventType.ENTITY_UPDATED)));
+    assertTrue(matches(compile(ALL_UPDATES, List.of()), event));
+    assertFalse(matches(filter, event.withEventType(EventType.ENTITY_LINEAGE_ADDED)));
+    assertFalse(
+        matches(filter, event.withEventType(EventType.ENTITY_CREATED).withEntityType(null)));
+    assertFalse(matches(filter, event.withEntityType(Entity.TABLE).withEntity(List.of(snapshot))));
+  }
+
+  @Test
   void malformedChangeDoesNotInventARemoval() {
     ChangeEvent event =
         updated(
