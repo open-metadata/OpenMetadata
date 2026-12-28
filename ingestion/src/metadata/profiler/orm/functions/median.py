@@ -15,6 +15,8 @@ Define Median function
 
 # Keep SQA docs style defining custom constructs
 # pylint: disable=consider-using-f-string,duplicate-code
+from decimal import Decimal
+
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.functions import FunctionElement
 from sqlalchemy.sql.sqltypes import DECIMAL, Numeric
@@ -53,14 +55,20 @@ def raise_dimensional_median_not_supported(dialect_name: str) -> None:
     )
 
 
+def format_percentile(percentile: float | Decimal) -> str:
+    """Keep at least two decimal places without rounding finer ranks or emitting exponents."""
+    value = Decimal(str(percentile))
+    return f"{value:.2f}" if value == round(value, 2) else f"{value:f}"
+
+
 class MedianFn(FunctionElement):
     inherit_cache = CACHE
 
     @staticmethod
     def default_fn(elements, compiler, **kwargs):  # pylint: disable=unused-argument
         col = compiler.process(elements.clauses.clauses[0])
-        percentile = elements.clauses.clauses[2].value
-        return "percentile_cont(%.2f) WITHIN GROUP (ORDER BY %s ASC)" % (  # noqa: UP031
+        percentile = format_percentile(elements.clauses.clauses[2].value)
+        return "percentile_cont(%s) WITHIN GROUP (ORDER BY %s ASC)" % (  # noqa: UP031
             percentile,
             col,
         )
@@ -103,8 +111,8 @@ def _(elements, compiler, **kwargs):
 @compiles(MedianFn, Dialects.Cockroach)
 def _(elements, compiler, **kwargs):
     col = compiler.process(elements.clauses.clauses[0])
-    percentile = elements.clauses.clauses[2].value
-    return "percentile_cont(%.2f) WITHIN GROUP (ORDER BY %s ASC)" % (  # noqa: UP031
+    percentile = format_percentile(elements.clauses.clauses[2].value)
+    return "percentile_cont(%s) WITHIN GROUP (ORDER BY %s ASC)" % (  # noqa: UP031
         percentile,
         f"(({col})::float8)",
     )
@@ -145,15 +153,15 @@ def _(elements, compiler, **kwargs):
 @compiles(MedianFn, Dialects.Presto)
 def _(elements, compiler, **kwargs):
     col = compiler.process(elements.clauses.clauses[0])
-    percentile = elements.clauses.clauses[2].value
-    return "approx_percentile(%s, %.2f)" % (col, percentile)  # noqa: UP031
+    percentile = format_percentile(elements.clauses.clauses[2].value)
+    return "approx_percentile(%s, %s)" % (col, percentile)  # noqa: UP031
 
 
 @compiles(MedianFn, Dialects.Trino)
 def _(elements, compiler, **kwargs):
     col = compiler.process(elements.clauses.clauses[0])
-    percentile = elements.clauses.clauses[2].value
-    return "IF(count(%s) = 0, NULL, approx_percentile(%s, %.2f))" % (  # noqa: UP031
+    percentile = format_percentile(elements.clauses.clauses[2].value)
+    return "IF(count(%s) = 0, NULL, approx_percentile(%s, %s))" % (  # noqa: UP031
         col,
         col,
         percentile,
@@ -169,8 +177,8 @@ def _(elements, compiler, **kwargs):
     if len(elements.clauses.clauses) > 3:
         raise_dimensional_median_not_supported("MSSQL/Vertica")
     col = compiler.process(elements.clauses.clauses[0], **kwargs)
-    percentile = elements.clauses.clauses[2].value
-    return "percentile_cont(%.2f) WITHIN GROUP (ORDER BY %s ASC) OVER()" % (  # noqa: UP031
+    percentile = format_percentile(elements.clauses.clauses[2].value)
+    return "percentile_cont(%s) WITHIN GROUP (ORDER BY %s ASC) OVER()" % (  # noqa: UP031
         percentile,
         col,
     )
@@ -387,8 +395,8 @@ def _(elements, compiler, **kwargs):  # pylint: disable=unused-argument
 @compiles(MedianFn, Dialects.Doris)
 def _(elements, compiler, **kwargs):
     col = compiler.process(elements.clauses.clauses[0])
-    percentile = elements.clauses.clauses[2].value
-    return "percentile_approx(%s, %.2f)" % (col, percentile)  # noqa: UP031
+    percentile = format_percentile(elements.clauses.clauses[2].value)
+    return "percentile_approx(%s, %s)" % (col, percentile)  # noqa: UP031
 
 
 @compiles(MedianFn, Dialects.PinotDB)
