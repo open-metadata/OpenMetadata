@@ -18,6 +18,7 @@ from sqlalchemy import Column as SAColumn
 from sqlalchemy import column as sa_column
 from sqlalchemy.engine.default import DefaultDialect
 from sqlalchemy.engine.url import make_url
+from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import NullPool
 
@@ -691,14 +692,27 @@ class TestProfilerInterface:
     def test_rejected_query_drops_one_column_not_the_run(self):
         """The backstop for an Informix type the type-based skip doesn't know."""
         interface = InformixProfilerInterface.__new__(InformixProfilerInterface)
-        result = interface._programming_error_static_metric(
-            SimpleNamespace(table_name="t"),
-            SimpleNamespace(name="odd"),
-            RuntimeError("Blobs are not allowed in this expression"),
-            None,
-            None,
+        runner = MagicMock(table_name="t")
+        runner.select_first_from_sample.side_effect = DBAPIError(
+            None, None, RuntimeError("Blobs are not allowed in this expression")
         )
-        assert result is None
+        assert interface._compute_static_metrics([], runner, SimpleNamespace(name="odd"), None) is None
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            OperationalError(None, None, ConnectionError("connection lost"), connection_invalidated=True),
+            DBAPIError(None, None, ConnectionError("connection reset")),
+        ],
+    )
+    def test_connection_failure_reaches_worker(self, error):
+        interface = InformixProfilerInterface.__new__(InformixProfilerInterface)
+        runner = MagicMock(table_name="t")
+        runner.select_first_from_sample.side_effect = error
+
+        with pytest.raises(DBAPIError) as raised:
+            interface._compute_static_metrics([], runner, SimpleNamespace(name="odd"), None)
+        assert raised.value is error
 
 
 def build_sampler(unfriendly, *, raises=False, sample_query=None):
