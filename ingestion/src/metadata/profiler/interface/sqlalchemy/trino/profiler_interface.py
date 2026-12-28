@@ -65,7 +65,7 @@ class TrinoProfilerInterface(ProfilerWithStatistics, TrinoStoredStatisticsSource
             return None
         try:
             runner_kwargs = {}
-            if column.type in FLOAT_SET:
+            if type(column.type) in FLOAT_SET:
                 runner_kwargs = {"query_filter_": {"filters": [(func.is_nan(column), "eq", False)]}}
             row = runner.select_first_from_sample(*[metric(column).fn() for metric in metrics], **runner_kwargs)
             if row:
