@@ -1263,6 +1263,34 @@ def _cols(*specs):
             [TableConstraint(constraintType=ConstraintType.UNIQUE, columns=None)],
             RelationshipType.MANY_TO_MANY,
         ),
+        # An unresolvable table-level PRIMARY_KEY does not suppress column PK markers.
+        (
+            {"constrained_columns": ["parent_id"], "referred_columns": ["id"]},
+            _cols(("id", Constraint.PRIMARY_KEY)),
+            _cols(("parent_id", None)),
+            [TableConstraint(constraintType=ConstraintType.PRIMARY_KEY, columns=["missing"])],
+            None,
+            RelationshipType.MANY_TO_ONE,
+        ),
+        # An empty table-level PRIMARY_KEY does not suppress column PK markers either.
+        (
+            {"constrained_columns": ["parent_id"], "referred_columns": ["id"]},
+            _cols(("id", Constraint.PRIMARY_KEY)),
+            _cols(("parent_id", None)),
+            [TableConstraint(constraintType=ConstraintType.PRIMARY_KEY, columns=[])],
+            None,
+            RelationshipType.MANY_TO_ONE,
+        ),
+        # A partly resolvable table-level PRIMARY_KEY still states the PK, so a
+        # single member marker is not unique on its own.
+        (
+            {"constrained_columns": ["parent_id"], "referred_columns": ["id"]},
+            _cols(("id", Constraint.PRIMARY_KEY), ("tenant_id", None)),
+            _cols(("parent_id", None)),
+            [TableConstraint(constraintType=ConstraintType.PRIMARY_KEY, columns=["id", "missing"])],
+            None,
+            RelationshipType.MANY_TO_MANY,
+        ),
     ],
 )
 def test_composite_foreign_key_relationship_type(

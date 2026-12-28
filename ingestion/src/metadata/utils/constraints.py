@@ -73,11 +73,11 @@ def _unique_keys(columns: list[Column], table_constraints: list[TableConstraint]
     for table_constraint in table_constraints or []:
         if table_constraint.constraintType not in {ConstraintType.PRIMARY_KEY, ConstraintType.UNIQUE}:
             continue
-        if table_constraint.constraintType == ConstraintType.PRIMARY_KEY:
-            has_table_primary_key = True
         if not table_constraint.columns:
             continue
         resolved = [resolve_name(name, stored_names) for name in table_constraint.columns]
+        if table_constraint.constraintType == ConstraintType.PRIMARY_KEY and any(resolved):
+            has_table_primary_key = True
         if all(resolved):
             keys.append(set(resolved))
     primary_key_markers = set()
