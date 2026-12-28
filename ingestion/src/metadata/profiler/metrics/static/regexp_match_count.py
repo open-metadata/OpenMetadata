@@ -66,6 +66,8 @@ class RegexCount(StaticMetric):
             raise AttributeError(
                 "Regex Count requires an expression to be set: add_props(expression=...)(Metrics.regexCount)"
             )
+        if self.col is None:
+            return None
         matches = RegexpMatchFn(column(self.col.name, self.col.type), self.expression)
         return coalesce(SumFn(case((matches, 1), else_=0)), 0)
 
