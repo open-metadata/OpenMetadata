@@ -213,7 +213,7 @@ function RulePreview({ policy, rules }: { policy: Policy; rules: Rule[] }) {
   );
 }
 
-export function PolicyRules({
+function PolicyRuleSession({
   policy,
   canEdit,
   editName,
@@ -401,5 +401,16 @@ export function PolicyRules({
         </>
       )}
     </Box>
+  );
+}
+
+export function PolicyRules(props: PolicyRulesProps) {
+  const { policy, editName } = props;
+
+  return (
+    <PolicyRuleSession
+      {...props}
+      key={JSON.stringify([policy.id, policy.version, editName])}
+    />
   );
 }

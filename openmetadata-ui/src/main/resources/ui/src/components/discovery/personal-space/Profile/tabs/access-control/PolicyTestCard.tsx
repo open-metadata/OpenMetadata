@@ -97,6 +97,7 @@ export function PolicyTestCard({
   }, [fingerprint]);
   const run = async () => {
     const request = new AbortController();
+    controller.current?.abort();
     controller.current = request;
     setBusy(true);
     setResults(undefined);
