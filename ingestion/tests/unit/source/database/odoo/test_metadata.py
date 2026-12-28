@@ -180,6 +180,16 @@ class TestTables:
         source.client.list_models.return_value = iter([{"model": "ir.rule"}, {"model": "res.partner"}])
         assert [name for name, _ in source.get_tables_name_and_type()] == ["res.partner"]
 
+    def test_failed_listing_yields_no_tables_so_nothing_is_marked_deleted(self, source):
+        def second_page_fails():
+            yield {"model": "res.partner"}
+            raise RuntimeError("timeout on page 2")
+
+        source.client.list_models.return_value = second_page_fails()
+
+        assert list(source.get_tables_name_and_type()) == []
+        assert len(source.status.failures) == 1
+
     def test_failure_on_one_table_is_reported_not_raised(self, source):
         source.client.list_fields.side_effect = RuntimeError("boom")
         result = next(source.yield_table(("res.partner", TableType.Regular)))

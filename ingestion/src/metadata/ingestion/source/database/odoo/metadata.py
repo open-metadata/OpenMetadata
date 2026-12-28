@@ -176,11 +176,15 @@ class OdooSource(DatabaseServiceSource):
 
     def get_tables_name_and_type(self) -> Iterable[tuple[str, TableType]] | None:
         """
-        Every Odoo model that passes the table filter
+        Every Odoo model that passes the table filter.
+
+        The whole listing is read before any table is yielded: a page that fails halfway would
+        otherwise leave the tables of the later pages out of the run, and mark-deleted would
+        soft-delete them. A failed listing yields nothing, and an empty run deletes nothing.
         """
         schema_name = self.context.get().database_schema
         try:
-            for odoo_model in self.client.list_models():
+            for odoo_model in list(self.client.list_models()):
                 table_name = odoo_model["model"]
                 table_fqn = fqn.build(
                     self.metadata,
