@@ -575,7 +575,7 @@ class MessagingFetcherStrategy(FetcherStrategy):
         super().__init__(config, metadata, global_profiler_config, status, progress)
 
     def _get_topic_entities(self) -> Iterable[Topic]:
-        """Get topic entities for the service, applying topicFilterPattern and skipping schema-less topics."""
+        """Yield topics with schema fields that pass the topic and classification filters."""
         service_name = self.config.source.serviceName
         topics = self.metadata.list_all_entities(
             entity=Topic,
@@ -591,6 +591,8 @@ class MessagingFetcherStrategy(FetcherStrategy):
             name = topic.fullyQualifiedName.root if use_fqn and topic.fullyQualifiedName else topic.name.root
             if topic_filter and filter_by_topic(topic_filter, name):
                 self.status.filter(name, "Topic pattern not allowed")
+                continue
+            if self.filter_classifications(topic):
                 continue
             yield topic
 
