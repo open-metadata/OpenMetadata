@@ -367,7 +367,7 @@ class VectorSearchRbacPushdownTest {
 
     String originalTextFp = VectorDocBuilder.computeFingerprintForEntity(term);
     String originalAccessFp = VectorDocBuilder.computeAccessFingerprint(term);
-    ChunkSetStore.ChunkHeader v9Header =
+    ChunkSetStore.ChunkHeader currentHeader =
         new ChunkSetStore.ChunkHeader(
             originalTextFp,
             1,
@@ -375,11 +375,12 @@ class VectorSearchRbacPushdownTest {
             null,
             null,
             new ChunkSetStore.MemoryKind(null, null, false),
-            originalAccessFp);
+            originalAccessFp,
+            null);
 
     assertEquals(
         AbstractVectorIndexService.ChunkRefresh.NONE,
-        AbstractVectorIndexService.chunkRefresh(term, originalTextFp, v9Header));
+        AbstractVectorIndexService.chunkRefresh(term, originalTextFp, currentHeader));
 
     // Revoking reviewer does NOT alter embedded text fingerprint, so it must trigger RESTAMP
     // (reusing stored embeddings) rather than NONE (stale leak) or REEMBED (paid re-embed).
@@ -390,7 +391,7 @@ class VectorSearchRbacPushdownTest {
     assertFalse(originalAccessFp.equals(afterRevokeAccessFp));
     assertEquals(
         AbstractVectorIndexService.ChunkRefresh.RESTAMP,
-        AbstractVectorIndexService.chunkRefresh(term, afterRevokeTextFp, v9Header));
+        AbstractVectorIndexService.chunkRefresh(term, afterRevokeTextFp, currentHeader));
 
     // A chunk written without accessFingerprint also triggers RESTAMP.
     ChunkSetStore.ChunkHeader missingAccessHeader =
@@ -401,6 +402,7 @@ class VectorSearchRbacPushdownTest {
             null,
             null,
             new ChunkSetStore.MemoryKind(null, null, false),
+            null,
             null);
     assertEquals(
         AbstractVectorIndexService.ChunkRefresh.RESTAMP,

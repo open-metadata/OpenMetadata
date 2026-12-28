@@ -18,6 +18,8 @@ Entity, column and chunk documents expose a searchable description when the edit
 Whitespace and layout alone count as empty. Mentions, media, attachments and populated equations
 count as content. The entity index keeps the original markup for display. A cleared description
 removes the previous searchable value and sets the entity's description status to incomplete.
+The chunk header tracks a fingerprint of description markup so removing the last image or changing
+a mention refreshes the filter even when the text used for embedding stays the same.
 
 This rule applies to search indexes. The Schema tab's column API and Column Bulk Operations
 retain their existing contract.

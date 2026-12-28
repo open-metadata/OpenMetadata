@@ -222,6 +222,40 @@ class VectorDocBuilderChunkTest {
     assertEquals(description, chunk.get("description"));
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void addingOrClearingAnImageRestampsChunksWithoutReembedding(boolean addImage) {
+    String image = "<img src='logo.png'>";
+    String empty = "<p></p>";
+    Table table =
+        new Table()
+            .withId(UUID.randomUUID())
+            .withName("orders")
+            .withDescription(addImage ? empty : image);
+    String fingerprint = VectorDocBuilder.computeFingerprintForEntity(table);
+    Map<String, Object> chunk =
+        VectorDocBuilder.fromEntity(table, new MockEmbeddingClient()).getFirst();
+    var header =
+        new ChunkSetStore.ChunkHeader(
+            fingerprint,
+            1,
+            VectorDocBuilder.CHUNK_DOC_VERSION,
+            null,
+            null,
+            null,
+            VectorDocBuilder.computeAccessFingerprint(table),
+            (String) chunk.get(VectorDocBuilder.DESCRIPTION_MARKUP_FINGERPRINT_FIELD));
+    assertEquals(
+        AbstractVectorIndexService.ChunkRefresh.NONE,
+        AbstractVectorIndexService.chunkRefresh(table, fingerprint, header));
+
+    table.setDescription(addImage ? image : empty);
+    assertEquals(fingerprint, VectorDocBuilder.computeFingerprintForEntity(table));
+    assertEquals(
+        AbstractVectorIndexService.ChunkRefresh.RESTAMP,
+        AbstractVectorIndexService.chunkRefresh(table, fingerprint, header));
+  }
+
   @Test
   void fromEntity_shortBodyProducesSingleChunk() {
     Table table = new Table().withId(UUID.randomUUID()).withName("t").withDescription("short body");

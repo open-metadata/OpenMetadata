@@ -70,6 +70,7 @@ public class VectorDocBuilder {
   static final int MIN_RBAC_CHUNK_DOC_VERSION = 9;
 
   public static final String ACCESS_FINGERPRINT_FIELD = "accessFingerprint";
+  static final String DESCRIPTION_MARKUP_FINGERPRINT_FIELD = "descriptionMarkupFingerprint";
   private static final String TAGS = "tags";
   private static final String DOMAINS = "domains";
   private static final String TIER = "tier";
@@ -418,6 +419,8 @@ public class VectorDocBuilder {
     putIfPresent(fields, "displayName", entity.getDisplayName());
 
     String description = entity.getDescription();
+    putIfPresent(
+        fields, DESCRIPTION_MARKUP_FINGERPRINT_FIELD, descriptionMarkupFingerprint(description));
     if (SearchIndexUtils.hasDescription(description)) {
       // An image or mention can be the entire description and leave no plain text.
       String text = removeHtml(description);
@@ -650,6 +653,14 @@ public class VectorDocBuilder {
           "Failed to denormalize {} for entity {}: {}", getter, entity.getId(), e.getMessage());
     }
     return value.isEmpty() ? null : value;
+  }
+
+  // Removing the last image or changing a mention can leave the embedded text unchanged.
+  // Compare a compact marker so the chunk header need not load the full HTML.
+  static String descriptionMarkupFingerprint(String description) {
+    return description != null && description.indexOf('<') >= 0
+        ? TextChunkManager.computeFingerprint(description)
+        : null;
   }
 
   private static void putIfPresent(Map<String, Object> fields, String key, String value) {

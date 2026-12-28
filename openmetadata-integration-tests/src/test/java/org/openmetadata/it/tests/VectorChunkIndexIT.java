@@ -97,6 +97,7 @@ class VectorChunkIndexIT {
   private static final String QUESTION = "which table holds online orders";
   private static final Logger LOG = LoggerFactory.getLogger(VectorChunkIndexIT.class);
   private static final int CASCADE_SIZE = 200;
+  private static final int LAST_VERSION_WITHOUT_ACCESS_FIELDS = 8;
   // OrderedLaneExecutor runs at most 32 lanes.
   private static final int MAX_LANES = 32;
 
@@ -1657,12 +1658,14 @@ class VectorChunkIndexIT {
     String index = service.getChunkIndexName();
     float[] vector = service.getEmbeddingClient().embedQuery(QUESTION);
     String legacyId = parentId + "_0";
-    String currentId = parentId + "_1";
+    String v9Id = parentId + "_1";
+    String currentId = parentId + "_2";
     try {
       writeVersionedChunk(
-          service, index, legacyId, parentId, vector, 0, VectorDocBuilder.CHUNK_DOC_VERSION - 1);
+          service, index, legacyId, parentId, vector, 0, LAST_VERSION_WITHOUT_ACCESS_FIELDS);
+      writeVersionedChunk(service, index, v9Id, parentId, vector, 1, 9);
       writeVersionedChunk(
-          service, index, currentId, parentId, vector, 1, VectorDocBuilder.CHUNK_DOC_VERSION);
+          service, index, currentId, parentId, vector, 2, VectorDocBuilder.CHUNK_DOC_VERSION);
       refresh(service, index);
 
       Map<String, List<String>> filters = Map.of("parentId", List.of(parentId));
@@ -1681,16 +1684,16 @@ class VectorChunkIndexIT {
               null,
               SearchAccessDecision.NOT_ENFORCED);
 
-      assertEquals(Set.of(currentId), matchingChunkIds(service, index, vector, defaults));
+      assertEquals(Set.of(v9Id, currentId), matchingChunkIds(service, index, vector, defaults));
       assertEquals(
-          Set.of(legacyId, currentId), matchingChunkIds(service, index, vector, capturedOff));
+          Set.of(legacyId, v9Id, currentId), matchingChunkIds(service, index, vector, capturedOff));
       assertEquals(
-          List.of(currentId),
+          Set.of(v9Id, currentId),
           service.requireChunkHitsByParent(parentId, QUESTION, 10, caller).stream()
               .map(ChunkHit::textToLLMContext)
-              .toList());
+              .collect(Collectors.toSet()));
       assertEquals(
-          Set.of(legacyId, currentId),
+          Set.of(legacyId, v9Id, currentId),
           service
               .requireChunkHitsByParent(
                   parentId, QUESTION, 10, caller, SearchAccessDecision.NOT_ENFORCED)
@@ -1715,10 +1718,9 @@ class VectorChunkIndexIT {
     List<Map<String, Object>> chunks = VectorDocBuilder.fromEntity(table, provider);
     assertTrue(chunks.size() > 1);
     String index = upgraded.getChunkIndexName();
-    int previousVersion = VectorDocBuilder.CHUNK_DOC_VERSION - 1;
-    createLegacyChunkIndex(source, index, id(table), previousVersion);
+    createLegacyChunkIndex(source, index, id(table), LAST_VERSION_WITHOUT_ACCESS_FIELDS);
     try {
-      seedLegacyChunks(upgraded, table, chunks, previousVersion);
+      seedLegacyChunks(upgraded, table, chunks, LAST_VERSION_WITHOUT_ACCESS_FIELDS);
       int callsBefore = provider.textsEmbedded();
       provider.failing(true);
       restampAndAssertChunks(upgraded, table, chunks);
@@ -1829,7 +1831,7 @@ class VectorChunkIndexIT {
                 "chunkIndex",
                 ordinal,
                 "chunkCount",
-                2,
+                3,
                 "textToLLMContext",
                 chunkId)));
   }

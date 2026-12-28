@@ -65,6 +65,7 @@ final class ChunkSetStore {
           CHUNK_COUNT_FIELD,
           "docVersion",
           VectorDocBuilder.ACCESS_FINGERPRINT_FIELD,
+          VectorDocBuilder.DESCRIPTION_MARKUP_FINGERPRINT_FIELD,
           ContextMemoryIndex.FIELD_STATUS,
           ContextMemoryIndex.FIELD_ANCHOR_ID,
           ContextMemoryIndex.FIELD_MEMORY_SCOPE,
@@ -87,7 +88,8 @@ final class ChunkSetStore {
       String status,
       String anchorId,
       MemoryKind memoryKind,
-      String accessFingerprint) {
+      String accessFingerprint,
+      String descriptionMarkupFingerprint) {
     ChunkHeader(
         String fingerprint,
         int chunkCount,
@@ -95,7 +97,7 @@ final class ChunkSetStore {
         String status,
         String anchorId,
         MemoryKind memoryKind) {
-      this(fingerprint, chunkCount, docVersion, status, anchorId, memoryKind, null);
+      this(fingerprint, chunkCount, docVersion, status, anchorId, memoryKind, null, null);
     }
   }
 
@@ -209,7 +211,8 @@ final class ChunkSetStore {
             source.path(ContextMemoryIndex.FIELD_STATUS).asText(null),
             source.path(ContextMemoryIndex.FIELD_ANCHOR_ID).asText(null),
             MemoryKind.read(source),
-            source.path(VectorDocBuilder.ACCESS_FINGERPRINT_FIELD).asText(null))
+            source.path(VectorDocBuilder.ACCESS_FINGERPRINT_FIELD).asText(null),
+            source.path(VectorDocBuilder.DESCRIPTION_MARKUP_FINGERPRINT_FIELD).asText(null))
         : null;
   }
 

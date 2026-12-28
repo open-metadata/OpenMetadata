@@ -453,7 +453,7 @@ class OpenSearchVectorServiceTest {
       ChunkSetStore.MemoryKind kind,
       String accessFingerprint) {
     return new ChunkSetStore.ChunkHeader(
-        fingerprint, 1, docVersion, status, anchorId, kind, accessFingerprint);
+        fingerprint, 1, docVersion, status, anchorId, kind, accessFingerprint, null);
   }
 
   private static final ChunkSetStore.MemoryKind MEMORY_KIND =

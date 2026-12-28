@@ -2017,6 +2017,9 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
     if (header == null || !fingerprint.equals(header.fingerprint())) {
       refresh = ChunkRefresh.REEMBED;
     } else if (docVersionStale(header)
+        || !Objects.equals(
+            VectorDocBuilder.descriptionMarkupFingerprint(entity.getDescription()),
+            header.descriptionMarkupFingerprint())
         || memoryFilterChanged(entity, header)
         || accessMetadataChanged(entity, header)) {
       refresh = ChunkRefresh.RESTAMP;
