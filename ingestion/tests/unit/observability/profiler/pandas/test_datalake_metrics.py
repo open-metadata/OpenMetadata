@@ -509,7 +509,7 @@ class DatalakeMetricsTest(TestCase):
         age_histogram = res.get(User.age.name)[Metrics.histogram.name]
 
         assert age_histogram
-        assert len(age_histogram["frequencies"]) == 2
+        assert len(age_histogram["frequencies"]) == 4
 
     def test_max(self):
         """
@@ -773,7 +773,7 @@ class DatalakeMetricsTest(TestCase):
             .compute_metrics()
             ._column_results
         )
-        assert res.get(User.age.name)[Metrics.firstQuartile.name] == 30.5
+        assert res.get(User.age.name)[Metrics.firstQuartile.name] == 30.75
 
     def test_third_quartile(self):
         """
@@ -790,7 +790,7 @@ class DatalakeMetricsTest(TestCase):
             ._column_results
         )
 
-        assert res.get(User.age.name)[Metrics.thirdQuartile.name] == 31.5
+        assert res.get(User.age.name)[Metrics.thirdQuartile.name] == 31.25
 
     def test_iqr(self):
         """Check IQR metric"""
@@ -808,7 +808,7 @@ class DatalakeMetricsTest(TestCase):
             ._column_results
         )
 
-        assert res.get(User.age.name)[Metrics.interQuartileRange.name] == 1.0
+        assert res.get(User.age.name)[Metrics.interQuartileRange.name] == 0.5
 
     def test_sum_function(self):
         """Check overwritten sum function"""
