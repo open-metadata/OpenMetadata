@@ -31,6 +31,7 @@ from metadata.generated.schema.entity.data.table import (
     Table,
     TableType,
 )
+from metadata.generated.schema.entity.data.topic import Topic
 from metadata.generated.schema.entity.services.connections.database.snowflakeConnection import (
     SnowflakeConnection,
 )
@@ -43,6 +44,9 @@ from metadata.generated.schema.entity.services.connections.serviceConnection imp
 from metadata.generated.schema.entity.services.databaseService import DatabaseConnection
 from metadata.generated.schema.metadataIngestion.databaseServiceAutoClassificationPipeline import (
     DatabaseServiceAutoClassificationPipeline,
+)
+from metadata.generated.schema.metadataIngestion.messagingServiceAutoClassificationPipeline import (
+    MessagingServiceAutoClassificationPipeline,
 )
 from metadata.generated.schema.metadataIngestion.workflow import (
     OpenMetadataWorkflowConfig,
@@ -61,7 +65,10 @@ from metadata.profiler.metrics.system.system import (
     DEFAULT_SYSTEM_METRICS_BATCH_SIZE,
     TABLE_BATCH_WINDOW,
 )
-from metadata.profiler.source.fetcher.fetcher_strategy import DatabaseFetcherStrategy
+from metadata.profiler.source.fetcher.fetcher_strategy import (
+    DatabaseFetcherStrategy,
+    MessagingFetcherStrategy,
+)
 from metadata.profiler.source.metadata import OpenMetadataSource
 from metadata.profiler.source.profiler_source_interface import ProfilerSourceInterface
 
@@ -331,6 +338,44 @@ def _make_fetcher(source_config_overrides=None):
         status=Status(),
         progress=ManualProgress(ProgressRegistry()),
     )
+
+
+def test_topic_classification_excludes_matching_tags():
+    pipeline = MessagingServiceAutoClassificationPipeline(
+        classificationFilterPattern={"excludes": ["^PII[.]Sensitive$"]},
+        useFqnForFiltering=True,
+    )
+    config = OpenMetadataWorkflowConfig(
+        source=Source(type="kafka", serviceName="kafka", sourceConfig=SourceConfig(config=pipeline)),
+        workflowConfig=WorkflowConfig(openMetadataServerConfig=OpenMetadataConnection(hostPort="localhost:8585/api")),
+    )
+    excluded = Topic(
+        id=uuid.uuid4(),
+        name="customers",
+        fullyQualifiedName="kafka.customers",
+        partitions=1,
+        service=EntityReference(id=uuid.uuid4(), type="messagingService"),
+        messageSchema={"schemaFields": [{"name": "id", "dataType": "STRING"}]},
+        tags=[
+            TagLabel(
+                source="Classification", name="Sensitive", tagFQN="PII.Sensitive", labelType="Manual", state="Confirmed"
+            )
+        ],
+    )
+    allowed = Topic(
+        id=uuid.uuid4(),
+        name="orders",
+        fullyQualifiedName="kafka.orders",
+        partitions=1,
+        service=excluded.service,
+        messageSchema=excluded.messageSchema,
+    )
+    metadata = MagicMock()
+    metadata.list_all_entities.return_value = iter([excluded, allowed])
+    fetcher = MessagingFetcherStrategy(config, metadata, None, Status(), ManualProgress(ProgressRegistry()))
+
+    assert list(fetcher._get_topic_entities()) == [allowed]
+    assert fetcher.status.filtered == [{"kafka.customers": "Classification pattern not allowed"}]
 
 
 class TestGetDatabaseEntities:
