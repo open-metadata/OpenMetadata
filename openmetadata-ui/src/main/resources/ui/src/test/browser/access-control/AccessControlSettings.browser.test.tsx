@@ -160,6 +160,9 @@ describe('Access Control › landing', suiteTimeout(150_000), () => {
     serveAccessControl({ roles: [ROLE] });
     const auditLogCalls: URL[] = [];
     worker.use(
+      http.get('/api/v1/search/query', () =>
+        HttpResponse.json({ hits: { total: { value: 0 }, hits: [] } })
+      ),
       http.get('/api/v1/audit/logs', ({ request }) => {
         auditLogCalls.push(new URL(request.url));
 

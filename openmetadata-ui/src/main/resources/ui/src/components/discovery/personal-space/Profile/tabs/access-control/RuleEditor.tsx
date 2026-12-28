@@ -82,6 +82,17 @@ export function RuleEditor({ sets, onChange }: RuleEditorProps) {
   const types = resources.flatMap((resource) =>
     resource.name ? [resource.name] : []
   );
+  const nextName = () => {
+    let number = sets.length + 1;
+    const names = new Set(
+      sets.flatMap(({ rule, agent }) => [rule.name, agent?.name])
+    );
+    while (names.has(first.name + '-' + number)) {
+      number++;
+    }
+
+    return first.name + '-' + number;
+  };
   const selected = sets.flatMap((set) => set.rule.resources);
   const actions = [
     ...new Set<Operation>([
@@ -197,7 +208,7 @@ export function RuleEditor({ sets, onChange }: RuleEditorProps) {
               {
                 key: uniqueId('asset-set-'),
                 rule: {
-                  name: first.name + '-' + (sets.length + 1),
+                  name: nextName(),
                   operations: first.operations,
                   effect: first.effect,
                   resources: [],

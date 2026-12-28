@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { isAxiosError } from 'axios';
 import type { Rule } from '../../../../../../generated/entity/policies/policy';
 import { validateRuleCondition } from '../../../../../../rest/rolesAPIV1';
 
@@ -91,7 +92,13 @@ export async function validateConditions(rules: Rule[], original: Rule[] = []) {
     // eslint-disable-next-line openmetadata-imports/no-api-calls-in-iteration -- one expression per request
     const { status } = await validateRuleCondition(
       encodeURIComponent(condition)
-    );
+    ).catch((error: unknown) => {
+      if (isAxiosError(error) && error.response?.status === 400) {
+        return { status: 400 };
+      }
+
+      throw error;
+    });
     if (![200, 204].includes(status)) {
       return false;
     }

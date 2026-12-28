@@ -77,6 +77,8 @@ describe('policy storage', () => {
       const companion = {
         ...parent,
         name: 'agents',
+        condition:
+          "matchAnyServiceEntityType('databaseService') && (isServiceOwner())",
         operations: agentOperations(parent).reverse(),
         resources: ['ingestionPipeline'],
       };
@@ -90,6 +92,7 @@ describe('policy storage', () => {
 
       for (const change of [
         { condition: '' },
+        { condition: service.condition },
         { resources: ['ingestionPipeline', 'table'] },
         { operations: companion.operations.slice(1) },
       ]) {
@@ -114,7 +117,8 @@ describe('policy storage', () => {
 
     expect(storeRules([[added]])[1]).toMatchObject({
       resources: ['ingestionPipeline'],
-      condition: service.condition,
+      condition:
+        "matchAnyServiceEntityType('databaseService') && (isServiceOwner())",
       operations: expect.arrayContaining([
         'Create',
         'EditAll',
@@ -123,6 +127,21 @@ describe('policy storage', () => {
         'Trigger',
       ]),
     });
+  });
+
+  it('restricts companions to the selected service types and preserves quoted names', () => {
+    const updated = updateSet(
+      { rule: service },
+      {
+        resources: ['table', 'databaseService', 'dashboardService'],
+        condition: "isOwner() || matchAnyDomain('isOwner()')",
+      },
+      true
+    );
+
+    expect(updated.agent?.condition).toEqual(
+      "matchAnyServiceEntityType('databaseService', 'dashboardService') && (isServiceOwner() || matchAnyDomain('isOwner()'))"
+    );
   });
 
   it('never adds a newly registered agent type to an existing companion without an explicit selection', () => {

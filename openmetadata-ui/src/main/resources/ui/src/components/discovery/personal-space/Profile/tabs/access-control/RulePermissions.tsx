@@ -93,6 +93,9 @@ export function RulePermissions({
                     isSelected={ops.includes(broad)}
                     label={t('label.' + id)}
                     onChange={(checked) => {
+                      if (isLimited && !checked) {
+                        return;
+                      }
                       setLimited(limited.filter((key) => key !== id));
                       onChange({
                         operations: [

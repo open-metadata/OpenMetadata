@@ -23,6 +23,16 @@ class PermissionDebuggerIT {
   }
 
   @Test
+  void adminCannotDebugMissingAsset() {
+    final String target =
+        EVALUATE + "table&operation=VIEW_BASIC&resourceId=" + java.util.UUID.randomUUID();
+    final HttpResponseException failure =
+        assertThrows(
+            HttpResponseException.class, () -> RestClient.admin().get(target, JsonNode.class));
+    assertEquals(404, failure.getStatusCode());
+  }
+
+  @Test
   void acceptsOperationValueSentByThePicker() throws HttpResponseException {
     final JsonNode result =
         RestClient.admin().get(EVALUATE + "table&operation=ViewBasic", JsonNode.class);

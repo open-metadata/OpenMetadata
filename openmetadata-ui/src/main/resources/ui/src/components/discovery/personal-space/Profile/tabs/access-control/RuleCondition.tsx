@@ -139,6 +139,13 @@ export function RuleCondition({
   const { t } = useTranslation();
   const [text, setText] = useState(false);
   const [node, setNode] = useState<Condition>(() => parseCondition(value));
+  const [lastValue, setLastValue] = useState(value);
+  const [revision, setRevision] = useState(0);
+  if (value !== lastValue) {
+    setLastValue(value);
+    setNode(parseCondition(value));
+    setRevision(revision + 1);
+  }
   const [validation, setValidation] = useState<{
     expression: string;
     valid: boolean;
@@ -179,14 +186,16 @@ export function RuleCondition({
       ) : (
         <ConditionNode
           functions={functions}
+          key={revision}
           node={node}
           onChange={(next) => {
             setNode(next);
-            onChange(
+            const expression =
               typeof next !== 'string' && !next.items.length
                 ? ''
-                : printCondition(next)
-            );
+                : printCondition(next);
+            setLastValue(expression);
+            onChange(expression);
           }}
         />
       )}
