@@ -206,9 +206,9 @@ class SnowflakeTableMetricComputer(BaseTableMetricComputer):
             *self._get_col_names_and_count(),
         ]
         where_clause = [
-            func.lower(Column("TABLE_CATALOG")) == self.database.lower(),
-            func.lower(Column("TABLE_SCHEMA")) == self.schema_name.lower(),
-            func.lower(Column("TABLE_NAME")) == self.table_name.lower(),
+            Column("TABLE_CATALOG") == self.database,
+            Column("TABLE_SCHEMA") == self.schema_name,
+            Column("TABLE_NAME") == self.table_name,
         ]
         query = self._build_query(
             columns,

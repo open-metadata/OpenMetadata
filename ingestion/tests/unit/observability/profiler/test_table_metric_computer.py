@@ -37,6 +37,7 @@ from metadata.profiler.orm.functions.table_metric_computer import (
     MySQLTableMetricComputer,
     PostgresTableMetricComputer,
     SAPHanaTableMetricComputer,
+    SnowflakeTableMetricComputer,
     TeradataTableMetricComputer,
     TimescaleTableMetricComputer,
     TrinoTableMetricComputer,
@@ -465,6 +466,36 @@ class TestExasolTableMetricComputer:
 
         assert result == "fallback"
         mock_base.assert_called_once_with()
+
+
+def test_snowflake_metrics_match_exact_catalog_schema_and_table():
+    engine = create_engine("sqlite://")
+    try:
+        with Session(engine) as session:
+            computer = _build_computer(session, SnowflakeTableMetricComputer)
+            computer._database = "TestDB"
+            session.execute(text("ATTACH ':memory:' AS 'TestDB.INFORMATION_SCHEMA'"))
+            session.execute(
+                text(
+                    'CREATE TABLE "TestDB.INFORMATION_SCHEMA".TABLES '
+                    "(TABLE_CATALOG, TABLE_SCHEMA, TABLE_NAME, ROW_COUNT, BYTES, CREATED)"
+                )
+            )
+            session.execute(
+                text(
+                    'INSERT INTO "TestDB.INFORMATION_SCHEMA".TABLES VALUES '
+                    "('TESTDB', 'test_schema', 'test_table', 1, 10, '2025-01-01'), "
+                    "('TestDB', 'TEST_SCHEMA', 'test_table', 2, 20, '2025-01-02'), "
+                    "('TestDB', 'test_schema', 'TEST_TABLE', 3, 30, '2025-01-03'), "
+                    "('TestDB', 'test_schema', 'test_table', 4, 40, '2025-01-04')"
+                )
+            )
+
+            result = computer.compute()
+
+            assert (result.rowCount, result.sizeInBytes, result.createDateTime) == (4, 40, "2025-01-04")
+    finally:
+        engine.dispose()
 
 
 class TestTeradataTableMetricComputer:
