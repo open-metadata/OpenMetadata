@@ -26,6 +26,7 @@ import { FC, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SearchIndex } from '../../../../../../enums/search.enum';
 import { Operation } from '../../../../../../generated/entity/policies/accessControl/resourcePermission';
+import { useIsAiMode } from '../../../../../../hooks/useAppMode';
 import {
   evaluatePermission,
   PermissionEvaluationDebugInfo,
@@ -38,8 +39,9 @@ import {
   RESOURCE_ITEMS,
 } from './AccessControl.constants';
 import AccessControlUserPermissions from './AccessControlUserPermissions';
+import { DebuggerProps, DebuggerQuestion } from './DebuggerQuestion';
 
-const AccessControlDebuggerPanel: FC = () => {
+const UserDebugger: FC = () => {
   const { t } = useTranslation();
   const [selectedUsername, setSelectedUsername] = useState('');
   const [evaluationInfo, setEvaluationInfo] =
@@ -580,4 +582,12 @@ const AccessControlDebuggerPanel: FC = () => {
   );
 };
 
-export default AccessControlDebuggerPanel;
+export default function AccessControlDebuggerPanel({
+  resultActions,
+}: DebuggerProps) {
+  return useIsAiMode() ? (
+    <DebuggerQuestion resultActions={resultActions} />
+  ) : (
+    <UserDebugger />
+  );
+}

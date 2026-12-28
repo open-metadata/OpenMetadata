@@ -16,6 +16,7 @@ import { ReactNode, useEffect, useState } from 'react';
 import { afterEach, describe, expect, test } from 'vitest';
 import { Locator, page, userEvent } from 'vitest/browser';
 import ProfilePage from '../../../components/discovery/personal-space/Profile/ProfilePage';
+import { AI_APP_MODE } from '../../../constants/appMode.constants';
 import {
   Effect,
   Operation,
@@ -23,6 +24,7 @@ import {
 } from '../../../generated/entity/policies/policy';
 import { Role } from '../../../generated/entity/teams/role';
 import { User } from '../../../generated/entity/teams/user';
+import { useAppModeStore } from '../../../hooks/useAppMode';
 import { useSettingsHash } from '../../../hooks/useSettingsHash';
 import { openPicker } from '../entity-matrix/entityMatrix';
 import {
@@ -1218,6 +1220,24 @@ describe('Access Control › policies', suiteTimeout(150_000), () => {
 });
 
 describe('Access Control › permission debugger', suiteTimeout(150_000), () => {
+  const mountClassicDebugger = async () => {
+    useAppModeStore.getState().reset();
+    worker.use(
+      http.get('/api/v1/users/loggedInUser', () =>
+        HttpResponse.json(ADMIN_USER)
+      ),
+      http.get('/api/v1/users/name/:name', () => HttpResponse.json(ADMIN_USER))
+    );
+    await renderApp('/settings/access/permission-debugger', ADMIN_USER);
+
+    await expect
+      .element(page.getByTestId('admin-permission-debugger'))
+      .toBeVisible();
+    await expect
+      .element(page.getByTestId('debugger-question'))
+      .not.toBeInTheDocument();
+  };
+
   const debugInfo = (name: string) => ({
     user: { id: ADMIN_USER.id, type: 'user', name },
     directRoles: [],
@@ -1275,6 +1295,152 @@ describe('Access Control › permission debugger', suiteTimeout(150_000), () => 
     },
   });
 
+  test('explains the granting team for a person and rechecks the same asset for the team in AI settings', async () => {
+    useAppModeStore.setState({ currentMode: AI_APP_MODE });
+    serveAccessControl();
+    const person = member(23);
+    const team = { name: 'Growth', type: 'team' };
+    const user = { name: person.name, type: 'user' };
+    const check = {
+      resource: 'table',
+      assetFqn: 'prod.sales',
+      operation: Operation.ViewAll,
+    };
+    const grant = {
+      path: ['Organization', 'Analytics', team.name, person.name],
+      policy: 'Shared tables',
+      role: 'Analyst',
+      rule: 'View sales',
+    };
+    const analyst = { name: 'Analyst', id: ROLE.id };
+    const calls: unknown[] = [];
+    const searches = serveSearch('user', [{ ...person, entityType: 'user' }]);
+    serveSearch('team', [{ ...team, entityType: 'team' }]);
+    serveSearch('dataAsset', [
+      { entityType: check.resource, fullyQualifiedName: check.assetFqn },
+    ]);
+    worker.use(
+      http.get('/api/v1/permissions/debug/user/' + person.name, () =>
+        HttpResponse.json({
+          ...debugInfo(person.name),
+          teamPermissions: [
+            {
+              team,
+              teamHierarchy: [
+                team,
+                { name: 'Analytics' },
+                { name: 'Organization' },
+              ],
+              hierarchyLevel: 0,
+            },
+            {
+              team: { name: 'Organization' },
+              teamHierarchy: [{ name: 'Organization' }],
+              hierarchyLevel: 2,
+              rolePermissions: [{ role: analyst, policies: [] }],
+            },
+          ],
+        })
+      ),
+      http.get('/api/v1/permissions/debug/team/Growth', () =>
+        HttpResponse.json(debugInfo(team.name))
+      ),
+      http.post('/api/v1/permissions/debug/evaluate', async ({ request }) => {
+        const body = (await request.json()) as {
+          principals: { type: string }[];
+        };
+        calls.push(body);
+        const allowed = {
+          decision: 'Allow',
+          reason: 'Rule',
+          decidedBy: grant,
+          steps: [{ source: grant, effect: 'allow', matched: true }],
+        };
+        const result =
+          body.principals[0].type === 'user'
+            ? {
+                principal: user,
+                saved: allowed,
+                members: [],
+                membersChecked: 0,
+                membersTotal: 0,
+              }
+            : {
+                principal: team,
+                saved: { decision: 'Deny', reason: 'NoRule' },
+                members: [{ principal: user, saved: allowed }],
+                membersChecked: 2,
+                membersTotal: 2,
+              };
+
+        return HttpResponse.json({ results: [{ ...result, check }] });
+      })
+    );
+    const panel = page.getByTestId('admin-permission-debugger');
+    await mount('permission-debugger', panel);
+    const subject = panel.getByRole('combobox', { name: 'Team or person' });
+    await openPicker(
+      subject,
+      page.getByRole('option', { name: /PW Member 23/ })
+    );
+
+    expect(searches[0].searchParams.get('q')).toBe('*');
+
+    await userEvent.keyboard('{ArrowDown}{Enter}');
+    const action = page.getByRole('option', { name: 'View All' });
+    await openPicker(panel.getByRole('button', { name: /Action/i }), action);
+    await userEvent.click(action);
+
+    expect(calls).toHaveLength(0);
+
+    const asset = page.getByRole('option', { name: /prod.sales/ });
+    await openPicker(panel.getByRole('combobox', { name: 'Asset' }), asset);
+    await userEvent.click(asset);
+    const verdict = panel.getByTestId('debugger-verdict');
+
+    await expect
+      .element(verdict)
+      .toHaveTextContent('View sales allows this action');
+
+    const inheritance = panel.getByTestId('inheritance');
+
+    await expect
+      .element(inheritance)
+      .toHaveTextContent('Analyst → Shared tables → View sales');
+    await expect.element(inheritance).toHaveTextContent('Deciding rule');
+
+    await userEvent.click(panel.getByRole('tab', { name: 'Rules checked' }));
+
+    await expect
+      .element(panel.getByTestId('rules-checked'))
+      .toHaveTextContent(
+        'Organization → Analytics → Growth → ' +
+          person.name +
+          ' → Analyst → Shared tables'
+      );
+
+    await userEvent.fill(subject, 'Growth');
+
+    await expect.element(verdict).not.toBeInTheDocument();
+
+    await userEvent.click(page.getByRole('option', { name: /Growth/ }));
+
+    await expect
+      .element(verdict)
+      .toHaveTextContent('No rule grants this access');
+    await expect
+      .element(panel.getByTestId('debugger-members'))
+      .toHaveTextContent(person.name);
+    expect(calls).toEqual(
+      [user, team].map((principal) => ({
+        principals: [principal],
+        checks: [check],
+        includeSteps: true,
+      }))
+    );
+    expect(window.location.hash).toBe('#access-control/permission-debugger');
+  });
+
   test('picks a user before typing and distinguishes allow and deny in both themes', async () => {
     serveAccessControl();
     const person = member(17, [ROLE]);
@@ -1307,7 +1473,7 @@ describe('Access Control › permission debugger', suiteTimeout(150_000), () => 
       )
     );
     const panel = page.getByTestId('admin-permission-debugger');
-    await mount('permission-debugger', panel);
+    await mountClassicDebugger();
     await openPicker(
       panel.getByRole('combobox'),
       page.getByRole('option', { name: /PW Member 17/ })
@@ -1341,7 +1507,7 @@ describe('Access Control › permission debugger', suiteTimeout(150_000), () => 
     }
   });
 
-  test('loads a user, evaluates an operation and shows the result', async () => {
+  test('retains the classic user lookup and evaluation', async () => {
     serveAccessControl();
     // A user_search_index hit carries the user document and its entityType.
     const adminHit: User & { entityType: string } = {
@@ -1365,7 +1531,7 @@ describe('Access Control › permission debugger', suiteTimeout(150_000), () => 
       })
     );
     const debuggerPanel = page.getByTestId('admin-permission-debugger');
-    await mount('permission-debugger', debuggerPanel);
+    await mountClassicDebugger();
 
     await expect
       .element(page.getByTestId('evaluate-permission-button'))
