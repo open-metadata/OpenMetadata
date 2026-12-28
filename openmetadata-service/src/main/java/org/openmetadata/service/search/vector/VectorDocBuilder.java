@@ -64,7 +64,10 @@ public class VectorDocBuilder {
    * embedding-reuse backfill on the next Search Reindex — without forcing a re-embed (the
    * fingerprint is deliberately left untouched, see {@link #computeFingerprintForEntity}).
    */
-  public static final int CHUNK_DOC_VERSION = 9;
+  public static final int CHUNK_DOC_VERSION = 10;
+
+  /** Version 9 introduced the complete access fields. Description-only updates leave those intact. */
+  static final int MIN_RBAC_CHUNK_DOC_VERSION = 9;
 
   public static final String ACCESS_FINGERPRINT_FIELD = "accessFingerprint";
   private static final String TAGS = "tags";
@@ -414,9 +417,12 @@ public class VectorDocBuilder {
     putIfPresent(fields, "fullyQualifiedName", entity.getFullyQualifiedName());
     putIfPresent(fields, "displayName", entity.getDisplayName());
 
-    String description = removeHtml(entity.getDescription());
-    if (!description.isBlank()) {
-      fields.put("description", capText(description, MAX_CHUNK_DESCRIPTION_CHARS));
+    String description = entity.getDescription();
+    if (SearchIndexUtils.hasDescription(description)) {
+      // An image or mention can be the entire description and leave no plain text.
+      String text = removeHtml(description);
+      fields.put(
+          "description", capText(text.isBlank() ? description : text, MAX_CHUNK_DESCRIPTION_CHARS));
     }
     Set<String> fqnParts = fqnParts(entity.getFullyQualifiedName());
     if (!fqnParts.isEmpty()) {

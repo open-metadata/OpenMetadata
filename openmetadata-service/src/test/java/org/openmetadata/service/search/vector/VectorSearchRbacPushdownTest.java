@@ -340,9 +340,7 @@ class VectorSearchRbacPushdownTest {
           "Pre-docVersion chunk without id must be excluded under DENY policy");
       // Restamped v9 chunk: admitted by version guard (then filtered by RBAC must_not policyTags)
       assertTrue(
-          matchesDocVersionGuard(
-              versionGuard,
-              Map.of("docVersion", VectorDocBuilder.CHUNK_DOC_VERSION, "parentId", "table-1")),
+          matchesDocVersionGuard(versionGuard, Map.of("docVersion", 9, "parentId", "table-1")),
           "v9 chunk must pass version guard");
       // Legacy entity doc (no docVersion, has id.keyword): admitted by version guard
       assertTrue(
@@ -521,9 +519,7 @@ class VectorSearchRbacPushdownTest {
   private static void assertDocVersionGuard(JsonNode versionGuard) {
     JsonNode should = versionGuard.path("bool").path("should");
     assertEquals(2, should.size(), versionGuard.toString());
-    assertEquals(
-        VectorDocBuilder.CHUNK_DOC_VERSION,
-        should.get(0).path("range").path("docVersion").path("gte").asInt());
+    assertEquals(9, should.get(0).path("range").path("docVersion").path("gte").asInt());
     assertEquals(
         "id.keyword",
         should.get(1).path("bool").path("must").get(0).path("exists").path("field").asText());

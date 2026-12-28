@@ -7,12 +7,12 @@ import java.util.Deque;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Predicate;
-import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.schema.ColumnsEntityInterface;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.service.search.SearchFieldLimits;
+import org.openmetadata.service.search.SearchIndexUtils;
 import org.openmetadata.service.search.models.FlattenColumn;
 import org.openmetadata.service.util.FullyQualifiedName;
 
@@ -101,7 +101,7 @@ public interface ColumnIndex extends SearchIndex {
     pushColumns(pending, columns);
     while (!pending.isEmpty() && !undocumented) {
       Column col = pending.pop();
-      if (CommonUtil.nullOrEmpty(col.getDescription())) {
+      if (!SearchIndexUtils.hasDescription(col.getDescription())) {
         undocumented = true;
       } else {
         pushColumns(pending, col.getChildren());

@@ -407,19 +407,33 @@ class PopulateCommonFieldsTest {
 
   // ==================== descriptionStatus ====================
 
-  @Test
-  void preservesDescriptionsContainingVisibleText() {
-    Dashboard dashboard = dashboardWithDescription("<p>Sales metrics</p>");
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "<p>Sales metrics</p>", "<#E::user::alice|[@alice](/users/alice)>",
+        "<img src='logo.png'>", "<block-math-equation math_equation='x'></block-math-equation>",
+        "<span data-type='mention'></span>"
+      })
+  void preservesDescriptionsContainingContent(String description) {
+    Dashboard dashboard = dashboardWithDescription(description);
     Map<String, Object> doc =
         createIndex(dashboard).buildSearchIndexDoc(DocBuildContext.withUpstreamLineage(List.of()));
 
-    assertEquals("<p>Sales metrics</p>", doc.get(Entity.FIELD_DESCRIPTION));
+    assertEquals(description, doc.get(Entity.FIELD_DESCRIPTION));
     assertEquals("COMPLETE", doc.get("descriptionStatus"));
   }
 
   @ParameterizedTest
   @NullAndEmptySource
-  @ValueSource(strings = {"   ", "<p></p>", "<p>  <br/> </p>"})
+  @ValueSource(
+      strings = {
+        "   ",
+        "<p></p>",
+        "<p>  <br/> </p>",
+        "<p>&nbsp;</p>",
+        "\u00a0",
+        "<block-math-equation math_equation=''></block-math-equation>"
+      })
   void blankDescriptionClearsTheIndexedValue(String description) {
     Dashboard dashboard = dashboardWithDescription(description);
     Map<String, Object> doc =

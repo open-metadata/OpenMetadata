@@ -472,7 +472,7 @@ public class VectorSearchQueryBuilder {
       // admit only v9+ chunks or entity-index docs (which carry id.keyword and have no docVersion).
       sb.append(',').append(rbacFilterJson);
       sb.append(",{\"bool\":{\"should\":[{\"range\":{\"docVersion\":{\"gte\":")
-          .append(VectorDocBuilder.CHUNK_DOC_VERSION)
+          .append(VectorDocBuilder.MIN_RBAC_CHUNK_DOC_VERSION)
           .append(
               "}}},{\"bool\":{\"must\":[{\"exists\":{\"field\":\"id.keyword\"}}],"
                   + "\"must_not\":[{\"exists\":{\"field\":\"docVersion\"}}]}}]}}");

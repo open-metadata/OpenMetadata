@@ -6278,6 +6278,7 @@ class SearchRepositoryBehaviorTest {
     assertTrue(script.contains("ctx._source.domains = params.domains;"));
     assertEquals(1234L, params.get("updatedAt"));
     assertEquals("Updated query description", params.get(Entity.FIELD_DESCRIPTION));
+    assertEquals("COMPLETE", params.get("descriptionStatus"));
     assertEquals(List.of(follower.getId().toString()), params.get("addedFollowers"));
     assertEquals(List.of(), params.get("removedFollowers"));
     assertNotNull(params.get(Entity.FIELD_USAGE_SUMMARY));
@@ -7377,8 +7378,8 @@ class SearchRepositoryBehaviorTest {
 
   @Test
   void partialUpdateClearsAnEmptyHtmlDescription() {
-    Table table =
-        new Table().withId(UUID.randomUUID()).withName("orders").withDescription("<p></p>");
+    EntityInterface<?> table = mockEntity(Entity.TABLE, UUID.randomUUID(), "orders");
+    when(table.getDescription()).thenReturn("<p></p>");
     Map<String, Object> params = new HashMap<>();
     ChangeDescription changes =
         changeDescription(
@@ -7415,6 +7416,7 @@ class SearchRepositoryBehaviorTest {
 
     assertTrue(script.contains("ctx._source.followers.removeAll(params.removedFollowers);"));
     assertTrue(script.contains("ctx._source.description = null;"));
+    assertEquals("INCOMPLETE", params.get("descriptionStatus"));
     assertEquals(List.of(removedFollower.getId().toString()), params.get("removedFollowers"));
     assertEquals(List.of(), params.get("addedFollowers"));
   }
