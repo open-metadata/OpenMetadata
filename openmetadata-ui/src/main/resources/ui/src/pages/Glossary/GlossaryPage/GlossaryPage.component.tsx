@@ -21,8 +21,8 @@ import {
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import { compare } from 'fast-json-patch';
-import { isEmpty } from 'lodash';
-import { RefObject, useCallback, useEffect, useMemo, useState } from 'react';
+import { isEmpty, noop } from 'lodash';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { DeleteType } from '../../../components/common/DeleteWidget/DeleteWidget.interface';
@@ -42,7 +42,10 @@ import { FQN_SEPARATOR_CHAR } from '../../../constants/char.constants';
 import { PAGE_SIZE_LARGE, pagingObject } from '../../../constants/constants';
 import { LEARNING_PAGE_IDS } from '../../../constants/Learning.constants';
 import { observerOptions } from '../../../constants/Mydata.constants';
-import { useAsyncDeleteProvider } from '../../../context/AsyncDeleteProvider/AsyncDeleteProvider';
+import {
+  useAsyncDeleteProvider,
+  useOnAsyncDeleteCompleted,
+} from '../../../context/AsyncDeleteProvider/AsyncDeleteProvider';
 import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
 import { ClientErrors } from '../../../enums/Axios.enum';
 import {
@@ -89,10 +92,11 @@ const GLOSSARY_LIST_FIELDS = [
   TabSpecificField.VOTES,
   TabSpecificField.DOMAINS,
   TabSpecificField.TERM_COUNT,
+  TabSpecificField.PROPERTY_DEFINITIONS,
 ];
 
 const GlossaryPage = () => {
-  const { permissions } = usePermissionProvider();
+  const { permissions, getEntityPermissionByFqn } = usePermissionProvider();
   const { fqn: glossaryFqn } = useFqn();
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -241,6 +245,19 @@ const GlossaryPage = () => {
       fetchGlossaryList();
     }
   }, [initialised]);
+
+  // GlossaryV1 reads the same cached permission by FQN; asking here starts it with the glossary
+  // request instead of after the glossary resolves. A failure is reported there.
+  useEffect(() => {
+    if (glossaryFqn) {
+      getEntityPermissionByFqn(
+        isGlossaryActive
+          ? ResourceEntity.GLOSSARY
+          : ResourceEntity.GLOSSARY_TERM,
+        glossaryFqn
+      ).catch(noop);
+    }
+  }, [glossaryFqn, isGlossaryActive, getEntityPermissionByFqn]);
 
   useEffect(() => {
     if (paging?.after && isInView && !isMoreGlossaryLoading) {
@@ -532,6 +549,27 @@ const GlossaryPage = () => {
     [activeGlossary, setGlossaryTermDetails, refetchActiveGlossaryTerm]
   );
 
+  // Re-reads the open glossary so its term count follows a term delete.
+  const refreshRootGlossaryInList = useCallback(async () => {
+    const rootFqn = glossaryFqn ? Fqn.split(glossaryFqn)[0] : undefined;
+    if (rootFqn) {
+      updateGlossaryInList(
+        await getGlossariesByName(rootFqn, { fields: GLOSSARY_LIST_FIELDS })
+      );
+    }
+  }, [glossaryFqn, updateGlossaryInList]);
+
+  // The term delete above reads the count while the job is still queued.
+  const refreshRootGlossaryAfterAsyncDelete = useCallback(async () => {
+    try {
+      await refreshRootGlossaryInList();
+    } catch (error) {
+      showErrorToast(error as AxiosError);
+    }
+  }, [refreshRootGlossaryInList]);
+
+  useOnAsyncDeleteCompleted(refreshRootGlossaryAfterAsyncDelete);
+
   const handleGlossaryTermDelete = useCallback(
     async (id: string) => {
       try {
@@ -552,15 +590,7 @@ const GlossaryPage = () => {
           fqn = fqnArr.join(FQN_SEPARATOR_CHAR);
         }
         navigate(getGlossaryPath(fqn));
-
-        const rootFqn = glossaryFqn ? Fqn.split(glossaryFqn)[0] : undefined;
-        if (rootFqn) {
-          updateGlossaryInList(
-            await getGlossariesByName(rootFqn, {
-              fields: GLOSSARY_LIST_FIELDS,
-            })
-          );
-        }
+        await refreshRootGlossaryInList();
       } catch (err) {
         showErrorToast(
           err as AxiosError,
@@ -570,7 +600,7 @@ const GlossaryPage = () => {
         );
       }
     },
-    [glossaryFqn, activeGlossary, fetchGlossaryList, updateGlossaryInList]
+    [glossaryFqn, activeGlossary, fetchGlossaryList, refreshRootGlossaryInList]
   );
 
   const handleAssetClick = useCallback(
@@ -708,7 +738,7 @@ const GlossaryPage = () => {
               className="w-full"
               data-testid="glossary-left-panel-scroller"
               id="observer-element"
-              ref={elementRef as RefObject<HTMLDivElement>}
+              ref={elementRef}
             />
             {isMoreGlossaryLoading && <Loader />}
           </>

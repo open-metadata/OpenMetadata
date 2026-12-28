@@ -33,6 +33,7 @@ import type {
 import { getVisibleEmail } from '../../../../utils/UsersPureUtils';
 import { useApplicationsProvider } from '../../../Settings/Applications/ApplicationsProvider/ApplicationsProvider';
 import ChangePasswordRow from './components/ChangePasswordRow';
+import ChipBadgeList from './components/ChipBadgeList';
 import DefaultPersonaRow from './components/DefaultPersonaRow';
 import DomainsRow from './components/DomainsRow';
 import PersonaRow from './components/PersonaRow';
@@ -126,8 +127,9 @@ const SecuritySection = ({
 
 /**
  * Content for the `profile` nav item: a PROFILE section (photo, preferred name,
- * email) and an IDENTITY & ACCESS section (persona, default persona, domains,
- * teams, roles, inherited roles). Editing is permission-guarded per row.
+ * email) and an IDENTITY & ACCESS section (persona, inherited personas, default
+ * persona, domains, teams, roles, inherited roles). Editing is
+ * permission-guarded per row.
  */
 const ProfileDetailsPanel: React.FC<ProfileDetailsPanelProps> = ({
   userData,
@@ -240,6 +242,27 @@ const ProfileDetailsPanel: React.FC<ProfileDetailsPanelProps> = ({
             updateUserDetails={updateUserDetails}
             userData={userData}
           />
+        )}
+        {isProfileLoading ? (
+          <RowSkeleton />
+        ) : (
+          <ReadOnlyRow
+            description={copy(
+              'message.inherited-persona-description',
+              'message.inherited-persona-description-of-user'
+            )}
+            testId="inherited-personas"
+            title={t('label.inherited-entity', {
+              entity: t('label.persona-plural'),
+            })}>
+            <ChipBadgeList
+              color="gray"
+              noDataPlaceholder={t('label.no-entity', {
+                entity: t('label.persona-plural'),
+              })}
+              values={userData.inheritedPersonas ?? []}
+            />
+          </ReadOnlyRow>
         )}
         {isProfileLoading ? (
           <RowSkeleton />

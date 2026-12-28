@@ -12,71 +12,32 @@
  */
 import { Box, ButtonUtility } from '@openmetadata/ui-core-components';
 import { RefreshCw01 } from '@openmetadata/ui-core-components/icons';
-import { FC, useEffect, useRef, useState } from 'react';
+import { FC } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Health } from '../../../generated/api/data/metricObservability';
-import { useMetricObservability } from '../../../hooks/useMetricObservability';
+import { MetricHealthState } from '../../../hooks/useMetricObservabilitySummaries';
 import MetricHealthPill from '../MetricObservability/MetricHealthPill';
 
 export interface MetricListHealthProps {
   metricId: string;
+  healthState?: MetricHealthState;
 }
 
-const MetricListHealth: FC<MetricListHealthProps> = ({ metricId }) => {
+const MetricListHealth: FC<MetricListHealthProps> = ({
+  metricId,
+  healthState,
+}) => {
   const { t } = useTranslation();
-  const healthSlotRef = useRef<HTMLSpanElement>(null);
-  const [shouldLoad, setShouldLoad] = useState(
-    () =>
-      typeof window === 'undefined' ||
-      typeof window.IntersectionObserver === 'undefined'
-  );
-  const { observability, error, isPending, refetch } = useMetricObservability(
-    metricId,
-    { enabled: shouldLoad }
-  );
-
-  useEffect(() => {
-    if (shouldLoad) {
-      return;
-    }
-
-    const healthSlot = healthSlotRef.current;
-    if (!healthSlot || typeof window.IntersectionObserver === 'undefined') {
-      setShouldLoad(true);
-
-      return;
-    }
-
-    let observer: IntersectionObserver;
-
-    try {
-      observer = new window.IntersectionObserver(
-        (entries) => {
-          if (entries.some((entry) => entry.isIntersecting)) {
-            setShouldLoad(true);
-            observer.disconnect();
-          }
-        },
-        { rootMargin: '200px 0px' }
-      );
-      observer.observe(healthSlot);
-    } catch {
-      setShouldLoad(true);
-
-      return;
-    }
-
-    return () => observer.disconnect();
-  }, [shouldLoad]);
+  const isLoading = healthState?.isLoading ?? true;
+  const observability = healthState?.observability;
 
   return (
     <span
-      aria-busy={!shouldLoad || isPending}
+      aria-busy={isLoading}
       aria-label={t('label.health')}
       data-testid={`metric-health-slot-${metricId}`}
-      ref={healthSlotRef}
       role="group">
-      {error ? (
+      {healthState?.hasError ? (
         <Box align="center" gap={2}>
           <MetricHealthPill health={Health.Unknown} />
           <ButtonUtility
@@ -84,13 +45,13 @@ const MetricListHealth: FC<MetricListHealthProps> = ({ metricId }) => {
             icon={RefreshCw01}
             size="sm"
             tooltip={t('label.try-again')}
-            onClick={() => refetch()}
+            onClick={healthState.retry}
           />
         </Box>
       ) : (
         <MetricHealthPill
           health={observability?.health ?? Health.Unknown}
-          isLoading={!shouldLoad || isPending}
+          isLoading={isLoading}
           score={observability?.score}
         />
       )}

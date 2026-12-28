@@ -73,6 +73,12 @@
       "description": "Owning ontology entity. Glossaries do not own ontology definitions.",
       "$ref": "../../type/entityReference.json"
     },
+    "textAnnotations": {
+      "description": "Text annotations for multilingual RDF labels and descriptions.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"$ref": "../../type/ontologyTextAnnotation.json"}
+    },
     "iri": {
       "description": "Persisted semantic IRI. Renaming the catalog entity must preserve this identity.",
       "$ref": "../../type/ontologyIri.json"

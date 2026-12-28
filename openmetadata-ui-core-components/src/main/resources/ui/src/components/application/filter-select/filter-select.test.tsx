@@ -22,6 +22,7 @@ import {
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { FilterSelect } from './filter-select';
+import { DropdownStagedFooter } from './filter-select.shared';
 import type { FilterSelectProps } from './filter-select.types';
 
 // The test env registers no i18n backend, so resolve the keys this component
@@ -133,6 +134,29 @@ describe('FilterSelect', () => {
 
     expect(onChange).toHaveBeenCalledWith(
       expect.arrayContaining(['redshift', 'snowflake'])
+    );
+  });
+
+  it('bolds the trigger label only while its menu is open', () => {
+    const props = {
+      label: 'Service',
+      options: OPTIONS,
+      triggerVariant: 'button' as const,
+      onChange: vi.fn(),
+    };
+    const { rerender } = render(
+      <FilterSelect {...props} isOpen={false} selectedValues={[]} />
+    );
+    const text = screen.getByTestId('search-dropdown-Service');
+
+    expect(text).not.toHaveClass('tw:font-bold');
+    // The reserved bold width comes from the label itself, so the row doesn't shift on open.
+    expect(text).toHaveAttribute('data-label', 'Service');
+
+    rerender(<FilterSelect {...props} isOpen selectedValues={[]} />);
+
+    expect(screen.getByTestId('search-dropdown-Service')).toHaveClass(
+      'tw:font-bold'
     );
   });
 
@@ -908,6 +932,182 @@ describe('FilterSelect', () => {
     expect(screen.getByRole('menu')).toBeInTheDocument();
   });
 
+  it.each<[string, Partial<FilterSelectProps>]>([
+    ['chips', { triggerDisplay: 'chips', triggerVariant: 'input' }],
+    ['default', {}],
+  ])(
+    'keeps an open %s filter open when a late scroll event left its field in place',
+    (_, triggerProps) => {
+      renderFilter({
+        isOpen: undefined,
+        'data-testid': 'filter-trigger',
+        ...triggerProps,
+      });
+      fireEvent.click(screen.getByTestId('filter-trigger'));
+
+      fireEvent.scroll(document.body);
+
+      expect(screen.getByRole('menu')).toBeInTheDocument();
+    }
+  );
+
+  describe('removable chips', () => {
+    const chipLabels = () =>
+      screen.queryAllByTestId('filter-chip').map((chip) => chip.textContent);
+
+    const removeChip = (label: string) => {
+      const chip = screen
+        .getAllByTestId('filter-chip')
+        .find((element) => element.textContent === label) as HTMLElement;
+      fireEvent.click(
+        within(chip).getByRole('button', { name: 'Remove filter' })
+      );
+    };
+
+    const openFilter = () =>
+      fireEvent.click(screen.getByTestId('chips-trigger'));
+
+    const renderChipsFilter = (
+      initialProps: Partial<FilterSelectProps> = {}
+    ) => {
+      const onChange = vi.fn();
+      // Feeds each commit back, as a form does.
+      const EchoingParent = (props: Partial<FilterSelectProps>) => {
+        const [selected, setSelected] = useState(['snowflake', 'bigquery']);
+
+        return (
+          <FilterSelect
+            commitMode="staged"
+            data-testid="chips-trigger"
+            label="Service"
+            options={OPTIONS}
+            selectedValues={selected}
+            triggerDisplay="chips"
+            triggerVariant="input"
+            onChange={(values) => {
+              onChange(values);
+              setSelected(values);
+            }}
+            {...props}
+          />
+        );
+      };
+      const { rerender } = render(<EchoingParent {...initialProps} />);
+
+      return {
+        onChange,
+        rerender: (props: Partial<FilterSelectProps>) =>
+          rerender(<EchoingParent {...initialProps} {...props} />),
+      };
+    };
+
+    it('removing a chip waits for Apply and keeps the other staged picks', () => {
+      const { onChange } = renderChipsFilter();
+      openFilter();
+
+      fireEvent.click(screen.getByTestId('redshift'));
+      removeChip('Snowflake');
+
+      expect(onChange).not.toHaveBeenCalled();
+      expect(chipLabels()).toEqual(['BigQuery', 'Redshift']);
+
+      fireEvent.click(screen.getByTestId('update-btn'));
+
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenCalledWith(['bigquery', 'redshift']);
+      expect(chipLabels()).toEqual(['BigQuery', 'Redshift']);
+    });
+
+    it('cancelling brings a removed chip back', () => {
+      const { onChange } = renderChipsFilter();
+      openFilter();
+      removeChip('Snowflake');
+
+      expect(chipLabels()).toEqual(['BigQuery']);
+
+      fireEvent.click(screen.getByTestId('close-btn'));
+
+      expect(chipLabels()).toEqual(['Snowflake', 'BigQuery']);
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it('a staged pick keeps its label after a search drops it from the options', () => {
+      const { rerender } = renderChipsFilter({
+        resolveMissingLabel: (value) => `Resolved ${value}`,
+        onSearch: vi.fn(),
+      });
+      openFilter();
+      fireEvent.click(screen.getByTestId('redshift'));
+
+      rerender({ options: [OPTIONS[0], OPTIONS[1]] });
+
+      expect(chipLabels()).toEqual([
+        'Snowflake',
+        'BigQuery',
+        'Resolved redshift',
+      ]);
+    });
+
+    it('stays open when losing a chip moves its field in a scrolled dialog', () => {
+      renderChipsFilter();
+      openFilter();
+      const field = screen.getByTestId('chips-trigger')
+        .parentElement as HTMLElement;
+      vi.spyOn(field, 'getBoundingClientRect').mockImplementation(
+        () => new DOMRect(0, chipLabels().length === 1 ? 22 : 0, 256, 40)
+      );
+
+      removeChip('Snowflake');
+      fireEvent.scroll(document.body);
+
+      expect(screen.getByRole('menu')).toBeInTheDocument();
+      expect(chipLabels()).toEqual(['BigQuery']);
+    });
+
+    it('removing a chip in an open immediate filter still commits at once', () => {
+      const { onChange } = renderChipsFilter({ commitMode: 'immediate' });
+      openFilter();
+
+      removeChip('Snowflake');
+
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenCalledWith(['bigquery']);
+      expect(screen.getByRole('menu')).toBeInTheDocument();
+    });
+
+    it('removing a chip while closed commits at once, as there is no Apply', () => {
+      const { onChange } = renderChipsFilter();
+
+      removeChip('Snowflake');
+
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenCalledWith(['bigquery']);
+      expect(chipLabels()).toEqual(['BigQuery']);
+    });
+  });
+
+  it('closes an open chips filter when a scroll moves its field', () => {
+    const onOpenChange = vi.fn();
+    renderFilter({
+      isOpen: undefined,
+      'data-testid': 'chips-trigger',
+      triggerDisplay: 'chips',
+      triggerVariant: 'input',
+      onOpenChange,
+    });
+    const trigger = screen.getByTestId('chips-trigger');
+    fireEvent.click(trigger);
+    vi.spyOn(
+      trigger.parentElement as HTMLElement,
+      'getBoundingClientRect'
+    ).mockReturnValue(new DOMRect(0, -120, 256, 40));
+
+    fireEvent.scroll(document.body);
+
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(onOpenChange).toHaveBeenLastCalledWith(false);
+  });
+
   it('consumes Escape so a host drawer does not also dismiss', () => {
     const hostKeyDown = vi.fn();
     const onOpenChange = vi.fn();
@@ -1242,5 +1442,33 @@ describe('FilterSelect', () => {
 
       expect(screen.queryByText('Important datasets')).not.toBeInTheDocument();
     });
+  });
+});
+
+describe('DropdownStagedFooter', () => {
+  it('disables Apply only when isApplyDisabled is set', () => {
+    const onApply = vi.fn();
+    const { rerender } = render(
+      <DropdownStagedFooter
+        isApplyDisabled
+        count={1}
+        onApply={onApply}
+        onCancel={vi.fn()}
+        onClear={vi.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('update-btn')).toBeDisabled();
+
+    rerender(
+      <DropdownStagedFooter
+        count={1}
+        onApply={onApply}
+        onCancel={vi.fn()}
+        onClear={vi.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('update-btn')).toBeEnabled();
   });
 });

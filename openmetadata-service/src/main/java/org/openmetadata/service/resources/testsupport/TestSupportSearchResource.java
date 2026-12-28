@@ -15,6 +15,7 @@ package org.openmetadata.service.resources.testsupport;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.constraints.NotNull;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
@@ -28,6 +29,7 @@ import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
 import java.io.IOException;
 import java.util.Map;
+import java.util.UUID;
 import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.common.utils.CommonUtil;
@@ -41,10 +43,11 @@ import org.openmetadata.service.security.Authorizer;
  * cluster (where {@code :9200} isn't reachable). Auto-registered via {@link Collection}.
  *
  * <p>Exposes a fixed, typed set of read-only operations — {@code count}, {@code search},
- * {@code alias}, {@code mapping}, {@code indices}, {@code exists} — each of which builds the engine
- * request <b>server-side</b> from a validated index/alias name. There is no caller-controlled
- * request path or HTTP method, so no mutating engine operation (e.g. {@code _doc}, {@code _bulk},
- * {@code _delete_by_query}) can be reached through this resource. Every method requires admin.
+ * {@code doc}, {@code alias}, {@code mapping}, {@code indices}, {@code exists} — each of which
+ * builds the engine request <b>server-side</b> from a validated index/alias name. There is no
+ * caller-controlled request path or HTTP method, so no mutating engine operation (e.g. a {@code
+ * _doc} write, {@code _bulk}, {@code _delete_by_query}) can be reached through this resource. Every
+ * method requires admin.
  *
  * <p><b>Disabled by default.</b> This is a test-only surface, so it does not register unless {@code
  * OM_TEST_SUPPORT_SEARCH_ENABLED=true} (env var or system property) — a production deployment never
@@ -131,6 +134,20 @@ public class TestSupportSearchResource {
   public Response alias(@Context SecurityContext securityContext, @QueryParam("name") String name)
       throws IOException {
     return engineGet(securityContext, "/_alias/" + safeName(name));
+  }
+
+  @GET
+  @Path("/doc")
+  @Operation(
+      operationId = "testSupportSearchDocument",
+      summary = "A document by id, read in real time with its version metadata",
+      responses = {@ApiResponse(responseCode = "200", description = "Raw engine get response")})
+  public Response document(
+      @Context SecurityContext securityContext,
+      @QueryParam("index") String index,
+      @QueryParam("id") @NotNull UUID id)
+      throws IOException {
+    return engineGet(securityContext, "/" + safeName(index) + "/_doc/" + id);
   }
 
   @GET

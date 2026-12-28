@@ -12,6 +12,7 @@
  */
 import { Locator, Page } from '@playwright/test';
 import { SORT_ORDER } from '../../../src/enums/common.enum';
+import { migratedTo } from '../../constant/migration';
 import { DatabaseServiceClass } from '../../support/entity/service/DatabaseServiceClass';
 import { expect, test } from '../../support/fixtures/base';
 import { performAdminLogin } from '../../utils/admin';
@@ -162,34 +163,40 @@ test.describe('Ingestion agent list Name column sorting', () => {
     await afterAction();
   });
 
-  test('should sort the Name column by the name shown in the cell', async ({
-    page,
-  }) => {
-    test.slow();
+  test(
+    'should sort the Name column by the name shown in the cell',
+    migratedTo.split(
+      'src/components/Settings/Services/Ingestion/IngestionPipelineList/IngestionPipelineListSorting.browser.test.tsx',
+      // Descending is …_descending, cited from TableSorting.spec.ts.
+      'IngestionPipelineSortIT#test_listSortedByDisplayName_ascending'
+    ),
+    async ({ page }) => {
+      test.slow();
 
-    await stubIngestionSchedulerStatus(page);
+      await stubIngestionSchedulerStatus(page);
 
-    await test.step('Open the database agents list', async () => {
-      await page.goto('/settings/services/databases?tab=pipelines', {
-        waitUntil: 'domcontentloaded',
+      await test.step('Open the database agents list', async () => {
+        await page.goto('/settings/services/databases?tab=pipelines', {
+          waitUntil: 'domcontentloaded',
+        });
+        await waitForAllLoadersToDisappear(page);
+
+        await expect(page.getByTestId('pipeline-name')).not.toHaveCount(0);
       });
-      await waitForAllLoadersToDisappear(page);
 
-      await expect(page.getByTestId('pipeline-name')).not.toHaveCount(0);
-    });
+      const nameHeader = page.locator('th:has-text("Name")').first();
 
-    const nameHeader = page.locator('th:has-text("Name")').first();
+      await test.step('Sort ascending on Name', async () => {
+        await expect(nameHeader).toBeVisible();
 
-    await test.step('Sort ascending on Name', async () => {
-      await expect(nameHeader).toBeVisible();
+        await expectSortDelegatedToServer(page, nameHeader, SORT_ORDER.ASC);
+      });
 
-      await expectSortDelegatedToServer(page, nameHeader, SORT_ORDER.ASC);
-    });
-
-    await test.step('Sort descending on Name', async () => {
-      await expectSortDelegatedToServer(page, nameHeader, SORT_ORDER.DESC);
-    });
-  });
+      await test.step('Sort descending on Name', async () => {
+        await expectSortDelegatedToServer(page, nameHeader, SORT_ORDER.DESC);
+      });
+    }
+  );
 
   /**
    * A sorted cursor is a `(displayNameSort, id)` tuple that only the sorted listing can read, and
@@ -200,42 +207,47 @@ test.describe('Ingestion agent list Name column sorting', () => {
    * The filler agents guarantee a second page: the list only accepts its 15/25/50 page sizes, and
    * the tab lists every database agent, so no other spec's rows can be relied on to fill one.
    */
-  test('should keep a sorted page addressable across a reload', async ({
-    page,
-  }) => {
-    test.slow();
+  test(
+    'should keep a sorted page addressable across a reload',
+    migratedTo.split(
+      'src/components/Settings/Services/Ingestion/IngestionPipelineList/IngestionPipelineListSorting.browser.test.tsx',
+      'IngestionPipelineSortIT#test_listSortedByDisplayName_pagesWithoutGapsOrDuplicates'
+    ),
+    async ({ page }) => {
+      test.slow();
 
-    await stubIngestionSchedulerStatus(page);
+      await stubIngestionSchedulerStatus(page);
 
-    await page.goto(
-      `/settings/services/databases?tab=pipelines&pageSize=${LIST_PAGE_SIZE}`,
-      { waitUntil: 'domcontentloaded' }
-    );
-    await waitForAllLoadersToDisappear(page);
+      await page.goto(
+        `/settings/services/databases?tab=pipelines&pageSize=${LIST_PAGE_SIZE}`,
+        { waitUntil: 'domcontentloaded' }
+      );
+      await waitForAllLoadersToDisappear(page);
 
-    const sortedFirstPage = waitForSortedListing(page);
+      const sortedFirstPage = waitForSortedListing(page);
 
-    await page.locator('th:has-text("Name")').first().click();
-    await sortedFirstPage;
-    await waitForAllLoadersToDisappear(page);
+      await page.locator('th:has-text("Name")').first().click();
+      await sortedFirstPage;
+      await waitForAllLoadersToDisappear(page);
 
-    const secondPage = waitForSortedListing(page, { cursored: true });
+      const secondPage = waitForSortedListing(page, { cursored: true });
 
-    await page.getByTestId('next').click();
-    await secondPage;
-    await waitForAllLoadersToDisappear(page);
+      await page.getByTestId('next').click();
+      await secondPage;
+      await waitForAllLoadersToDisappear(page);
 
-    // Deliberately not asserting *which* agent lands here. The tab lists every database agent, so a
-    // spec running alongside this one can create a row that sorts into the cursor's gap; what the
-    // bug broke is that the page came back at all.
-    const restoredPage = waitForSortedListing(page, { cursored: true });
+      // Deliberately not asserting *which* agent lands here. The tab lists every database agent, so a
+      // spec running alongside this one can create a row that sorts into the cursor's gap; what the
+      // bug broke is that the page came back at all.
+      const restoredPage = waitForSortedListing(page, { cursored: true });
 
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await restoredPage;
-    await waitForAllLoadersToDisappear(page);
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await restoredPage;
+      await waitForAllLoadersToDisappear(page);
 
-    // Without the sort order in the URL the reload replayed a (displayNameSort, id) cursor against
-    // the name-ordered listing, which matches no row: an empty table under a "page 2" paginator.
-    await expect(page.getByTestId('pipeline-name')).not.toHaveCount(0);
-  });
+      // Without the sort order in the URL the reload replayed a (displayNameSort, id) cursor against
+      // the name-ordered listing, which matches no row: an empty table under a "page 2" paginator.
+      await expect(page.getByTestId('pipeline-name')).not.toHaveCount(0);
+    }
+  );
 });

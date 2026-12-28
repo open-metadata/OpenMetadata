@@ -15,11 +15,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.benmanes.caffeine.cache.Ticker;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
@@ -67,6 +69,7 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
  */
 class PolicyPushdownSoundnessTest {
   private static final ObjectMapper MAPPER = new ObjectMapper();
+  private int leafPlans;
   private static final UUID CALLER_ID = UUID.fromString("00000000-0000-0000-0000-000000000001");
   private static final UUID COLLEAGUE_ID = UUID.fromString("00000000-0000-0000-0000-000000000002");
   private static final UUID ADMIN_USER_ID = UUID.fromString("00000000-0000-0000-0000-000000000003");
@@ -257,16 +260,105 @@ class PolicyPushdownSoundnessTest {
   @ParameterizedTest
   @ValueSource(ints = {1100, 2000, 2001})
   void expandsTeamsAndMembersUpToTheInclusiveLimit(int size) {
-    UUID root = new UUID(0, 0);
     List<UUID> teams = IntStream.range(0, size).mapToObj(i -> new UUID(0, i)).toList();
     List<UUID> users = IntStream.range(0, size).mapToObj(i -> new UUID(1, i)).toList();
+    UUID root = teams.getFirst();
+    withSnapshotOf(
+        teams,
+        users,
+        new AtomicInteger(),
+        snapshot -> {
+          boolean complete = size <= 2000;
+          assertEquals(
+              complete ? new TeamSubtree(Set.copyOf(teams), true) : TeamSubtree.tooLarge(),
+              snapshot.subtreeOf(root));
+          assertEquals(
+              complete ? new TeamMembers(Set.copyOf(users), true) : TeamMembers.unexpanded(),
+              snapshot.membersOf(Set.of(root)));
+          assertEquals(
+              complete
+                  ? new TeamMembers(Set.copyOf(users), true)
+                  : TeamMembers.digestOnly(Set.copyOf(users)),
+              snapshot.withMemberDigests().membersOf(Set.of(root)));
+        });
+  }
+
+  /**
+   * A version 2 graph read loads the digest of a team set too large to list; a team set that can
+   * be listed is loaded once, whichever engine asks first.
+   */
+  @Test
+  void onlyAVersionTwoGraphReadLoadsTheDigestOfATeamSetTooLargeToList() {
+    UUID root = new UUID(0, 0);
+    List<UUID> large =
+        IntStream.range(0, TeamPolicySnapshot.MAX_SUBTREE_USERS + 1)
+            .mapToObj(i -> new UUID(1, i))
+            .toList();
+    AtomicInteger largeLoads = new AtomicInteger();
+    withSnapshotOf(
+        List.of(root),
+        large,
+        largeLoads,
+        snapshot -> {
+          snapshot.membersOf(Set.of(root));
+          assertEquals(0, largeLoads.get());
+          assertEquals(
+              TeamMembers.digestOnly(Set.copyOf(large)),
+              snapshot.withMemberDigests().membersOf(Set.of(root)));
+          assertEquals(1, largeLoads.get());
+        });
+
+    List<UUID> listable =
+        IntStream.range(0, TeamPolicySnapshot.MAX_SUBTREE_USERS)
+            .mapToObj(i -> new UUID(1, i))
+            .toList();
+    AtomicInteger listableLoads = new AtomicInteger();
+    withSnapshotOf(
+        List.of(root),
+        listable,
+        listableLoads,
+        snapshot -> {
+          snapshot.membersOf(Set.of(root));
+          snapshot.withMemberDigests().membersOf(Set.of(root));
+          assertEquals(1, listableLoads.get());
+        });
+  }
+
+  /**
+   * Search and a version 1 Fuseki cannot use the digest of a team set too large to list, so they
+   * load none of its users (ADR:2026-12-14-graph-reads-refer-to-large-teams-by-id).
+   */
+  @Test
+  void aTeamSetTooLargeToListLoadsNoUserForSearchOrVersionOne() {
+    int size = TeamPolicySnapshot.MAX_SUBTREE_USERS + 1;
+    List<UUID> users = IntStream.range(0, size).mapToObj(i -> new UUID(1, i)).toList();
+    UUID root = new UUID(0, 0);
+    AtomicInteger userLoads = new AtomicInteger();
+    withSnapshotOf(
+        List.of(root),
+        users,
+        userLoads,
+        snapshot -> assertEquals(TeamMembers.unexpanded(), snapshot.membersOf(Set.of(root))));
+    assertEquals(0, userLoads.get());
+  }
+
+  /**
+   * Runs {@code check} against a snapshot whose first team has the others as sub-teams and {@code
+   * users} as members; {@code userLoads} counts the user reference loads.
+   */
+  private static void withSnapshotOf(
+      List<UUID> teams,
+      List<UUID> users,
+      AtomicInteger userLoads,
+      Consumer<TeamPolicySnapshot> check) {
+    UUID root = teams.getFirst();
     CollectionDAO database = mock(CollectionDAO.class);
     EntityRelationshipDAO relationships = mock(EntityRelationshipDAO.class);
     when(database.relationshipDAO()).thenReturn(relationships);
     List<String> rootId = List.of(root.toString());
     when(relationships.findToBatch(
             rootId, Relationship.PARENT_OF.ordinal(), Entity.TEAM, Entity.TEAM))
-        .thenReturn(relationshipTargets(teams.subList(1, size)));
+        .thenReturn(relationshipTargets(teams.subList(1, teams.size())));
     when(relationships.findToBatch(rootId, Relationship.HAS.ordinal(), Entity.TEAM, Entity.USER))
         .thenReturn(relationshipTargets(users));
 
@@ -281,20 +373,17 @@ class PolicyPushdownSoundnessTest {
       entities
           .when(() -> Entity.getEntityReferencesByIds(anyString(), any(), eq(Include.ALL)))
           .thenAnswer(
-              call ->
-                  call.<List<UUID>>getArgument(1).stream()
-                      .map(id -> new EntityReference().withId(id))
-                      .toList());
+              call -> {
+                if (Entity.USER.equals(call.getArgument(0))) {
+                  userLoads.incrementAndGet();
+                }
+                return call.<List<UUID>>getArgument(1).stream()
+                    .map(id -> new EntityReference().withId(id))
+                    .toList();
+              });
 
       TeamPolicySnapshot.seedForTest(List.of());
-      TeamPolicySnapshot snapshot = TeamPolicySnapshot.current();
-      boolean complete = size <= 2000;
-      assertEquals(
-          complete ? new TeamSubtree(Set.copyOf(teams), true) : TeamSubtree.tooLarge(),
-          snapshot.subtreeOf(root));
-      assertEquals(
-          complete ? new TeamMembers(Set.copyOf(users), true) : TeamMembers.unexpanded(),
-          snapshot.membersOf(Set.of(root)));
+      check.accept(TeamPolicySnapshot.current());
     }
   }
 
@@ -312,7 +401,7 @@ class PolicyPushdownSoundnessTest {
     allExpressions.addAll(compounds);
 
     int checkedPairs = 0;
-    for (boolean completeMembers : List.of(true, false)) {
+    for (MemberState completeMembers : MemberState.values()) {
       TeamTree tree = teamTree(completeMembers);
       for (boolean includeRiskOwningDeny : List.of(false, true)) {
         List<TeamDenies> owningDenies =
@@ -356,6 +445,7 @@ class PolicyPushdownSoundnessTest {
     }
     assertTrue(
         checkedPairs > 1500, "Expected extensive exhaustive matrix coverage: " + checkedPairs);
+    assertTrue(leafPlans > 50, "Expected the matrix to send OWNER_IN_TEAM: " + leafPlans);
   }
 
   @Test
@@ -684,7 +774,7 @@ class PolicyPushdownSoundnessTest {
 
   @Test
   void organizationAndTruncatedOwningTeamDeniesRemainSoundAcrossAllEntities() throws Exception {
-    TeamTree tree = teamTree(true);
+    TeamTree tree = teamTree(MemberState.COMPLETE);
     List<PolicyRules> allowAll =
         List.of(new PolicyRules(Entity.TEAM, "Department", List.of(allow(null))));
     // Organization owning-team deny (allTeams=true): denies every team-owned entity, keeps
@@ -729,6 +819,12 @@ class PolicyPushdownSoundnessTest {
     PushdownPlan<String> fusekiUpper = fuseki.render(predicate, Bound.UPPER_BOUND);
     JsonNode fusekiLowerAst = MAPPER.readTree(fusekiLower.query());
     JsonNode fusekiUpperAst = MAPPER.readTree(fusekiUpper.query());
+    PushdownPlan<String> byIdLower =
+        FusekiPolicyAstRenderer.withOwnerInTeam().render(predicate, Bound.LOWER_BOUND);
+    JsonNode byIdLowerAst = MAPPER.readTree(byIdLower.query());
+    if (byIdLower.query().contains("\"OWNER_IN_TEAM\"")) {
+      leafPlans++;
+    }
 
     SearchPolicyPushdown search = new SearchPolicyPushdown(new OpenSearchQueryBuilderFactory());
     PushdownPlan<OMQueryBuilder> searchLower = search.render(predicate, Bound.LOWER_BOUND);
@@ -758,6 +854,19 @@ class PolicyPushdownSoundnessTest {
       if (fusekiLower.exact()) {
         assertEquals(
             expected, fLower, "Exact Fuseki mismatch on " + entity.name() + " under " + label);
+      }
+      for (GraphMembers graph : GraphMembers.values()) {
+        if (evalFuseki(byIdLowerAst, entity, false, graph)) {
+          assertTrue(
+              expected,
+              "Fuseki v2 LOWER_BOUND leaked " + entity.name() + " under " + label + " " + graph);
+        }
+      }
+      if (byIdLower.exact()) {
+        assertEquals(
+            expected,
+            evalFuseki(byIdLowerAst, entity, false, GraphMembers.STALE),
+            "Exact Fuseki v2 mismatch on " + entity.name() + " under " + label);
       }
       if (searchLower.exact()) {
         assertEquals(
@@ -846,17 +955,67 @@ class PolicyPushdownSoundnessTest {
   }
 
   private static boolean evalFuseki(JsonNode node, TestEntity entity) {
+    return evalFuseki(node, entity, false, GraphMembers.MATCHING);
+  }
+
+  /** {@code negated} is true under an odd number of NOTs, which Fuseki counts for the leaf. */
+  private static boolean evalFuseki(
+      JsonNode node, TestEntity entity, boolean negated, GraphMembers graph) {
     String op = node.get("op").asText();
     return switch (op) {
       case "TRUE" -> true;
       case "FALSE" -> false;
-      case "NOT" -> !evalFuseki(node.get("child"), entity);
-      case "AND" -> allChildren(node.get("children"), child -> evalFuseki(child, entity));
-      case "OR" -> anyChild(node.get("children"), child -> evalFuseki(child, entity));
+      case "NOT" -> !evalFuseki(node.get("child"), entity, !negated, graph);
+      case "AND" -> allChildren(
+          node.get("children"), child -> evalFuseki(child, entity, negated, graph));
+      case "OR" -> anyChild(
+          node.get("children"), child -> evalFuseki(child, entity, negated, graph));
       case "ATTR" -> evalFusekiAttr(
           node.get("family").asText(), node.get("value").asText(), entity);
+      case "OWNER_IN_TEAM" -> evalOwnerInTeam(node, entity, negated, graph);
       default -> throw new IllegalStateException("Unexpected Fuseki op: " + op);
     };
+  }
+
+  /**
+   * Fuseki's {@code AuthIndex}: the graph's members count only when they digest to the members
+   * OpenMetadata sent; otherwise the teams' own rows, or under a NOT every owned row.
+   */
+  private static boolean evalOwnerInTeam(
+      JsonNode leaf, TestEntity entity, boolean negated, GraphMembers graph) {
+    Set<UUID> teams = new HashSet<>();
+    leaf.get("teams").forEach(team -> teams.add(UUID.fromString(team.asText())));
+    boolean matches = MembershipDigest.of(graph.members).equals(leaf.get("members").asText());
+    boolean result;
+    if (matches) {
+      Set<UUID> owners = new HashSet<>(teams);
+      owners.addAll(graph.members);
+      result = entity.ownerIds().stream().anyMatch(owners::contains);
+    } else if (negated) {
+      result = !entity.ownerIds().isEmpty();
+    } else {
+      result = entity.ownerIds().stream().anyMatch(teams::contains);
+    }
+    return result;
+  }
+
+  /** The members OpenMetadata read from its database, as the team tree reports them. */
+  private enum MemberState {
+    COMPLETE,
+    DIGEST_ONLY,
+    UNEXPANDED
+  }
+
+  /** Fuseki's graph members of the team: in step with the database, or still holding a leaver. */
+  private enum GraphMembers {
+    MATCHING(DEPT_MEMBERS),
+    STALE(Set.of(CALLER_ID, COLLEAGUE_ID, REGULAR_USER_ID));
+
+    private final Set<UUID> members;
+
+    GraphMembers(Set<UUID> members) {
+      this.members = members;
+    }
   }
 
   private static boolean evalFusekiAttr(String family, String value, TestEntity entity) {
@@ -994,7 +1153,7 @@ class PolicyPushdownSoundnessTest {
             .withCondition(condition));
   }
 
-  private static TeamTree teamTree(boolean completeMembers) {
+  private static TeamTree teamTree(MemberState completeMembers) {
     return new TeamTree() {
       @Override
       public TeamSubtree subtreeOf(String teamName) {
@@ -1020,7 +1179,11 @@ class PolicyPushdownSoundnessTest {
 
       @Override
       public TeamMembers membersOf(Set<UUID> teamIds) {
-        return completeMembers ? new TeamMembers(DEPT_MEMBERS, true) : TeamMembers.unexpanded();
+        return switch (completeMembers) {
+          case COMPLETE -> new TeamMembers(DEPT_MEMBERS, true);
+          case DIGEST_ONLY -> TeamMembers.digestOnly(DEPT_MEMBERS);
+          case UNEXPANDED -> TeamMembers.unexpanded();
+        };
       }
     };
   }

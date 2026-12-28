@@ -67,6 +67,11 @@ export const TASK_TYPE_BADGE: Record<
     color: 'orange',
     icon: 'tier',
   },
+  [TaskType.StatusUpdate]: {
+    labelKey: 'label.status',
+    color: 'gray',
+    icon: 'deprecation',
+  },
   [TaskType.DomainUpdate]: {
     labelKey: 'label.domain',
     color: 'indigo',
@@ -105,6 +110,11 @@ export const TASK_TYPE_BADGE: Record<
   [TaskType.MetadataCompletion]: {
     labelKey: 'label.missing-metadata',
     color: 'warning',
+    icon: 'description',
+  },
+  [TaskType.ContextHealthFix]: {
+    labelKey: 'label.context-health-fix',
+    color: 'success',
     icon: 'description',
   },
   [TaskType.RecognizerFeedbackApproval]: {

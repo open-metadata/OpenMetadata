@@ -86,8 +86,6 @@ export type ServiceLabel =
 
 interface ServiceConfig extends PageConfig {
   label: ServiceLabel;
-  /** FollowSupportedServices in the spec. */
-  followable?: boolean;
   /** CertificationSupportedServices in the spec. */
   certifiable?: boolean;
   /** The children tab's search placeholder (services only). */
@@ -149,19 +147,11 @@ const SERVICES: ServiceConfig[] = [
     searchPlaceholder: 'Search for Collections',
     settingsRoute: 'apiServices',
   }),
-  {
-    ...serviceConfig(
-      'DatabaseService',
-      'databaseServices',
-      makeDatabaseService,
-      {
-        children: ['databases'],
-        searchPlaceholder: 'Search for Databases',
-        settingsRoute: 'databases',
-      }
-    ),
-    followable: true,
-  },
+  serviceConfig('DatabaseService', 'databaseServices', makeDatabaseService, {
+    children: ['databases'],
+    searchPlaceholder: 'Search for Databases',
+    settingsRoute: 'databases',
+  }),
   serviceConfig('DashboardService', 'dashboardServices', makeDashboardService, {
     children: ['dashboards', 'dashboard/datamodels'],
     searchPlaceholder: 'Search for Dashboards',
@@ -199,7 +189,6 @@ const SERVICES: ServiceConfig[] = [
   }),
   {
     label: 'Database',
-    followable: true,
     certifiable: true,
     url: `/database/${makeDatabase().fullyQualifiedName}`,
     endpoint: 'databases',
@@ -216,7 +205,6 @@ const SERVICES: ServiceConfig[] = [
   },
   {
     label: 'DatabaseSchema',
-    followable: true,
     certifiable: true,
     url: `/databaseSchema/${makeDatabaseSchema().fullyQualifiedName}`,
     endpoint: 'databaseSchemas',
@@ -303,9 +291,8 @@ export const describeServiceEntityFlows = (label: ServiceLabel) => {
       expect(server().patches).toHaveLength(4);
     });
 
-    test.runIf(config.followable)('follow, then un-follow', () =>
-      followThenUnfollow(server(), ADMIN.user.id)
-    );
+    test('follow, then un-follow', () =>
+      followThenUnfollow(server(), ADMIN.user.id));
 
     test('announcement: create, edit, delete', () =>
       announcementLifecycle(entity, serveAnnouncements()));

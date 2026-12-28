@@ -617,6 +617,7 @@ export enum DatabaseServiceType {
     SapBw4Hana = "SapBw4Hana",
     SapERP = "SapErp",
     SapHana = "SapHana",
+    SapS4HanaApplication = "SapS4HanaApplication",
     SapSuccessFactors = "SapSuccessFactors",
     ServiceNow = "ServiceNow",
     SingleStore = "SingleStore",

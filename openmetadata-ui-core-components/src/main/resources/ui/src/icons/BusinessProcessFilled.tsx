@@ -37,22 +37,34 @@ export const BusinessProcessFilled: FC<Props> = ({
       stroke="currentColor"
       strokeWidth={1.3}
     />
-    <path
-      d="M15.405 5.246H4.595A2.595 2.595 0 0 0 2 7.841v6.919a2.595 2.595 0 0 0 2.595 2.594h10.81A2.595 2.595 0 0 0 18 14.76V7.84a2.595 2.595 0 0 0-2.595-2.594"
-      fill="currentColor"
-      stroke="currentColor"
-      strokeWidth={1.3}
-    />
-    <path
-      d="M7.622 9.133a1.297 1.297 0 1 1-2.595 0 1.297 1.297 0 0 1 2.595 0m5.232 3.031h1.21c.383 0 .693.31.693.692v1.21c0 .383-.31.693-.692.693h-1.211a.69.69 0 0 1-.692-.692v-1.211c0-.382.31-.692.692-.692"
-      stroke="#fff"
-      strokeWidth={1.3}
-    />
-    <path
-      d="M7.621 9.137h3.308c.639 0 1.25.182 1.702.506.45.325.704.765.704 1.223v1.298"
-      stroke="#fff"
-      strokeWidth={1.3}
-    />
+    <mask
+      height={14}
+      id="business-process-filled_a"
+      mask-type="luminance"
+      maskUnits="userSpaceOnUse"
+      width={18}
+      x={1}
+      y={4}>
+      <path d="M1 4h18v14H1z" fill="#fff" />
+      <path
+        d="M7.622 9.133a1.297 1.297 0 1 1-2.595 0 1.297 1.297 0 0 1 2.595 0m5.232 3.031h1.21c.383 0 .693.31.693.692v1.21c0 .383-.31.693-.692.693h-1.211a.69.69 0 0 1-.692-.692v-1.211c0-.382.31-.692.692-.692"
+        stroke="#000"
+        strokeWidth={1.3}
+      />
+      <path
+        d="M7.621 9.137h3.308c.639 0 1.25.182 1.702.506.45.325.704.765.704 1.223v1.298"
+        stroke="#000"
+        strokeWidth={1.3}
+      />
+    </mask>
+    <g mask="url(#business-process-filled_a)">
+      <path
+        d="M15.405 5.246H4.595A2.595 2.595 0 0 0 2 7.841v6.919a2.595 2.595 0 0 0 2.595 2.594h10.81A2.595 2.595 0 0 0 18 14.76V7.84a2.595 2.595 0 0 0-2.595-2.594"
+        fill="currentColor"
+        stroke="currentColor"
+        strokeWidth={1.3}
+      />
+    </g>
   </svg>
 );
 BusinessProcessFilled.displayName = 'BusinessProcessFilled';

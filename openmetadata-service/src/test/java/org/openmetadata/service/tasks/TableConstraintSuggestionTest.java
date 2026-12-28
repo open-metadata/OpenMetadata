@@ -65,6 +65,7 @@ import org.openmetadata.service.governance.approval.ApprovalDecisionService;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.TableRepository;
 import org.openmetadata.service.jdbi3.TaskFormSchemaRepository;
+import org.openmetadata.service.jdbi3.TaskRepository;
 
 class TableConstraintSuggestionTest {
   private static final String ORDERS = "svc.db.schema.orders";
@@ -85,6 +86,9 @@ class TableConstraintSuggestionTest {
     entity
         .when(() -> Entity.getEntityRepository(Entity.TASK_FORM_SCHEMA))
         .thenAnswer(i -> formRepository);
+    // A resolution re-reads its task as committed; none is stored, so the request's copy stands.
+    TaskRepository taskRepository = mock(TaskRepository.class);
+    entity.when(() -> Entity.getEntityRepository(Entity.TASK)).thenAnswer(i -> taskRepository);
     entity
         .when(() -> Entity.getEntity(any(EntityReference.class), anyString(), any(Include.class)))
         .thenAnswer(invocation -> orders);

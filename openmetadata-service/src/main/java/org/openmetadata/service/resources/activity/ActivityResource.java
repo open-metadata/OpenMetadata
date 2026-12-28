@@ -103,8 +103,8 @@ public class ActivityResource {
           + " days ago.";
   private static final String END_TS_DESCRIPTION =
       "Exclusive upper bound in epoch millis: only events strictly older are returned. To load "
-          + "the next older page, pass the oldest returned event's timestamp + 1 and skip the ids "
-          + "already shown.";
+          + "the next older page, pass the previous page's `paging.after` and skip the ids already "
+          + "shown; the last page has no `paging.after`.";
 
   private final ActivityStreamRepository activityStreamRepository;
   private final ConversationRepository conversationRepository;
@@ -137,7 +137,9 @@ public class ActivityResource {
             .filter(event -> event.getEntity() != null)
             .filter(event -> viewable.contains(event.getEntity().getId()))
             .toList();
-    return new ResultList<>(visible, null, null, visible.size());
+    ResultList<ActivityEvent> page = new ResultList<>(visible, null, null, visible.size());
+    page.getPaging().setAfter(feed.getPaging().getAfter());
+    return page;
   }
 
   /**
@@ -159,7 +161,8 @@ public class ActivityResource {
    * may point at a column or field, and its documented contract is to return an empty list for a
    * link that matches nothing. A link that resolves to no entity has no permissions to honour —
    * it can only match events about entities that no longer exist — so skip the check rather than
-   * turn an unknown link into a 404.
+   * turn an unknown link into a 404. A table column written in dot notation under an existing
+   * table is a malformed link, not an unknown one, so it gets a 400 naming the column link to use.
    */
   private void authorizeEntityLinkView(SecurityContext securityContext, String entityLink) {
     EntityReference target;

@@ -298,21 +298,7 @@ class OntologyReleaseProjectionTest {
   @ParameterizedTest
   @EnumSource(OntologyAxiomType.class)
   void everyAxiomKindReimportsWithoutDuplicateOperations(OntologyAxiomType kind) {
-    final OntologyAxiom value = axiom("meaning").withAxiomType(kind);
-    switch (kind) {
-      case OBJECT_PROPERTY_ASSERTION -> value
-          .withExpressions(List.of())
-          .withPropertyIri(URI.create(EX + "knows"))
-          .withTargetIri(URI.create(EX + "person"));
-      case DATA_PROPERTY_ASSERTION -> value
-          .withExpressions(List.of())
-          .withPropertyIri(URI.create(EX + "age"))
-          .withLiteral(
-              new OntologyLiteral()
-                  .withValue("7")
-                  .withDatatypeIri(URI.create(XSD.integer.getURI())));
-      default -> {}
-    }
+    final OntologyAxiom value = exampleAxiom(kind);
     assertNativeReimportIsNoOp(bundle(List.of(value)), RdfSerializationFormat.N_TRIPLES);
   }
 
@@ -808,21 +794,7 @@ class OntologyReleaseProjectionTest {
   @ParameterizedTest
   @EnumSource(OntologyAxiomType.class)
   void everyAxiomKindRetainsItsLogicalMeaningAndProvenance(OntologyAxiomType kind) {
-    var axiom = axiom("meaning").withAxiomType(kind);
-    switch (kind) {
-      case OBJECT_PROPERTY_ASSERTION -> axiom
-          .withExpressions(List.of())
-          .withPropertyIri(URI.create(EX + "knows"))
-          .withTargetIri(URI.create(EX + "person"));
-      case DATA_PROPERTY_ASSERTION -> axiom
-          .withExpressions(List.of())
-          .withPropertyIri(URI.create(EX + "age"))
-          .withLiteral(
-              new OntologyLiteral()
-                  .withValue("7")
-                  .withDatatypeIri(URI.create(XSD.integer.getURI())));
-      default -> {}
-    }
+    var axiom = exampleAxiom(kind);
     Model model = projection(axiom);
     try {
       var parsed = OwlApiProjection.parse(model);
@@ -1036,6 +1008,29 @@ class OntologyReleaseProjectionTest {
         .withIri(URI.create(EX + name))
         .withOntology(ROOT.getEntityReference())
         .withKind(OntologyPropertyKind.OBJECT);
+  }
+
+  private static OntologyAxiom exampleAxiom(OntologyAxiomType kind) {
+    final OntologyAxiom value = axiom("meaning").withAxiomType(kind);
+    switch (kind) {
+      case OBJECT_PROPERTY_ASSERTION -> value
+          .withExpressions(List.of())
+          .withPropertyIri(URI.create(EX + "knows"))
+          .withTargetIri(URI.create(EX + "person"));
+      case DATA_PROPERTY_ASSERTION -> value
+          .withExpressions(List.of())
+          .withPropertyIri(URI.create(EX + "age"))
+          .withLiteral(
+              new OntologyLiteral()
+                  .withValue("7")
+                  .withDatatypeIri(URI.create(XSD.integer.getURI())));
+      case OWL_AXIOM -> value
+          .withExpressions(List.of())
+          .withFunctionalSyntax(
+              "DifferentIndividuals(<" + EX + "Customer> <" + EX + "Party> <" + EX + "Vendor>)");
+      case SUBCLASS_OF, EQUIVALENT_CLASS, DISJOINT_WITH, CLASS_ASSERTION -> {}
+    }
+    return value;
   }
 
   private static OntologyAxiom axiom(String name) {

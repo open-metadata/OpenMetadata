@@ -28,6 +28,8 @@ public class ResourceRegistry {
       ENTITY_FIELD_TO_VIEW_OPERATION_MAP = new ConcurrentHashMap<>();
   protected static final Map<String, Map<String, MetadataOperation>>
       ENTITY_FIELD_TO_EDIT_OPERATION_MAP = new ConcurrentHashMap<>();
+  private static final Map<String, Set<String>> ENTITY_FIELDS_AUTHORIZED_BY_CHANGE =
+      new ConcurrentHashMap<>();
 
   // Operations common to all the entities
   protected static final List<MetadataOperation> COMMON_OPERATIONS =
@@ -74,16 +76,31 @@ public class ResourceRegistry {
       String resourceName,
       List<MetadataOperation> entitySpecificOperations,
       Set<String> entityFields) {
-    // If resourceName already exists, then no need to add the resource again
-    if (RESOURCE_DESCRIPTORS.stream().anyMatch(d -> d.getName().equals(resourceName))) {
-      return;
+    register(resourceName, getOperations(entitySpecificOperations, new ArrayList<>(entityFields)));
+  }
+
+  /**
+   * Registers a resource that is not an entity, such as the audit log. It supports exactly the given
+   * operations, without the {@link #COMMON_OPERATIONS} that only make sense for stored entities.
+   */
+  public static void addNonEntityResource(String resourceName, List<MetadataOperation> operations) {
+    register(resourceName, new ArrayList<>(new TreeSet<>(operations)));
+  }
+
+  /**
+   * Marks a registered resource as internal, so the policy editor does not offer it for new rules.
+   * Policies that name it are still accepted and enforced.
+   */
+  public static void markInternal(String resourceName) {
+    getResourceDescriptor(resourceName).setInternal(true);
+  }
+
+  private static void register(String resourceName, List<MetadataOperation> operations) {
+    if (RESOURCE_DESCRIPTORS.stream().noneMatch(d -> d.getName().equals(resourceName))) {
+      RESOURCE_DESCRIPTORS.add(
+          new ResourceDescriptor().withName(resourceName).withOperations(operations));
+      RESOURCE_DESCRIPTORS.sort(Comparator.comparing(ResourceDescriptor::getName));
     }
-    ResourceDescriptor resourceDescriptor =
-        new ResourceDescriptor()
-            .withName(resourceName)
-            .withOperations(getOperations(entitySpecificOperations, new ArrayList<>(entityFields)));
-    RESOURCE_DESCRIPTORS.sort(Comparator.comparing(ResourceDescriptor::getName));
-    RESOURCE_DESCRIPTORS.add(resourceDescriptor);
   }
 
   private static List<MetadataOperation> getOperations(
@@ -182,6 +199,23 @@ public class ResourceRegistry {
     ENTITY_FIELD_TO_EDIT_OPERATION_MAP
         .computeIfAbsent(entityType, k -> new ConcurrentHashMap<>())
         .put(field, operation);
+  }
+
+  /**
+   * Registers a field of an entity type whose edits are authorized by what they change, not by the
+   * field they name: one location of it can need different operations, so the type's repository
+   * derives them from the stored and the patched entity when the patch is applied.
+   */
+  public static void authorizeFieldByChange(String entityType, String field) {
+    ENTITY_FIELDS_AUTHORIZED_BY_CHANGE
+        .computeIfAbsent(entityType, k -> ConcurrentHashMap.newKeySet())
+        .add(field);
+  }
+
+  public static Set<String> fieldsAuthorizedByChange(String entityType) {
+    Set<String> fields =
+        entityType == null ? null : ENTITY_FIELDS_AUTHORIZED_BY_CHANGE.get(entityType);
+    return fields == null ? Set.of() : Collections.unmodifiableSet(fields);
   }
 
   /** Given an edit operation get the corresponding entity field */

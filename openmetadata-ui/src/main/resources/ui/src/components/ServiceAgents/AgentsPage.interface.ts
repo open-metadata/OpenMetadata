@@ -48,6 +48,7 @@ export interface Agent {
   id: string;
   fqn: string;
   pipelineType: PipelineType;
+  isDatabaseAutoClassification?: boolean;
   name: string;
   type: string;
   unit: string;
@@ -56,6 +57,7 @@ export interface Agent {
   pct: number;
   eta: number | null;
   assets: number;
+  restored?: number;
   target: number;
   errors: number;
   warnings: number;
@@ -75,6 +77,13 @@ export interface Agent {
    */
   lastRunAt?: number;
   enabled?: boolean;
+  /**
+   * False when the saved configuration has never reached the pipeline service.
+   * Unset on platforms other than Airflow, which can run an agent without a deploy.
+   */
+  deployed?: boolean;
+  /** True when the service connection sets filters this agent holds differently. */
+  filtersDifferFromConnection?: boolean;
 }
 
 export interface AgentsState {

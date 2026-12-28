@@ -3,13 +3,16 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
+import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
-import org.jdbi.v3.core.Jdbi;
+import java.util.function.Consumer;
+import org.jdbi.v3.core.Handle;
+import org.jdbi.v3.core.statement.Update;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
-import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.it.util.ScratchDatabase;
+import org.openmetadata.it.util.ScratchTables;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -20,48 +23,76 @@ import org.openmetadata.service.migration.utils.v210.FirstTimeUserMigration;
 
 /**
  * Exercises the 2.1.0 backfill that marks users who signed in or were active before the upgrade as
- * no longer first-time users, against the real database.
+ * no longer first-time users.
+ *
+ * <p>The backfill rewrites every user_entity row that qualifies, so it runs on a scratch database
+ * holding the server's definition of user_entity. Each test creates its users through the API,
+ * copies their stored rows in and puts them in the pre-2.1.0 shape there.
  */
-@Isolated("runs the 2.1.0 first-time-user backfill over the shared user_entity table")
 @ExtendWith(TestNamespaceExtension.class)
 class FirstTimeUserMigrationIT {
 
   private static final String FIELD = "isFirstTimeUser";
+  private static final String USER_ENTITY = "user_entity";
 
   @Test
   void backfillMarksUsersWithALoginOrActivityTime(TestNamespace ns) {
-    UUID loggedIn = createPreUpgradeUser(ns, "loggedin");
-    UUID activeOnly = createPreUpgradeUser(ns, "activeonly");
-    setField(loggedIn, "lastLoginTime", "100");
-    setField(activeOnly, "lastActivityTime", "200");
+    UUID loggedIn = createUser(ns, "loggedin");
+    UUID activeOnly = createUser(ns, "activeonly");
 
-    runBackfill();
+    withPreUpgradeCopiesOf(
+        List.of(loggedIn, activeOnly),
+        handle -> {
+          setField(handle, loggedIn, "lastLoginTime", "100");
+          setField(handle, activeOnly, "lastActivityTime", "200");
 
-    assertEquals("false", readField(loggedIn));
-    assertEquals("false", readField(activeOnly), "SSO and token users set only lastActivityTime");
+          runBackfill(handle);
+
+          assertEquals("false", readField(handle, loggedIn));
+          assertEquals(
+              "false",
+              readField(handle, activeOnly),
+              "SSO and token users set only lastActivityTime");
+        });
   }
 
   @Test
   void backfillLeavesNewAndAlreadyFlaggedUsersAloneAndIsIdempotent(TestNamespace ns) {
-    UUID neverSignedIn = createPreUpgradeUser(ns, "never");
-    UUID alreadyFlagged = createPreUpgradeUser(ns, "flagged");
-    setField(neverSignedIn, "lastLoginTime", null);
-    setField(neverSignedIn, "lastActivityTime", null);
-    setField(alreadyFlagged, "lastLoginTime", "500");
-    setField(alreadyFlagged, FIELD, "true");
+    UUID neverSignedIn = createUser(ns, "never");
+    UUID alreadyFlagged = createUser(ns, "flagged");
 
-    runBackfill();
-    runBackfill();
+    withPreUpgradeCopiesOf(
+        List.of(neverSignedIn, alreadyFlagged),
+        handle -> {
+          setField(handle, neverSignedIn, "lastLoginTime", null);
+          setField(handle, neverSignedIn, "lastActivityTime", null);
+          setField(handle, alreadyFlagged, "lastLoginTime", "500");
+          setField(handle, alreadyFlagged, FIELD, "true");
 
-    assertNull(readField(neverSignedIn), "a user who never signed in stays a first-time user");
-    assertEquals("true", readField(alreadyFlagged), "an existing value is left alone");
+          runBackfill(handle);
+          runBackfill(handle);
+
+          assertNull(
+              readField(handle, neverSignedIn),
+              "a user who never signed in stays a first-time user");
+          assertEquals(
+              "true", readField(handle, alreadyFlagged), "an existing value is left alone");
+        });
   }
 
-  /** A user row as it was stored before 2.1.0, without the flag. */
-  private UUID createPreUpgradeUser(TestNamespace ns, String prefix) {
-    UUID id = createUser(ns, prefix);
-    setField(id, FIELD, null);
-    return id;
+  /**
+   * Runs {@code body} on a scratch database holding copies of these users' stored rows, as they
+   * were stored before 2.1.0, without the flag.
+   */
+  private void withPreUpgradeCopiesOf(List<UUID> users, Consumer<Handle> body) {
+    ScratchDatabase.withDatabase(
+        handle -> {
+          ScratchTables.create(handle, USER_ENTITY);
+          ScratchTables.copyRows(
+              handle, USER_ENTITY, "id", users.stream().map(UUID::toString).toList());
+          users.forEach(id -> setField(handle, id, FIELD, null));
+          body.accept(handle);
+        });
   }
 
   private UUID createUser(TestNamespace ns, String prefix) {
@@ -74,12 +105,12 @@ class FirstTimeUserMigrationIT {
     return user.getId();
   }
 
-  private void runBackfill() {
-    jdbi().useHandle(handle -> FirstTimeUserMigration.backfillFirstTimeUser(handle, dialect()));
+  private void runBackfill(Handle handle) {
+    FirstTimeUserMigration.backfillFirstTimeUser(handle, dialect());
   }
 
   /** Writes a JSON literal straight into the stored row; {@code null} removes the field. */
-  private void setField(UUID id, String field, String jsonValue) {
+  private void setField(Handle handle, UUID id, String field, String jsonValue) {
     String sql =
         switch (dialect()) {
           case MYSQL -> jsonValue == null
@@ -93,37 +124,26 @@ class FirstTimeUserMigrationIT {
                   + field
                   + "}', CAST(:value AS jsonb)) WHERE id = :id";
         };
-    jdbi()
-        .useHandle(
-            handle -> {
-              var update = handle.createUpdate(sql).bind("id", id.toString());
-              if (jsonValue != null) {
-                update.bind("value", jsonValue);
-              }
-              update.execute();
-            });
+    Update update = handle.createUpdate(sql).bind("id", id.toString());
+    if (jsonValue != null) {
+      update.bind("value", jsonValue);
+    }
+    update.execute();
   }
 
-  private String readField(UUID id) {
+  private String readField(Handle handle, UUID id) {
     String projection =
         dialect() == ConnectionType.MYSQL
             ? "JSON_UNQUOTE(JSON_EXTRACT(json, '$." + FIELD + "'))"
             : "json ->> '" + FIELD + "'";
     String raw =
-        jdbi()
-            .withHandle(
-                handle ->
-                    handle
-                        .createQuery("SELECT " + projection + " FROM user_entity WHERE id = :id")
-                        .bind("id", id.toString())
-                        .mapTo(String.class)
-                        .findOne()
-                        .orElse(null));
+        handle
+            .createQuery("SELECT " + projection + " FROM user_entity WHERE id = :id")
+            .bind("id", id.toString())
+            .mapTo(String.class)
+            .findOne()
+            .orElse(null);
     return "null".equals(raw) ? null : raw;
-  }
-
-  private Jdbi jdbi() {
-    return TestSuiteBootstrap.getJdbi();
   }
 
   private ConnectionType dialect() {

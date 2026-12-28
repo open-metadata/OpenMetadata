@@ -18,7 +18,12 @@ import {
   Divider,
   Input,
 } from '@openmetadata/ui-core-components';
-import { Search, XClose } from '@openmetadata/ui-core-components/icons';
+import {
+  Search,
+  Suggestions02,
+  SuggestionsActive,
+  XClose,
+} from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { KeyboardEvent, RefObject, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -38,6 +43,10 @@ export interface GlobalSearchInputProps {
   listboxIds: string[];
   /** Id of the highlighted option, if any. */
   activeOptionId?: string;
+  /** Shows the natural-language search toggle before the field. */
+  showNlqToggle?: boolean;
+  isNlqActive?: boolean;
+  onNlqToggle?: () => void;
 }
 
 /**
@@ -61,6 +70,9 @@ const GlobalSearchInput = ({
   onClose,
   listboxIds,
   activeOptionId,
+  showNlqToggle,
+  isNlqActive,
+  onNlqToggle,
 }: GlobalSearchInputProps) => {
   const { t } = useTranslation();
 
@@ -78,23 +90,46 @@ const GlobalSearchInput = ({
   return (
     <>
       <Box align="center" className="tw:px-4 tw:py-2" gap={2}>
-        <Input
-          borderless
-          aria-activedescendant={activeOptionId}
-          aria-autocomplete="list"
-          aria-controls={listboxIds.join(' ') || undefined}
-          aria-label={t('label.search')}
-          className="tw:flex-1"
-          fontSize="md"
-          icon={isLoading ? LoadingIcon : Search}
-          inputDataTestId="global-search-input"
-          placeholder={placeholder}
-          ref={inputRef}
-          size="md"
-          value={value}
-          onChange={onChange}
-          onKeyDown={onKeyDown}
-        />
+        <Box align="center" className="tw:min-w-0 tw:flex-1">
+          {showNlqToggle ? (
+            <ButtonUtility
+              color="tertiary"
+              data-testid="global-search-nlp-toggle"
+              // The glyph is inset in its frame: 24px reads as the 20px search icon.
+              icon={
+                isNlqActive ? (
+                  <SuggestionsActive size={24} />
+                ) : (
+                  <Suggestions02 size={24} />
+                )
+              }
+              size="lg"
+              tooltip={
+                isNlqActive
+                  ? t('message.natural-language-search-active')
+                  : t('label.use-natural-language-search')
+              }
+              onClick={onNlqToggle}
+            />
+          ) : null}
+          <Input
+            borderless
+            aria-activedescendant={activeOptionId}
+            aria-autocomplete="list"
+            aria-controls={listboxIds.join(' ') || undefined}
+            aria-label={t('label.search')}
+            className="tw:flex-1"
+            fontSize="md"
+            icon={isLoading ? LoadingIcon : Search}
+            inputDataTestId="global-search-input"
+            placeholder={placeholder}
+            ref={inputRef}
+            size="md"
+            value={value}
+            onChange={onChange}
+            onKeyDown={onKeyDown}
+          />
+        </Box>
         {value ? (
           <Button color="tertiary" size="xs" onClick={onClear}>
             {t('label.clear')}

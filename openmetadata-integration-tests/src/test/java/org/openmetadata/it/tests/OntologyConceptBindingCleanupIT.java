@@ -24,7 +24,6 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.tests.NativeOntologyGraphScanProbe.ScanObservation;
 import org.openmetadata.it.util.OssTestServer;
@@ -39,7 +38,6 @@ import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.BindingRow;
  * A successful binding write removes the concept's links to deleted and missing assets one page
  * of rows at a time, and the column capacity check counts every surviving page.
  */
-@Isolated("Counts SQL statements while a binding write cleans dead rows")
 @ExtendWith(TestNamespaceExtension.class)
 class OntologyConceptBindingCleanupIT extends BaseOntologyApprovalIT {
   private static final int PAGE = 500;

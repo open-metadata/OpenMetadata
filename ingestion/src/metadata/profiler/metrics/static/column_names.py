@@ -14,6 +14,9 @@ Table Column Names Metric definition
 """
 # pylint: disable=duplicate-code
 
+import csv
+from collections.abc import Iterable
+from io import StringIO
 from typing import TYPE_CHECKING, Optional
 
 import sqlalchemy
@@ -27,6 +30,13 @@ if TYPE_CHECKING:
 from metadata.generated.schema.configuration.profilerConfiguration import MetricType
 from metadata.profiler.metrics.core import CACHE, StaticMetric, _label
 from metadata.profiler.orm.registry import Dialects
+
+
+def serialize_column_names(names: Iterable[str]) -> str:
+    """Encode one CSV record, preserving the existing format for simple names."""
+    output = StringIO(newline="")
+    csv.writer(output).writerow(names)
+    return output.getvalue().removesuffix("\r\n")
 
 
 class ColunNameFn(FunctionElement):
@@ -51,10 +61,14 @@ def _(element, compiler, **kw):
 
 @compiles(ColunNameFn, Dialects.Informix)
 def _(element, compiler, **kw):
-    """Informix JDBC rejects ? in SELECT expressions. literal_binds=True inlines
-    the value directly into SQL so no bind parameter placeholder is generated."""
-    kw["literal_binds"] = True
-    return compiler.process(element.clauses, **kw)
+    """Informix JDBC accepts typed parameters in SELECT projections.
+
+    Bypass the compiler's projection inlining with an explicit cast so column
+    names remain bound data. Use the maximum LVARCHAR length for wide tables.
+    """
+    kw["within_columns_clause"] = False
+    proc = compiler.process(element.clauses, **kw)
+    return f"CAST({proc} AS LVARCHAR(32739))"
 
 
 class ColumnNames(StaticMetric):
@@ -92,7 +106,7 @@ class ColumnNames(StaticMetric):
         if not hasattr(self, "table"):
             raise AttributeError("Column Names requires a table to be set: add_props(table=...)(Metrics.columnNames)")
 
-        col_names = ",".join(col.name for col in inspect(self.table).c)
+        col_names = serialize_column_names(col.name for col in inspect(self.table).c)
         return ColunNameFn(literal(col_names, type_=sqlalchemy.types.String))
 
     def df_fn(self, dfs: Optional["PandasRunner"] = None):

@@ -13,7 +13,10 @@
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { ServiceCategory } from '../../../enums/service.enum';
-import { PipelineType } from '../../../generated/entity/services/ingestionPipelines/ingestionPipeline';
+import {
+  IngestionPipeline,
+  PipelineType,
+} from '../../../generated/entity/services/ingestionPipelines/ingestionPipeline';
 import { UsePagingInterface } from '../../../hooks/paging/usePaging';
 import { ServicesType } from '../../../interface/service.interface';
 import {
@@ -28,6 +31,7 @@ const mockRunAgent = jest.fn();
 const mockRedeployAgent = jest.fn();
 const mockKillAgent = jest.fn();
 const mockToggleAgent = jest.fn();
+const mockApplyConnectionFilters = jest.fn();
 const mockNavigate = jest.fn();
 const mockDeleteIngestionPipelineById = jest.fn();
 const mockOnRefresh = jest.fn();
@@ -98,16 +102,24 @@ jest.mock('./AgentGroup.component', () => ({
             refresh
           </button>
         )}
-        {['run', 'redeploy', 'kill', 'pause', 'resume', 'edit', 'delete'].map(
-          (action) => (
-            <button
-              data-testid={`dispatch-${action}`}
-              key={action}
-              onClick={() => onAction(action, baseAgent)}>
-              {action}
-            </button>
-          )
-        )}
+        {[
+          'run',
+          'deploy',
+          'redeploy',
+          'apply-connection-filters',
+          'kill',
+          'pause',
+          'resume',
+          'edit',
+          'delete',
+        ].map((action) => (
+          <button
+            data-testid={`dispatch-${action}`}
+            key={action}
+            onClick={() => onAction(action, baseAgent)}>
+            {action}
+          </button>
+        ))}
         <button
           data-testid="dispatch-unknown"
           onClick={() => onAction('unknown', baseAgent)}>
@@ -158,6 +170,7 @@ jest.mock('../hooks/useAgentActions', () => ({
     redeployAgent: mockRedeployAgent,
     killAgent: mockKillAgent,
     toggleAgent: mockToggleAgent,
+    applyConnectionFilters: mockApplyConnectionFilters,
   }),
 }));
 
@@ -328,7 +341,7 @@ describe('MetadataAgentsView', () => {
     const lastCall = (getErrorPlaceHolder as jest.Mock).mock.calls.at(-1);
 
     expect(lastCall?.[4]).toBe(
-      'tw:bg-primary tw:border tw:border-secondary tw:rounded-xl'
+      'tw:bg-surface tw:border tw:border-secondary tw:rounded-xl'
     );
   });
 
@@ -546,5 +559,128 @@ describe('MetadataAgentsView', () => {
     render(viewRefreshing);
 
     expect(screen.getByTestId('group-refresh')).toBeDisabled();
+  });
+
+  describe('connection filter drift', () => {
+    const pipeline = {
+      id: baseAgent.id,
+      name: 'agent-1',
+      pipelineType: PipelineType.Metadata,
+      sourceConfig: {
+        config: {
+          type: 'DatabaseMetadata',
+          tableFilterPattern: { includes: [], excludes: ['old'] },
+        },
+      },
+    } as unknown as IngestionPipeline;
+    const connectionPattern = { includes: [], excludes: ['new'] };
+
+    const renderWithConnection = (connectionConfig: Record<string, unknown>) =>
+      render(
+        <MetadataAgentsView
+          showAddAgent
+          agents={[baseAgent]}
+          ingestionPipelineList={[pipeline]}
+          pagingInfo={pagingAt()}
+          serviceCategory={ServiceCategory.DATABASE_SERVICES}
+          serviceDetails={
+            {
+              name: 'service',
+              connection: { config: connectionConfig },
+            } as unknown as ServicesType
+          }
+          serviceName="service"
+          onRefresh={mockOnRefresh}
+        />
+      );
+
+    const groupAgent = () =>
+      (mockAgentGroup.mock.calls.at(-1)?.[0].agents as Agent[])[0];
+
+    it('should flag an agent whose filters differ from the connection', () => {
+      renderWithConnection({ tableFilterPattern: connectionPattern });
+
+      expect(groupAgent().filtersDifferFromConnection).toBe(true);
+    });
+
+    it('should not flag an agent whose filters match the connection', () => {
+      renderWithConnection({
+        tableFilterPattern: { includes: [], excludes: ['old'] },
+      });
+
+      expect(groupAgent().filtersDifferFromConnection).toBeUndefined();
+    });
+
+    it('should copy only the differing filters onto the agent', () => {
+      renderWithConnection({
+        hostPort: 'localhost:5432',
+        tableFilterPattern: connectionPattern,
+      });
+
+      fireEvent.click(screen.getByTestId('dispatch-apply-connection-filters'));
+
+      expect(mockApplyConnectionFilters).toHaveBeenCalledWith(baseAgent, [
+        {
+          op: 'add',
+          path: '/sourceConfig/config/tableFilterPattern',
+          value: connectionPattern,
+        },
+      ]);
+    });
+
+    it('should do nothing when asked to apply filters that already match', () => {
+      renderWithConnection({
+        tableFilterPattern: { includes: [], excludes: ['old'] },
+      });
+
+      fireEvent.click(screen.getByTestId('dispatch-apply-connection-filters'));
+
+      expect(mockApplyConnectionFilters).not.toHaveBeenCalled();
+    });
+  });
+
+  it('should deploy an agent through the deploy action', () => {
+    renderView();
+
+    fireEvent.click(screen.getByTestId('dispatch-deploy'));
+
+    expect(mockRedeployAgent).toHaveBeenCalledWith(baseAgent);
+  });
+
+  describe('deploy state', () => {
+    const undeployed: Agent = { ...baseAgent, deployed: false };
+    const groupAgent = () =>
+      (mockAgentGroup.mock.calls.at(-1)?.[0].agents as Agent[])[0];
+
+    it('should keep an undeployed agent undeployed on Airflow', () => {
+      render(viewWithAgents([undeployed]));
+
+      expect(groupAgent().deployed).toBe(false);
+    });
+
+    it.each([['unknown'], [undefined]])(
+      'should keep the deploy state while the platform is %s',
+      (platform) => {
+        mockAirflowStatus.mockReturnValue({
+          isAirflowAvailable: false,
+          isFetchingStatus: true,
+          platform,
+        });
+        render(viewWithAgents([undeployed]));
+
+        expect(groupAgent().deployed).toBe(false);
+      }
+    );
+
+    it('should drop the deploy state on a platform that runs without a deploy', () => {
+      mockAirflowStatus.mockReturnValue({
+        isAirflowAvailable: true,
+        isFetchingStatus: false,
+        platform: 'Kubernetes',
+      });
+      render(viewWithAgents([undeployed]));
+
+      expect(groupAgent().deployed).toBeUndefined();
+    });
   });
 });

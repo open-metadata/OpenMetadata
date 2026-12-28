@@ -326,6 +326,9 @@ const DataAssetPickerShell: FC<DataAssetPickerShellProps> = ({
       {renderTrigger({ isOpen, open, close })}
 
       <Popover
+        aria-label={t('label.select-entity', {
+          entity: t('label.asset-plural'),
+        })}
         className="tw:w-95 tw:overflow-hidden"
         containerClassName={classNames('tw:flex tw:flex-col', popoverClassName)}
         data-testid="picker-popover"

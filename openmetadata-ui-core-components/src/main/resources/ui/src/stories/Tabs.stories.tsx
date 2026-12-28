@@ -60,6 +60,23 @@ export const ButtonBorder: Story = {
   ),
 };
 
+/** Compact switch inside a filter panel or toolbar row, such as a query builder's AND/OR: `button-border`, `xs`. */
+export const ButtonBorderCompact: Story = {
+  render: () => (
+    <Tabs>
+      <Tabs.List
+        items={[
+          { id: 'AND', label: 'AND' },
+          { id: 'OR', label: 'OR' },
+        ]}
+        size="xs"
+        type="button-border">
+        {(item) => <Tabs.Item {...item} />}
+      </Tabs.List>
+    </Tabs>
+  ),
+};
+
 /** Settings side navigation: vertical `button-gray`. */
 export const Vertical: Story = {
   render: () => (

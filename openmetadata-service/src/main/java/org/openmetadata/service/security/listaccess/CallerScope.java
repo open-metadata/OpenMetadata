@@ -40,6 +40,13 @@ public final class CallerScope {
         : new CallerScope(storage, rows, rows.exact(), operations);
   }
 
+  /** Keep the decision on entry for a conditional grant when SQL pushdown is disabled. */
+  CallerScope withoutSql() {
+    return storage == null
+        ? EACH_ROW_CHECKED
+        : new CallerScope(storage, RowFilter.ALL_ROWS, false, operations);
+  }
+
   /** Every row, with no check after the query: the caller may read them all. */
   public static CallerScope allRows() {
     return ALL_ROWS;

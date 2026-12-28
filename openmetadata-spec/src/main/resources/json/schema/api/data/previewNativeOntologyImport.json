@@ -10,7 +10,7 @@
       "description": "Serialization of a native ontology import source.",
       "javaType": "org.openmetadata.schema.api.data.NativeOntologyImportFormat",
       "type": "string",
-      "enum": ["turtle", "rdfxml", "ntriples", "jsonld", "csv"]
+      "enum": ["turtle", "rdfxml", "ntriples", "jsonld", "csv", "owlxml", "manchester", "functional"]
     }
   },
   "properties": {

@@ -1,8 +1,5 @@
 package org.openmetadata.it.tests;
 
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URI;
 import java.time.Duration;
@@ -12,9 +9,9 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
-import org.apache.commons.csv.CSVRecord;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
@@ -29,7 +26,6 @@ import org.openmetadata.it.factories.MessagingServiceTestFactory;
 import org.openmetadata.it.factories.MlModelServiceTestFactory;
 import org.openmetadata.it.factories.SearchServiceTestFactory;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
-import org.openmetadata.it.util.LineageCsvExport;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.EntityInterface;
@@ -64,7 +60,6 @@ import org.openmetadata.schema.type.ColumnLineage;
 import org.openmetadata.schema.type.ContainerDataModel;
 import org.openmetadata.schema.type.DataModelType;
 import org.openmetadata.schema.type.EntitiesEdge;
-import org.openmetadata.schema.type.EntityLineage;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Field;
 import org.openmetadata.schema.type.FieldDataType;
@@ -77,33 +72,38 @@ import org.openmetadata.schema.type.SearchIndexDataType;
 import org.openmetadata.schema.type.SearchIndexField;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
-import org.openmetadata.service.Entity;
 
 /**
- * Column lineage between every pair of the eight asset types the lineage page draws column edges
- * for. Each type keeps its "columns" somewhere else (table and data model columns, container data
- * model columns, topic and API endpoint schema fields, search index fields, ML features, dashboard
- * charts), and the server silently drops a column endpoint it cannot resolve, so every pair has to
- * be checked on its own.
+ * Column lineage on each of the eight asset types the lineage page draws column edges for. Each
+ * type keeps its "columns" somewhere else (table and data model columns, container data model
+ * columns, topic and API endpoint schema fields, search index fields, ML features, dashboard
+ * charts), and the server silently drops a column endpoint it cannot resolve.
  *
- * <p>Each pair runs what the lineage page runs: add the edge with one column mapping, read it back
- * from {@code /getLineage}, export it as CSV, remove the column mapping by re-saving the edge
- * without it, then delete the edge.
+ * <p>The server resolves the from and the to column of an edge independently, each from its own
+ * entity type, and writes the search document of the to entity. So a cycle of eight pairs, which
+ * puts every type once on each side, runs every type-specific branch that all 64 pairs would. The
+ * cycle keeps one pair whose ends share a service (dashboard to data model, which skips the service
+ * lineage edge); every other pair crosses services.
+ *
+ * <p>Each pair adds the edge with one column mapping, as the lineage page does, and reads it back
+ * from {@code /searchLineage}, which the lineage page draws. Removing the mapping by re-saving the
+ * edge without it does not depend on the entity types, so one table pair checks it. Nor do the CSV
+ * export of column rows and the edge delete: {@code LineageImpactAnalysisIT} exports column rows,
+ * and every entity IT with lineage exports and deletes an edge of its own type
+ * ({@code BaseEntityIT#testLineagePipelineExportAndRemoval}).
  */
 @Execution(ExecutionMode.CONCURRENT)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 public class LineageColumnMatrixIT {
 
-  private static final List<String> COLUMN_LINEAGE_TYPES =
-      List.of(
-          Entity.TABLE,
-          Entity.CONTAINER,
-          Entity.TOPIC,
-          Entity.API_ENDPOINT,
-          Entity.DASHBOARD,
-          Entity.DASHBOARD_DATA_MODEL,
-          Entity.SEARCH_INDEX,
-          Entity.MLMODEL);
+  private static final String TABLE = "table";
+  private static final String CONTAINER = "container";
+  private static final String TOPIC = "topic";
+  private static final String API_ENDPOINT = "apiEndpoint";
+  private static final String DASHBOARD = "dashboard";
+  private static final String DASHBOARD_DATA_MODEL = "dashboardDataModel";
+  private static final String SEARCH_INDEX = "searchIndex";
+  private static final String MLMODEL = "mlmodel";
   private static final String CHILD_NAME = "matrix_col";
   private static final Duration INDEX_TIMEOUT = Duration.ofSeconds(90);
 
@@ -133,40 +133,50 @@ public class LineageColumnMatrixIT {
     apiCollection = createApiCollection().getFullyQualifiedName();
   }
 
-  static Stream<Arguments> everySourceTargetPair() {
-    return COLUMN_LINEAGE_TYPES.stream()
-        .flatMap(from -> COLUMN_LINEAGE_TYPES.stream().map(to -> Arguments.of(from, to)));
+  static Stream<Arguments> eachTypeOnceOnEachSide() {
+    return Stream.of(
+        Arguments.of(TABLE, CONTAINER),
+        Arguments.of(CONTAINER, TOPIC),
+        Arguments.of(TOPIC, API_ENDPOINT),
+        Arguments.of(API_ENDPOINT, DASHBOARD),
+        Arguments.of(DASHBOARD, DASHBOARD_DATA_MODEL),
+        Arguments.of(DASHBOARD_DATA_MODEL, SEARCH_INDEX),
+        Arguments.of(SEARCH_INDEX, MLMODEL),
+        Arguments.of(MLMODEL, TABLE));
   }
 
   @ParameterizedTest(name = "{0} -> {1}")
-  @MethodSource("everySourceTargetPair")
-  void columnLineage_everySourceTargetPair(String fromType, String toType) throws Exception {
+  @MethodSource("eachTypeOnceOnEachSide")
+  void columnLineage_eachTypeOnceOnEachSide(String fromType, String toType) {
     ColumnEndpoint from = createEndpoint(fromType);
     ColumnEndpoint to = createEndpoint(toType);
-    String pair = from.column() + "->" + to.column();
 
     saveEdge(from, to, List.of(columnLineage(from, to)));
-    awaitCanvasColumnPairs(from, to, Set.of(pair));
-    assertExportedColumnPair(from, to);
+    awaitCanvasColumnPairs(from, to, Set.of(from.column() + "->" + to.column()));
+  }
+
+  @Test
+  void columnLineage_resavingEdgeWithoutMappingRemovesIt() {
+    ColumnEndpoint from = createEndpoint(TABLE);
+    ColumnEndpoint to = createEndpoint(TABLE);
+    saveEdge(from, to, List.of(columnLineage(from, to)));
+    awaitCanvasColumnPairs(from, to, Set.of(from.column() + "->" + to.column()));
 
     saveEdge(from, to, List.of());
     awaitCanvasColumnPairs(from, to, Set.of());
-
-    deleteEdge(from, to);
-    assertFalse(storedEdgeExists(from, to), "Deleted edge " + pair + " is still stored");
   }
 
   private ColumnEndpoint createEndpoint(String type) {
     String name = type + "_" + ns.uniqueShortId();
     return switch (type) {
-      case Entity.TABLE -> table(name);
-      case Entity.CONTAINER -> container(name);
-      case Entity.TOPIC -> topic(name);
-      case Entity.API_ENDPOINT -> apiEndpoint(name);
-      case Entity.DASHBOARD -> dashboard(name);
-      case Entity.DASHBOARD_DATA_MODEL -> dashboardDataModel(name);
-      case Entity.SEARCH_INDEX -> searchIndex(name);
-      case Entity.MLMODEL -> mlModel(name);
+      case TABLE -> table(name);
+      case CONTAINER -> container(name);
+      case TOPIC -> topic(name);
+      case API_ENDPOINT -> apiEndpoint(name);
+      case DASHBOARD -> dashboard(name);
+      case DASHBOARD_DATA_MODEL -> dashboardDataModel(name);
+      case SEARCH_INDEX -> searchIndex(name);
+      case MLMODEL -> mlModel(name);
       default -> throw new IllegalArgumentException("No column lineage fixture for " + type);
     };
   }
@@ -375,41 +385,5 @@ public class LineageColumnMatrixIT {
           .forEach(fromColumn -> pairs.add(fromColumn.asText() + "->" + toColumn));
     }
     return pairs;
-  }
-
-  private void assertExportedColumnPair(ColumnEndpoint from, ColumnEndpoint to) throws Exception {
-    List<CSVRecord> rows =
-        LineageCsvExport.edgeRows(
-            from.entity().getType(),
-            from.entity().getFullyQualifiedName(),
-            to.entity().getFullyQualifiedName());
-    assertTrue(
-        rows.stream()
-            .anyMatch(
-                row ->
-                    from.column().equals(row.get("fromChildEntityFQN"))
-                        && to.column().equals(row.get("toChildEntityFQN"))),
-        "Exported CSV has no row mapping " + from.column() + " -> " + to.column() + ": " + rows);
-  }
-
-  private void deleteEdge(ColumnEndpoint from, ColumnEndpoint to) {
-    client.lineage().deleteLineage(typedId(from.entity()), typedId(to.entity()));
-  }
-
-  private static String typedId(EntityReference entity) {
-    return entity.getType() + ":" + entity.getId();
-  }
-
-  private boolean storedEdgeExists(ColumnEndpoint from, ColumnEndpoint to) {
-    EntityReference root = from.entity();
-    EntityLineage lineage =
-        JsonUtils.readValue(
-            client.lineage().getEntityLineage(root.getType(), root.getId().toString(), "0", "1"),
-            EntityLineage.class);
-    return lineage.getDownstreamEdges().stream()
-        .anyMatch(
-            edge ->
-                root.getId().equals(edge.getFromEntity())
-                    && to.entity().getId().equals(edge.getToEntity()));
   }
 }

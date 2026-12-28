@@ -1,7 +1,7 @@
 # A CSV import authorizes each row as its own write
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-02 (initial); v2 2026-11-03 (column rows as their PATCH, admin imports, parents); v3 2026-12-01 (user rows); v4 2026-12-03 (user rows keep roles and column-less fields)
+- **Revisions:** v1 2026-11-02 (initial); v2 2026-11-03 (column rows as their PATCH, admin imports, parents); v3 2026-12-01 (user rows); v4 2026-12-03 (user rows keep roles and column-less fields); v5 2026-12-07 (existing columns keep their stored ordinalPosition)
 - **Deciders:** Sonika Shah
 - **Guard:** `DatabaseServiceResourceIT` (`test_recursiveImportCannotEditEntitiesOutsideCallerPermissions`,
   `test_recursiveImportByServiceOwnerCreatesAndUpdatesOwnHierarchy`,
@@ -25,9 +25,10 @@ its FQN, so an import could create or overwrite entities the importer may not wr
   stored entity it updates, as a PUT is, and `CREATE` on the entity it creates, checked against its
   parent. A row that changes nothing still needs `EDIT_ALL`, as an unchanged PUT does.
 - Column rows are written as one PATCH of their table, so they are checked as that PATCH, with the
-  operations its paths map to over REST. The import also sets each column's position from its row,
-  which only `EditAll` covers, so a reordering import needs it. Columns of a table the same file
-  created are covered by that table's `CREATE`.
+  operations its paths map to over REST. An existing column keeps its stored `ordinalPosition` (a
+  new column goes after its siblings), so a description-only column edit needs `EditDescription`
+  rather than `EditAll`. Columns of a table the same file created are covered by that table's
+  `CREATE`.
 - Only a table the file created covers its column rows; another entity with the same FQN (e.g. a
   stored procedure) does not.
 - A row creating an entity under a parent created earlier in the same file is checked against that

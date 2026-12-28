@@ -52,7 +52,7 @@ import {
   useCursorPageJump,
 } from '../../../../../../hooks/paging/useCursorPageJump';
 import { shouldShowPager } from '../../../../../../utils/PaginationUtils';
-import { getUserRoleRefs } from '../../../../../../utils/UserRoleUtils';
+import { getUserEffectiveRoleRefs } from '../../../../../../utils/UserRoleUtils';
 import { getUserIdentifier } from '../../../../../../utils/UsersPureUtils';
 import { DEFAULT_TIME_WINDOW, TIME_WINDOW_OPTIONS } from './Members.constants';
 import type { MembersSubPanelProps } from './Members.types';
@@ -327,7 +327,7 @@ const MembersOnlineUsersPanel: FC<MembersSubPanelProps> = () => {
           <EntityLinksCell
             emptyLabel="-"
             goTo={goTo}
-            items={getUserRoleRefs(record, t('label.admin-superuser'))}
+            items={getUserEffectiveRoleRefs(record, t('label.admin-superuser'))}
             targetFn={profileHash.role}
             testId="role-link"
           />
@@ -354,6 +354,7 @@ const MembersOnlineUsersPanel: FC<MembersSubPanelProps> = () => {
             <Box align="center" direction="row" gap={2}>
               <Typography size="text-sm">{t('label.time-window')}:</Typography>
               <Select
+                aria-label={t('label.time-window')}
                 data-testid="time-window-select"
                 selectedKey={String(timeWindow)} // NOSONAR react-aria's controlled Select API; no non-deprecated alternative exists
                 size="sm"

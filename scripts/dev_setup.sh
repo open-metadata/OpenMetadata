@@ -33,8 +33,8 @@ cd "$REPO_ROOT"
 # package.json `engines` block, and ingestion/pyproject.toml `requires-python`.
 # ---------------------------------------------------------------------------
 JAVA_VERSION=21
-NODE_VERSION=22
-# The UI's engines floor; an older 22.x passes the major check but fails `yarn install`.
+NODE_VERSION=26
+# The UI's engines floor; an older 26.x passes the major check but fails `yarn install`.
 NODE_MIN="$(sed 's/^v//' "$REPO_ROOT/openmetadata-ui/src/main/resources/ui/.nvmrc")"
 PYTHON_PREFERRED="3.11"
 PYTHON_MIN="3.10"
@@ -481,7 +481,7 @@ node_at_least_min() {
   version_ge "$(node --version | sed 's/^v//')" "$NODE_MIN"
 }
 
-# nvm/mise resolve "22" to the newest 22.x, which clears the .nvmrc floor.
+# nvm/mise resolve "26" to the newest 26.x, which clears the .nvmrc floor.
 node_meets_min() {
   NODE_BIN_DIR="$(dirname "$(command -v node)")"
   if ! node_at_least_min && [ "$DO_TOOLS" -eq 1 ] && [ "$CHECK_ONLY" -eq 0 ]; then
@@ -522,7 +522,7 @@ ensure_node() {
       pkg_install "node@$NODE_VERSION"
       local prefix
       prefix="$(brew --prefix "node@$NODE_VERSION" 2>/dev/null || true)"
-      # node@22 is keg-only while it is not the current major.
+      # A versioned node@N is keg-only unless it is the current major (then an alias of `node`).
       [ -n "$prefix" ] && [ -d "$prefix/bin" ] && export PATH="$prefix/bin:$PATH"
       ;;
     pacman) pkg_install nodejs npm ;;

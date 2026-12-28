@@ -1,5 +1,7 @@
 package org.openmetadata.service.resources.datainsight;
 
+import static org.openmetadata.service.security.DefaultAuthorizer.getSubjectContext;
+
 import io.swagger.v3.oas.annotations.ExternalDocumentation;
 import io.swagger.v3.oas.annotations.Hidden;
 import io.swagger.v3.oas.annotations.Operation;
@@ -53,6 +55,7 @@ import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.resources.EntityResource;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.seeding.SeedDataGate;
 
@@ -582,6 +585,15 @@ public class DataInsightChartResource
         new OperationContext(Entity.DATA_INSIGHT_CHART, MetadataOperation.VIEW_ALL);
     authorizer.authorize(securityContext, operationContext, getResourceContext());
     return searchRepository.listDataInsightChartResult(
-        startTs, endTs, tier, team, dataInsightChartName, size, from, queryFilter, dataReportIndex);
+        AccessScope.forUser(getSubjectContext(securityContext)),
+        startTs,
+        endTs,
+        tier,
+        team,
+        dataInsightChartName,
+        size,
+        from,
+        queryFilter,
+        dataReportIndex);
   }
 }

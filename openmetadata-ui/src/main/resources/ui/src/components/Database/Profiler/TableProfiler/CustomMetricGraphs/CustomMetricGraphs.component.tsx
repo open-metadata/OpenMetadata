@@ -94,10 +94,10 @@ const CustomMetricGraphs = ({
     onCustomMetricUpdate,
     onCustomMetricDrawerOpen,
   } = useTableProfiler();
-  const editPermission =
-    permissions &&
-    getDerivedPermissionFlags(permissions).can(Operation.EditDataProfile);
-  const deletePermission = permissions?.Delete || false;
+  // Match the APIs: saving a metric checks EditDataProfile, deleting one checks EditTests.
+  const { can } = getDerivedPermissionFlags(permissions);
+  const editPermission = can(Operation.EditDataProfile);
+  const deletePermission = can(Operation.EditTests);
 
   const [selectedMetrics, setSelectedMetrics] = useState<CustomMetric>();
   const [isDeleteModalVisible, setIsDeleteModalVisible] = useState(false);

@@ -22,7 +22,7 @@ import {
 import { Trash01 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import { debounce } from 'lodash';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { TermBoost } from '../../../../../../../generated/configuration/searchSettings';
 import tagClassBase from '../../../../../../../utils/TagClassBase';
@@ -69,6 +69,8 @@ const TermBoostCard = ({
     termBoost ?? { field: '', value: '', boost: 0 }
   );
   const [options, setOptions] = useState<TagOption[]>([]);
+  const [isSearching, setIsSearching] = useState(false);
+  const latestRequest = useRef(0);
 
   useEffect(() => {
     if (termBoost?.value) {
@@ -77,8 +79,13 @@ const TermBoostCard = ({
   }, [termBoost]);
 
   const fetchTags = useCallback(async (searchText: string) => {
+    const request = ++latestRequest.current;
+    setIsSearching(true);
     try {
       const response = await tagClassBase.getTags(searchText, 1, true);
+      if (request !== latestRequest.current) {
+        return;
+      }
       setOptions(
         response.data.map(({ data }) => {
           const fqn = data.fullyQualifiedName ?? '';
@@ -88,6 +95,10 @@ const TermBoostCard = ({
       );
     } catch (error) {
       showErrorToast(error as AxiosError);
+    } finally {
+      if (request === latestRequest.current) {
+        setIsSearching(false);
+      }
     }
   }, []);
 
@@ -103,6 +114,12 @@ const TermBoostCard = ({
 
     return () => debouncedFetch.cancel();
   }, [debouncedFetch, fetchTags, isExisting]);
+
+  // Loading from the keystroke, so a tag of the previous search cannot be picked meanwhile.
+  const handleSearchChange = (searchText: string) => {
+    setIsSearching(true);
+    debouncedFetch(searchText);
+  };
 
   const update = (next: TermBoost) => {
     setDraft(next);
@@ -120,63 +137,68 @@ const TermBoostCard = ({
       className="tw:w-64"
       data-testid={`term-boost-${draft.value || 'new'}`}
       variant="muted">
-      <Card.Content className="tw:flex tw:flex-col tw:gap-4">
-        <Autocomplete
-          aria-label={t('label.select-tag')}
-          data-testid="term-boost-select"
-          isDisabled={isExisting}
-          items={options}
-          multiple={false}
-          placeholder={t('label.select-tag')}
-          selectedItems={selectedItems}
-          onItemCleared={() => update({ ...draft, field: '', value: '' })}
-          onItemInserted={(key) => {
-            const option = options.find((item) => item.id === String(key));
-            if (option) {
-              update({ ...draft, field: option.field, value: option.id });
-            }
-          }}
-          onSearchChange={debouncedFetch}>
-          {(item) => <Autocomplete.Item id={item.id} label={item.label} />}
-        </Autocomplete>
+      <Card.Content>
+        <Box direction="col" gap={4}>
+          <Autocomplete
+            aria-label={t('label.select-tag')}
+            data-testid="term-boost-select"
+            entityLabel={t('label.tag-plural')}
+            filterOption={() => true}
+            isDisabled={isExisting}
+            isLoading={isSearching}
+            items={options}
+            multiple={false}
+            placeholder={t('label.select-tag')}
+            selectedItems={selectedItems}
+            onItemCleared={() => update({ ...draft, field: '', value: '' })}
+            onItemInserted={(key) => {
+              const option = options.find((item) => item.id === String(key));
+              if (option) {
+                update({ ...draft, field: option.field, value: option.id });
+              }
+            }}
+            onSearchChange={handleSearchChange}>
+            {(item) => <Autocomplete.Item id={item.id} label={item.label} />}
+          </Autocomplete>
 
-        <Box direction="col" gap={1}>
-          <Box align="center" direction="row" justify="between">
-            <Typography className="tw:text-secondary" size="text-sm">
-              {t('label.boost')}
-            </Typography>
-            <Typography
-              className="tw:text-brand-secondary"
-              data-testid="term-boost-value"
-              size="text-sm"
-              weight="semibold">
-              {draft.boost}
-            </Typography>
+          <Box direction="col" gap={1}>
+            <Box align="center" direction="row" justify="between">
+              <Typography className="tw:text-secondary" size="text-sm">
+                {t('label.boost')}
+              </Typography>
+              <Typography
+                className="tw:text-brand-secondary"
+                data-testid="term-boost-value"
+                size="text-sm"
+                weight="semibold">
+                {draft.boost}
+              </Typography>
+            </Box>
+            <Slider
+              aria-label={t('label.boost')}
+              data-testid="term-boost-slider"
+              maxValue={MAX_BOOST}
+              minValue={0}
+              step={BOOST_STEP}
+              value={draft.boost}
+              onChange={(value) =>
+                update({
+                  ...draft,
+                  boost: Array.isArray(value) ? value[0] : value,
+                })
+              }
+            />
           </Box>
-          <Slider
-            aria-label={t('label.boost')}
-            data-testid="term-boost-slider"
-            maxValue={MAX_BOOST}
-            minValue={0}
-            step={BOOST_STEP}
-            value={draft.boost}
-            onChange={(value) =>
-              update({
-                ...draft,
-                boost: Array.isArray(value) ? value[0] : value,
-              })
-            }
+
+          <ButtonUtility
+            className="tw:self-end"
+            data-testid="delete-term-boost"
+            icon={Trash01}
+            size="lg"
+            tooltip={t('label.delete')}
+            onPress={() => onDelete(draft.value)}
           />
         </Box>
-
-        <ButtonUtility
-          className="tw:self-end"
-          data-testid="delete-term-boost"
-          icon={Trash01}
-          size="lg"
-          tooltip={t('label.delete')}
-          onPress={() => onDelete(draft.value)}
-        />
       </Card.Content>
     </Card>
   );

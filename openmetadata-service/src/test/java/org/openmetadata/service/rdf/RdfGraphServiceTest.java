@@ -40,6 +40,7 @@ import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.rdf.storage.RdfStorageInterface;
+import org.openmetadata.service.security.listaccess.AccessScope;
 
 class RdfGraphServiceTest {
 
@@ -246,15 +247,18 @@ class RdfGraphServiceTest {
   void fullLineageAnswersFromPropertyPathsWithoutInference() {
     final RdfRepository repository = mock(RdfRepository.class);
     final String lineage = "{\"head\":{},\"results\":{\"bindings\":[]}}";
+    final AccessScope scope = AccessScope.system(AccessScope.SystemReason.UNIT_TEST);
     when(repository.getBaseUri()).thenReturn("https://open-metadata.org/");
-    when(repository.executeAssertedSparqlQuery(anyString(), eq("application/sparql-results+json")))
+    when(repository.executeAssertedSparqlQuery(
+            anyString(), eq("application/sparql-results+json"), eq(scope)))
         .thenReturn(lineage);
 
     final String body =
         service(repository)
             .fullLineage(
                 new RdfGraphService.LineageRequest(
-                    UUID.randomUUID(), "table", RdfGraphService.LineageDirection.BOTH));
+                    UUID.randomUUID(), "table", RdfGraphService.LineageDirection.BOTH),
+                scope);
 
     assertEquals(lineage, body);
   }

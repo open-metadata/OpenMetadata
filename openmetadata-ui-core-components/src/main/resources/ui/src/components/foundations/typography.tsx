@@ -65,8 +65,7 @@ type TypographySize =
 type TypographyWeight = 'regular' | 'medium' | 'semibold' | 'bold';
 
 /**
- * Semantic text color, mirroring antd Typography's `type` prop
- * ("secondary" | "success" | "warning" | "danger") so migrated call sites
+ * Semantic text color ("secondary" | "success" | "warning" | "danger"), so migrated call sites
  * have a first-class equivalent instead of a per-site `className` override.
  * `brand` is link-coloured text; inside a link it keeps a truncated name, and
  * its "…", in the link colour the `prose` wrapper would otherwise reset.
@@ -106,8 +105,7 @@ interface TypographyProps extends HTMLAttributes<HTMLElement> {
   color?: TypographyColor;
   ellipsis?: TypographyEllipsis;
   tooltip?: ReactNode;
-  // Anchor pass-through, for the `as="a"` shape used by antd `Typography.Link`
-  // migrations. `HTMLAttributes` doesn't include these — they're spread onto
+  // Anchor pass-through, for the `as="a"` shape. `HTMLAttributes` doesn't include these — they're spread onto
   // `Component` at runtime regardless of `as`, so this only widens the type to
   // match existing behaviour.
   href?: string;

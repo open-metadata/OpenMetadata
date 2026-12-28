@@ -189,6 +189,7 @@ describe('data asset hover-card configs', () => {
   it('topic: partitions, retention and replicas; Tier first', () => {
     const view = toCard(TOPIC_HOVER_CARD_CONFIG, {
       id: 't',
+      service: ref('svc'),
       name: 'customer_events',
       partitions: 12,
       retentionTime: 7 * 24 * 60 * 60 * 1000,
@@ -214,6 +215,7 @@ describe('data asset hover-card configs', () => {
       pillValues(
         toCard(TOPIC_HOVER_CARD_CONFIG, {
           id: 't',
+          service: ref('svc'),
           name: 'audit_log',
           partitions: 1,
           retentionTime: -1,
@@ -227,6 +229,7 @@ describe('data asset hover-card configs', () => {
       pillValues(
         toCard(DASHBOARD_HOVER_CARD_CONFIG, {
           id: 'd',
+          service: ref('svc'),
           name: 'sales',
           charts: refs(8),
           dataModels: refs(2),
@@ -237,6 +240,7 @@ describe('data asset hover-card configs', () => {
       pillValues(
         toCard(CHART_HOVER_CARD_CONFIG, {
           id: 'c',
+          service: ref('svc'),
           name: 'revenue',
           dashboards: refs(3),
         })
@@ -261,6 +265,7 @@ describe('data asset hover-card configs', () => {
       pillValues(
         toCard(DASHBOARD_HOVER_CARD_CONFIG, {
           id: 'd',
+          service: ref('svc'),
           name: 'sales',
           charts: [],
         })
@@ -278,6 +283,7 @@ describe('data asset hover-card configs', () => {
     (executionStatus, status, label) => {
       const view = toCard(PIPELINE_HOVER_CARD_CONFIG, {
         id: 'p',
+        service: ref('svc'),
         name: 'customer_profiles',
         pipelineStatus: { executionStatus, timestamp: 1_700_000_000_000 },
       });
@@ -289,6 +295,7 @@ describe('data asset hover-card configs', () => {
   it('pipeline: schedule as a phrase, state and task count; Deleted wins over the last run', () => {
     const view = toCard(PIPELINE_HOVER_CARD_CONFIG, {
       id: 'p',
+      service: ref('svc'),
       name: 'customer_profiles',
       scheduleInterval: '0 6 * * *',
       state: PipelineState.Inactive,
@@ -309,6 +316,7 @@ describe('data asset hover-card configs', () => {
   it('ML model: target and feature count; the ML store is a row above Owner', () => {
     const view = toCard(MLMODEL_HOVER_CARD_CONFIG, {
       id: 'ml',
+      service: ref('svc'),
       name: 'churn_predictor',
       algorithm: 'XGBoost',
       target: 'churned',

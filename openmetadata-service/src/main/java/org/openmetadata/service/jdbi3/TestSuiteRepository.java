@@ -276,7 +276,10 @@ public class TestSuiteRepository extends EntityRepository<TestSuite> {
     if (entities == null || entities.isEmpty()) {
       return;
     }
-    var testsMap = batchFetchTestCases(entities);
+    var testsMap =
+        fields.contains(UPDATE_FIELDS)
+            ? batchFetchTestCases(entities)
+            : Map.<UUID, List<EntityReference>>of();
     entities.forEach(
         entity -> entity.setTests(testsMap.getOrDefault(entity.getId(), new ArrayList<>())));
     fetchAndSetFields(entities, fields);
@@ -863,7 +866,7 @@ public class TestSuiteRepository extends EntityRepository<TestSuite> {
       String updatedBy, TestSuite original, boolean hardDelete) {
     // deleting a logical will delete the test suite and only remove the relationship to
     // test cases if hardDelete is true. Test Cases will not be deleted.
-    preDelete(original, updatedBy);
+    preDelete(original, updatedBy, hardDelete);
     setFieldsInternal(original, putFields);
     deleteChildIngestionPipelines(original.getId(), hardDelete, updatedBy);
 

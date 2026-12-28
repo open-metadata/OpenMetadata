@@ -12,31 +12,6 @@
  */
 @import (reference) '../../styles/variables.less';
 
-.test-suite-details-header {
-  display: flex;
-  align-items: flex-start;
-  gap: 18px;
-  justify-content: flex-start;
-  flex-wrap: wrap;
-
-  .owner-label-container,
-  .domain-label-container {
-    max-width: 220px;
-  }
-
-  .domain-link-container {
-    max-width: 148px;
-
-    .domain-link-text.render-domain-lebel-style {
-      display: inline-block;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      max-width: 148px;
-    }
-  }
-}
-
 .test-suite-details-tabs {
   // AI-side renderer (TestSuiteDetailAi) keeps this wrapper.
   .test-suite-details-tab-panel {

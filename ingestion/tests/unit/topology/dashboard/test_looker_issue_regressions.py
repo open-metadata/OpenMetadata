@@ -31,6 +31,7 @@ from metadata.generated.schema.metadataIngestion.dashboardServiceMetadataPipelin
     DashboardServiceMetadataPipeline,
 )
 from metadata.generated.schema.type.basic import FullyQualifiedEntityName
+from metadata.generated.schema.type.entityLineage import EntitiesEdge
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.filterPattern import FilterPattern
 from metadata.ingestion.lineage.models import Dialect
@@ -203,6 +204,43 @@ def test_liquid_scopes_select_source_table_for_view_lineage(sql_table_name: str)
     assert edge.fromEntity.id == catalog.tables["trino_service"].id
     assert edge.toEntity.id == source._view_data_model.id
     assert not edge.lineageDetails.columnsLineage
+
+
+def _only_edge(results: list) -> EntitiesEdge:
+    [result] = results
+    assert result.left is None and result.right is not None
+    return result.right.edge
+
+
+@pytest.mark.parametrize(
+    "sql_table_name",
+    [
+        "(\n  select id,\n    case id when 5 then 1 end as kind\n  from @{schema}.table_name\n)",
+        "(select id from @{schema}.table_name) union all (select id from @{schema}.table_name)",
+    ],
+    ids=["subquery", "union_of_subqueries"],
+)
+def test_subquery_sql_table_name_is_parsed_as_sql(sql_table_name: str) -> None:
+    """`sql_table_name: ( select ... ) ;;` is SQL; looking it up as a table name raised `Invalid name (`."""
+    source = _view_lineage_source()
+    source._lookml_constants_map = {"schema": "schema_prod"}
+    view = LookMlView.model_validate({"name": "table_details", "sql_table_name": sql_table_name})
+    with _stubbed_db_services(source) as catalog:
+        results = list(source.add_view_lineage(view, ExploreRef("finance_reports", "table_details_explore")))
+    assert _only_edge(results).fromEntity.id == catalog.tables["trino_service"].id
+
+
+def test_subquery_sql_table_name_reading_an_unparsed_view_waits_for_it() -> None:
+    source = _view_lineage_source()
+    source._derived_dependencies = nx.DiGraph()
+    view = LookMlView.model_validate(
+        {"name": "table_details", "sql_table_name": "(select id from ${base.SQL_TABLE_NAME})"}
+    )
+    with _stubbed_db_services(source) as catalog:
+        assert list(source.add_view_lineage(view, ExploreRef("finance_reports", "table_details_explore"))) == []
+        source._parsed_views = {"base": "select id from schema_prod.table_name"}
+        results = list(source.build_lineage_for_unparsed_views())
+    assert _only_edge(results).fromEntity.id == catalog.tables["trino_service"].id
 
 
 REFERENCING_VIEWS = f"""

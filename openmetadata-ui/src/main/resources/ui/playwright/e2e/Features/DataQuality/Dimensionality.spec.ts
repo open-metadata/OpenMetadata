@@ -15,7 +15,6 @@ import {
   DOMAIN_TAGS,
   PLAYWRIGHT_INGESTION_TAG_OBJ,
 } from '../../../constant/config';
-import { migratedTo } from '../../../constant/migration';
 import { TableClass } from '../../../support/entity/TableClass';
 import {
   chooseSelectOption,
@@ -35,10 +34,6 @@ import {
 
 // use the admin user to login
 test.use({ storageState: 'playwright/.auth/admin.json' });
-
-const FORM_MIGRATION = migratedTo.browser(
-  'src/test/browser/data-quality/test-case-form/TestCaseForm.browser.test.tsx'
-);
 
 const table = new TableClass();
 
@@ -79,11 +74,9 @@ test.beforeAll('Setup pre-requests', async ({ browser }) => {
 test(
   'Dimensionality Tests',
   {
-    ...FORM_MIGRATION,
     tag: [
       `${DOMAIN_TAGS.OBSERVABILITY}:Data_Quality`,
       PLAYWRIGHT_INGESTION_TAG_OBJ.tag,
-      FORM_MIGRATION.tag,
     ],
   },
   async ({ page }) => {

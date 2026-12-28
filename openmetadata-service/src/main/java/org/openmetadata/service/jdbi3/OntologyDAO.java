@@ -93,6 +93,24 @@ public interface OntologyDAO {
   List<TermAssetCountRow> listAssetTerms(@BindBean OntologyQueryParameters parameters);
 
   @SqlQuery(
+      "SELECT relation.fromId, relation.toId, relation.relation, relation.json "
+          + "FROM entity_relationship relation "
+          + "JOIN glossary_term_entity sourceTerm ON sourceTerm.id = relation.fromId "
+          + "JOIN glossary_term_entity targetTerm ON targetTerm.id = relation.toId "
+          + "WHERE sourceTerm.deleted = FALSE AND targetTerm.deleted = FALSE AND "
+          + ACTIVE_TERM_RELATION
+          + " AND (<sourceAccess>) AND (<targetAccess>) "
+          + " AND (relation.fromId IN (<termIds>) OR relation.toId IN (<termIds>)) "
+          + "ORDER BY relation.fromId, relation.toId, relation.relation, relation.relationType "
+          + "LIMIT :limit OFFSET :offset")
+  @RegisterRowMapper(OntologyRelationRowMapper.class)
+  List<OntologyRelationRow> listIncidentRelations(
+      @Define("sourceAccess") String sourceAccess,
+      @Define("targetAccess") String targetAccess,
+      @BindList("termIds") List<String> termIds,
+      @BindBean OntologyQueryParameters parameters);
+
+  @SqlQuery(
       "SELECT relation.fromId, relation.toId, relation.relation, relation.json FROM "
           + "(SELECT candidate.fromId, candidate.toId, candidate.relation, candidate.json "
           + "FROM entity_relationship candidate WHERE "

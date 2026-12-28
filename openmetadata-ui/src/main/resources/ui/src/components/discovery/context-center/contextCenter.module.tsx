@@ -57,6 +57,24 @@ const KnowledgeCenterFilterPage = withSuspenseFallback(
   )
 );
 
+const ContextCenterArticlesListPage = withSuspenseFallback(
+  React.lazy(
+    () =>
+      import(
+        '../../../pages/ContextCenterPage/ContextCenterArticlesListPage/ContextCenterArticlesListPage'
+      )
+  )
+);
+
+const ContextCenterNewArticlePage = withSuspenseFallback(
+  React.lazy(
+    () =>
+      import(
+        '../../../pages/ContextCenterPage/ContextCenterNewArticlePage/ContextCenterNewArticlePage'
+      )
+  )
+);
+
 const ContextCenterArticlesPage = withSuspenseFallback(
   React.lazy(
     () =>
@@ -66,11 +84,20 @@ const ContextCenterArticlesPage = withSuspenseFallback(
   )
 );
 
-const ContextCenterDocumentsPage = withSuspenseFallback(
+const ContextCenterDocumentsListPage = withSuspenseFallback(
   React.lazy(
     () =>
       import(
-        '../../../pages/ContextCenterPage/ContextCenterDocumentsPage/ContextCenterDocumentsPage'
+        '../../../pages/ContextCenterPage/ContextCenterDocumentsListPage/ContextCenterDocumentsListPage'
+      )
+  )
+);
+
+const ContextCenterDocumentPage = withSuspenseFallback(
+  React.lazy(
+    () =>
+      import(
+        '../../../pages/ContextCenterPage/ContextCenterDocumentPage/ContextCenterDocumentPage'
       )
   )
 );
@@ -113,7 +140,8 @@ const ContextCenterAIContextDetailPage = withSuspenseFallback(
 
 export const contextCenterModule: AppModule = {
   id: 'context-center',
-  navOrder: 80,
+  // Directly after Connections (20): ADR:2026-12-22-context-center-follows-connections-in-the-ai-mode-sidebar
+  navOrder: 25,
   labelKey: 'label.context-center',
   icon: ContextCenter,
   activeIcon: ContextCenterFilled,
@@ -165,7 +193,16 @@ export const contextCenterModule: AppModule = {
       path: ROUTES.CONTEXT_CENTER_ARTICLES,
       element: (
         <ContextCenterLayout>
-          <ContextCenterArticlesPage />
+          <ContextCenterArticlesListPage />
+        </ContextCenterLayout>
+      ),
+      position: RoutePosition.APP,
+    },
+    {
+      path: ROUTES.CONTEXT_CENTER_NEW_ARTICLE,
+      element: (
+        <ContextCenterLayout>
+          <ContextCenterNewArticlePage />
         </ContextCenterLayout>
       ),
       position: RoutePosition.APP,
@@ -210,7 +247,16 @@ export const contextCenterModule: AppModule = {
       path: ROUTES.CONTEXT_CENTER_DOCUMENTS,
       element: (
         <ContextCenterLayout>
-          <ContextCenterDocumentsPage />
+          <ContextCenterDocumentsListPage />
+        </ContextCenterLayout>
+      ),
+      position: RoutePosition.APP,
+    },
+    {
+      path: ROUTES.CONTEXT_CENTER_DOCUMENT_DETAIL,
+      element: (
+        <ContextCenterLayout>
+          <ContextCenterDocumentPage />
         </ContextCenterLayout>
       ),
       position: RoutePosition.APP,

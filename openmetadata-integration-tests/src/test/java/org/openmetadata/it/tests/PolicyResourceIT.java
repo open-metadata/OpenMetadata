@@ -29,6 +29,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.Execution;
@@ -58,11 +59,15 @@ import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.ProviderType;
+import org.openmetadata.schema.type.ResourceDescriptor;
+import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.sdk.network.RequestOptions;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.resources.policies.PolicyResource;
 
 /**
@@ -631,6 +636,27 @@ public class PolicyResourceIT extends BaseEntityIT<Policy, CreatePolicy> {
       apiClient.roles().delete(roleUuid.toString());
       apiClient.policies().delete(policyUuid.toString(), java.util.Map.of("hardDelete", "true"));
     }
+  }
+
+  @Test
+  void listingPoliciesLeavesOutLinkedEntitiesThatAreGone(TestNamespace ns) {
+    Policy policy =
+        createEntity(
+            new CreatePolicy()
+                .withName(ns.prefix("goneLinks"))
+                .withRules(List.of(createBasicRule("testRule"))));
+    String policyId = policy.getId().toString();
+    RoleResourceIT.linkToMissing("role", UUID.randomUUID().toString(), "policy", policyId);
+    RoleResourceIT.linkToMissing("team", UUID.randomUUID().toString(), "policy", policyId);
+
+    Policy listed =
+        listEntities(new ListParams().setLimit(1000000).setFields("roles,teams")).getData().stream()
+            .filter(candidate -> candidate.getId().equals(policy.getId()))
+            .findFirst()
+            .orElseThrow();
+
+    assertEquals(List.of(), listed.getRoles());
+    assertEquals(List.of(), listed.getTeams());
   }
 
   @Test
@@ -1371,7 +1397,7 @@ public class PolicyResourceIT extends BaseEntityIT<Policy, CreatePolicy> {
 
     parent.setName(ns.prefix("RenamedDomain"));
     Domain renamedParent = client.domains().update(parent.getId().toString(), parent);
-    String renamedChildFqn = client.domains().get(child.getId().toString()).getFullyQualifiedName();
+    String renamedChildFqn = renamedParent.getFullyQualifiedName() + "." + child.getName();
 
     // The sub-domain FQN changes with its parent's name, so both arguments must follow.
     assertEquals(
@@ -1576,4 +1602,57 @@ public class PolicyResourceIT extends BaseEntityIT<Policy, CreatePolicy> {
   protected Policy getVersion(UUID id, Double version) {
     return SdkClients.adminClient().policies().getVersion(id.toString(), version);
   }
+
+  @Test
+  void test_searchPoliciesEndpoint(TestNamespace ns) {
+    String token = ns.prefix("srch");
+    Policy byName = createEntity(createRequest(token + "ByName", ns));
+    Policy byDisplayName =
+        createEntity(
+            createRequest(ns.prefix("hidden"), ns).withDisplayName(token + " Visible Display"));
+    createEntity(createRequest(token + "Paged", ns));
+
+    ResultList<Policy> matches = searchPolicies(token, 50, 0);
+    assertEquals(3, matches.getData().size());
+    assertTrue(matches.getData().stream().anyMatch(p -> p.getId().equals(byName.getId())));
+    assertTrue(matches.getData().stream().anyMatch(p -> p.getId().equals(byDisplayName.getId())));
+    assertEquals(3, searchPolicies(token.toUpperCase(), 50, 0).getData().size());
+    assertEquals(0, searchPolicies("noSuchPolicy" + System.nanoTime(), 50, 0).getData().size());
+
+    ResultList<Policy> page2 = searchPolicies(token, 2, 2);
+    assertEquals(1, page2.getData().size());
+    assertEquals(3, page2.getPaging().getTotal());
+    assertEquals(2, page2.getPaging().getOffset());
+  }
+
+  private ResultList<Policy> searchPolicies(String query, int limit, int offset) {
+    RequestOptions options =
+        RequestOptions.builder()
+            .queryParam("q", query)
+            .queryParam("limit", String.valueOf(limit))
+            .queryParam("offset", String.valueOf(offset))
+            .build();
+    return SdkClients.adminClient()
+        .getHttpClient()
+        .execute(HttpMethod.GET, "/v1/policies/search", null, PolicyResultList.class, options);
+  }
+
+  @Test
+  void nonEntityResourcesListOnlyTheOperationsTheyAuthorize() {
+    Map<String, List<MetadataOperation>> operations =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .execute(HttpMethod.GET, "/v1/policies/resources", null, ResourceDescriptorList.class)
+            .getData()
+            .stream()
+            .collect(
+                Collectors.toMap(ResourceDescriptor::getName, ResourceDescriptor::getOperations));
+
+    assertEquals(List.of(MetadataOperation.AUDIT_LOGS), operations.get(Entity.AUDIT_LOG));
+    assertEquals(List.of(MetadataOperation.EXECUTE_SPARQL_QUERY), operations.get(Entity.RDF));
+  }
+
+  private static class PolicyResultList extends ResultList<Policy> {}
+
+  private static class ResourceDescriptorList extends ResultList<ResourceDescriptor> {}
 }

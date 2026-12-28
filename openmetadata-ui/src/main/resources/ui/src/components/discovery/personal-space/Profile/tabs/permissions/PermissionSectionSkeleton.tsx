@@ -32,9 +32,11 @@ const PermissionSectionSkeleton: React.FC<PermissionSectionSkeletonProps> = ({
         // eslint-disable-next-line react/no-array-index-key -- static skeleton, never reordered
         key={index}
         variant="muted">
-        <Card.Content className="tw:flex tw:flex-col tw:gap-3">
-          <Skeleton height={16} variant="text" width={220} />
-          <Skeleton height={64} variant="rounded" width="100%" />
+        <Card.Content>
+          <Box direction="col" gap={3}>
+            <Skeleton height={16} variant="text" width={220} />
+            <Skeleton height={64} variant="rounded" width="100%" />
+          </Box>
         </Card.Content>
       </Card>
     ))}

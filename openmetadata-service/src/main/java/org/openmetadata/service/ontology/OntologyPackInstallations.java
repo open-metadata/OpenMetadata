@@ -245,18 +245,19 @@ public final class OntologyPackInstallations {
       NativeOntologyChanges.definition(copy).setId(null);
     }
     final JsonNode tree = JsonUtils.getObjectMapper().valueToTree(copy);
-    dropEmptyOwners(tree);
+    normalizeOptionalFields(tree);
     return tree;
   }
 
-  private static void dropEmptyOwners(final JsonNode node) {
+  private static void normalizeOptionalFields(final JsonNode node) {
     if (node instanceof ObjectNode object) {
+      OntologyJson.normalizeTextAnnotations(object);
       final JsonNode owners = object.get("owners");
       if (owners != null && owners.isArray() && owners.isEmpty()) {
         object.remove("owners");
       }
     }
-    node.forEach(OntologyPackInstallations::dropEmptyOwners);
+    node.forEach(OntologyPackInstallations::normalizeOptionalFields);
   }
 
   public static List<OntologyPackInstallation> record(

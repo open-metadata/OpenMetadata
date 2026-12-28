@@ -15,6 +15,11 @@
  */
 export interface ResourceDescriptor {
     /**
+     * Whether the resource is internal to the system. The policy editor does not offer internal
+     * resources for new rules, but policies that name them are still enforced.
+     */
+    internal?: boolean;
+    /**
      * Name of the resource. For entity related resources, resource name is same as the entity
      * name. Some resources such as lineage are not entities but are resources.
      */
@@ -34,12 +39,16 @@ export enum Operation {
     BulkCreate = "BulkCreate",
     BulkUpdate = "BulkUpdate",
     CloseTask = "CloseTask",
+    CollaborateAll = "CollaborateAll",
+    Comment = "Comment",
     Create = "Create",
     CreateIngestionPipelineAutomator = "CreateIngestionPipelineAutomator",
+    CreateProperty = "CreateProperty",
     CreateScim = "CreateScim",
     CreateTask = "CreateTask",
     CreateTests = "CreateTests",
     Delete = "Delete",
+    DeleteProperty = "DeleteProperty",
     DeleteScim = "DeleteScim",
     DeleteTestCaseFailedRowsSample = "DeleteTestCaseFailedRowsSample",
     Deploy = "Deploy",
@@ -59,6 +68,8 @@ export enum Operation {
     EditOwners = "EditOwners",
     EditPage = "EditPage",
     EditPolicy = "EditPolicy",
+    EditProperty = "EditProperty",
+    EditPropertyValues = "EditPropertyValues",
     EditQueries = "EditQueries",
     EditReviewers = "EditReviewers",
     EditRole = "EditRole",
@@ -80,6 +91,7 @@ export enum Operation {
     Kill = "Kill",
     ReassignTask = "ReassignTask",
     ResolveTask = "ResolveTask",
+    Suggest = "Suggest",
     Trigger = "Trigger",
     ViewAll = "ViewAll",
     ViewBasic = "ViewBasic",

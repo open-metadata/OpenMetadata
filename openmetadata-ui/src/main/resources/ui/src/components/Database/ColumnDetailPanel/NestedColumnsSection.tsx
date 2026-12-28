@@ -15,7 +15,7 @@ import { Column as ColumnIcon } from '@openmetadata/ui-core-components/icons';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { Column } from '../../../generated/entity/data/table';
-import { getEntityName } from '../../../utils/EntityNameUtils';
+import { getColumnDisplayName } from '../../../utils/EntityNameUtils';
 import { getNestedSectionTitle } from '../../../utils/TablePureUtils';
 import { NestedColumnsSectionProps } from './NestedColumnsSection.interface';
 
@@ -38,7 +38,7 @@ const NestedColumnItem: React.FC<{
           color="link-color"
           size="sm"
           onClick={() => onColumnClick(column)}>
-          {getEntityName(column)}
+          {getColumnDisplayName(column)}
         </Button>
       </p>
       {hasChildren && (

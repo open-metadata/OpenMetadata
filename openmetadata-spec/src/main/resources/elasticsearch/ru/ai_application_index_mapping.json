@@ -544,6 +544,14 @@
       "followers": {
         "type": "keyword"
       },
+      "classificationTags": {
+        "type": "keyword",
+        "normalizer": "lowercase_normalizer"
+      },
+      "glossaryTags": {
+        "type": "keyword",
+        "normalizer": "lowercase_normalizer"
+      },
       "tier": {
         "properties": {
           "tagFQN": {

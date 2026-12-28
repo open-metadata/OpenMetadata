@@ -91,7 +91,7 @@ public final class McpServerMasker {
     return value == null ? null : JsonUtils.pojoToJson(PASSWORD_MASK);
   }
 
-  private static void maskConnectionConfig(final McpConnectionConfig config) {
+  public static void maskConnectionConfig(final McpConnectionConfig config) {
     if (config == null) {
       return;
     }

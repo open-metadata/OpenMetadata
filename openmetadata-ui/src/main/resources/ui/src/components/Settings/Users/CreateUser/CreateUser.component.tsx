@@ -31,7 +31,7 @@ import {
 } from '@openmetadata/ui-core-components';
 import { Plus, RefreshCw01 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
-import { compact, debounce, isUndefined, trim } from 'lodash';
+import { compact, isUndefined, trim } from 'lodash';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useFilter } from 'react-aria';
 import { Control, useForm } from 'react-hook-form';
@@ -48,14 +48,16 @@ import {
   AuthType,
   CreatePasswordType,
 } from '../../../../generated/api/teams/createUser';
+import { Role } from '../../../../generated/entity/teams/role';
 import { JWTTokenExpiry } from '../../../../generated/entity/teams/user';
 import { EntityReference } from '../../../../generated/entity/type';
-import { AuthProvider } from '../../../../generated/settings/settings';
 import { useApplicationStore } from '../../../../hooks/useApplicationStore';
 import { useDomainStore } from '../../../../hooks/useDomainStore';
+import { useRoleSearch } from '../../../../hooks/useRoleSearch';
+import { SearchPicker } from '../../../../hooks/useSearchPicker';
 import { generateRandomPwd } from '../../../../rest/auth-API';
 import { getAllPersonas } from '../../../../rest/PersonaAPI';
-import { searchRoles } from '../../../../rest/rolesAPIV1';
+import { isPasswordProvider } from '../../../../utils/AuthProvider.util';
 import { getJWTTokenExpiryOptions } from '../../../../utils/BotsUtils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
@@ -65,7 +67,7 @@ import DomainSelectableList from '../../../common/DomainSelectableList/DomainSel
 import InlineAlert from '../../../common/InlineAlert/InlineAlert';
 import RichTextEditor from '../../../common/RichTextEditor/RichTextEditor';
 import {
-  mergeRoleItems,
+  resolveSelectedItems,
   withoutId,
 } from '../../../discovery/personal-space/Profile/tabs/members/Members.utils';
 import TeamsSelectable from '../../Team/TeamsSelectable/TeamsSelectable';
@@ -137,6 +139,8 @@ const BotFields = ({
   );
 };
 
+type MultiSelectName = 'roles' | 'personas';
+
 const CreateUser = ({
   isLoading,
   onCancel,
@@ -171,16 +175,25 @@ const CreateUser = ({
   const [isBot, setIsBot] = useState(forceBot);
   const [description, setDescription] = useState('');
   const [selectedTeams, setSelectedTeams] = useState<EntityReference[]>([]);
-  const [roleItems, setRoleItems] = useState<SelectItemType[]>([]);
+  const rolePicker = useRoleSearch(!forceBot && !isAdminPage);
+  const roleItems = useMemo(
+    () =>
+      rolePicker.options.map((role) => ({
+        id: role.id,
+        label: getEntityName(role),
+      })),
+    [rolePicker.options]
+  );
+  const [pickedItems, setPickedItems] = useState<
+    Partial<Record<MultiSelectName, SelectItemType[]>>
+  >({});
   const [personaItems, setPersonaItems] = useState<SelectItemType[]>([]);
   const [generatedPassword, setGeneratedPassword] = useState('');
   const [isPasswordGenerating, setIsPasswordGenerating] = useState(false);
   const password = form.watch('password');
   const selectedDomain = form.watch('domains') ?? [];
 
-  const isAuthProviderBasic =
-    authConfig?.provider === AuthProvider.Basic ||
-    authConfig?.provider === AuthProvider.LDAP;
+  const isAuthProviderBasic = isPasswordProvider(authConfig?.provider);
 
   const nameFields: FieldProp[] = [
     {
@@ -251,32 +264,6 @@ const CreateUser = ({
     }
   }, []);
 
-  const fetchRoleOptions = useCallback(
-    async (searchText = '') => {
-      try {
-        const roles = await searchRoles(searchText);
-        const fetched = roles.map((role) => ({
-          id: role.id,
-          label: getEntityName(role),
-        }));
-        setRoleItems((prev) =>
-          mergeRoleItems(prev, fetched, form.getValues('roles'))
-        );
-      } catch (error) {
-        showErrorToast(
-          error as AxiosError,
-          t('server.entity-fetch-error', { entity: t('label.role-plural') })
-        );
-      }
-    },
-    [form, t]
-  );
-
-  const debouncedFetchRoleOptions = useMemo(
-    () => debounce(fetchRoleOptions, 300),
-    [fetchRoleOptions]
-  );
-
   // ponytail: first page only; add paging if persona counts outgrow it.
   const fetchPersonaOptions = useCallback(async () => {
     try {
@@ -345,51 +332,70 @@ const CreateUser = ({
 
   useEffect(() => {
     if (!forceBot && !isAdminPage) {
-      fetchRoleOptions();
       fetchPersonaOptions();
     }
+  }, [forceBot, isAdminPage, fetchPersonaOptions]);
 
-    return () => debouncedFetchRoleOptions.cancel();
-  }, [
-    forceBot,
-    isAdminPage,
-    fetchRoleOptions,
-    fetchPersonaOptions,
-    debouncedFetchRoleOptions,
-  ]);
-
-  const toSelectedItems = (ids: string[], items: SelectItemType[]) =>
-    ids.map((id) => ({
-      id,
-      label: items.find((item) => String(item.id) === id)?.label ?? id,
+  const handleSelection = (
+    name: MultiSelectName,
+    items: SelectItemType[],
+    next: string[],
+    onChange: (value: string[]) => void
+  ) => {
+    setPickedItems((prev) => ({
+      ...prev,
+      [name]: resolveSelectedItems(prev[name] ?? [], items, next),
     }));
+    onChange(next);
+  };
 
+  // `search` marks a server-searched list: no client filter, and loading while it answers.
   const renderMultiSelect = (
-    name: 'roles' | 'personas',
+    name: MultiSelectName,
     label: string,
     testId: string,
     items: SelectItemType[],
-    onSearchChange?: (value: string) => void
+    search?: SearchPicker<Role>
   ) => (
     <FormField control={form.control} name={name}>
       {({ field }) => (
         <Box direction="col" gap={1}>
           <FormItemLabel label={label} />
           <Autocomplete
+            aria-label={label}
             data-testid={testId}
+            entityLabel={label}
             filterOption={
-              onSearchChange
-                ? undefined
+              search
+                ? () => true
                 : (item, filterText) => contains(item.label || '', filterText)
             }
+            isLoading={search?.isFetching}
             items={items}
             placeholder={t('label.please-select-entity', { entity: label })}
-            selectedItems={toSelectedItems(field.value, items)}
-            onItemCleared={(key) => field.onChange(withoutId(field.value, key))}
-            onItemInserted={(key) =>
-              field.onChange([...field.value, String(key)])
+            selectedItems={resolveSelectedItems(
+              pickedItems[name] ?? [],
+              items,
+              field.value
+            )}
+            onFocus={search?.onFocus}
+            onItemCleared={(key) =>
+              handleSelection(
+                name,
+                items,
+                withoutId(field.value, key),
+                field.onChange
+              )
             }
-            onSearchChange={onSearchChange}>
+            onItemInserted={(key) =>
+              handleSelection(
+                name,
+                items,
+                [...field.value, String(key)],
+                field.onChange
+              )
+            }
+            onSearchChange={search?.onSearchChange}>
             {(item) => (
               <Autocomplete.Item id={item.id} key={item.id}>
                 {item.label}
@@ -493,7 +499,7 @@ const CreateUser = ({
                 t('label.role-plural'),
                 'roles-dropdown',
                 roleItems,
-                debouncedFetchRoleOptions
+                rolePicker
               )}
               {renderMultiSelect(
                 'personas',

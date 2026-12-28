@@ -194,7 +194,7 @@ const KnowledgePageVersionPage: FC<KnowledgePageVersionPageProps> = ({
   );
 
   if (isVersionListLoading) {
-    return <div className="version-data">{versionDataSkeleton}</div>;
+    return versionDataSkeleton;
   }
 
   const versionDataContent = selectedData ? (
@@ -208,11 +208,10 @@ const KnowledgePageVersionPage: FC<KnowledgePageVersionPageProps> = ({
     </Box>
   );
 
+  // The timeline is fixed to the viewport edge; the articles page narrows itself to keep clear of it.
   return (
     <>
-      <div className="version-data">
-        {isVersionDataLoading ? versionDataSkeleton : versionDataContent}
-      </div>
+      {isVersionDataLoading ? versionDataSkeleton : versionDataContent}
       {getVersionTimeLineElement()}
     </>
   );

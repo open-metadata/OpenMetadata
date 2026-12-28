@@ -233,7 +233,7 @@ final class ConditionTranslator {
       result = unknown(TEAM_SET_TOO_LARGE);
     } else if (listedType == null) {
       TeamMembers members = teams.membersOf(subtree.teams());
-      result = RowPredicate.ownerUnderTeams(subtree.teams(), members.users(), members.complete());
+      result = RowPredicate.ownerUnderTeams(subtree.teams(), members);
     } else {
       result = RowPredicate.ownerUnderTeams(subtree.teams());
     }

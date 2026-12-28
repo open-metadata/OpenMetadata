@@ -152,6 +152,9 @@ class IngestionPipelineResourceDeleteTest {
     entityMock
         .when(() -> Entity.getEntityRepository(Entity.INGESTION_PIPELINE))
         .thenReturn(repository);
+    entityMock
+        .when(() -> Entity.getEntityClassFromType(Entity.INGESTION_PIPELINE))
+        .thenReturn(IngestionPipeline.class);
     return entityMock;
   }
 

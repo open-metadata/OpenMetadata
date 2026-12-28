@@ -18,6 +18,7 @@ class McpServerMapperTest {
     CreateMcpServer create =
         new CreateMcpServer()
             .withName("test-server")
+            .withService("test-service")
             .withDescription("Test MCP server")
             .withServerType(McpServerType.Database)
             .withTransportType(McpTransportType.Stdio)
@@ -43,7 +44,10 @@ class McpServerMapperTest {
   @Test
   void testCreateToEntityWithMinimalFields() {
     CreateMcpServer create =
-        new CreateMcpServer().withName("minimal-server").withServerType(McpServerType.Custom);
+        new CreateMcpServer()
+            .withName("minimal-server")
+            .withService("test-service")
+            .withServerType(McpServerType.Custom);
 
     McpServer entity = mapper.createToEntity(create, "user1");
 

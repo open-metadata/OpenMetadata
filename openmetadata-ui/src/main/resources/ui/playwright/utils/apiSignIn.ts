@@ -12,7 +12,7 @@
  */
 import { expect, Page } from '@playwright/test';
 import { ACTION_TIMEOUT } from '../constant/common';
-import { suppressWelcomeScreen } from './common';
+import { suppressAiModeIntroVideo, suppressWelcomeScreen } from './common';
 import { setToken } from './tokenStorage';
 
 /**
@@ -139,6 +139,10 @@ export const signInViaApi = async (
         credentials.userName ?? credentials.email
       );
     }
+    await suppressAiModeIntroVideo(
+      page,
+      credentials.userName ?? credentials.email
+    );
     await setToken(page, accessToken);
   } finally {
     await page.unroute(`**${PRIMER_PATH}`);

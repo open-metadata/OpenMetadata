@@ -24,7 +24,7 @@ import {
   useFieldDoc,
 } from '@openmetadata/ui-core-components';
 import { Plus, Trash01 } from '@openmetadata/ui-core-components/icons';
-import { isUndefined } from 'lodash';
+import { isNil, isUndefined } from 'lodash';
 import { lazy, useEffect, useRef } from 'react';
 import {
   RegisterOptions,
@@ -135,6 +135,7 @@ const ParamArrayField: React.FC<ParamArrayFieldProps> = ({
               placeholder: t('message.enter-a-field', { field: label }),
               id: `testCaseFormV1_params_${data.name}_${index}_value`,
               props: {
+                'aria-label': `${label} ${index + 1}`,
                 'data-testid': `parameter-${data.name}-${index}`,
               },
             } as FieldProp)}
@@ -211,13 +212,16 @@ const SqlExpressionField: React.FC<SqlExpressionFieldProps> = ({
   );
 };
 
-const NUMERIC_DATA_TYPES = [
+const NUMERIC_DATA_TYPES = new Set([
   TestDataType.Number,
   TestDataType.Int,
   TestDataType.Decimal,
   TestDataType.Double,
   TestDataType.Float,
-];
+]);
+
+const isNumericValue = (value: unknown) =>
+  !isNil(value) && value !== '' && !Number.isNaN(Number(value));
 
 const RULE_VALIDATORS: Record<
   Rule,
@@ -294,15 +298,19 @@ const ParameterFields: React.FC<ParameterFieldsProps> = ({
       const dependentPath = `params.${parameterField}` as const;
 
       rules.validate = async (value) => {
-        const fieldValue = Number(form.getValues(dependentPath as never));
-        const currentValue = Number(value);
+        const fieldValue = form.getValues(dependentPath as never);
         const validator = RULE_VALIDATORS[rule];
 
-        if (!fieldValue || !currentValue || !validator) {
+        // 0 is a real bound, so only a missing or non-numeric value skips the rule.
+        if (
+          !isNumericValue(fieldValue) ||
+          !isNumericValue(value) ||
+          !validator
+        ) {
           return true;
         }
 
-        return validator(fieldValue, currentValue)
+        return validator(Number(fieldValue), Number(value))
           .then(() => true)
           .catch((error: Error) => error.message);
       };
@@ -442,7 +450,7 @@ const ParameterFields: React.FC<ParameterFieldsProps> = ({
       return getStringFieldProp(data, baseField, label);
     }
 
-    if (data.dataType && NUMERIC_DATA_TYPES.includes(data.dataType)) {
+    if (data.dataType && NUMERIC_DATA_TYPES.has(data.dataType)) {
       return {
         ...baseField,
         type: FieldTypes.NUMBER,

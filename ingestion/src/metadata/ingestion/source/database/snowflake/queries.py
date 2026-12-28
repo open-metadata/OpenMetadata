@@ -13,6 +13,10 @@ SQL Queries used during ingestion
 """
 
 import textwrap
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from metadata.profiler.metrics.system.system import SystemMetricsWindow
 
 SNOWFLAKE_GET_TABLE_NAMES = """
     select
@@ -637,7 +641,7 @@ SNOWFLAKE_BATCHED_QUERY_LOG_QUERY = """
         ROWS_DELETED
     FROM {account_usage_schema}."QUERY_HISTORY"
     WHERE
-    start_time >= DATEADD('DAY', -1, CURRENT_TIMESTAMP)
+    {history_filter}
     AND QUERY_TYPE IN ('INSERT', 'UPDATE', 'DELETE', 'MERGE')
     AND EXECUTION_STATUS = 'SUCCESS'
     AND ({query_text_filters})
@@ -658,7 +662,7 @@ SNOWFLAKE_BATCHED_DYNAMIC_TABLE_REFRESH_HISTORY_QUERY = """
     WHERE
         state = 'SUCCEEDED'
         AND UPPER(name) IN ({table_names})
-        AND refresh_start_time >= DATEADD('DAY', -1, CURRENT_TIMESTAMP)
+        AND {history_filter}
 """
 
 
@@ -675,23 +679,36 @@ def _ilike_contains_pattern(value: str) -> str:
     return f"QUERY_TEXT ILIKE {pattern} ESCAPE {_snowflake_string_literal(ILIKE_ESCAPE)}"
 
 
-def build_batched_query_log_query(account_usage_schema: str, table_names: list[str]) -> str:
+def _history_filter(column: str, window: "SystemMetricsWindow") -> str:
+    return (
+        f"{column} >= TO_TIMESTAMP_LTZ({int(window.start.timestamp())}, 0) "
+        f"AND {column} < TO_TIMESTAMP_LTZ({int(window.end.timestamp())}, 0)"
+    )
+
+
+def build_batched_query_log_query(
+    account_usage_schema: str, table_names: list[str], window: "SystemMetricsWindow"
+) -> str:
     """QUERY_HISTORY scan matching the DML of any of `table_names`."""
     unique_names = sorted({name.lower() for name in table_names})
     if not unique_names:
         raise ValueError("At least one table name is required to scan the query history.")
     return SNOWFLAKE_BATCHED_QUERY_LOG_QUERY.format(
+        history_filter=_history_filter("start_time", window),
         account_usage_schema=account_usage_schema,
         query_text_filters="\n        OR ".join(_ilike_contains_pattern(name) for name in unique_names),
     )
 
 
-def build_batched_dynamic_table_refresh_history_query(account_usage_schema: str, table_names: list[str]) -> str:
+def build_batched_dynamic_table_refresh_history_query(
+    account_usage_schema: str, table_names: list[str], window: "SystemMetricsWindow"
+) -> str:
     """DYNAMIC_TABLE_REFRESH_HISTORY scan for the refreshes of any of `table_names`."""
     unique_names = sorted({name.upper() for name in table_names})
     if not unique_names:
         raise ValueError("At least one table name is required to scan the dynamic table refresh history.")
     return SNOWFLAKE_BATCHED_DYNAMIC_TABLE_REFRESH_HISTORY_QUERY.format(
+        history_filter=_history_filter("refresh_start_time", window),
         account_usage_schema=account_usage_schema,
         table_names=", ".join(_snowflake_string_literal(name) for name in unique_names),
     )

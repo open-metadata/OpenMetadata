@@ -70,6 +70,9 @@ public interface OAuthDAOs {
   @CreateSqlObject
   SsoTestLoginSessionDAO ssoTestLoginSessionDAO();
 
+  @CreateSqlObject
+  McpConnectionDAO mcpConnectionDAO();
+
   interface OAuthClientDAO {
     @SqlQuery("SELECT client_id FROM oauth_clients WHERE client_id = :clientId FOR UPDATE")
     String lockClient(@Bind("clientId") String clientId);
@@ -86,6 +89,9 @@ public interface OAuthDAOs {
     default List<OAuthClient> listClients(String after, int limit) {
       return listClients(after, limit, System.currentTimeMillis());
     }
+
+    @SqlQuery("SELECT COUNT(*) FROM oauth_clients")
+    int countClients();
 
     @SqlUpdate("DELETE FROM oauth_refresh_tokens WHERE client_id = :clientId")
     void deleteRefreshTokens(@Bind("clientId") String clientId);

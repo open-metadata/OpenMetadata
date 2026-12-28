@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { render, screen } from '@testing-library/react';
-import { formatLogPart } from './LogViewerModal.utils';
+import { countPrependedLines, formatLogPart } from './LogViewerModal.utils';
 
 describe('formatLogPart', () => {
   it('colours the timestamp, level, and logger of an OpenMetadata log line', () => {
@@ -66,5 +66,16 @@ describe('formatLogPart', () => {
     const line = '[2026-06-22 10:08:21] NOTICE   {x:y:1} - message';
 
     expect(formatLogPart(line)).toBe(line);
+  });
+});
+
+describe('countPrependedLines', () => {
+  it('counts only the lines added above the previous text', () => {
+    expect(countPrependedLines('b\nc\n', 'x\ny\nb\nc\nlive\n')).toBe(2);
+  });
+
+  it('is zero when lines were only appended, or nothing was shown before', () => {
+    expect(countPrependedLines('b\n', 'b\nlive\n')).toBe(0);
+    expect(countPrependedLines('', 'a\n')).toBe(0);
   });
 });

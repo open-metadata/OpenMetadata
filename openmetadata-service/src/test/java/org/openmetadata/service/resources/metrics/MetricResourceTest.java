@@ -46,6 +46,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
@@ -702,6 +703,27 @@ class MetricResourceTest {
       entityUtil.close();
       throw exception;
     }
+  }
+
+  @Test
+  void parseSummaryIdsTrimsDeduplicatesAndRejectsBadInput() {
+    UUID first = UUID.randomUUID();
+    UUID second = UUID.randomUUID();
+
+    assertEquals(List.of(), MetricResource.parseSummaryIds(null));
+    assertEquals(List.of(), MetricResource.parseSummaryIds(""));
+    assertEquals(
+        List.of(first, second),
+        MetricResource.parseSummaryIds(" " + first + ",," + second + "," + first + " "));
+    assertThrows(
+        IllegalArgumentException.class, () -> MetricResource.parseSummaryIds("not-a-uuid"));
+    String tooMany =
+        String.join(
+            ",",
+            Stream.generate(() -> UUID.randomUUID().toString())
+                .limit(MetricResource.MAX_OBSERVABILITY_SUMMARY_IDS + 1L)
+                .toList());
+    assertThrows(IllegalArgumentException.class, () -> MetricResource.parseSummaryIds(tooMany));
   }
 
   private record ResourceFixture(

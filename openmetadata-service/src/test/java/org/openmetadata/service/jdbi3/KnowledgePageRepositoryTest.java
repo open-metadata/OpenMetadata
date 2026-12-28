@@ -90,6 +90,17 @@ class KnowledgePageRepositoryTest {
     assertTrue(repository.storageJsonNode(page).has("description"));
   }
 
+  @Test
+  void aFolderIsNotFoundByMeaningAsItHasNoText() {
+    Page article = articleWrittenWhileExtractionWasOff();
+    Page folder =
+        new Page().withId(UUID.randomUUID()).withName("policies").withPageType(PageType.FOLDER);
+
+    assertTrue(repository.isVectorEmbeddable(article));
+    assertFalse(repository.isVectorEmbeddable(folder));
+    assertTrue(repository.isSearchIndexable(folder));
+  }
+
   private void read(Page page, Fields fields) {
     repository.setFieldsInternal(page, fields);
     repository.clearFieldsInternal(page, fields);

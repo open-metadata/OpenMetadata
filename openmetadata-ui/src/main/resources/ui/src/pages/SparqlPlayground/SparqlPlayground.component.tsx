@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { Badge, Card, Typography } from '@openmetadata/ui-core-components';
+import { Card, Typography } from '@openmetadata/ui-core-components';
 import { Home02 } from '@openmetadata/ui-core-components/icons';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
@@ -42,18 +42,13 @@ const SparqlPlayground: React.FC = () => {
         />
 
         <Card className="tw:p-5">
-          <div className="tw:flex tw:items-center tw:gap-2">
-            <Typography
-              as="span"
-              data-testid="heading"
-              size="text-md"
-              weight="semibold">
-              {t('label.sparql-playground')}
-            </Typography>
-            <Badge color="blue-light" size="sm" type="pill-color">
-              {t('label.beta')}
-            </Badge>
-          </div>
+          <Typography
+            as="span"
+            data-testid="heading"
+            size="text-md"
+            weight="semibold">
+            {t('label.sparql-playground')}
+          </Typography>
           <Typography
             as="p"
             className="tw:mt-1 tw:text-tertiary"

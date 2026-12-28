@@ -18,6 +18,15 @@ import { networkIdle } from './network';
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
 
+// Like the app's auth interceptor, which awaits the token before axios sends:
+// longer than networkIdle's quiet window.
+const slowInterceptorClient = axios.create();
+slowInterceptorClient.interceptors.request.use(async (config) => {
+  await new Promise((resolve) => setTimeout(resolve, 400));
+
+  return config;
+});
+
 // setup.ts's afterEach unmounts the page, then waits for networkIdle before it
 // resets the handlers. Unmounting flushes the page's pending effects, so a
 // request can start in the same tick networkIdle is first checked. It must
@@ -26,6 +35,10 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
 test.each([
   ['fetch', () => fetch('/api/v1/network-idle-probe')],
   ['XMLHttpRequest (axios)', () => axios.get('/api/v1/network-idle-probe')],
+  [
+    'XMLHttpRequest (axios, async interceptor)',
+    () => slowInterceptorClient.get('/api/v1/network-idle-probe'),
+  ],
 ])(
   'networkIdle waits for a %s request sent just before it',
   async (_, send) => {

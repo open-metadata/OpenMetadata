@@ -1,5 +1,6 @@
 package org.openmetadata.service.config;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
@@ -24,10 +25,25 @@ public class ObjectStorageConfiguration {
   private String provider;
 
   @JsonProperty("s3")
-  @Valid
   private S3Configuration s3Configuration;
 
   @JsonProperty("azure")
-  @Valid
   private AzureConfiguration azureConfiguration;
+
+  // Only the active provider's block is validated; an inactive block may be left at its defaults.
+  @JsonIgnore
+  @Valid
+  public S3Configuration getActiveS3Configuration() {
+    return isProvider("s3") ? s3Configuration : null;
+  }
+
+  @JsonIgnore
+  @Valid
+  public AzureConfiguration getActiveAzureConfiguration() {
+    return isProvider("azure") ? azureConfiguration : null;
+  }
+
+  private boolean isProvider(String name) {
+    return provider != null && name.equalsIgnoreCase(provider.trim());
+  }
 }

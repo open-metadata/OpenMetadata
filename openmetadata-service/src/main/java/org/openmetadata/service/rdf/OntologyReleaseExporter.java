@@ -1,9 +1,14 @@
 package org.openmetadata.service.rdf;
 
+import com.apicatalog.jsonld.JsonLdError;
+import com.apicatalog.jsonld.JsonLdOptions;
 import java.util.List;
 import java.util.function.Consumer;
 import org.apache.jena.rdf.model.Model;
 import org.apache.jena.rdf.model.Resource;
+import org.apache.jena.riot.system.jsonld.JenaToTitanium;
+import org.apache.jena.shared.JenaException;
+import org.apache.jena.sparql.core.DatasetGraphFactory;
 import org.openmetadata.schema.OntologyDefinition;
 import org.openmetadata.schema.api.data.OntologyReleaseExportOptions;
 import org.openmetadata.schema.entity.data.Ontology;
@@ -85,9 +90,28 @@ public final class OntologyReleaseExporter {
       if (options.getIncludeBoundAssets()) {
         addBoundAssets(model, release, members, assetLinks);
       }
-      return RdfGraphSerializer.asString(model, format.serialization());
+      return switch (format) {
+        case JSON_LD -> expandedJsonLd(model);
+        case RDF_XML -> RdfGraphSerializer.ontologyRdfXml(model);
+        default -> RdfGraphSerializer.asString(model, format.serialization());
+      };
     } finally {
       model.close();
+    }
+  }
+
+  /** Protégé Desktop reads expanded nodes with absolute property IRIs. */
+  private static String expandedJsonLd(final Model model) {
+    if (!RdfGraphSerializer.canRepresent(model, RdfSerializationFormat.JSON_LD)) {
+      throw new UnsupportedRdfSerializationException(RdfSerializationFormat.JSON_LD);
+    }
+    try {
+      // JSON-LD @list omits an explicit rdf:type rdf:List on its cells.
+      final var options = new JsonLdOptions();
+      options.setUseRdfType(true);
+      return JenaToTitanium.convert(DatasetGraphFactory.wrap(model.getGraph()), options).toString();
+    } catch (JsonLdError error) {
+      throw new JenaException("Could not serialize ontology as JSON-LD", error);
     }
   }
 

@@ -3,10 +3,12 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.openmetadata.it.tests.RdfQualityEvidenceFixtures.table;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -20,9 +22,9 @@ import java.util.stream.Stream;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -30,11 +32,15 @@ import org.openmetadata.it.bootstrap.FusekiTestImage;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.factories.GlossaryTestFactory;
+import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
+import org.openmetadata.schema.api.data.CreateDatabase;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.rdf.SparqlQuery;
 import org.openmetadata.schema.api.rdf.SparqlRdfDirection;
@@ -42,17 +48,22 @@ import org.openmetadata.schema.api.rdf.SparqlRdfTerm;
 import org.openmetadata.schema.api.rdf.SparqlRdfTermType;
 import org.openmetadata.schema.api.rdf.SparqlResponse;
 import org.openmetadata.schema.api.rdf.SparqlTripleTerm;
+import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
+import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.DatabaseService;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.fluent.Tables;
 import org.openmetadata.sdk.fluent.builders.ColumnBuilder;
 import org.openmetadata.sdk.fluent.builders.TestCaseBuilder;
+import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
 
 /**
@@ -61,18 +72,23 @@ import org.openmetadata.service.Entity;
  * <p>Tests verify that entities are properly stored in the RDF knowledge graph when RDF is enabled.
  * Uses the Fuseki SPARQL endpoint to verify entity creation, updates, and deletion.
  *
- * <p>Test isolation: Uses TestNamespace for unique entity naming
- * Parallelization: Safe for concurrent execution via @Execution(ExecutionMode.CONCURRENT)
+ * <p>Runs alone in the rdf lane's isolated fork ({@link TestLane#SERIAL}): its waits give the
+ * server's shared RDF live write queue {@link #PROJECTION_TIMEOUT} to deliver its own entities,
+ * which holds only while no other class's writes queue ahead of them.
  *
  * <p>Migrated from: org.openmetadata.service.resources.rdf.RdfResourceTest
  */
-@Isolated
+@Tag(TestLane.RDF)
+@Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 public class RdfResourceIT {
 
   private static final String TABLE_RDF_TYPE = "dcat:Dataset";
+  // The projection writes asynchronously; RdfTestUtils waits as long for an entity to appear.
+  private static final Duration PROJECTION_TIMEOUT = Duration.ofSeconds(30);
   private static final String BASE_URI = "https://open-metadata.org/";
   private static final String OM_NS = BASE_URI + "ontology/";
+  private static final String POLICY_FILTER_STATUS = "Knowledge Graph Policy Filter";
   private static final String SPARQL_JSON = "application/sparql-results+json";
   private static final String TRIPLE_TERM_CONSTRUCT =
       """
@@ -183,10 +199,37 @@ public class RdfResourceIT {
     Tables.delete(
         table.getId().toString(), java.util.Map.of("hardDelete", "true", "recursive", "true"));
 
-    Awaitility.await()
-        .atMost(Duration.ofSeconds(10))
+    Awaitility.await("table " + table.getId() + " gone from the graph after its hard delete")
+        .atMost(PROJECTION_TIMEOUT)
         .pollInterval(Duration.ofMillis(500))
         .untilAsserted(() -> RdfTestUtils.verifyEntityNotInRdf(table.getFullyQualifiedName()));
+  }
+
+  @Test
+  void aDatabaseIsACatalogContainedByItsServiceAndOwnedByItsOwner(final TestNamespace ns) {
+    final DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    final User owner = UserTestFactory.createUser(ns, "rdf_db_owner");
+    final Database database =
+        SdkClients.adminClient()
+            .databases()
+            .create(
+                new CreateDatabase()
+                    .withName(ns.prefix("rdf_db"))
+                    .withService(service.getFullyQualifiedName())
+                    .withOwners(List.of(owner.getEntityReference())));
+
+    RdfTestUtils.verifyEntityInRdf(database, "dcat:Catalog");
+    // The projection writes asynchronously, and these two checks do not wait on their own.
+    Awaitility.await("service and owner edges of database " + database.getId())
+        .atMost(PROJECTION_TIMEOUT)
+        .pollInterval(Duration.ofMillis(500))
+        .untilAsserted(
+            () -> {
+              RdfTestUtils.verifyContainsRelationshipInRdf(
+                  service.getEntityReference(), database.getEntityReference());
+              RdfTestUtils.verifyOwnerInRdf(
+                  database.getFullyQualifiedName(), owner.getEntityReference());
+            });
   }
 
   @Test
@@ -253,17 +296,14 @@ public class RdfResourceIT {
     Table table = Tables.create(createRequest);
     assertNotNull(table.getId());
 
-    Awaitility.await()
-        .atMost(Duration.ofSeconds(10))
-        .pollInterval(Duration.ofMillis(500))
-        .untilAsserted(() -> RdfTestUtils.verifyEntityInRdf(table, TABLE_RDF_TYPE));
+    RdfTestUtils.verifyEntityInRdf(table, TABLE_RDF_TYPE);
 
     table.setDescription("Updated description for RDF test");
     Table updated = Tables.update(table.getId().toString(), table);
     assertNotNull(updated);
 
-    Awaitility.await()
-        .atMost(Duration.ofSeconds(10))
+    Awaitility.await("table " + updated.getId() + " updated in the graph")
+        .atMost(PROJECTION_TIMEOUT)
         .pollInterval(Duration.ofMillis(500))
         .untilAsserted(() -> RdfTestUtils.verifyEntityUpdatedInRdf(updated));
   }
@@ -293,8 +333,8 @@ public class RdfResourceIT {
     String idColumnFqn = table.getFullyQualifiedName() + ".id";
     String emailColumnFqn = table.getFullyQualifiedName() + ".email";
 
-    Awaitility.await()
-        .atMost(Duration.ofSeconds(15))
+    Awaitility.await("columns of table " + table.getId() + " typed as om:Column")
+        .atMost(PROJECTION_TIMEOUT)
         .pollInterval(Duration.ofMillis(500))
         .untilAsserted(
             () -> {
@@ -326,8 +366,8 @@ public class RdfResourceIT {
     String emailFqn = table.getFullyQualifiedName() + ".email";
     String countryFqn = table.getFullyQualifiedName() + ".country";
 
-    Awaitility.await()
-        .atMost(Duration.ofSeconds(15))
+    Awaitility.await("column properties of table " + table.getId())
+        .atMost(PROJECTION_TIMEOUT)
         .pollInterval(Duration.ofMillis(500))
         .untilAsserted(
             () -> {
@@ -385,8 +425,8 @@ public class RdfResourceIT {
 
     String orderCustomerIdFqn = ordersTable.getFullyQualifiedName() + ".customer_id";
 
-    Awaitility.await()
-        .atMost(Duration.ofSeconds(15))
+    Awaitility.await("foreign key of table " + ordersTable.getId())
+        .atMost(PROJECTION_TIMEOUT)
         .pollInterval(Duration.ofMillis(500))
         .untilAsserted(
             () -> {
@@ -397,6 +437,23 @@ public class RdfResourceIT {
                   tableHasConstraintOfType(ordersTable.getFullyQualifiedName(), "FOREIGN_KEY"),
                   "Table should declare a FOREIGN_KEY om:TableConstraint resource");
             });
+  }
+
+  @Test
+  void systemStatusReportsThePolicyFilterOfThePinnedFusekiImage() throws Exception {
+    HttpRequest request =
+        HttpRequest.newBuilder(URI.create(SdkClients.getServerUrl() + "/v1/system/status"))
+            .header("Authorization", "Bearer " + SdkClients.getAdminToken())
+            .GET()
+            .build();
+
+    HttpResponse<String> response = HTTP_CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
+
+    assertEquals(200, response.statusCode(), response.body());
+    // The pinned openmetadata/fuseki image advertises the policy filter.
+    JsonNode entry =
+        JsonUtils.getObjectMapper().readTree(response.body()).path(POLICY_FILTER_STATUS);
+    assertTrue(entry.path("passed").asBoolean(false), response.body());
   }
 
   @Test
@@ -595,8 +652,8 @@ public class RdfResourceIT {
             .POST(HttpRequest.BodyPublishers.noBody())
             .build();
 
-    Awaitility.await()
-        .atMost(Duration.ofSeconds(15))
+    Awaitility.await("SHACL report for table " + table.getId())
+        .atMost(PROJECTION_TIMEOUT)
         .pollInterval(Duration.ofSeconds(1))
         .untilAsserted(
             () -> {
@@ -662,5 +719,37 @@ public class RdfResourceIT {
                 + "} }",
             OM_NS, escaped, constraintType);
     return RdfTestUtils.executeSparqlAsk(sparql);
+  }
+
+  /**
+   * The RDF route exports a glossary as an ontology for an administrator only. The export itself is
+   * covered through the glossary route by {@code GlossaryOntologyExportIT}.
+   */
+  @Test
+  void glossaryExportThroughTheRdfRouteIsForAdministratorsOnly(TestNamespace ns) throws Exception {
+    Glossary glossary = GlossaryTestFactory.createSimple(ns);
+    String path = "/v1/rdf/glossary/" + glossary.getId() + "/export?format=turtle";
+
+    HttpResponse<String> exported =
+        HTTP_CLIENT.send(
+            HttpRequest.newBuilder(URI.create(SdkClients.getServerUrl() + path))
+                .header("Authorization", "Bearer " + SdkClients.getAdminToken())
+                .header("Accept", "text/turtle")
+                .GET()
+                .build(),
+            HttpResponse.BodyHandlers.ofString());
+
+    assertEquals(200, exported.statusCode(), exported.body());
+    assertTrue(exported.body().contains("skos:ConceptScheme"), exported.body());
+    assertTrue(exported.body().contains(glossary.getName()), exported.body());
+    assertEquals(
+        403,
+        assertThrows(
+                OpenMetadataException.class,
+                () ->
+                    SdkClients.user2Client()
+                        .getHttpClient()
+                        .executeForString(HttpMethod.GET, path, null))
+            .getStatusCode());
   }
 }

@@ -11,7 +11,10 @@
  *  limitations under the License.
  */
 
-import { BreadcrumbItemType } from '@openmetadata/ui-core-components';
+import {
+  BreadcrumbItemType,
+  PageHeaderProps,
+} from '@openmetadata/ui-core-components';
 import React from 'react';
 
 export interface ContextCenterHeaderProps {
@@ -19,6 +22,10 @@ export interface ContextCenterHeaderProps {
   breadcrumbs: Omit<BreadcrumbItemType, 'id'>[];
   title: string;
   subtitle?: string;
+  /** Leading visual beside the title, such as a file's type icon. */
+  icon?: PageHeaderProps['icon'];
+  /** Shown beside the title, such as a file's status. */
+  badge?: PageHeaderProps['badge'];
   hasPermission?: boolean;
   className?: string;
   onCreateArticle?: () => void;

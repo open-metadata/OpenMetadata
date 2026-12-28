@@ -252,7 +252,7 @@ const Suggestions = ({
     }
 
     return (
-      <div data-testid={`group-${searchIndex}`}>
+      <div data-testid={`group-${searchIndex}`} key={searchIndex}>
         {getGroupLabel(searchIndex)}
         {suggestions.map((suggestion: SearchSuggestions[number]) => {
           return getSuggestionElement(suggestion, () => setIsOpen(false));

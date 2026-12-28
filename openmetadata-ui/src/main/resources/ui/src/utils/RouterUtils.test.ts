@@ -24,6 +24,7 @@ import {
   getAddPolicyRulePath,
   getAddQueryPath,
   getAddServicePath,
+  getAIRegistryReviewPath,
   getAppInstallPath,
   getApplicationDetailsPath,
   getBotsPagePath,
@@ -486,6 +487,18 @@ describe('Entity, service, governance, and observability route builders', () => 
     expect(getKpiPath('kpi/1')).toBe('/data-insights/kpi/edit-kpi/kpi%2F1');
     expect(getCustomizePagePath('persona/1', 'Table')).toBe(
       '/customize-page/persona%2F1/Table'
+    );
+  });
+
+  it('opens a registry review on the asset Tasks sub-tab with the task selected', () => {
+    expect(
+      getAIRegistryReviewPath(
+        EntityType.MCP_SERVER,
+        'svc.github/mcp',
+        'task id/1'
+      )
+    ).toBe(
+      '/ai-registry/mcpServer/svc.github%2Fmcp/activity_feed/tasks?taskId=task+id%2F1'
     );
   });
 });

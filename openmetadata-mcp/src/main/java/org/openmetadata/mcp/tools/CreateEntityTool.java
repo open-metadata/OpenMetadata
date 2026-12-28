@@ -1,5 +1,6 @@
 package org.openmetadata.mcp.tools;
 
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import com.fasterxml.jackson.databind.JsonMappingException;
@@ -8,12 +9,14 @@ import jakarta.ws.rs.core.Response;
 import java.sql.SQLException;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.entity.classification.Classification;
@@ -69,6 +72,11 @@ public class CreateEntityTool implements McpTool {
   private static final String DESCRIPTION = "description";
   private static final String EXTENSION = "extension";
   private static final String ATTRIBUTES = "attributes";
+  private static final String ENTITY_TYPE = "entityType";
+  private static final String DATA_PRODUCTS = "dataProducts";
+  private static final Set<String> SUPPORTED_PARAMETERS =
+      Stream.concat(SHARED.stream(), Stream.of(ENTITY_TYPE, ATTRIBUTES))
+          .collect(Collectors.toUnmodifiableSet());
 
   @Override
   public Map<String, Object> execute(
@@ -76,7 +84,8 @@ public class CreateEntityTool implements McpTool {
       Limits limits,
       CatalogSecurityContext securityContext,
       Map<String, Object> params) {
-    String entityType = CommonUtils.requireNonBlank(params.get("entityType"), "entityType");
+    CommonUtils.rejectUnsupportedParameters(params, SUPPORTED_PARAMETERS);
+    String entityType = CommonUtils.requireNonBlank(params.get(ENTITY_TYPE), ENTITY_TYPE);
     EntityCreationSpec type = EntityCreationSpec.resolve(entityType);
     CommonUtils.refuseImpersonatedGrantWrite(securityContext, entityType);
     String userName = CommonUtils.principal(securityContext);
@@ -85,7 +94,9 @@ public class CreateEntityTool implements McpTool {
 
     applyRepositoryDefaults(entity);
     authorizeCreate(authorizer, limits, securityContext, entityType, entity);
-    RuleEngine.getInstance().evaluate(entity);
+    if (!RuleEngine.dependsOnInheritedDomains(entity)) {
+      RuleEngine.getInstance().evaluate(entity);
+    }
     RestUtil.PutResponse<EntityInterface<?>> response = persist(type, entity, userName);
 
     Map<String, Object> result =
@@ -270,8 +281,10 @@ public class CreateEntityTool implements McpTool {
     entity.setDescription(
         DescriptionSanitizer.sanitize(CommonUtils.optString(params, DESCRIPTION)));
     entity.setDisplayName(CommonUtils.optString(params, "displayName"));
-    entity.setOwners(owners(params, "owners"));
-    entity.setReviewers(owners(params, "reviewers"));
+    entity.setOwners(EntityRepository.validateOwners(people(params, "owners")));
+    List<EntityReference> reviewers = people(params, "reviewers");
+    EntityRepository.validateReviewers(reviewers);
+    entity.setReviewers(reviewers);
     entity.setTags(tags(params));
     entity.setDomains(domains(params));
     entity.setExtension(CommonUtils.extension(params));
@@ -424,18 +437,14 @@ public class CreateEntityTool implements McpTool {
     return absent;
   }
 
-  /**
-   * Resolves names to references, failing on any that do not resolve. The helper the individual
-   * create tools used returned only what it could resolve and said nothing about the rest.
-   */
-  private static List<EntityReference> owners(Map<String, Object> params, String key) {
+  private static List<EntityReference> people(Map<String, Object> params, String key) {
     Object raw = params.get(key);
-    return raw == null ? null : CommonUtils.requireTeamsOrUsers(raw, key);
+    return raw == null ? null : CommonUtils.readUserOrTeamReferences(raw, key);
   }
 
   private static List<TagLabel> tags(Map<String, Object> params) {
     Object raw = params.get("tags");
-    return raw == null ? null : CommonUtils.buildTagLabels(raw);
+    return raw == null ? null : CommonUtils.readTagLabels(raw);
   }
 
   private static List<EntityReference> domains(Map<String, Object> params) {
@@ -453,7 +462,8 @@ public class CreateEntityTool implements McpTool {
    */
   private static Map<String, Object> attributes(
       EntityCreationSpec type, Set<String> bindable, Map<String, Object> params) {
-    Map<String, Object> attributes = asMap(params.get(ATTRIBUTES));
+    Map<String, Object> attributes = new HashMap<>(asMap(params.get(ATTRIBUTES)));
+    normalizeSpreadsheetParent(type, attributes);
     rejectShadowed(attributes);
     Set<String> accepted =
         bindable.stream().filter(name -> !SHARED.contains(name)).collect(Collectors.toSet());
@@ -467,7 +477,36 @@ public class CreateEntityTool implements McpTool {
                   + " are required.",
               unknown, type.entityType(), accepted));
     }
+    attributes.computeIfPresent(
+        DATA_PRODUCTS,
+        (key, value) ->
+            listOrEmpty(JsonUtils.readOrConvertValues(value, Object.class)).stream()
+                .map(CreateEntityTool::resolveDataProduct)
+                .toList());
     return attributes;
+  }
+
+  private static EntityReference resolveDataProduct(Object product) {
+    final EntityReference reference =
+        product instanceof String name
+            ? new EntityReference().withFullyQualifiedName(name)
+            : JsonUtils.convertValue(product, EntityReference.class);
+    if (reference == null) {
+      throw new IllegalArgumentException(
+          "Attribute 'dataProducts' must contain data product FQNs or references.");
+    }
+    return resolveAs(Entity.DATA_PRODUCT, reference);
+  }
+
+  private static void normalizeSpreadsheetParent(
+      EntityCreationSpec type, Map<String, Object> attributes) {
+    if (Entity.SPREADSHEET.equals(type.entityType()) && attributes.containsKey("parent")) {
+      if (attributes.containsKey("directory")) {
+        throw new IllegalArgumentException(
+            "Specify either 'parent' or 'directory' for a spreadsheet.");
+      }
+      attributes.put("directory", attributes.remove("parent"));
+    }
   }
 
   /** A shared field belongs in its own parameter; silently letting it through would shadow one. */

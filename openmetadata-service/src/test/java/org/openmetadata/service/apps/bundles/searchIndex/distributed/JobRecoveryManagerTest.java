@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -31,10 +32,12 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -67,7 +70,7 @@ class JobRecoveryManagerTest {
   private ServerIdentityResolver mockServerIdentityResolver;
 
   private static final String TEST_SERVER_ID = "test-server-1";
-  private static final String ABANDONED_JOB_ERROR = "Job abandoned due to server crash or shutdown";
+  private static final String ABANDONED_JOB_PREFIX = "Job abandoned: no heartbeat";
 
   @BeforeEach
   void setUp() {
@@ -179,7 +182,7 @@ class JobRecoveryManagerTest {
                     jobId.toString(), IndexJobStatus.RUNNING.name(), jobRecord.updatedAt())),
             eq(new RecordCounts(5000, 4900, 100)),
             anyLong(),
-            eq(ABANDONED_JOB_ERROR));
+            argThat(message -> message.startsWith(ABANDONED_JOB_PREFIX)));
     verify(partitionDAO).cancelPendingPartitions(jobId.toString());
     verify(lockDAO).releaseLock("SEARCH_REINDEX_LOCK", jobId.toString());
   }
@@ -660,6 +663,194 @@ class JobRecoveryManagerTest {
     assertEquals(0, result.jobsMarkedFailed());
   }
 
+  /**
+   * Regression for a reindex that was 99.8% done when this server's own sweep failed it as "Job
+   * abandoned due to server crash or shutdown". The job's lock-refresh and heartbeat threads were
+   * stuck in database calls on a saturated pool, so its lock expired and its {@code updatedAt} went
+   * stale while its workers kept indexing on this server.
+   */
+  @Test
+  void testStartupRecovery_SparesJobThisServerIsRunningWhileItsHeartbeatIsStalled() {
+    UUID jobId = UUID.randomUUID();
+    long now = System.currentTimeMillis();
+    stubStalledLongRunningJob(jobId, now);
+
+    try (LocalReindexRegistry.Registration running =
+        LocalReindexRegistry.register(jobId, LocalReindexRegistry.Role.COORDINATOR)) {
+      JobRecoveryManager.RecoveryResult result = recoveryManager.performStartupRecovery();
+
+      assertEquals(0, result.orphanedJobsFound());
+      assertEquals(0, result.jobsMarkedFailed());
+      verifyNeverFailed();
+    }
+  }
+
+  @Test
+  void testStartupRecovery_FailsJobRegisteredHereThatStoppedMakingProgress() {
+    UUID jobId = UUID.randomUUID();
+    long now = System.currentTimeMillis();
+    stubStalledLongRunningJob(jobId, now);
+
+    try (LocalReindexRegistry.Registration running =
+        LocalReindexRegistry.register(jobId, LocalReindexRegistry.Role.COORDINATOR)) {
+      LocalReindexRegistry.recordProgressAt(jobId, now - TimeUnit.MINUTES.toMillis(31));
+
+      JobRecoveryManager.RecoveryResult result = recoveryManager.performStartupRecovery();
+
+      assertEquals(1, result.orphanedJobsFound());
+      assertEquals(1, result.jobsMarkedFailed());
+    }
+  }
+
+  @Test
+  void testStartupRecovery_IgnoresRegistrationWhoseOwnerThreadHasExited() throws Exception {
+    UUID jobId = UUID.randomUUID();
+    long now = System.currentTimeMillis();
+    stubStalledLongRunningJob(jobId, now);
+    AtomicReference<LocalReindexRegistry.Registration> leftBehind = new AtomicReference<>();
+    Thread owner =
+        Thread.ofPlatform()
+            .start(
+                () ->
+                    leftBehind.set(
+                        LocalReindexRegistry.register(
+                            jobId, LocalReindexRegistry.Role.PARTICIPANT)));
+    owner.join();
+
+    try (LocalReindexRegistry.Registration registration = leftBehind.get()) {
+      JobRecoveryManager.RecoveryResult result = recoveryManager.performStartupRecovery();
+
+      assertEquals(1, result.orphanedJobsFound());
+      assertEquals(1, result.jobsMarkedFailed());
+    }
+  }
+
+  /**
+   * The abandon error is all that is left to explain a failed run: the lock row it describes is
+   * replaced once the sweep takes the lock. It names who last renewed the lock and how far the
+   * partitions got.
+   */
+  @Test
+  void testStartupRecovery_AbandonErrorSaysWhoLastRenewedTheLockAndHowFarPartitionsGot() {
+    UUID jobId = UUID.randomUUID();
+    long now = System.currentTimeMillis();
+    stubStalledLongRunningJob(jobId, now);
+    SearchIndexPartitionRecord completed =
+        createPartitionRecord(jobId, UUID.randomUUID(), PartitionStatus.COMPLETED);
+    SearchIndexPartitionRecord processing =
+        createPartitionRecord(jobId, UUID.randomUUID(), PartitionStatus.PROCESSING);
+    when(partitionDAO.findByJobId(jobId.toString())).thenReturn(List.of(completed, processing));
+
+    recoveryManager.performStartupRecovery();
+
+    ArgumentCaptor<String> reason = ArgumentCaptor.forClass(String.class);
+    verify(jobDAO).failIfUnchanged(any(), any(), anyLong(), reason.capture());
+    assertTrue(
+        reason.getValue().startsWith(ABANDONED_JOB_PREFIX + " for 11 min"), reason.getValue());
+    assertTrue(
+        reason
+            .getValue()
+            .contains("reindex lock last renewed by " + TEST_SERVER_ID + " 12 min ago"),
+        reason.getValue());
+    assertTrue(
+        reason
+            .getValue()
+            .contains("partitions 1/2 completed, still processing on " + TEST_SERVER_ID),
+        reason.getValue());
+  }
+
+  @Test
+  void aJobThisServerCoordinatesIsFailedWithTheShutdownAsItsReasonAndKeepsItsLock() {
+    UUID jobId = UUID.randomUUID();
+    SearchIndexJobRecord jobRecord = createJobRecord(jobId, IndexJobStatus.RUNNING);
+    when(jobDAO.findById(jobId.toString())).thenReturn(jobRecord);
+    stubFailIfUnchanged(1);
+
+    assertTrue(recoveryManager.failInterruptedJob(jobId, "Reindex interrupted: server shut down"));
+
+    verify(jobDAO)
+        .failIfUnchanged(any(), any(), anyLong(), eq("Reindex interrupted: server shut down"));
+    verify(lockDAO, never()).releaseLock(anyString(), anyString());
+  }
+
+  @Test
+  void aServerShuttingDownHandsBackOnlyItsOwnPartitionsWithoutSpendingARetry() {
+    UUID jobId = UUID.randomUUID();
+    UUID mine = UUID.randomUUID();
+    SearchIndexPartitionRecord ownPartition =
+        createPartitionRecord(jobId, mine, PartitionStatus.PROCESSING);
+    SearchIndexPartitionRecord peerPartition =
+        new SearchIndexPartitionRecord(
+            UUID.randomUUID().toString(),
+            jobId.toString(),
+            "table",
+            1,
+            5000,
+            10000,
+            5000,
+            7500,
+            50,
+            PartitionStatus.PROCESSING.name(),
+            6000,
+            1000,
+            1000,
+            0,
+            "other-server",
+            1L,
+            1L,
+            null,
+            1L,
+            null,
+            0,
+            0L);
+    when(partitionDAO.findByJobIdAndStatus(jobId.toString(), PartitionStatus.PROCESSING.name()))
+        .thenReturn(List.of(ownPartition, peerPartition));
+
+    when(partitionDAO.releaseIfProcessingBy(
+            eq(mine.toString()),
+            eq(TEST_SERVER_ID),
+            anyLong(),
+            eq("Released by server " + TEST_SERVER_ID + " on shutdown")))
+        .thenReturn(1);
+
+    assertEquals(1, recoveryManager.releasePartitionsOf(jobId, TEST_SERVER_ID));
+
+    verify(partitionDAO, never())
+        .releaseIfProcessingBy(eq(peerPartition.id()), anyString(), anyLong(), anyString());
+  }
+
+  /** A job started six hours ago whose updatedAt is 11 minutes old and whose lock has expired. */
+  private void stubStalledLongRunningJob(UUID jobId, long now) {
+    SearchIndexJobRecord jobRecord =
+        createJobRecordWithStartTimeAndUpdateTime(
+            jobId,
+            IndexJobStatus.RUNNING,
+            now - TimeUnit.HOURS.toMillis(6),
+            now - TimeUnit.MINUTES.toMillis(11));
+    when(jobDAO.findByStatusesWithLimit(any(), eq(10))).thenReturn(List.of(jobRecord));
+    when(jobDAO.findById(jobId.toString())).thenReturn(jobRecord);
+    when(lockDAO.cleanupExpiredLocks(anyLong())).thenReturn(0);
+    when(lockDAO.getLockInfo(anyString()))
+        .thenReturn(
+            new SearchReindexLockDAO.LockInfo(
+                "SEARCH_REINDEX_LOCK",
+                jobId.toString(),
+                TEST_SERVER_ID,
+                now - TimeUnit.HOURS.toMillis(6),
+                now - TimeUnit.MINUTES.toMillis(12),
+                now - TimeUnit.MINUTES.toMillis(7)));
+    when(lockDAO.tryAcquireLock(anyString(), anyString(), anyString(), anyLong(), anyLong()))
+        .thenReturn(true);
+    stubFailIfUnchanged(1);
+    when(partitionDAO.findByJobIdAndStatus(jobId.toString(), PartitionStatus.PENDING.name()))
+        .thenReturn(List.of());
+    when(partitionDAO.findByJobIdAndStatus(jobId.toString(), PartitionStatus.PROCESSING.name()))
+        .thenReturn(
+            List.of(createPartitionRecord(jobId, UUID.randomUUID(), PartitionStatus.PROCESSING)));
+    when(partitionDAO.getAggregatedStats(jobId.toString()))
+        .thenReturn(new AggregatedStatsRecord(4241497, 4231245, 4231245, 0, 433, 431, 0, 2, 0));
+  }
+
   @Test
   void testJobNotOrphaned_ValidLockAndRecentUpdate() {
     UUID jobId = UUID.randomUUID();
@@ -829,6 +1020,30 @@ class JobRecoveryManagerTest {
         null,
         startTime + 5000,
         2);
+  }
+
+  private SearchIndexJobRecord createJobRecordWithStartTimeAndUpdateTime(
+      UUID jobId, IndexJobStatus status, long startTime, long updateTime) {
+    EventPublisherJob jobConfig = new EventPublisherJob().withEntities(Set.of("table"));
+    return new SearchIndexJobRecord(
+        jobId.toString(),
+        status.name(),
+        JsonUtils.pojoToJson(jobConfig),
+        "staged_123_",
+        null, // stagedIndexMapping
+        4241497,
+        4231245,
+        4231245,
+        0,
+        "{}",
+        "admin",
+        startTime,
+        startTime,
+        null,
+        updateTime,
+        null,
+        startTime + 5000,
+        1);
   }
 
   private SearchIndexJobRecord createJobRecordWithUpdateTime(

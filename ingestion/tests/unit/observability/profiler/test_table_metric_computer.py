@@ -35,8 +35,10 @@ from metadata.profiler.orm.functions.table_metric_computer import (
     ImpalaTableMetricComputer,
     MSSQLTableMetricComputer,
     MySQLTableMetricComputer,
+    PostgresTableMetricComputer,
     SAPHanaTableMetricComputer,
     TeradataTableMetricComputer,
+    TimescaleTableMetricComputer,
     TrinoTableMetricComputer,
     VerticaTableMetricComputer,
     table_metric_computer_factory,
@@ -131,15 +133,22 @@ class TestDialectStringValidation:
 
 
 class TestDB2TableMetricComputer:
-    def test_compute_returns_result(self):
-        session = _build_mock_session()
-        mock_result = MagicMock()
-        mock_result.rowCount = 1000
-        session.execute.return_value.first.return_value = mock_result
-        computer = _build_computer(session, DB2TableMetricComputer)
-        result = computer.compute()
-        assert result is mock_result
-        assert result.rowCount == 1000
+    @pytest.mark.parametrize(("tablespace", "expected_bytes"), [("SMALL", 409_600), ("LARGE", 1_638_400), (None, None)])
+    def test_compute_uses_tablespace_page_size(self, tablespace, expected_bytes):
+        with Session(create_engine("sqlite://")) as session:
+            session.execute(text("ATTACH ':memory:' AS SYSCAT"))
+            session.execute(text("CREATE TABLE SYSCAT.TABLES (TABSCHEMA, TABNAME, TBSPACE, CARD, FPAGES, CREATE_TIME)"))
+            session.execute(text("CREATE TABLE SYSCAT.TABLESPACES (TBSPACE, PAGESIZE)"))
+            session.execute(text("INSERT INTO SYSCAT.TABLESPACES VALUES ('SMALL', 4096), ('LARGE', 16384)"))
+            session.execute(
+                text("INSERT INTO SYSCAT.TABLES VALUES ('TEST_SCHEMA', 'TEST_TABLE', :space, 1000, 100, NULL)"),
+                {"space": tablespace},
+            )
+
+            result = _build_computer(session, DB2TableMetricComputer).compute()
+
+            assert result.rowCount == 1000
+            assert result.sizeInBytes == expected_bytes
 
     def test_compute_returns_none_when_no_result(self):
         session = _build_mock_session()
@@ -1075,3 +1084,65 @@ class TestMySQLTableMetricComputer:
     def test_missing_catalog_row_returns_none(self):
         result = self._run_doris_metric_computer(table_rows=None, include_catalog_row=False)
         assert result is None
+
+
+class TestPostgresTableMetricComputer:
+    @pytest.mark.parametrize("table_type", [TableType.Regular, TableType.View])
+    def test_unanalyzed_reltuples_falls_back_to_counting(self, table_type):
+        """pg_class.reltuples is -1 until a table is analyzed, and always for a view on PostgreSQL 14+."""
+        session = _build_mock_session()
+        session.execute.return_value.first.return_value = MagicMock(rowCount=-1)
+        computer = _build_computer(session, PostgresTableMetricComputer, table_type=table_type)
+        with patch.object(BaseTableMetricComputer, "compute", return_value="fallback"):
+            assert computer.compute() == "fallback"
+
+    def test_analyzed_reltuples_is_returned(self):
+        session = _build_mock_session()
+        result = MagicMock(rowCount=5)
+        session.execute.return_value.first.return_value = result
+        computer = _build_computer(session, PostgresTableMetricComputer)
+        with patch.object(BaseTableMetricComputer, "compute", return_value="fallback"):
+            assert computer.compute() is result
+
+
+class TestTimescaleTableMetricComputer:
+    @pytest.mark.parametrize(
+        "schema_name, table_name, expected_fqn",
+        [
+            ("public", "events", '"public"."events"'),
+            ('sch"ema', "events", '"sch""ema"."events"'),
+            ("public", 'ta"ble', '"public"."ta""ble"'),
+            ('Mixed.Schema"Name', 'Table""%Name', '"Mixed.Schema""Name"."Table""""%Name"'),
+        ],
+    )
+    def test_approximate_metrics_quote_regclass_identifier(self, schema_name: str, table_name: str, expected_fqn: str):
+        session = _build_mock_session()
+        session.execute.return_value.first.side_effect = [(1,), Mock(row_count=7, size_bytes=100)]
+        computer = _build_computer(session, TimescaleTableMetricComputer)
+        computer._schema_name = schema_name
+        computer._table_name = table_name
+
+        result = computer.compute()
+
+        assert result is not None
+        assert result.rowCount == 7
+        assert result.sizeInBytes == 100
+        assert session.execute.call_args.args[1] == {"fqn": expected_fqn}
+
+
+class TestMSSQLTableMetricComputer:
+    def test_view_is_counted_directly(self):
+        """sys.tables holds no views, so the DMV query would find no row for one."""
+        session = _build_mock_session()
+        computer = _build_computer(session, MSSQLTableMetricComputer, table_type=TableType.View)
+        with patch.object(BaseTableMetricComputer, "compute", return_value="fallback"):
+            assert computer.compute() == "fallback"
+        session.execute.assert_not_called()
+
+    def test_table_reads_the_dmvs(self):
+        session = _build_mock_session()
+        result = MagicMock(rowCount=5)
+        session.execute.return_value.first.return_value = result
+        computer = _build_computer(session, MSSQLTableMetricComputer)
+        assert computer.compute() is result
+        assert "dm_db_partition_stats" in _emitted(session)

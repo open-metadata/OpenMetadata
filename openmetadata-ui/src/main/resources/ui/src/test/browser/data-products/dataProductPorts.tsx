@@ -119,20 +119,28 @@ const termValue = (value: unknown) =>
       : value
   ).toLowerCase();
 
+/** Field clauses: the values at the clause's field against its value. */
+const FIELD_CLAUSES: Record<
+  string,
+  (values: string[], value: unknown) => boolean
+> = {
+  term: (values, value) => values.includes(termValue(value)),
+  match: (values, value) => values.includes(termValue(value)),
+  terms: (values, value) =>
+    (value as unknown[]).some((v) => values.includes(termValue(v))),
+  prefix: (values, value) => values.some((v) => v.startsWith(termValue(value))),
+};
+
 /** The query DSL the pickers and the Assets tab send, evaluated like ES. */
 const matches = (doc: Asset, clause: Clause): boolean => {
   const [[kind, body]] = Object.entries(clause);
   const entries = Object.entries(body as Record<string, unknown>);
+  if (kind in FIELD_CLAUSES) {
+    return FIELD_CLAUSES[kind](fieldValues(doc, entries[0][0]), entries[0][1]);
+  }
   switch (kind) {
     case 'match_all':
       return true;
-    case 'term':
-    case 'match':
-      return fieldValues(doc, entries[0][0]).includes(termValue(entries[0][1]));
-    case 'terms':
-      return (entries[0][1] as string[]).some((value) =>
-        fieldValues(doc, entries[0][0]).includes(termValue(value))
-      );
     case 'ids':
       return (body as { values: string[] }).values.includes(doc.id);
     case 'bool': {
@@ -299,6 +307,27 @@ export const serveDataProductPorts = ({
       status: failures.size === assets.length && assets.length ? 400 : 200,
     });
 
+  // A quick filter's options: the field's values among the assets the
+  // facet's query filter matches, narrowed by the typed `.*text.*`.
+  const aggregate = (field: string, value: string, q: string) => {
+    const include = new RegExp(`^${value}$`, 'i');
+    const query = q.startsWith('{')
+      ? (JSON.parse(q) as { query?: Clause }).query
+      : undefined;
+    const docs = [...store.values()].filter(
+      (doc) => !query || matches(doc, query)
+    );
+
+    return HttpResponse.json({
+      hits: { total: { value: 0 }, hits: [] },
+      aggregations: {
+        [`sterms#${field}`]: {
+          buckets: buckets(docs, field).filter(({ key }) => include.test(key)),
+        },
+      },
+    });
+  };
+
   const addPorts =
     (kind: 'input' | 'output') =>
     async ({ request }: { request: Request }) => {
@@ -419,30 +448,28 @@ export const serveDataProductPorts = ({
         )
       );
     }),
-    // A quick filter's options: the field's values among the assets the
-    // facet's query filter (`q`) matches, narrowed by the typed `.*text.*`.
     http.get('/api/v1/search/aggregate', ({ request }) => {
       const params = new URL(request.url).searchParams;
-      const field = params.get('field') ?? '';
-      const include = new RegExp(`^${params.get('value') ?? '.*'}$`, 'i');
-      const q = params.get('q') ?? '';
-      const query = q.startsWith('{')
-        ? (JSON.parse(q) as { query?: Clause }).query
-        : undefined;
-      const docs = [...store.values()].filter(
-        (doc) => !query || matches(doc, query)
-      );
 
-      return HttpResponse.json({
-        hits: { total: { value: 0 }, hits: [] },
-        aggregations: {
-          [`sterms#${field}`]: {
-            buckets: buckets(docs, field).filter(({ key }) =>
-              include.test(key)
-            ),
-          },
-        },
-      });
+      return aggregate(
+        params.get('field') ?? '',
+        params.get('value') ?? '.*',
+        params.get('q') ?? ''
+      );
+    }),
+    // The asset pickers post it: their filter can list every linked asset id.
+    http.post('/api/v1/search/aggregate', async ({ request }) => {
+      const body = (await request.json()) as {
+        fieldName?: string;
+        fieldValue?: string;
+        query?: string;
+      };
+
+      return aggregate(
+        body.fieldName ?? '',
+        body.fieldValue ?? '.*',
+        body.query ?? ''
+      );
     }),
     // The summary panel a port or asset opens.
     http.get('/api/v1/:collection/name/:fqn', ({ params }) => {

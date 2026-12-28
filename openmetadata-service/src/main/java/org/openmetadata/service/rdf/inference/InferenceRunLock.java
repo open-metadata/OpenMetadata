@@ -16,7 +16,6 @@ package org.openmetadata.service.rdf.inference;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import org.openmetadata.service.apps.bundles.rdf.RdfReindexRunLock;
-import org.openmetadata.service.apps.bundles.searchIndex.distributed.ServerIdentityResolver;
 import org.openmetadata.service.jdbi3.RdfInfraDAOs.RdfReindexLockDAO;
 import org.openmetadata.service.rdf.RdfBackgroundScheduler;
 import org.slf4j.LoggerFactory;
@@ -44,11 +43,6 @@ public interface InferenceRunLock {
   }
 
   /** The cluster-wide lease, held in the same lock table the RDF reindex uses. */
-  static InferenceRunLock forCluster(final RdfReindexLockDAO locks) {
-    return forCluster(
-        locks, MATERIALIZATION_LOCK_KEY, ServerIdentityResolver.getInstance().getServerId());
-  }
-
   static InferenceRunLock forCluster(
       final RdfReindexLockDAO locks, final String lockKey, final String serverId) {
     final long heartbeatSeconds = TimeUnit.MILLISECONDS.toSeconds(RdfReindexRunLock.EXPIRY_MS) / 10;

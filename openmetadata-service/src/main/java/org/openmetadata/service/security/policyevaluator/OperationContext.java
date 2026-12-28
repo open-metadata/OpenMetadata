@@ -3,7 +3,10 @@ package org.openmetadata.service.security.policyevaluator;
 import jakarta.json.JsonPatch;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.Getter;
 import lombok.NonNull;
@@ -48,12 +51,43 @@ public class OperationContext {
     return getOperations("", exclude);
   }
 
+  // Operations that EditAll covers though their names do not start with "Edit".
+  private static final Set<MetadataOperation> EDIT_ALL_COVERED_BY_NAME_ONLY =
+      Set.of(MetadataOperation.CREATE_PROPERTY, MetadataOperation.DELETE_PROPERTY);
+
+  // Taking part in the review of an entity's text, without a right to change it.
+  private static final Set<MetadataOperation> COLLABORATE_OPERATIONS =
+      Set.of(
+          MetadataOperation.COLLABORATE_ALL, MetadataOperation.COMMENT, MetadataOperation.SUGGEST);
+
   public static boolean isEditOperation(MetadataOperation operation) {
-    return operation.value().startsWith("Edit");
+    return operation.value().startsWith("Edit")
+        || EDIT_ALL_COVERED_BY_NAME_ONLY.contains(operation);
   }
 
   public static boolean isViewOperation(MetadataOperation operation) {
     return operation.value().startsWith("View");
+  }
+
+  /** The operation that grants or denies {@code operation} together with others of its kind. */
+  public static Optional<MetadataOperation> groupOf(MetadataOperation operation) {
+    MetadataOperation group = null;
+    if (isEditOperation(operation)) {
+      group = MetadataOperation.EDIT_ALL;
+    } else if (isViewOperation(operation)) {
+      group = MetadataOperation.VIEW_ALL;
+    } else if (COLLABORATE_OPERATIONS.contains(operation)) {
+      group = MetadataOperation.COLLABORATE_ALL;
+    }
+    return Optional.ofNullable(group);
+  }
+
+  /** Whether {@code operation} says nothing more once its group is among {@code operations}. */
+  public static boolean isRedundant(
+      MetadataOperation operation, Collection<MetadataOperation> operations) {
+    return groupOf(operation)
+        .filter(group -> group != operation && operations.contains(group))
+        .isPresent();
   }
 
   public static List<MetadataOperation> getViewOperations(MetadataOperation... exclude) {
@@ -84,12 +118,7 @@ public class OperationContext {
 
     for (MetadataOperation e : excludeList) {
       list.remove(e);
-      if (isViewOperation(e)) { // Any view operation is excluded, then 'VIEW_ALL' is also excluded
-        list.remove(MetadataOperation.VIEW_ALL);
-      } else if (isEditOperation(
-          e)) { // Any edit operation is excluded, then 'EDIT_ALL' is also excluded
-        list.remove(MetadataOperation.EDIT_ALL);
-      }
+      groupOf(e).ifPresent(list::remove); // The group would bring the excluded one back
     }
     // Only include operation name that starts with given string filter out the others
     return list.stream()

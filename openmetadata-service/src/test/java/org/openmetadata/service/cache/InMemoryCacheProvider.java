@@ -14,6 +14,8 @@ package org.openmetadata.service.cache;
 
 import com.github.benmanes.caffeine.cache.Caffeine;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -23,6 +25,7 @@ public class InMemoryCacheProvider implements CacheProvider {
 
   private final Map<String, String> values = boundedMap();
   private final Map<String, Map<String, String>> hashes = boundedMap();
+  private final Map<String, Duration> ttls = boundedMap();
 
   private static <V> Map<String, V> boundedMap() {
     return Caffeine.newBuilder().maximumSize(MAX_ENTRIES).<String, V>build().asMap();
@@ -36,11 +39,16 @@ public class InMemoryCacheProvider implements CacheProvider {
   @Override
   public void set(String key, String value, Duration ttl) {
     values.put(key, value);
+    ttls.put(key, ttl);
   }
 
   @Override
   public boolean setIfAbsent(String key, String value, Duration ttl) {
-    return values.putIfAbsent(key, value) == null;
+    boolean inserted = values.putIfAbsent(key, value) == null;
+    if (inserted) {
+      ttls.put(key, ttl);
+    }
+    return inserted;
   }
 
   @Override
@@ -48,6 +56,7 @@ public class InMemoryCacheProvider implements CacheProvider {
     for (String key : keys) {
       values.remove(key);
       hashes.remove(key);
+      ttls.remove(key);
     }
   }
 
@@ -59,6 +68,25 @@ public class InMemoryCacheProvider implements CacheProvider {
   @Override
   public void hset(String key, Map<String, String> fields, Duration ttl) {
     hashes.computeIfAbsent(key, ignored -> boundedMap()).putAll(fields);
+    ttls.put(key, ttl);
+  }
+
+  @Override
+  public void hset(String key, Map<String, String> fields) {
+    hashes.computeIfAbsent(key, ignored -> boundedMap()).putAll(fields);
+  }
+
+  @Override
+  public boolean expireIfAbsent(String key, Duration ttl) {
+    boolean applied = false;
+    if (values.containsKey(key) || hashes.containsKey(key)) {
+      applied = ttls.putIfAbsent(key, ttl) == null;
+    }
+    return applied;
+  }
+
+  public Optional<Duration> ttlFor(String key) {
+    return Optional.ofNullable(ttls.get(key));
   }
 
   @Override
@@ -69,8 +97,39 @@ public class InMemoryCacheProvider implements CacheProvider {
           for (String field : fields) {
             hash.remove(field);
           }
-          return hash;
+          Map<String, String> remaining = hash;
+          if (hash.isEmpty()) {
+            ttls.remove(key);
+            remaining = null;
+          }
+          return remaining;
         });
+  }
+
+  @Override
+  public long scanCount(String pattern) {
+    String prefix = patternPrefix(pattern);
+    long valueMatches = values.keySet().stream().filter(k -> k.startsWith(prefix)).count();
+    long hashMatches = hashes.keySet().stream().filter(k -> k.startsWith(prefix)).count();
+    return valueMatches + hashMatches;
+  }
+
+  @Override
+  public long scanDelete(String pattern) {
+    String prefix = patternPrefix(pattern);
+    List<String> matching = new ArrayList<>();
+    values.keySet().stream().filter(k -> k.startsWith(prefix)).forEach(matching::add);
+    hashes.keySet().stream().filter(k -> k.startsWith(prefix)).forEach(matching::add);
+    for (String key : matching) {
+      del(key);
+    }
+    return matching.size();
+  }
+
+  private static String patternPrefix(String pattern) {
+    return pattern != null && pattern.endsWith("*")
+        ? pattern.substring(0, pattern.length() - 1)
+        : (pattern != null ? pattern : "");
   }
 
   @Override

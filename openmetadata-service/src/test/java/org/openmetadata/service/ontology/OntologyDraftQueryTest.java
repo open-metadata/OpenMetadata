@@ -1,6 +1,7 @@
 package org.openmetadata.service.ontology;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -94,6 +95,24 @@ class OntologyDraftQueryTest {
                     ignored -> {}));
 
     assertTrue(refused.getMessage().toLowerCase().contains("federation"));
+  }
+
+  @Test
+  void draftIdentityBelongsToTheOntologyAndWorkingRevision() {
+    final var state = new OntologyState().withWorkingRevision(3L);
+    final var snapshot = new Snapshot(state, List.of(root()));
+    final UUID id = snapshot.draftId();
+    assertEquals(
+        id, new Snapshot(new OntologyState().withWorkingRevision(3L), List.of(root())).draftId());
+    assertFalse(
+        id.equals(
+            new Snapshot(
+                    state,
+                    List.of(
+                        new Entry(MemberKind.ONTOLOGY, new Ontology().withId(UUID.randomUUID()))))
+                .draftId()));
+    state.setWorkingRevision(4L);
+    assertFalse(id.equals(snapshot.draftId()));
   }
 
   private static List<String> classIris(final String body) {

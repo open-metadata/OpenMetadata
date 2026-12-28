@@ -11,7 +11,14 @@
  *  limitations under the License.
  */
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { TABLE_CONSTRAINTS_TYPE_OPTIONS } from '../../../../constants/Table.constants';
 import {
   ConstraintType,
@@ -128,5 +135,35 @@ describe('TableConstraintsModal', () => {
     });
 
     expect(mockSearchQuery).not.toHaveBeenCalled();
+  });
+
+  it('shows loading in the related column picker from the keystroke', async () => {
+    render(
+      <TableConstraintsModal
+        constraint={mockConstraint}
+        tableDetails={mockTableDetails}
+        onClose={mockOnClose}
+        onSave={mockOnSave}
+      />
+    );
+
+    fireEvent.click(
+      within(screen.getByTestId('constraint-type-select')).getByRole('button')
+    );
+    const foreignKeyIndex = TABLE_CONSTRAINTS_TYPE_OPTIONS.findIndex(
+      ({ value }) => value === ConstraintType.ForeignKey
+    );
+    fireEvent.click((await screen.findAllByRole('option'))[foreignKeyIndex]);
+
+    const input = within(
+      await screen.findByTestId('0-related-column-select')
+    ).getByRole('combobox');
+
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+
+    await user.click(input);
+    await user.type(input, 'post');
+
+    expect(await screen.findByRole('status')).toBeInTheDocument();
   });
 });

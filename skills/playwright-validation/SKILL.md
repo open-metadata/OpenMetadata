@@ -171,16 +171,3 @@ await expect(page.locator('.class')).not.toBeVisible();
 - [ ] Test fixtures are properly created and cleaned up
 - [ ] Test timeouts use `test.slow()` (preferred) or `test.setTimeout()`
 
-## Example: Data Contract Inheritance Tests
-
-For reference, see the comprehensive test coverage in:
-`playwright/e2e/Pages/DataContractInheritance.spec.ts`
-
-This file demonstrates:
-- Multiple entity setup in beforeAll
-- Domain assignment patches
-- Contract creation and validation
-- Inheritance icon verification
-- Action button state verification (disabled/enabled)
-- API response validation (POST vs PATCH)
-- Fallback behavior testing

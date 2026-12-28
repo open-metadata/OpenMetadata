@@ -16,6 +16,10 @@ import {
   ServiceCategory,
   ServiceNestedConnectionFields,
 } from '../enums/service.enum';
+import {
+  ConfigType,
+  DatabaseServiceType,
+} from '../generated/entity/services/databaseService';
 import { ConfigData } from '../interface/service.interface';
 import {
   buildValidConfig,
@@ -151,6 +155,28 @@ describe('getSnowflakeAccountDisplayHost', () => {
 });
 
 describe('connection schema loading helpers', () => {
+  it('drops legacy profiler settings before validating a saved BigQuery connection', () => {
+    const config = {
+      type: ConfigType.BigQuery,
+      usageLocation: 'US',
+      systemMetricsLookbackDays: 7,
+      systemMetricsJobProjectIds: ['project-b'],
+    };
+
+    expect(
+      buildValidConfig({
+        id: 'id',
+        name: 'warehouse',
+        serviceType: DatabaseServiceType.BigQuery,
+        connection: { config },
+      })
+    ).toEqual({
+      type: 'BigQuery',
+      usageLocation: 'US',
+    });
+    expect(config.systemMetricsLookbackDays).toBe(7);
+  });
+
   it('removes nil values from existing config before rendering forms', () => {
     expect(
       buildValidConfig({

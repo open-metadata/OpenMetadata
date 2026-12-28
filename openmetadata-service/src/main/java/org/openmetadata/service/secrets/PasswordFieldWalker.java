@@ -18,14 +18,16 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import org.openmetadata.annotations.PasswordField;
 import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.service.util.ReflectionUtil;
 
 /**
- * Visits every {@code @PasswordField} string of an object, reaching the same fields as the encrypt
- * walk in {@link SecretsManager}, and tells the visitor where each one sits.
+ * Visits every {@code @PasswordField} string of an object, and every string entry of a password
+ * map, reaching the same fields as the encrypt walk in {@link SecretsManager}, and tells the
+ * visitor where each one sits.
  */
 final class PasswordFieldWalker {
 
@@ -52,6 +54,9 @@ final class PasswordFieldWalker {
     List<String> fieldPath = append(path, fieldName.toLowerCase(Locale.ROOT));
     if (Boolean.TRUE.equals(CommonUtil.isOpenMetadataObject(field))) {
       walk(field, fieldPath, visitor);
+    } else if (field instanceof Map<?, ?> entries
+        && getter.getAnnotation(PasswordField.class) != null) {
+      visitPasswordMap(entries, fieldPath, visitor);
     } else if (field != null && getter.getAnnotation(PasswordField.class) != null) {
       visitPasswordField(holder, fieldName, fieldPath, (String) field, visitor);
     } else {
@@ -67,6 +72,23 @@ final class PasswordFieldWalker {
       ReflectionUtil.setValueInMethod(
           holder, updated, ReflectionUtil.getToSetMethod(holder, value, fieldName));
     }
+  }
+
+  /** Like the encrypt walk, only string entries of a password map are credentials. */
+  private static void visitPasswordMap(Map<?, ?> entries, List<String> fieldPath, Visitor visitor) {
+    @SuppressWarnings("unchecked")
+    Map<Object, Object> mutableEntries = (Map<Object, Object>) entries;
+    new ArrayList<>(entries.entrySet())
+        .forEach(
+            entry -> {
+              if (entry.getValue() instanceof String value) {
+                String updated =
+                    visitor.visit(append(fieldPath, String.valueOf(entry.getKey())), value);
+                if (!Objects.equals(updated, value)) {
+                  mutableEntries.put(entry.getKey(), updated);
+                }
+              }
+            });
   }
 
   private static List<String> append(List<String> path, String segment) {

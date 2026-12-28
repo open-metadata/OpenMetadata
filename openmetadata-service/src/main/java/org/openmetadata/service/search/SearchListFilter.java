@@ -57,7 +57,7 @@ public class SearchListFilter extends Filter<SearchListFilter> {
   private static final String FIELD_SERVICE_NAME = "service.name";
   private static final String FIELD_TEST_CASE_STATUS = "testCaseResult.testCaseStatus";
   private static final String FIELD_TEST_PLATFORMS = "testPlatforms";
-  private static final String FIELD_FOLLOWERS_KEYWORD = "followers.keyword";
+  private static final String FIELD_TABLE_ID = "table.id";
   private static final String FIELD_TEST_STATUS = "testCaseStatus";
   private static final String FIELD_BASIC = "basic";
   private static final String FIELD_PINNED = "pinned";
@@ -95,6 +95,7 @@ public class SearchListFilter extends Filter<SearchListFilter> {
 
     if (entityType != null) {
       conditions.add(entityType.equals(Entity.CONTEXT_MEMORY) ? getContextMemoryCondition() : null);
+      conditions.add(entityType.equals(Entity.PAGE) ? getPageTypeCondition() : null);
       conditions.add(entityType.equals(Entity.TEST_CASE) ? getTestCaseCondition() : null);
       conditions.add(entityType.equals(Entity.TEST_SUITE) ? getTestSuiteCondition() : null);
       conditions.add(
@@ -232,6 +233,22 @@ public class SearchListFilter extends Filter<SearchListFilter> {
     return "";
   }
 
+  private String getPageTypeCondition() {
+    String pageType = getQueryParam(PAGE_TYPE);
+    String excludedPageType = getQueryParam(EXCLUDED_PAGE_TYPE);
+    String condition = "";
+    if (!nullOrEmpty(pageType)) {
+      condition = pageTypeTerm(pageType);
+    } else if (!nullOrEmpty(excludedPageType)) {
+      condition = String.format("{\"bool\": {\"must_not\": [%s]}}", pageTypeTerm(excludedPageType));
+    }
+    return condition;
+  }
+
+  private String pageTypeTerm(String pageType) {
+    return String.format("{\"term\": {\"%s\": \"%s\"}}", PAGE_TYPE, escapeJsonString(pageType));
+  }
+
   private String getContextMemoryCondition() {
     ArrayList<String> conditions = new ArrayList<>();
     String pinned = getQueryParam("pinned");
@@ -313,7 +330,7 @@ public class SearchListFilter extends Filter<SearchListFilter> {
     String serviceName = getQueryParam("serviceName");
     String dataQualityDimension = getQueryParam("dataQualityDimension");
     String dataProductFqn = getQueryParam("dataProductFqn");
-    String followedBy = getQueryParam("followedBy");
+    String followedTableIds = getQueryParam("followedTableIds");
     String columnName = getQueryParam("columnName");
     String testDefinition = getQueryParam("testDefinition");
 
@@ -389,9 +406,14 @@ public class SearchListFilter extends Filter<SearchListFilter> {
               escapeJsonString(testDefinition.toLowerCase(Locale.ROOT))));
     }
 
-    if (followedBy != null) {
-      conditions.add(
-          String.format("{\"term\": {\"%s\": \"%s\"}}", FIELD_FOLLOWERS_KEYWORD, followedBy));
+    // An empty list is kept, not dropped: it matches no test, where no condition would match all.
+    if (followedTableIds != null) {
+      String tableIds =
+          Arrays.stream(followedTableIds.split(","))
+              .filter(tableId -> !tableId.isEmpty())
+              .map(tableId -> "\"" + tableId + "\"")
+              .collect(Collectors.joining(","));
+      conditions.add(String.format("{\"terms\": {\"%s\": [%s]}}", FIELD_TABLE_ID, tableIds));
     }
 
     if (columnName != null) {

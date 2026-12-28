@@ -13,6 +13,7 @@
 Test Metrics behavior
 """
 
+import logging
 import os
 import sys
 from datetime import datetime
@@ -41,6 +42,7 @@ from metadata.profiler.processor.core import Profiler
 from metadata.profiler.processor.runner import PandasRunner
 from metadata.readers.dataframe.models import DatalakeColumnWrapper
 from metadata.sampler.pandas.sampler import DatalakeSampler
+from metadata.utils.logger import Loggers
 from metadata.utils.sqa_like_column import SQALikeColumn
 
 
@@ -66,6 +68,67 @@ def test_row_count_counts_completed_reads(chunks, expected):
 
     runner = None if chunks is None else PandasRunner(frames, frames)
     assert Metrics.rowCount().df_fn(runner) == expected
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_values_count_returns_none_on_chunk_failure(partial):
+    def frames():
+        if partial:
+            yield DataFrame({"id": [1, 2]})
+        yield DataFrame({"other": [3]})
+
+    assert Metrics.valuesCount(Column("id", Integer)).df_fn(PandasRunner(frames, frames)) is None
+
+
+@pytest.mark.parametrize("values,expected", [([None, None], 0), ([1, None, 2], 2)])
+def test_values_count_counts_non_null_values(values, expected):
+    runner = PandasRunner.from_dataframe(DataFrame({"id": values}))
+    assert Metrics.valuesCount(Column("id", Integer)).df_fn(runner) == expected
+
+
+@pytest.mark.parametrize(
+    "results,expected",
+    [
+        ({"valuesCount": None, "nullCount": 2}, None),
+        ({"valuesCount": 2, "nullCount": None}, None),
+        ({"nullCount": 2}, None),
+        ({"valuesCount": 2}, None),
+        ({"valuesCount": 0, "nullCount": 2}, 1.0),
+        ({"valuesCount": 2, "nullCount": 0}, 0.0),
+        ({"valuesCount": 0, "nullCount": 0}, None),
+    ],
+)
+def test_null_ratio_requires_both_counts(results, expected):
+    assert Metrics.nullProportion().fn(results) == expected
+
+
+def test_sum_logs_unknown_column_when_unset(caplog):
+    def frames():
+        yield DataFrame({"id": [1, 2]})
+
+    with caplog.at_level(logging.DEBUG, logger=Loggers.PROFILER.value):
+        assert Metrics.sum().df_fn(PandasRunner(frames, frames)) is None
+
+    assert any(
+        level == logging.DEBUG and message.startswith("Error while computing sum for column <unknown>:")
+        for _, level, message in caplog.record_tuples
+    )
+
+
+@pytest.mark.parametrize(
+    "chunks,expected",
+    [
+        ([["first", [1], {"id": 2}, "last", None]], 4),
+        ([["shared"], [[1], "shared", [1], {"id": 2}], [{"id": 2}, "once"]], 1),
+        ([["[1]", [1]]], 2),
+    ],
+)
+def test_unique_count_mixed_values(chunks, expected):
+    frames = [DataFrame({"value": values}) for values in chunks]
+    runner = PandasRunner(dataset=lambda: iter(frames), raw_dataset=lambda: iter(frames))
+    column = SQALikeColumn(name="value", type=DataType.JSON)
+
+    assert Metrics.uniqueCount.value(column).df_fn(runner) == expected
 
 
 class Base(DeclarativeBase):

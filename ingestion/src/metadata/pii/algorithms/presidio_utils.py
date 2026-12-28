@@ -12,6 +12,7 @@
 Utilities for working with the Presidio Library.
 """
 
+import importlib.metadata
 import inspect
 import ipaddress
 import logging
@@ -64,6 +65,7 @@ from presidio_analyzer.predefined_recognizers import (
     UrlRecognizer as PresidioUrlRecognizer,
 )
 from spacy.cli.download import download  # pyright: ignore[reportUnknownVariableType]
+from spacy.language import Language
 
 from metadata.generated.schema.type.classificationLanguages import (
     ClassificationLanguage,
@@ -75,7 +77,10 @@ from metadata.pii.constants import (
     SUPPORTED_LANG,
 )
 from metadata.pii.model_loading import ClassificationModelLoadError
-from metadata.pii.model_registry import example_language_for_model, get_model_for_language
+from metadata.pii.model_registry import (
+    example_language_for_model,
+    get_model_for_language,
+)
 from metadata.utils.dispatch import class_register
 from metadata.utils.logger import pii_logger
 
@@ -132,25 +137,72 @@ def context_matches(recognizer_context: Iterable[str], context: list[str]) -> bo
     return False
 
 
+_SPACY_PACKAGE_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
+_MAX_SPACY_MODEL_NAME_LENGTH = 128
+_SPACY_MODEL_ANY_LANGUAGE_ERROR = (
+    "'spacyModel' cannot be set when 'classificationLanguage' is 'any'. "
+    "Select a specific classification language or omit 'spacyModel' so each language uses its default model."
+)
+
+
+def normalize_spacy_model_name(model_name: str | None) -> str | None:
+    """Return a trimmed spaCy model override name, or None when unset/blank."""
+    if model_name is None:
+        return None
+    normalized = model_name.strip()
+    return normalized or None
+
+
+def validate_spacy_model_for_language(
+    language: ClassificationLanguage | None,
+    model_name: str | None,
+) -> None:
+    """Reject explicit spaCy model overrides when classificationLanguage is 'any'."""
+    if language is ClassificationLanguage.any and normalize_spacy_model_name(model_name) is not None:
+        raise ValueError(_SPACY_MODEL_ANY_LANGUAGE_ERROR)
+
+
+class _PreloadedSpacyNlpEngine(SpacyNlpEngine):
+    """SpacyNlpEngine backed by an already-loaded local spaCy model without auto-downloading."""
+
+    def __init__(self, lang_code: str, model_name: str, nlp: Language) -> None:
+        super().__init__(models=[{"lang_code": lang_code, "model_name": model_name}])
+        self._preloaded_nlp = nlp
+
+    def load(self) -> None:
+        self.nlp = {self.models[0]["lang_code"]: self._preloaded_nlp}
+
+
 @lru_cache(maxsize=32)
 def load_nlp_engine(
     model_name: str | None = None,
     supported_language: str | None = None,
     classification_language: ClassificationLanguage | None = None,
+    allow_model_download: bool = True,
 ) -> SpacyNlpEngine:
+    validate_spacy_model_for_language(classification_language, model_name)
     if classification_language:
-        model_name = get_model_for_language(classification_language)
-        supported_language = classification_language.value
+        model_name = model_name or get_model_for_language(classification_language)
+        supported_language = supported_language or classification_language.value
     else:
         model_name = model_name or SPACY_EN_MODEL
         supported_language = supported_language or SUPPORTED_LANG
 
-    _load_spacy_model(model_name, classification_language)
-    model = {
-        "lang_code": supported_language,
-        "model_name": model_name,
-    }
-    nlp_engine = SpacyNlpEngine(models=[model])
+    if not allow_model_download:
+        requested_language = classification_language.value if classification_language else None
+        nlp = _load_configured_spacy_model(model_name, requested_language, supported_language)
+        nlp_engine: SpacyNlpEngine = _PreloadedSpacyNlpEngine(
+            lang_code=supported_language,
+            model_name=model_name,
+            nlp=nlp,
+        )
+    else:
+        _load_spacy_model(model_name, classification_language)
+        model = {
+            "lang_code": supported_language,
+            "model_name": model_name,
+        }
+        nlp_engine = SpacyNlpEngine(models=[model])
     try:
         nlp_engine.load()
     except MemoryError:
@@ -160,35 +212,55 @@ def load_nlp_engine(
             model_name,
             classification_language.value if classification_language else None,
             supported_language,
-            "engine_load",
+            "engine_load" if allow_model_download else "configured_model_load",
         ) from exc
     return nlp_engine
 
 
 def build_analyzer_engine(
     language: ClassificationLanguage = ClassificationLanguage.en,
+    model_name: str | None = None,
 ) -> AnalyzerEngine:
     """
     Build a Presidio analyzer engine for the language and tailored to our use case.
 
-    If the model is not found locally, it will be downloaded.
+    Release-pinned models are downloaded when absent. Configured overrides must already be installed.
     """
-    model_name = get_model_for_language(language)
-    supported_language = language.value
-
-    nlp_engine = load_nlp_engine(
-        model_name=model_name,
-        supported_language=supported_language,
-        classification_language=language,
-    )
+    nlp_engine = load_nlp_engine_for_language(language, model_name=model_name)
+    supported_languages = nlp_engine.get_supported_languages()
     recognizer_registry = RecognizerRegistry(
         recognizers=list(_get_all_pattern_recognizers()),
-        supported_languages=[supported_language],
+        supported_languages=supported_languages,
     )
     return AnalyzerEngine(
         nlp_engine=nlp_engine,
-        supported_languages=[supported_language],
+        supported_languages=supported_languages,
         registry=recognizer_registry,
+    )
+
+
+def load_nlp_engine_for_language(
+    language: ClassificationLanguage,
+    model_name: str | None = None,
+) -> SpacyNlpEngine:
+    """Load a language model while keeping configured overrides out of provisioning and download paths."""
+    validate_spacy_model_for_language(language, model_name)
+    # Presidio needs a concrete language code even for language-independent recognizers.
+    supported_language = ClassificationLanguage.en if language is ClassificationLanguage.any else language
+    override = normalize_spacy_model_name(model_name)
+    if override is not None:
+        return load_nlp_engine(
+            model_name=override,
+            supported_language=supported_language.value,
+            classification_language=language,
+            allow_model_download=False,
+        )
+    target_language = supported_language if language is ClassificationLanguage.any else language
+    return load_nlp_engine(
+        model_name=get_model_for_language(target_language),
+        supported_language=supported_language.value,
+        classification_language=target_language,
+        allow_model_download=True,
     )
 
 
@@ -197,6 +269,81 @@ def set_presidio_logger_level(log_level: int | str = logging.ERROR) -> None:
     Set the presidio logger to talk less about internal entities unless we are debugging.
     """
     logging.getLogger(PRESIDIO_LOGGER).setLevel(log_level)
+
+
+def _find_installed_spacy_model_entry_point(model_name: str) -> importlib.metadata.EntryPoint | None:
+    """Locate the selected spaCy model entry point via package metadata without importing other models."""
+    for entry_point in importlib.metadata.entry_points(group="spacy_models", name=model_name):
+        if entry_point.name == model_name:
+            return entry_point
+    return None
+
+
+def _has_active_entity_component(nlp: Language) -> bool:
+    """Return whether the loaded spaCy pipeline has an active component that populates doc.ents."""
+    for pipe_name in nlp.pipe_names:
+        pipe_meta = nlp.get_pipe_meta(pipe_name)
+        if "doc.ents" in pipe_meta.assigns:
+            return True
+        if getattr(nlp.get_pipe(pipe_name), "annotate_ents", False) is True:
+            return True
+    return False
+
+
+def _load_spacy_model_from_entry_point(model_name: str) -> Language:
+    """Resolve and load only the selected spaCy model entry point via package metadata."""
+    entry_point = _find_installed_spacy_model_entry_point(model_name)
+    if entry_point is None:
+        raise LookupError(f"spaCy model package '{model_name}' is not installed")
+    loaded_entry = entry_point.load()
+    loader = getattr(loaded_entry, "load", None)
+    if callable(loader):
+        nlp = loader()
+    elif callable(loaded_entry):
+        nlp = loaded_entry()
+    else:
+        raise TypeError(f"spaCy model entry point '{model_name}' is not loadable")
+    if not isinstance(nlp, Language):
+        raise TypeError(f"spaCy model entry point '{model_name}' did not return a spaCy Language pipeline")
+    return nlp
+
+
+def _load_configured_spacy_model(
+    model_name: str,
+    requested_language: str | None,
+    effective_language: str,
+) -> Language:
+    """Validate and load an installed spaCy model package for a workflow-configured override."""
+    if len(model_name) > _MAX_SPACY_MODEL_NAME_LENGTH or _SPACY_PACKAGE_NAME_RE.fullmatch(model_name) is None:
+        raise ClassificationModelLoadError(
+            model_name,
+            requested_language,
+            effective_language,
+            "configured_model_load",
+        )
+    try:
+        nlp = _load_spacy_model_from_entry_point(model_name)
+        has_entity_component = _has_active_entity_component(nlp)
+    except MemoryError:
+        raise
+    except Exception as exc:
+        raise ClassificationModelLoadError(
+            model_name,
+            requested_language,
+            effective_language,
+            "configured_model_load",
+        ) from exc
+    if not has_entity_component:
+        raise ClassificationModelLoadError(
+            model_name,
+            requested_language,
+            effective_language,
+            "configured_model_load",
+            detail=(
+                "The loaded spaCy pipeline has no active entity-producing component (no active pipe assigns doc.ents)."
+            ),
+        )
+    return nlp
 
 
 def _load_spacy_model(

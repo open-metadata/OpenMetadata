@@ -22,32 +22,21 @@ import { FC, useState } from 'react';
 import { Pressable } from 'react-aria-components';
 import { DataAssetOption } from '../../../components/DataAssets/DataAssetAsyncSelectList/DataAssetAsyncSelectList.interface';
 import DataAssetSelectList from '../../../components/DataAssets/DataAssetSelectList/DataAssetSelectList';
+import { RELATED_DATA_ASSETS_QUERY_FILTER } from '../../../constants/KnowledgeCenter.constant';
 import { getLayoutGutter } from '../../../utils/common/layout.utils';
 import i18n from '../../../utils/i18next/LocalUtil';
 
 interface RelatedDataAssetsFormProps {
   initialOptions?: DataAssetOption[];
+  /** What the picker offers; defaults to every data asset an article can relate to. */
+  queryFilter?: Record<string, unknown>;
   onSubmit: (option: DataAssetOption[]) => Promise<void>;
   onCancel: () => void;
 }
 
-const knowledgeCenterQueryFilter = {
-  query: {
-    bool: {
-      must_not: [
-        { term: { entityType: 'dataProduct' } },
-        { term: { entityType: 'domain' } },
-        // Columns are not first-class entities (no repository), so they cannot be related
-        // entities — resolving one 404s the list. Keep them out of the picker.
-        { term: { entityType: 'tableColumn' } },
-        { match: { isBot: true } },
-      ],
-    },
-  },
-};
-
 export const RelatedDataAssetsForm: FC<RelatedDataAssetsFormProps> = ({
   initialOptions,
+  queryFilter = RELATED_DATA_ASSETS_QUERY_FILTER,
   onCancel,
   onSubmit,
 }) => {
@@ -115,7 +104,7 @@ export const RelatedDataAssetsForm: FC<RelatedDataAssetsFormProps> = ({
             initialOptions={initialOptions}
             placeholder={placeholder}
             popoverPlacement="top end"
-            queryFilter={knowledgeCenterQueryFilter}
+            queryFilter={queryFilter}
             renderTrigger={({ open }) => (
               <Pressable onClick={open}>
                 <Box

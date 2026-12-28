@@ -158,7 +158,7 @@ describe('QueryBuilderRuleRow', () => {
   it('should label its three columns and address them by testid', () => {
     renderRow();
 
-    expect(screen.getByText('label.field')).toBeInTheDocument();
+    expect(screen.getByText('label.criteria')).toBeInTheDocument();
     expect(screen.getByText('label.operator')).toBeInTheDocument();
     // the column label, not the placeholder the empty value control shows
     expect(

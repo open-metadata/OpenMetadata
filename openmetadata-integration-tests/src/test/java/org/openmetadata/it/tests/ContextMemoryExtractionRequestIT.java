@@ -39,15 +39,16 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.search.SearchClient;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.context.ExtractionAvailability;
@@ -103,7 +104,8 @@ import org.openmetadata.service.search.SearchRepository;
  * at a time, and anyone signed in reads whether extraction is available. Jobs run by hand: the
  * background worker is paused so each request's state can be read before its run.
  */
-@Isolated("Replaces the embedded server's AI provider and pauses its background worker")
+// Replaces the embedded server's AI provider and pauses its background worker
+@Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class ContextMemoryExtractionRequestIT {
   private static final String FILES = "v1/contextCenter/drive/files";
@@ -633,6 +635,23 @@ class ContextMemoryExtractionRequestIT {
     return ContextMemoryExtractionJobHandler.Args.file(
             file.getId(), UUID.fromString(file.getHeadContentId()))
         .jobKey();
+  }
+
+  /** Archiving cancels the run an article waits for, so restoring it has to queue another. */
+  @Test
+  void aRestoredArticleIsExtractedWhenItWasWaitingForThat(TestNamespace ns) throws Exception {
+    Page page = article(ns, "archived-while-queued", ownerRef());
+    try (Response archived =
+        RestClient.admin()
+            .rawDelete(PAGES + "/" + page.getId() + "?recursive=true&hardDelete=false")) {
+      assertEquals(200, archived.getStatus(), archived.readEntity(String.class));
+    }
+    assertNull(jobs().findPendingMemoryJobId(pageJob(page)));
+
+    RestClient.admin().restore(PAGES, page.getId(), Page.class);
+    runQueued(pageJob(page));
+
+    assertEquals(PageProcessingStatus.Processed, read(page).getProcessingStatus());
   }
 
   private static String pageJob(Page page) {

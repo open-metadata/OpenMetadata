@@ -1,7 +1,7 @@
 # Search reads enforce an explicit AccessScope and ratchet out raw client escapes
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-01 (initial), v2 2026-12-01 (scoped to Search with RDF follow-up, documented `enableAccessControl`, audited `AccessScope.System`, per-class ArchUnit + ASM bytecode ratchets across `openmetadata-service` and `openmetadata-mcp`, and remaining read-surface inventory), v3 2026-12-02 (required engine read signatures)
+- **Revisions:** v1 2026-12-01 (initial), v2 2026-12-01 (scoped to Search with RDF follow-up, documented `enableAccessControl`, audited `AccessScope.System`, per-class ArchUnit + ASM bytecode ratchets across `openmetadata-service` and `openmetadata-mcp`, and remaining read-surface inventory), v3 2026-12-02 (required engine read signatures), v4 2026-12-09 (rule 1 amended by ADR:2026-12-09-server-search-callers-can-share-one-enforcement-decision)
 - **Deciders:** OpenMetadata backend maintainers
 - **Guard:** `AccessScopeTest`, `SearchResourceTest`, `SearchClientAccessBoundaryTest` + `McpSearchAccessBoundaryTest` (`SearchAccessBoundaryRules` via ArchUnit + ASM bytecode inspection across `openmetadata-service` and `openmetadata-mcp`), `ElasticSearchFieldQueryTest`, `OpenSearchFieldQueryTest`, `ElasticSearchPrivateFieldsTest`, `OpenSearchPrivateFieldsTest`, and `./scripts/run_tla_check.sh` (`specs/tla/rbac/AccessScopeBoundary.tla`)
 - **Related:** PR #39346, PR #39489, PR #39493 (RDF/Fuseki follow-up), ADR:2026-11-30-all-rbac-pushdowns-compile-from-one-policy-ast, ADR:2026-11-23-search-clients-render-typed-builders-as-query-dsl
@@ -28,3 +28,13 @@
 - New features in `openmetadata-service` and `openmetadata-mcp` cannot silently introduce raw ES/OS reads, new `AccessScope.system(...)` escapes, or bypass `PrivateSearchFields` / disabled-column-index guards, and allowlisted files cannot increase their escape counts.
 - Downstream search clients must implement the scope-bearing signatures and carry the caller through their own visibility filters.
 - Any new engine-specific request shape must live inside `org.openmetadata.service.search.{elasticsearch,opensearch}` behind a typed `SearchClient` method accepting `AccessScope` (or `ScopedSearchClient`) rather than calling `rawSearchRequest` from application packages.
+
+## Amendment v4
+
+Rule 1 reads "Enable Roles & Policies in Search" for each read unless the caller passes a decision.
+A `SearchAccessDecision` captured by trusted server code replaces that live read for the request
+that captured it (ADR:2026-12-09-server-search-callers-can-share-one-enforcement-decision). With
+`NOT_ENFORCED`, a non-admin `AccessScope.User` read skips the compiled RBAC policy and, on vector
+reads, its chunk-version guard; with `ENFORCED`, the policy applies even if the setting has been
+turned off since the capture. No client input can supply the decision. `PrivateSearchFields`,
+`AuditReportSearchVisibility` and `ContextMemorySearchVisibility` remain unconditionally enforced.

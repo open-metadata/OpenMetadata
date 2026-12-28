@@ -514,7 +514,11 @@ const TestSuitePipelineTab = ({
               { id: 'actions', name: t('label.action-plural') },
             ]}>
             {(column) => (
-              <Table.Head id={column.id} key={column.id} label={column.name}>
+              <Table.Head
+                id={column.id}
+                isRowHeader={column.id === 'name'}
+                key={column.id}
+                label={column.name}>
                 {column.headerContent}
               </Table.Head>
             )}

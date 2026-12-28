@@ -125,6 +125,14 @@ export interface GlossaryTermRelationGraphNode {
      */
     fullyQualifiedName: string;
     /**
+     * Identifier of the glossary containing the term.
+     */
+    glossaryId?: string;
+    /**
+     * Display label for grouping terms by glossary.
+     */
+    glossaryName?: string;
+    /**
      * Identifier of the glossary term.
      */
     id: string;

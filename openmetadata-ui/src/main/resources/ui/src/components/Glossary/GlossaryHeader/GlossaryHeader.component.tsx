@@ -56,6 +56,7 @@ import { Votes } from '../../../generated/type/votes';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useIsAiMode } from '../../../hooks/useAppMode';
 import { useFqn } from '../../../hooks/useFqn';
+import { useLifecycleRequests } from '../../../hooks/useLifecycleRequests';
 import { QueryVoteType } from '../../../interface/entity/vote.interface';
 import {
   exportGlossaryInCSVFormat,
@@ -66,6 +67,7 @@ import { getEntityName } from '../../../utils/EntityNameUtils';
 import { getEntityImportPath } from '../../../utils/EntityPureUtils';
 import { getEntityVoteStatus } from '../../../utils/EntityVoteUtils';
 import Fqn from '../../../utils/Fqn';
+import { getGlossaryEntityType } from '../../../utils/GlossaryPureUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { checkPermission } from '../../../utils/PermissionsUtils';
 import {
@@ -88,7 +90,10 @@ import { useGenericContext } from '../../Customization/GenericProvider/GenericCo
 import { StatItem } from '../../DataAssets/DataAssetsHeader/StatItem.component';
 import { EntityPageTitle } from '../../Entity/EntityPageTitle/EntityPageTitle';
 import { EntityStatusBadge } from '../../Entity/EntityStatusBadge/EntityStatusBadge.component';
+import { useLifecycleManageMenu } from '../../Entity/EntityStatusBadge/useLifecycleManageMenu';
 import Voting from '../../Entity/Voting/Voting.component';
+import GlossaryAddMenuItemLabel from '../../governance/glossary/GlossaryTermProperties/GlossaryAddMenuItemLabel';
+import GlossaryTermPropertyModal from '../../governance/glossary/GlossaryTermProperties/GlossaryTermPropertyModal';
 import { LearningIcon } from '../../Learning/LearningIcon/LearningIcon.component';
 import ChangeParentHierarchy from '../../Modals/ChangeParentHierarchy/ChangeParentHierarchy.component';
 import IconColorModal from '../../Modals/IconColorModal/IconColorModal';
@@ -114,6 +119,7 @@ const buildManageButtonContent = ({
   setIsStyleEditing,
   setOpenChangeParentHierarchyModal,
   setIsDelete,
+  lifecycleItems,
 }: {
   t: TranslateFunction;
   isGlossary: boolean;
@@ -130,6 +136,8 @@ const buildManageButtonContent = ({
   setIsStyleEditing: (value: boolean) => void;
   setOpenChangeParentHierarchyModal: (value: boolean) => void;
   setIsDelete: (value: boolean) => void;
+  /** The asset's lifecycle moves its workflow offers, listed just above Delete. */
+  lifecycleItems: ManageMenuItem[];
 }): ManageMenuItem[] => [
   ...(importExportPermissions
     ? (
@@ -258,7 +266,7 @@ const buildManageButtonContent = ({
         },
       ] as ManageMenuItem[])
     : []),
-
+  ...lifecycleItems,
   ...(permissions.Delete
     ? ([
         {
@@ -500,6 +508,7 @@ const GlossaryHeader = ({
   const [openChangeParentHierarchyModal, setOpenChangeParentHierarchyModal] =
     useState(false);
   const [isOntologyImportOpen, setIsOntologyImportOpen] = useState(false);
+  const [isAddPropertyOpen, setIsAddPropertyOpen] = useState(false);
   const isGlossary = entityType === EntityType.GLOSSARY;
   const { permissions: globalPermissions } = usePermissionProvider();
   const { refreshGlossaryTerms } = useGlossaryStore();
@@ -564,6 +573,10 @@ const GlossaryHeader = ({
     () => getDerivedPermissionFlags(permissions),
     [permissions]
   );
+  const { can, canCreateProperty, canEditPropertyValues } = useMemo(
+    () => getDerivedPermissionFlags(permissions, selectedData.deleted),
+    [permissions, selectedData.deleted]
+  );
 
   const voteStatus = useMemo(
     () => getEntityVoteStatus(currentUser?.id ?? '', selectedData.votes),
@@ -597,12 +610,7 @@ const GlossaryHeader = ({
   }, [fqn]);
 
   const handleGlossaryImport = () =>
-    navigate(
-      getEntityImportPath(
-        isGlossary ? EntityType.GLOSSARY : EntityType.GLOSSARY_TERM,
-        fqn
-      )
-    );
+    navigate(getEntityImportPath(getGlossaryEntityType(isGlossary), fqn));
 
   const handleVersionClick = async () => {
     let path: string;
@@ -660,10 +668,29 @@ const GlossaryHeader = ({
 
   const addButtonContent = [
     {
-      label: t('label.glossary-term'),
+      label: (
+        <GlossaryAddMenuItemLabel
+          description={t('message.child-term-inherits-properties')}
+          name={t('label.child-term')}
+        />
+      ),
       key: '1',
       onClick: handleAddGlossaryTermClick,
     },
+    ...(canCreateProperty
+      ? [
+          {
+            label: (
+              <GlossaryAddMenuItemLabel
+                description={t('message.define-property-on-this-term')}
+                name={t('label.property')}
+              />
+            ),
+            key: '3',
+            onClick: () => setIsAddPropertyOpen(true),
+          },
+        ]
+      : []),
     {
       label: t('label.asset-plural'),
       key: '2',
@@ -681,6 +708,21 @@ const GlossaryHeader = ({
     }
   }, [selectedData]);
 
+  const lifecycleRequests = useLifecycleRequests({
+    entityType: getGlossaryEntityType(isGlossary),
+    entityId: selectedData.id,
+    entityFqn: selectedData.fullyQualifiedName,
+    entityStatus: selectedData.entityStatus,
+    canRequest:
+      can(Operation.CreateTask) && !isVersionView && !selectedData.deleted,
+  });
+  const lifecycleMenu = useLifecycleManageMenu(
+    selectedData.entityStatus,
+    lifecycleRequests,
+    () => setShowActions(false),
+    getEntityName(selectedData)
+  );
+
   const manageButtonContent: ManageMenuItem[] = buildManageButtonContent({
     t,
     isGlossary,
@@ -696,6 +738,7 @@ const GlossaryHeader = ({
     setIsStyleEditing,
     setOpenChangeParentHierarchyModal,
     setIsDelete,
+    lifecycleItems: lifecycleMenu.items,
   });
 
   const statusBadge = useMemo(() => {
@@ -704,13 +747,15 @@ const GlossaryHeader = ({
     return (
       <EntityStatusBadge
         entityId={selectedData.id}
-        entityType={isGlossary ? EntityType.GLOSSARY : EntityType.GLOSSARY_TERM}
+        entityType={getGlossaryEntityType(isGlossary)}
         fqn={selectedData.fullyQualifiedName}
+        requestTaskId={lifecycleRequests.pending?.taskId}
+        requestedStage={lifecycleRequests.pending?.stage}
         showDivider={false}
         status={entityStatus}
       />
     );
-  }, [selectedData, isGlossary]);
+  }, [selectedData, isGlossary, lifecycleRequests]);
 
   const createButtons = useMemo(() => {
     if (permissions.Create || createGlossaryTermPermission) {
@@ -823,7 +868,17 @@ const GlossaryHeader = ({
   return (
     <>
       {!isAiMode && <div className="tw:mb-3">{breadcrumbEl}</div>}
-      {!isVersionView && selectedData && (
+      {lifecycleMenu.modals}
+      {isAddPropertyOpen && (
+        <GlossaryTermPropertyModal
+          canEditValues={canEditPropertyValues}
+          mode="new"
+          owner={selectedData}
+          ownerType={isGlossary ? 'glossary' : 'glossaryTerm'}
+          onClose={() => setIsAddPropertyOpen(false)}
+        />
+      )}
+      {!isVersionView && (
         <DomainMismatchAlert
           className="tw:mb-3"
           domains={selectedData.domains}
@@ -841,10 +896,8 @@ const GlossaryHeader = ({
             manageButtonContent={manageButtonContent}
             pendingChangeRequests={
               <ChangeRequestsIndicator
-                entityId={selectedData?.id ?? ''}
-                entityType={
-                  isGlossary ? EntityType.GLOSSARY : EntityType.GLOSSARY_TERM
-                }
+                entityId={selectedData.id}
+                entityType={getGlossaryEntityType(isGlossary)}
               />
             }
             setShowActions={setShowActions}

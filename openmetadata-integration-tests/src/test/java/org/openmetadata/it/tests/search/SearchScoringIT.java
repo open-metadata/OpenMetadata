@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
@@ -20,6 +21,7 @@ import org.openmetadata.it.search.SearchAssertions;
 import org.openmetadata.it.search.SearchSettingsTestHelper;
 import org.openmetadata.it.server.ServerHandle;
 import org.openmetadata.it.util.OssTestServer;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.search.AssetTypeConfiguration;
@@ -38,6 +40,7 @@ import org.openmetadata.schema.entity.data.Table;
  * equal-under-replace, gap-shrinks-under-modifier) — never hard-coded absolute scores, which vary by
  * engine and version.
  */
+@Tag(TestLane.SEARCH_CLUSTER)
 @ExtendWith(TestNamespaceExtension.class)
 class SearchScoringIT {
 

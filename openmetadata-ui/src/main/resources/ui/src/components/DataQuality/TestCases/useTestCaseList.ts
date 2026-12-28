@@ -173,13 +173,19 @@ export const useTestCaseList = ({
   );
 
   const sortTestCase = async (apiParams?: TestCaseSearchParams) => {
-    const updatedValue = uniq([...selectedFilter, ...Object.keys(params)]);
-    await fetchTestCases(
-      INITIAL_PAGING_VALUE,
-      updatedValue,
-      apiParams ?? DEFAULT_SORT_ORDER
-    );
-    setSortOptions(apiParams ?? DEFAULT_SORT_ORDER);
+    const sort = apiParams ?? DEFAULT_SORT_ORDER;
+    setSortOptions(sort);
+    // A sorted list starts over at page 1. From a later page, moving the pager
+    // lets the fetch effect load that page with the new sort, in one request.
+    if (currentPage === INITIAL_PAGING_VALUE) {
+      await fetchTestCases(
+        INITIAL_PAGING_VALUE,
+        uniq([...selectedFilter, ...Object.keys(params)]),
+        sort
+      );
+    } else {
+      handlePageChange(INITIAL_PAGING_VALUE);
+    }
   };
 
   const handlePagingClick = useCallback(

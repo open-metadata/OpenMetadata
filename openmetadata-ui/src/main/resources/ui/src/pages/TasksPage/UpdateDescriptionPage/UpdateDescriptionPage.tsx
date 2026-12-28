@@ -26,8 +26,6 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { ActivityFeedTabs } from '../../../components/ActivityFeed/ActivityFeedTab/ActivityFeedTab.interface';
 import Loader from '../../../components/common/Loader/Loader';
-import { FQN_SEPARATOR_CHAR } from '../../../constants/char.constants';
-import { TASK_SANITIZE_VALUE_REGEX } from '../../../constants/regex.constants';
 import { EntityTabs, EntityType } from '../../../enums/entity.enum';
 import { Glossary } from '../../../generated/entity/data/glossary';
 import { withPageLayout } from '../../../hoc/withPageLayout';
@@ -46,7 +44,10 @@ import { getEntityFeedLink } from '../../../utils/EntityPureUtils';
 import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
 import { fetchOptions } from '../../../utils/TaskAssigneeUtils';
 import { fetchEntityDetail } from '../../../utils/TaskEntityFetchUtils';
-import { buildTaskFieldPath } from '../../../utils/TaskFieldPathUtils';
+import {
+  buildTaskFieldPath,
+  getTaskFieldNames,
+} from '../../../utils/TaskFieldPathUtils';
 import {
   getColumnObjectByPath,
   getTaskAssignee,
@@ -92,11 +93,6 @@ const UpdateDescription = () => {
     [fqn, entityType]
   );
 
-  const sanitizeValue = useMemo(
-    () => value?.replaceAll(TASK_SANITIZE_VALUE_REGEX, '') ?? '',
-    [value]
-  );
-
   const taskMessage = useMemo(
     () =>
       getTaskMessage({
@@ -110,16 +106,14 @@ const UpdateDescription = () => {
   );
 
   const columnObject = useMemo(() => {
-    const fieldPathSegments = sanitizeValue
-      .split(FQN_SEPARATOR_CHAR)
-      .filter(Boolean);
+    const fieldPathSegments = getTaskFieldNames(value);
 
     return getColumnObjectByPath(
       fieldPathSegments,
       getTaskFieldColumns(entityType, entityData, field),
       entityType
     );
-  }, [field, entityData, entityType, sanitizeValue]);
+  }, [field, entityData, entityType, value]);
 
   const getDescription = () => {
     if (!isEmpty(columnObject) && !isUndefined(columnObject)) {
@@ -134,7 +128,8 @@ const UpdateDescription = () => {
       query,
       setOptions,
     };
-    fetchOptions(data);
+
+    return fetchOptions(data);
   };
 
   const getTaskAbout = () => {

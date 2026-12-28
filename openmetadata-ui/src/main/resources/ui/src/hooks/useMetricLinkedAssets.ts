@@ -13,7 +13,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { getMetricTabAssets } from '../rest/metricTabsAPI';
-import { metricObservabilityQueryKey } from './useMetricObservability';
+import { METRIC_OBSERVABILITY_SUMMARY_QUERY_KEY } from './useMetricObservabilitySummaries';
 
 // The server caps a single page of linked assets at 1000.
 export const METRIC_LINKED_ASSETS_PAGE_LIMIT = 1000;
@@ -72,7 +72,7 @@ export const useMetricLinkedAssets = (metricId?: string) => {
         queryKey: metricLinkedAssetsQueryKey(metricId),
       }),
       queryClient.invalidateQueries({
-        queryKey: metricObservabilityQueryKey(metricId),
+        queryKey: [METRIC_OBSERVABILITY_SUMMARY_QUERY_KEY],
       }),
     ]);
   }, [metricId, queryClient]);

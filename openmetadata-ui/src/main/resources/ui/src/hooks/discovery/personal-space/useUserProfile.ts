@@ -167,14 +167,20 @@ export const useUserProfile = (username: string | undefined) => {
           return false;
         }
         // Some saves change other fields server-side: a roles change can flip
-        // isAdmin, and a teams change changes the domains inherited from them.
+        // isAdmin, and a teams change changes the domains and personas inherited
+        // from them.
         const nonTeamKeyData =
           key === 'roles'
             ? { roles: response.roles, isAdmin: response.isAdmin }
             : { [key]: response[key] };
         const updatedKeyData =
           key === 'teams'
-            ? { teams: response.teams, domains: response.domains }
+            ? {
+                teams: response.teams,
+                domains: response.domains,
+                inheritedPersonas: response.inheritedPersonas,
+                defaultPersona: response.defaultPersona,
+              }
             : nonTeamKeyData;
         // A refresh read before this save would put the old value back.
         ++refreshRef.current;

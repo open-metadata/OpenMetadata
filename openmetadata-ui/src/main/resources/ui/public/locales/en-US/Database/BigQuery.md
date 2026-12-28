@@ -183,9 +183,7 @@ $$
 $$section
 ### Usage Location $(id="usageLocation")
 
-Location used to query `INFORMATION_SCHEMA.JOBS_BY_PROJECT` to fetch usage data. You can pass multi-regions, such as `us` or `eu`, or your specific region such as `us-east1`.
-
-Australia and Asia multi-regions are not yet supported.
+Location used to query job history for usage and profiler system metrics. Enter a multi-region such as `us` or `eu`, or a single region such as `us-east1`. The profiler executes the history query in this location and reads the selected projects' views in the same location.
 $$
 
 $$section

@@ -12,6 +12,7 @@
  */
 
 import { type APIRequestContext } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { expect, test } from '../../support/fixtures/base';
 import { getDefaultAdminAPIContext, uuid } from '../../utils/common';
 
@@ -63,15 +64,19 @@ test.describe('Pipeline entity name validation', () => {
     await afterAction();
   });
 
-  test('should reject pipeline creation when task name is empty', async () => {
-    const response = await apiContext.post('/api/v1/pipelines', {
-      data: {
-        name: `pw-pipeline-empty-task-${uuid()}`,
-        service: serviceFqn,
-        tasks: [{ name: '' }],
-      },
-    });
+  test(
+    'should reject pipeline creation when task name is empty',
+    migratedTo.javaIT('PipelineResourceIT#post_pipelineWithEmptyTaskName_400'),
+    async () => {
+      const response = await apiContext.post('/api/v1/pipelines', {
+        data: {
+          name: `pw-pipeline-empty-task-${uuid()}`,
+          service: serviceFqn,
+          tasks: [{ name: '' }],
+        },
+      });
 
-    expect(response.status()).toBe(400);
-  });
+      expect(response.status()).toBe(400);
+    }
+  );
 });

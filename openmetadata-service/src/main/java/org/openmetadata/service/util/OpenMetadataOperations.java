@@ -30,18 +30,16 @@ import java.io.Console;
 import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
-import java.math.BigInteger;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.security.interfaces.RSAPublicKey;
+import java.security.PublicKey;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Base64;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -131,6 +129,7 @@ import org.openmetadata.service.jdbi3.RoleRepository;
 import org.openmetadata.service.jdbi3.SystemRepository;
 import org.openmetadata.service.jdbi3.SystemTokenDAOs.SystemDAO;
 import org.openmetadata.service.jdbi3.TeamRepository;
+import org.openmetadata.service.jdbi3.TokenRepository;
 import org.openmetadata.service.jdbi3.TypeRepository;
 import org.openmetadata.service.jdbi3.UserRepository;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
@@ -145,10 +144,10 @@ import org.openmetadata.service.resources.apps.AppMarketPlaceMapper;
 import org.openmetadata.service.resources.databases.DatasourceConfig;
 import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.search.IndexMappingVersionTracker;
-import org.openmetadata.service.search.QueryCostIndexRebuild;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.SearchRepositoryFactory;
+import org.openmetadata.service.search.TimeSeriesIndexRebuild;
 import org.openmetadata.service.search.elasticsearch.ElasticSearchClient;
 import org.openmetadata.service.search.fitness.FitnessVerdict;
 import org.openmetadata.service.search.fitness.SearchClusterFitnessAnalyzer;
@@ -156,12 +155,17 @@ import org.openmetadata.service.search.fitness.SearchClusterFitnessReport;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
 import org.openmetadata.service.search.vector.VectorIndexService;
 import org.openmetadata.service.search.vector.utils.EmbeddedEntityTypes;
+import org.openmetadata.service.secrets.SecretNamespace;
+import org.openmetadata.service.secrets.SecretPathMigration;
+import org.openmetadata.service.secrets.SecretPathMigrationReport;
 import org.openmetadata.service.secrets.SecretsManager;
 import org.openmetadata.service.secrets.SecretsManagerFactory;
 import org.openmetadata.service.secrets.SecretsManagerUpdateService;
 import org.openmetadata.service.security.auth.SecurityConfigurationManager;
 import org.openmetadata.service.security.jwt.BotTokenRegenerator;
 import org.openmetadata.service.security.jwt.JWTTokenGenerator;
+import org.openmetadata.service.security.jwt.JwtSigningKey;
+import org.openmetadata.service.security.jwt.PersonalAccessTokenRegenerator;
 import org.openmetadata.service.security.session.JdbcSessionStore;
 import org.openmetadata.service.security.session.SessionService;
 import org.openmetadata.service.seeding.SeedDataGate;
@@ -179,7 +183,9 @@ import org.openmetadata.service.util.jdbi.DatabaseAuthenticationProviderFactory;
 import org.openmetadata.service.util.jdbi.JdbiUtils;
 import org.slf4j.LoggerFactory;
 import picocli.CommandLine;
+import picocli.CommandLine.ArgGroup;
 import picocli.CommandLine.Command;
+import picocli.CommandLine.Mixin;
 import picocli.CommandLine.Option;
 
 @Slf4j
@@ -200,10 +206,14 @@ public class OpenMetadataOperations implements Callable<Integer> {
   private static final long NOT_A_DOMAIN_LINEAGE_REINDEX = -1;
   private static final Duration DEPLOY_CONNECT_TIMEOUT = Duration.ofSeconds(30);
   private static final Duration MIN_DEPLOY_CHUNK_TIMEOUT = Duration.ofMinutes(2);
+  private static final String STATUS_DEPLOYED = "DEPLOYED";
   private static final String STATUS_FAILED = "FAILED";
+  private static final String STATUS_UNKNOWN = "UNKNOWN";
+  private static final String STATUS_NO_RESPONSE = "NO_RESPONSE";
   private static final String STATUS_SKIPPED_DELETED_SERVICE = "SKIPPED - service is soft-deleted";
   private static final int STATUS_COLUMN_INDEX = 3;
   private static final int EXIT_KEY_MISMATCH = 2;
+  private static final int EXIT_REFUSED = 2;
   private static final int DEFAULT_CHUNK_SIZE = 20;
   private static final int DEFAULT_SECONDS_PER_PIPELINE = 30;
 
@@ -233,7 +243,7 @@ public class OpenMetadataOperations implements Callable<Integer> {
             + "'dbServiceCleanup', 'relationshipCleanup', 'tagUsageCleanup', 'drop-indexes', 'remove-security-config', 'create-indexes', "
             + "'setOpenMetadataUrl', 'configureEmailSettings', 'get-security-config', 'update-security-config', 'install-app', 'delete-app', 'create-user', 'reset-password', "
             + "'syncAlertOffset', 'analyze-tables', 'db-tune', 'search-fitness', 'cleanup-flowable-history', 'regenerate-bot-tokens', "
-            + "'rotate-fernet-key'");
+            + "'rotate-fernet-key', 'migrate-secret-paths'");
     LOG.info(
         "Use 'reindex --auto-tune' for automatic performance optimization based on cluster capabilities");
     LOG.info(
@@ -244,13 +254,19 @@ public class OpenMetadataOperations implements Callable<Integer> {
         "Use 'cleanup-flowable-history --delete --runtime-batch-size=1000 --history-batch-size=1000' for Flowable cleanup with custom options");
     LOG.info(
         "Use 'regenerate-bot-tokens --expiry <value>' to regenerate the JWT tokens of all bots "
-            + "except revoked ones; add --skip-current to leave the tokens the configured key "
-            + "already signs unchanged. "
+            + "except revoked ones; add --include-user-tokens to also regenerate active user "
+            + "Personal Access Tokens (preserving their expiry), and --skip-current to leave "
+            + "tokens the configured key already signs unchanged. "
             + "Expiry values: OneHour, One (1 day), Seven (7 days), Thirty, Sixty, Ninety, Unlimited (default)");
     LOG.info(
         "Use 'rotate-fernet-key' to see which stored values still need an older Fernet key; add "
             + "--apply to re-encrypt them with the primary key (--yes skips the prompt, "
             + "--every-table also reads the large tables that cannot hold a secret)");
+    LOG.info(
+        "Use 'migrate-secret-paths --from-cluster <old>' after changing the cluster name or the "
+            + "secrets manager prefix to see which secrets still sit at their old ids; add --apply "
+            + "to copy them to the current ids, and --delete-old in a later run to remove the "
+            + "old copies");
     return 0;
   }
 
@@ -1378,7 +1394,7 @@ public class OpenMetadataOperations implements Callable<Integer> {
       WorkflowHandler.initialize(config, true);
       LOG.info("Update Search Indexes.");
       searchRepository.updateIndexes();
-      QueryCostIndexRebuild.rebuildIfStale(searchRepository, collectionDAO);
+      TimeSeriesIndexRebuild.rebuildAccessIndicesOnUpgrade(searchRepository, collectionDAO);
       LOG.info("Update Index Templates.");
       searchRepository.createOrUpdateIndexTemplates();
       detachOrphanedIndexes();
@@ -3270,23 +3286,133 @@ public class OpenMetadataOperations implements Callable<Integer> {
     }
   }
 
-  // A run without a console (automation, a pipe) cannot confirm; it passes --yes instead.
   private static boolean confirmRotation(KeyRing keys) {
+    return confirmOnConsole(
+        String.format(
+            "Every OpenMetadata server must already list key %s first. "
+                + "Re-encrypt every stored value with it?",
+            keys.fingerprints().getFirst()));
+  }
+
+  // A run without a console (automation, a pipe) cannot confirm; it passes --yes instead.
+  private static boolean confirmOnConsole(String question) {
     Console console = System.console();
     boolean confirmed = false;
     if (console == null) {
       LOG.info("There is no console to confirm on; pass --yes to apply without a prompt.");
     } else {
-      String answer =
-          console.readLine(
-              "Every OpenMetadata server must already list key %s first. "
-                  + "Re-encrypt every stored value with it? [y/N] ",
-              keys.fingerprints().getFirst());
+      String answer = console.readLine("%s [y/N] ", question);
       confirmed =
           answer != null
               && (answer.trim().equalsIgnoreCase("y") || answer.trim().equalsIgnoreCase("yes"));
     }
     return confirmed;
+  }
+
+  /** Options of {@code migrate-secret-paths}. */
+  public static final class SecretPathOptions {
+    @Option(
+        names = {"--from-cluster"},
+        required = true,
+        description = "The cluster name the secrets were written under.")
+    String fromCluster;
+
+    @ArgGroup(exclusive = true)
+    OldPrefix oldPrefix;
+
+    @Option(
+        names = {"--apply"},
+        defaultValue = "false",
+        description = "Move the secrets. Without this flag the command only reports.")
+    boolean apply;
+
+    @Option(
+        names = {"--yes", "-y"},
+        defaultValue = "false",
+        description = "Skip the interactive confirmation when applying.")
+    boolean skipPrompt;
+
+    @Option(
+        names = {"--delete-old"},
+        defaultValue = "false",
+        description =
+            "Also delete the old copies an earlier run moved, once nothing in this database "
+                + "refers to them. Needs --apply.")
+    boolean deleteOld;
+
+    static final class OldPrefix {
+      @Option(
+          names = {"--from-prefix"},
+          description =
+              "The secrets manager prefix the secrets were written under. Defaults to the "
+                  + "current prefix.")
+      String prefix;
+
+      @Option(
+          names = {"--from-no-prefix"},
+          description = "The secrets were written without a secrets manager prefix.")
+      boolean none;
+    }
+
+    SecretNamespace from(String currentPrefix) {
+      String prefix;
+      if (oldPrefix == null) {
+        prefix = currentPrefix;
+      } else {
+        prefix = oldPrefix.none ? null : oldPrefix.prefix;
+      }
+      return new SecretNamespace(prefix, fromCluster);
+    }
+
+    SecretPathMigration.Options toMigrationOptions(String currentPrefix) {
+      SecretNamespace from = from(currentPrefix);
+      return new SecretPathMigration.Options(
+          from,
+          apply ? SecretPathMigration.Mode.APPLY : SecretPathMigration.Mode.REPORT,
+          deleteOld,
+          () -> skipPrompt || confirmOnConsole(confirmationQuestion(from, deleteOld)));
+    }
+
+    private static String confirmationQuestion(SecretNamespace from, boolean deleteOld) {
+      String deletion =
+          deleteOld
+              ? " Old copies an earlier run moved are deleted once nothing in this database "
+                  + "refers to them; no other deployment may still use them."
+              : "";
+      return String.format(
+          "Every OpenMetadata server must be stopped or already use the new settings. Copy the "
+              + "secrets written under prefix [%s] and cluster [%s] to the current ids?%s",
+          from.prefix(), from.clusterName(), deletion);
+    }
+  }
+
+  @Command(
+      name = "migrate-secret-paths",
+      description =
+          "After the secrets manager prefix or the cluster name changed, copies the secrets this "
+              + "deployment wrote under the old ones to the ids the current settings build, and "
+              + "updates the references to them. Old copies stay until a later run with "
+              + "--delete-old. Without --apply the command only reports. Stop the servers, run "
+              + "it, start them, then run deploy-pipelines. Exit codes: 0 nothing is left under "
+              + "the old ids, 1 the command failed, 2 refused before reading or writing, 3 work "
+              + "is left (see the report).")
+  public Integer migrateSecretPaths(@Mixin SecretPathOptions options) {
+    int exitCode;
+    try {
+      parseConfig();
+      SecretPathMigrationReport report =
+          SecretPathMigration.forDeployment(config)
+              .run(options.toMigrationOptions(secretsManager.namespace().prefix()));
+      report.print(System.out, OpenMetadataOperations::printToAsciiTable);
+      exitCode = report.exitCode();
+    } catch (SecretPathMigration.Refused refused) {
+      System.err.println("Nothing was changed. " + refused.getMessage());
+      exitCode = EXIT_REFUSED;
+    } catch (Exception e) {
+      LOG.error("Failed to migrate secret paths", e);
+      exitCode = 1;
+    }
+    return exitCode;
   }
 
   /**
@@ -3297,18 +3423,20 @@ public class OpenMetadataOperations implements Callable<Integer> {
   @Command(
       name = "regenerate-bot-tokens",
       description =
-          "Regenerates the JWT tokens of all bot users, then redeploys the deployed ingestion "
-              + "pipelines. Use this after rotating JWT signing keys, after changing the cluster "
-              + "name, or to replace leaked tokens. Revoked tokens stay revoked. With "
-              + "--skip-current, tokens the configured key already signs are left unchanged. Exit "
-              + "codes: 0 done, 1 a bot or pipeline failed, 2 the JWKS of the server at "
-              + "metadataApiEndpoint does not list the configured key or could not be read.")
+          "Regenerates the JWT tokens of all bot users (and optionally user Personal Access Tokens"
+              + " with --include-user-tokens), then redeploys the deployed ingestion pipelines."
+              + " Use this after rotating JWT signing keys (including RSA to ML-DSA migrations),"
+              + " after changing the cluster name, or to replace leaked tokens. Revoked tokens stay"
+              + " revoked. With --skip-current, tokens the configured key already signs are left"
+              + " unchanged. Exit codes: 0 done, 1 a bot, user token, or pipeline failed, 2 the"
+              + " JWKS of the server at metadataApiEndpoint does not list the configured key or"
+              + " could not be read.")
   public Integer regenerateBotTokens(
       @Option(
               names = {"--expiry"},
               description =
-                  "Token expiry for the tokens this run replaces (OneHour, One, Seven, Thirty, Sixty, Ninety, Unlimited). "
-                      + "Defaults to Unlimited.",
+                  "Token expiry for the bot tokens this run replaces (OneHour, One, Seven, Thirty, Sixty, Ninety, Unlimited). "
+                      + "Defaults to Unlimited. User Personal Access Tokens keep their original expiry.",
               defaultValue = "Unlimited")
           JWTTokenExpiry expiry,
       @Option(
@@ -3316,7 +3444,13 @@ public class OpenMetadataOperations implements Callable<Integer> {
               description =
                   "Leave the tokens the configured key already signs unchanged, so a re-run during "
                       + "a key rotation keeps the tokens an earlier run gave.")
-          boolean skipCurrent) {
+          boolean skipCurrent,
+      @Option(
+              names = {"--include-user-tokens"},
+              description =
+                  "Also regenerate active (non-expired) user Personal Access Tokens under the"
+                      + " configured signing key, preserving each token's original expiry.")
+          boolean includeUserTokens) {
     try {
       parseConfig();
       initializeCollectionRegistry();
@@ -3347,6 +3481,8 @@ public class OpenMetadataOperations implements Callable<Integer> {
       boolean botFailed =
           results.stream().anyMatch(r -> r.outcome() == BotTokenRegenerator.Outcome.FAILED);
 
+      boolean userTokenFailed = includeUserTokens && regenerateUserPersonalAccessTokens(scope);
+
       int pipelineExit = 0;
       if (Boolean.FALSE.equals(config.getPipelineServiceClientConfiguration().getEnabled())) {
         LOG.info("Pipeline service client is disabled, pipelines were not redeployed");
@@ -3354,11 +3490,29 @@ public class OpenMetadataOperations implements Callable<Integer> {
         pipelineExit =
             runPipelineDeployment(DEFAULT_CHUNK_SIZE, DEFAULT_SECONDS_PER_PIPELINE, true);
       }
-      return botFailed || pipelineExit != 0 ? 1 : 0;
+      return botFailed || userTokenFailed || pipelineExit != 0 ? 1 : 0;
     } catch (Exception e) {
       LOG.error("Failed to regenerate bot tokens due to ", e);
       return 1;
     }
+  }
+
+  private boolean regenerateUserPersonalAccessTokens(BotTokenRegenerator.Scope scope) {
+    TokenRepository tokenRepository =
+        Entity.getTokenRepository() != null ? Entity.getTokenRepository() : new TokenRepository();
+    UserRepository userRepository = (UserRepository) Entity.getEntityRepository(Entity.USER);
+    List<PersonalAccessTokenRegenerator.TokenResult> results =
+        new PersonalAccessTokenRegenerator(tokenRepository, userRepository).regenerateAll(scope);
+    List<List<String>> rows =
+        results.stream()
+            .map(r -> Arrays.asList(r.userName(), r.tokenName(), r.outcome().name(), r.detail()))
+            .toList();
+    printToAsciiTable(
+        Arrays.asList("User", "Token", "Outcome", "Details"),
+        rows,
+        "No user personal access tokens found");
+    return results.stream()
+        .anyMatch(r -> r.outcome() == PersonalAccessTokenRegenerator.Outcome.FAILED);
   }
 
   /** Returns why the servers' JWKS does not match the configured key, or null when it does. */
@@ -3382,7 +3536,7 @@ public class OpenMetadataOperations implements Callable<Integer> {
       if (response.statusCode() != 200) {
         return "GET " + jwksUrl + " answered " + response.statusCode() + ".";
       }
-      if (!jwksListsKey(response.body(), generator.getKid(), generator.getPublicKey())) {
+      if (!jwksListsKey(response.body(), generator.getKid(), generator.getSigningPublicKey())) {
         return "The JWKS at "
             + jwksUrl
             + " does not list keyId '"
@@ -3399,20 +3553,16 @@ public class OpenMetadataOperations implements Callable<Integer> {
     }
   }
 
-  /** The JWKS encodes n and e as URL-safe base64 of BigInteger bytes, so compare the numbers. */
-  static boolean jwksListsKey(String jwksJson, String kid, RSAPublicKey key) {
+  /** Matches both RSA (n/e) and RFC 9964 AKP ML-DSA (alg/pub) JWKS entries. */
+  static boolean jwksListsKey(String jwksJson, String kid, PublicKey key) {
+    boolean matched = false;
     for (JsonNode jwk : JsonUtils.readTree(jwksJson).path("keys")) {
-      if (Objects.equals(kid, jwk.path("kid").asText())
-          && key.getModulus().equals(decodeJwkNumber(jwk.path("n").asText()))
-          && key.getPublicExponent().equals(decodeJwkNumber(jwk.path("e").asText()))) {
-        return true;
+      if (JwtSigningKey.jwksEntryMatches(jwk, kid, key)) {
+        matched = true;
+        break;
       }
     }
-    return false;
-  }
-
-  private static BigInteger decodeJwkNumber(String encoded) {
-    return new BigInteger(1, Base64.getUrlDecoder().decode(encoded));
+    return matched;
   }
 
   @Command(
@@ -3525,29 +3675,19 @@ public class OpenMetadataOperations implements Callable<Integer> {
       LOG.info("Completed bulk deployment of {} pipelines", totalPipelines);
     } catch (Exception e) {
       LOG.error("Failed to deploy pipelines via API", e);
-      // Mark all pipelines as failed
-      for (IngestionPipeline pipeline : pipelines) {
-        pipelineStatuses.add(
-            Arrays.asList(
-                pipeline.getName(),
-                pipeline.getPipelineType().value(),
-                pipeline.getService().getName(),
-                "FAILED - " + e.getMessage()));
-      }
+      recordChunkStatus(pipelines, pipelineStatuses, STATUS_FAILED + " - " + e.getMessage());
     }
   }
 
-  private void deployPipelineChunk(
-      DeployRequest deployRequest,
-      List<IngestionPipeline> pipelineChunk,
-      List<List<String>> pipelineStatuses) {
+  static void deployPipelineChunk(
+      final DeployRequest deployRequest,
+      final List<IngestionPipeline> pipelineChunk,
+      final List<List<String>> pipelineStatuses) {
     final String serverUrl = deployRequest.serverUrl();
     try {
-      // Collect pipeline IDs for this chunk
       List<UUID> pipelineIds =
           pipelineChunk.stream().map(IngestionPipeline::getId).collect(Collectors.toList());
 
-      // Make bulk deploy API call for this chunk
       String jsonBody = JsonUtils.pojoToJson(pipelineIds);
       String normalizedServerUrl =
           serverUrl != null && serverUrl.endsWith("/")
@@ -3568,32 +3708,16 @@ public class OpenMetadataOperations implements Callable<Integer> {
 
       if (response.statusCode() == 200) {
         LOG.debug("Chunk deployment completed successfully");
-        // Parse response and update status table for this chunk
         updatePipelineStatuses(pipelineChunk, response.body(), pipelineStatuses);
       } else {
         LOG.error(
             "Chunk deployment failed with status: {} - {}", response.statusCode(), response.body());
-        // Mark chunk pipelines as failed
-        for (IngestionPipeline pipeline : pipelineChunk) {
-          pipelineStatuses.add(
-              Arrays.asList(
-                  pipeline.getName(),
-                  pipeline.getPipelineType().value(),
-                  pipeline.getService().getName(),
-                  "FAILED - HTTP " + response.statusCode()));
-        }
+        recordChunkStatus(
+            pipelineChunk, pipelineStatuses, STATUS_FAILED + " - HTTP " + response.statusCode());
       }
     } catch (Exception e) {
       LOG.error("Failed to deploy pipeline chunk", e);
-      // Mark chunk pipelines as failed
-      for (IngestionPipeline pipeline : pipelineChunk) {
-        pipelineStatuses.add(
-            Arrays.asList(
-                pipeline.getName(),
-                pipeline.getPipelineType().value(),
-                pipeline.getService().getName(),
-                "FAILED - " + e));
-      }
+      recordChunkStatus(pipelineChunk, pipelineStatuses, STATUS_FAILED + " - " + e);
     }
   }
 
@@ -3626,12 +3750,7 @@ public class OpenMetadataOperations implements Callable<Integer> {
         .get(true)
         .forEach(
             pipeline ->
-                pipelineStatuses.add(
-                    Arrays.asList(
-                        pipeline.getName(),
-                        pipeline.getPipelineType().value(),
-                        pipeline.getService().getName(),
-                        STATUS_SKIPPED_DELETED_SERVICE)));
+                pipelineStatuses.add(pipelineStatusRow(pipeline, STATUS_SKIPPED_DELETED_SERVICE)));
     return byServiceDeleted.get(false);
   }
 
@@ -3641,11 +3760,15 @@ public class OpenMetadataOperations implements Callable<Integer> {
   }
 
   static boolean hasDeployFailures(final List<List<String>> pipelineStatuses) {
-    return pipelineStatuses.stream()
-        .anyMatch(status -> status.get(STATUS_COLUMN_INDEX).startsWith(STATUS_FAILED));
+    return pipelineStatuses.stream().anyMatch(OpenMetadataOperations::isDeployFailure);
   }
 
-  private record DeployRequest(
+  private static boolean isDeployFailure(final List<String> row) {
+    final String status = row.get(STATUS_COLUMN_INDEX);
+    return !STATUS_DEPLOYED.equals(status) && !STATUS_SKIPPED_DELETED_SERVICE.equals(status);
+  }
+
+  record DeployRequest(
       HttpClient client, String jwtToken, String serverUrl, Duration chunkTimeout) {}
 
   private <T> List<List<T>> chunkList(List<T> list, int chunkSize) {
@@ -3707,19 +3830,40 @@ public class OpenMetadataOperations implements Callable<Integer> {
     return null;
   }
 
-  private void updatePipelineStatuses(
-      List<IngestionPipeline> pipelines, String responseBody, List<List<String>> pipelineStatuses) {
+  static void updatePipelineStatuses(
+      final List<IngestionPipeline> pipelines,
+      final String responseBody,
+      final List<List<String>> pipelineStatuses) {
     try {
-      // Parse the bulk deploy response to typed PipelineServiceClientResponse objects
-      List<PipelineServiceClientResponse> responses =
+      final List<PipelineServiceClientResponse> responses =
           JsonUtils.readValue(
               responseBody, new TypeReference<List<PipelineServiceClientResponse>>() {});
+      if (responses == null) {
+        recordChunkStatus(pipelines, pipelineStatuses, STATUS_FAILED);
+      } else {
+        logDeployResponses(pipelines, responses);
+        for (int i = 0; i < pipelines.size(); i++) {
+          final PipelineServiceClientResponse response =
+              i < responses.size() ? responses.get(i) : null;
+          pipelineStatuses.add(pipelineStatusRow(pipelines.get(i), formatDeployStatus(response)));
+        }
+      }
+    } catch (Exception e) {
+      LOG.warn("Failed to parse bulk deploy response, using default status", e);
+      recordChunkStatus(pipelines, pipelineStatuses, STATUS_FAILED);
+    }
+  }
 
-      // Log the parsed responses for debugging
-      LOG.info("Received {} deployment responses", responses.size());
-      for (int i = 0; i < responses.size(); i++) {
-        PipelineServiceClientResponse response = responses.get(i);
-        String pipelineName = i < pipelines.size() ? pipelines.get(i).getName() : "unknown";
+  private static void logDeployResponses(
+      final List<IngestionPipeline> pipelines,
+      final List<PipelineServiceClientResponse> responses) {
+    LOG.info("Received {} deployment responses", responses.size());
+    for (int i = 0; i < responses.size(); i++) {
+      final PipelineServiceClientResponse response = responses.get(i);
+      final String pipelineName = i < pipelines.size() ? pipelines.get(i).getName() : "unknown";
+      if (response == null) {
+        LOG.info("Pipeline {}: response=null", pipelineName);
+      } else {
         LOG.info(
             "Pipeline {}: code={}, platform={}, reason={}",
             pipelineName,
@@ -3727,47 +3871,43 @@ public class OpenMetadataOperations implements Callable<Integer> {
             response.getPlatform(),
             response.getReason() != null ? response.getReason() : "N/A");
       }
+    }
+  }
 
-      // Correlate responses with pipelines by position (assuming same order)
-      for (int i = 0; i < pipelines.size(); i++) {
-        IngestionPipeline pipeline = pipelines.get(i);
-        String status;
-
-        if (i < responses.size()) {
-          PipelineServiceClientResponse response = responses.get(i);
-          Integer code = response.getCode();
-          String reason = response.getReason();
-
-          if (code != null && (code == 200 || code == 201)) {
-            status = "DEPLOYED";
-          } else if (code != null) {
-            status = "FAILED - " + code + (reason != null ? ": " + reason : "");
-          } else {
-            status = "UNKNOWN";
-          }
-        } else {
-          status = "NO_RESPONSE";
-        }
-
-        pipelineStatuses.add(
-            Arrays.asList(
-                pipeline.getName(),
-                pipeline.getPipelineType().value(),
-                pipeline.getService().getName(),
-                status));
-      }
-    } catch (Exception e) {
-      LOG.warn("Failed to parse bulk deploy response, using default status", e);
-      // Fallback to showing all as failed in display
-      for (IngestionPipeline pipeline : pipelines) {
-        pipelineStatuses.add(
-            Arrays.asList(
-                pipeline.getName(),
-                pipeline.getPipelineType().value(),
-                pipeline.getService().getName(),
-                "FAILED"));
+  private static String formatDeployStatus(final PipelineServiceClientResponse response) {
+    final String status;
+    if (response == null) {
+      status = STATUS_NO_RESPONSE;
+    } else {
+      final Integer code = response.getCode();
+      if (code == null) {
+        status = STATUS_UNKNOWN;
+      } else if (code == 200 || code == 201) {
+        status = STATUS_DEPLOYED;
+      } else {
+        final String reason = response.getReason();
+        status = STATUS_FAILED + " - " + code + (reason != null ? ": " + reason : "");
       }
     }
+    return status;
+  }
+
+  private static void recordChunkStatus(
+      final List<IngestionPipeline> pipelines,
+      final List<List<String>> pipelineStatuses,
+      final String status) {
+    for (IngestionPipeline pipeline : pipelines) {
+      pipelineStatuses.add(pipelineStatusRow(pipeline, status));
+    }
+  }
+
+  private static List<String> pipelineStatusRow(
+      final IngestionPipeline pipeline, final String status) {
+    return Arrays.asList(
+        pipeline.getName(),
+        pipeline.getPipelineType().value(),
+        pipeline.getService().getName(),
+        status);
   }
 
   private OpenMetadataApplicationConfig loadApplicationConfig() throws Exception {

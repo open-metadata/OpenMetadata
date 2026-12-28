@@ -19,6 +19,7 @@ public class WorksheetMapper implements EntityMapper<Worksheet, CreateWorksheet>
         .withColumnCount(create.getColumnCount())
         .withColumns(create.getColumns())
         .withIsHidden(create.getIsHidden())
-        .withSourceUrl(create.getSourceUrl());
+        .withSourceUrl(create.getSourceUrl())
+        .withSourceHash(create.getSourceHash());
   }
 }

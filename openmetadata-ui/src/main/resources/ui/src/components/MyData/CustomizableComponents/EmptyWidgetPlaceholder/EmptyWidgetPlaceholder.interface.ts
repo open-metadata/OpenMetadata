@@ -10,11 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { SIZE } from '../../../../enums/common.enum';
-
 export interface EmptyWidgetPlaceholderProps {
-  iconHeight?: SIZE;
-  iconWidth?: SIZE;
   isEditable?: boolean;
   widgetKey: string;
   handleOpenAddWidgetModal: () => void;

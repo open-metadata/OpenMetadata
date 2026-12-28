@@ -14,6 +14,7 @@
 package org.openmetadata.service.governance.workflows.elements.nodes.userTask;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.eq;
@@ -101,6 +102,26 @@ class CreateTaskPostCommitPersistTest {
       // Flowable has already committed; a persist failure must not escape the listener (it would
       // have nothing to roll back). The entity self-heals on the next stage advance.
       assertDoesNotThrow(() -> listener.getValue().execute(null));
+    }
+  }
+
+  /** The task is stored before the command commits, so only a rollback may clean it up. */
+  @Test
+  void taskCleanupRunsOnlyWhenTheCommandRollsBack() {
+    try (MockedStatic<Context> context = mockStatic(Context.class)) {
+      TransactionContext transactionContext = mock(TransactionContext.class);
+      context.when(Context::getTransactionContext).thenReturn(transactionContext);
+      AtomicInteger cleaned = new AtomicInteger(0);
+
+      new CreateTask().registerOnRollback(cleaned::incrementAndGet);
+
+      ArgumentCaptor<TransactionListener> listener =
+          ArgumentCaptor.forClass(TransactionListener.class);
+      verify(transactionContext)
+          .addTransactionListener(eq(TransactionState.ROLLED_BACK), listener.capture());
+      assertEquals(0, cleaned.get(), "cleanups while the command is open");
+      listener.getValue().execute(null);
+      assertEquals(1, cleaned.get(), "cleanups after the rollback");
     }
   }
 }

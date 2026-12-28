@@ -1,0 +1,21 @@
+{
+  "$id": "https://open-metadata.org/schema/api/mcp/oauthClientList.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "oauthClientList",
+  "description": "One page of registered MCP OAuth clients, ordered by client ID. `paging.total` counts every client; `paging.after` is the plain client ID to pass back as `after`, set only when another page follows.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.api.mcp.OAuthClientList",
+  "properties": {
+    "data": {
+      "type": "array",
+      "items": {
+        "$ref": "oauthClient.json"
+      }
+    },
+    "paging": {
+      "$ref": "../../type/paging.json"
+    }
+  },
+  "required": ["data"],
+  "additionalProperties": false
+}

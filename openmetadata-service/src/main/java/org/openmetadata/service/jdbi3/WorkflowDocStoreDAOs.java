@@ -576,6 +576,30 @@ public interface WorkflowDocStoreDAOs {
         @BindJson("outcomes") String outcomes,
         @Bind("countedAt") long countedAt);
 
+    // Memories extracted from the given documents in one status, live only, newest first; the
+    // status is filtered here so other candidates do not fill the limit.
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT id FROM context_memory WHERE id IN (SELECT toId FROM entity_relationship "
+                + "WHERE fromId IN (<fileIds>) AND fromEntity = 'contextFile' "
+                + "AND toEntity = 'contextMemory' AND relation = :relation AND deleted = FALSE) "
+                + "AND deleted = FALSE AND json ->> '$.entityStatus' = :status "
+                + "ORDER BY updatedAt DESC LIMIT :limit",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT id FROM context_memory WHERE id IN (SELECT toId FROM entity_relationship "
+                + "WHERE fromId IN (<fileIds>) AND fromEntity = 'contextFile' "
+                + "AND toEntity = 'contextMemory' AND relation = :relation AND deleted = FALSE) "
+                + "AND deleted = FALSE AND json->>'entityStatus' = :status "
+                + "ORDER BY updatedAt DESC LIMIT :limit",
+        connectionType = POSTGRES)
+    List<String> listExtractedFromFiles(
+        @BindList("fileIds") List<String> fileIds,
+        @Bind("relation") int relation,
+        @Bind("status") String status,
+        @Bind("limit") int limit);
+
     @Override
     default String getTableName() {
       return "context_memory";

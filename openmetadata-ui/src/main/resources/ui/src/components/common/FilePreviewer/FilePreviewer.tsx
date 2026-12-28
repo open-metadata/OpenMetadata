@@ -13,6 +13,7 @@
 
 import { lazy, useEffect, useState } from 'react';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
+import CsvRenderer from './CsvRenderer';
 import { FilePreviewerProps, PreviewRendererId } from './FilePreviewer.types';
 import { resolveRenderer } from './FilePreviewer.utils';
 import ImageRenderer from './ImageRenderer';
@@ -23,12 +24,15 @@ const MarkdownRenderer = withSuspenseFallback(
   lazy(() => import('./MarkdownRenderer'))
 );
 const PdfRenderer = withSuspenseFallback(lazy(() => import('./PdfRenderer')));
+const WordRenderer = withSuspenseFallback(lazy(() => import('./WordRenderer')));
 
 const RENDERERS = {
   [PreviewRendererId.Markdown]: MarkdownRenderer,
   [PreviewRendererId.Text]: TextRenderer,
+  [PreviewRendererId.Csv]: CsvRenderer,
   [PreviewRendererId.Pdf]: PdfRenderer,
   [PreviewRendererId.Image]: ImageRenderer,
+  [PreviewRendererId.Word]: WordRenderer,
   [PreviewRendererId.Unsupported]: UnsupportedRenderer,
 };
 
@@ -36,6 +40,7 @@ const FilePreviewer = ({
   content,
   compact,
   fileExtension,
+  fileId,
   fileName,
   fileType,
   mimeType,
@@ -64,6 +69,7 @@ const FilePreviewer = ({
     <Renderer
       compact={compact}
       content={content}
+      fileId={fileId}
       fileName={fileName}
       objectUrl={objectUrl}
     />

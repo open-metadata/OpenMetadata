@@ -16,6 +16,10 @@ const CSS_COLOR_CACHE_MAX = 200;
 // prevents unresolved custom-property text from being mistaken for a valid color.
 const RESOLVED_COLOR_FORMAT =
   /^(?:#|rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\b/;
+// Cached for a token that does not resolve, so the caller's fallback is used
+// without probing the DOM again: each probe forces a style recalculation, and
+// a canvas resolves its tokens for every node and edge it draws.
+const UNRESOLVED = '';
 const cssColorCache = new Map<string, string>();
 
 const getCssVariableName = (cssColor: string): string => {
@@ -65,11 +69,11 @@ export const resolveCssColor = (
   const root = document.documentElement;
   const cacheKey = `${cssColor}\u0000${getVisualStateKey(root)}`;
   const cachedColor = cssColorCache.get(cacheKey);
-  if (cachedColor) {
+  if (cachedColor !== undefined) {
     cssColorCache.delete(cacheKey);
     cssColorCache.set(cacheKey, cachedColor);
 
-    return cachedColor;
+    return cachedColor || fallbackColor;
   }
 
   let probe: HTMLDivElement | undefined;
@@ -103,6 +107,8 @@ export const resolveCssColor = (
   } finally {
     probe?.remove();
   }
+
+  cacheColor(cacheKey, UNRESOLVED);
 
   return fallbackColor;
 };

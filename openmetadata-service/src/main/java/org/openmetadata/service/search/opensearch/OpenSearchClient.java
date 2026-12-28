@@ -10,6 +10,7 @@ import static org.openmetadata.service.util.AwsCredentialsUtil.isAwsIamAuthEnabl
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.security.KeyStoreException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -19,6 +20,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 import javax.net.ssl.SSLContext;
 import lombok.Getter;
@@ -54,17 +56,21 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.searchIndex.BulkConnectionBudget;
 import org.openmetadata.service.jdbi3.KnowledgePageRepository;
 import org.openmetadata.service.search.EntityManagementClient.ChildUpdateStatus;
+import org.openmetadata.service.search.IoThreadWatcher;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchEngine;
 import org.openmetadata.service.search.SearchHealthStatus;
 import org.openmetadata.service.search.SearchIndexRetryQueue;
 import org.openmetadata.service.search.SearchResultListMapper;
 import org.openmetadata.service.search.SearchSortFilter;
+import org.openmetadata.service.search.lineage.LineageVisibility;
+import org.openmetadata.service.search.lineage.RedisLineageGraphCache;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryBuilderFactory;
 import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryDsl;
 import org.openmetadata.service.search.queries.QueryBuilderFactory;
 import org.openmetadata.service.search.queries.SearchQueryDsl;
+import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -113,6 +119,7 @@ public class OpenSearchClient implements SearchClient {
   private volatile boolean isNewClientAvailable;
   private final OpenSearchTransport transport;
   private final SdkHttpClient awsHttpClient; // Stored for cleanup on close()
+  private final IoThreadWatcher ioThreadWatcher = new IoThreadWatcher("opensearch-io");
 
   /** Caps bulk requests in flight on this client's connection pool, across all bulk sinks. */
   @Getter private final BulkConnectionBudget bulkConnectionBudget;
@@ -160,7 +167,7 @@ public class OpenSearchClient implements SearchClient {
     entityRelationshipGraphBuilder = new OSEntityRelationshipGraphBuilder(newClient);
     this.nlqService = nlqService;
     indexManager = new OpenSearchIndexManager(newClient, clusterAlias);
-    entityManager = new OpenSearchEntityManager(newClient);
+    entityManager = new OpenSearchEntityManager(newClient, rbacConditionEvaluator);
     genericManager = new OpenSearchGenericManager(newClient, transport);
     aggregationManager = new OpenSearchAggregationManager(newClient, rbacConditionEvaluator);
     dataInsightAggregatorManager =
@@ -179,6 +186,25 @@ public class OpenSearchClient implements SearchClient {
   @Override
   public RBACConditionEvaluator getRbacConditionEvaluator() {
     return rbacConditionEvaluator;
+  }
+
+  @Override
+  public NonNestedOwnerIndexes.Found nonNestedOwnerIndexes(String indexExpression)
+      throws IOException {
+    // The typed request sends "fields" in a POST body, which OpenSearch does not read for this API.
+    var request =
+        Requests.builder()
+            .method("GET")
+            .endpoint(NonNestedOwnerIndexes.fieldCapsPath(indexExpression))
+            .query(NonNestedOwnerIndexes.FIELD_CAPS_PARAMETERS)
+            .build();
+    try (os.org.opensearch.client.opensearch.generic.Response response =
+        newClient.generic().execute(request)) {
+      return NonNestedOwnerIndexes.fromFieldCapsResponse(
+          indexExpression,
+          response.getStatus(),
+          response.getBody().map(Body::bodyAsString).orElse(""));
+    }
   }
 
   private os.org.opensearch.client.opensearch.OpenSearchClient createOpenSearchNewClient(
@@ -231,6 +257,11 @@ public class OpenSearchClient implements SearchClient {
   }
 
   @Override
+  public boolean hasDeadIoThread() {
+    return ioThreadWatcher.hasDeadThread();
+  }
+
+  @Override
   @SuppressWarnings("unchecked")
   public <T> T getHighLevelClient() {
     return (T) newClient;
@@ -263,6 +294,11 @@ public class OpenSearchClient implements SearchClient {
       String body = response.getBody().map(Body::bodyAsString).orElse("");
       return new RawSearchResponse(response.getStatus(), body);
     }
+  }
+
+  @Override
+  public void refreshIndex(final String indexName) throws IOException {
+    indexManager.refreshIndex(indexName);
   }
 
   @Override
@@ -327,6 +363,11 @@ public class OpenSearchClient implements SearchClient {
   }
 
   @Override
+  public Optional<String> waitForPrimaryShards(String indexName, Duration timeout) {
+    return indexManager.waitForPrimaryShards(indexName, timeout);
+  }
+
+  @Override
   public void forceMerge(String indexName, int maxNumSegments) {
     indexManager.forceMerge(indexName, maxNumSegments);
   }
@@ -383,9 +424,23 @@ public class OpenSearchClient implements SearchClient {
     return ensureLineageBuilder().searchLineage(lineageRequest);
   }
 
+  @Override
+  public LineageVisibility.Graph searchScopedLineageGraph(
+      SearchLineageRequest request,
+      BiFunction<SearchLineageResult, Set<String>, LineageVisibility> resolveVisibility)
+      throws IOException {
+    return ensureLineageBuilder().searchScopedLineageGraph(request, resolveVisibility);
+  }
+
   public SearchLineageResult searchLineageWithDirection(SearchLineageRequest lineageRequest)
       throws IOException {
     return ensureLineageBuilder().searchLineageWithDirection(lineageRequest);
+  }
+
+  @Override
+  public SearchLineageResult walkLineage(SearchLineageRequest request, int nodeLimit)
+      throws IOException {
+    return ensureLineageBuilder().walkLineage(request, nodeLimit);
   }
 
   @Override
@@ -402,7 +457,8 @@ public class OpenSearchClient implements SearchClient {
       boolean includeDeleted,
       String entityType,
       Long startTime,
-      Long endTime)
+      Long endTime,
+      UUID rootId)
       throws IOException {
     return ensureLineageBuilder()
         .getLineagePaginationInfo(
@@ -413,13 +469,26 @@ public class OpenSearchClient implements SearchClient {
             includeDeleted,
             entityType,
             startTime,
-            endTime);
+            endTime,
+            rootId);
+  }
+
+  @Override
+  public LineagePaginationInfo getLineagePaginationInfo(
+      SearchLineageRequest counted, LineageVisibility visibility) throws IOException {
+    return ensureLineageBuilder().getLineagePaginationInfo(counted, visibility);
   }
 
   @Override
   public SearchLineageResult searchLineageByEntityCount(EntityCountLineageRequest request)
       throws IOException {
     return ensureLineageBuilder().searchLineageByEntityCount(request);
+  }
+
+  @Override
+  public SearchLineageResult searchLineageByEntityCount(
+      EntityCountLineageRequest request, LineageVisibility visibility) throws IOException {
+    return ensureLineageBuilder().searchLineageByEntityCount(request, visibility);
   }
 
   @Override
@@ -449,11 +518,23 @@ public class OpenSearchClient implements SearchClient {
   }
 
   @Override
-  public void invalidateLineageCache(String fqn) {
-    if (lineageGraphBuilder == null) {
-      return;
+  public void invalidateLineageCacheAfterDelete() {
+    OSLineageGraphBuilder builder = lineageGraphBuilder;
+    if (builder != null) {
+      builder.invalidateLineageCacheAfterDelete();
+    } else {
+      RedisLineageGraphCache.invalidateEveryRootShared();
     }
-    lineageGraphBuilder.invalidateLineageCacheForFqn(fqn);
+  }
+
+  @Override
+  public void invalidateLineageCache(String fqn) {
+    OSLineageGraphBuilder builder = lineageGraphBuilder;
+    if (builder != null) {
+      builder.invalidateLineageCacheForFqn(fqn);
+    } else {
+      RedisLineageGraphCache.invalidator().invalidate(null, null, fqn);
+    }
   }
 
   @Override
@@ -466,9 +547,15 @@ public class OpenSearchClient implements SearchClient {
 
   @Override
   public Response searchDataQualityLineage(
-      String fqn, int upstreamDepth, String queryFilter, boolean deleted, AccessScope scope)
+      String fqn,
+      UUID rootId,
+      int upstreamDepth,
+      String queryFilter,
+      boolean deleted,
+      AccessScope scope)
       throws IOException {
-    return searchManager.searchDataQualityLineage(fqn, upstreamDepth, queryFilter, deleted, scope);
+    return searchManager.searchDataQualityLineage(
+        fqn, rootId, upstreamDepth, queryFilter, deleted, scope);
   }
 
   @Override
@@ -555,34 +642,31 @@ public class OpenSearchClient implements SearchClient {
   @Override
   public void reindexAcrossIndices(String matchingKey, EntityReference sourceRef) {
     if (isClientAvailable) {
-      getAsyncExecutor()
-          .submit(
-              () -> {
-                try {
-                  int from = 0;
-                  boolean hasMoreResults = true;
+      submitAsync(
+          () -> {
+            try {
+              int from = 0;
+              boolean hasMoreResults = true;
 
-                  while (hasMoreResults) {
-                    List<EntityReference> entities =
-                        ReindexingUtil.findReferenceInElasticSearchAcrossAllIndexes(
-                            matchingKey,
-                            ReindexingUtil.escapeDoubleQuotes(sourceRef.getFullyQualifiedName()),
-                            from);
+              while (hasMoreResults) {
+                List<EntityReference> entities =
+                    ReindexingUtil.findReferenceInElasticSearchAcrossAllIndexes(
+                        matchingKey, sourceRef.getFullyQualifiedName(), from);
 
-                    reindexEntities(entities);
+                reindexEntities(entities);
 
-                    from += entities.size();
-                    hasMoreResults = !entities.isEmpty();
-                  }
-                } catch (Exception ex) {
-                  LOG.error("Reindexing Across Entities Failed", ex);
-                  SearchIndexRetryQueue.enqueue(
-                      sourceRef.getId() != null ? sourceRef.getId().toString() : null,
-                      sourceRef.getFullyQualifiedName(),
-                      sourceRef.getType(),
-                      SearchIndexRetryQueue.failureReason("reindexAcrossIndices", ex));
-                }
-              });
+                from += entities.size();
+                hasMoreResults = !entities.isEmpty();
+              }
+            } catch (Exception ex) {
+              LOG.error("Reindexing Across Entities Failed", ex);
+              SearchIndexRetryQueue.enqueue(
+                  sourceRef.getId() != null ? sourceRef.getId().toString() : null,
+                  sourceRef.getFullyQualifiedName(),
+                  sourceRef.getType(),
+                  SearchIndexRetryQueue.failureReason("reindexAcrossIndices", ex));
+            }
+          });
     }
   }
 
@@ -726,6 +810,29 @@ public class OpenSearchClient implements SearchClient {
         b ->
             b.operations(operations)
                 .refresh(os.org.opensearch.client.opensearch._types.Refresh.True));
+  }
+
+  @Override
+  public void writeRebuildBatch(String indexName, Map<String, Map<String, Object>> documents)
+      throws IOException {
+    final List<BulkOperation> operations =
+        documents.entrySet().stream()
+            .map(
+                doc ->
+                    BulkOperation.of(
+                        op ->
+                            op.index(
+                                i -> i.index(indexName).id(doc.getKey()).document(doc.getValue()))))
+            .toList();
+    final BulkResponse response = newClient.bulk(b -> b.operations(operations));
+    if (response.items().size() != operations.size()) {
+      throw new IOException("Incomplete bulk acknowledgement for " + indexName);
+    }
+    for (final var item : response.items()) {
+      if (item.error() != null) {
+        throw new IOException("Could not index " + item.id() + ": " + item.error().reason());
+      }
+    }
   }
 
   @Override
@@ -874,6 +981,7 @@ public class OpenSearchClient implements SearchClient {
 
             httpClientBuilder.evictExpiredConnections();
             httpClientBuilder.evictIdleConnections(TimeValue.ofSeconds(30));
+            httpClientBuilder.setThreadFactory(ioThreadWatcher.threadFactory());
 
             httpClientBuilder.useSystemProperties();
 
@@ -1147,10 +1255,11 @@ public class OpenSearchClient implements SearchClient {
       int limit,
       int from,
       int size,
-      boolean deleted)
+      boolean deleted,
+      AccessScope scope)
       throws IOException {
     return entityManager.getSchemaEntityRelationship(
-        schemaFqn, queryFilter, includeSourceFields, offset, limit, from, size, deleted);
+        schemaFqn, queryFilter, includeSourceFields, offset, limit, from, size, deleted, scope);
   }
 
   @Override
@@ -1177,7 +1286,7 @@ public class OpenSearchClient implements SearchClient {
     Query pages =
         OpenSearchRbacQueries.withAccessPolicies(
             buildPageHierarchyBoolQuery(parentFqn, pageType), caller, rbacConditionEvaluator);
-    return getPageHierarchyFromSearch(pages, sortFilter, offset, limit);
+    return getPageHierarchyFromSearch(pages, caller, sortFilter, offset, limit);
   }
 
   @Override
@@ -1195,7 +1304,7 @@ public class OpenSearchClient implements SearchClient {
             buildPageHierarchyBoolQueryForActivePage(activeFqn, pageType),
             caller,
             rbacConditionEvaluator);
-    return getPageHierarchyFromSearchForActivePage(pages, sortFilter, offset, limit);
+    return getPageHierarchyFromSearchForActivePage(pages, caller, sortFilter, offset, limit);
   }
 
   private List<SortOptions> buildPageHierarchySortOptions(SearchSortFilter sortFilter) {
@@ -1221,7 +1330,8 @@ public class OpenSearchClient implements SearchClient {
   }
 
   private ResultList<PageHierarchy> getPageHierarchyFromSearch(
-      Query boolQuery, SearchSortFilter sortFilter, int offset, int limit) throws IOException {
+      Query boolQuery, SubjectContext caller, SearchSortFilter sortFilter, int offset, int limit)
+      throws IOException {
     List<SortOptions> sortOptions = buildPageHierarchySortOptions(sortFilter);
 
     os.org.opensearch.client.opensearch.core.SearchRequest searchRequest =
@@ -1237,7 +1347,7 @@ public class OpenSearchClient implements SearchClient {
                     .size(limit));
 
     SearchResponse<JsonData> searchResponse = newClient.search(searchRequest, JsonData.class);
-    List<PageHierarchy> pageHierarchies = processPageHierarchyHits(searchResponse);
+    List<PageHierarchy> pageHierarchies = processPageHierarchyHits(searchResponse, caller);
     int total = 0;
     if (searchResponse != null
         && searchResponse.hits() != null
@@ -1248,7 +1358,8 @@ public class OpenSearchClient implements SearchClient {
   }
 
   private ResultList<PageHierarchy> getPageHierarchyFromSearchForActivePage(
-      Query boolQuery, SearchSortFilter sortFilter, int offset, int limit) throws IOException {
+      Query boolQuery, SubjectContext caller, SearchSortFilter sortFilter, int offset, int limit)
+      throws IOException {
     List<SortOptions> sortOptions = buildPageHierarchySortOptions(sortFilter);
 
     os.org.opensearch.client.opensearch.core.SearchRequest searchRequest =
@@ -1264,7 +1375,7 @@ public class OpenSearchClient implements SearchClient {
                     .size(limit));
 
     SearchResponse<JsonData> searchResponse = newClient.search(searchRequest, JsonData.class);
-    List<PageHierarchy> pageHierarchies = processPageHierarchyHits(searchResponse);
+    List<PageHierarchy> pageHierarchies = processPageHierarchyHits(searchResponse, caller);
     pageHierarchies = buildPageNestedSearchHierarchy(pageHierarchies);
     int total = 0;
     if (searchResponse != null
@@ -1275,8 +1386,13 @@ public class OpenSearchClient implements SearchClient {
     return new ResultList<>(pageHierarchies, offset, pageHierarchies.size(), total);
   }
 
+  private static Query archivedPages() {
+    return Query.of(q -> q.term(t -> t.field(Entity.FIELD_DELETED).value(FieldValue.of(true))));
+  }
+
   private Query buildPageHierarchyBoolQuery(String parentFqn, String pageType) {
     BoolQuery.Builder boolQueryBuilder = new BoolQuery.Builder();
+    boolQueryBuilder.mustNot(archivedPages());
 
     if (CommonUtil.nullOrEmpty(parentFqn)) {
       boolQueryBuilder.must(
@@ -1299,6 +1415,7 @@ public class OpenSearchClient implements SearchClient {
 
   private Query buildPageHierarchyBoolQueryForActivePage(String activeFqn, String pageType) {
     BoolQuery.Builder boolQueryBuilder = new BoolQuery.Builder();
+    boolQueryBuilder.mustNot(archivedPages());
 
     String rootParentFqn = FullyQualifiedName.split(activeFqn)[0];
     boolQueryBuilder.should(
@@ -1315,8 +1432,8 @@ public class OpenSearchClient implements SearchClient {
     return Query.of(q -> q.bool(boolQueryBuilder.build()));
   }
 
-  private List<PageHierarchy> processPageHierarchyHits(SearchResponse<JsonData> searchResponse)
-      throws IOException {
+  private List<PageHierarchy> processPageHierarchyHits(
+      SearchResponse<JsonData> searchResponse, SubjectContext caller) throws IOException {
     List<PageHierarchy> pageHierarchies = new ArrayList<>();
 
     if (searchResponse != null && searchResponse.hits() != null) {
@@ -1329,16 +1446,19 @@ public class OpenSearchClient implements SearchClient {
       }
     }
 
-    populateChildrenCounts(pageHierarchies);
+    populateChildrenCounts(pageHierarchies, caller);
     return pageHierarchies;
   }
 
   /**
    * Populate {@code childrenCount} on each page using a single aggregation round-trip
    * instead of one search per page (N+1). Uses a filters aggregation keyed by page id,
-   * where each bucket matches descendants via the page's fullyQualifiedName prefix.
+   * where each bucket matches descendants via the page's fullyQualifiedName prefix. The
+   * aggregation runs under the caller's access policies, so a count never includes a child the
+   * caller cannot read.
    */
-  private void populateChildrenCounts(List<PageHierarchy> pageHierarchies) throws IOException {
+  private void populateChildrenCounts(List<PageHierarchy> pageHierarchies, SubjectContext caller)
+      throws IOException {
     if (pageHierarchies.isEmpty()) {
       return;
     }
@@ -1379,17 +1499,23 @@ public class OpenSearchClient implements SearchClient {
       return;
     }
 
+    Query readableChildren =
+        OpenSearchRbacQueries.withAccessPolicies(
+            Query.of(q -> q.bool(b -> b.mustNot(archivedPages()))), caller, rbacConditionEvaluator);
     os.org.opensearch.client.opensearch.core.SearchRequest aggregationRequest =
         os.org.opensearch.client.opensearch.core.SearchRequest.of(
-            s ->
-                s.index(
-                        Entity.getSearchRepository()
-                            .getIndexOrAliasName(
-                                KnowledgePageRepository.KNOWLEDGE_PAGE_TERM_SEARCH_INDEX))
-                    .size(0)
-                    .aggregations(
-                        "children_by_parent",
-                        a -> a.filters(f -> f.filters(fs -> fs.keyed(filters)))));
+            s -> {
+              s.index(
+                      Entity.getSearchRepository()
+                          .getIndexOrAliasName(
+                              KnowledgePageRepository.KNOWLEDGE_PAGE_TERM_SEARCH_INDEX))
+                  .size(0)
+                  .aggregations(
+                      "children_by_parent",
+                      a -> a.filters(f -> f.filters(fs -> fs.keyed(filters))));
+              s.query(readableChildren);
+              return s;
+            });
 
     SearchResponse<JsonData> aggregationResponse =
         newClient.search(aggregationRequest, JsonData.class);

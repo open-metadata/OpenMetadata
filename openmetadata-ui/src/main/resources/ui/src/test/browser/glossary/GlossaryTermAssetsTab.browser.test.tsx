@@ -306,6 +306,11 @@ describe('Add Assets with Exact name', suiteTimeout(150_000), () => {
 
   test('sends the name filter, lists only that column and adds only it', async () => {
     const { writes, pickerFilters } = serveTermAssets([EXACT, SIMILAR]);
+    // The modal closes with the pointer over the added column's card, which
+    // can open its hover card.
+    worker.use(
+      http.get('/api/v1/columns/name/:fqn', () => HttpResponse.json(EXACT))
+    );
     await openAssetsTab();
     const modal = await openAddAssets();
 
@@ -340,5 +345,10 @@ describe('Add Assets with Exact name', suiteTimeout(150_000), () => {
     expect(
       writes[0].body.assets?.map((a) => [a.type, a.fullyQualifiedName])
     ).toEqual([['tableColumn', EXACT.fullyQualifiedName]]);
+
+    // The modal refreshes the term's asset count 500 ms after the save, then
+    // closes. Ending before that let the count fire during the next test in
+    // this page, which failed it as an unmocked `search/query?index=all`.
+    await expect.element(modal).not.toBeInTheDocument();
   });
 });

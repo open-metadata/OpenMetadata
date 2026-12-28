@@ -58,7 +58,7 @@ Use the short commands in the checkout. With the installed Claude Code plugin, p
 2. **Test-first when possible.** Use `/tdd` to write failing tests before implementation. This applies to Java, Python, and TypeScript equally.
 
 3. **Always enforce test coverage.** Before any PR, use `/test-enforcement` to verify:
-   - 90% line coverage on changed Java classes
+   - Every changed Java line or branch has a test, or the plan says why not (E9, E11)
    - Integration tests for all changed/new API endpoints
    - Browser tests for new UI page behaviour + Playwright E2E for cross-feature journeys (per `.claude/rules/frontend-browser-tests.md`)
    - Jest unit tests for new React components

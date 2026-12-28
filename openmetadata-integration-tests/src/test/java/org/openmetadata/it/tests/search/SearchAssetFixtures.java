@@ -66,6 +66,7 @@ import org.openmetadata.service.Entity;
 public final class SearchAssetFixtures {
 
   public static final String DATA_ASSET_INDEX = "dataAsset";
+  public static final String ALL_INDEX = "all";
   public static final String DELETED = "deleted";
   public static final String QUERY = "query";
   public static final String HITS = "hits";
@@ -339,12 +340,23 @@ public final class SearchAssetFixtures {
   /** Polls until {@code queryFilter} keeps exactly {@code expected}, not just a subset of it. */
   static void awaitExactIds(
       String description, Map<String, Object> queryFilter, Collection<String> expected) {
+    awaitExactIds(DATA_ASSET_INDEX, description, queryFilter, expected);
+  }
+
+  /** As {@link #awaitExactIds(String, Map, Collection)}, against {@code index}. */
+  static void awaitExactIds(
+      String index,
+      String description,
+      Map<String, Object> queryFilter,
+      Collection<String> expected) {
     Awaitility.await(description)
         .atMost(INDEX_WAIT)
         .pollInterval(POLL)
         .untilAsserted(
             () ->
-                assertThat(searchIds(queryFilter))
+                assertThat(
+                        searchIds(
+                            index, "", JsonUtils.pojoToJson(queryFilter), Map.of(DELETED, "false")))
                     .as(description)
                     .containsExactlyInAnyOrderElementsOf(expected));
   }

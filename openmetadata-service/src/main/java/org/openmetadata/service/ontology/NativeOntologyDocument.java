@@ -20,6 +20,7 @@ import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.type.OntologyPropertyKind;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.rdf.OwlSyntaxDocumentReader;
 
 /**
  * The native definitions one import source states, before they are matched to a target. They
@@ -82,7 +83,21 @@ public record NativeOntologyDocument(
   /** Identity of an axiom's meaning: equal for axioms that differ only in name or operand order. */
   public static String signature(final OntologyAxiom axiom) {
     final ObjectNode node = JsonUtils.getObjectMapper().valueToTree(axiom);
-    node.retain("axiomType", "subjectIri", "propertyIri", "targetIri", "literal", "expressions");
+    node.retain(
+        "axiomType",
+        "subjectIri",
+        "propertyIri",
+        "targetIri",
+        "literal",
+        "expressions",
+        "functionalSyntax");
+    if (axiom.getFunctionalSyntax() != null) {
+      node.remove("subjectIri");
+      node.put(
+          "functionalSyntax",
+          OwlSyntaxDocumentReader.canonicalSyntax(
+              OwlSyntaxDocumentReader.singleAxiom(axiom.getFunctionalSyntax())));
+    }
     normalizeLiteral(node.get("literal"));
     final ArrayNode expressions = JsonUtils.getObjectMapper().createArrayNode();
     listOrEmpty(axiom.getExpressions()).stream()

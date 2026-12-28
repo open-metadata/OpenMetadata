@@ -68,6 +68,7 @@ jest.mock('../../../components/MyData/LeftSidebar/LeftSidebar.component', () =>
 
 jest.mock('../../../context/PermissionProvider/PermissionProvider', () => ({
   usePermissionProvider: jest.fn(() => ({
+    getEntityPermissionByFqn: jest.fn().mockResolvedValue({}),
     permissions: {
       glossary: { ViewAll: true, ViewBasic: true },
       glossaryTerm: { ViewAll: true, ViewBasic: true },
@@ -89,6 +90,7 @@ jest.mock('../../../context/AsyncDeleteProvider/AsyncDeleteProvider', () => ({
   useAsyncDeleteProvider: jest.fn(() => ({
     handleOnAsyncEntityDeleteConfirm: jest.fn().mockResolvedValue(undefined),
   })),
+  useOnAsyncDeleteCompleted: jest.fn(),
 }));
 
 jest.mock(

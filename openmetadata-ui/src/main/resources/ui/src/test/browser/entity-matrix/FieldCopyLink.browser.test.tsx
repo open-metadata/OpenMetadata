@@ -12,8 +12,9 @@
  */
 
 /**
- * playwright/e2e/Pages/ExploreTree.spec.ts, the copy field link tests: a
- * SearchIndex or APIEndpoint field's copy button puts the field's URL
+ * playwright/e2e/Pages/ExploreTree.spec.ts and Features/Topic.spec.ts, the
+ * copy field link tests: a SearchIndex, APIEndpoint or Topic field's (or a
+ * nested Topic field's) copy button puts the field's URL
  * (`/<type>/<field FQN>`) on the clipboard; opening that URL shows the field's
  * detail panel, and closing the panel takes the URL back to the entity's.
  *
@@ -24,23 +25,57 @@
  */
 import { describe, expect, onTestFinished, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import { makeApiEndpoint, makeSearchIndex } from '../fixtures/dataAssets';
+import { DataTypeTopic, Topic } from '../../../generated/entity/data/topic';
+import {
+  makeApiEndpoint,
+  makeSearchIndex,
+  makeTopic,
+} from '../fixtures/dataAssets';
 import { ADMIN } from '../fixtures/personas';
 import { suiteTimeout } from '../timeouts';
 import { closePanel, panel } from './entityColumnPanel.contract';
 import {
   childRow,
+  EntityConfig,
   entityConfig,
   EntityLabel,
   mountEntityPage,
   openChildrenTab,
 } from './entityMatrix';
 
+const TOPIC_FQN = makeTopic().fullyQualifiedName ?? '';
+const PARENT_FIELD = `${TOPIC_FQN}.customer`;
+const NESTED_FIELD = `${PARENT_FIELD}.age`;
+
+/** A topic whose first field is a record with a nested `age` field. */
+const NESTED_TOPIC: Topic = {
+  ...makeTopic(),
+  messageSchema: {
+    schemaFields: [
+      {
+        name: 'customer',
+        dataType: DataTypeTopic.Record,
+        fullyQualifiedName: PARENT_FIELD,
+        tags: [],
+        children: [
+          {
+            name: 'age',
+            dataType: DataTypeTopic.Int,
+            fullyQualifiedName: NESTED_FIELD,
+            tags: [],
+          },
+        ],
+      },
+    ],
+  },
+};
+
 const CASES: {
   label: EntityLabel;
   route: string;
   fqn: string;
   fieldFqn: string;
+  config?: EntityConfig;
 }[] = [
   {
     label: 'SearchIndex',
@@ -56,13 +91,31 @@ const CASES: {
       makeApiEndpoint().requestSchema?.schemaFields?.[0].fullyQualifiedName ??
       '',
   },
+  {
+    label: 'Topic',
+    route: 'topic',
+    fqn: TOPIC_FQN,
+    fieldFqn:
+      makeTopic().messageSchema?.schemaFields?.[0].fullyQualifiedName ?? '',
+  },
+  {
+    // Small schemas open every row, so the nested field shows without a click.
+    label: 'Topic',
+    route: 'topic',
+    fqn: TOPIC_FQN,
+    fieldFqn: NESTED_FIELD,
+    config: {
+      ...entityConfig('Topic'),
+      make: () => NESTED_TOPIC,
+      children: { tabId: 'schema', rowId: NESTED_FIELD },
+    },
+  },
 ];
 
 describe.each(CASES)(
-  'Copy field link on a $label',
+  'Copy field link on a $label: $fieldFqn',
   suiteTimeout(90_000),
-  ({ label, route, fqn, fieldFqn }) => {
-    const config = entityConfig(label);
+  ({ label, route, fqn, fieldFqn, config = entityConfig(label) }) => {
     const row = childRow(config);
 
     /** Clicks the first field's copy button and returns what it copied. */

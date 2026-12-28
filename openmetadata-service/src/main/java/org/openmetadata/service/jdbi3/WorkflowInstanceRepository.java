@@ -253,11 +253,6 @@ public class WorkflowInstanceRepository extends EntityTimeSeriesRepository<Workf
         System.currentTimeMillis());
   }
 
-  /** Marks a workflow instance as SUPERSEDED when a newer run replaces it. */
-  public void markInstanceAsSuperseded(UUID workflowInstanceId, String reason) {
-    markEnded(workflowInstanceId, WorkflowInstance.WorkflowStatus.SUPERSEDED, reason);
-  }
-
   /**
    * Records {@code status} and {@code reason} on a run that is ended from outside it (superseded or
    * cancelled). Returns false, changing nothing, when the run has already ended or does not exist.

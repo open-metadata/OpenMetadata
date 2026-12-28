@@ -9,8 +9,17 @@ import java.util.Set;
 import org.openmetadata.schema.entity.data.ContextFile;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.context.center.MemoryExtractionState;
+import org.openmetadata.service.jdbi3.ContextFileRepository;
 
 public class ContextFileIndex implements TaggableIndex {
+  /**
+   * A file's linked assets are read only through the REST API, which drops the ones the caller may
+   * not view; a search hit would name every one of them
+   * (ADR:2026-12-07-documents-link-data-assets-through-related-entities).
+   */
+  private static final Set<String> EXCLUDED_FIELDS =
+      Set.of(ContextFileRepository.FIELD_RELATED_ENTITIES);
+
   final ContextFile file;
 
   public ContextFileIndex(ContextFile file) {
@@ -22,6 +31,11 @@ public class ContextFileIndex implements TaggableIndex {
     Set<String> fields = new HashSet<>(TaggableIndex.super.getRequiredReindexFields());
     fields.add("folder");
     return Set.copyOf(fields);
+  }
+
+  @Override
+  public Set<String> getExcludedFields() {
+    return EXCLUDED_FIELDS;
   }
 
   @Override

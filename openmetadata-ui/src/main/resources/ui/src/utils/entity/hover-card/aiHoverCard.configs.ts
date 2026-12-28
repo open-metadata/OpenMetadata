@@ -52,7 +52,10 @@ const countOf = (
   refs: EntityReference[] | undefined,
   labelKey: string,
   t: TFunction
-) => (refs ? t(labelKey, { count: refs.length }) : undefined);
+) =>
+  refs
+    ? t(labelKey, { count: refs.filter((ref) => !ref.deleted).length })
+    : undefined;
 
 // ---------------------------------------------------------------- llm model
 
@@ -74,7 +77,7 @@ const GOVERNANCE_STATUS: Record<GovernanceStatus, StatusPresentation> = {
 };
 
 export const LLM_MODEL_HOVER_CARD_CONFIG: HoverCardConfig<LlmModel> = {
-  fields: '',
+  fields: 'usedByAgents',
   fetch: (fqn, fields) =>
     getLlmModelByName(fqn, { fields, include: Include.All }),
   viewMoreHref: getRoutedViewMoreHref(EntityType.LLM_MODEL),
@@ -129,7 +132,7 @@ const getStageStatus = (stage: string | undefined, t: TFunction) =>
 // --------------------------------------------------------------- mcp server
 
 export const MCP_SERVER_HOVER_CARD_CONFIG: HoverCardConfig<MCPServer> = {
-  fields: 'tools,resources',
+  fields: 'tools,resources,usedByApplications',
   fetch: (fqn, fields) =>
     getMcpServerByName(fqn, { fields, include: Include.All }),
   viewMoreHref: getRoutedViewMoreHref(EntityType.MCP_SERVER),
@@ -193,7 +196,7 @@ export const AI_APPLICATION_HOVER_CARD_CONFIG: HoverCardConfig<AIApplication> =
 
 export const PROMPT_TEMPLATE_HOVER_CARD_CONFIG: HoverCardConfig<PromptTemplate> =
   {
-    fields: '',
+    fields: 'usedByAgents',
     fetch: (fqn, fields) =>
       getPromptTemplateByName(fqn, { fields, include: Include.All }),
     viewMoreHref: getRoutedViewMoreHref(EntityType.PROMPT_TEMPLATE),

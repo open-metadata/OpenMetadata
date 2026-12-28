@@ -24,6 +24,29 @@ import yaml
 
 from .status import Status
 
+
+class QuotedRef(str):
+    """An env reference the config writes double-quoted, so it stays a string after the CLI expands it.
+
+    The CLI substitutes env vars before parsing YAML: an unquoted all-digit value (an AWS account id)
+    would otherwise parse as a number and fail a string field.
+    """
+
+
+class _ConfigDumper(yaml.SafeDumper):
+    pass
+
+
+_ConfigDumper.add_representer(
+    QuotedRef, lambda dumper, value: dumper.represent_scalar("tag:yaml.org,2002:str", str(value), style='"')
+)
+
+
+def render_config(config: dict[str, Any]) -> str:
+    """The workflow YAML the CLI reads; `QuotedRef` values are written double-quoted."""
+    return yaml.dump(config, Dumper=_ConfigDumper, sort_keys=False)
+
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -61,13 +84,14 @@ class CliRunner:
         expected_exit: int = 0,
         expected_success: bool = True,
         expected_errors: int = 0,
+        expected_warnings: int | None = 0,
         timeout: float = 600,
     ) -> RunResult:
         run_dir = self.work_dir / uuid.uuid4().hex
         run_dir.mkdir(mode=0o700, parents=True)
         config_path = run_dir / "config.yaml"
         config_path.touch(mode=0o600)
-        config_path.write_text(yaml.safe_dump(invocation.config, sort_keys=False), encoding="utf-8")
+        config_path.write_text(render_config(invocation.config), encoding="utf-8")
         status_path = run_dir / "status.json"
         command = [*self.command, invocation.subcommand, "-c", str(config_path), "--status-file", str(status_path)]
         print(f"CLI {invocation.subcommand}: starting", flush=True)
@@ -99,14 +123,17 @@ class CliRunner:
             exit_code != expected_exit
             or status.success is not expected_success
             or status.total_errors != expected_errors
+            or (expected_warnings is not None and status.total_warnings != expected_warnings)
         ):
             summary = []
             for failure in status.all_failures[:3]:
                 lines = (failure.get("error") or "").splitlines()
                 summary.append(lines[0][:500] if lines else "(no error text)")
             raise CliExecutionError(
-                f"CLI exit={exit_code}, success={status.success}, errors={status.total_errors}; "
+                f"CLI exit={exit_code}, success={status.success}, errors={status.total_errors}, "
+                f"warnings={status.total_warnings}; "
                 f"expected exit={expected_exit}, success={expected_success}, errors={expected_errors}"
+                + (f", warnings={expected_warnings}" if expected_warnings is not None else "")
                 + ("; failures: " + "; ".join(summary) if summary else "")
             )
         return RunResult(exit_code=exit_code, status=status)

@@ -42,6 +42,7 @@ import { Include } from '../../generated/type/include';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
 import { useFqn } from '../../hooks/useFqn';
 import { useTableFilters } from '../../hooks/useTableFilters';
+import { ServicesType } from '../../interface/service.interface';
 import { getAiAutomationsByService } from '../../rest/applicationAPI';
 import { getDashboards, getDataModels } from '../../rest/dashboardAPI';
 import { getDatabases } from '../../rest/databaseAPI';
@@ -378,6 +379,7 @@ jest.mock(
   '../../components/DataAssets/DataAssetsHeader/DataAssetsHeader.component',
   () => ({
     DataAssetsHeader: ({
+      dataAsset,
       onFollowClick,
       onDisplayNameUpdate,
       onRestoreDataAsset,
@@ -402,9 +404,14 @@ jest.mock(
             </button>
           );
         })}
-        <button data-testid="follow-button" onClick={onFollowClick}>
-          Follow
-        </button>
+        {onFollowClick && (
+          <button data-testid="follow-button" onClick={onFollowClick}>
+            Follow
+          </button>
+        )}
+        <span data-testid="follower-count">
+          {(dataAsset as ServicesType)?.followers?.length}
+        </span>
         <button
           data-testid="update-name-button"
           onClick={() =>
@@ -1149,6 +1156,13 @@ describe('ServiceDetailsPage', () => {
   });
 
   describe('Follow/Unfollow Functionality', () => {
+    afterEach(() => {
+      (useRequiredParams as jest.Mock).mockReturnValue({
+        serviceCategory: ServiceCategory.DATABASE_SERVICES,
+        tab: EntityTabs.INSIGHTS,
+      });
+    });
+
     it('should follow service successfully', async () => {
       await renderComponent();
 
@@ -1162,9 +1176,77 @@ describe('ServiceDetailsPage', () => {
       await waitFor(() => {
         expect(addServiceFollower).toHaveBeenCalledWith(
           'test-service-id',
-          'test-user-id'
+          'test-user-id',
+          ServiceCategory.DATABASE_SERVICES
         );
       });
+    });
+
+    it('should follow a non-database service through its own category', async () => {
+      (useRequiredParams as jest.Mock).mockReturnValue({
+        serviceCategory: ServiceCategory.DASHBOARD_SERVICES,
+        tab: EntityTabs.INSIGHTS,
+      });
+
+      await renderComponent();
+
+      await waitFor(() => {
+        expect(screen.getByTestId('service-page')).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByTestId('follow-button'));
+
+      await waitFor(() => {
+        expect(addServiceFollower).toHaveBeenCalledWith(
+          'test-service-id',
+          'test-user-id',
+          ServiceCategory.DASHBOARD_SERVICES
+        );
+      });
+    });
+
+    it('should offer no follow on a metadata service', async () => {
+      (useRequiredParams as jest.Mock).mockReturnValue({
+        serviceCategory: ServiceCategory.METADATA_SERVICES,
+        tab: EntityTabs.INSIGHTS,
+      });
+
+      await renderComponent();
+
+      await waitFor(() => {
+        expect(screen.getByTestId('service-page')).toBeInTheDocument();
+      });
+
+      expect(screen.queryByTestId('follow-button')).not.toBeInTheDocument();
+    });
+
+    it('should count the user once after unfollowing and following again', async () => {
+      (getServiceByFQN as jest.Mock).mockImplementationOnce(() =>
+        Promise.resolve({
+          ...mockServiceDetails,
+          followers: [{ id: 'other-user-id' }, { id: 'test-user-id' }],
+        })
+      );
+
+      await renderComponent();
+
+      await waitFor(() => {
+        expect(screen.getByTestId('follower-count')).toHaveTextContent('2');
+      });
+
+      fireEvent.click(screen.getByTestId('follow-button'));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('follower-count')).toHaveTextContent('1');
+      });
+
+      fireEvent.click(screen.getByTestId('follow-button'));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('follower-count')).toHaveTextContent('2');
+      });
+
+      expect(addServiceFollower).toHaveBeenCalledTimes(1);
     });
 
     it('should unfollow service successfully', async () => {
@@ -1189,7 +1271,8 @@ describe('ServiceDetailsPage', () => {
       await waitFor(() => {
         expect(removeServiceFollower).toHaveBeenCalledWith(
           'test-service-id',
-          'test-user-id'
+          'test-user-id',
+          ServiceCategory.DATABASE_SERVICES
         );
       });
     });
@@ -1279,6 +1362,33 @@ describe('ServiceDetailsPage', () => {
       await waitFor(() => {
         expect(getDatabases).toHaveBeenCalled();
       });
+    });
+
+    it('pages the databases from REST in Name order while the Name sort is set', async () => {
+      (getDatabases as jest.Mock).mockResolvedValue({
+        data: [],
+        paging: { total: 0 },
+      });
+      // The page reads the list's sort from the browser URL.
+      window.history.pushState({}, '', '/service?nameSort=desc');
+
+      try {
+        await renderComponent();
+
+        await waitFor(() =>
+          expect(getDatabases).toHaveBeenCalledWith(
+            expect.any(String),
+            expect.any(String),
+            expect.objectContaining({
+              sortBy: 'displayName',
+              sortOrder: 'desc',
+            }),
+            expect.anything()
+          )
+        );
+      } finally {
+        window.history.pushState({}, '', '/');
+      }
     });
 
     it('should include usageSummary in database fields when ViewUsage is allowed', async () => {

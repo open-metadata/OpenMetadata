@@ -20,6 +20,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
@@ -475,18 +476,35 @@ public class EntityLifecycleEventDispatcher {
   /**
    * Runs {@code work} off the calling thread, after every task already queued for each of {@code
    * entities}: once per ordered lane, with the entities that lane serializes. A part that throws,
-   * or that a full lane sheds, goes to the search retry queue for each of its entities.
+   * or that a full lane sheds, goes to the search retry queue for each of its entities. The future
+   * completes once every part has run, whether or not it threw, or was shed to the retry queue.
    */
-  public void submitInEntityOrder(
+  public CompletableFuture<Void> submitInEntityOrder(
       List<EntityReference> entities, String operation, Consumer<List<EntityReference>> work) {
     Map<UUID, EntityReference> byId = new LinkedHashMap<>();
     entities.forEach(entity -> byId.put(entity.getId(), entity));
+    List<CompletableFuture<Void>> parts = new ArrayList<>();
     orderedLaneExecutor.submitPerLane(
         byId.keySet(),
         laneIds -> {
           List<EntityReference> lane = laneIds.stream().map(byId::get).toList();
-          return new OrderedLaneBatchTask(() -> work.accept(lane), operation, lane);
+          CompletableFuture<Void> part = new CompletableFuture<>();
+          parts.add(part);
+          return new OrderedLaneBatchTask(
+              () -> runPart(work, lane, part), operation, lane, () -> part.complete(null));
         });
+    return CompletableFuture.allOf(parts.toArray(CompletableFuture[]::new));
+  }
+
+  private static void runPart(
+      Consumer<List<EntityReference>> work,
+      List<EntityReference> lane,
+      CompletableFuture<Void> part) {
+    try {
+      work.accept(lane);
+    } finally {
+      part.complete(null);
+    }
   }
 
   private List<EntityLifecycleEventHandler> getApplicableHandlers(String entityType) {

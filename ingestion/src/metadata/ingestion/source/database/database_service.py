@@ -849,14 +849,12 @@ class DatabaseServiceSource(TopologyRunnerMixin, Source, ABC):  # pylint: disabl
                 f"Mark Deleted Databases set to True. Processing service [{self.context.get().database_service}]"
             )
 
-            # We need to include ALL databases from the source in the source state
-            # This includes both processed databases and all databases (filtered-in and filtered-out)
-            # to ensure we mark as deleted any databases that were previously ingested but are now
-            # filtered out, as well as any databases that were processed in this run
+            # Keep every database the filter lets in, processed or not; a database that is now
+            # filtered out is left out, so one ingested earlier is marked as deleted. Ingestion
+            # already reported the excluded ones, so this listing does not report them again.
             all_database_fqns = set()
 
-            # Get all databases from the source (both filtered-in and filtered-out)
-            for database_name in self._get_filtered_database_names():
+            for database_name in self._get_filtered_database_names(add_to_status=False):
                 database_fqn = fqn.build(
                     self.metadata,
                     entity_type=Database,

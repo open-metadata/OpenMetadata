@@ -60,7 +60,7 @@ type ConversationListResponse = {
   data?: ConversationResponse[];
 };
 
-export const getTableFqn = (table: TableClass): string => {
+const getTableFqn = (table: TableClass): string => {
   const fqn = table.entityResponseData.fullyQualifiedName;
   if (!fqn) {
     throw new Error(
@@ -69,9 +69,6 @@ export const getTableFqn = (table: TableClass): string => {
   }
   return fqn;
 };
-
-export const getTableLeafName = (table: TableClass) =>
-  getTableFqn(table).split('.').pop() ?? getTableFqn(table);
 
 const getTableEntityLink = (table: TableClass) =>
   `<#E::table::${getTableFqn(table)}>`;

@@ -34,10 +34,10 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateTable;
@@ -59,8 +59,7 @@ import org.slf4j.LoggerFactory;
  * change events, search indexing, request processing, or GC pressure.
  */
 @ExtendWith(TestNamespaceExtension.class)
-@Tag("benchmark")
-@Isolated
+@Tag(TestLane.BENCHMARK)
 class EntityCacheMemoryIT {
 
   private static final Logger LOG = LoggerFactory.getLogger(EntityCacheMemoryIT.class);

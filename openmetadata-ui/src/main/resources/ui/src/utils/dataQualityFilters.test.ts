@@ -99,7 +99,7 @@ describe('toTableCountsQuery', () => {
     expect(JSON.stringify(must)).toContain('["user-1","team-1"]');
   });
 
-  it('matches the viewer as a follower for "followed"', () => {
+  it('counts every test on the listed tables for "followed"', () => {
     const must = mustOf(
       toTableCountsQuery(
         { ...DEFAULT_DATA_QUALITY_FILTERS, scope: DataQualityScope.FOLLOWED },
@@ -108,7 +108,8 @@ describe('toTableCountsQuery', () => {
       )
     );
 
-    expect(must).toContainEqual({ term: { 'followers.keyword': 'user-1' } });
+    expect(must).toContainEqual({ terms: { originEntityFQN: ['t'] } });
+    expect(JSON.stringify(must)).not.toContain('followers');
   });
 });
 

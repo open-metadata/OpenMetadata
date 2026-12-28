@@ -18,7 +18,7 @@ import {
 } from '@openmetadata/ui-core-components';
 import { Edit01, Plus } from '@openmetadata/ui-core-components/icons';
 import { isEmpty, map } from 'lodash';
-import { ReactNode, useCallback, useMemo, useState } from 'react';
+import { Fragment, ReactNode, useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import WidgetCard from '../../../components/common/WidgetCard/WidgetCard';
@@ -29,6 +29,7 @@ import { ConstraintType, Table } from '../../../generated/entity/data/table';
 import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
 import { getPartialNameFromTableFQN } from '../../../utils/FqnUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
+import { toUniqueKeys } from '../../../utils/StringUtils';
 import { tableConstraintRendererBasedOnType } from '../../../utils/TableUtils';
 import ForeignKeyConstraint from './ForeignKeyConstraint';
 import './table-constraints.less';
@@ -94,6 +95,18 @@ const TableConstraints = ({
     );
   }
 
+  // Constraints carry no id, and a table can repeat one.
+  const constraintKeys = useMemo(
+    () =>
+      toUniqueKeys(
+        (data?.tableConstraints ?? []).map(
+          ({ constraintType, columns, referredColumns }) =>
+            JSON.stringify([constraintType, columns, referredColumns])
+        )
+      ),
+    [data?.tableConstraints]
+  );
+
   const content = isEmpty(data?.tableConstraints) ? null : (
     <Box
       inline
@@ -103,7 +116,9 @@ const TableConstraints = ({
       gap={2}
       itemClassName="layout-space-item">
       {data?.tableConstraints?.map(
-        ({ constraintType, columns, referredColumns }) => {
+        ({ constraintType, columns, referredColumns }, position) => {
+          const constraintKey = constraintKeys[position];
+
           if (
             constraintType &&
             [
@@ -114,7 +129,11 @@ const TableConstraints = ({
               ConstraintType.Unique,
             ].includes(constraintType)
           ) {
-            return tableConstraintRendererBasedOnType(constraintType, columns);
+            return (
+              <Fragment key={constraintKey}>
+                {tableConstraintRendererBasedOnType(constraintType, columns)}
+              </Fragment>
+            );
           }
 
           if (constraintType === ConstraintType.ForeignKey) {
@@ -122,7 +141,7 @@ const TableConstraints = ({
               <div
                 className="d-flex gap-2 constraint-columns tw:bg-(--om-legacy-color-f8f8f8) tw:dark:bg-transparent"
                 data-testid={`${ConstraintType.ForeignKey}-container`}
-                key={ConstraintType.ForeignKey}>
+                key={constraintKey}>
                 <ForeignKeyConstraint />
                 <div className="d-flex flex-column gap-2">
                   <Typography data-testid="constraint-column-name">
@@ -133,6 +152,7 @@ const TableConstraints = ({
                       <Tooltip
                         arrow
                         excludeTriggerFromTabOrder
+                        key={referredColumn}
                         placement="top"
                         title={referredColumn}
                         triggerClassName="tw:inline-flex">

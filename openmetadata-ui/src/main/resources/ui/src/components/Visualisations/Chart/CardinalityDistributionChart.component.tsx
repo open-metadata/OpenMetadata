@@ -144,7 +144,7 @@ const CardinalityGraph = ({
     () => ({
       render: (_items, row) =>
         row ? (
-          <div className="tw:bg-primary tw:rounded-md tw:shadow-md tw:p-2.5">
+          <div className="tw:bg-floating tw:rounded-md tw:shadow-md tw:p-2.5">
             <p className="tw:text-primary tw:font-medium tw:text-xs">
               {row.name}
             </p>

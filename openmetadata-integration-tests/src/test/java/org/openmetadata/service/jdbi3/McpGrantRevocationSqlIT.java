@@ -14,6 +14,7 @@
 package org.openmetadata.service.jdbi3;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -24,11 +25,15 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import org.awaitility.Awaitility;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.Jdbi;
 import org.junit.jupiter.api.Test;
@@ -57,6 +62,12 @@ class McpGrantRevocationSqlIT {
   private static final String DELETED_USER = "alice";
   private static final String DELETED_USER_AS_STORED = "Alice";
   private static final String OTHER_USER = "bob";
+  private static final String REFRESHING_USER = "carol";
+  private static final String FIRST_SIGN_IN_USER = "dave";
+  private static final String OTHER_CLIENT = "client-2";
+  private static final String CLIENT_USER = "erin";
+  private static final String CLIENT_USER_AS_STORED = "Erin";
+  private static final String BYSTANDER = "frank";
   private static final long NOW = 1_000_000L;
   private static final long LATER = NOW + 600_000L;
   private static final int ROTATED_TOKENS = 50;
@@ -111,6 +122,9 @@ class McpGrantRevocationSqlIT {
     assertGrantKept(jdbi, OTHER_USER);
     assertClientTokenRevocation(jdbi);
     assertRevocationSerializesWithIssuance(jdbi);
+    assertUserRevocationWaitsForIssuance(jdbi);
+    assertUserRevocationWaitsForFirstSignIn(jdbi);
+    assertUserClientRevocation(jdbi);
     assertClientRemoval(jdbi);
   }
 
@@ -184,10 +198,184 @@ class McpGrantRevocationSqlIT {
     }
   }
 
+  /**
+   * An administrator ending a user's grants waits for a refresh of theirs that holds the client,
+   * then ends the token it issued too. Without the client lock, PostgreSQL's delete would not see
+   * the uncommitted token and it would survive the revoke.
+   */
+  private void assertUserRevocationWaitsForIssuance(final Jdbi jdbi) {
+    final McpGrantTransaction transaction =
+        new McpGrantTransaction(() -> jdbi.onDemand(CollectionDAO.class));
+    jdbi.onDemand(OAuthDAOs.OAuthRefreshTokenDAO.class)
+        .insert("refresh-" + REFRESHING_USER, "encrypted", CLIENT, REFRESHING_USER, "[]", LATER);
+    final CountDownLatch issued = new CountDownLatch(1);
+    final CountDownLatch revokeWaiting = new CountDownLatch(1);
+    try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+      final var issuing =
+          executor.submit(
+              () ->
+                  transaction.execute(
+                      CLIENT,
+                      () -> {
+                        McpGrantTransaction.resolve(
+                                OAuthDAOs::oauthAccessTokenDAO,
+                                jdbi.onDemand(OAuthDAOs.OAuthAccessTokenDAO.class))
+                            .insert(
+                                "inflight-" + REFRESHING_USER,
+                                "encrypted",
+                                CLIENT,
+                                REFRESHING_USER,
+                                "[]",
+                                LATER);
+                        issued.countDown();
+                        assertTrue(revokeWaiting.await(10, TimeUnit.SECONDS));
+                        return null;
+                      }));
+      assertTrue(issued.await(5, TimeUnit.SECONDS));
+      final var revoking = executor.submit(() -> transaction.revokeUser(REFRESHING_USER));
+      Awaitility.await("the revoke is waiting or done")
+          .atMost(Duration.ofSeconds(5))
+          .until(() -> revoking.isDone() || countLockWaits(jdbi) > 0);
+      revokeWaiting.countDown();
+      issuing.get(10, TimeUnit.SECONDS);
+      revoking.get(10, TimeUnit.SECONDS);
+    } catch (InterruptedException | ExecutionException | TimeoutException exception) {
+      throw new AssertionError(
+          "A user's revoke must wait for issuance on their clients", exception);
+    }
+    assertNull(
+        jdbi.onDemand(OAuthDAOs.OAuthAccessTokenDAO.class)
+            .findByTokenHash("inflight-" + REFRESHING_USER));
+    assertTrue(
+        jdbi.onDemand(OAuthDAOs.OAuthRefreshTokenDAO.class)
+            .findByTokenHash("refresh-" + REFRESHING_USER)
+            .revoked());
+  }
+
+  /**
+   * A first Basic Auth sign-in has no saved grant, only a pending request with no user, while it
+   * writes its code. The revoke must still lock that client, or the code would outlive it.
+   */
+  private void assertUserRevocationWaitsForFirstSignIn(final Jdbi jdbi) {
+    final McpGrantTransaction transaction =
+        new McpGrantTransaction(() -> jdbi.onDemand(CollectionDAO.class));
+    insertPendingSignIn(jdbi);
+    final CountDownLatch written = new CountDownLatch(1);
+    final CountDownLatch revokeWaiting = new CountDownLatch(1);
+    try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+      final var signingIn =
+          executor.submit(
+              () ->
+                  transaction.execute(
+                      CLIENT,
+                      () -> {
+                        writeFirstCodeLikeBasicAuthLogin(jdbi);
+                        written.countDown();
+                        assertTrue(revokeWaiting.await(10, TimeUnit.SECONDS));
+                        return null;
+                      }));
+      assertTrue(written.await(5, TimeUnit.SECONDS));
+      final var revoking = executor.submit(() -> transaction.revokeUser(FIRST_SIGN_IN_USER));
+      Awaitility.await("the revoke is waiting or done")
+          .atMost(Duration.ofSeconds(5))
+          .until(() -> revoking.isDone() || countLockWaits(jdbi) > 0);
+      revokeWaiting.countDown();
+      signingIn.get(10, TimeUnit.SECONDS);
+      revoking.get(10, TimeUnit.SECONDS);
+    } catch (InterruptedException | ExecutionException | TimeoutException exception) {
+      throw new AssertionError("A user's revoke must wait for their first sign-in", exception);
+    }
+    assertNull(
+        jdbi.onDemand(OAuthDAOs.OAuthAuthorizationCodeDAO.class)
+            .findByCode("code-" + FIRST_SIGN_IN_USER));
+  }
+
+  private static void insertPendingSignIn(final Jdbi jdbi) {
+    jdbi.onDemand(OAuthDAOs.McpPendingAuthRequestDAO.class)
+        .insert(
+            "signin-" + FIRST_SIGN_IN_USER,
+            CLIENT,
+            "challenge",
+            "S256",
+            "https://client.example/callback",
+            null,
+            "[\"openid\"]",
+            null,
+            null,
+            null,
+            LATER);
+  }
+
+  /** As BasicAuthLoginServlet.completeLogin: the code is written and the request deleted. */
+  private static void writeFirstCodeLikeBasicAuthLogin(final Jdbi jdbi) {
+    McpGrantTransaction.resolve(
+            OAuthDAOs::oauthAuthorizationCodeDAO,
+            jdbi.onDemand(OAuthDAOs.OAuthAuthorizationCodeDAO.class))
+        .insert(
+            "code-" + FIRST_SIGN_IN_USER,
+            CLIENT,
+            FIRST_SIGN_IN_USER,
+            "challenge",
+            "S256",
+            "https://client.example/callback",
+            "[\"openid\"]",
+            LATER);
+    McpGrantTransaction.resolve(
+            OAuthDAOs::mcpPendingAuthRequestDAO,
+            jdbi.onDemand(OAuthDAOs.McpPendingAuthRequestDAO.class))
+        .delete("signin-" + FIRST_SIGN_IN_USER);
+  }
+
+  /** Lock waits in this scratch database only: other databases share the server. */
+  private static int countLockWaits(final Jdbi jdbi) {
+    final String query =
+        ScratchDatabase.dialect() == ConnectionType.MYSQL
+            ? "SELECT COUNT(*) FROM information_schema.innodb_trx t"
+                + " JOIN information_schema.processlist p ON p.id = t.trx_mysql_thread_id"
+                + " WHERE t.trx_state = 'LOCK WAIT' AND p.db = DATABASE()"
+            : "SELECT COUNT(*) FROM pg_stat_activity"
+                + " WHERE datname = current_database() AND wait_event_type = 'Lock'";
+    return jdbi.withHandle(handle -> handle.createQuery(query).mapTo(Integer.class).one());
+  }
+
+  /**
+   * Ending one user's grant on one client ends it under every stored spelling of the name, codes
+   * and waiting consents included, and leaves that user's grant on another client and other users'
+   * grants on this one.
+   */
+  private void assertUserClientRevocation(final Jdbi jdbi) {
+    final OAuthDAOs.OAuthAccessTokenDAO access = jdbi.onDemand(OAuthDAOs.OAuthAccessTokenDAO.class);
+    final OAuthDAOs.OAuthRefreshTokenDAO refresh =
+        jdbi.onDemand(OAuthDAOs.OAuthRefreshTokenDAO.class);
+    final McpGrantTransaction transaction =
+        new McpGrantTransaction(() -> jdbi.onDemand(CollectionDAO.class));
+    jdbi.useHandle(
+        handle -> handle.execute("INSERT INTO oauth_clients (client_id) VALUES (?)", OTHER_CLIENT));
+    seedGrant(jdbi, CLIENT_USER_AS_STORED);
+    access.insert("access-lower-" + CLIENT_USER, "encrypted", CLIENT, CLIENT_USER, "[]", LATER);
+    refresh.insert("refresh-lower-" + CLIENT_USER, "encrypted", CLIENT, CLIENT_USER, "[]", LATER);
+    access.insert("access-on-other-client", "encrypted", OTHER_CLIENT, CLIENT_USER, "[]", LATER);
+    refresh.insert("refresh-on-other-client", "encrypted", OTHER_CLIENT, CLIENT_USER, "[]", LATER);
+    seedGrant(jdbi, BYSTANDER);
+
+    transaction.revokeUserOnClient(CLIENT_USER, CLIENT);
+
+    assertGrantEnded(jdbi, CLIENT_USER_AS_STORED);
+    assertNull(access.findByTokenHash("access-lower-" + CLIENT_USER));
+    assertTrue(refresh.findByTokenHash("refresh-lower-" + CLIENT_USER).revoked());
+    assertNotNull(access.findByTokenHash("access-on-other-client"));
+    assertFalse(refresh.findByTokenHash("refresh-on-other-client").revoked());
+    assertGrantKept(jdbi, BYSTANDER);
+    assertThrows(
+        IllegalStateException.class, () -> transaction.revokeUserOnClient(CLIENT_USER, "missing"));
+    jdbi.onDemand(OAuthDAOs.OAuthClientDAO.class).deleteWithGrants(OTHER_CLIENT);
+  }
+
   private void assertClientRemoval(Jdbi jdbi) {
     OAuthDAOs.OAuthClientDAO clients = jdbi.onDemand(OAuthDAOs.OAuthClientDAO.class);
     clients.insert("unrelated", null, "Unaffected", "[]", "[]", "none", "[]");
     assertEquals(2, clients.listClients("", 100).size());
+    assertEquals(2, clients.countClients());
     assertEquals("unrelated", clients.listClients(CLIENT, 100).getFirst().getClientId());
     assertTrue(clients.listClients("", 100).getFirst().getIssuedAt() > 0);
     assertEquals(1, clients.deleteWithGrants(CLIENT));

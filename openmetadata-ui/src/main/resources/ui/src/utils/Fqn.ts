@@ -21,6 +21,12 @@ import i18n from './i18next/LocalUtil';
 export default class Fqn {
   // Equivalent of Java's FullyQualifiedName#split
   static split(fqn: string) {
+    // Callers pass '' while the entity is still loading; the grammar has no
+    // empty FQN, so parsing it only logs a syntax error and yields no parts.
+    if (!fqn) {
+      return [];
+    }
+
     const chars = new antlr4.InputStream(fqn);
     const lexer = new FqnLexer(chars);
     const tokens = new antlr4.CommonTokenStream(lexer);

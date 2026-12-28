@@ -86,7 +86,7 @@ export const LearningResourceForm: React.FC<LearningResourceFormProps> = ({
   const drawerTitleId = useId();
 
   const drawerTitle = (
-    <div className="drawer-title-container">
+    <div className="drawer-title-container tw:flex tw:w-full tw:items-center tw:justify-between">
       <Typography className="drawer-title">
         {resource ? t('label.edit-resource') : t('label.add-resource')}
       </Typography>
@@ -101,7 +101,7 @@ export const LearningResourceForm: React.FC<LearningResourceFormProps> = ({
   );
 
   const drawerFooter = (
-    <div className="drawer-footer">
+    <div className="drawer-footer tw:flex tw:justify-end tw:gap-3">
       <Button color="secondary" data-testid="cancel-resource" onClick={onClose}>
         {t('label.cancel')}
       </Button>

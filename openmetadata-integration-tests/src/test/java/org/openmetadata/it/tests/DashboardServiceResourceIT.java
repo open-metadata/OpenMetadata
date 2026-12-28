@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.URI;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
@@ -22,8 +23,10 @@ import org.openmetadata.schema.services.connections.dashboard.MetabaseConnection
 import org.openmetadata.schema.services.connections.dashboard.SupersetConnection;
 import org.openmetadata.schema.type.DashboardConnection;
 import org.openmetadata.schema.type.EntityHistory;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
+import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
 
 /**
  * Integration tests for DashboardService entity operations.
@@ -222,6 +225,29 @@ public class DashboardServiceResourceIT
     DashboardService service = createEntity(request);
     assertNotNull(service);
     assertEquals(DashboardServiceType.Superset, service.getServiceType());
+  }
+
+  /** The edit-connection form reads a stored Superset password as the mask the server returns. */
+  @Test
+  void get_supersetServicePassword_isMasked(TestNamespace ns) {
+    SupersetConnection conn =
+        new SupersetConnection()
+            .withHostPort(URI.create("http://localhost:8088"))
+            .withConnection(
+                Map.of("provider", "db", "username", "admin", "password", "superset-secret"));
+    DashboardService service =
+        createEntity(
+            new CreateDashboardService()
+                .withName(ns.prefix("superset_masked"))
+                .withServiceType(DashboardServiceType.Superset)
+                .withConnection(new DashboardConnection().withConfig(conn)));
+
+    DashboardService fetched =
+        SdkClients.adminClient().dashboardServices().getByName(service.getFullyQualifiedName());
+
+    assertEquals(
+        PasswordEntityMasker.PASSWORD_MASK,
+        JsonUtils.valueToTree(fetched).at("/connection/config/connection/password").asText());
   }
 
   @Test

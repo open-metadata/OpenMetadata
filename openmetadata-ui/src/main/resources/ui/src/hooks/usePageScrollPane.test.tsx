@@ -59,7 +59,7 @@ const mountInScrollContainer = (withBar = true, scrollHeight?: number) => {
     get: () =>
       scrollHeight ??
       280 +
-        parseFloat(
+        Number.parseFloat(
           container.querySelector<HTMLElement>('[data-testid="pane"]')?.style
             .height || '0'
         ),
@@ -72,7 +72,7 @@ const mountInScrollContainer = (withBar = true, scrollHeight?: number) => {
 
       return {
         top,
-        bottom: top + (parseFloat(this.style.height) || 0),
+        bottom: top + (Number.parseFloat(this.style.height) || 0),
       } as DOMRect;
     });
 

@@ -1,11 +1,15 @@
 package org.openmetadata.service.apps.bundles.searchIndex;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -22,6 +26,51 @@ class DistributedReindexFinalizerTest {
 
   private static final RatioPromotionPolicy DEFAULT_POLICY =
       RatioPromotionPolicy.withDefaultThreshold();
+
+  @Test
+  void entitiesThatCouldNotBePromotedAreNamedAndEveryAttemptIsReported() {
+    RecreateIndexHandler indexPromotionHandler = mock(RecreateIndexHandler.class);
+    when(indexPromotionHandler.finalizeReindex(any(), anyBoolean()))
+        .thenAnswer(
+            invocation ->
+                !Entity.CONTAINER.equals(
+                    ((EntityReindexContext) invocation.getArgument(0)).getEntityType()));
+    List<String> finalized = new ArrayList<>();
+
+    DistributedReindexFinalizer finalizer =
+        new DistributedReindexFinalizer(
+            indexPromotionHandler,
+            stagedContext(Entity.CONTAINER, Entity.PIPELINE),
+            DEFAULT_POLICY,
+            finalized::add);
+    boolean allPromoted = finalizer.finalizeRemainingEntities(Set.of(), Map.of(), true);
+
+    assertFalse(allPromoted);
+    assertEquals(Set.of(Entity.CONTAINER), finalizer.unpromotedEntities());
+    assertEquals(2, finalized.size());
+    assertEquals(Set.of(Entity.CONTAINER, Entity.PIPELINE), Set.copyOf(finalized));
+  }
+
+  /**
+   * The finalizer is the last attempt a staged index gets, so each one, the column index included,
+   * is reported once it is done with and live writes can stop reaching it.
+   */
+  @Test
+  void theColumnIndexIsReportedWithTheTableOnceFinalized() {
+    RecreateIndexHandler indexPromotionHandler = mock(RecreateIndexHandler.class);
+    when(indexPromotionHandler.finalizeReindex(any(), anyBoolean())).thenReturn(true);
+    List<String> finalized = new ArrayList<>();
+
+    new DistributedReindexFinalizer(
+            indexPromotionHandler,
+            stagedContext(Entity.TABLE, Entity.TABLE_COLUMN),
+            DEFAULT_POLICY,
+            finalized::add)
+        .finalizeRemainingEntities(Set.of(), Map.of(Entity.TABLE, successfulStats()), true);
+
+    assertEquals(2, finalized.size());
+    assertEquals(Set.of(Entity.TABLE, Entity.TABLE_COLUMN), Set.copyOf(finalized));
+  }
 
   @Test
   void finalizeRemainingEntitiesPromotesColumnOnceWhenTableAndColumnRemain() {

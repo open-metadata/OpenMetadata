@@ -13,8 +13,10 @@
 Test Workflow pydantic parsing
 """
 
+from copy import deepcopy
 from unittest import TestCase
 
+import pytest
 from pydantic import ValidationError
 
 from metadata.generated.schema.entity.automations.workflow import (
@@ -62,6 +64,7 @@ from metadata.generated.schema.metadataIngestion.pipelineServiceMetadataPipeline
     PipelineServiceMetadataPipeline,
 )
 from metadata.ingestion.api.parser import (
+    InvalidWorkflowException,
     ParsingConfigurationError,
     get_connection_class,
     get_service_type,
@@ -234,6 +237,8 @@ class TestWorkflowParse(TestCase):
             "We encountered an error parsing the configuration of your MssqlConnection.\nYou might need to review your config based on the original cause of this failure:\n\t - Extra parameter 'random'",
             str(err.exception),
         )
+        # An extra field is reported once, not again as an invalid value
+        self.assertNotIn("Invalid parameter value for 'random'", str(err.exception))
 
     def test_parsing_ko_mssql_source_config(self):
         """
@@ -929,3 +934,259 @@ class TestWorkflowParse(TestCase):
             "We encountered an error parsing the configuration of your DbtPipeline.\nYou might need to review your config based on the original cause of this failure:\n\t - Extra parameter 'extraParameter'",
             str(err.exception),
         )
+
+
+def test_auto_classification_rejects_spacy_model_when_language_is_any():
+    """
+    Test AutoClassification YAML/dict configs reject spacyModel with classificationLanguage='any'
+    """
+    from metadata.generated.schema.metadataIngestion.databaseServiceAutoClassificationPipeline import (
+        DatabaseServiceAutoClassificationPipeline,
+    )
+    from metadata.generated.schema.metadataIngestion.messagingServiceAutoClassificationPipeline import (
+        MessagingServiceAutoClassificationPipeline,
+    )
+    from metadata.generated.schema.metadataIngestion.storageServiceAutoClassificationPipeline import (
+        StorageServiceAutoClassificationPipeline,
+    )
+
+    base_workflow = {
+        "source": {
+            "type": "mysql",
+            "serviceName": "svc",
+            "sourceConfig": {
+                "config": {
+                    "type": "AutoClassification",
+                    "classificationLanguage": "any",
+                }
+            },
+        },
+        "sink": {"type": "metadata-rest", "config": {}},
+        "workflowConfig": {
+            "openMetadataServerConfig": {
+                "hostPort": "http://localhost:8585/api",
+                "authProvider": "openmetadata",
+                "securityConfig": {"jwtToken": "jwt_token"},
+            }
+        },
+    }
+
+    expected_classes = {
+        "mysql": DatabaseServiceAutoClassificationPipeline,
+        "S3": StorageServiceAutoClassificationPipeline,
+        "Kafka": MessagingServiceAutoClassificationPipeline,
+    }
+    for source_type, expected_cls in expected_classes.items():
+        for bad_language in ("any", "ANY", " any "):
+            for bad_model in ("en_core_web_trf", "", "   "):
+                invalid_workflow = deepcopy(base_workflow)
+                invalid_workflow["source"]["type"] = source_type
+                invalid_workflow["source"]["sourceConfig"]["config"]["classificationLanguage"] = bad_language
+                invalid_workflow["source"]["sourceConfig"]["config"]["spacyModel"] = bad_model
+                with pytest.raises(ParsingConfigurationError) as err:
+                    parse_workflow_config_gracefully(invalid_workflow)
+                assert "spacyModel" in str(err.value)
+
+        for valid_model in (None, ...):
+            valid_workflow = deepcopy(base_workflow)
+            valid_workflow["source"]["type"] = source_type
+            if valid_model is None:
+                valid_workflow["source"]["sourceConfig"]["config"]["spacyModel"] = None
+            parsed = parse_workflow_config_gracefully(valid_workflow)
+            assert isinstance(parsed.source.sourceConfig.config, expected_cls)
+
+    base_pipeline = {
+        "id": "08868b3e-cd02-4257-a545-9080856371a0",
+        "name": "auto_classify_pipeline",
+        "pipelineType": "autoClassification",
+        "sourceConfig": {
+            "config": {
+                "type": "AutoClassification",
+                "classificationLanguage": "any",
+                "spacyModel": "en_core_web_trf",
+            }
+        },
+        "airflowConfig": {},
+    }
+    for bad_model in ("en_core_web_trf", ""):
+        invalid_pipeline = deepcopy(base_pipeline)
+        invalid_pipeline["sourceConfig"]["config"]["spacyModel"] = bad_model
+        with pytest.raises(ParsingConfigurationError) as err:
+            parse_ingestion_pipeline_config_gracefully(invalid_pipeline)
+        assert "spacyModel" in str(err.value)
+
+    for valid_model in (None, ...):
+        valid_pipeline = deepcopy(base_pipeline)
+        if valid_model is None:
+            valid_pipeline["sourceConfig"]["config"]["spacyModel"] = None
+        else:
+            del valid_pipeline["sourceConfig"]["config"]["spacyModel"]
+        assert isinstance(
+            parse_ingestion_pipeline_config_gracefully(valid_pipeline),
+            IngestionPipeline,
+        )
+
+
+# Configs that fail the full model while every narrower check passes used to end in a bare
+# "Uncaught error when parsing ..." with no cause; configs missing the section those checks
+# read crashed with a KeyError or AttributeError. Both must now name the field that failed.
+
+_WORKFLOW = {
+    "source": {
+        "type": "mysql",
+        "serviceName": "local_mysql",
+        "serviceConnection": {
+            "config": {
+                "type": "Mysql",
+                "username": "openmetadata_user",
+                "authType": {"password": "openmetadata_password"},
+                "hostPort": "localhost:3306",
+            }
+        },
+        "sourceConfig": {"config": {"type": "DatabaseMetadata"}},
+    },
+    "sink": {"type": "metadata-rest", "config": {}},
+    "workflowConfig": {
+        "openMetadataServerConfig": {
+            "hostPort": "http://localhost:8585/api",
+            "authProvider": "openmetadata",
+            "securityConfig": {"jwtToken": "token"},
+        }
+    },
+}
+
+_INGESTION_PIPELINE = {
+    "id": "08868b3e-cd02-4257-a545-9080856371a0",
+    "name": "mysql_metadata",
+    "pipelineType": "metadata",
+    "sourceConfig": {"config": {"type": "DatabaseMetadata"}},
+    "airflowConfig": {"scheduleInterval": "0 * * * *"},
+}
+
+_AUTOMATION_WORKFLOW = {
+    "id": "8b735b2c-194e-41a4-b383-96253f936293",
+    "name": "test-connection-Mysql",
+    "workflowType": "TEST_CONNECTION",
+    "request": {
+        "connection": {
+            "config": {
+                "type": "Mysql",
+                "username": "openmetadata_user",
+                "authType": {"password": "openmetadata_password"},
+                "hostPort": "localhost:3306",
+            }
+        },
+        "serviceType": "Database",
+        "connectionType": "Mysql",
+    },
+}
+
+
+def _mutated(base: dict, mutate) -> dict:
+    config = deepcopy(base)
+    mutate(config)
+    return config
+
+
+@pytest.mark.parametrize(
+    ("mutate", "expected"),
+    [
+        (lambda c: c["sink"].update(typo=1), "Extra parameter in ('sink', 'typo')"),
+        (
+            lambda c: c.update(processor={"type": "orm-profiler", "config": {}, "typo": 1}),
+            "Extra parameter in ('processor', 'typo')",
+        ),
+        (lambda c: c.update(sinkk={}), "Extra parameter 'sinkk'"),
+    ],
+    ids=["sink", "processor", "top_level_key"],
+)
+def test_workflow_error_outside_scoped_checks_names_the_field(mutate, expected):
+    with pytest.raises(ParsingConfigurationError) as err:
+        parse_workflow_config_gracefully(_mutated(_WORKFLOW, mutate))
+
+    assert "configuration of your workflow" in str(err.value)
+    assert expected in str(err.value)
+    assert isinstance(err.value.__cause__, ValidationError)
+
+
+@pytest.mark.parametrize(
+    ("mutate", "expected"),
+    [
+        (lambda c: c.update(bogus=1), "Extra parameter 'bogus'"),
+        (lambda c: c.pop("name"), "Missing parameter 'name'"),
+        (lambda c: c.update(pipelineType="unknown"), "Invalid parameter value for 'pipelineType'"),
+        (lambda c: c.pop("sourceConfig"), "Missing parameter 'sourceConfig'"),
+        (lambda c: c["sourceConfig"].update(config="not-a-dict"), "('sourceConfig', 'config'"),
+    ],
+    ids=["extra_key", "missing_name", "invalid_pipeline_type", "missing_source_config", "source_config_not_a_dict"],
+)
+def test_ingestion_pipeline_error_outside_source_config_names_the_field(mutate, expected):
+    with pytest.raises(ParsingConfigurationError) as err:
+        parse_ingestion_pipeline_config_gracefully(_mutated(_INGESTION_PIPELINE, mutate))
+
+    assert "configuration of your Ingestion Pipeline" in str(err.value)
+    assert expected in str(err.value)
+    assert isinstance(err.value.__cause__, ValidationError)
+
+
+@pytest.mark.parametrize(
+    ("mutate", "expected"),
+    [
+        (lambda c: c.pop("name"), "Missing parameter 'name'"),
+        (lambda c: c.update(workflowType="unknown"), "Invalid parameter value for 'workflowType'"),
+        (lambda c: c.pop("request"), "Missing parameter 'request'"),
+        (lambda c: c["request"]["connection"].update(config="not-a-dict"), "'connection'"),
+    ],
+    ids=["missing_name", "invalid_workflow_type", "missing_request", "connection_config_not_a_dict"],
+)
+def test_automation_workflow_error_outside_connection_names_the_field(mutate, expected):
+    with pytest.raises(ParsingConfigurationError) as err:
+        parse_automation_workflow_gracefully(_mutated(_AUTOMATION_WORKFLOW, mutate))
+
+    assert "configuration of your Automation Workflow" in str(err.value)
+    assert expected in str(err.value)
+    assert isinstance(err.value.__cause__, ValidationError)
+
+
+def test_valid_configs_still_parse():
+    assert parse_workflow_config_gracefully(deepcopy(_WORKFLOW)).source.serviceName == "local_mysql"
+    assert parse_ingestion_pipeline_config_gracefully(deepcopy(_INGESTION_PIPELINE)).name.root == "mysql_metadata"
+    assert parse_automation_workflow_gracefully(deepcopy(_AUTOMATION_WORKFLOW)).name.root == "test-connection-Mysql"
+
+
+def test_scoped_errors_keep_their_shape():
+    """The narrower checks still raise what they raised before the fall-through was fixed"""
+    bad_source_config = _mutated(_INGESTION_PIPELINE, lambda c: c["sourceConfig"]["config"].update(bogus=1))
+    with pytest.raises(ValidationError, match="DatabaseServiceMetadataPipeline"):
+        parse_ingestion_pipeline_config_gracefully(bad_source_config)
+
+    # A missing name fails the full model, so the untyped sourceConfig is checked on its own
+    untyped_source_config = deepcopy(_INGESTION_PIPELINE)
+    del untyped_source_config["name"]
+    del untyped_source_config["sourceConfig"]["config"]["type"]
+    with pytest.raises(InvalidWorkflowException, match="Missing type in the sourceConfig config"):
+        parse_ingestion_pipeline_config_gracefully(untyped_source_config)
+
+    bad_connection = _mutated(_AUTOMATION_WORKFLOW, lambda c: c["request"]["connection"]["config"].update(bogus=1))
+    with pytest.raises(ValidationError, match="MysqlConnection"):
+        parse_automation_workflow_gracefully(bad_connection)
+
+    untyped_connection = deepcopy(_AUTOMATION_WORKFLOW)
+    del untyped_connection["name"]
+    del untyped_connection["request"]["connection"]["config"]["type"]
+    with pytest.raises(InvalidWorkflowException, match="Missing type in the connection config"):
+        parse_automation_workflow_gracefully(untyped_connection)
+
+
+def test_automation_workflow_missing_inner_connection_names_the_field():
+    """A connector with an inner connection used to crash with a KeyError when that connection was missing"""
+    config = deepcopy(_AUTOMATION_WORKFLOW)
+    del config["name"]
+    config["request"]["connection"]["config"] = {"type": "Airflow", "hostPort": "https://localhost:8080"}
+    config["request"]["connectionType"] = "Airflow"
+    config["request"]["serviceType"] = "Pipeline"
+
+    with pytest.raises(ValidationError, match="AirflowConnection") as err:
+        parse_automation_workflow_gracefully(config)
+
+    assert [(error["loc"], error["type"]) for error in err.value.errors()] == [(("connection",), "missing")]

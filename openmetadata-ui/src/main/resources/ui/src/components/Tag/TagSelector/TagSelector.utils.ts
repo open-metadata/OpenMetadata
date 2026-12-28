@@ -27,6 +27,7 @@ export interface RawTagResult {
 interface RawTagData {
   displayName?: string;
   name?: string;
+  classification?: { name?: string; displayName?: string };
   style?: { color?: string; iconURL?: string };
 }
 
@@ -37,6 +38,14 @@ export const getTagDisplayLabel = (result: RawTagResult): string => {
   const data = getRawTagData(result.data);
 
   return data.displayName || data.name || result.label;
+};
+
+export const getTagClassificationLabel = (
+  result: RawTagResult
+): string | undefined => {
+  const classification = getRawTagData(result.data).classification;
+
+  return classification?.displayName || classification?.name || undefined;
 };
 
 export const getTagStyle = (

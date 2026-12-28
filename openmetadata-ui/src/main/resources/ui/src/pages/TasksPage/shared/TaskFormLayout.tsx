@@ -85,8 +85,10 @@ const TaskFormLayout = <T extends FieldValues>({
             <Card.Header
               title={t('label.task-entity', { entity: t('label.details') })}
             />
-            <Card.Content className="tw:flex tw:flex-col tw:gap-6">
-              {children}
+            <Card.Content>
+              <Box direction="col" gap={6}>
+                {children}
+              </Box>
             </Card.Content>
             <Card.Footer>
               <Box data-testid="cta-buttons" gap={3} justify="end">

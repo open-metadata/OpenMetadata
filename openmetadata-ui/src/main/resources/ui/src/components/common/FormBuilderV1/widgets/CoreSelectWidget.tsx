@@ -58,7 +58,7 @@ const CoreSelectWidget = ({
 
   return (
     <Select
-      {...getWidgetAriaProps({ label, schema })}
+      {...getWidgetAriaProps({ hideLabel, label, schema })}
       className="core-select-widget"
       data-testid={id ? `select-widget-${id}` : undefined}
       fontSize="sm"

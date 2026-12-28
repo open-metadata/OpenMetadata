@@ -37,6 +37,7 @@ public class CsvAsyncJobArgs {
   private SearchExportArgs searchExport;
   // Present when the job exports a lineage graph.
   private LineageExportArgs lineageExport;
+  private ColumnImpactExportArgs columnImpactExport;
   // Present when the job exports audit log events as JSON.
   private AuditExportArgs auditExport;
   // Present when a test case export is narrowed by list filters or paginated.
@@ -86,6 +87,23 @@ public class CsvAsyncJobArgs {
     private String includeSourceFields;
     // The bot that asked on the user's behalf, if any: policies that only hold for impersonated
     // requests must still hold for the export, which runs after the request is gone.
+    private String impersonatedBy;
+  }
+
+  /** Filters for a column-only, single-direction lineage export. */
+  @Getter
+  @Setter
+  @NoArgsConstructor
+  @Accessors(chain = true)
+  public static class ColumnImpactExportArgs {
+    private String fqn;
+    private String entityType;
+    private LineageDirection direction;
+    private int depth;
+    private String queryFilter;
+    private String columnFilter;
+    private Long startTime;
+    private Long endTime;
     private String impersonatedBy;
   }
 

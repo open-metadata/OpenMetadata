@@ -170,6 +170,7 @@ export const SERVICE_TYPES_ENUM = {
 };
 
 export const BETA_SERVICES = [
+  SearchServiceType.Solr,
   PipelineServiceType.Ssis,
   DatabaseServiceType.Ssas,
   DatabaseServiceType.Epic,
@@ -179,11 +180,13 @@ export const BETA_SERVICES = [
   DatabaseServiceType.ServiceNow,
   DatabaseServiceType.Dremio,
   MetadataServiceType.Collibra,
+  MetadataServiceType.Purview,
   PipelineServiceType.Mulesoft,
   DatabaseServiceType.BurstIQ,
   DatabaseServiceType.StarRocks,
   DriveServiceType.SFTP,
   DriveServiceType.GoogleDrive,
+  DriveServiceType.SharePoint,
   DatabaseServiceType.Informix,
   DatabaseServiceType.MicrosoftAccess,
   DatabaseServiceType.QuestDB,
@@ -195,6 +198,7 @@ export const BETA_SERVICES = [
   PipelineServiceType.SapBw4HanaPipeline,
   PipelineServiceType.Prefect,
   PipelineServiceType.TableauPipeline,
+  PipelineServiceType.Lobster,
   DatabaseServiceType.Iomete,
   DatabaseServiceType.Clickzetta,
   DatabaseServiceType.Databend,
@@ -245,6 +249,7 @@ export const ADVANCED_PROPERTIES = [
   'maxClockSkew',
   'tokenValidity',
   'maxAge',
+  'assetMappings',
 ];
 
 export const CONNECTION_AUTH_TYPE_PROPERTY = 'authType';
@@ -356,6 +361,7 @@ export const SERVICE_TYPE_WITH_DISPLAY_NAME = new Map<string, string>([
   [PipelineServiceType.KafkaConnect, 'Kafka Connect'],
   [DatabaseServiceType.SapERP, 'SAP ERP'],
   [DatabaseServiceType.SapHana, 'SAP HANA'],
+  [DatabaseServiceType.SapS4HanaApplication, 'SAP S/4HANA Application'],
   [DatabaseServiceType.UnityCatalog, 'Unity Catalog'],
   [PipelineServiceType.DataFactory, 'Data Factory'],
   [PipelineServiceType.DBTCloud, 'DBT Cloud'],

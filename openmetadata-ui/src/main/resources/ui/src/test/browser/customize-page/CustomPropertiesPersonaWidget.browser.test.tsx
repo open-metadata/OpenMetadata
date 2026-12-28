@@ -13,7 +13,7 @@
 
 /**
  * A persona's Table page layout in the customize editor: a Custom Properties
- * widget added to a new tab, its cards sized and reordered in place, and the
+ * widget added to a new tab with its own title, its cards sized and reordered in place, and the
  * Custom Properties tab's cards resized. Each arrangement survives a save and
  * reopening the editor, and a style round trip in the widget's settings.
  */
@@ -34,6 +34,7 @@ import {
 const FIRST = customProperty('string', 'cpWidgetFirst');
 const SECOND = customProperty('integer', 'cpWidgetSecond');
 const TAB = 'CP Widgets';
+const WIDGET_TITLE = 'Key Personnel';
 
 const tabCard = () => page.getByTestId('customize-tab-card');
 const sizeTab = (name: string, label: 'Small' | 'Large') =>
@@ -122,6 +123,10 @@ describe('Custom Properties persona widget', suiteTimeout(180_000), () => {
       .toBeDisabled();
 
     await userEvent.click(dialog.getByTestId('widget-style-fullWidth'));
+    await userEvent.fill(
+      dialog.getByTestId('custom-properties-widget-title'),
+      WIDGET_TITLE
+    );
 
     await expect
       .element(dialog.getByTestId('picker-tab-selected'))
@@ -154,14 +159,14 @@ describe('Custom Properties persona widget', suiteTimeout(180_000), () => {
 
     await expect
       .element(dialog.getByTestId('add-widget-summary'))
-      .toHaveTextContent('2 properties · Full width');
+      .toHaveTextContent('2 properties · Full property');
 
     await userEvent.click(dialog.getByTestId('add-widget-button'));
 
     await expect.element(dialog).not.toBeInTheDocument();
     await expect
       .element(page.getByTestId('custom-properties-widget-style'))
-      .toHaveTextContent('Full width');
+      .toHaveTextContent('Full property');
 
     await userEvent.click(sizeTab(FIRST.name, 'Small'));
 
@@ -180,6 +185,8 @@ describe('Custom Properties persona widget', suiteTimeout(180_000), () => {
     await saveLayout('created');
     screen = await reopenEditor(screen);
     await editTabWidgets(TAB);
+
+    await expect.element(page.getByText(WIDGET_TITLE)).toBeVisible();
 
     await expectSelected(sizeTab(FIRST.name, 'Small'));
     await expectSelected(sizeTab(SECOND.name, 'Large'));

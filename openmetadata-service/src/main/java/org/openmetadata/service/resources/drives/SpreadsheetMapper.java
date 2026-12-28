@@ -20,7 +20,8 @@ public class SpreadsheetMapper implements EntityMapper<Spreadsheet, CreateSpread
             .withFileVersion(create.getFileVersion())
             .withSourceUrl(create.getSourceUrl())
             .withCreatedTime(create.getCreatedTime())
-            .withModifiedTime(create.getModifiedTime());
+            .withModifiedTime(create.getModifiedTime())
+            .withSourceHash(create.getSourceHash());
 
     // Set directory from parent if provided
     if (create.getParent() != null) {

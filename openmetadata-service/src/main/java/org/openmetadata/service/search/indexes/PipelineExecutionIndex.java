@@ -11,6 +11,7 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.ParseTags;
+import org.openmetadata.service.util.PipelineStatusUtils;
 
 public record PipelineExecutionIndex(Pipeline pipeline, PipelineStatus pipelineStatus)
     implements SearchIndex {
@@ -40,14 +41,15 @@ public record PipelineExecutionIndex(Pipeline pipeline, PipelineStatus pipelineS
     }
     executionDoc.put("serviceType", pipeline.getServiceType().value());
 
+    long startTime = PipelineStatusUtils.runStartTime(pipelineStatus);
     executionDoc.put("executionId", pipelineStatus.getExecutionId());
     executionDoc.put("timestamp", pipelineStatus.getTimestamp());
+    executionDoc.put("startTime", startTime);
     executionDoc.put("executionStatus", pipelineStatus.getExecutionStatus().value());
 
     if (pipelineStatus.getEndTime() != null) {
       executionDoc.put("endTime", pipelineStatus.getEndTime());
-      Long runtime = pipelineStatus.getEndTime() - pipelineStatus.getTimestamp();
-      executionDoc.put("runtime", runtime);
+      executionDoc.put("runtime", pipelineStatus.getEndTime() - startTime);
     }
 
     if (pipelineStatus.getVersion() != null) {

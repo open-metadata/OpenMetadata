@@ -178,6 +178,7 @@ export const rawSearchQuery = <
         fetch_source: fetchSource,
         include_source_fields: req.fetchSource ? req.includeFields : undefined,
         exclude_source_fields: req.excludeSourceFields,
+        include_aggregations: req.includeAggregations,
       },
       paramsSerializer: {
         indexes: null,

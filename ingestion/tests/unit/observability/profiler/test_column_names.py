@@ -11,6 +11,7 @@
 
 """Column names exposed by profiling and data quality retain database identity."""
 
+import csv
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
@@ -28,6 +29,7 @@ from metadata.data_quality.validations.table.sqlalchemy.tableColumnToMatchSet im
 from metadata.generated.schema.entity.data.table import TableType
 from metadata.generated.schema.tests.basic import TestCaseStatus
 from metadata.generated.schema.tests.testCase import TestCase
+from metadata.ingestion.source.database.informix.dialect import InformixDialect
 from metadata.profiler.metrics.core import add_props
 from metadata.profiler.metrics.static.column_names import ColumnNames
 from metadata.profiler.orm.functions.table_metric_computer import (
@@ -68,6 +70,29 @@ def test_column_names_metric_preserves_source_names(runner):
     metric = add_props(table=runner.table)(ColumnNames)()
     result = runner._session.execute(select(metric.fn())).scalar_one()
     assert result.split(",") == COLUMN_NAMES
+
+
+@pytest.mark.parametrize("names", [["a,b"], ["a", "b"], ['a"b', "c,d", "e\nf"]])
+def test_sql_column_names_round_trip(runner, names):
+    table = Table("source", MetaData(), *(Column(name, Integer) for name in names))
+    metric = add_props(table=table)(ColumnNames)()
+    result = runner._session.execute(select(metric.fn())).scalar_one()
+    assert next(csv.reader([result])) == names
+
+
+def test_informix_column_names_are_bound_parameters(runner):
+    names = ["id", "O'Reilly", "x\\'; --", "a\nb", "日本語"]
+    table = Table("source", MetaData(), *(Column(name, Integer) for name in names))
+    metric = add_props(table=table)(ColumnNames)()
+    runner.raw_dataset = table
+    computer = InformixTableMetricComputer(runner, [], None, None)
+    catalog_names, _ = computer._get_col_names_and_count()
+
+    for expression in (metric.fn(), catalog_names):
+        compiled = select(expression).compile(dialect=InformixDialect(paramstyle="qmark"))
+        assert str(compiled) == 'SELECT CAST(? AS LVARCHAR(32739)) AS "columnNames"'
+        (value,) = compiled.params.values()
+        assert next(csv.reader([value])) == names
 
 
 @pytest.mark.parametrize("computer_class", [BaseTableMetricComputer, InformixTableMetricComputer])

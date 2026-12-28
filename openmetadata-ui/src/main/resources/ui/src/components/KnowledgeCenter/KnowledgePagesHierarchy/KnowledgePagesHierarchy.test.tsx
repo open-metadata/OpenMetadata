@@ -291,7 +291,7 @@ describe('KnowledgePagesHierarchy', () => {
     expect(screen.getAllByTestId('page-icon')).toHaveLength(3);
   });
 
-  it('renders a real focusable drag handle button (slot="drag") per row only when EditAll is granted', async () => {
+  it('renders an enabled drag handle (slot="drag") per row only when EditAll is granted', async () => {
     const { unmount } = await act(async () => {
       const result = render(
         <KnowledgePagesHierarchy
@@ -310,6 +310,7 @@ describe('KnowledgePagesHierarchy', () => {
     handles.forEach((handle) => {
       expect(handle).toHaveAttribute('slot', 'drag');
       expect(handle).not.toHaveAttribute('aria-hidden');
+      expect(handle).toBeEnabled();
     });
 
     unmount();
@@ -320,7 +321,16 @@ describe('KnowledgePagesHierarchy', () => {
       );
     });
 
-    expect(screen.queryAllByRole('button', { name: 'label.move' })).toEqual([]);
+    // React Aria needs a drag slot on every row, so readers get a disabled,
+    // hidden one they cannot start a drag from.
+    const readerHandles = screen.getAllByRole('button', { name: 'label.move' });
+
+    expect(readerHandles.length).toBeGreaterThan(0);
+
+    readerHandles.forEach((handle) => {
+      expect(handle).toBeDisabled();
+      expect(handle).toHaveClass('tw:hidden');
+    });
   });
 
   it('should render the total count from getListKnowledgePages, not the hierarchy paging', async () => {

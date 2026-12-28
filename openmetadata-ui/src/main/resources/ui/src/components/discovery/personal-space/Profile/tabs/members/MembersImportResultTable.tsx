@@ -72,6 +72,9 @@ const MembersImportResultTable: FC<MembersImportResultTableProps> = ({
     [parsed.headers]
   );
 
+  // react-aria needs one row header column; a result without a CSV has only `status`.
+  const rowHeaderColumn = dataColumns[0] ?? STATUS_KEY;
+
   if (isLoading) {
     return (
       <Typography className="tw:text-tertiary" size="text-sm">
@@ -89,10 +92,15 @@ const MembersImportResultTable: FC<MembersImportResultTableProps> = ({
       size="sm"
       variant="muted">
       <Table.Header>
-        <Table.Head id={STATUS_KEY} label={t('label.status')} />
+        <Table.Head
+          id={STATUS_KEY}
+          isRowHeader={rowHeaderColumn === STATUS_KEY}
+          label={t('label.status')}
+        />
         {dataColumns.map((header) => (
           <Table.Head
             id={header}
+            isRowHeader={header === rowHeaderColumn}
             key={header}
             label={header.replace(/\*$/, '')}
           />

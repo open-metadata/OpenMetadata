@@ -3,7 +3,7 @@
 - **Status:** Accepted for a scoped first implementation (2026-09-16, review 3). Code is
   reviewed separately.
 - **Revisions:** v1 2026-09-16 (initial) · v2 2026-09-29 (§2a: default grant through Data
-  Consumer, [OpenMetadata #34231](https://github.com/open-metadata/OpenMetadata/issues/34231)) · v3 2026-10-13 (MCP knowledge-graph tools, #34270; reconciled with current column projection) · v4 2026-10-21 (the test profile runs the published Fuseki image) · v5 2026-11-06 (the inspector and the federation guard share one query walker) · v6 2026-11-13 (§A4: MCP applies `X-Impersonate-User`)
+  Consumer, [OpenMetadata #34231](https://github.com/open-metadata/OpenMetadata/issues/34231)) · v3 2026-10-13 (MCP knowledge-graph tools, #34270; reconciled with current column projection) · v4 2026-10-21 (the test profile runs the published Fuseki image) · v5 2026-11-06 (the inspector and the federation guard share one query walker) · v6 2026-11-13 (§A4: MCP applies `X-Impersonate-User`) · v7 2026-12-27 (`SparqlQueryExecutionGuard` drops hardcoded concurrency caps; ADR:2026-12-27-sparql-execution-guard-enforces-deadlines-without-concurrency-caps)
 - **Deciders:** OpenMetadata maintainers
 - **Guard:** `AgentSparqlResourceIT`, `AgentSparqlServiceTest`, `AgentSparqlQueryValidatorTest`,
   `AgentSparqlQueryInspectorTest`, `AgentSparqlTransportTest`
@@ -15,12 +15,15 @@
   [OpenMetadata #33436](https://github.com/open-metadata/OpenMetadata/issues/33436)
   (one query walker for the inspector and the federation guard — see the 2026-11-06 amendment),
   [OpenMetadata #37764](https://github.com/open-metadata/OpenMetadata/issues/37764) (MCP applies
-  `X-Impersonate-User`, see the 2026-11-13 amendment).
+  `X-Impersonate-User`, see the 2026-11-13 amendment),
+  ADR:2026-12-27-sparql-execution-guard-enforces-deadlines-without-concurrency-caps
+  (`SparqlQueryExecutionGuard` drops hardcoded concurrency caps — see the 2026-12-27 amendment).
 - **Related:** ai-platform epic #224, ai-platform #1299, ai-platform PR #1310 (design, pinned at
   `0056ceb9`); OpenMetadata #33224 (asset-level RBAC — parallel work, explicitly **not** a
   prerequisite and **not** provided here).
 - **Baseline:** source rechecked on this branch 2026-09-16 (main tip; Java 21, Maven 3.9,
   Docker available). File/line references below are against that tree.
+- **See also:** ADR:2026-12-17-a-fuseki-without-the-policy-filter-is-reported-and-graph-reads-fail-closed (additional configuration error code).
 
 ## Context
 
@@ -290,6 +293,10 @@ itself fails closed to degraded when health cannot be read).
   Subquery/aggregate semantics are never rewritten to probe; unprovable shapes return
   `UNKNOWN`. Protective ceiling applies after OFFSET; explicit limits above the maximum
   are rejected.
+- **Amendment (2026-12-22).** A read whose access filter was not exact reports
+  `completeness.accessFilterExact: false`, and `UNKNOWN` when the server limit did not cut it, so
+  `UNKNOWN` is now produced:
+  ADR:2026-12-22-graph-reads-say-when-the-access-filter-may-hide-rows.
 - **Bounded response output:** the serialized response size is checked **before** any
   headers are committed, so overflow returns structured `RESULT_OUTPUT_LIMIT_EXCEEDED`
   rather than cut-off JSON or a committed 200; serialization memory is not bounded. The
@@ -384,7 +391,9 @@ Choices made while implementing that refine, but do not change, the decisions ab
   a SPARQL update, otherwise `QUERY_INVALID`.
 - **`UNKNOWN` completeness is not produced in v1.** The outer-result probe never rewrites
   subqueries, so every SELECT shape is provable as `COMPLETE` or `TRUNCATED`. The enum value stays
-  in the schema for future shapes.
+  in the schema for future shapes. (Amended 2026-12-22: it is now produced for an uncut read whose
+  access filter was not exact,
+  ADR:2026-12-22-graph-reads-say-when-the-access-filter-may-hide-rows.)
 - **Pre-resource errors.** `CatalogGenericExceptionMapper` delegates to `AgentSparqlTransport`
   only when the request path is `v1/rdf/sparql/agent`. Impersonation failures are raised as
   `ImpersonationDeniedException` (an `AuthorizationException`) and
@@ -641,6 +650,14 @@ call with a bot token and the header now runs as the target, by REST's rules
 (ADR:2026-10-26-impersonated-requests-never-reach-credentials-or-grant-privileges, v4), so the
 SPARQL tools authorize it on the target's policies, as the agent endpoint does. A bot calling
 without the header is still authorized on its own policies, as §A4 describes.
+
+## Amendment — 2026-12-27: SparqlQueryExecutionGuard drops hardcoded concurrency caps
+
+The 8 global / 2 per-principal concurrency limits noted in Context and §A3 are superseded by
+ADR:2026-12-27-sparql-execution-guard-enforces-deadlines-without-concurrency-caps.
+`SparqlQueryExecutionGuard` remains the shared 30 s runtime deadline and cancellation guard,
+`SparqlQueryLimits` query/row/output bounds remain unchanged, and `EXECUTION_CAPACITY_EXHAUSTED` /
+`QueryCapacityException` mappings stay in place for local ontology query capacity bounds.
 
 ## Review log
 

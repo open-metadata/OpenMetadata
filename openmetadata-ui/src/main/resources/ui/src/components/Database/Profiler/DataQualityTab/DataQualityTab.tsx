@@ -41,7 +41,6 @@ import { TEST_CASE_STATUS_LABELS } from '../../../../constants/profiler.constant
 import { SORT_ORDER } from '../../../../enums/common.enum';
 import { EntityTabs, EntityType } from '../../../../enums/entity.enum';
 import { ResourceEntity } from '../../../../enums/permissions.enum';
-import { ResourcePermission } from '../../../../generated/entity/policies/accessControl/resourcePermission';
 import { Operation } from '../../../../generated/entity/policies/policy';
 import {
   TestCase,
@@ -50,9 +49,8 @@ import {
 } from '../../../../generated/tests/testCase';
 import { TestCaseResolutionStatus } from '../../../../generated/tests/testCaseResolutionStatus';
 import { TestSuite } from '../../../../generated/tests/testSuite';
-import { permissionQueryKeys } from '../../../../hooks/useEntityPermissions/permissionQueryKeys';
+import { cacheInlinePermissions } from '../../../../hooks/useEntityPermissions/cacheInlinePermissions.utils';
 import { TestCasePageTabs } from '../../../../pages/IncidentManager/IncidentManager.interface';
-import { queryClient } from '../../../../queryClient';
 import { deleteEntity } from '../../../../rest/miscAPI';
 import {
   removeTestCaseFromTestSuite,
@@ -65,10 +63,7 @@ import { getEntityFQN } from '../../../../utils/FeedUtilsPure';
 import { getNameFromFQN } from '../../../../utils/FqnUtils';
 import observabilityRouterClassBase from '../../../../utils/ObservabilityRouterClassBase';
 import { getDerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
-import {
-  DEFAULT_ENTITY_PERMISSION,
-  getOperationPermissions,
-} from '../../../../utils/PermissionsUtils';
+import { DEFAULT_ENTITY_PERMISSION } from '../../../../utils/PermissionsUtils';
 import { getEntityDetailsPath } from '../../../../utils/RouterUtils';
 import { replacePlus } from '../../../../utils/StringUtils';
 import { showErrorToast, showSuccessToast } from '../../../../utils/ToastUtils';
@@ -506,29 +501,6 @@ const DataQualityTab: React.FC<DataQualityTabProps> = ({
   };
 
   /**
-   * Publish the inline permission under the same React Query key the per-entity
-   * fetch writes, so every other consumer of this test case (drawer, incident
-   * view, useEntityPermissions) reads it instead of re-requesting it.
-   */
-  const cacheInlinePermission = (
-    testCase: TestCase,
-    permission: ResourcePermission
-  ) => {
-    const operationPermissions = getOperationPermissions(permission);
-    if (testCase.fullyQualifiedName) {
-      queryClient.setQueryData(
-        permissionQueryKeys.entity(
-          ResourceEntity.TEST_CASE,
-          testCase.fullyQualifiedName
-        ),
-        operationPermissions
-      );
-    }
-
-    return operationPermissions;
-  };
-
-  /**
    * Row permissions come from the list response only. Deriving them
    * synchronously is what keeps this correct: there is no request to race, so
    * a slow page can never overwrite the permissions of the page that replaced
@@ -536,16 +508,16 @@ const DataQualityTab: React.FC<DataQualityTabProps> = ({
    * miss here means the row carries no id and genuinely has no permissions.
    */
   const applyInlinePermissions = () => {
-    const data = testCases.map((testCase) => {
-      const inline = testCase.id ? entityPermissions?.[testCase.id] : undefined;
-
-      return {
-        ...(inline
-          ? cacheInlinePermission(testCase, inline)
-          : DEFAULT_ENTITY_PERMISSION),
-        fullyQualifiedName: testCase.fullyQualifiedName,
-      };
-    });
+    const permissionsByFqn = cacheInlinePermissions(
+      ResourceEntity.TEST_CASE,
+      testCases,
+      entityPermissions
+    );
+    const data = testCases.map((testCase) => ({
+      ...(permissionsByFqn[testCase.fullyQualifiedName ?? ''] ??
+        DEFAULT_ENTITY_PERMISSION),
+      fullyQualifiedName: testCase.fullyQualifiedName,
+    }));
     setTestCasePermissions(data);
     setIsPermissionLoading(false);
   };

@@ -23,6 +23,7 @@ import org.openmetadata.service.rdf.SparqlQueryExecutionGuard.QueryCapacityExcep
 import org.openmetadata.service.rdf.SparqlQueryExecutionGuard.QueryTimeoutException;
 import org.openmetadata.service.rdf.SparqlQueryLimits.OutputLimitExceededException;
 import org.openmetadata.service.rdf.storage.JenaFusekiStorage;
+import org.openmetadata.service.rdf.storage.RdfPolicyFilterUnavailableException;
 import org.openmetadata.service.rdf.storage.RdfStorageCircuitOpenException;
 import org.openmetadata.service.security.AuthenticationException;
 import org.openmetadata.service.security.AuthorizationException;
@@ -63,6 +64,10 @@ public final class AgentSparqlFailures {
       case QueryTimeoutException timeout -> executionTimeout(timeout);
       case OutputLimitExceededException tooLarge -> new AgentSparqlException(
           AgentSparqlErrorCode.RESULT_OUTPUT_LIMIT_EXCEEDED, tooLarge.getMessage(), tooLarge);
+      case RdfPolicyFilterUnavailableException missingFilter -> new AgentSparqlException(
+          AgentSparqlErrorCode.POLICY_FILTER_UNAVAILABLE,
+          missingFilter.getMessage(),
+          missingFilter);
       case RdfStorageCircuitOpenException circuitOpen -> repositoryUnavailable(circuitOpen);
       case ServiceUnavailableException disabled -> repositoryUnavailable(disabled);
       case WebApplicationException request -> classifyRequestFailure(request);

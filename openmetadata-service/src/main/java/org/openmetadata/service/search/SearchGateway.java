@@ -27,6 +27,7 @@ import org.openmetadata.schema.search.SearchRequest;
 import org.openmetadata.schema.tests.DataQualityReport;
 import org.openmetadata.sdk.exception.SearchException;
 import org.openmetadata.service.dataInsight.DataInsightChartQuery;
+import org.openmetadata.service.search.security.ContextMemorySearchEvidence;
 import org.openmetadata.service.security.listaccess.AccessScope;
 
 /**
@@ -43,21 +44,27 @@ public final class SearchGateway {
   private final SearchEngine engine;
   private final ReadPolicyFactory policies;
   private final DisabledIndexGuard disabledIndexes;
+  private final ContextMemorySearchEvidence memoryEvidence;
   private final MeterRegistry meterRegistry;
 
   SearchGateway(
-      SearchEngine engine, ReadPolicyFactory policies, DisabledIndexGuard disabledIndexes) {
-    this(engine, policies, disabledIndexes, Metrics.globalRegistry);
+      SearchEngine engine,
+      ReadPolicyFactory policies,
+      DisabledIndexGuard disabledIndexes,
+      ContextMemorySearchEvidence memoryEvidence) {
+    this(engine, policies, disabledIndexes, memoryEvidence, Metrics.globalRegistry);
   }
 
   SearchGateway(
       SearchEngine engine,
       ReadPolicyFactory policies,
       DisabledIndexGuard disabledIndexes,
+      ContextMemorySearchEvidence memoryEvidence,
       MeterRegistry meterRegistry) {
     this.engine = Objects.requireNonNull(engine, "engine");
     this.policies = Objects.requireNonNull(policies, "policies");
     this.disabledIndexes = Objects.requireNonNull(disabledIndexes, "disabledIndexes");
+    this.memoryEvidence = Objects.requireNonNull(memoryEvidence, "memoryEvidence");
     this.meterRegistry = Objects.requireNonNull(meterRegistry, "meterRegistry");
   }
 
@@ -93,6 +100,12 @@ public final class SearchGateway {
     return execute(new ReadOperation.Search(request), scope);
   }
 
+  public Response search(
+      SearchRequest request, AccessScope scope, SearchAccessDecision searchAccessDecision)
+      throws IOException {
+    return execute(new ReadOperation.Search(request, searchAccessDecision), scope);
+  }
+
   public SearchResultListMapper searchForExport(SearchRequest request, AccessScope scope)
       throws IOException {
     return execute(new ReadOperation.SearchForExport(request), scope);
@@ -100,16 +113,16 @@ public final class SearchGateway {
 
   public Response previewSearch(
       SearchRequest request, SearchSettings searchSettings, AccessScope scope) throws IOException {
-    return execute(new ReadOperation.PreviewSearch(request, searchSettings), scope);
+    return executeForHits(new ReadOperation.PreviewSearch(request, searchSettings), scope);
   }
 
   public Response searchBySourceUrl(String sourceUrl, AccessScope scope) throws IOException {
-    return execute(new ReadOperation.SourceUrlLookup(sourceUrl), scope);
+    return executeForHits(new ReadOperation.SourceUrlLookup(sourceUrl), scope);
   }
 
   public Response searchByField(ReadOperation.FieldLookup lookup, AccessScope scope)
       throws IOException {
-    return execute(lookup, scope);
+    return executeForHits(lookup, scope);
   }
 
   public Response searchByField(
@@ -133,7 +146,7 @@ public final class SearchGateway {
 
   public Response searchByTerms(ReadOperation.TermsLookup lookup, AccessScope scope)
       throws IOException {
-    return execute(lookup, scope);
+    return executeForHits(lookup, scope);
   }
 
   public SearchResultListMapper listWithOffset(ReadOperation.OffsetPage page, AccessScope scope)
@@ -147,7 +160,12 @@ public final class SearchGateway {
   }
 
   public Response aggregate(AggregationRequest request, AccessScope scope) throws IOException {
-    return execute(new ReadOperation.Aggregate(request), scope);
+    return executeForHits(new ReadOperation.Aggregate(request), scope);
+  }
+
+  private Response executeForHits(ReadOperation<Response> operation, AccessScope scope)
+      throws IOException {
+    return memoryEvidence.redact(execute(operation, scope), scope.subjectOrNull());
   }
 
   public JsonObject aggregate(
@@ -173,6 +191,11 @@ public final class SearchGateway {
     return execute(
         new ReadOperation.DataInsightChart(DataInsightChartQuery.of(chart, start, end, live)),
         scope);
+  }
+
+  /** Whether a read in {@code scope} is filtered by the caller's search policy. */
+  public boolean filtersRows(AccessScope scope) {
+    return policies.filtersRows(scope);
   }
 
   private void requireExactWhenNeeded(ReadOperation<?> operation, ReadPolicy policy) {

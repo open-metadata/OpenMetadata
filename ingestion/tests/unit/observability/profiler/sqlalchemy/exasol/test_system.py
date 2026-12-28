@@ -2,7 +2,7 @@
 Test Exasol system metrics computer.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from unittest.mock import Mock
 
 import pytest
@@ -10,7 +10,10 @@ import pytest
 from metadata.generated.schema.entity.data.table import DmlOperationType
 from metadata.profiler.metrics.system.dml_operation import DatabaseDMLOperations
 from metadata.profiler.metrics.system.exasol.system import ExasolSystemMetricsComputer, get_metric_result
+from metadata.profiler.metrics.system.system import SystemMetricsWindow
 from metadata.profiler.processor.runner import QueryRunner
+
+WINDOW = SystemMetricsWindow.for_run(datetime(2024, 1, 1, tzinfo=timezone.utc), 2)
 
 
 class TestExasolSystemMetricsComputer:
@@ -29,7 +32,7 @@ class TestExasolSystemMetricsComputer:
 
     @pytest.fixture
     def computer(self, session, runner):
-        return ExasolSystemMetricsComputer(session=session, runner=runner)
+        return ExasolSystemMetricsComputer(session=session, runner=runner, window=WINDOW)
 
     def test_get_queries_filters_rows_and_builds_expected_params(self, computer, session, runner):
         mock_cursor = [
@@ -66,7 +69,7 @@ class TestExasolSystemMetricsComputer:
         runner.schema_name = None
         runner.table_name = "table"
 
-        computer = ExasolSystemMetricsComputer(session=session, runner=runner)
+        computer = ExasolSystemMetricsComputer(session=session, runner=runner, window=WINDOW)
 
         assert computer._get_queries(DatabaseDMLOperations.UPDATE.value) == []
         session.execute.assert_not_called()

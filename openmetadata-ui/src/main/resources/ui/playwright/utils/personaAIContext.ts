@@ -18,21 +18,6 @@ import { waitForAllLoadersToDisappear } from './entity';
 const AI_CONTEXT_LIST_ROUTE = '/context-center/ai-context';
 const MAX_LIST_PAGES = 50;
 
-export const enablePersonaRulePreloading = async (
-  page: Page
-): Promise<void> => {
-  const filteredInSearch = page
-    .getByTestId('context-rule-filtered-in-search')
-    .getByRole('switch');
-
-  await expect(filteredInSearch).toBeChecked();
-  await expect(filteredInSearch).toBeEnabled();
-  // The sticky drawer footer can overlap the switch after scrolling, so use its
-  // accessible keyboard interaction instead of relying on a pointer hit target.
-  await filteredInSearch.press('Space');
-  await expect(filteredInSearch).not.toBeChecked();
-};
-
 const isPersonaListResponse = (response: Response) =>
   new URL(response.url()).pathname === '/api/v1/personas' &&
   response.request().method() === 'GET';

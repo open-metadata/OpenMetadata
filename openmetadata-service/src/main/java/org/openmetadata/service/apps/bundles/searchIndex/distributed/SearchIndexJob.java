@@ -13,12 +13,14 @@
 
 package org.openmetadata.service.apps.bundles.searchIndex.distributed;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import java.util.Map;
 import java.util.UUID;
 import lombok.Builder;
 import lombok.Data;
 import lombok.With;
 import org.openmetadata.schema.system.EventPublisherJob;
+import org.openmetadata.schema.utils.JsonUtils;
 
 /**
  * Represents a distributed search index job that coordinates reindexing across multiple servers.
@@ -30,6 +32,17 @@ import org.openmetadata.schema.system.EventPublisherJob;
 @Builder(toBuilder = true)
 @With
 public class SearchIndexJob {
+  /**
+   * A job's {@code stagedIndexMapping} column, {@code entityType -> staged index}; empty when the
+   * job has not recorded it yet.
+   */
+  public static Map<String, String> parseStagedIndexMapping(String json) {
+    final Map<String, String> mapping =
+        json == null || json.isBlank()
+            ? null
+            : JsonUtils.readValue(json, new TypeReference<Map<String, String>>() {});
+    return mapping == null ? Map.of() : mapping;
+  }
 
   /** Unique identifier for this job */
   private UUID id;
@@ -102,10 +115,7 @@ public class SearchIndexJob {
 
   /** Check if job is in a terminal state */
   public boolean isTerminal() {
-    return status == IndexJobStatus.COMPLETED
-        || status == IndexJobStatus.COMPLETED_WITH_ERRORS
-        || status == IndexJobStatus.FAILED
-        || status == IndexJobStatus.STOPPED;
+    return status != null && status.isTerminal();
   }
 
   /** Check if job is running */

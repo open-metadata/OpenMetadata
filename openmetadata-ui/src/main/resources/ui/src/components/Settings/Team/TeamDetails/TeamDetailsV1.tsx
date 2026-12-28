@@ -1364,7 +1364,7 @@ const TeamDetailsV1 = ({
           </Tabs.List>
           {allTabs.map(({ key, children }) => (
             <Tabs.Panel
-              className="tw:rounded-xl tw:bg-primary"
+              className="tw:rounded-xl tw:bg-surface"
               id={key}
               key={key}>
               {children}

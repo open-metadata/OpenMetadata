@@ -59,10 +59,10 @@ class ImageClassBase {
   }
 
   public getBlockEditorAttachmentProps(
-    entityType?: EntityType
+    _entityType?: EntityType
   ): BlockEditorAttachmentProps | undefined {
     return {
-      allowImageUpload: entityType === EntityType.KNOWLEDGE_PAGE,
+      allowImageUpload: true,
       onImageUpload: async (
         file: File,
         entityType?: EntityType,

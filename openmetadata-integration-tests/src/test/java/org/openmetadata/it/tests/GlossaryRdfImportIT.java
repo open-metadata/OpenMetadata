@@ -680,10 +680,11 @@ public class GlossaryRdfImportIT {
     importRdf(glossary.getName(), false);
 
     GlossaryTerm provider = getTerm(glossary.getName() + ".HealthcareProvider");
-    assertEquals(
-        EntityStatus.DRAFT,
-        provider.getEntityStatus(),
-        "terms imported into a glossary with reviewers must be Draft, not auto-published: "
+    assertTrue(
+        provider.getEntityStatus() == EntityStatus.DRAFT
+            || provider.getEntityStatus() == EntityStatus.IN_REVIEW,
+        "terms imported into a glossary with reviewers must be Draft (or already In Review via"
+            + " approval workflow), not auto-published: "
             + provider.getEntityStatus());
   }
 

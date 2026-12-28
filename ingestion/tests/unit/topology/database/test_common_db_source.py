@@ -279,6 +279,39 @@ class TestPrepareForeignConstraintsReferredSchema:
         assert result is None
         assert len(source.context.get_global.return_value.foreign_tables) == 1
 
+    @pytest.mark.parametrize(
+        ("referred_table", "catalog_table_segment"),
+        [
+            ("my.parent", '"my.parent"'),
+            ('a"b', "a__reserved__quote__b"),
+            ('a."b"', '"a.__reserved__quote__b__reserved__quote__"'),
+        ],
+        ids=["dot", "quote", "dot-and-quotes"],
+    )
+    def test_foreign_key_resolves_catalog_table_name(self, source, referred_table, catalog_table_segment):
+        catalog_fqn = f"test_service.test_db.public.{catalog_table_segment}"
+        mock_referred_table = MagicMock(spec=Table)
+        mock_referred_table.columns = [Column(name="id", dataType=DataType.INT)]
+        catalog = {catalog_fqn: mock_referred_table}
+        source.metadata.get_by_name.side_effect = lambda **kwargs: catalog.get(kwargs["fqn"])
+
+        result = source._prepare_foreign_constraints(
+            supports_database=False,
+            column={
+                "referred_schema": "public",
+                "referred_table": referred_table,
+                "referred_columns": ["id"],
+                "constrained_columns": ["id"],
+            },
+            table_name="child",
+            schema_name="public",
+            db_name="test_db",
+            columns=MOCK_COLUMNS,
+        )
+
+        assert result is not None
+        assert [model_str(column) for column in result.referredColumns] == [f"{catalog_fqn}.id"]
+
 
 LIMITS_COLUMNS = [
     Column(name="Id", dataType=DataType.BIGINT, constraint=Constraint.PRIMARY_KEY),
@@ -385,6 +418,186 @@ class TestPrepareForeignConstraintsReferredColumnCase:
 
         assert result is None
         assert source.context.get_global.return_value.foreign_tables == []
+
+
+class TestPrepareForeignConstraintsReferredTableCase:
+    """SQLite (and other case-insensitive dialects) can keep a foreign key's referenced
+    table name as written (`REFERENCES country(id)`) while the parent table is `Country`.
+    OpenMetadata hashes FQNs case-sensitively, so exact lookup misses unless resolved
+    against the schema's stored tables on the deferred pass."""
+
+    @staticmethod
+    def _table(name: str, columns: list[Column], schema: str = "main") -> Table:
+        return Table(
+            id=uuid.uuid4(),
+            name=name,
+            fullyQualifiedName=f"test_service.test_db.{schema}.{name}",
+            columns=columns,
+        )
+
+    def test_inline_pass_defers_without_listing_schema_tables(self, source):
+        source.metadata.get_by_name.return_value = None
+
+        result = source._prepare_foreign_constraints(
+            supports_database=False,
+            column={
+                "referred_schema": "main",
+                "referred_table": "country",
+                "referred_columns": ["id"],
+                "constrained_columns": ["country_id"],
+            },
+            table_name="League",
+            schema_name="main",
+            db_name="test_db",
+            columns=[Column(name="country_id", dataType=DataType.INT)],
+            add_to_global=True,
+        )
+
+        assert result is None
+        assert len(source.context.get_global.return_value.foreign_tables) == 1
+        source.metadata.list_all_entities.assert_not_called()
+
+    def test_deferred_pass_resolves_referred_table_and_column_case(self, source):
+        country = self._table(
+            "Country",
+            [Column(name="id", dataType=DataType.INT, constraint=Constraint.PRIMARY_KEY)],
+        )
+        tables_by_fqn = {model_str(country.fullyQualifiedName): country}
+        source.metadata.get_by_name.side_effect = lambda entity, fqn, **_: tables_by_fqn.get(fqn)
+        source.metadata.list_all_entities.return_value = [country]
+
+        result = source._prepare_foreign_constraints(
+            supports_database=False,
+            column={
+                "referred_schema": "main",
+                "referred_table": "country",
+                "referred_columns": ["ID"],
+                "constrained_columns": ["country_id"],
+            },
+            table_name="League",
+            schema_name="main",
+            db_name="test_db",
+            columns=[Column(name="country_id", dataType=DataType.INT)],
+            add_to_global=False,
+        )
+
+        assert result is not None
+        assert result.constraintType == ConstraintType.FOREIGN_KEY
+        assert [model_str(col) for col in result.referredColumns] == ["test_service.test_db.main.Country.id"]
+        assert result.relationshipType == RelationshipType.MANY_TO_ONE
+
+    def test_deferred_pass_drops_ambiguous_case_insensitive_table_match(self, source):
+        """If two tables in the schema differ only by case, do not guess which one is referenced."""
+        country_title = self._table("Country", [Column(name="id", dataType=DataType.INT)])
+        country_upper = self._table("COUNTRY", [Column(name="id", dataType=DataType.INT)])
+        source.metadata.get_by_name.return_value = None
+        source.metadata.list_all_entities.return_value = [country_title, country_upper]
+
+        result = source._prepare_foreign_constraints(
+            supports_database=False,
+            column={
+                "referred_schema": "main",
+                "referred_table": "country",
+                "referred_columns": ["id"],
+                "constrained_columns": ["country_id"],
+            },
+            table_name="League",
+            schema_name="main",
+            db_name="test_db",
+            columns=[Column(name="country_id", dataType=DataType.INT)],
+            add_to_global=False,
+        )
+
+        assert result is None
+
+    def test_yield_table_constraints_caches_schema_lookup_and_patches_sqlite_fk(self):
+        """End-to-end reflection with SQLite `REFERENCES country(id)` targeting `Country`."""
+        engine = create_engine("sqlite:///:memory:")
+        with engine.begin() as conn:
+            conn.execute(text("CREATE TABLE Country (id INTEGER PRIMARY KEY, name TEXT)"))
+            conn.execute(
+                text(
+                    "CREATE TABLE League ("
+                    "id INTEGER PRIMARY KEY, "
+                    "country_id INTEGER, "
+                    "FOREIGN KEY (country_id) REFERENCES country(id))"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE Match ("
+                    "id INTEGER PRIMARY KEY, "
+                    "country_id INTEGER, "
+                    "FOREIGN KEY (country_id) REFERENCES country(id))"
+                )
+            )
+
+        inspector = inspect(engine)
+        league_fks = inspector.get_foreign_keys("League")
+        match_fks = inspector.get_foreign_keys("Match")
+        assert league_fks[0]["referred_table"] == "country"
+        engine.dispose()
+
+        country = self._table(
+            "Country",
+            [
+                Column(name="id", dataType=DataType.INT, constraint=Constraint.PRIMARY_KEY),
+                Column(name="name", dataType=DataType.TEXT),
+            ],
+        )
+        league = self._table(
+            "League",
+            [
+                Column(name="id", dataType=DataType.INT, constraint=Constraint.PRIMARY_KEY),
+                Column(name="country_id", dataType=DataType.INT),
+            ],
+        )
+        match = self._table(
+            "Match",
+            [
+                Column(name="id", dataType=DataType.INT, constraint=Constraint.PRIMARY_KEY),
+                Column(name="country_id", dataType=DataType.INT),
+            ],
+        )
+        tables_by_fqn = {model_str(t.fullyQualifiedName): t for t in (country, league, match)}
+
+        mock_source = MagicMock()
+        mock_source._prepare_foreign_constraints = CommonDbSourceService._prepare_foreign_constraints.__get__(
+            mock_source
+        )
+        mock_source.yield_table_constraints = CommonDbSourceService.yield_table_constraints.__get__(mock_source)
+        mock_source.service_connection = MagicMock(spec=[])
+        context = MagicMock()
+        context.database_service = "test_service"
+        context.database = "test_db"
+        context.foreign_tables = [
+            ColumnAndReferredColumn(table_name="League", schema_name="main", db_name="test_db", column=league_fks[0]),
+            ColumnAndReferredColumn(table_name="Match", schema_name="main", db_name="test_db", column=match_fks[0]),
+        ]
+        mock_source.context.get.return_value = context
+        mock_source.context.get_global.return_value = context
+        mock_source.metadata.get_by_name.side_effect = lambda entity, fqn, **_: tables_by_fqn.get(fqn)
+        mock_source.metadata.list_all_entities.return_value = [country, league, match]
+
+        with patch(
+            "metadata.ingestion.source.database.common_db_source.fqn.build",
+            side_effect=lambda **kwargs: (
+                f"{kwargs['service_name']}.{kwargs['database_name']}.{kwargs['schema_name']}.{kwargs['table_name']}"
+            ),
+        ):
+            results = list(mock_source.yield_table_constraints())
+
+        assert len(results) == 2
+        for result in results:
+            patch_request = result.right
+            assert patch_request is not None
+            assert len(patch_request.new_entity.tableConstraints) == 1
+            fk = patch_request.new_entity.tableConstraints[0]
+            assert [model_str(col) for col in fk.referredColumns] == ["test_service.test_db.main.Country.id"]
+            assert fk.relationshipType == RelationshipType.MANY_TO_ONE
+        mock_source.metadata.list_all_entities.assert_called_once_with(
+            entity=Table, params={"databaseSchema": "test_service.test_db.main"}
+        )
 
 
 class TestNormalizeTableConstraints:

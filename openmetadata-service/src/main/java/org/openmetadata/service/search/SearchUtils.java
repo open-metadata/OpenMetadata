@@ -181,9 +181,8 @@ public final class SearchUtils {
   /**
    * Every Lucene regexp metacharacter that has special meaning in the terms-aggregation {@code
    * include} regexp (the engine Elasticsearch/OpenSearch use for {@code terms.include.regexp}).
-   * Mirrors the set escaped by {@code ColumnAggregator.toCaseInsensitiveRegex} so the two
-   * include-regex builders stay in sync. {@code $} is not a Lucene regexp anchor but is escaped
-   * for parity and because escaping it is a no-op match-wise.
+   * {@code $} is not a Lucene regexp anchor but is escaped because escaping it is a no-op
+   * match-wise.
    */
   private static final String LUCENE_REGEXP_METACHARACTERS = ".+*?|[](){}^$\\~@&#<>\"";
 
@@ -774,6 +773,16 @@ public final class SearchUtils {
           Entity.DASHBOARD,
           "pipeline_search_index",
           Entity.PIPELINE,
+          "ai_skill_search_index",
+          Entity.AI_SKILL,
+          "ai_application_search_index",
+          Entity.AI_APPLICATION,
+          "llm_model_search_index",
+          Entity.LLM_MODEL,
+          "mcp_server_search_index",
+          Entity.MCP_SERVER,
+          "prompt_template_search_index",
+          Entity.PROMPT_TEMPLATE,
           "mlmodel_search_index",
           Entity.MLMODEL,
           "table_search_index",
@@ -899,6 +908,11 @@ public final class SearchUtils {
       case "dashboard_search_index", Entity.DASHBOARD -> Entity.DASHBOARD;
       case "pipeline_search_index", Entity.PIPELINE -> Entity.PIPELINE;
       case "mlmodel_search_index", Entity.MLMODEL -> Entity.MLMODEL;
+      case "ai_skill_search_index", Entity.AI_SKILL -> Entity.AI_SKILL;
+      case "ai_application_search_index", Entity.AI_APPLICATION -> Entity.AI_APPLICATION;
+      case "llm_model_search_index", Entity.LLM_MODEL -> Entity.LLM_MODEL;
+      case "mcp_server_search_index", Entity.MCP_SERVER -> Entity.MCP_SERVER;
+      case "prompt_template_search_index", Entity.PROMPT_TEMPLATE -> Entity.PROMPT_TEMPLATE;
       case "table_search_index", Entity.TABLE -> Entity.TABLE;
       case "database_search_index", Entity.DATABASE -> Entity.DATABASE;
       case "database_schema_search_index", Entity.DATABASE_SCHEMA -> Entity.DATABASE_SCHEMA;

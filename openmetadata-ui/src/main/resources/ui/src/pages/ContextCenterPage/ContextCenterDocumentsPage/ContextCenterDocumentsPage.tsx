@@ -12,14 +12,9 @@
  */
 
 import { Box, PageLayout } from '@openmetadata/ui-core-components';
-import {
-  Documents,
-  Stars01,
-  UploadCloud01,
-} from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
-import { TFunction } from 'i18next';
+import { uniqBy } from 'lodash';
 import {
   FC,
   lazy,
@@ -35,32 +30,40 @@ import { useSearchParams } from 'react-router-dom';
 import withSuspenseFallback from '../../../components/AppRouter/withSuspenseFallback';
 import DeleteModal from '../../../components/common/DeleteModal/DeleteModal';
 import DocumentTitle from '../../../components/common/DocumentTitle/DocumentTitle';
-import FeaturesPlaceholder from '../../../components/common/EmptyPlaceholder/FeaturesPlaceholder';
 import '../../../components/common/ResizablePanels/resizable-panels.less';
+import ArticlesListToolbar from '../../../components/ContextCenter/ArticlesListToolbar/ArticlesListToolbar';
 import ContextCenterHeader from '../../../components/ContextCenter/ContextCenterHeader/ContextCenterHeader.component';
 import { useContextCenterPageLayout } from '../../../components/ContextCenter/ContextCenterLayout/useContextCenterPageLayout';
 import DocumentFolderView from '../../../components/ContextCenter/DocumentsView/DocumentFolderView.component';
 import DocumentPreviewPanel from '../../../components/ContextCenter/DocumentsView/DocumentPreviewPanel.component';
+import DocumentsEmptyState from '../../../components/ContextCenter/DocumentsView/DocumentsEmptyState';
+import {
+  getBulkDeleteLabels,
+  getDefaultQuickFilters,
+  getSuccessfulIds,
+} from '../../../components/ContextCenter/DocumentsView/documentsList.utils';
 import DocumentsView from '../../../components/ContextCenter/DocumentsView/DocumentsView.component';
 import {
   DocumentFolderViewHandle,
   FolderOption,
 } from '../../../components/ContextCenter/DocumentsView/DocumentsView.interface';
 import UploadDocumentModal from '../../../components/ContextCenter/UploadDocumentModal/UploadDocumentModal.component';
+import ExploreQuickFilters from '../../../components/Explore/ExploreQuickFilters';
 import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
 import { ResourceEntity } from '../../../enums/permissions.enum';
 import { SearchIndex } from '../../../enums/search.enum';
 import { ContextFile } from '../../../generated/entity/data/contextFile';
 import { Folder } from '../../../generated/entity/data/folder';
-import { BulkOperationResult } from '../../../generated/type/bulkOperationResult';
 import { usePaging } from '../../../hooks/paging/usePaging';
 import { useIsAiMode } from '../../../hooks/useAppMode';
+import { ExploreQuickFilterField } from '../../../interface/quickFilter.interface';
 import { queryClient } from '../../../queryClient';
 import {
   bulkDeleteDriveFiles,
   bulkMoveFilesToFolder,
   deleteDriveFile,
+  DocumentFileFilter,
   downloadDriveFiles,
   getContextFileById,
   listContextFiles,
@@ -77,6 +80,8 @@ import {
   CONTEXT_CENTER_DOCUMENTS_COUNT_QUERY_KEY,
 } from '../../../utils/ContextCenterQueryKeys';
 import { getEntityName } from '../../../utils/EntityNameUtils';
+import { getCombinedQueryFilterObject } from '../../../utils/ExplorePage/ExplorePageUtils';
+import { getQuickFilterQuery } from '../../../utils/ExplorePureUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
@@ -90,44 +95,25 @@ const FilePreviewModal = withSuspenseFallback(
   )
 );
 
-const getSuccessfulIds = (result: BulkOperationResult): Set<string> =>
-  new Set(
-    (result.successRequest ?? [])
-      .map((response) => response.request)
-      .filter((request): request is string => typeof request === 'string')
-  );
-
 const computeShowDocumentsEmptyState = (
   isDocumentsLoading: boolean,
   isFoldersLoading: boolean,
   documentSearchQuery: string,
+  hasActiveFilters: boolean,
   selectedFolderId: string | undefined,
   allDocuments: ContextFile[],
   folders: Folder[]
 ): boolean => {
-  const isDocumentsViewIdle =
-    !isDocumentsLoading &&
-    !isFoldersLoading &&
-    !documentSearchQuery &&
-    !selectedFolderId;
+  const isLoading = isDocumentsLoading || isFoldersLoading;
+  const isNarrowed =
+    Boolean(documentSearchQuery) ||
+    hasActiveFilters ||
+    Boolean(selectedFolderId);
+  const isDocumentsViewIdle = !isLoading && !isNarrowed;
   const hasNoDocumentsOrFolders =
     allDocuments.length === 0 && folders.length === 0;
 
   return isDocumentsViewIdle && hasNoDocumentsOrFolders;
-};
-
-const getBulkDeleteLabels = (count: number, t: TFunction) => {
-  const entityLabel = (
-    count === 1 ? t('label.document') : t('label.document-plural')
-  ).toLowerCase();
-
-  return {
-    entityTitle: `${count} ${entityLabel}`,
-    message: t('message.soft-delete-message-for-n-entities', {
-      count,
-      entity: entityLabel,
-    }),
-  };
 };
 
 const getFolderUploadHandler = (
@@ -144,83 +130,31 @@ const getDocumentsViewUploadHandler = (
     ? () => selectedFolderId && handleUploadToFolder(selectedFolderId)
     : undefined;
 
-interface ContextCenterDocumentsEmptyStateProps {
-  hasCreatePermission: boolean;
-  onUploadFile: () => void;
-}
-
-const ContextCenterDocumentsEmptyState: FC<
-  ContextCenterDocumentsEmptyStateProps
-> = ({ hasCreatePermission, onUploadFile }) => {
-  const { t } = useTranslation();
-
-  return (
-    <div className="tw:relative tw:flex-1 tw:min-h-0 tw:overflow-hidden tw:rounded-xl">
-      <FeaturesPlaceholder
-        actions={
-          hasCreatePermission
-            ? [
-                {
-                  color: 'primary',
-                  key: 'upload-file',
-                  label: t('label.upload-file'),
-                  onClick: onUploadFile,
-                },
-              ]
-            : []
-        }
-        description={t('message.context-center-documents-empty-subtitle')}
-        features={[
-          {
-            key: 'upload',
-            icon: <UploadCloud01 className="tw:text-fg-brand-primary" />,
-            title: t('label.upload-files'),
-            description: t(
-              'message.context-center-documents-empty-feature-upload'
-            ),
-          },
-          {
-            key: 'organize',
-            icon: <Documents className="tw:text-fg-warning-primary" />,
-            title: t('label.organize-with-folders'),
-            description: t(
-              'message.context-center-documents-empty-feature-organize'
-            ),
-          },
-          {
-            key: 'retrieve',
-            icon: <Stars01 className="tw:text-fg-success-primary" />,
-            title: t('label.ai-retrieves-the-rest'),
-            description: t(
-              'message.context-center-documents-empty-feature-retrieve'
-            ),
-          },
-        ]}
-        title={t('label.your-files-ready-for-ai-retrieval')}
-      />
-    </div>
-  );
-};
-
 interface ContextCenterDocumentPreviewProps {
   previewFile?: ContextFile;
+  isDetailLoaded: boolean;
   url: string;
   onClose: () => void;
   onFileRefreshed: (file: ContextFile) => void;
+  onFileUpdated: (file: ContextFile) => void;
 }
 
 const ContextCenterDocumentPreview: FC<ContextCenterDocumentPreviewProps> = ({
   previewFile,
+  isDetailLoaded,
   url,
   onClose,
   onFileRefreshed,
+  onFileUpdated,
 }) =>
   previewFile ? (
     <DocumentPreviewPanel
       file={previewFile}
+      isDetailLoaded={isDetailLoaded}
       url={url}
       onClose={onClose}
       onFileRefreshed={onFileRefreshed}
+      onFileUpdated={onFileUpdated}
     />
   ) : null;
 
@@ -282,14 +216,29 @@ const ContextCenterDocumentsPage: FC = () => {
   const [totalFileCount, setTotalFileCount] = useState(0);
   const [globalFileCount, setGlobalFileCount] = useState(0);
   const [previewFile, setPreviewFile] = useState<ContextFile | undefined>();
+  // The id whose preview holds a REST read. A list row from search carries the indexed copy, which
+  // lacks relatedEntities and must not be edited from (saving would replace links it never saw).
+  const [loadedPreviewId, setLoadedPreviewId] = useState<string>();
   const [filePreviewModalFile, setFilePreviewModalFile] =
     useState<ContextFile>();
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [selectedFilters, setSelectedFilters] = useState<
+    ExploreQuickFilterField[]
+  >(getDefaultQuickFilters);
   const fetchGenerationRef = useRef(0);
+  const searchOffsetRef = useRef(0);
+  // Loaded rows that may have left the search results since (deleted, moved out of the folder, or
+  // edited so they no longer match): each moves the rows after it up one place.
+  const rowsLeftResultsRef = useRef(0);
+  const loadedIdsRef = useRef<Set<string>>(new Set());
   const folderFetchGenerationRef = useRef(0);
   const isLoadingMoreRef = useRef(false);
   const isLoadingMoreFoldersRef = useRef(false);
   const folderViewRef = useRef<DocumentFolderViewHandle>(null);
+
+  useEffect(() => {
+    loadedIdsRef.current = new Set(allDocuments.map((file) => file.id));
+  }, [allDocuments]);
 
   const fetchGlobalFileCount = useCallback(async () => {
     try {
@@ -385,8 +334,65 @@ const ContextCenterDocumentsPage: FC = () => {
 
   const selectedFolderFqn = selectedFolder?.fullyQualifiedName;
 
+  const handleQuickFilterSelect = useCallback(
+    (field: ExploreQuickFilterField) => {
+      setSelectedFilters((prev) =>
+        prev.map((prevField) =>
+          prevField.key === field.key ? field : prevField
+        )
+      );
+    },
+    []
+  );
+
+  const handleClearFilters = useCallback(() => {
+    setSelectedFilters(getDefaultQuickFilters());
+  }, []);
+
+  const hasActiveFilters = useMemo(
+    () => selectedFilters.some((field) => (field.value?.length ?? 0) > 0),
+    [selectedFilters]
+  );
+
+  // `must`, not `filter`: getCombinedQueryFilterObject merges only must/must_not/should, so the
+  // facet options (defaultQueryFilter) would silently drop a `filter` clause.
+  const folderQueryFilter = useMemo(
+    () =>
+      selectedFolderId
+        ? {
+            query: {
+              bool: { must: [{ term: { 'folder.id': selectedFolderId } }] },
+            },
+          }
+        : undefined,
+    [selectedFolderId]
+  );
+
+  const documentsQueryFilter = useMemo(
+    () =>
+      getCombinedQueryFilterObject(
+        getQuickFilterQuery(selectedFilters),
+        folderQueryFilter
+      ),
+    [selectedFilters, folderQueryFilter]
+  );
+
+  const isSearchPath = Boolean(debouncedSearchQuery) || hasActiveFilters;
+
+  // The folder tree follows the same filters and search, without the selected folder.
+  const folderTreeFilter = useMemo<DocumentFileFilter | undefined>(
+    () =>
+      isSearchPath
+        ? {
+            queryFilter: getQuickFilterQuery(selectedFilters),
+            searchText: debouncedSearchQuery,
+          }
+        : undefined,
+    [isSearchPath, selectedFilters, debouncedSearchQuery]
+  );
+
   const selectedFolderName =
-    !documentSearchQuery && selectedFolder
+    !documentSearchQuery && !hasActiveFilters && selectedFolder
       ? getEntityName(selectedFolder)
       : undefined;
 
@@ -410,18 +416,25 @@ const ContextCenterDocumentsPage: FC = () => {
 
   useEffect(() => {
     setSelectedIds(new Set());
-  }, [selectedFolderId, debouncedSearchQuery]);
+  }, [selectedFolderId, debouncedSearchQuery, selectedFilters]);
 
+  // REST pages by `after` cursor, the search path by `searchOffset`; either one set means "load more".
   const fetchDocuments = useCallback(
-    async (after?: string) => {
-      if (!after) {
+    async (
+      after?: string,
+      searchOffset = 0,
+      isLoadMore = Boolean(after) || searchOffset > 0
+    ) => {
+      if (!isLoadMore) {
         fetchGenerationRef.current += 1;
+        searchOffsetRef.current = 0;
+        rowsLeftResultsRef.current = 0;
         isLoadingMoreRef.current = false;
         setIsLoadingMore(false);
       }
       const generation = fetchGenerationRef.current;
 
-      if (after) {
+      if (isLoadMore) {
         setIsLoadingMore(true);
       } else {
         setIsDocumentsLoading(true);
@@ -430,34 +443,54 @@ const ContextCenterDocumentsPage: FC = () => {
       const isCurrentGeneration = () =>
         generation === fetchGenerationRef.current;
 
-      const runSearchFetch = async () => {
+      const readSearchPage = async (offset: number) => {
         const results = await fetchSearchResults({
           query: debouncedSearchQuery,
+          pageNumber: offset / pageSize + 1,
+          pageSize,
           searchIndex: SearchIndex.DRIVE_FILE,
           sortField: 'updatedAt',
           sortOrder: 'desc',
-          ...(selectedFolderId && {
-            queryFilter: {
-              query: {
-                bool: {
-                  filter: { term: { 'folder.id': selectedFolderId } },
-                },
-              },
-            },
-          }),
+          queryFilter: documentsQueryFilter,
         });
+
+        return {
+          hits: results.hits.hits.map(
+            (hit) => hit._source as unknown as ContextFile
+          ),
+          total: results.hits.total?.value ?? results.hits.hits.length,
+        };
+      };
+
+      const holdsOnlyShownRows = (hits: ContextFile[]) =>
+        hits.length > 0 &&
+        hits.every((file) => loadedIdsRef.current.has(file.id));
+
+      const runSearchFetch = async () => {
+        let offset = searchOffset;
+        let page = await readSearchPage(offset);
+        // A stepped-back page can hold only rows already shown, which adds nothing to scroll to: read on.
+        while (
+          isLoadMore &&
+          isCurrentGeneration() &&
+          holdsOnlyShownRows(page.hits) &&
+          offset + pageSize < page.total
+        ) {
+          offset += pageSize;
+          searchOffsetRef.current = offset;
+          page = await readSearchPage(offset);
+        }
         if (!isCurrentGeneration()) {
           return;
         }
-        setAllDocuments(
-          results.hits.hits.map((hit) => hit._source as unknown as ContextFile)
+        const { hits } = page;
+        setAllDocuments((prev) =>
+          isLoadMore ? uniqBy([...prev, ...hits], 'id') : hits
         );
         // The header count has to track the result set it sits above. Without
         // this it keeps whatever runPagedFetch last wrote, so a search that
         // matches one file still reads "77 files".
-        setTotalFileCount(
-          results.hits.total?.value ?? results.hits.hits.length
-        );
+        setTotalFileCount(page.total);
       };
 
       const runPagedFetch = async () => {
@@ -482,16 +515,20 @@ const ContextCenterDocumentsPage: FC = () => {
       };
 
       try {
-        if (debouncedSearchQuery) {
+        if (isSearchPath) {
           await runSearchFetch();
         } else {
           await runPagedFetch();
         }
       } catch (err) {
         showErrorToast(err as AxiosError);
+        // Step back so the next scroll asks for the page that failed instead of skipping it.
+        if (isSearchPath && isLoadMore && isCurrentGeneration()) {
+          searchOffsetRef.current -= pageSize;
+        }
       } finally {
         if (isCurrentGeneration()) {
-          if (after) {
+          if (isLoadMore) {
             isLoadingMoreRef.current = false;
             setIsLoadingMore(false);
           } else {
@@ -500,20 +537,45 @@ const ContextCenterDocumentsPage: FC = () => {
         }
       }
     },
-    [debouncedSearchQuery, pageSize, handlePagingChange, selectedFolderId]
+    [
+      debouncedSearchQuery,
+      isSearchPath,
+      documentsQueryFilter,
+      pageSize,
+      handlePagingChange,
+      selectedFolderId,
+    ]
   );
 
   const handleLoadMore = useCallback(() => {
-    if (
-      paging.after &&
-      !isDocumentsLoading &&
-      !isLoadingMoreRef.current &&
-      !debouncedSearchQuery
-    ) {
+    if (isDocumentsLoading || isLoadingMoreRef.current) {
+      return;
+    }
+    // Start at the page holding the first row not loaded yet; uniqBy drops the rows read twice.
+    const nextSearchOffset = Math.max(
+      0,
+      Math.floor(
+        (searchOffsetRef.current + pageSize - rowsLeftResultsRef.current) /
+          pageSize
+      ) * pageSize
+    );
+    if (isSearchPath && nextSearchOffset < totalFileCount) {
+      isLoadingMoreRef.current = true;
+      searchOffsetRef.current = nextSearchOffset;
+      rowsLeftResultsRef.current = 0;
+      fetchDocuments(undefined, nextSearchOffset, true);
+    } else if (!isSearchPath && paging.after) {
       isLoadingMoreRef.current = true;
       fetchDocuments(paging.after);
     }
-  }, [paging.after, isDocumentsLoading, debouncedSearchQuery, fetchDocuments]);
+  }, [
+    paging.after,
+    isDocumentsLoading,
+    isSearchPath,
+    pageSize,
+    totalFileCount,
+    fetchDocuments,
+  ]);
 
   useEffect(() => {
     fetchDocuments();
@@ -534,6 +596,35 @@ const ContextCenterDocumentsPage: FC = () => {
     fetchPermission();
   }, [fetchPermission]);
 
+  const previewFileId = previewFile?.id;
+  // handlePreview is declared below; the read effect closes the preview through it on failure.
+  const handlePreviewRef = useRef<(file: ContextFile | undefined) => void>();
+
+  useEffect(() => {
+    if (!previewFileId || previewFileId === loadedPreviewId) {
+      return;
+    }
+    let isCancelled = false;
+    getContextFileById(previewFileId)
+      .then((file) => {
+        if (!isCancelled) {
+          setPreviewFile((prev) => (prev?.id === file.id ? file : prev));
+          setLoadedPreviewId(previewFileId);
+        }
+      })
+      .catch((err) => {
+        // Close rather than leave a preview that can never become editable.
+        if (!isCancelled) {
+          showErrorToast(err as AxiosError);
+          handlePreviewRef.current?.(undefined);
+        }
+      });
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [previewFileId, loadedPreviewId]);
+
   // A link to another document (a memory's linked assets, Back) changes the URL without remounting.
   useEffect(() => {
     const documentId = searchParams.get('document');
@@ -547,6 +638,7 @@ const ContextCenterDocumentsPage: FC = () => {
     }
     const match = allDocuments.find((d) => d.id === documentId);
     if (match) {
+      setLoadedPreviewId(undefined);
       setPreviewFile(match);
 
       return;
@@ -557,6 +649,7 @@ const ContextCenterDocumentsPage: FC = () => {
       .then((file) => {
         if (!isCancelled) {
           setPreviewFile(file);
+          setLoadedPreviewId(file.id);
         }
       })
       .catch(() => {
@@ -625,6 +718,7 @@ const ContextCenterDocumentsPage: FC = () => {
       setAllDocuments((prev) =>
         prev.filter((document) => document.id !== fileToDelete.id)
       );
+      rowsLeftResultsRef.current += 1;
       setSelectedIds((prev) => {
         const next = new Set(prev);
         next.delete(fileToDelete.id);
@@ -653,6 +747,7 @@ const ContextCenterDocumentsPage: FC = () => {
 
   // A write returns stored fields only; a metadata write leaves what the list read computed as is.
   const handleFileUpdated = useCallback((file: ContextFile) => {
+    rowsLeftResultsRef.current += 1;
     setAllDocuments((prev) =>
       prev.map((d) =>
         d.id === file.id
@@ -667,6 +762,23 @@ const ContextCenterDocumentsPage: FC = () => {
     );
   }, []);
 
+  const handlePreviewFileUpdated = useCallback(
+    (file: ContextFile) => {
+      handleFileUpdated(file);
+      setPreviewFile((prev) =>
+        prev?.id === file.id
+          ? {
+              ...file,
+              folder: prev.folder,
+              memoryCount: prev.memoryCount,
+              neverExtracted: prev.neverExtracted,
+            }
+          : prev
+      );
+    },
+    [handleFileUpdated]
+  );
+
   // An Extract response, or a read after one is refused, carries every field the list reads.
   const handleFileRefreshed = useCallback((file: ContextFile) => {
     setAllDocuments((prev) => prev.map((d) => (d.id === file.id ? file : d)));
@@ -675,6 +787,7 @@ const ContextCenterDocumentsPage: FC = () => {
 
   const handleFileMoved = useCallback(
     (file: ContextFile, targetFolderId: string | null) => {
+      rowsLeftResultsRef.current += 1;
       if (targetFolderId === null) {
         setAllDocuments((prev) =>
           prev.map((d) => (d.id === file.id ? { ...d, folder: undefined } : d))
@@ -709,8 +822,10 @@ const ContextCenterDocumentsPage: FC = () => {
     [folders, fetchFolders]
   );
 
+  // A list row can be a search hit even for the open document, so every pick is read again.
   const handlePreview = useCallback(
     (file: ContextFile | undefined) => {
+      setLoadedPreviewId(undefined);
       setPreviewFile(file);
       setSearchParams((prev) => {
         if (file?.id) {
@@ -724,6 +839,7 @@ const ContextCenterDocumentsPage: FC = () => {
     },
     [setSearchParams]
   );
+  handlePreviewRef.current = handlePreview;
 
   const handleSelectFile = useCallback((fileId: string) => {
     setSelectedIds((prev) => {
@@ -759,6 +875,7 @@ const ContextCenterDocumentsPage: FC = () => {
         });
       }
       setAllDocuments((prev) => prev.filter((d) => !deletedIds.has(d.id)));
+      rowsLeftResultsRef.current += deletedIds.size;
       setTotalFileCount((prev) => prev - deletedIds.size);
       setGlobalFileCount((prev) => prev - deletedIds.size);
       if (deletedDocuments.length > 0) {
@@ -826,6 +943,7 @@ const ContextCenterDocumentsPage: FC = () => {
         const failedCount = result.numberOfRowsFailed ?? 0;
         const targetFolder = folders.find((f) => f.id === targetFolderId);
         const movedDocuments = allDocuments.filter((d) => movedIds.has(d.id));
+        rowsLeftResultsRef.current += movedIds.size;
 
         setAllDocuments((prev) =>
           prev.map((d) => {
@@ -919,6 +1037,7 @@ const ContextCenterDocumentsPage: FC = () => {
     isDocumentsLoading,
     isFoldersLoading,
     documentSearchQuery,
+    hasActiveFilters,
     selectedFolderId,
     allDocuments,
     folders
@@ -961,7 +1080,7 @@ const ContextCenterDocumentsPage: FC = () => {
             pageLayoutClassNames.content
           )}>
           {showDocumentsEmptyState ? (
-            <ContextCenterDocumentsEmptyState
+            <DocumentsEmptyState
               hasCreatePermission={hasCreatePermission}
               onUploadFile={() => setIsUploadModalOpen(true)}
             />
@@ -973,6 +1092,7 @@ const ContextCenterDocumentsPage: FC = () => {
                 <DocumentFolderView
                   canCreate={hasCreatePermission}
                   canDelete={hasDeletePermission}
+                  fileFilter={folderTreeFilter}
                   folders={folders}
                   hasMoreFolders={Boolean(foldersAfter)}
                   isLoading={isFoldersLoading}
@@ -1000,46 +1120,67 @@ const ContextCenterDocumentsPage: FC = () => {
               </ReflexSplitter>
 
               <ReflexElement flex={0.75} minSize={400}>
-                <Box className="tw:h-full tw:overflow-hidden">
-                  <DocumentsView
-                    canDelete={hasDeletePermission}
-                    canEdit={hasEditPermission}
-                    data={allDocuments}
-                    folders={folderOptions}
-                    hasMoreFolders={Boolean(foldersAfter)}
-                    isLoading={isDocumentsLoading}
-                    isLoadingMore={isLoadingMore}
-                    isLoadingMoreFolders={isLoadingMoreFolders}
-                    previewFileId={previewFile?.id}
-                    selectedFolderName={selectedFolderName}
-                    selectedIds={selectedIds}
-                    totalFileCount={totalFileCount}
-                    onBulkDelete={handleBulkDelete}
-                    onBulkDownload={handleBulkDownload}
-                    onBulkMove={handleBulkMove}
-                    onClearSelection={() => setSelectedIds(new Set())}
-                    onDeleteFile={handleDeleteFile}
-                    onDownload={handleAssetDownload}
-                    onFileMoved={handleFileMoved}
-                    onFileRefreshed={handleFileRefreshed}
-                    onFileUpdated={handleFileUpdated}
-                    onLoadMoreFolders={fetchMoreFolders}
-                    onOpenPreview={setFilePreviewModalFile}
-                    onPreview={handlePreview}
-                    onScrollEnd={handleLoadMore}
-                    onSelectFile={handleSelectFile}
-                    onUploadFile={getDocumentsViewUploadHandler(
-                      hasCreatePermission,
-                      selectedFolderId,
-                      handleUploadToFolder
-                    )}
+                {/* Filters span the list and the preview, so they stay put while a document is open. */}
+                <Box className="tw:h-full tw:overflow-hidden" direction="col">
+                  <ArticlesListToolbar
+                    hasActiveFilters={hasActiveFilters}
+                    quickFilters={
+                      <ExploreQuickFilters
+                        bordered
+                        showSelectedCounts
+                        aggregations={{}}
+                        defaultQueryFilter={folderQueryFilter}
+                        fields={selectedFilters}
+                        index={SearchIndex.DRIVE_FILE}
+                        showDeleted={false}
+                        onFieldValueSelect={handleQuickFilterSelect}
+                      />
+                    }
+                    onClearFilters={handleClearFilters}
                   />
-                  <ContextCenterDocumentPreview
-                    previewFile={previewFile}
-                    url={previewFileUrl}
-                    onClose={() => handlePreview(undefined)}
-                    onFileRefreshed={handleFileRefreshed}
-                  />
+                  <Box className="tw:flex-1 tw:min-h-0 tw:overflow-hidden">
+                    <DocumentsView
+                      canDelete={hasDeletePermission}
+                      canEdit={hasEditPermission}
+                      data={allDocuments}
+                      folders={folderOptions}
+                      hasMoreFolders={Boolean(foldersAfter)}
+                      isLoading={isDocumentsLoading}
+                      isLoadingMore={isLoadingMore}
+                      isLoadingMoreFolders={isLoadingMoreFolders}
+                      previewFileId={previewFile?.id}
+                      selectedFolderName={selectedFolderName}
+                      selectedIds={selectedIds}
+                      totalFileCount={totalFileCount}
+                      onBulkDelete={handleBulkDelete}
+                      onBulkDownload={handleBulkDownload}
+                      onBulkMove={handleBulkMove}
+                      onClearSelection={() => setSelectedIds(new Set())}
+                      onDeleteFile={handleDeleteFile}
+                      onDownload={handleAssetDownload}
+                      onFileMoved={handleFileMoved}
+                      onFileRefreshed={handleFileRefreshed}
+                      onFileUpdated={handleFileUpdated}
+                      onLoadMoreFolders={fetchMoreFolders}
+                      onOpenPreview={setFilePreviewModalFile}
+                      onPreview={handlePreview}
+                      onScrollEnd={handleLoadMore}
+                      onSelectFile={handleSelectFile}
+                      onUploadFile={getDocumentsViewUploadHandler(
+                        hasCreatePermission,
+                        selectedFolderId,
+                        handleUploadToFolder
+                      )}
+                    />
+                    <ContextCenterDocumentPreview
+                      isDetailLoaded={loadedPreviewId === previewFile?.id}
+                      previewFile={previewFile}
+                      url={previewFileUrl}
+                      onClose={() => handlePreview(undefined)}
+                      onFileRefreshed={handleFileRefreshed}
+                      onFileUpdated={handlePreviewFileUpdated}
+                    />
+                  </Box>
                 </Box>
               </ReflexElement>
             </ReflexContainer>

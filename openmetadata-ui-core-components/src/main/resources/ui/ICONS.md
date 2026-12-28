@@ -36,7 +36,7 @@ into a URL. Its colours are the ones in the file, so `color` does not apply. Fil
 API that Collate imports by path; see ADR:2026-12-08-image-urls-come-from-core-svg-files:
 
 ```ts
-import teradataLogo from '@openmetadata/ui-core-components/svg/icons-custom/teradata.svg';
+import dashboardDefaultLogo from '@openmetadata/ui-core-components/svg/icons-custom/default-dashboard.svg';
 import dashboardLogo from '@openmetadata/ui-core-components/svg/icons/dashboard.svg';
 ```
 

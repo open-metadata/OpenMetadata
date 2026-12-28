@@ -1,143 +1,163 @@
 """BigQuery system metric source"""
 
-from pydantic import TypeAdapter
-from sqlalchemy.orm import Session
+from __future__ import annotations
+
+from contextlib import closing
+from functools import lru_cache
+from struct import Struct
+from threading import Lock
+from typing import TYPE_CHECKING
 
 from metadata.generated.schema.entity.data.table import DmlOperationType, SystemProfile
-from metadata.ingestion.source.database.bigquery.queries import BigQueryQueryResult
-from metadata.profiler.metrics.system.dml_operation import DatabaseDMLOperations
+from metadata.generated.schema.type.basic import Timestamp
+from metadata.ingestion.source.database.bigquery.queries import MAX_ROWS_AFFECTED, BigQueryQueryResult
 from metadata.profiler.metrics.system.system import (
-    CacheProvider,
+    DEFAULT_SYSTEM_METRICS_BATCH_SIZE,
     SystemMetricsComputer,
+    SystemMetricsWindow,
+    TableBatch,
     register_system_metrics,
 )
 from metadata.profiler.orm.registry import PythonDialects
-from metadata.profiler.processor.runner import QueryRunner
-from metadata.utils.logger import profiler_logger
-from metadata.utils.time_utils import datetime_to_timestamp
+from metadata.utils import fqn
 
-logger = profiler_logger()
+if TYPE_CHECKING:
+    from google.cloud.bigquery.table import TableReference
+    from sqlalchemy.orm import Session
+
+    from metadata.generated.schema.entity.services.connections.database.bigQueryConnection import BigQueryConnection
+
+MAX_SYSTEM_PROFILE_BINS = 10_000
+
+# Signed epoch milliseconds, operation index, positive count. Pack only validated rows.
+_ROW = Struct(">qBI")
+_OPERATIONS = (DmlOperationType.DELETE, DmlOperationType.INSERT, DmlOperationType.UPDATE)
+_BATCH_LOOKUP = Lock()
+Target = tuple[str, str]
+
+
+class _TableHistory:
+    """Store at most 130,000 payload bytes per table until its turn to publish."""
+
+    def __init__(self):
+        self.data = bytearray()
+        self.error: str | None = None
+
+    def append(self, row: BigQueryQueryResult) -> None:
+        if self.error:
+            return
+        if row.conflict_job:
+            self.error = f"Conflicting records for BigQuery job {row.conflict_job}"
+        elif row.rows_affected > MAX_ROWS_AFFECTED:
+            self.error = f"BigQuery {row.operation} row count or total is outside the rowsAffected range"
+        elif len(self.data) >= MAX_SYSTEM_PROFILE_BINS * _ROW.size:
+            self.error = f"More than {MAX_SYSTEM_PROFILE_BINS:,} BigQuery system profile bins match this table"
+        else:
+            self.data.extend(
+                _ROW.pack(row.timestamp_ms, _OPERATIONS.index(DmlOperationType(row.operation)), row.rows_affected)
+            )
+        if self.error:
+            self.data.clear()
+
+    def profiles(self) -> list[SystemProfile]:
+        if self.error:
+            raise ValueError(self.error)
+        return [
+            SystemProfile(timestamp=Timestamp(timestamp), operation=_OPERATIONS[operation], rowsAffected=count)
+            for timestamp, operation, count in sorted(_ROW.iter_unpack(self.data))
+        ]
+
+
+class _BatchHistory:
+    def __init__(self, targets: tuple[Target, ...]):
+        self.targets = targets
+        self.lock = Lock()
+        self.histories: dict[Target, _TableHistory] = {}
+        self.failure: str | None = None
+
+    def read(self, computer: BigQuerySystemMetricsComputer, target: Target) -> _TableHistory:
+        with self.lock:
+            if self.failure is not None:
+                raise RuntimeError(self.failure)
+            if not self.histories:
+                try:
+                    self.histories = computer.scan(self.targets)
+                except Exception as exc:
+                    # A failed page invalidates the batch. Don't bill a retry for each sibling.
+                    self.failure = str(exc)
+                    raise
+            return self.histories[target]
+
+
+@lru_cache(maxsize=2)
+def _batch_history(
+    batch: TableBatch, project: str, location: str, projects: tuple[str, ...], window: SystemMetricsWindow
+) -> _BatchHistory:
+    """Match the fetcher's two-batch window without retaining sessions or clients."""
+    targets = []
+    for name in batch.table_fqns:
+        parts = fqn.split(name)
+        if len(parts) == 4 and fqn.unquote_name(parts[1]) == project:
+            targets.append((fqn.unquote_name(parts[2]), fqn.unquote_name(parts[3])))
+    return _BatchHistory(tuple(dict.fromkeys(targets)))
 
 
 @register_system_metrics(PythonDialects.BigQuery)
-class BigQuerySystemMetricsComputer(SystemMetricsComputer, CacheProvider):
-    """BigQuery system metrics source class"""
+class BigQuerySystemMetricsComputer(SystemMetricsComputer):
+    """Collect DML row effects for a physical BigQuery table."""
 
     def __init__(
         self,
         session: Session,
-        runner: QueryRunner,
-        usage_location: str,
-        billing_project_id: str | None = None,
+        destination: TableReference,
+        connection: BigQueryConnection,
+        window: SystemMetricsWindow,
+        job_project_ids: list[str] | None,
+        batch: TableBatch | None = None,
     ):
         self.session = session
-        self.table = runner.table_name
-        self.project_id = runner.session.get_bind().url.host
-        self.dataset_id = runner.schema_name
-        self.usage_location = usage_location
-        self.billing_project_id = billing_project_id or self.project_id
-
-    def get_deletes(self) -> list[SystemProfile]:
-        return self.get_system_profile(
-            self.project_id,
-            self.dataset_id,
-            self.table,
-            list(
-                self.get_queries_by_operation(
-                    self.usage_location,
-                    self.project_id,
-                    self.dataset_id,
-                    [
-                        DatabaseDMLOperations.DELETE,
-                    ],
-                )
-            ),
-            "deleted_row_count",
-            DmlOperationType.DELETE,
+        self.destination = destination
+        self.location = connection.usageLocation or "us"
+        self.job_projects = tuple(
+            dict.fromkeys((connection.billingProjectId or destination.project, *(job_project_ids or ())))
         )
+        self.window = window
+        self.batch = batch
 
-    def get_updates(self) -> list[SystemProfile]:
-        return self.get_system_profile(
-            self.project_id,
-            self.dataset_id,
-            self.table,
-            self.get_queries_by_operation(
-                self.usage_location,
-                self.project_id,
-                self.dataset_id,
-                [
-                    DatabaseDMLOperations.UPDATE,
-                    DatabaseDMLOperations.MERGE,
-                ],
-            ),
-            "updated_row_count",
-            DmlOperationType.UPDATE,
-        )
+    def get_system_metrics(self) -> list[SystemProfile]:
+        """Publish profiles only after the complete scan succeeds."""
+        try:
+            target = (self.destination.dataset_id, self.destination.table_id)
+            if self.batch and len(self.batch.table_fqns) <= DEFAULT_SYSTEM_METRICS_BATCH_SIZE:
+                # lru_cache permits concurrent misses to construct different locks for the same batch.
+                with _BATCH_LOOKUP:
+                    history = _batch_history(
+                        self.batch, self.destination.project, self.location, self.job_projects, self.window
+                    )
+                if target in history.targets:
+                    return history.read(self, target).profiles()
+            return self.scan((target,))[target].profiles()
+        except Exception as exc:
+            projects = ", ".join(self.job_projects)
+            raise RuntimeError(
+                f"BigQuery system metrics for {self.destination} in {self.location} across {projects} failed: {exc}"
+            ) from exc
 
-    def get_inserts(self) -> list[SystemProfile]:
-        return self.get_system_profile(
-            self.project_id,
-            self.dataset_id,
-            self.table,
-            self.get_queries_by_operation(
-                self.usage_location,
-                self.project_id,
-                self.dataset_id,
-                [
-                    DatabaseDMLOperations.INSERT,
-                    DatabaseDMLOperations.MERGE,
-                ],
-            ),
-            "inserted_row_count",
-            DmlOperationType.INSERT,
-        )
-
-    def get_queries_by_operation(
-        self,
-        usage_location: str,
-        project_id: str,
-        dataset_id: str,
-        operations: list[DatabaseDMLOperations],
-    ) -> list[BigQueryQueryResult]:
-        ops = {op.value for op in operations}
-        yield from (
-            query for query in self.get_queries(usage_location, project_id, dataset_id) if query.statement_type in ops
-        )
-
-    def get_queries(self, usage_location: str, project_id: str, dataset_id: str) -> list[BigQueryQueryResult]:
-        return self.get_or_update_cache(
-            f"{project_id}.{dataset_id}",
-            BigQueryQueryResult.get_for_table,
-            session=self.session,
-            usage_location=usage_location,
-            project_id=project_id,
-            dataset_id=dataset_id,
-            billing_project_id=self.billing_project_id,
-        )
-
-    @staticmethod
-    def get_system_profile(
-        project_id: str,
-        dataset_id: str,
-        table: str,
-        query_results: list[BigQueryQueryResult],
-        rows_affected_field: str,
-        operation: DmlOperationType,
-    ) -> list[SystemProfile]:
-        if not BigQueryQueryResult.model_fields.get(rows_affected_field):
-            raise ValueError(
-                f"rows_affected_field [{rows_affected_field}] is not a valid field in BigQueryQueryResult."
+    def scan(self, targets: tuple[Target, ...]) -> dict[Target, _TableHistory]:
+        if len(targets) > DEFAULT_SYSTEM_METRICS_BATCH_SIZE:
+            raise ValueError("BigQuery system metrics batch exceeds the table limit")
+        histories = {target: _TableHistory() for target in targets}
+        with closing(
+            BigQueryQueryResult.get_for_tables(
+                self.session,
+                self.destination.project,
+                targets,
+                self.job_projects,
+                self.location,
+                self.window.start,
+                self.window.end,
             )
-        return TypeAdapter(list[SystemProfile]).validate_python(
-            [
-                {
-                    "timestamp": datetime_to_timestamp(q.start_time, milliseconds=True),
-                    "operation": operation,
-                    "rowsAffected": getattr(q, rows_affected_field),
-                }
-                for q in query_results
-                # JOBS is queried per dataset, so every sibling table's DML is in query_results.
-                if (getattr(q, rows_affected_field) or 0) > 0
-                and (q.project_id, q.dataset_id, q.table_name) == (project_id, dataset_id, table)
-            ]
-        )
+        ) as rows:
+            for row in rows:
+                histories[(row.dataset_id, row.table_id)].append(row)
+        return histories

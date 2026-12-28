@@ -21,6 +21,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.sql.SQLException;
@@ -43,6 +45,8 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentMatchers;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.entity.data.Pipeline;
+import org.openmetadata.schema.entity.teams.Team;
+import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.cache.CacheBundle;
@@ -50,6 +54,7 @@ import org.openmetadata.service.cache.CacheConfig;
 import org.openmetadata.service.cache.CacheKeys;
 import org.openmetadata.service.cache.CacheProvider;
 import org.openmetadata.service.cache.CachedEntityDao;
+import org.openmetadata.service.cache.CachedRelationshipDao;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 
@@ -225,6 +230,32 @@ class DeferredCacheInvalidationTest {
     readThroughL1(pipeline);
     databaseRow.set(jsonOf(pipeline, true));
     throw failure;
+  }
+
+  @Test
+  void aHardDeletedTeamEvictsTheAssetsItOwnedOnceTheOwnershipRowsAreGone() {
+    final Team owner = new Team().withId(UUID.randomUUID());
+    final UUID assetId = UUID.randomUUID();
+    final CollectionDAO.EntityRelationshipDAO relationships =
+        mock(CollectionDAO.EntityRelationshipDAO.class);
+    when(relationships.findTo(owner.getId(), Entity.TEAM, Relationship.OWNS.ordinal()))
+        .thenReturn(
+            List.of(
+                CollectionDAO.EntityRelationshipRecord.builder()
+                    .id(assetId)
+                    .type(Entity.TABLE)
+                    .build()))
+        .thenReturn(List.of());
+    when(Entity.getCollectionDAO().teamDAO()).thenReturn(mock(CollectionDAO.TeamDAO.class));
+    when(Entity.getCollectionDAO().relationshipDAO()).thenReturn(relationships);
+    final CachedRelationshipDao cachedRelationships = mock(CachedRelationshipDao.class);
+    cacheBundle.when(CacheBundle::getCachedRelationshipDao).thenReturn(cachedRelationships);
+
+    final Runnable afterDelete = new TeamRepository().preparePostDeleteCleanup(List.of(owner));
+    verify(cachedRelationships, never()).invalidateOwners(any(), any());
+    afterDelete.run();
+
+    verify(cachedRelationships).invalidateOwners(Entity.TABLE, assetId);
   }
 
   private static CollectionDAO collectionDaoRunningTransactionsInline() {

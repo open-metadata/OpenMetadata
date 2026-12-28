@@ -116,6 +116,32 @@ const expectHeaderUsage = async (denied: boolean) => {
   }
 };
 
+/**
+ * A table shows its usage in the query usage strip, not as a header property
+ * (ADR:2026-12-16-table-usage-is-a-header-strip-not-a-header-property).
+ */
+const expectTableUsageStrip = async (denied: boolean) => {
+  const strip = page
+    .getByTestId('data-assets-header')
+    .getByTestId('table-usage-strip');
+
+  if (denied) {
+    await expect.element(page.getByTestId('data-assets-header')).toBeVisible();
+    await expect.element(strip).not.toBeInTheDocument();
+  } else {
+    await expect
+      .element(strip.getByTestId('usage-percentile'))
+      .toHaveTextContent('75th percentile');
+  }
+
+  // Usage would sit behind Show more, so expand before checking it is gone.
+  const toggle = metadata().getByTestId('header-properties-toggle');
+  await userEvent.click(toggle);
+
+  await expect.element(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect.element(usage()).not.toBeInTheDocument();
+};
+
 const serveSampleData = (endpoint: string) =>
   worker.use(
     http.get(`/api/v1/${endpoint}/:id/sampleData`, () =>
@@ -286,7 +312,7 @@ describe('Entity view permissions', suiteTimeout(90_000), () => {
     const denied = effect === 'denied';
 
     test(
-      'queries, sample data, profiler tabs and header usage',
+      'queries, sample data, profiler tabs and the usage strip',
       async () => {
         serveSampleData('tables');
         serveProfiler();
@@ -327,7 +353,7 @@ describe('Entity view permissions', suiteTimeout(90_000), () => {
           }
         }
 
-        await expectHeaderUsage(denied);
+        await expectTableUsageStrip(denied);
       },
       scaled(90_000)
     );

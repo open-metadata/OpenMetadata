@@ -261,6 +261,8 @@ def test_lineage_checks_full_column_pairs_and_edge_direction(graph):
         lineage_has_columns(("svc.db.demo.child.a",), ("svc.db.demo.view.y",))(graph)
     with pytest.raises(AssertionError):
         lineage_has_columns(("svc.db.other.child.a",), ("svc.db.demo.view.x",))(graph)
+    with pytest.raises(AssertionError, match=r"unexpected \[\('svc.db.demo.child.b', 'svc.db.demo.view.y'\)\]"):
+        lineage_has_columns(("svc.db.demo.child.a",), ("svc.db.demo.view.x",))(graph)
     reversed_graph = deepcopy(graph)
     reversed_graph["upstreamEdges"][0].update(fromEntity="2", toEntity="1")
     with pytest.raises(AssertionError):

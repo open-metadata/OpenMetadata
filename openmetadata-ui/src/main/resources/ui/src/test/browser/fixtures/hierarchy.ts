@@ -107,6 +107,13 @@ export const DRIVE_SERVICE = service(
   'GoogleDrive'
 );
 
+export const MESSAGING_SERVICE = service(
+  '00000000-0000-4000-8000-0000000000b5',
+  'messagingService',
+  'pw_kafka',
+  'Kafka'
+);
+
 export const API_SERVICE = service(
   '00000000-0000-4000-8000-0000000000b3',
   'apiService',

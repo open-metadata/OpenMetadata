@@ -1,7 +1,7 @@
 # Power BI DirectLake lineage links a source table only when exactly one table matches
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-03 (initial)
+- **Revisions:** v1 2026-12-03 (initial); v2 2026-12-15 (no `schemaName`; renamed columns)
 - **Deciders:** lboscherie-prog
 - **Guard:** `test_directlake_renamed_table_lineage_searches_source_table` and
   `test_parse_table_info_from_directlake_entity_source` in
@@ -19,20 +19,25 @@ other Power BI parsers take the first search hit; doing so here could link a mod
 environment's table, depending on search order.
 
 ## Decision
-- When no M parser matches, `schemaName` is set and the expression is a bare identifier
-  (`[\w-]+`), `_parse_table_info_from_source_exp` returns `{"schema", "table"}` with
-  `unique_match: True`.
+- When no M parser matches and the expression is a bare identifier (`[\w-]+`),
+  `_parse_table_info_from_source_exp` returns `{"schema", "table"}` with `unique_match: True`.
+  `schemaName` narrows the search when present; a lakehouse without schemas gives none, and the
+  search is then `<service>.*.*.<table>`.
 - For entries flagged `unique_match`, `_get_table_and_datamodel_lineage` fetches every match and
   creates the table → data model edge only if exactly one table matches. With more than one match
   it creates no edge and logs at debug level.
-- When `schemaName` is absent, or the expression is not a bare identifier, the branch does not
-  apply: the table keeps the existing fallback to the model table name.
+- When the expression is not a bare identifier, the branch does not apply: the table keeps the
+  existing fallback to the model table name.
+- A model column with no same-named warehouse column links to the warehouse column whose name is
+  equal once case, spaces and punctuation are dropped (`Card Number` from `card_number`), only when
+  exactly one column matches. The scan has no `sourceColumn`, so this is the only signal it gives.
 - Every other parser keeps first-hit resolution; this record does not change them.
 
 ## Consequences
 A table renamed in a DirectLake model gets lineage when its `schema.table` is unique across the
 searched services; an ambiguous one gets no edge instead of a possibly wrong one. Users disambiguate
 with `dbServicePrefixes` (service and database), which narrows the search to one table. Column
-lineage for columns renamed in the model is still not resolved, since the scan returns no
-`sourceColumn`. Revisit if the scan starts exposing the lakehouse at table level, or if the other
+lineage for a column renamed beyond case, spacing and punctuation (`Amount` from `amt_eur`) is
+still not resolved, since the scan returns no `sourceColumn`; resolving it needs the model
+definition (Fabric `getDefinition`, which requires write access to the model). Revisit if the scan starts exposing the lakehouse at table level, or if the other
 parsers move to unique-match resolution.

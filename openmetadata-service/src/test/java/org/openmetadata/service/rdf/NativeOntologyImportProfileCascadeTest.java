@@ -1,10 +1,10 @@
 package org.openmetadata.service.rdf;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.URI;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -13,7 +13,8 @@ import org.openmetadata.schema.api.data.NativeOntologyImportFormat;
 import org.openmetadata.schema.api.data.NativeOntologyImportPreview;
 import org.openmetadata.schema.api.data.PreviewNativeOntologyImport;
 import org.openmetadata.schema.entity.data.Ontology;
-import org.openmetadata.schema.type.OntologyChangeOperationType;
+import org.openmetadata.schema.entity.data.OntologyAxiom;
+import org.openmetadata.schema.type.OntologyChangeOperation;
 import org.openmetadata.schema.type.OntologyReleaseMember.MemberKind;
 import org.openmetadata.schema.type.OntologyState;
 import org.openmetadata.service.ontology.OntologyWorkingSnapshot;
@@ -50,11 +51,13 @@ class NativeOntologyImportProfileCascadeTest {
   void aRestrictionOverADataRangeASaveWouldRefuseIsSkippedAtPreview(final String axiom) {
     final NativeOntologyImportPreview preview = preview(PREFIXES + axiom);
 
-    final var types =
+    final var keptAxioms =
         preview.getChangeSet().getOperations().stream()
-            .map(operation -> operation.getOperationType())
+            .map(OntologyChangeOperation::getAxiom)
+            .filter(Objects::nonNull)
+            .map(OntologyAxiom::getFunctionalSyntax)
             .toList();
-    assertTrue(!types.contains(OntologyChangeOperationType.UPSERT_AXIOM), types.toString());
+    assertEquals(List.of("Declaration(Datatype(<https://example.org/Text>))"), keptAxioms);
     assertEquals(1, preview.getSummary().getCounts().getSkippedRelations());
   }
 

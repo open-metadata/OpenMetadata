@@ -70,6 +70,10 @@ export const getEntityStatusBadgeConfig = (
 
 // Unprocessed is the status every entity starts in, so on its own it tells
 // the user nothing; a missing status means the same.
+// The server omits entityStatus for an entity that was never put through review; the UI treats that as approved.
+export const isApprovedStatus = (status?: string): boolean =>
+  (status ?? EntityStatus.Approved) === EntityStatus.Approved;
+
 export const isUnprocessedStatus = (status?: string): boolean =>
   !status || status.toLowerCase() === EntityStatus.Unprocessed.toLowerCase();
 

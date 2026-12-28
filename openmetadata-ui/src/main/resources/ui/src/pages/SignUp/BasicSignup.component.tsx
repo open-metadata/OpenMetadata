@@ -12,6 +12,7 @@
  */
 
 import {
+  Box,
   Button,
   Card,
   FieldProp,
@@ -190,56 +191,58 @@ const BasicSignUp = () => {
         className="tw:m-auto tw:flex tw:w-full tw:max-w-[520px] tw:flex-col tw:justify-center tw:px-6 tw:py-10"
         data-testid="signin-page">
         <Card className="tw:w-full tw:shadow-xl" variant="elevated">
-          <Card.Content className="tw:flex tw:flex-col tw:items-center tw:gap-6 tw:p-10">
-            <BrandImage isMonoGram height="auto" width={50} />
-            <Typography
-              as="h1"
-              className="tw:whitespace-nowrap tw:text-center"
-              size="display-sm"
-              weight="semibold">
-              {t('label.welcome-to')} {brandName}
-            </Typography>
+          <Card.Content className="tw:p-10">
+            <Box align="center" direction="col" gap={6}>
+              <BrandImage isMonoGram height="auto" width={50} />
+              <Typography
+                as="h1"
+                className="tw:whitespace-nowrap tw:text-center"
+                size="display-sm"
+                weight="semibold">
+                {t('label.welcome-to')} {brandName}
+              </Typography>
 
-            {isAuthProviderBasic ? (
-              <div className="tw:flex tw:w-full tw:flex-col tw:gap-6">
-                <HookForm
-                  className="tw:flex tw:flex-col tw:gap-5"
-                  form={form}
-                  onSubmit={form.handleSubmit(handleSubmit)}>
-                  <FormFields
-                    fields={[
-                      firstNameField,
-                      lastNameField,
-                      emailField,
-                      passwordField,
-                      confirmPasswordField,
-                    ]}
-                  />
+              {isAuthProviderBasic ? (
+                <div className="tw:flex tw:w-full tw:flex-col tw:gap-6">
+                  <HookForm
+                    className="tw:flex tw:flex-col tw:gap-5"
+                    form={form}
+                    onSubmit={form.handleSubmit(handleSubmit)}>
+                    <FormFields
+                      fields={[
+                        firstNameField,
+                        lastNameField,
+                        emailField,
+                        passwordField,
+                        confirmPasswordField,
+                      ]}
+                    />
 
-                  <Button
-                    className="tw:w-full tw:justify-center"
-                    color="primary"
-                    data-testid="create-account"
-                    size="lg"
-                    type="submit">
-                    {t('label.create-entity', { entity: t('label.account') })}
-                  </Button>
-                </HookForm>
+                    <Button
+                      className="tw:w-full tw:justify-center"
+                      color="primary"
+                      data-testid="create-account"
+                      size="lg"
+                      type="submit">
+                      {t('label.create-entity', { entity: t('label.account') })}
+                    </Button>
+                  </HookForm>
 
-                <div className="tw:flex tw:items-center tw:justify-center tw:gap-1">
-                  <Typography color="secondary" size="text-sm">
-                    {t('message.already-a-user')}
-                  </Typography>
-                  <Button
-                    color="link-color"
-                    data-testid="login"
-                    size="sm"
-                    onPress={handleLogin}>
-                    {t('label.login')}
-                  </Button>
+                  <div className="tw:flex tw:items-center tw:justify-center tw:gap-1">
+                    <Typography color="secondary" size="text-sm">
+                      {t('message.already-a-user')}
+                    </Typography>
+                    <Button
+                      color="link-color"
+                      data-testid="login"
+                      size="sm"
+                      onPress={handleLogin}>
+                      {t('label.login')}
+                    </Button>
+                  </div>
                 </div>
-              </div>
-            ) : null}
+              ) : null}
+            </Box>
           </Card.Content>
         </Card>
       </div>

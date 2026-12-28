@@ -130,8 +130,12 @@ export interface OntologyAxiom {
      */
     expressions:        OntologyExpression[];
     fullyQualifiedName: string;
-    href?:              string;
-    id:                 string;
+    /**
+     * One editable OWL axiom in Functional Syntax using absolute IRIs.
+     */
+    functionalSyntax?: string;
+    href?:             string;
+    id:                string;
     /**
      * Bot user that performed the action on behalf of the actual user.
      */
@@ -157,6 +161,7 @@ export enum AxiomType {
     DisjointWith = "DISJOINT_WITH",
     EquivalentClass = "EQUIVALENT_CLASS",
     ObjectPropertyAssertion = "OBJECT_PROPERTY_ASSERTION",
+    OwlAxiom = "OWL_AXIOM",
     SubclassOf = "SUBCLASS_OF",
 }
 
@@ -258,8 +263,8 @@ export interface OntologyExpression {
      */
     literal?: Literal;
     /**
-     * Nested expressions for intersection and union expressions. Minimum operand counts are
-     * enforced per expression kind by the OWL profile guard.
+     * Nested expressions for intersection, union and unary complement expressions. Minimum
+     * operand counts are enforced per expression kind by the OWL profile guard.
      */
     operands?: OntologyExpression[];
     /**
@@ -273,6 +278,7 @@ export interface OntologyExpression {
  * Kind of recursive class expression.
  */
 export enum ExpressionKind {
+    Complement = "COMPLEMENT",
     Intersection = "INTERSECTION",
     NamedClass = "NAMED_CLASS",
     OneOf = "ONE_OF",
@@ -316,6 +322,8 @@ export enum RestrictionKind {
  * Owning ontology entity. Glossaries do not own ontology definitions.
  *
  * Reference to the data contract for this entity.
+ *
+ * The glossary or glossary term that declares the property.
  *
  * Glossary that this term belongs to.
  *
@@ -582,9 +590,13 @@ export interface OntologyConcept {
      */
     superClasses?: string[];
     synonyms?:     string[];
-    updatedAt?:    number;
-    updatedBy?:    string;
-    version?:      number;
+    /**
+     * Text annotations for multilingual RDF labels and descriptions.
+     */
+    textAnnotations?: OntologyTextAnnotation[];
+    updatedAt?:       number;
+    updatedBy?:       string;
+    version?:         number;
 }
 
 /**
@@ -644,6 +656,24 @@ export enum OntologyDefinitionStatus {
     Approved = "Approved",
     Draft = "Draft",
     InReview = "InReview",
+}
+
+/**
+ * An RDF text annotation in its source language. An absent language represents a plain
+ * string.
+ */
+export interface OntologyTextAnnotation {
+    language?: string;
+    predicate: Predicate;
+    value:     string;
+}
+
+export enum Predicate {
+    HTTPWWWW3Org200001RDFSchemaComment = "http://www.w3.org/2000/01/rdf-schema#comment",
+    HTTPWWWW3Org200001RDFSchemaLabel = "http://www.w3.org/2000/01/rdf-schema#label",
+    HTTPWWWW3Org200402SkosCoreAltLabel = "http://www.w3.org/2004/02/skos/core#altLabel",
+    HTTPWWWW3Org200402SkosCoreDefinition = "http://www.w3.org/2004/02/skos/core#definition",
+    HTTPWWWW3Org200402SkosCorePrefLabel = "http://www.w3.org/2004/02/skos/core#prefLabel",
 }
 
 /**
@@ -769,8 +799,13 @@ export interface Glossary {
     /**
      * Owners of this glossary.
      */
-    owners?:   EntityReference[];
-    provider?: ProviderType;
+    owners?: EntityReference[];
+    /**
+     * Typed properties this glossary declares. They apply to every term in the glossary, at any
+     * depth.
+     */
+    propertyDefinitions?: GlossaryTermProperty[];
+    provider?:            ProviderType;
     /**
      * User references of the reviewers for this glossary.
      */
@@ -837,6 +872,80 @@ export interface Namespace {
      * Short prefix for the namespace (e.g., `hcp`).
      */
     prefix?: string;
+}
+
+/**
+ * A typed property that a glossary declares for every term in it, or that a glossary term
+ * declares for itself and, when inheritable, for every term below it. See
+ * ADR:2026-11-12-glossary-terms-declare-their-own-properties-and-values.
+ *
+ * The property definition.
+ */
+export interface GlossaryTermProperty {
+    /**
+     * Datatype of the property's values. It never changes after the property is declared.
+     */
+    datatype: GlossaryTermPropertyDatatype;
+    /**
+     * What the property captures.
+     */
+    description?: string;
+    /**
+     * Label shown for the property. It can change at any time.
+     */
+    displayName?: string;
+    /**
+     * Entity types an `entityReference` property may name, such as `user`, `team` or `table`.
+     * Required for `entityReference` and rejected otherwise.
+     */
+    entityTypes?: string[];
+    /**
+     * Allowed values of an `enum` property. Required for `enum` and rejected otherwise.
+     */
+    enumValues?: string[];
+    /**
+     * Term definitions only. When true, which is also the meaning of an absent flag, every term
+     * below the declaring term has the property. A glossary definition that carries it is
+     * rejected.
+     */
+    inheritable?: boolean;
+    /**
+     * When true the property holds up to 100 values. Allowed for `string`, `enum` and
+     * `entityReference` only.
+     */
+    multiValued?: boolean;
+    /**
+     * Name of the property. Values are keyed by it, so it never changes.
+     */
+    name: string;
+    /**
+     * When true every term the property applies to must hold a value, and the server refuses a
+     * write of a term that lacks one.
+     */
+    required?: boolean;
+    /**
+     * Display unit for the values. Nothing converts between units.
+     */
+    unit?: string;
+}
+
+/**
+ * Datatype of the property's values. It never changes after the property is declared.
+ *
+ * Datatype of a glossary term property. Values are stored as lexical strings and checked
+ * against the matching XSD datatype.
+ */
+export enum GlossaryTermPropertyDatatype {
+    Boolean = "boolean",
+    Date = "date",
+    DateTime = "dateTime",
+    Decimal = "decimal",
+    EntityReference = "entityReference",
+    Enum = "enum",
+    Integer = "integer",
+    Markdown = "markdown",
+    String = "string",
+    URL = "url",
 }
 
 /**
@@ -1166,6 +1275,10 @@ export interface OntologyProperty {
      */
     superProperties?: string[];
     /**
+     * Text annotations for multilingual RDF labels and descriptions.
+     */
+    textAnnotations?: OntologyTextAnnotation[];
+    /**
      * Unit IRI or display symbol for a DATA property, retained as an annotation without
      * implying conversion.
      */
@@ -1353,6 +1466,11 @@ export interface GlossaryTerm {
      */
     domains?: EntityReference[];
     /**
+     * Read-only. Every property the term has, declared by the glossary, an ancestor or the term
+     * itself, with the values the term stores. Computed on read when `fields` asks for it.
+     */
+    effectiveProperties?: EffectiveGlossaryTermProperty[];
+    /**
      * Approval status of the glossary term.
      */
     entityStatus?: EntityStatus;
@@ -1411,8 +1529,18 @@ export interface GlossaryTerm {
      * Parent glossary term that this term is child of. When `null` this term is the root term
      * of the glossary.
      */
-    parent?:   EntityReference;
-    provider?: ProviderType;
+    parent?: EntityReference;
+    /**
+     * Typed properties this term declares. Inheritable ones apply to every term below it.
+     */
+    propertyDefinitions?: GlossaryTermProperty[];
+    /**
+     * Values this term stores, keyed by the name of a property the term has. A term stores only
+     * its own values; none are inherited. An empty list means no value and is removed before
+     * the term is stored.
+     */
+    propertyValues?: { [key: string]: string[] };
+    provider?:       ProviderType;
     /**
      * Link to a reference from an external glossary.
      */
@@ -1459,6 +1587,34 @@ export interface GlossaryTerm {
      * Votes on the entity.
      */
     votes?: Votes;
+}
+
+/**
+ * A property a glossary term has, declared by the glossary, by the term itself or by an
+ * ancestor, with the values the term stores for it.
+ */
+export interface EffectiveGlossaryTermProperty {
+    /**
+     * The glossary or glossary term that declares the property.
+     */
+    declaredBy: EntityReference;
+    /**
+     * True when the glossary or another term declares the property.
+     */
+    inherited: boolean;
+    /**
+     * The property definition.
+     */
+    property: GlossaryTermProperty;
+    /**
+     * For an `entityReference` property, the entities `values` name, in the same order.
+     * Entities that were hard deleted, or that the caller may not view, are left out.
+     */
+    references?: EntityReference[];
+    /**
+     * The values this term stores. Empty when the term stores none.
+     */
+    values: string[];
 }
 
 export interface TermReference {

@@ -126,11 +126,11 @@ entityFactories.forEach((createEntity) => {
         parentCrumbName = entity.apiCollection.name;
       }
 
-      if (parentCrumbName) {
-        await clickBreadcrumbAncestor(page, parentCrumbName);
-      } else {
-        await page.getByTestId('breadcrumb').getByRole('link').first().click();
-      }
+      const { displayName, name } = entity.serviceResponseData;
+      await clickBreadcrumbAncestor(
+        page,
+        parentCrumbName ?? displayName ?? name
+      );
 
       await setDomain(page, domain.responseData);
       await waitForAllLoadersToDisappear(page);

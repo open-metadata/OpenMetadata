@@ -10,6 +10,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.ColumnSortOrder;
 import org.openmetadata.service.jdbi3.TableRepository;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.util.EntityUtil.Fields;
@@ -60,6 +61,22 @@ public final class ColumnFieldAccess {
       ResourceContextInterface table,
       String fieldsParam) {
     return readable(viewFilter, securityContext, table, fieldsParam, SEARCH_WILDCARD_FIELDS);
+  }
+
+  /**
+   * {@code sortBy} for a column read. A profile metric orders the columns by their profiles, so a
+   * caller who may not read profiles gets the default name order rather than their ranking
+   * (ADR:2026-12-16-table-columns-page-by-profile-metric).
+   */
+  public static String readableSortBy(
+      ViewPermissionFilter viewFilter,
+      SecurityContext securityContext,
+      ResourceContextInterface table,
+      String sortBy) {
+    boolean isHiddenRanking =
+        ColumnSortOrder.isProfileMetric(sortBy)
+            && !mayRead(viewFilter, securityContext, table, PROFILE_FIELD);
+    return isHiddenRanking ? ColumnSortOrder.NAME : sortBy;
   }
 
   private static String readable(

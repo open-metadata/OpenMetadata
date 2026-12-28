@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -22,14 +23,22 @@ import { exportSearchResultsAsync, searchQuery } from '../../rest/searchAPI';
 
 import useCustomLocation from '../../hooks/useCustomLocation/useCustomLocation';
 import { ExploreSearchIndex } from '../../interface/discovery/explore.interface';
+import { getDropDownItems } from '../../utils/AdvancedSearchUtils';
 import { useAdvanceSearch } from '../Explore/AdvanceSearchProvider/AdvanceSearchProvider.component';
 import {
   MOCK_EXPLORE_SEARCH_RESULTS,
   MOCK_EXPLORE_TAB_ITEMS,
 } from '../Explore/Explore.mock';
 import ExploreTree from '../Explore/ExploreTree/ExploreTree';
-import SearchedData from '../SearchedData/SearchedData';
 import ExploreV1 from './ExploreV1.component';
+
+jest.mock(
+  '../discovery/explore/CustomPropertyQuickFilter/CustomPropertyQuickFilter',
+  () => ({
+    __esModule: true,
+    default: () => <div data-testid="custom-property-quick-filter-trigger" />,
+  })
+);
 
 jest.mock('@openmetadata/ui-core-components', () => {
   const Button = ({
@@ -208,6 +217,7 @@ jest.mock('@openmetadata/ui-core-components', () => {
     Dialog: actual.Dialog,
     Divider,
     Dropdown,
+    FilterSelect: actual.FilterSelect,
     Modal: actual.Modal,
     ModalOverlay: actual.ModalOverlay,
     PaginationCardWithControls,
@@ -216,6 +226,7 @@ jest.mock('@openmetadata/ui-core-components', () => {
     Skeleton: actual.Skeleton,
     Tabs,
     Toggle,
+    TriggerButton: actual.TriggerButton,
     Typography,
   };
 });
@@ -349,6 +360,7 @@ jest.mock(
   '../../components/Explore/AdvanceSearchProvider/AdvanceSearchProvider.component',
   () => ({
     useAdvanceSearch: jest.fn().mockImplementation(() => ({
+      config: { fields: {} },
       toggleModal: jest.fn(),
       sqlQuery: '',
       queryFilter: undefined,
@@ -450,6 +462,7 @@ const props = {
   sortValue: '',
   onChangeSort: onChangeSort,
   onChangeShowDeleted: onChangeShowDeleted,
+  onChangeCustomPropertyFilter: jest.fn(),
   showDeleted: false,
   onChangePage: onChangePage,
   onChangePageSize: onChangePageSize,
@@ -474,6 +487,7 @@ describe('ExploreV1', () => {
       search: '',
     }));
     (useAdvanceSearch as jest.Mock).mockImplementation(() => ({
+      config: { fields: {} },
       toggleModal: jest.fn(),
       sqlQuery: '',
       queryFilter: undefined,
@@ -487,12 +501,78 @@ describe('ExploreV1', () => {
       jobId: '1',
       message: 'Export initiated',
     });
+    (getDropDownItems as jest.Mock).mockReturnValue([]);
   });
 
   it('renders component without errors', async () => {
     render(<ExploreV1 {...props} />, { wrapper: Wrapper });
 
     expect(screen.getByText('ExploreTree')).toBeInTheDocument();
+  });
+
+  it('keeps the Custom Properties filter on the bar in classic mode, with no More filters menu', () => {
+    (useAdvanceSearch as jest.Mock).mockImplementation(() => ({
+      config: { fields: { extension: { subfields: { owner_note: {} } } } },
+      toggleModal: jest.fn(),
+      sqlQuery: '',
+      queryFilter: undefined,
+      onResetQueryFilter: jest.fn(),
+      onResetAllFilters: jest.fn(),
+    }));
+
+    render(<ExploreV1 {...props} />, { wrapper: Wrapper });
+
+    expect(
+      screen.getByTestId('custom-property-quick-filter-trigger')
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('more-filters-item-extension')
+    ).not.toBeInTheDocument();
+  });
+
+  it('keeps the Custom Properties filter off the AI-mode bar until it is applied', () => {
+    mockIsAiMode.mockReturnValue(true);
+    render(<ExploreV1 {...props} />, { wrapper: Wrapper });
+
+    expect(
+      screen.queryByTestId('custom-property-quick-filter-trigger')
+    ).not.toBeInTheDocument();
+  });
+
+  it('shows the Custom Properties filter on the AI-mode bar once it is applied', () => {
+    mockIsAiMode.mockReturnValue(true);
+    (useCustomLocation as jest.Mock).mockImplementation(() => ({
+      search: `?customPropertyFilter=${encodeURIComponent(
+        JSON.stringify({ query: { term: { entityType: 'table' } } })
+      )}`,
+    }));
+
+    render(<ExploreV1 {...props} />, { wrapper: Wrapper });
+
+    expect(
+      screen.getByTestId('custom-property-quick-filter-trigger')
+    ).toBeInTheDocument();
+  });
+
+  it('lists Custom Properties under AI-mode More filters when properties exist', () => {
+    mockIsAiMode.mockReturnValue(true);
+    (useAdvanceSearch as jest.Mock).mockImplementation(() => ({
+      config: { fields: { extension: { subfields: { owner_note: {} } } } },
+      toggleModal: jest.fn(),
+      sqlQuery: '',
+      queryFilter: undefined,
+      onResetQueryFilter: jest.fn(),
+      onResetAllFilters: jest.fn(),
+    }));
+
+    render(<ExploreV1 {...props} />, { wrapper: Wrapper });
+
+    expect(screen.getByTestId('more-filters-item-extension')).toHaveTextContent(
+      'label.custom-property-plural'
+    );
+    expect(
+      screen.queryByTestId('custom-property-quick-filter-trigger')
+    ).not.toBeInTheDocument();
   });
 
   it('lists entity types as selectable tabs while searching', () => {
@@ -577,6 +657,7 @@ describe('ExploreV1', () => {
   it('shows query-panel empty text for an advanced-search-only filter', () => {
     const onResetAllFilters = jest.fn();
     (useAdvanceSearch as jest.Mock).mockImplementation(() => ({
+      config: { fields: {} },
       toggleModal: jest.fn(),
       sqlQuery: 'serviceType = BigQuery',
       queryFilter: { query: { bool: { must: [] } } },
@@ -598,6 +679,7 @@ describe('ExploreV1', () => {
     const onResetQueryFilter = jest.fn();
     const onResetAllFilters = jest.fn();
     (useAdvanceSearch as jest.Mock).mockImplementation(() => ({
+      config: { fields: {} },
       toggleModal: jest.fn(),
       sqlQuery: 'serviceType = BigQuery',
       queryFilter: { query: { bool: { must: [] } } },
@@ -716,6 +798,168 @@ describe('ExploreV1', () => {
     await waitFor(() => expect(exportButton).toBeEnabled());
   });
 
+  describe('quickFilter clauses no chip represents', () => {
+    const typeClause = {
+      bool: { should: [{ term: { 'entityType.keyword': 'table' } }] },
+    };
+    const noTestSuite = { exists: { field: 'testSuite.id' } };
+
+    beforeEach(() => {
+      (getDropDownItems as jest.Mock).mockReturnValue([
+        { key: 'entityType.keyword', label: 'label.data-asset-plural' },
+        { key: 'tier.tagFQN', label: 'label.tier' },
+      ]);
+    });
+
+    it('keeps them when a chip is removed', () => {
+      render(
+        <ExploreV1
+          {...props}
+          quickFilters={{
+            query: {
+              bool: {
+                must: [
+                  typeClause,
+                  {
+                    bool: {
+                      should: [{ term: { 'tier.tagFQN': 'Tier.Tier1' } }],
+                      minimum_should_match: 1,
+                    },
+                  },
+                ],
+                must_not: [noTestSuite],
+              },
+            },
+          }}
+        />,
+        { wrapper: Wrapper }
+      );
+
+      fireEvent.click(screen.getByTestId('remove-chip-tier.tagFQN-Tier.Tier1'));
+
+      expect(onChangeAdvancedSearchQuickFilters).toHaveBeenCalledWith({
+        query: { bool: { must: [typeClause], must_not: [noTestSuite] } },
+      });
+    });
+
+    it('shows a plain term on a dropdown field as a chip the user can remove', () => {
+      render(
+        <ExploreV1
+          {...props}
+          quickFilters={{
+            query: {
+              bool: { must: [{ term: { 'tier.tagFQN': 'Tier.Tier1' } }] },
+            },
+          }}
+        />,
+        { wrapper: Wrapper }
+      );
+
+      expect(
+        screen.queryByTestId('query-chip-non-chip-filter')
+      ).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByTestId('remove-chip-tier.tagFQN-Tier.Tier1'));
+
+      expect(onChangeAdvancedSearchQuickFilters).toHaveBeenCalledWith(
+        undefined
+      );
+    });
+
+    it('keeps them when a tree selection replaces the chips', () => {
+      render(
+        <ExploreV1
+          {...props}
+          quickFilters={{ query: { bool: { must_not: [noTestSuite] } } }}
+        />,
+        { wrapper: Wrapper }
+      );
+
+      const { onFieldValueSelect } = (ExploreTree as jest.Mock).mock.calls.at(
+        -1
+      )[0];
+      onFieldValueSelect([
+        {
+          key: 'entityType.keyword',
+          label: 'label.data-asset-plural',
+          value: [{ key: 'table', label: 'table' }],
+        },
+      ]);
+
+      expect(onChangeAdvancedSearchQuickFilters).toHaveBeenCalledWith({
+        query: { bool: { must: [typeClause], must_not: [noTestSuite] } },
+      });
+    });
+
+    it('keeps them when a tree leaf sets the type and the browse path', () => {
+      const onTreeSelect = jest.fn();
+      const browseFields = [
+        {
+          key: 'service.displayName.keyword',
+          label: 'label.service',
+          value: [{ key: 'sample_data', label: 'sample_data' }],
+        },
+      ];
+      render(
+        <ExploreV1
+          {...props}
+          quickFilters={{ query: { bool: { must_not: [noTestSuite] } } }}
+          onTreeSelect={onTreeSelect}
+        />,
+        { wrapper: Wrapper }
+      );
+
+      const { onTreeSelect: onLeafSelect } = (
+        ExploreTree as jest.Mock
+      ).mock.calls.at(-1)[0];
+      act(() => {
+        onLeafSelect({
+          browseFields,
+          typeField: {
+            key: 'entityType.keyword',
+            label: 'label.data-asset-plural',
+            value: [{ key: 'Table', label: 'Table' }],
+          },
+        });
+      });
+
+      expect(onTreeSelect).toHaveBeenCalledWith({
+        browseFields,
+        quickFilter: {
+          query: { bool: { must: [typeClause], must_not: [noTestSuite] } },
+        },
+      });
+    });
+
+    it('shows them as a read-only chip with Clear All', () => {
+      const onResetAllFilters = jest.fn();
+      (useAdvanceSearch as jest.Mock).mockImplementation(() => ({
+        config: { fields: {} },
+        toggleModal: jest.fn(),
+        sqlQuery: '',
+        queryFilter: undefined,
+        onResetQueryFilter: jest.fn(),
+        onResetAllFilters,
+      }));
+
+      render(
+        <ExploreV1
+          {...props}
+          quickFilters={{ query: { bool: { must_not: [noTestSuite] } } }}
+        />,
+        { wrapper: Wrapper }
+      );
+
+      expect(
+        screen.getByTestId('query-chip-non-chip-filter')
+      ).toBeInTheDocument();
+
+      fireEvent.click(screen.getByTestId('clear-all-chips'));
+
+      expect(onResetAllFilters).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('passes updated onFieldValueSelect to ExploreTree when onChangeAdvancedSearchQuickFilters prop changes', () => {
     const callbackV1 = jest.fn();
     const callbackV2 = jest.fn();
@@ -762,18 +1006,17 @@ describe('ExploreV1', () => {
     expect(exportButton).toBeDisabled();
   });
 
-  it('passes showResultCount=true to SearchedData when quickFilters is active', () => {
+  it('shows the result count in the query row when quickFilters is active', () => {
     render(<ExploreV1 {...props} />, { wrapper: Wrapper });
 
-    const lastCall = (SearchedData as jest.Mock).mock.calls.at(-1)?.[0];
-
-    expect(lastCall).toEqual(
-      expect.objectContaining({ showResultCount: true })
+    expect(screen.getByTestId('search-results-count')).toHaveTextContent(
+      'label.count-result'
     );
   });
 
-  it('passes showResultCount=false to SearchedData when no filters are active', () => {
+  it('hides the result count when no filters are active', () => {
     (useAdvanceSearch as jest.Mock).mockReturnValueOnce({
+      config: { fields: {} },
       toggleModal: jest.fn(),
       sqlQuery: '',
       queryFilter: undefined,
@@ -785,15 +1028,14 @@ describe('ExploreV1', () => {
       wrapper: Wrapper,
     });
 
-    const lastCall = (SearchedData as jest.Mock).mock.calls.at(-1)?.[0];
-
-    expect(lastCall).toEqual(
-      expect.objectContaining({ showResultCount: false })
-    );
+    expect(
+      screen.queryByTestId('search-results-count')
+    ).not.toBeInTheDocument();
   });
 
-  it('passes showResultCount=true to SearchedData when advanced search queryFilter is active', () => {
+  it('shows the result count in the query row when advanced search queryFilter is active', () => {
     (useAdvanceSearch as jest.Mock).mockImplementation(() => ({
+      config: { fields: {} },
       toggleModal: jest.fn(),
       sqlQuery: '',
       queryFilter: {
@@ -807,10 +1049,32 @@ describe('ExploreV1', () => {
       wrapper: Wrapper,
     });
 
-    const lastCall = (SearchedData as jest.Mock).mock.calls.at(-1)?.[0];
+    expect(screen.getByTestId('search-results-count')).toHaveTextContent(
+      'label.count-result'
+    );
+  });
 
-    expect(lastCall).toEqual(
-      expect.objectContaining({ showResultCount: true })
+  it('shows the result count in the query row when only the custom property filter is active', () => {
+    (useAdvanceSearch as jest.Mock).mockImplementation(() => ({
+      config: { fields: {} },
+      toggleModal: jest.fn(),
+      sqlQuery: '',
+      queryFilter: undefined,
+      onResetQueryFilter: jest.fn(),
+      onResetAllFilters: jest.fn(),
+    }));
+    (useCustomLocation as jest.Mock).mockImplementation(() => ({
+      search: `?customPropertyFilter=${encodeURIComponent(
+        JSON.stringify({ query: { term: { entityType: 'table' } } })
+      )}`,
+    }));
+
+    render(<ExploreV1 {...props} quickFilters={undefined} />, {
+      wrapper: Wrapper,
+    });
+
+    expect(screen.getByTestId('search-results-count')).toHaveTextContent(
+      'label.count-result'
     );
   });
 });

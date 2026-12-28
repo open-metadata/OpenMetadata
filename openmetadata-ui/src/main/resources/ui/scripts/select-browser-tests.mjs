@@ -27,7 +27,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const UI = 'openmetadata-ui/src/main/resources/ui/';
@@ -230,7 +230,7 @@ export const selectTests = ({
 };
 
 /** UI-relative import graph of everything the browser tests reach. */
-const buildGraph = async (tests) => {
+export const buildGraph = async (tests) => {
   // CI's select job installs only esbuild and points here; locally it
   // resolves from node_modules.
   const { build } = await import(process.env.ESBUILD_PATH ?? 'esbuild');
@@ -274,6 +274,36 @@ const buildGraph = async (tests) => {
               external: true,
             })),
         },
+        {
+          // Vite's `?raw` / `?url` imports load a file as data (a SAML XML
+          // fixture), not code, whatever its extension; esbuild has no loader
+          // for most of them.
+          name: 'vite-asset-query',
+          setup: (b) =>
+            b.onResolve({ filter: /\?(raw|url|inline)$/ }, (args) => ({
+              path: args.path,
+              external: true,
+            })),
+        },
+        {
+          // Vite's `?worker` import starts the file as a Web Worker and
+          // gives back its constructor. Follow the file, so a change to the
+          // worker selects the tests that start it.
+          name: 'vite-worker-query',
+          setup: (b) => {
+            b.onResolve({ filter: /\?worker$/ }, (args) => ({
+              path: join(args.resolveDir, args.path.replace(/\?worker$/, '')),
+              namespace: 'vite-worker',
+            }));
+            b.onLoad({ filter: /.*/, namespace: 'vite-worker' }, (args) => ({
+              contents: `import ${JSON.stringify(
+                args.path
+              )}; export default class {}`,
+              resolveDir: dirname(args.path),
+              loader: 'js',
+            }));
+          },
+        },
       ],
     });
 
@@ -288,7 +318,10 @@ const buildGraph = async (tests) => {
           })),
       ])
     );
-  } catch {
+  } catch (error) {
+    // Every browser test then runs; say why in the job log.
+    process.stderr.write(`Import graph failed: ${error.message}\n`);
+
     return undefined;
   } finally {
     rmSync(outdir, { recursive: true, force: true });

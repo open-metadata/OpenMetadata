@@ -200,57 +200,59 @@ const KnowledgePageListRightPanel: FC<KnowledgePageListRightPanelProps> = ({
   return (
     <Card className="tw:h-full tw:p-5 tw:overflow-auto">
       <Card.Content
-        className="tw:p-0 tw:flex tw:flex-col tw:gap-6 knowledge-center-list-right-panel"
+        className="tw:p-0 knowledge-center-list-right-panel"
         data-testid="knowledge-center-right-panel">
-        <BookMarkWidget
-          handleRefreshBookMarkWidget={onRefreshBookMarkWidget}
-          refresh={refreshBookMarkWidget}
-        />
+        <Box direction="col" gap={6}>
+          <BookMarkWidget
+            handleRefreshBookMarkWidget={onRefreshBookMarkWidget}
+            refresh={refreshBookMarkWidget}
+          />
 
-        <WidgetCard
-          title={t('label.recently-viewed')}
-          titleIcon={
-            <Eye className="tw:text-quaternary tw:shrink-0" size={16} />
-          }>
-          {isEmpty(recentlyViewed) ? (
-            <Typography className="tw:text-quaternary" size="text-xs">
-              {t('message.no-recently-viewed-data')}
-            </Typography>
+          <WidgetCard
+            title={t('label.recently-viewed')}
+            titleIcon={
+              <Eye className="tw:text-quaternary tw:shrink-0" size={16} />
+            }>
+            {isEmpty(recentlyViewed) ? (
+              <Typography className="tw:text-quaternary" size="text-xs">
+                {t('message.no-recently-viewed-data')}
+              </Typography>
+            ) : (
+              <Box direction="col" gap={2}>
+                {recentViewsElement}
+              </Box>
+            )}
+          </WidgetCard>
+
+          {refreshTagsCategory ? (
+            <Loader />
           ) : (
-            <Box direction="col" gap={2}>
-              {recentViewsElement}
-            </Box>
+            <>
+              {map(quickLinksByTag, ([tagFqn, uniqueLinks]) => {
+                if (isEmpty(uniqueLinks)) {
+                  return null;
+                }
+
+                return (
+                  <WidgetCard
+                    title={startCase(tagFqn.split(FQN_SEPARATOR_CHAR)[1])}
+                    titleIcon={
+                      <Article
+                        className="tw:text-quaternary tw:shrink-0"
+                        size={16}
+                      />
+                    }>
+                    <Box direction="col" gap={2}>
+                      {map(uniqueLinks, (matchedQuickLink) =>
+                        getLink(matchedQuickLink, `tag-category-${tagFqn}`)
+                      )}
+                    </Box>
+                  </WidgetCard>
+                );
+              })}
+            </>
           )}
-        </WidgetCard>
-
-        {refreshTagsCategory ? (
-          <Loader />
-        ) : (
-          <>
-            {map(quickLinksByTag, ([tagFqn, uniqueLinks]) => {
-              if (isEmpty(uniqueLinks)) {
-                return null;
-              }
-
-              return (
-                <WidgetCard
-                  title={startCase(tagFqn.split(FQN_SEPARATOR_CHAR)[1])}
-                  titleIcon={
-                    <Article
-                      className="tw:text-quaternary tw:shrink-0"
-                      size={16}
-                    />
-                  }>
-                  <Box direction="col" gap={2}>
-                    {map(uniqueLinks, (matchedQuickLink) =>
-                      getLink(matchedQuickLink, `tag-category-${tagFqn}`)
-                    )}
-                  </Box>
-                </WidgetCard>
-              );
-            })}
-          </>
-        )}
+        </Box>
       </Card.Content>
     </Card>
   );

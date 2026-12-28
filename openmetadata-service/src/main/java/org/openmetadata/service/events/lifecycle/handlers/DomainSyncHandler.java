@@ -80,12 +80,19 @@ public class DomainSyncHandler implements EntityLifecycleEventHandler {
             ? effectiveDomains.stream().map(EntityReference::getFullyQualifiedName).toList()
             : "null");
 
-    syncTaskDomains(entityId, entityType, effectiveDomains);
-    syncAnnouncementDomains(entityId, entityType, effectiveDomains);
-    syncConversationDomains(entityId, entityType, effectiveDomains);
+    syncDependents(entityId, entityType, effectiveDomains);
   }
 
-  private void syncTaskDomains(UUID entityId, String entityType, List<EntityReference> newDomains) {
+  /** Puts the tasks, announcements and conversations about an entity in its domains. */
+  public static void syncDependents(
+      UUID entityId, String entityType, List<EntityReference> domains) {
+    syncTaskDomains(entityId, entityType, domains);
+    syncAnnouncementDomains(entityId, entityType, domains);
+    syncConversationDomains(entityId, entityType, domains);
+  }
+
+  private static void syncTaskDomains(
+      UUID entityId, String entityType, List<EntityReference> newDomains) {
     try {
       TaskRepository taskRepository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
       taskRepository.syncTaskDomainsForEntity(entityId, entityType, newDomains);
@@ -95,7 +102,7 @@ public class DomainSyncHandler implements EntityLifecycleEventHandler {
     }
   }
 
-  private void syncAnnouncementDomains(
+  private static void syncAnnouncementDomains(
       UUID entityId, String entityType, List<EntityReference> newDomains) {
     try {
       AnnouncementRepository announcementRepository =
@@ -110,7 +117,7 @@ public class DomainSyncHandler implements EntityLifecycleEventHandler {
     }
   }
 
-  private void syncConversationDomains(
+  private static void syncConversationDomains(
       UUID entityId, String entityType, List<EntityReference> newDomains) {
     try {
       Entity.getConversationRepository().syncDomainsForEntity(entityId, entityType, newDomains);

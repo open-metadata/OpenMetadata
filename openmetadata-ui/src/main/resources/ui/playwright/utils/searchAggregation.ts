@@ -12,7 +12,12 @@
  */
 import { Page, Response } from '@playwright/test';
 
-const AGGREGATE_PATH = '/api/v1/search/aggregate';
+// The lineage graph's filters aggregate over the walked lineage instead, with
+// the same request nested under `aggregation`.
+const AGGREGATE_PATHS = [
+  '/api/v1/search/aggregate',
+  '/api/v1/lineage/aggregate',
+];
 
 /**
  * A dropdown aggregates the same field twice — once on open, once per typed
@@ -49,17 +54,22 @@ type AggregationRequest = {
   deleted: string | null;
 };
 
+type PostedAggregation = {
+  fieldName?: string;
+  fieldValue?: string;
+  deleted?: boolean;
+};
+
 // Independent filters (lineage) POST the aggregation with the same field,
 // wrapped value and deleted flag in a JSON body instead of the query string.
 const readRequest = (response: Response): AggregationRequest => {
   const request = response.request();
 
   if (request.method() === 'POST') {
-    const body = (request.postDataJSON() ?? {}) as {
-      fieldName?: string;
-      fieldValue?: string;
-      deleted?: boolean;
+    const posted = (request.postDataJSON() ?? {}) as PostedAggregation & {
+      aggregation?: PostedAggregation;
     };
+    const body = posted.aggregation ?? posted;
 
     return {
       field: body.fieldName ?? null,
@@ -82,7 +92,8 @@ export const isAggregationResponse = (
   response: Response,
   wait: AggregationWait
 ): boolean => {
-  if (!new URL(response.url()).pathname.endsWith(AGGREGATE_PATH)) {
+  const { pathname } = new URL(response.url());
+  if (!AGGREGATE_PATHS.some((path) => pathname.endsWith(path))) {
     return false;
   }
 

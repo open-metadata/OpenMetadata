@@ -1,7 +1,8 @@
 # A pipeline run's runtime has one SQL definition, shared by the average and the runtime trend
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-06 (initial)
+- **Revisions:** v1 2026-11-06 (initial) · v2 2026-12-10 (the fallback starts at the run's start
+  time, not its key)
 - **Deciders:** harshsoni2024
 - **Guard:** `PipelineStatusPaginationSqlTest` (the average and the runtime trend over the same runs,
   on MySQL and PostgreSQL)
@@ -38,3 +39,10 @@ differently, so the same runs could show different numbers:
 - The status list's `minDuration`/`maxDuration` filter is not this definition: it measures the tasks
   a search matches, from their earliest start to their latest end.
 - Changing the definition means changing both constants and the guard's expected runtimes together.
+
+## Amendment: the fallback starts at the run's start time
+
+When no task has both a start and an end time, a run's runtime is its `endTime` minus its
+`runStartTime` (its `startTime`, else its `timestamp`), no longer minus its `timestamp`: the key is
+Airflow's logical date, a day or more before the run (ADR:2026-12-10-pipeline-runs-are-ordered-by-their-start-time).
+The run search document computes its `runtime` the same way.

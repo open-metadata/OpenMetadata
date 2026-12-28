@@ -17,12 +17,27 @@ import pytest
 from metadata.generated.schema.entity.services.dashboardService import DashboardService
 
 from ..runtime.ci import mask_secrets
+from ..runtime.cli import CliRunner
 from ..server import Env
 from . import baseline
 from .connector import TableauContext
 from .source import owned_project, verify_template
 
 CONTROL_WORKBOOK = f"{baseline.WORKBOOK_NAME} control"
+
+
+class _WarningTolerantCli(CliRunner):
+    """The site is shared, so other content can make the connector warn (a Metadata API backfill,
+    a workbook not yet indexed). Status only counts warnings, so none can be singled out; this
+    suite leaves them unchecked (ADR:2026-12-19-cli-e2e-v2-runs-fail-on-any-warning)."""
+
+    def run(self, invocation, *, expected_warnings=None, **expectations):
+        return super().run(invocation, expected_warnings=expected_warnings, **expectations)
+
+
+@pytest.fixture
+def cli(tmp_path) -> CliRunner:
+    return _WarningTolerantCli(tmp_path / "cli")
 
 
 @pytest.fixture(scope="session")

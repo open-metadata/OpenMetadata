@@ -1,6 +1,7 @@
 package org.openmetadata.service.resources.search;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -25,7 +26,10 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.search.PreviewSearchRequest;
 import org.openmetadata.schema.search.SearchRequest;
 import org.openmetadata.schema.settings.SettingsType;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.cache.CacheBundle;
+import org.openmetadata.service.cache.CachedSearchLayer;
 import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.search.SearchGateway;
 import org.openmetadata.service.search.SearchRepository;
@@ -105,6 +109,45 @@ class SearchResourceTest {
   }
 
   @Test
+  void aCachedSearchPageStillAppliesTheMemoryEvidenceProjection() throws Exception {
+    final SearchRepository repository = mock(SearchRepository.class);
+    final CachedSearchLayer cache = mock(CachedSearchLayer.class);
+    final SecurityContext securityContext = mock(SecurityContext.class);
+    final SubjectContext caller =
+        new SubjectContext(new User().withName("reader").withEmail("reader@example.test"), null);
+    final String page =
+        """
+        {"hits":{"hits":[{"_source":{"entityType":"contextMemory",
+          "relatedEntities":[{"type":"query","name":"projected reference"}]}}]}}
+        """;
+    when(cache.enabled()).thenReturn(true);
+    when(cache.loadOrCompute(any(), eq("reader"), eq(CachedSearchLayer.Operation.QUERY), any()))
+        .thenReturn(page);
+
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class);
+        MockedStatic<CacheBundle> caches = mockStatic(CacheBundle.class);
+        MockedStatic<DefaultAuthorizer> auth = mockStatic(DefaultAuthorizer.class);
+        MockedStatic<SettingsCache> settings = mockStatic(SettingsCache.class)) {
+      entity.when(Entity::getSearchRepository).thenReturn(repository);
+      caches.when(CacheBundle::getCachedSearchLayer).thenReturn(cache);
+      auth.when(() -> DefaultAuthorizer.getSubjectContext(securityContext)).thenReturn(caller);
+      PolicyEnforcementStubs.enforceSearch(settings, true);
+
+      final Response response =
+          new SearchResource(mock(Authorizer.class))
+              .searchPost(
+                  securityContext,
+                  new SearchRequest().withIndex(Entity.CONTEXT_MEMORY).withFrom(0).withSize(1));
+
+      assertEquals(200, response.getStatus());
+      assertEquals(
+          JsonUtils.readTree("{\"type\":\"query\"}"),
+          JsonUtils.readTree(response.getEntity().toString())
+              .at("/hits/hits/0/_source/relatedEntities/0"));
+    }
+  }
+
+  @Test
   void searchByFieldRunsThroughTheGatewayUnderTheCallersScope() throws Exception {
     SubjectContext nonAdmin =
         new SubjectContext(
@@ -140,6 +183,49 @@ class SearchResourceTest {
 
       assertEquals(200, response.getStatus());
       assertTrue(String.valueOf(response.getEntity()).contains("allowed-table"));
+    }
+  }
+
+  /**
+   * A source URL lookup returns whole documents from every index, so what a hit names follows the
+   * caller's access as on the query routes. No repository answers here, so the caller has no
+   * decision on the upstream table, and its entry and the SQL it names are not returned.
+   */
+  @Test
+  void searchBySourceUrlNamesOnlyTheLineageTheCallerCanView() throws Exception {
+    SubjectContext nonAdmin =
+        new SubjectContext(
+            new User().withId(UUID.randomUUID()).withName("alice").withIsAdmin(false), null);
+    String upstream = UUID.randomUUID().toString();
+    String hit =
+        """
+        {"hits":{"hits":[{"_id":"t","_source":{"name":"t","sourceUrl":"http://x","upstreamLineage":[
+          {"fromEntity":{"id":"%s","type":"table","fullyQualifiedName":"svc.db.s.hidden"},
+           "sqlQueryKey":"1"}],
+          "lineageSqlQueries":{"1":"select hidden_marker"}}}]}}"""
+            .formatted(upstream);
+    SearchGateway gateway = mock(SearchGateway.class);
+    when(gateway.searchBySourceUrl(eq("http://x"), any())).thenReturn(Response.ok(hit).build());
+    SearchRepository searchRepository = mock(SearchRepository.class);
+    when(searchRepository.getSearchGateway()).thenReturn(gateway);
+
+    SecurityContext securityContext = mock(SecurityContext.class);
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class);
+        MockedStatic<DefaultAuthorizer> auth = mockStatic(DefaultAuthorizer.class);
+        MockedStatic<SettingsCache> settings = mockStatic(SettingsCache.class)) {
+      entity.when(Entity::getSearchRepository).thenReturn(searchRepository);
+      auth.when(() -> DefaultAuthorizer.getSubjectContext(securityContext)).thenReturn(nonAdmin);
+      PolicyEnforcementStubs.enforceSearch(settings, true);
+
+      Response response =
+          new SearchResource(mock(Authorizer.class))
+              .searchBySourceUrl(null, securityContext, "http://x");
+
+      String body = String.valueOf(response.getEntity());
+      assertEquals(200, response.getStatus());
+      assertTrue(body.contains("\"name\":\"t\""), body);
+      assertFalse(body.contains(upstream), body);
+      assertFalse(body.contains("hidden_marker"), body);
     }
   }
 }

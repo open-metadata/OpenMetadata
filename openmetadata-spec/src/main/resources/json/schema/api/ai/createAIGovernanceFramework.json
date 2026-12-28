@@ -37,6 +37,10 @@
     "assessmentCadence": {
       "$ref": "../../entity/ai/aiGovernanceFramework.json#/definitions/assessmentCadence"
     },
+    "complianceFramework": {
+      "description": "Closed ComplianceFramework enum that links asset compliance records to this framework. Required for forks and custom frameworks whose name does not equal an enum value.",
+      "$ref": "../../type/aiCompliance.json#/definitions/complianceFramework"
+    },
     "autoApply": {
       "$ref": "../../entity/ai/aiGovernanceFramework.json#/definitions/autoApplyRules"
     },

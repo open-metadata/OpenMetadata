@@ -12,6 +12,8 @@
  */
 package org.openmetadata.service.resources.rbac;
 
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+
 import io.swagger.v3.oas.annotations.ExternalDocumentation;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -32,6 +34,8 @@ import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.SecurityContext;
+import java.util.List;
+import org.openmetadata.schema.api.configuration.RbacPreferencesUpdate;
 import org.openmetadata.schema.configuration.RbacPreferences;
 import org.openmetadata.schema.settings.Settings;
 import org.openmetadata.schema.settings.SettingsType;
@@ -83,21 +87,23 @@ public class RbacPreferencesResource {
   @Operation(
       operationId = "updateRbacPreferences",
       summary = "Replace RBAC preferences",
-      description = "Replace every toggle. A surface left out is not enforced. Admin only.",
+      description =
+          "Replace every toggle. A surface left out is not enforced. A toggle is stored even when"
+              + " its surface cannot enforce it yet; the answer then carries a warning. Admin only.",
       responses = {
         @ApiResponse(
             responseCode = "200",
-            description = "Stored RBAC preferences",
+            description = "Stored RBAC preferences, with warnings when a toggle cannot take effect",
             content =
                 @Content(
                     mediaType = "application/json",
-                    schema = @Schema(implementation = RbacPreferences.class))),
+                    schema = @Schema(implementation = RbacPreferencesUpdate.class))),
         @ApiResponse(responseCode = "400", description = "Invalid preferences")
       })
-  public RbacPreferences update(
+  public RbacPreferencesUpdate update(
       @Context SecurityContext securityContext, @Valid @NotNull RbacPreferences preferences) {
     authorizer.authorizeAdmin(securityContext);
-    return store(preferences);
+    return answer(preferences, store(preferences));
   }
 
   @PATCH
@@ -108,7 +114,8 @@ public class RbacPreferencesResource {
       description =
           "Change toggles with JsonPatch, for example "
               + "[{\"op\":\"replace\",\"path\":\"/policyEnforcement/search/enabled\",\"value\":true}]. "
-              + "Admin only.",
+              + "A toggle is stored even when its surface cannot enforce it yet; the answer then"
+              + " carries a warning. Admin only.",
       externalDocs =
           @ExternalDocumentation(
               description = "JsonPatch RFC",
@@ -116,17 +123,17 @@ public class RbacPreferencesResource {
       responses = {
         @ApiResponse(
             responseCode = "200",
-            description = "Stored RBAC preferences",
+            description = "Stored RBAC preferences, with warnings when a toggle cannot take effect",
             content =
                 @Content(
                     mediaType = "application/json",
-                    schema = @Schema(implementation = RbacPreferences.class))),
+                    schema = @Schema(implementation = RbacPreferencesUpdate.class))),
         @ApiResponse(responseCode = "400", description = "Invalid patch"),
         @ApiResponse(
             responseCode = "412",
             description = "The preferences changed while the patch was applied; read and retry")
       })
-  public RbacPreferences patch(
+  public RbacPreferencesUpdate patch(
       @Context SecurityContext securityContext,
       @RequestBody(
               description = "JsonPatch with array of operations",
@@ -145,8 +152,16 @@ public class RbacPreferencesResource {
             PolicyEnforcement.complete(JsonUtils.readValue(expectedJson, RbacPreferences.class)),
             patch,
             RbacPreferences.class);
-    Entity.getSystemRepository().replaceSettingIfCurrent(setting(patched), expectedJson);
-    return patched;
+    return answer(
+        patched,
+        Entity.getSystemRepository().replaceSettingIfCurrent(setting(patched), expectedJson));
+  }
+
+  private static RbacPreferencesUpdate answer(
+      final RbacPreferences stored, final List<String> warnings) {
+    return new RbacPreferencesUpdate()
+        .withPolicyEnforcement(stored.getPolicyEnforcement())
+        .withWarnings(nullOrEmpty(warnings) ? null : warnings);
   }
 
   private static String storedJson() {
@@ -164,8 +179,7 @@ public class RbacPreferencesResource {
         .withConfigValue(preferences);
   }
 
-  private static RbacPreferences store(RbacPreferences preferences) {
-    Entity.getSystemRepository().createOrUpdate(setting(preferences));
-    return preferences;
+  private static List<String> store(RbacPreferences preferences) {
+    return Entity.getSystemRepository().updateSetting(setting(preferences));
   }
 }

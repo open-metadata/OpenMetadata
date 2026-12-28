@@ -24,8 +24,10 @@ from metadata.generated.schema.type.tagLabelRecognizerMetadata import (
 from metadata.pii.algorithms import presidio_constants
 from metadata.pii.algorithms.preprocessing import preprocess_values
 from metadata.pii.algorithms.presidio_utils import (
-    load_nlp_engine,
+    load_nlp_engine_for_language,
+    normalize_spacy_model_name,
     set_presidio_logger_level,
+    validate_spacy_model_for_language,
 )
 from metadata.pii.models import ScoredTag
 from metadata.pii.tag_analyzer import TARGET_MAP, TagAnalysis, TagAnalyzer
@@ -157,16 +159,21 @@ class TagScorer:
 class ScoreTagsForColumnService:
     _nlp_engine: "NlpEngine"
     _language: ClassificationLanguage
+    _spacy_model: str | None
 
     def __init__(
         self,
         nlp_engine: Optional["NlpEngine"] = None,
         language: ClassificationLanguage = ClassificationLanguage.en,
+        spacy_model: str | None = None,
     ):
+        validate_spacy_model_for_language(language, spacy_model)
+        normalized_model = normalize_spacy_model_name(spacy_model)
         if nlp_engine is None:
-            nlp_engine = load_nlp_engine()
+            nlp_engine = load_nlp_engine_for_language(language, model_name=normalized_model)
         self._nlp_engine = nlp_engine
         self._language = language
+        self._spacy_model = normalized_model
 
     def __call__(self, column: Column, data: Sequence[Any], tags_to_analyze: list[Tag]) -> list[ScoredTag]:
         nlp_artifacts_memo: dict[tuple[str, str], NlpArtifacts] = {}
@@ -177,6 +184,7 @@ class ScoreTagsForColumnService:
                 nlp_engine=self._nlp_engine,
                 language=self._language,
                 nlp_artifacts_memo=nlp_artifacts_memo,
+                spacy_model=self._spacy_model,
             )
             for tag in tags_to_analyze
         )

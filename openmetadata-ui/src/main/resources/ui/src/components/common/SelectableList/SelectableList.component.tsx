@@ -19,13 +19,14 @@ import {
 } from '@openmetadata/ui-core-components';
 import { XCircle } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
-import { cloneDeep, isEmpty } from 'lodash';
+import { cloneDeep, debounce, isEmpty } from 'lodash';
 import VirtualList from 'rc-virtual-list';
 import {
   MouseEvent,
   UIEventHandler,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -42,6 +43,7 @@ import { isNearScrollBottom } from '../../../utils/ScrollUtils';
 import Loader from '../Loader/Loader';
 import Searchbar from '../SearchBarComponent/SearchBar.component';
 import { SelectableListProps } from './SelectableList.interface';
+import { getListBodyState } from './SelectableList.utils';
 
 const RemoveIcon = ({
   removeOwner,
@@ -110,7 +112,17 @@ export const SelectableList = ({
     return selectedItemMap;
   });
 
+  // Latest selection for selectionHandler, so toggles batched before a re-render each
+  // build on the previous one. Written wherever the selection is set, never in render,
+  // so a render that has not applied a queued toggle cannot reset it.
+  const selectedItemsRef = useRef(selectedItemsInternal);
+  const updateSelectedItems = (items: Map<string, EntityReference>) => {
+    selectedItemsRef.current = items;
+    setSelectedItemsInternal(items);
+  };
+
   const [fetching, setFetching] = useState(false);
+  const [searching, setSearching] = useState(false);
   const [fetchOptionFailed, setFetchOptionFailed] = useState(false);
   const [updating, setUpdating] = useState(false);
 
@@ -122,13 +134,10 @@ export const SelectableList = ({
   };
 
   useEffect(() => {
-    setSelectedItemsInternal(() => {
-      const selectedItemMap = new Map();
+    const selectedItemMap = new Map<string, EntityReference>();
 
-      selectedItems.forEach((item) => selectedItemMap.set(item.id, item));
-
-      return selectedItemMap;
-    });
+    selectedItems.forEach((item) => selectedItemMap.set(item.id, item));
+    updateSelectedItems(selectedItemMap);
   }, [selectedItems]);
 
   const sortUniqueListFromSelectedList = useCallback(
@@ -173,30 +182,56 @@ export const SelectableList = ({
   const handleSearch = useCallback(
     async (search: string) => {
       const searchId = ++latestSearch.current;
-      const { data, paging } = await fetchOptions(search);
+      try {
+        const { data, paging } = await fetchOptions(search);
 
-      // Drop this response if a newer search has since been issued, so a slow
-      // older request cannot overwrite the newer query's results.
-      if (searchId !== latestSearch.current) {
-        return;
+        // Drop this response if a newer search has since been issued, so a slow
+        // older request cannot overwrite the newer query's results.
+        if (searchId !== latestSearch.current) {
+          return;
+        }
+
+        // Bump at the moment the list is replaced — after the await — so any page that
+        // started before now (including one begun while this search was in flight)
+        // captured a lower generation and is dropped instead of appending stale rows.
+        requestGeneration.current += 1;
+
+        setUniqueOptions(
+          isEmpty(search)
+            ? sortUniqueListFromSelectedList(selectedItemsInternal, data)
+            : data
+        );
+
+        setPagingInfo(paging);
+        setSearchText(search);
+      } finally {
+        if (searchId === latestSearch.current) {
+          setSearching(false);
+        }
       }
-
-      // Bump at the moment the list is replaced — after the await — so any page that
-      // started before now (including one begun while this search was in flight)
-      // captured a lower generation and is dropped instead of appending stale rows.
-      requestGeneration.current += 1;
-
-      setUniqueOptions(
-        isEmpty(search)
-          ? sortUniqueListFromSelectedList(selectedItemsInternal, data)
-          : data
-      );
-
-      setPagingInfo(paging);
-      setSearchText(search);
     },
     [selectedItemsInternal]
   );
+
+  // Debounced here rather than in the Searchbar, so the list can show loading
+  // from the keystroke instead of offering the previous results meanwhile.
+  const handleSearchRef = useRef(handleSearch);
+  handleSearchRef.current = handleSearch;
+  const debouncedSearch = useMemo(
+    () => debounce((search: string) => handleSearchRef.current(search), 500),
+    []
+  );
+  useEffect(() => () => debouncedSearch.cancel(), [debouncedSearch]);
+
+  const handleSearchInput = (search: string) => {
+    setSearching(true);
+    if (search) {
+      debouncedSearch(search);
+    } else {
+      debouncedSearch.cancel();
+      handleSearchRef.current(search);
+    }
+  };
 
   const onScroll: UIEventHandler<HTMLElement> = useCallback(
     async (e) => {
@@ -245,20 +280,17 @@ export const SelectableList = ({
 
   const selectionHandler = (item: EntityReference) => {
     if (multiSelect) {
-      setSelectedItemsInternal((itemsMap) => {
-        const id = item.id;
-        const newItemsMap = cloneDeep(itemsMap);
-        if (newItemsMap.has(id)) {
-          newItemsMap?.delete(id);
-        } else {
-          newItemsMap?.set(id, item);
-        }
+      const newItemsMap = cloneDeep(selectedItemsRef.current);
+      if (newItemsMap.has(item.id)) {
+        newItemsMap.delete(item.id);
+      } else {
+        newItemsMap.set(item.id, item);
+      }
 
-        const newSelectedItems = [...newItemsMap.values()];
-        onChange?.(newSelectedItems);
-
-        return newItemsMap;
-      });
+      // Notify the parent here, not inside a state updater: updaters run during
+      // render, so a parent setState there updates another component mid-render.
+      updateSelectedItems(newItemsMap);
+      onChange?.([...newItemsMap.values()]);
     } else {
       handleUpdate(selectedItemsInternal.has(item.id) ? [] : [item]);
     }
@@ -278,9 +310,16 @@ export const SelectableList = ({
   }, [handleUpdate]);
 
   const handleClearAllClick = () => {
-    setSelectedItemsInternal(new Map());
+    updateSelectedItems(new Map());
     onChange?.([]);
   };
+
+  const { showLoader, showOptions, showEmpty } = getListBodyState({
+    fetching,
+    searching,
+    updating,
+    hasOptions: uniqueOptions.length > 0,
+  });
 
   return (
     <div data-testid="selectable-list">
@@ -290,8 +329,8 @@ export const SelectableList = ({
           removeMargin
           placeholder={searchPlaceholder ?? t('label.search')}
           searchBarDataTestId={searchBarDataTestId}
-          typingInterval={500}
-          onSearch={handleSearch}
+          typingInterval={0}
+          onSearch={handleSearchInput}
         />
       </div>
 
@@ -300,17 +339,17 @@ export const SelectableList = ({
         className="tw:relative"
         data-testid="selectable-list-body"
         style={{ minHeight: height }}>
-        {(fetching || updating) && (
+        {showLoader && (
           <div className="tw:flex tw:items-center tw:justify-center tw:py-4">
             <Loader size="small" />
           </div>
         )}
-        {!fetching && uniqueOptions.length === 0 && (
+        {showEmpty && (
           <div className="tw:px-3 tw:py-4 tw:text-sm tw:text-tertiary">
             {emptyPlaceholderText ?? t('message.no-data-available')}
           </div>
         )}
-        {uniqueOptions.length > 0 && (
+        {showOptions && (
           <ul
             className="tw:p-0 tw:m-0 tw:list-none"
             ref={(element) => {
@@ -324,17 +363,20 @@ export const SelectableList = ({
               itemKey="id"
               onScroll={onScroll}>
               {(item, index) => (
-                <li key={item.id}>
+                <li
+                  className={classNames(
+                    'selectable-list-item',
+                    'tw:flex tw:items-center tw:rounded-md tw:hover:bg-primary_hover',
+                    {
+                      'tw:bg-active active': checkActiveSelectedItem(item),
+                    }
+                  )}
+                  key={item.id}>
                   <button
                     className={classNames(
-                      'selectable-list-item',
-                      'tw:flex tw:w-full tw:items-center tw:justify-between tw:px-2 tw:py-2 tw:rounded-md tw:cursor-pointer tw:select-none tw:border-0 tw:text-left',
-                      'tw:hover:bg-primary_hover',
-                      'tw:focus-visible:outline-2 tw:focus-visible:outline-focus-ring',
-                      {
-                        'tw:bg-active active': checkActiveSelectedItem(item),
-                        'tw:bg-transparent': !checkActiveSelectedItem(item),
-                      }
+                      'tw:flex tw:min-w-0 tw:flex-1 tw:items-center tw:justify-between tw:px-2 tw:py-2 tw:rounded-md',
+                      'tw:cursor-pointer tw:select-none tw:border-0 tw:bg-transparent tw:text-left',
+                      'tw:focus-visible:outline-2 tw:focus-visible:outline-focus-ring'
                     )}
                     data-testid="owner-option"
                     type="button"
@@ -360,22 +402,23 @@ export const SelectableList = ({
                         </span>
                       )}
                     </div>
-                    <div className="tw:flex tw:items-center tw:shrink-0 tw:ml-2">
-                      {multiSelect ? (
+                    {multiSelect && (
+                      <div className="tw:flex tw:items-center tw:shrink-0 tw:ml-2">
                         <CheckboxBase
                           isSelected={checkActiveSelectedItem(item)}
                           size="sm"
                         />
-                      ) : (
-                        checkActiveSelectedItem(item) && (
-                          <RemoveIcon
-                            removeIconTooltipLabel={removeIconTooltipLabel}
-                            removeOwner={handleRemoveClick}
-                          />
-                        )
-                      )}
-                    </div>
+                      </div>
+                    )}
                   </button>
+                  {!multiSelect && checkActiveSelectedItem(item) && (
+                    <div className="tw:flex tw:items-center tw:shrink-0 tw:px-2">
+                      <RemoveIcon
+                        removeIconTooltipLabel={removeIconTooltipLabel}
+                        removeOwner={handleRemoveClick}
+                      />
+                    </div>
+                  )}
                 </li>
               )}
             </VirtualList>

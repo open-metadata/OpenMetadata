@@ -9,6 +9,7 @@ import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.OpenMetadataHttpClient;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.sdk.services.ai.AIApplicationService;
+import org.openmetadata.sdk.services.ai.AISkillService;
 import org.openmetadata.sdk.services.ai.LLMModelService;
 import org.openmetadata.sdk.services.ai.McpServerService;
 import org.openmetadata.sdk.services.ai.PromptTemplateService;
@@ -51,7 +52,6 @@ import org.openmetadata.sdk.services.importexport.ImportExportAPI;
 import org.openmetadata.sdk.services.ingestion.IngestionPipelineService;
 import org.openmetadata.sdk.services.knowledge.PageService;
 import org.openmetadata.sdk.services.lineage.LineageAPI;
-import org.openmetadata.sdk.services.ontology.InferenceRuleService;
 import org.openmetadata.sdk.services.ontology.OntologyAiService;
 import org.openmetadata.sdk.services.ontology.OntologyAxiomService;
 import org.openmetadata.sdk.services.ontology.OntologyBulkService;
@@ -159,7 +159,6 @@ public class OpenMetadataClient {
   private final OntologyDeclinedDefinitionService ontologyDeclinedDefinitions;
   private final OntologyEditLockService ontologyEditLocks;
   private final OntologyImpactService ontologyImpacts;
-  private final InferenceRuleService inferenceRules;
   private final OntologyPackService ontologyPacks;
   private final OntologyPatternService ontologyPatterns;
   private final OntologyReasoningService ontologyReasoning;
@@ -237,6 +236,7 @@ public class OpenMetadataClient {
   private final AIApplicationService aiApplications;
   private final McpServerService mcpServers;
   private final PromptTemplateService promptTemplates;
+  private final AISkillService aiSkills;
 
   // Tasks
   private final TaskService tasks;
@@ -306,7 +306,6 @@ public class OpenMetadataClient {
     this.ontologyDeclinedDefinitions = new OntologyDeclinedDefinitionService(httpClient);
     this.ontologyEditLocks = new OntologyEditLockService(httpClient);
     this.ontologyImpacts = new OntologyImpactService(httpClient);
-    this.inferenceRules = new InferenceRuleService(httpClient);
     this.ontologyPacks = new OntologyPackService(httpClient);
     this.ontologyPatterns = new OntologyPatternService(httpClient);
     this.ontologyReasoning = new OntologyReasoningService(httpClient);
@@ -381,6 +380,7 @@ public class OpenMetadataClient {
     this.aiApplications = new AIApplicationService(httpClient);
     this.mcpServers = new McpServerService(httpClient);
     this.promptTemplates = new PromptTemplateService(httpClient);
+    this.aiSkills = new AISkillService(httpClient);
 
     // Initialize task services
     this.tasks = new TaskService(httpClient);
@@ -560,10 +560,6 @@ public class OpenMetadataClient {
 
   public OntologyImpactService ontologyImpacts() {
     return ontologyImpacts;
-  }
-
-  public InferenceRuleService inferenceRules() {
-    return inferenceRules;
   }
 
   public OntologyPackService ontologyPacks() {
@@ -764,6 +760,10 @@ public class OpenMetadataClient {
 
   public PromptTemplateService promptTemplates() {
     return promptTemplates;
+  }
+
+  public AISkillService aiSkills() {
+    return aiSkills;
   }
 
   // Task Service Getter

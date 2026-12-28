@@ -25,6 +25,8 @@ import { MemoryExtraction } from '../../../../hooks/discovery/context-center/use
 /**
  * Extract or Retry in a document's menu; it runs its own action, as react-aria items can. Keyboard
  * navigation skips a disabled item, so its reason is a visible line, and the item's description.
+ * The description slot is always rendered: React Aria links it only if it exists when the item
+ * mounts, and the reason can arrive while the menu is open.
  */
 const MemoryExtractionMenuItem: FC<MemoryExtraction> = ({
   action,
@@ -49,13 +51,11 @@ const MemoryExtractionMenuItem: FC<MemoryExtraction> = ({
       textValue={label}
       onAction={requestExtraction}>
       <Text slot="label">{label}</Text>
-      {disabledReasonKey && (
-        <Text
-          className="tw:block tw:whitespace-normal tw:text-xs tw:text-tertiary"
-          slot="description">
-          {t(disabledReasonKey)}
-        </Text>
-      )}
+      <Text
+        className="tw:block tw:whitespace-normal tw:text-xs tw:text-tertiary"
+        slot="description">
+        {disabledReasonKey && t(disabledReasonKey)}
+      </Text>
     </Dropdown.Item>
   );
 };

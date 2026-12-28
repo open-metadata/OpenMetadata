@@ -23,4 +23,10 @@ public class EntityReindexContext {
   String canonicalAliases;
   Set<String> existingAliases;
   Set<String> parentAliases;
+
+  /**
+   * The run ended because the search cluster refused its writes, so this entity's staged index is
+   * missing documents. It must not replace a live index that still serves them.
+   */
+  boolean stoppedByWriteBlock;
 }

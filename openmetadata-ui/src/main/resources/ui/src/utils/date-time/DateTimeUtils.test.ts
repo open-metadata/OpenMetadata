@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Settings } from 'luxon';
+import { DateTime, Settings } from 'luxon';
 import {
   calculateInterval,
   convertMillisecondsToHumanReadableFormat,
@@ -30,6 +30,7 @@ import {
   formatTimeDurationFromSeconds,
   getActiveTimeFormat,
   getCronDescription,
+  getDaysRemaining,
   getElapsedTime,
   getMappedTimeFormat,
   getRelativeCalendar,
@@ -78,7 +79,7 @@ describe('DateTimeUtils tests', () => {
 
   it(`formatMonth should handle null/undefined values`, () => {
     expect(formatMonth(undefined)).toBe('');
-    expect(formatMonth(NaN)).toBe('');
+    expect(formatMonth(Number.NaN)).toBe('');
   });
 
   it(`formatDateShort should formate date and time both`, () => {
@@ -173,8 +174,8 @@ describe('calculateInterval', () => {
   });
 
   it('should handle invalid timestamps gracefully', () => {
-    const startTime = NaN;
-    const endTime = NaN;
+    const startTime = Number.NaN;
+    const endTime = Number.NaN;
     const result = calculateInterval(startTime, endTime);
 
     expect(result).toBe('Invalid interval');
@@ -489,7 +490,7 @@ describe('convertSecondsToHumanReadableFormat', () => {
 
           const dayMatch = result.match(/(\d+)d/);
           if (dayMatch) {
-            const days = parseInt(dayMatch[1]);
+            const days = Number.parseInt(dayMatch[1]);
 
             expect(days).toBeLessThanOrEqual(30);
           }
@@ -517,13 +518,13 @@ describe('convertSecondsToHumanReadableFormat', () => {
         );
         const monthMatch = result.match(/(\d+)M/);
         if (monthMatch) {
-          const months = parseInt(monthMatch[1]);
+          const months = Number.parseInt(monthMatch[1]);
 
           expect(months).toBeLessThan(12);
         }
         const dayMatch = result.match(/(\d+)d/);
         if (dayMatch) {
-          const daysValue = parseInt(dayMatch[1]);
+          const daysValue = Number.parseInt(dayMatch[1]);
 
           expect(daysValue).toBeLessThanOrEqual(30);
         }
@@ -951,5 +952,35 @@ describe('DateTimeUtils', () => {
         expect(getActiveTimeFormat()).toBe(expected as '12h' | '24h');
       });
     });
+  });
+});
+
+describe('getDaysRemaining', () => {
+  const NOW = DateTime.local(2026, 12, 22, 10).toMillis();
+  const realNow = Settings.now;
+  const daysFromToday = (days: number, edge: 'startOf' | 'endOf') =>
+    DateTime.fromMillis(NOW).plus({ days })[edge]('day').toMillis();
+
+  beforeEach(() => {
+    Settings.now = () => NOW;
+  });
+
+  afterEach(() => {
+    Settings.now = realNow;
+  });
+
+  it('counts the calendar days left before a future end date', () => {
+    expect(getDaysRemaining(daysFromToday(2, 'startOf'))).toBe(2);
+    expect(getDaysRemaining(daysFromToday(2, 'endOf'))).toBe(2);
+  });
+
+  it("is 0 at any time on the end date's own day", () => {
+    expect(getDaysRemaining(daysFromToday(0, 'startOf'))).toBe(0);
+    expect(getDaysRemaining(daysFromToday(0, 'endOf'))).toBe(0);
+  });
+
+  it("is negative once the end date's day has passed", () => {
+    expect(getDaysRemaining(daysFromToday(-1, 'endOf'))).toBe(-1);
+    expect(getDaysRemaining(daysFromToday(-3, 'startOf'))).toBe(-3);
   });
 });

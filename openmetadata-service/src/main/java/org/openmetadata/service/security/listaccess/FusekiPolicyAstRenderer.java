@@ -6,12 +6,17 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.security.listaccess.RowPredicate.And;
 import org.openmetadata.service.security.listaccess.RowPredicate.AnyTeamOwner;
@@ -44,8 +49,19 @@ import org.openmetadata.service.security.listaccess.RowPredicate.TaggedAny;
 /**
  * Serializes a compiled {@link RowPredicate} into the canonical JSON Policy AST evaluated by
  * Fuseki's in-memory {@code AuthIndex} (inverted attribute bitsets + TDB2 NodeId filter).
+ *
+ * <p>Protocol version 2 ({@link #withOwnerInTeam()}) lists members exactly as version 1 while the
+ * header fits {@link #HEADER_BUDGET_BYTES}, Fuseki's own limit. It refers to a team by its ids and
+ * member digest ({@code OWNER_IN_TEAM}) only when its members cannot be listed: a team whose members
+ * were kept only as a digest, or the largest listed teams, one at a time, of a header over the
+ * budget. Fuseki narrows the leaf while its graph lags, so a plan with the leaf is not exact
+ * (ADR:2026-12-14-graph-reads-refer-to-large-teams-by-id).
  */
+@Slf4j
 public final class FusekiPolicyAstRenderer implements PolicyPushdown<String> {
+  /** {@code PolicyAstParser.MAX_HEADER_BYTES} in the Fuseki extension; it refuses a larger one. */
+  static final int HEADER_BUDGET_BYTES = 128 * 1024;
+
   private static final ObjectMapper MAPPER =
       JsonMapper.builder().enable(JsonWriteFeature.ESCAPE_NON_ASCII).build();
   private static final String OP_FIELD = "op";
@@ -53,12 +69,67 @@ public final class FusekiPolicyAstRenderer implements PolicyPushdown<String> {
   private static final String CHILD_FIELD = "child";
   private static final String FAMILY_FIELD = "family";
   private static final String VALUE_FIELD = "value";
+  private static final String TEAMS_FIELD = "teams";
+  private static final String MEMBERS_FIELD = "members";
+
+  private final boolean ownerInTeam;
+
+  /** Protocol version 1: every team's live members are listed. */
+  public FusekiPolicyAstRenderer() {
+    this(false);
+  }
+
+  private FusekiPolicyAstRenderer(boolean ownerInTeam) {
+    this.ownerInTeam = ownerInTeam;
+  }
+
+  /** Protocol version 2, for a Fuseki that advertises {@code X-OpenMetadata-Policy-Ast: 2}. */
+  public static FusekiPolicyAstRenderer withOwnerInTeam() {
+    return new FusekiPolicyAstRenderer(true);
+  }
 
   @Override
   public PushdownPlan<String> render(RowPredicate predicate, Bound bound) {
-    Exactness exactness = new Exactness();
-    ObjectNode root = node(predicate, false, bound, exactness);
+    Exactness exactness = new Exactness(bound, Set.of());
+    PushdownPlan<String> plan = renderWith(predicate, exactness);
+    return ownerInTeam && bytes(plan) > HEADER_BUDGET_BYTES
+        ? fitToBudget(predicate, exactness, plan)
+        : plan;
+  }
+
+  private PushdownPlan<String> renderWith(RowPredicate predicate, Exactness exactness) {
+    ObjectNode root = node(predicate, false, exactness.bound, exactness);
     return new PushdownPlan<>(toJson(root), exactness.exact);
+  }
+
+  /** Refers to the largest listed teams by id, one at a time, until the header fits. */
+  private PushdownPlan<String> fitToBudget(
+      RowPredicate predicate, Exactness first, PushdownPlan<String> plan) {
+    Iterator<OwnerUnderTeams> largestFirst =
+        first.listedWithDigest.stream()
+            .sorted(
+                Comparator.comparingInt((OwnerUnderTeams teams) -> teams.members().size())
+                    .reversed())
+            .iterator();
+    Set<OwnerUnderTeams> byId = new HashSet<>();
+    PushdownPlan<String> fitted = plan;
+    while (bytes(fitted) > HEADER_BUDGET_BYTES && largestFirst.hasNext()) {
+      byId.add(largestFirst.next());
+      fitted = renderWith(predicate, new Exactness(first.bound, byId));
+    }
+    if (bytes(fitted) > HEADER_BUDGET_BYTES) {
+      LOG.warn(
+          "Policy AST header is {} bytes after referring {} team set(s) by id; Fuseki refuses"
+              + " headers over {} bytes",
+          bytes(fitted),
+          byId.size(),
+          HEADER_BUDGET_BYTES);
+    }
+    return fitted;
+  }
+
+  private static int bytes(PushdownPlan<String> plan) {
+    return plan.query().getBytes(StandardCharsets.UTF_8).length;
   }
 
   private ObjectNode node(
@@ -122,6 +193,46 @@ public final class FusekiPolicyAstRenderer implements PolicyPushdown<String> {
   }
 
   private ObjectNode renderOwnerUnderTeams(
+      OwnerUnderTeams underTeams, boolean negated, Bound bound, Exactness exactness) {
+    ObjectNode result;
+    if (refersById(underTeams, exactness)) {
+      exactness.exact = false;
+      result = ownerInTeamLeaf(underTeams);
+    } else {
+      if (lists(underTeams, exactness)) {
+        exactness.listedWithDigest.add(underTeams);
+      }
+      result = renderMembers(underTeams, negated, bound, exactness);
+    }
+    return result;
+  }
+
+  /**
+   * Fuseki evaluates the leaf as this lower bound, falling back to a narrower one when its graph
+   * is behind, so an upper-bound render keeps the listed form.
+   */
+  private boolean refersById(OwnerUnderTeams underTeams, Exactness exactness) {
+    return supportsLeaf(underTeams, exactness)
+        && (!underTeams.membersComplete() || exactness.byId.contains(underTeams));
+  }
+
+  private boolean lists(OwnerUnderTeams underTeams, Exactness exactness) {
+    return supportsLeaf(underTeams, exactness) && underTeams.membersComplete();
+  }
+
+  private boolean supportsLeaf(OwnerUnderTeams underTeams, Exactness exactness) {
+    return ownerInTeam && exactness.bound == Bound.LOWER_BOUND && underTeams.memberDigest() != null;
+  }
+
+  private static ObjectNode ownerInTeamLeaf(OwnerUnderTeams underTeams) {
+    ObjectNode leaf = op("OWNER_IN_TEAM");
+    ArrayNode teams = leaf.putArray(TEAMS_FIELD);
+    sortedUuids(underTeams.teams()).forEach(teams::add);
+    leaf.put(MEMBERS_FIELD, underTeams.memberDigest());
+    return leaf;
+  }
+
+  private ObjectNode renderMembers(
       OwnerUnderTeams underTeams, boolean negated, Bound bound, Exactness exactness) {
     ObjectNode result;
     Set<UUID> expanded = new HashSet<>(underTeams.teams());
@@ -222,7 +333,16 @@ public final class FusekiPolicyAstRenderer implements PolicyPushdown<String> {
     }
   }
 
+  /** One render: its bound, whether it is exact, and which listed teams it refers to by id. */
   private static final class Exactness {
+    private final Bound bound;
+    private final Set<OwnerUnderTeams> byId;
+    private final List<OwnerUnderTeams> listedWithDigest = new ArrayList<>();
     boolean exact = true;
+
+    private Exactness(Bound bound, Set<OwnerUnderTeams> byId) {
+      this.bound = bound;
+      this.byId = byId;
+    }
   }
 }

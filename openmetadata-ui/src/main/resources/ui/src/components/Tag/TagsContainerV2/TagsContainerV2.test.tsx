@@ -895,3 +895,55 @@ describe('TagsContainerV2 table cell action row', () => {
     expect(screen.queryByTestId('add-tag')).toBeNull();
   });
 });
+
+describe('TagsContainerV2 task buttons for users who cannot edit tags', () => {
+  const renderHeader = (props: {
+    permission: boolean;
+    showTaskHandler?: boolean;
+  }) =>
+    render(
+      <MemoryRouter>
+        <TagsContainerV2
+          newLook
+          entityFqn="sample.db.schema.table"
+          entityType="table"
+          permission={props.permission}
+          selectedTags={[personalDataTag]}
+          showTaskHandler={props.showTaskHandler}
+          tagType={TagSource.Classification}
+        />
+      </MemoryRouter>
+    );
+
+  it('shows request and conversation buttons, but no edit button, when the caller enables tasks', () => {
+    renderHeader({ permission: false, showTaskHandler: true });
+
+    expect(screen.getByTestId('request-entity-tags')).toBeInTheDocument();
+    expect(screen.getByTestId('tag-thread')).toBeInTheDocument();
+    expect(screen.queryByTestId('edit-button')).toBeNull();
+  });
+
+  it('shows no buttons on a read-only view that leaves showTaskHandler unset', () => {
+    renderHeader({ permission: false });
+
+    expect(screen.queryByTestId('request-entity-tags')).toBeNull();
+    expect(screen.queryByTestId('tag-thread')).toBeNull();
+    expect(screen.queryByTestId('edit-button')).toBeNull();
+  });
+
+  it('keeps every button for a user who can edit tags', () => {
+    renderHeader({ permission: true });
+
+    expect(screen.getByTestId('edit-button')).toBeInTheDocument();
+    expect(screen.getByTestId('request-entity-tags')).toBeInTheDocument();
+    expect(screen.getByTestId('tag-thread')).toBeInTheDocument();
+  });
+
+  it('hides the task buttons when the caller turns them off', () => {
+    renderHeader({ permission: true, showTaskHandler: false });
+
+    expect(screen.getByTestId('edit-button')).toBeInTheDocument();
+    expect(screen.queryByTestId('request-entity-tags')).toBeNull();
+    expect(screen.queryByTestId('tag-thread')).toBeNull();
+  });
+});

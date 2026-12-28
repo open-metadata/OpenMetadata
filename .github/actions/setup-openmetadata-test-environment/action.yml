@@ -51,7 +51,7 @@ runs:
       uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
       with:
         java-version: '21'
-        distribution: 'temurin'
+        distribution: 'corretto'
     - name: Use the CI Maven settings
       if: ${{ inputs.fast-mode != 'true' }}
       uses: ./.github/actions/maven-ci-settings
@@ -59,6 +59,10 @@ runs:
       run: |
         if [ -z "${AUTHENTICATION_MAX_ACTIVE_SESSIONS_PER_USER:-}" ]; then
           echo "AUTHENTICATION_MAX_ACTIVE_SESSIONS_PER_USER=10000" >> "$GITHUB_ENV"
+        fi
+        # Every E2E test runs as admin, so admin's import/export jobs share one per-user limit.
+        if [ -z "${BACKGROUND_JOB_MAX_ACTIVE_PER_USER:-}" ]; then
+          echo "BACKGROUND_JOB_MAX_ACTIVE_PER_USER=10000" >> "$GITHUB_ENV"
         fi
       shell: bash
 

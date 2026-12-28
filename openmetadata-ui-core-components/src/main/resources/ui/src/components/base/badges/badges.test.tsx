@@ -120,6 +120,23 @@ describe('Badge href', () => {
 
     expect(screen.getByRole('link')).toHaveClass('tw:no-underline');
   });
+
+  it('shows a focus ring on keyboard focus only when it is a link', () => {
+    const { rerender } = render(
+      <Badge href="/classification/pii">Active</Badge>
+    );
+
+    expect(screen.getByRole('link')).toHaveClass(
+      'tw:focus-visible:outline-2',
+      'tw:focus-visible:outline-focus-ring'
+    );
+
+    rerender(<Badge>Active</Badge>);
+
+    expect(screen.getByText('Active').parentElement).not.toHaveClass(
+      'tw:focus-visible:outline-2'
+    );
+  });
 });
 
 describe('BadgeWithButton tooltip', () => {

@@ -477,6 +477,60 @@ class TestFqn(TestCase):
             "table": "e",
         }
 
+    def test_split_table_name_quoted_part_with_dot(self):
+        """A dot inside a quoted identifier is part of the name, not a separator.
+
+        Stripping quotes before splitting shifted every part: the database was
+        dropped and the quoted name was split across schema and table.
+        """
+        assert fqn.split_table_name('mydb.public."order.items"') == {
+            "database": "mydb",
+            "database_schema": "public",
+            "table": "order.items",
+        }
+        assert fqn.split_table_name('"my.db".public.orders') == {
+            "database": "my.db",
+            "database_schema": "public",
+            "table": "orders",
+        }
+        assert fqn.split_table_name('mydb."my.schema".orders') == {
+            "database": "mydb",
+            "database_schema": "my.schema",
+            "table": "orders",
+        }
+        assert fqn.split_table_name('"order.items"') == {
+            "database": None,
+            "database_schema": None,
+            "table": "order.items",
+        }
+        assert fqn.split_table_name('"database"."schema"."table"') == {
+            "database": "database",
+            "database_schema": "schema",
+            "table": "table",
+        }
+        # Stray/unbalanced quotes are still stripped, as before the fix, even
+        # when the stray quote sits before a separator.
+        assert fqn.split_table_name('db.sch."tbl') == {
+            "database": "db",
+            "database_schema": "sch",
+            "table": "tbl",
+        }
+        assert fqn.split_table_name('db."sch.tbl') == {
+            "database": "db",
+            "database_schema": "sch",
+            "table": "tbl",
+        }
+        assert fqn.split_table_name('"db.sch.tbl') == {
+            "database": "db",
+            "database_schema": "sch",
+            "table": "tbl",
+        }
+        assert fqn.split_table_name('db."sch."tbl') == {
+            "database": "db",
+            "database_schema": "sch",
+            "table": "tbl",
+        }
+
     def test_split_raw_name_matches_str_split_without_quotes(self):
         """
         The quote-aware split must be a drop-in replacement for `str.split(".")`

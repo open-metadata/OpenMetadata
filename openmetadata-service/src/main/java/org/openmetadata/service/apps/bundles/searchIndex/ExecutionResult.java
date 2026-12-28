@@ -18,6 +18,8 @@ public record ExecutionResult(
     long endTime,
     Stats finalStats,
     Map<String, Object> metadata) {
+  /** Metadata key for why a FAILED run stopped, shown to the user as the run's failure. */
+  public static final String FAILURE_REASON_KEY = "failureReason";
 
   public ExecutionResult(
       Status status,

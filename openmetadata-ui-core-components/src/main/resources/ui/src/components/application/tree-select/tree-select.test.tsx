@@ -134,6 +134,64 @@ describe('TreeSelect', () => {
     expect(await screen.findByTestId('tree-select-empty')).toBeInTheDocument();
   });
 
+  it('shows loading, not the empty state, while a typed search waits for its debounce', async () => {
+    const fetchData = vi.fn().mockResolvedValue({ nodes: [] });
+    render(
+      <TreeSelect
+        isOpen
+        searchable
+        data-testid="picker"
+        debounceMs={10_000}
+        fetchData={fetchData}
+        renderTrigger={() => <span>trigger</span>}
+      />
+    );
+
+    expect(await screen.findByTestId('tree-select-empty')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId('picker-search'), {
+      target: { value: 'fin' },
+    });
+
+    expect(screen.queryByTestId('tree-select-empty')).not.toBeInTheDocument();
+    expect(screen.getByText('label.loading')).toBeInTheDocument();
+  });
+
+  it('shows a node description under its label and its title on hover', async () => {
+    render(
+      <TreeSelect
+        isOpen
+        fetchData={vi.fn().mockResolvedValue({
+          nodes: [
+            {
+              id: 'SecurityLevel.Confidential',
+              label: 'Confidential',
+              value: 'SecurityLevel.Confidential',
+              description: 'SecurityLevel',
+              title: 'SecurityLevel.Confidential',
+              isLeaf: true,
+            },
+            { id: 'b', label: 'Node B', value: 'b', isLeaf: true },
+          ],
+        })}
+        renderTrigger={() => <span>trigger</span>}
+      />
+    );
+
+    expect(await screen.findByText('SecurityLevel')).toBeInTheDocument();
+    expect(screen.getAllByTestId('tree-select-node-description')).toHaveLength(
+      1
+    );
+    expect(
+      document.querySelectorAll('[data-testid^="tree-node-"]')
+    ).toHaveLength(2);
+    expect(screen.getByText('Confidential')).toHaveAttribute(
+      'title',
+      'SecurityLevel.Confidential'
+    );
+    expect(screen.getByText('Node B')).toHaveAttribute('title', 'Node B');
+  });
+
   it('fetches the root when the picker first opens', async () => {
     const fetchData = fetchNodes();
     const { rerender } = renderCustomTrigger(fetchData, false);

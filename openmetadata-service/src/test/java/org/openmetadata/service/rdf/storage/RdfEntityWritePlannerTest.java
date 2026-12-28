@@ -46,6 +46,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.entity.ai.AISkill;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.data.Topic;
 import org.openmetadata.schema.tests.TestCase;
@@ -55,10 +56,13 @@ import org.openmetadata.schema.tests.type.TestCaseResolutionStatusTypes;
 import org.openmetadata.schema.tests.type.TestCaseResult;
 import org.openmetadata.schema.tests.type.TestCaseStatus;
 import org.openmetadata.schema.tests.type.TestResultValue;
+import org.openmetadata.schema.type.AccessDetails;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnConstraint;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.ColumnProfile;
+import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.LifeCycle;
 import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.schema.type.TableConstraint.ConstraintType;
 import org.openmetadata.schema.type.TableProfile;
@@ -105,6 +109,7 @@ class RdfEntityWritePlannerTest {
 
   @BeforeAll
   static void registerEntityTypes() {
+    EntityInterface.CANONICAL_ENTITY_NAME_MAP.put("aiskill", Entity.AI_SKILL);
     EntityInterface.CANONICAL_ENTITY_NAME_MAP.put("table", "table");
     EntityInterface.CANONICAL_ENTITY_NAME_MAP.put("topic", "topic");
     EntityInterface.CANONICAL_ENTITY_NAME_MAP.put("testcase", "testCase");
@@ -144,6 +149,94 @@ class RdfEntityWritePlannerTest {
     assertTrue(result.deletedTriples() + result.insertedTriples() < after.size() / 4);
     assertFalse(diff.updates.getLast().contains("WHERE"), diff.updates.getLast());
     assertTrue(diff.graph().containsAll(after));
+  }
+
+  @Test
+  void aRewrittenLifeCycleKeepsOnlyItsLatestTimes() {
+    final UUID userId = UUID.randomUUID();
+    final Resource user = ResourceFactory.createResource(BASE + "entity/user/" + userId);
+    for (Store store : List.of(diff, replace)) {
+      seedRelationships(store);
+      store.graph().add(user, RDFS.label, "alice");
+    }
+    // Created stays put; updated and accessed move a day on the second write.
+    for (long moved : List.of(0L, 86_400_000L)) {
+      final LifeCycle lifeCycle =
+          new LifeCycle()
+              .withCreated(new AccessDetails().withTimestamp(1705314600000L))
+              .withUpdated(
+                  new AccessDetails()
+                      .withTimestamp(1705759200000L + moved)
+                      .withAccessedBy(new EntityReference().withId(userId).withType(Entity.USER)))
+              .withAccessed(new AccessDetails().withTimestamp(1705932000000L + moved));
+      writeBoth(TABLE_URI, table(List.of()).withLifeCycle(lifeCycle));
+    }
+
+    assertSameGraph();
+    for (Model graph : List.of(diff.graph(), replace.graph())) {
+      assertEquals(
+          List.of("2024-01-15T10:30:00Z", "2024-01-21T14:00:00Z", "2024-01-23T14:00:00Z"),
+          accessTimes(graph));
+      assertTrue(graph.contains(user, RDFS.label, "alice"));
+      assertRelationshipsSurvive(graph);
+    }
+  }
+
+  @Test
+  void aWriteReplacesALifeCycleStoredUnderItsOldName() {
+    // The old name dropped the id's leading digits and could hold every time ever written.
+    final Resource oldLifeCycle =
+        ResourceFactory.createResource(
+            BASE + "lifecycle/" + ResourceFactory.createResource(TABLE_URI).getLocalName());
+    final Resource oldUpdated =
+        ResourceFactory.createResource(oldLifeCycle.getURI() + "/lifecycleUpdated");
+    final Table table = table(List.of(column("id"), column("amount"), column("placed_at")));
+    writeBoth(TABLE_URI, table);
+    for (Store store : List.of(diff, replace)) {
+      seedOldLifeCycle(store.graph(), oldLifeCycle, oldUpdated);
+    }
+
+    writeBoth(
+        TABLE_URI,
+        table.withLifeCycle(
+            new LifeCycle().withUpdated(new AccessDetails().withTimestamp(1705845600000L))));
+
+    assertFalse(diff.updates.getLast().contains("WHERE"), "the write sent only the difference");
+    for (Model graph : List.of(diff.graph(), replace.graph())) {
+      assertEquals(
+          List.of(graph.createResource(BASE + "lifecycle/" + TABLE_ID)),
+          graph
+              .listObjectsOfProperty(
+                  graph.createResource(TABLE_URI), graph.createProperty(OM + "hasLifeCycle"))
+              .toList());
+      assertFalse(graph.contains(oldLifeCycle, null, (RDFNode) null));
+      assertFalse(graph.contains(oldUpdated, null, (RDFNode) null));
+      assertEquals(List.of("2024-01-21T14:00:00Z"), accessTimes(graph));
+    }
+  }
+
+  private static void seedOldLifeCycle(
+      final Model graph, final Resource lifeCycle, final Resource updated) {
+    graph.add(
+        graph.createResource(TABLE_URI), graph.createProperty(OM + "hasLifeCycle"), lifeCycle);
+    graph.add(lifeCycle, RDF.type, graph.createResource(OM + "LifeCycle"));
+    graph.add(lifeCycle, graph.createProperty(OM + "lifecycleUpdated"), updated);
+    for (String millis : List.of("1705600000000", "1705700000000")) {
+      graph.add(
+          updated,
+          graph.createProperty(OM + "accessTimestamp"),
+          graph.createTypedLiteral(millis, XSDDatatype.XSDdateTime));
+    }
+  }
+
+  private static List<String> accessTimes(final Model graph) {
+    return graph
+        .listObjectsOfProperty(graph.createProperty(OM + "accessTimestamp"))
+        .mapWith(time -> time.asLiteral().getLexicalForm())
+        .toList()
+        .stream()
+        .sorted()
+        .toList();
   }
 
   @Test
@@ -489,6 +582,38 @@ class RdfEntityWritePlannerTest {
   }
 
   @Test
+  void reexportingASkillRemovesPreviouslyStoredPackageLiterals() {
+    final var skill =
+        new AISkill()
+            .withId(UUID.randomUUID())
+            .withName("catalog-skill")
+            .withFullyQualifiedName("catalog-skill")
+            .withInstructions("current-body");
+    final String uri = BASE + "entity/aiSkill/" + skill.getId();
+    for (final Store store : List.of(diff, replace)) {
+      final Model graph = store.graph();
+      graph
+          .createResource(uri)
+          .addLiteral(graph.createProperty(OM + "instructions"), "former-body")
+          .addLiteral(graph.createProperty(OM + "files"), "former-files")
+          .addLiteral(graph.createProperty(OM + "incrementalChangeDescription"), "former-change");
+    }
+    final Model current = translator.page(List.of(skill)).toRdf(skill);
+    UpdateAction.parseExecute(
+        JenaFusekiStorage.buildBulkReconcileUpdate(
+            BASE, List.of(new EntityWriteRequest(Entity.AI_SKILL, skill.getId(), current))),
+        replace.dataset);
+    diff.write(uri, translator.toRdf(skill));
+    assertSameGraph();
+    final Model graph = diff.graph();
+    for (final String field : List.of("instructions", "files", "incrementalChangeDescription")) {
+      assertFalse(
+          graph.contains(graph.createResource(uri), graph.createProperty(OM + field)), field);
+    }
+    assertTrue(graph.contains(null, null, "catalog-skill"));
+  }
+
+  @Test
   void bulkReindexAndDeletionCleanUpConstraintsAndProfiles() {
     final Table table =
         table(List.of(column("id").withProfile(new ColumnProfile().withNullCount(2.0))))
@@ -596,7 +721,6 @@ class RdfEntityWritePlannerTest {
                 graph.createResource(TABLE_URI), graph.createProperty(predicate), (RDFNode) null)
             .filterKeep(statement -> statement.getObject().isLiteral())
             .filterKeep(statement -> type.getURI().equals(statement.getLiteral().getDatatypeURI()))
-            .filterKeep(statement -> type.isValid(statement.getLiteral().getLexicalForm()))
             .toList();
     assertFalse(statements.isEmpty(), () -> "the projection carries no " + type + " " + predicate);
     for (Statement statement : statements) {

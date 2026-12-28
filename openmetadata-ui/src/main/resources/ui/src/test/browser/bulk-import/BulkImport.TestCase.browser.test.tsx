@@ -154,6 +154,8 @@ type Csv = ReturnType<typeof serveCsv>;
 const openTableTab = async (who: Persona = ADMIN) => {
   const csv = serveCsv();
   const searches = serveTestCases(TEST_CASES, who);
+  // The rows link their suite; hovering one fetches it for the hover card.
+  serveTestSuites([SUITE]);
   serveTableProfile();
   await mountEntityPage(entityConfig('Table'), who, { wrap: csv.wrap });
   await userEvent.click(byTestId('profiler'));

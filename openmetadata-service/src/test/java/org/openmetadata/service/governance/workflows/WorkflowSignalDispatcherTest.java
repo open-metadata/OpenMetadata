@@ -178,6 +178,24 @@ class WorkflowSignalDispatcherTest {
     verify(builder, never()).start();
   }
 
+  @Test
+  void requiredSignalThatNoVersionTookIsAFailureTheSenderCanRetry() {
+    subscriptionsRead(
+        List.of(startSubscription("sub-v1", "trigger:1", "trigger-start")), List.of());
+    definition("trigger:1", null);
+
+    assertThrows(
+        IllegalStateException.class, () -> dispatcher().dispatchRequired(SIGNAL, VARIABLES));
+  }
+
+  @Test
+  void requiredSignalNothingListensForIsAFailureTheSenderCanRetry() {
+    subscriptionsRead(List.of());
+
+    assertThrows(
+        IllegalStateException.class, () -> dispatcher().dispatchRequired(SIGNAL, VARIABLES));
+  }
+
   /**
    * Two workflows listen on the same signal and both redeploy during delivery. The one that already
    * started on its old version must not start again on its new one.

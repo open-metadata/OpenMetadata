@@ -845,25 +845,15 @@ export const ContextRuleEditor = ({
     </HookForm>
   );
 
+  const ruleTitle = rule ? t('label.edit-rule') : t('label.add-rule');
+
   const { formDrawer, openDrawer, closeDrawer, isOpen } =
     useFormDrawerWithHook<ContextRule>({
       form: formBody,
       hookForm: form,
       submitLabel: t('label.save-rule'),
-      title: (
-        <Box className="tw:gap-0.5" direction="col">
-          <Typography
-            as="h4"
-            data-testid="form-heading"
-            size="text-md"
-            weight="medium">
-            {rule ? t('label.edit-rule') : t('label.add-rule')}
-          </Typography>
-          <Typography className="tw:text-tertiary" size="text-sm">
-            {t('message.persona-context-rule-subtitle')}
-          </Typography>
-        </Box>
-      ),
+      title: ruleTitle,
+      header: { subtitle: t('message.persona-context-rule-subtitle') },
       width: 720,
       onClose: handleDismiss,
       onSubmit: handleSubmit,

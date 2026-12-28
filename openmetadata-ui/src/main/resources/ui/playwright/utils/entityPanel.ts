@@ -337,17 +337,6 @@ export const verifyDeletedEntityNotVisible = async (
   return deletedItem;
 };
 
-export const clickDataQualityStatCard = async (
-  page: Page,
-  statType: 'success' | 'failed' | 'aborted'
-) => {
-  const statCard = page.locator(
-    `[data-testid="data-quality-stat-card-${statType}"]`
-  );
-  await statCard.click();
-  await waitForAllLoadersToDisappear(page);
-};
-
 export const navigateToIncidentsTab = async (page: Page) => {
   const summaryPanel = page.locator('.entity-summary-panel-container');
   const tabContent = summaryPanel.locator('.data-quality-tab-container');

@@ -16,7 +16,7 @@
  * special and unicode characters, odd searches, browser history, deep
  * nesting, missing glossaries and terms, and the reference URL rule. That the
  * server stores such names and values, and handles concurrent edits, is
- * GlossaryTermResourceIT's and BaseEntityIT's job.
+ * GlossaryTermFieldsIT's and BaseEntityIT's job.
  */
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';

@@ -61,8 +61,11 @@ class SearchClientAccessBoundaryTest {
           Map.entry(
               "org.openmetadata.service.apps.bundles.insights.workflows.dataAssets.processors.DataInsightsOpenSearchProcessor",
               8),
-          Map.entry("org.openmetadata.service.apps.bundles.searchIndex.ElasticSearchBulkSink", 120),
-          Map.entry("org.openmetadata.service.apps.bundles.searchIndex.OpenSearchBulkSink", 124),
+          // +10 each: bulk item errors are classified by type and reason to spot cluster write
+          // blocks
+          // (ADR:2026-12-16-a-reindex-stops-on-a-cluster-write-block-and-keeps-its-live-indexes).
+          Map.entry("org.openmetadata.service.apps.bundles.searchIndex.ElasticSearchBulkSink", 130),
+          Map.entry("org.openmetadata.service.apps.bundles.searchIndex.OpenSearchBulkSink", 134),
           Map.entry("org.openmetadata.service.apps.bundles.searchIndex.OpenSearchIndexSink", 37),
           Map.entry(
               "org.openmetadata.service.apps.bundles.searchIndex.SearchIndexClusterValidator", 30),
@@ -76,7 +79,7 @@ class SearchClientAccessBoundaryTest {
           Map.entry("org.openmetadata.service.search.SearchClusterMetrics", 18),
           Map.entry("org.openmetadata.service.search.SearchUtils", 10),
           Map.entry("org.openmetadata.service.search.SearchIndexRetryWorker", 8),
-          Map.entry("org.openmetadata.service.search.fitness.SearchRestProbe", 14),
+          Map.entry("org.openmetadata.service.search.fitness.SearchRestProbe", 15),
           Map.entry("org.openmetadata.service.util.OpenMetadataOperations", 11),
           Map.entry("org.openmetadata.service.workflows.searchIndex.ReindexingUtil", 12));
 
@@ -84,6 +87,10 @@ class SearchClientAccessBoundaryTest {
       Map.ofEntries(
           Map.entry("org.openmetadata.service.aicontext.PersonaContextRuleValidation", 1),
           Map.entry("org.openmetadata.service.apps.bundles.insights.DataInsightsApp", 2),
+          // Manages the Data Insights system streams' backing indexes (no per-user data); ADR:
+          // 2026-12-16-data-insights-streams-roll-over-and-drop-expired-backing-indexes.
+          Map.entry(
+              "org.openmetadata.service.apps.bundles.insights.search.DataAssetsStreamLifecycle", 2),
           Map.entry(
               "org.openmetadata.service.apps.bundles.insights.workflows.dataAssets.TestCaseSnapshotStore",
               5),
@@ -121,6 +128,22 @@ class SearchClientAccessBoundaryTest {
   void enforceBytecodeAccessBoundaryRatchetsAcrossOpenMetadataService() throws IOException {
     Path classesDir = Path.of("target/classes");
     JavaClasses classes = SearchAccessBoundaryRules.importClasses(classesDir);
+
+    List<String> decisionExceedances =
+        SearchAccessBoundaryRules.findCountExceedances(
+            SearchAccessBoundaryRules.countRestrictedSearchDecisionAccesses(classes),
+            Map.of(
+                SearchAccessDecision.class.getName() + ".capture() -> NOT_ENFORCED",
+                1,
+                // javac collects the enum constants here for values().
+                SearchAccessDecision.class.getName() + ".$values() -> NOT_ENFORCED",
+                1,
+                "org.openmetadata.service.search.vector.VectorSearchParameters.skipsSearchPolicy()"
+                    + " -> NOT_ENFORCED",
+                1));
+    assertTrue(
+        decisionExceedances.isEmpty(),
+        "Only the allowlisted Search decision accesses are permitted: " + decisionExceedances);
 
     Map<String, Integer> rawDeps =
         SearchAccessBoundaryRules.countRawSearchClientDependencies(classes);
@@ -176,6 +199,18 @@ class SearchClientAccessBoundaryTest {
   void bytecodeRulesCatchCompiledBypassesAndAllowScopedReads() throws IOException {
     JavaClasses bypassClasses = new ClassFileImporter().importClasses(SampleBypassFixture.class);
     JavaClasses scopedClasses = new ClassFileImporter().importClasses(SampleScopedFixture.class);
+
+    String fixture = SampleBypassFixture.class.getName();
+    assertEquals(
+        Map.of(
+            fixture + ".hardcodedSearchDecision() -> NOT_ENFORCED", 1,
+            fixture + ".searchDecisionByName(java.lang.String) -> valueOf", 1,
+            fixture + ".availableSearchDecisions() -> values", 1,
+            fixture + ".searchDecisionLookup() -> valueOf", 1,
+            fixture + ".searchDecisionEnumerator() -> values", 1),
+        SearchAccessBoundaryRules.countRestrictedSearchDecisionAccesses(bypassClasses));
+    assertTrue(
+        SearchAccessBoundaryRules.countRestrictedSearchDecisionAccesses(scopedClasses).isEmpty());
 
     Map<String, Integer> bypassEscapes =
         SearchAccessBoundaryRules.countLowLevelEscapeCalls(bypassClasses);
@@ -312,6 +347,26 @@ class SearchClientAccessBoundaryTest {
 
   @SuppressWarnings("unused")
   private static final class SampleBypassFixture {
+    SearchAccessDecision hardcodedSearchDecision() {
+      return SearchAccessDecision.NOT_ENFORCED;
+    }
+
+    SearchAccessDecision searchDecisionByName(String name) {
+      return SearchAccessDecision.valueOf(name);
+    }
+
+    SearchAccessDecision[] availableSearchDecisions() {
+      return SearchAccessDecision.values();
+    }
+
+    Function<String, SearchAccessDecision> searchDecisionLookup() {
+      return SearchAccessDecision::valueOf;
+    }
+
+    Supplier<SearchAccessDecision[]> searchDecisionEnumerator() {
+      return SearchAccessDecision::values;
+    }
+
     void nullAcrossBranch(OpenSearchClient client, SearchRequest request, boolean debug)
         throws IOException {
       AccessScope scope = null;
@@ -347,6 +402,10 @@ class SearchClientAccessBoundaryTest {
 
   @SuppressWarnings("unused")
   private static final class SampleScopedFixture {
+    SearchAccessDecision capturedSearchDecision() {
+      return SearchAccessDecision.capture();
+    }
+
     void validScopedCalls(
         SearchClient client,
         SearchGateway gateway,

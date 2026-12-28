@@ -13,6 +13,7 @@
 
 import ApiEndpointsImg from '../../assets/img/widgets/api-endpoints.png';
 import ApiSchemaImg from '../../assets/img/widgets/api-schema.png';
+import AssetHealthImg from '../../assets/img/widgets/asset-health.png';
 import ContainerChildrenImg from '../../assets/img/widgets/container-children.png';
 import ContainerSchemaImg from '../../assets/img/widgets/container-schema.png';
 import KnowledgeArticleImg from '../../assets/img/widgets/context-center-widget.png';
@@ -23,13 +24,21 @@ import DataProductImg from '../../assets/img/widgets/data-products.png';
 import DatabaseSchemaImg from '../../assets/img/widgets/database-schema-table.png';
 import DescriptionLargeImg from '../../assets/img/widgets/description-large.png';
 import DescriptionImg from '../../assets/img/widgets/description.png';
+import DirectoryChildrenImg from '../../assets/img/widgets/directory-children.png';
 import DomainTypeImg from '../../assets/img/widgets/domain-type.png';
 import DomainImg from '../../assets/img/widgets/domain.png';
 import ExpertsImg from '../../assets/img/widgets/experts.png';
 import FrequentlyJoinedTablesImg from '../../assets/img/widgets/frequently-joined-tables.png';
 import GlossaryTermImg from '../../assets/img/widgets/glossary-terms.png';
+import MarketplaceDataProductsImg from '../../assets/img/widgets/marketplace-data-products.png';
+import MarketplaceDomainsImg from '../../assets/img/widgets/marketplace-domains.png';
+import MetricDefinitionImg from '../../assets/img/widgets/metric-definition.png';
+import MetricDimensionsImg from '../../assets/img/widgets/metric-dimensions.png';
+import MetricHierarchyImg from '../../assets/img/widgets/metric-hierarchy.png';
+import MetricMeasuresImg from '../../assets/img/widgets/metric-measures.png';
 import MlModelFeaturesImg from '../../assets/img/widgets/ml-features.png';
 import OwnersImg from '../../assets/img/widgets/owners.png';
+import PartitionedKeysImg from '../../assets/img/widgets/partitioned-keys.png';
 import PipelineTasksImg from '../../assets/img/widgets/pipeline-tasks.png';
 import ReferencesImg from '../../assets/img/widgets/references.png';
 import RelatedMetricsImg from '../../assets/img/widgets/related-metrics.png';
@@ -39,11 +48,15 @@ import SchemaTablesImg from '../../assets/img/widgets/schema-tables.png';
 import SearchIndexFieldsImg from '../../assets/img/widgets/search-index-fields.png';
 import StoredProcedureCodeImg from '../../assets/img/widgets/stored-procedure-code.png';
 import SynonymsImg from '../../assets/img/widgets/synonyms.png';
+import TableAliasesImg from '../../assets/img/widgets/table-aliases.png';
 import TableConstraints from '../../assets/img/widgets/table-constraints.png';
+import TableShardingImg from '../../assets/img/widgets/table-sharding.png';
 import TablesSchemaImg from '../../assets/img/widgets/tables-schema.png';
 import TagsImg from '../../assets/img/widgets/tags.png';
 import TermsImg from '../../assets/img/widgets/Terms.png';
 import TopicSchemaImg from '../../assets/img/widgets/topic-schema.png';
+import WorksheetColumnsImg from '../../assets/img/widgets/worksheet-columns.png';
+import WorksheetsImg from '../../assets/img/widgets/worksheets.png';
 import { TAB_LABEL_MAP } from '../../constants/Customize.constants';
 import {
   DetailPageWidgetKeys,
@@ -61,9 +74,11 @@ const GLOSSARY_WIDGET_IMAGE_MAP: Record<string, string> = {
   [GlossaryTermDetailPageWidgetKeys.REFERENCES]: ReferencesImg,
   [GlossaryTermDetailPageWidgetKeys.RELATED_TERMS]: RelatedTermsImg,
   [GlossaryTermDetailPageWidgetKeys.REVIEWER]: ReviewersImg,
+  [GlossaryTermDetailPageWidgetKeys.PROPERTIES]: CustomPropertyImg,
   [GlossaryTermDetailPageWidgetKeys.SYNONYMS]: SynonymsImg,
   [GlossaryTermDetailPageWidgetKeys.TERMS_TABLE]: TermsImg,
   [GlossaryTermDetailPageWidgetKeys.TAGS]: TagsImg,
+  [DetailPageWidgetKeys.KNOWLEDGE_ARTICLE]: KnowledgeArticleImg,
 };
 
 const DETAIL_PAGE_WIDGET_IMAGE_MAP: Record<string, string> = {
@@ -92,6 +107,22 @@ const DETAIL_PAGE_WIDGET_IMAGE_MAP: Record<string, string> = {
   [DetailPageWidgetKeys.TOPIC_SCHEMA]: TopicSchemaImg,
   [DetailPageWidgetKeys.DOMAIN_TYPE]: DomainTypeImg,
   [DetailPageWidgetKeys.KNOWLEDGE_ARTICLE]: KnowledgeArticleImg,
+  [DetailPageWidgetKeys.ASSET_HEALTH]: AssetHealthImg,
+  [DetailPageWidgetKeys.TABLE_SHARDING]: TableShardingImg,
+  [DetailPageWidgetKeys.PARTITIONED_KEYS]: PartitionedKeysImg,
+  [DetailPageWidgetKeys.TABLE_ALIASES]: TableAliasesImg,
+  [DetailPageWidgetKeys.DIRECTORY_CHILDREN]: DirectoryChildrenImg,
+  [DetailPageWidgetKeys.WORKSHEETS]: WorksheetsImg,
+  [DetailPageWidgetKeys.WORKSHEET_COLUMNS]: WorksheetColumnsImg,
+  [DetailPageWidgetKeys.METRIC_HIERARCHY]: MetricHierarchyImg,
+  [DetailPageWidgetKeys.METRIC_DEFINITION]: MetricDefinitionImg,
+  [DetailPageWidgetKeys.METRIC_DIMENSIONS]: MetricDimensionsImg,
+  [DetailPageWidgetKeys.METRIC_MEASURES]: MetricMeasuresImg,
+  [DetailPageWidgetKeys.MARKETPLACE_DATA_PRODUCTS]: MarketplaceDataProductsImg,
+  [DetailPageWidgetKeys.MARKETPLACE_DOMAINS]: MarketplaceDomainsImg,
+  [DetailPageWidgetKeys.DOMAIN]: DomainImg,
+  // The Metric page reuses the glossary Reviewer widget key.
+  [GlossaryTermDetailPageWidgetKeys.REVIEWER]: ReviewersImg,
 };
 
 function getDescriptionWidgetImage(size?: number): string {

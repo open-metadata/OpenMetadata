@@ -13,7 +13,10 @@
 
 package org.openmetadata.service.events.lifecycle;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
@@ -27,10 +30,15 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.events.lifecycle.OrderedLaneExecutor.OrderedTask;
+import org.openmetadata.service.security.ImpersonationContext;
+import org.openmetadata.service.util.RequestEntityCache;
 
 /**
  * Unit coverage for the ordered-lane async substrate: per-entity FIFO ordering (the lane-FIFO
@@ -71,6 +79,43 @@ class OrderedLaneExecutorTest {
       assertEquals(
           sequence(taskCount), executionOrder, "Same-entity tasks must apply in submission order");
     }
+  }
+
+  @Test
+  void sameLaneTasksDoNotShareRequestContext() throws InterruptedException {
+    final UUID entityId = UUID.randomUUID();
+    final Table table = new Table().withId(entityId).withName("orders");
+    final AtomicReference<Table> cachedTable = new AtomicReference<>();
+    final AtomicReference<String> impersonatedBy = new AtomicReference<>();
+    final CountDownLatch firstDone = new CountDownLatch(1);
+    final CountDownLatch secondDone = new CountDownLatch(1);
+
+    try (OrderedLaneExecutor executor = new OrderedLaneExecutor((task, failure) -> {})) {
+      executor.submit(
+          entityId,
+          () -> {
+            RequestEntityCache.putById(
+                Entity.TABLE, entityId, null, null, true, table, Table.class);
+            ImpersonationContext.setImpersonatedBy("lane-bot");
+            firstDone.countDown();
+          });
+      assertTrue(firstDone.await(10, TimeUnit.SECONDS));
+
+      executor.submit(
+          entityId,
+          () -> {
+            cachedTable.set(
+                RequestEntityCache.getById(Entity.TABLE, entityId, null, null, true, Table.class));
+            impersonatedBy.set(ImpersonationContext.getImpersonatedBy());
+            secondDone.countDown();
+          });
+      assertTrue(secondDone.await(10, TimeUnit.SECONDS));
+    }
+
+    assertAll(
+        () -> assertNull(cachedTable.get(), "The previous task's cache entry must be cleared"),
+        () ->
+            assertNull(impersonatedBy.get(), "The previous task's impersonation must be cleared"));
   }
 
   @Test
@@ -347,6 +392,78 @@ class OrderedLaneExecutorTest {
     assertEquals(5, flushed.size(), "Tasks dropped on hard-stop must be flushed to the outbox");
   }
 
+  /**
+   * A caller waiting on a batch it handed to the lanes is told when the batch will not run, so it
+   * does not wait for work that went to the retry queue.
+   */
+  @Test
+  void aShedBatchIsToldItWasShedAndOneThatRunsIsNot() throws InterruptedException {
+    AtomicInteger told = new AtomicInteger();
+    try (OrderedLaneExecutor executor = new OrderedLaneExecutor((task, failure) -> {}, 1, 5L)) {
+      UUID entityId = UUID.randomUUID();
+      List<EntityReference> entities =
+          List.of(new EntityReference().withId(entityId).withType("table"));
+      CountDownLatch release = new CountDownLatch(1);
+      CountDownLatch started = new CountDownLatch(1);
+      CountDownLatch ranQueued = new CountDownLatch(1);
+      executor.submit(
+          entityId,
+          () -> {
+            started.countDown();
+            release.await();
+          });
+      assertTrue(started.await(10, TimeUnit.SECONDS));
+      executor.submitPerLane(
+          List.of(entityId),
+          ids ->
+              new OrderedLaneBatchTask(
+                  ranQueued::countDown,
+                  "refreshChildChunkAccess",
+                  entities,
+                  told::incrementAndGet));
+
+      executor.submitPerLane(
+          List.of(entityId),
+          ids ->
+              new OrderedLaneBatchTask(
+                  () -> {}, "refreshChildChunkAccess", entities, told::incrementAndGet));
+
+      assertEquals(1, told.get(), "the lane is full, so the second batch is shed and told so");
+      release.countDown();
+      assertTrue(ranQueued.await(10, TimeUnit.SECONDS));
+      assertEquals(1, told.get(), "the queued batch ran and was not told it was shed");
+    }
+  }
+
+  @Test
+  void aBatchDroppedAtShutdownIsToldItWasShed() throws InterruptedException {
+    AtomicInteger told = new AtomicInteger();
+    UUID entityId = UUID.randomUUID();
+    List<EntityReference> entities =
+        List.of(new EntityReference().withId(entityId).withType("table"));
+    CountDownLatch started = new CountDownLatch(1);
+    CountDownLatch neverReleased = new CountDownLatch(1);
+    OrderedLaneExecutor executor = new OrderedLaneExecutor((task, failure) -> {}, 2000, 1L);
+    try {
+      executor.submit(
+          entityId,
+          () -> {
+            started.countDown();
+            neverReleased.await(10, TimeUnit.SECONDS);
+          });
+      assertTrue(started.await(10, TimeUnit.SECONDS));
+      executor.submitPerLane(
+          List.of(entityId),
+          ids ->
+              new OrderedLaneBatchTask(
+                  () -> {}, "refreshChildChunkAccess", entities, told::incrementAndGet));
+      executor.close();
+    } finally {
+      neverReleased.countDown();
+    }
+    assertEquals(1, told.get());
+  }
+
   @Test
   void aBatchStillQueuedAtShutdownGoesToTheFailureHandlerInsteadOfRunning()
       throws InterruptedException {
@@ -393,6 +510,28 @@ class OrderedLaneExecutorTest {
       executor.submit(null, ran::incrementAndGet);
     }
     assertEquals(1, ran.get(), "A null lane key must run the task inline, never drop it");
+  }
+
+  @Test
+  void nullEntityKeyPreservesCallerRequestContext() {
+    final UUID entityId = UUID.randomUUID();
+    final Table table = new Table().withId(entityId).withName("orders");
+    final AtomicReference<Thread> taskThread = new AtomicReference<>();
+
+    try (OrderedLaneExecutor executor = new OrderedLaneExecutor((task, failure) -> {})) {
+      RequestEntityCache.putById(Entity.TABLE, entityId, null, null, true, table, Table.class);
+      ImpersonationContext.setImpersonatedBy("caller-bot");
+
+      executor.submit(null, () -> taskThread.set(Thread.currentThread()));
+
+      assertSame(Thread.currentThread(), taskThread.get());
+      assertEquals("caller-bot", ImpersonationContext.getImpersonatedBy());
+      assertEquals(
+          table, RequestEntityCache.getById(Entity.TABLE, entityId, null, null, true, Table.class));
+    } finally {
+      ImpersonationContext.clear();
+      RequestEntityCache.clear();
+    }
   }
 
   @Test

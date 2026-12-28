@@ -24,7 +24,6 @@ import jakarta.ws.rs.ServiceUnavailableException;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.SecurityContext;
-import java.time.Clock;
 import java.util.function.Supplier;
 import org.openmetadata.schema.api.data.OntologyInferenceExplanation;
 import org.openmetadata.schema.api.data.OntologyInferenceExplanationRequest;
@@ -102,9 +101,7 @@ public final class OntologyReasoningResource {
     }
     final InferenceRuleRepository ruleRepository =
         new InferenceRuleRepository(
-            Entity.getCollectionDAO().rdfInferenceRuleDAO(),
-            Clock.systemUTC(),
-            rdfRepository.getBaseUri());
+            Entity.getCollectionDAO().rdfInferenceRuleDAO(), rdfRepository.getBaseUri());
     return new InferenceExplanationService(
         new RepositoryQueryExecutor(rdfRepository),
         ruleRepository::list,

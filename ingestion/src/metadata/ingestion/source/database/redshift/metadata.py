@@ -293,7 +293,7 @@ class RedshiftSource(ExternalTableLineageMixin, LifeCycleQueryMixin, CommonDbSou
         try:
             rows = self.connection.execute(text(REDSHIFT_GET_ALL_SCHEMAS)).fetchall()
         except Exception as exc:  # pylint: disable=broad-except
-            logger.warning(
+            logger.info(
                 "SVV_ALL_SCHEMAS unavailable (%s); progress schema total will reconcile during the walk.",
                 exc,
             )
@@ -645,6 +645,7 @@ class RedshiftSource(ExternalTableLineageMixin, LifeCycleQueryMixin, CommonDbSou
         colstring = m.group("referred_columns")
         referred_columns = SQL_IDENTIFIER_RE.findall(colstring)
         referred_table = m.group("referred_table")
+        (referred_table,) = self.engine.dialect.identifier_preparer.unformat_identifiers(referred_table)
         referred_schema = m.group("referred_schema")
         colstring = m.group("columns")
         constrained_columns = SQL_IDENTIFIER_RE.findall(colstring)

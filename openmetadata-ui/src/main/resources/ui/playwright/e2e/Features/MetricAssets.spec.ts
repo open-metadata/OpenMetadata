@@ -12,6 +12,7 @@
  */
 import { APIRequestContext, expect, Page, Response } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { MetricClass } from '../../support/entity/MetricClass';
 import { TableClass } from '../../support/entity/TableClass';
 import { TopicClass } from '../../support/entity/TopicClass';
@@ -99,6 +100,10 @@ const selectAssetInPicker = async (page: Page, asset: LinkableAsset) => {
   await card.getByTestId('asset-checkbox').click();
   await expect(card.getByRole('checkbox')).toBeChecked();
 };
+
+const BROWSER_TEST = migratedTo.browser(
+  'src/test/browser/metrics/MetricAssets.browser.test.tsx'
+);
 
 test.describe(
   'Metric Assets',
@@ -212,46 +217,50 @@ test.describe(
       });
     });
 
-    test('metric tabs keep Assets between Lineage and Activity Feed', async ({
-      page,
-    }) => {
-      await metricWithAssets.visitEntityPage(page);
+    test(
+      'metric tabs keep Assets between Lineage and Activity Feed',
+      BROWSER_TEST,
+      async ({ page }) => {
+        await metricWithAssets.visitEntityPage(page);
 
-      await expect(
-        page.getByTestId('tabs').getByRole('tablist').getByRole('tab')
-      ).toHaveText([
-        /^Overview/,
-        /^Lineage/,
-        /^Assets/,
-        /^Activity Feeds & Tasks/,
-        /^Custom Properties/,
-      ]);
-    });
-
-    test('admin searches the linked assets and previews one', async ({
-      page,
-    }) => {
-      await openAssetsTab(page, metricWithAssets);
-
-      await test.step('Search narrows the list to the matching asset', async () => {
-        const searchResponse = page.waitForResponse(isLinkedAssetsSearch);
-        await page
-          .getByTestId('table-container')
-          .getByTestId('searchbar')
-          .fill(topic.entityResponseData.name);
-        await searchResponse;
-        await waitForAllLoadersToDisappear(page);
-
-        await expect(assetCard(page, topic)).toBeVisible();
-        await expect(assetCard(page, table)).not.toBeVisible();
-      });
-
-      await test.step('Summary panel shows the selected asset', async () => {
         await expect(
-          page.getByTestId('entity-summary-panel-container')
-        ).toContainText(topic.entityResponseData.name);
-      });
-    });
+          page.getByTestId('tabs').getByRole('tablist').getByRole('tab')
+        ).toHaveText([
+          /^Overview/,
+          /^Lineage/,
+          /^Assets/,
+          /^Activity Feeds & Tasks/,
+          /^Custom Properties/,
+        ]);
+      }
+    );
+
+    test(
+      'admin searches the linked assets and previews one',
+      BROWSER_TEST,
+      async ({ page }) => {
+        await openAssetsTab(page, metricWithAssets);
+
+        await test.step('Search narrows the list to the matching asset', async () => {
+          const searchResponse = page.waitForResponse(isLinkedAssetsSearch);
+          await page
+            .getByTestId('table-container')
+            .getByTestId('searchbar')
+            .fill(topic.entityResponseData.name);
+          await searchResponse;
+          await waitForAllLoadersToDisappear(page);
+
+          await expect(assetCard(page, topic)).toBeVisible();
+          await expect(assetCard(page, table)).not.toBeVisible();
+        });
+
+        await test.step('Summary panel shows the selected asset', async () => {
+          await expect(
+            page.getByTestId('entity-summary-panel-container')
+          ).toContainText(topic.entityResponseData.name);
+        });
+      }
+    );
 
     test('admin unlinks assets one at a time and in bulk', async ({ page }) => {
       test.slow();

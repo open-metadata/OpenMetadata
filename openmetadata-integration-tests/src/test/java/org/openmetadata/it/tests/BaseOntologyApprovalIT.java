@@ -25,6 +25,7 @@ import org.openmetadata.schema.type.OntologyConceptType;
 import org.openmetadata.schema.type.TaskCategory;
 import org.openmetadata.schema.type.TaskEntityType;
 import org.openmetadata.schema.type.TaskResolutionType;
+import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.service.Entity;
 
 abstract class BaseOntologyApprovalIT {
@@ -88,9 +89,15 @@ abstract class BaseOntologyApprovalIT {
   }
 
   protected static Task submit(TestNamespace ns, String type, String fqn) {
-    Task task = SdkClients.adminClient().tasks().create(reviewRequest(ns, type, fqn));
+    return submitAs(SdkClients.adminClient(), ns, type, fqn);
+  }
+
+  /** The requester of a reviewed release is whoever creates its review task. */
+  protected static Task submitAs(
+      OpenMetadataClient requester, TestNamespace ns, String type, String fqn) {
+    Task task = requester.tasks().create(reviewRequest(ns, type, fqn));
     ns.trackRoot("task", task);
-    Awaitility.await()
+    Awaitility.await("review task " + task.getId() + " ready to vote on")
         .atMost(Duration.ofSeconds(30))
         .untilAsserted(
             () -> {

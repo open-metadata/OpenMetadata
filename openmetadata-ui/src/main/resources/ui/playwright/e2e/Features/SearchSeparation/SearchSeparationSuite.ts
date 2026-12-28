@@ -37,7 +37,6 @@ import {
   test,
 } from '@playwright/test';
 import { Operation } from 'fast-json-patch';
-import { migratedTo } from '../../../constant/migration';
 import { SidebarItem } from '../../../constant/sidebar';
 import { EntityClass } from '../../../support/entity/EntityClass';
 import { Glossary } from '../../../support/glossary/Glossary';
@@ -79,11 +78,6 @@ export interface FilterSeparationOptions {
   reindexEntityType: string;
   /** Factory called once per suite to construct a fresh entity instance. */
   entityFactory: () => FilterSeparationEntity;
-  /**
-   * Keep the live-indexing test untagged: one entity type still runs it end to
-   * end in the browser while the others rely on the Java IT.
-   */
-  keepLive?: boolean;
 }
 
 /**
@@ -94,7 +88,7 @@ export interface FilterSeparationOptions {
 export function registerFilterSeparationSuite(
   options: FilterSeparationOptions
 ): void {
-  const { suiteName, entityFactory, keepLive } = options;
+  const { suiteName, entityFactory } = options;
 
   test.describe
     .serial(`${suiteName} | live + reindex filter separation`, () => {
@@ -138,31 +132,25 @@ export function registerFilterSeparationSuite(
       await afterAction();
     });
 
-    test(
-      'live indexing produces searchable separation for all four facets',
-      keepLive
-        ? {}
-        : migratedTo.javaIT(
-            'SearchFacetSeparationIT#liveIndexKeepsFacetsSeparate'
-          ),
-      async ({ page }) => {
-        const { apiContext, afterAction } = await createAdminApiContext();
-        let serviceDisplayName: string | undefined;
-        try {
-          ({ serviceDisplayName } = await waitForLiveIndex(apiContext, entity));
-        } finally {
-          await afterAction();
-        }
-        await redirectToHomePage(page);
-        await assertAllFourFiltersWork(
-          page,
-          entity,
-          classificationTag,
-          glossaryTerm,
-          serviceDisplayName
-        );
+    test('live indexing produces searchable separation for all four facets', async ({
+      page,
+    }) => {
+      const { apiContext, afterAction } = await createAdminApiContext();
+      let serviceDisplayName: string | undefined;
+      try {
+        ({ serviceDisplayName } = await waitForLiveIndex(apiContext, entity));
+      } finally {
+        await afterAction();
       }
-    );
+      await redirectToHomePage(page);
+      await assertAllFourFiltersWork(
+        page,
+        entity,
+        classificationTag,
+        glossaryTerm,
+        serviceDisplayName
+      );
+    });
   });
 }
 

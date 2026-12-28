@@ -15,10 +15,15 @@
  * can include variables, system prompts, and examples for consistent AI behavior.
  */
 export interface PromptTemplate {
+    certification?: AssetCertification;
     /**
      * Change that led to this version
      */
     changeDescription?: ChangeDescription;
+    /**
+     * Data products this prompt template is part of.
+     */
+    dataProducts?: EntityReference[];
     /**
      * When true, indicates the entity has been soft deleted
      */
@@ -39,6 +44,10 @@ export interface PromptTemplate {
      * Domains the Prompt Template belongs to
      */
     domains?: EntityReference[];
+    /**
+     * Lifecycle stage of the prompt template.
+     */
+    entityStatus?: EntityStatus;
     /**
      * Examples demonstrating how to use this template
      */
@@ -64,6 +73,10 @@ export interface PromptTemplate {
      */
     id: string;
     /**
+     * Bot user that performed the action on behalf of the actual user.
+     */
+    impersonatedBy?: string;
+    /**
      * Change that led to this version
      */
     incrementalChangeDescription?: ChangeDescription;
@@ -84,6 +97,10 @@ export interface PromptTemplate {
      * Reference to parent template if this is a version/fork
      */
     parentTemplate?: EntityReference;
+    /**
+     * Users or teams responsible for reviewing this asset.
+     */
+    reviewers?: EntityReference[];
     /**
      * Source hash of the entity
      */
@@ -135,219 +152,18 @@ export interface PromptTemplate {
 }
 
 /**
- * Change that led to this version
- *
- * Description of the change.
+ * Defines the Asset Certification schema.
  */
-export interface ChangeDescription {
-    changeSummary?: { [key: string]: ChangeSummary };
+export interface AssetCertification {
     /**
-     * Names of fields added during the version changes.
+     * The date when the certification was applied.
      */
-    fieldsAdded?: FieldChange[];
+    appliedDate: number;
     /**
-     * Fields deleted during the version changes with old value before deleted.
+     * The date when the certification expires.
      */
-    fieldsDeleted?: FieldChange[];
-    /**
-     * Fields modified during the version changes with old and new values.
-     */
-    fieldsUpdated?: FieldChange[];
-    /**
-     * When a change did not result in change, this could be same as the current version.
-     */
-    previousVersion?: number;
-}
-
-export interface ChangeSummary {
-    changedAt?: number;
-    /**
-     * Name of the user or bot who made this change
-     */
-    changedBy?:    string;
-    changeSource?: ChangeSource;
-    [property: string]: any;
-}
-
-/**
- * The source of the change. This will change based on the context of the change (example:
- * manual vs programmatic)
- */
-export enum ChangeSource {
-    Automated = "Automated",
-    Derived = "Derived",
-    Ingested = "Ingested",
-    Manual = "Manual",
-    Propagated = "Propagated",
-    Suggested = "Suggested",
-}
-
-export interface FieldChange {
-    /**
-     * Name of the entity field that changed.
-     */
-    name?: string;
-    /**
-     * New value of the field. Note that this is a JSON string and use the corresponding field
-     * type to deserialize it.
-     */
-    newValue?: any;
-    /**
-     * Previous value of the field. Note that this is a JSON string and use the corresponding
-     * field type to deserialize it.
-     */
-    oldValue?: any;
-}
-
-/**
- * Domain the Prompt Template belongs to
- *
- * This schema defines the EntityReference type used for referencing an entity.
- * EntityReference is used for capturing relationships from one entity to another. For
- * example, a table has an attribute called database of type EntityReference that captures
- * the relationship of a table `belongs to a` database.
- *
- * Domains the Prompt Template belongs to
- *
- * This schema defines the EntityReferenceList type used for referencing an entity.
- * EntityReference is used for capturing relationships from one entity to another. For
- * example, a table has an attribute called database of type EntityReference that captures
- * the relationship of a table `belongs to a` database.
- *
- * User, Pipeline, Query that created,updated or accessed the data asset
- *
- * Reference to parent template if this is a version/fork
- */
-export interface EntityReference {
-    /**
-     * If true the entity referred to has been soft-deleted.
-     */
-    deleted?: boolean;
-    /**
-     * Optional description of entity.
-     */
-    description?: string;
-    /**
-     * Display Name that identifies this entity.
-     */
-    displayName?: string;
-    /**
-     * Fully qualified name of the entity instance. For entities such as tables, databases
-     * fullyQualifiedName is returned in this field. For entities that don't have name hierarchy
-     * such as `user` and `team` this will be same as the `name` field.
-     */
-    fullyQualifiedName?: string;
-    /**
-     * Link to the entity resource.
-     */
-    href?: string;
-    /**
-     * Unique identifier that identifies an entity instance.
-     */
-    id: string;
-    /**
-     * If true the relationship indicated by this entity reference is inherited from the parent
-     * entity.
-     */
-    inherited?: boolean;
-    /**
-     * Name of the entity instance.
-     */
-    name?: string;
-    /**
-     * Entity type/class name - Examples: `database`, `table`, `metrics`, `databaseService`,
-     * `dashboardService`...
-     */
-    type: string;
-}
-
-/**
- * Example of how to use this prompt template
- */
-export interface PromptExample {
-    /**
-     * Description of this example
-     */
-    description?: string;
-    /**
-     * Expected output for this example
-     */
-    expectedOutput?: string;
-    /**
-     * Example name
-     */
-    name?: string;
-    /**
-     * Example variable values
-     */
-    variables?: { [key: string]: string };
-}
-
-/**
- * Life Cycle properties of the entity
- *
- * This schema defines Life Cycle Properties.
- */
-export interface LifeCycle {
-    /**
-     * Access Details about accessed aspect of the data asset
-     */
-    accessed?: AccessDetails;
-    /**
-     * Access Details about created aspect of the data asset
-     */
-    created?: AccessDetails;
-    /**
-     * Access Details about updated aspect of the data asset
-     */
-    updated?: AccessDetails;
-}
-
-/**
- * Access Details about accessed aspect of the data asset
- *
- * Access details of an entity
- *
- * Access Details about created aspect of the data asset
- *
- * Access Details about updated aspect of the data asset
- */
-export interface AccessDetails {
-    /**
-     * User, Pipeline, Query that created,updated or accessed the data asset
-     */
-    accessedBy?: EntityReference;
-    /**
-     * Any process that accessed the data asset that is not captured in OpenMetadata.
-     */
-    accessedByAProcess?: string;
-    /**
-     * Timestamp of data asset accessed for creation, update, read.
-     */
-    timestamp: number;
-}
-
-/**
- * Usage and performance metrics for the prompt template
- */
-export interface PromptMetrics {
-    /**
-     * Average latency in milliseconds
-     */
-    averageLatencyMs?: number;
-    /**
-     * Average tokens used when rendering this template
-     */
-    averageTokens?: number;
-    lastUsedAt?:    number;
-    /**
-     * Success rate (0-1) of executions using this template
-     */
-    successRate?: number;
-    /**
-     * Number of times this template has been used
-     */
-    usageCount?: number;
+    expiryDate: number;
+    tagLabel:   TagLabel;
 }
 
 /**
@@ -548,6 +364,240 @@ export interface CoverImage {
      * URL of the cover image.
      */
     url?: string;
+}
+
+/**
+ * Change that led to this version
+ *
+ * Description of the change.
+ */
+export interface ChangeDescription {
+    changeSummary?: { [key: string]: ChangeSummary };
+    /**
+     * Names of fields added during the version changes.
+     */
+    fieldsAdded?: FieldChange[];
+    /**
+     * Fields deleted during the version changes with old value before deleted.
+     */
+    fieldsDeleted?: FieldChange[];
+    /**
+     * Fields modified during the version changes with old and new values.
+     */
+    fieldsUpdated?: FieldChange[];
+    /**
+     * When a change did not result in change, this could be same as the current version.
+     */
+    previousVersion?: number;
+}
+
+export interface ChangeSummary {
+    changedAt?: number;
+    /**
+     * Name of the user or bot who made this change
+     */
+    changedBy?:    string;
+    changeSource?: ChangeSource;
+    [property: string]: any;
+}
+
+/**
+ * The source of the change. This will change based on the context of the change (example:
+ * manual vs programmatic)
+ */
+export enum ChangeSource {
+    Automated = "Automated",
+    Derived = "Derived",
+    Ingested = "Ingested",
+    Manual = "Manual",
+    Propagated = "Propagated",
+    Suggested = "Suggested",
+}
+
+export interface FieldChange {
+    /**
+     * Name of the entity field that changed.
+     */
+    name?: string;
+    /**
+     * New value of the field. Note that this is a JSON string and use the corresponding field
+     * type to deserialize it.
+     */
+    newValue?: any;
+    /**
+     * Previous value of the field. Note that this is a JSON string and use the corresponding
+     * field type to deserialize it.
+     */
+    oldValue?: any;
+}
+
+/**
+ * Data products this prompt template is part of.
+ *
+ * This schema defines the EntityReferenceList type used for referencing an entity.
+ * EntityReference is used for capturing relationships from one entity to another. For
+ * example, a table has an attribute called database of type EntityReference that captures
+ * the relationship of a table `belongs to a` database.
+ *
+ * This schema defines the EntityReference type used for referencing an entity.
+ * EntityReference is used for capturing relationships from one entity to another. For
+ * example, a table has an attribute called database of type EntityReference that captures
+ * the relationship of a table `belongs to a` database.
+ *
+ * Domain the Prompt Template belongs to
+ *
+ * User, Pipeline, Query that created,updated or accessed the data asset
+ *
+ * Reference to parent template if this is a version/fork
+ */
+export interface EntityReference {
+    /**
+     * If true the entity referred to has been soft-deleted.
+     */
+    deleted?: boolean;
+    /**
+     * Optional description of entity.
+     */
+    description?: string;
+    /**
+     * Display Name that identifies this entity.
+     */
+    displayName?: string;
+    /**
+     * Fully qualified name of the entity instance. For entities such as tables, databases
+     * fullyQualifiedName is returned in this field. For entities that don't have name hierarchy
+     * such as `user` and `team` this will be same as the `name` field.
+     */
+    fullyQualifiedName?: string;
+    /**
+     * Link to the entity resource.
+     */
+    href?: string;
+    /**
+     * Unique identifier that identifies an entity instance.
+     */
+    id: string;
+    /**
+     * If true the relationship indicated by this entity reference is inherited from the parent
+     * entity.
+     */
+    inherited?: boolean;
+    /**
+     * Name of the entity instance.
+     */
+    name?: string;
+    /**
+     * Entity type/class name - Examples: `database`, `table`, `metrics`, `databaseService`,
+     * `dashboardService`...
+     */
+    type: string;
+}
+
+/**
+ * Lifecycle stage of the prompt template.
+ *
+ * General lifecycle stage for entities that reference this vocabulary. Specialized entities
+ * can declare their own status schema and lifecycle policy. Entity types without an
+ * entityStatus property have no lifecycle. When a create request omits the stage, the
+ * server assigns the entity type's initial stage.
+ */
+export enum EntityStatus {
+    Approved = "Approved",
+    Archived = "Archived",
+    Deprecated = "Deprecated",
+    Draft = "Draft",
+    InReview = "In Review",
+    Rejected = "Rejected",
+    Unprocessed = "Unprocessed",
+}
+
+/**
+ * Example of how to use this prompt template
+ */
+export interface PromptExample {
+    /**
+     * Description of this example
+     */
+    description?: string;
+    /**
+     * Expected output for this example
+     */
+    expectedOutput?: string;
+    /**
+     * Example name
+     */
+    name?: string;
+    /**
+     * Example variable values
+     */
+    variables?: { [key: string]: string };
+}
+
+/**
+ * Life Cycle properties of the entity
+ *
+ * This schema defines Life Cycle Properties.
+ */
+export interface LifeCycle {
+    /**
+     * Access Details about accessed aspect of the data asset
+     */
+    accessed?: AccessDetails;
+    /**
+     * Access Details about created aspect of the data asset
+     */
+    created?: AccessDetails;
+    /**
+     * Access Details about updated aspect of the data asset
+     */
+    updated?: AccessDetails;
+}
+
+/**
+ * Access Details about accessed aspect of the data asset
+ *
+ * Access details of an entity
+ *
+ * Access Details about created aspect of the data asset
+ *
+ * Access Details about updated aspect of the data asset
+ */
+export interface AccessDetails {
+    /**
+     * User, Pipeline, Query that created,updated or accessed the data asset
+     */
+    accessedBy?: EntityReference;
+    /**
+     * Any process that accessed the data asset that is not captured in OpenMetadata.
+     */
+    accessedByAProcess?: string;
+    /**
+     * Timestamp of data asset accessed for creation, update, read.
+     */
+    timestamp: number;
+}
+
+/**
+ * Usage and performance metrics for the prompt template
+ */
+export interface PromptMetrics {
+    /**
+     * Average latency in milliseconds
+     */
+    averageLatencyMs?: number;
+    /**
+     * Average tokens used when rendering this template
+     */
+    averageTokens?: number;
+    lastUsedAt?:    number;
+    /**
+     * Success rate (0-1) of executions using this template
+     */
+    successRate?: number;
+    /**
+     * Number of times this template has been used
+     */
+    usageCount?: number;
 }
 
 /**

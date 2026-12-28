@@ -18,7 +18,6 @@ import {
   PageLayout,
   SlideoutMenu,
   TextArea,
-  Typography,
 } from '@openmetadata/ui-core-components';
 import {
   CursorClick01,
@@ -32,6 +31,8 @@ import classNames from 'classnames';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
+import { useDrawerFooter } from '../../../components/common/atoms/drawer/useDrawerFooter';
+import { useDrawerHeader } from '../../../components/common/atoms/drawer/useDrawerHeader';
 import FeaturesPlaceholder from '../../../components/common/EmptyPlaceholder/FeaturesPlaceholder';
 import PermissionPlaceholder from '../../../components/common/EmptyPlaceholder/PermissionPlaceholder';
 import SomethingWentWrongPlaceholder from '../../../components/common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
@@ -298,6 +299,26 @@ const WorkflowsPage = () => {
     getWorkflows,
   ]);
 
+  const { drawerHeader } = useDrawerHeader({
+    title: t('label.create-new-workflow'),
+    subtitle: t('message.automate-your-tasks-by-creating-custom-workflows'),
+    onClose: handleModalCancel,
+  });
+
+  const { drawerFooter } = useDrawerFooter({
+    secondaryButton: {
+      label: t('label.cancel'),
+      testId: 'cancel-workflow-button',
+      onClick: handleModalCancel,
+    },
+    primaryButton: {
+      label: t('label.save-and-next'),
+      testId: 'submit-workflow-button',
+      loading: isSubmitting,
+      onClick: handleModalSubmit,
+    },
+  });
+
   const createWorkflowButton = allowCreateWorkflow ? (
     <Button
       data-testid="create-workflow-button"
@@ -449,26 +470,16 @@ const WorkflowsPage = () => {
       <SlideoutMenu
         className="tw:z-9999"
         isOpen={allowCreateWorkflow && isModalOpen}
+        variant="floating"
         width={640}
         onOpenChange={(open) => {
           if (!open) {
             handleModalCancel();
           }
         }}>
-        {({ close }) => (
+        {() => (
           <>
-            <SlideoutMenu.Header onClose={close}>
-              <Typography
-                as="p"
-                className="tw:m-0 tw:mb-1 tw:text-base tw:font-semibold tw:text-primary">
-                {t('label.create-new-workflow')}
-              </Typography>
-              <Typography
-                as="p"
-                className="tw:m-0 tw:text-sm tw:text-secondary">
-                {t('message.automate-your-tasks-by-creating-custom-workflows')}
-              </Typography>
-            </SlideoutMenu.Header>
+            {drawerHeader}
             <SlideoutMenu.Content>
               <div className="tw:flex tw:flex-col tw:gap-5">
                 <Input
@@ -508,26 +519,7 @@ const WorkflowsPage = () => {
                 />
               </div>
             </SlideoutMenu.Content>
-            <SlideoutMenu.Footer className="tw:shadow-none tw:p-0">
-              <div className="tw:flex tw:justify-end tw:gap-3 tw:px-4 tw:py-4 tw:border-t tw:border-border-secondary">
-                <Button
-                  color="secondary"
-                  data-testid="cancel-workflow-button"
-                  size="sm"
-                  onPress={close}>
-                  {t('label.cancel')}
-                </Button>
-                <Button
-                  color="primary"
-                  data-testid="submit-workflow-button"
-                  isDisabled={isSubmitting}
-                  isLoading={isSubmitting}
-                  size="sm"
-                  onPress={handleModalSubmit}>
-                  {t('label.save-and-next')}
-                </Button>
-              </div>
-            </SlideoutMenu.Footer>
+            {drawerFooter}
           </>
         )}
       </SlideoutMenu>

@@ -153,6 +153,15 @@ describe('Applications.utils', () => {
     ]);
   });
 
+  it('drops resource links that are not http(s)', () => {
+    expect(
+      getAppResources({
+        developerUrl: 'javascript:alert(1)',
+        privacyPolicyUrl: 'data:text/html,<script>alert(1)</script>',
+      })
+    ).toEqual([]);
+  });
+
   it('builds the install request with schedule and runner rules', () => {
     const app = {
       name: 'ExternalApp',

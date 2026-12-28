@@ -39,6 +39,7 @@
     "./tdd",
     "./test-enforcement",
     "./test-locally",
+    "./test-plan",
     "./ui-checkstyle",
     "./ui-core-components",
     "./ui-pr-recording",

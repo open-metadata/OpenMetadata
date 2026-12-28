@@ -10,8 +10,9 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
-import { act } from 'react';
+import { act, ReactNode } from 'react';
 import { ResourceEntity } from '../../../../enums/permissions.enum';
 import {
   Severities,
@@ -46,9 +47,8 @@ const mockEntityPermissions = {
   EditCustomFields: true,
 };
 
-const mockUseActivityFeedProviderValue = {
-  postFeed: jest.fn(),
-  fetchUpdatedThread: jest.fn(),
+const mockFeedActions = {
+  fetchUpdatedTask: jest.fn(),
 };
 const mockAddStatuses = jest.fn();
 
@@ -101,16 +101,9 @@ jest.mock('../../../../rest/testAPI', () => ({
     ),
 }));
 
-jest.mock(
-  '../../../ActivityFeed/ActivityFeedProvider/ActivityFeedProvider',
-  () => ({
-    useActivityFeedProvider: jest
-      .fn()
-      .mockImplementation(() => mockUseActivityFeedProviderValue),
-    __esModule: true,
-    default: 'ActivityFeedProvider',
-  })
-);
+jest.mock('../../../ActivityFeed/ActivityFeedProvider/useFeedActions', () => ({
+  useFeedActions: jest.fn().mockImplementation(() => mockFeedActions),
+}));
 
 let mockParams: Record<string, string | undefined> = { fqn: 'fqn' };
 
@@ -177,12 +170,19 @@ jest.mock('../../../../utils/ToastUtils', () => ({
   showErrorToast: jest.fn(),
 }));
 
+const queryClient = new QueryClient();
+const wrapper = ({ children }: { children: ReactNode }) => (
+  <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+);
+
 const renderIncidentHeaderHook = (isVersionPage = false) =>
-  renderHook(() =>
-    useTestCaseIncidentHeader({
-      fetchTaskCount: mockFetchTaskCount,
-      isVersionPage,
-    })
+  renderHook(
+    () =>
+      useTestCaseIncidentHeader({
+        fetchTaskCount: mockFetchTaskCount,
+        isVersionPage,
+      }),
+    { wrapper }
   );
 
 describe('useTestCaseIncidentHeader', () => {
@@ -333,9 +333,78 @@ describe('useTestCaseIncidentHeader', () => {
       await result.current.handleSeverityUpdate(Severities.Severity1);
     });
 
+    expect(mockFeedActions.fetchUpdatedTask).toHaveBeenCalledWith(task.id);
+  });
+
+  // The history cache outlives the page. An incident resolved elsewhere comes
+  // back with a newer status than the one cached here.
+  it.each([
+    ['keeps the fetched status over an older cached one', 1, 'Resolved'],
+    ['takes a cached status newer than the fetched one', 3, 'Assigned'],
+  ])('%s', async (_, cachedAt, expected) => {
+    const stateId = MOCK_TASK_DATA[1].id;
+    (getListTestCaseIncidentByStateId as jest.Mock).mockResolvedValueOnce({
+      data: [
+        {
+          id: 'fetched',
+          stateId,
+          timestamp: 2,
+          testCaseResolutionStatusType: 'Resolved',
+        },
+      ],
+    });
+    const cached = [
+      {
+        id: 'cached',
+        stateId,
+        timestamp: cachedAt,
+        testCaseResolutionStatusType: 'Assigned',
+      },
+    ];
+    const history = useIncidentHistory as jest.Mock;
+    const original = history.getMockImplementation();
+    history.mockImplementation(() => ({
+      statuses: cached,
+      addStatuses: mockAddStatuses,
+    }));
+
+    const { result } = renderIncidentHeaderHook();
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    history.mockImplementation(original);
+
     expect(
-      mockUseActivityFeedProviderValue.fetchUpdatedThread
-    ).toHaveBeenCalledWith(task.id, true);
+      result.current.testCaseStatusData?.testCaseResolutionStatusType
+    ).toBe(expected);
+  });
+
+  // A severity edit rewrites the same record and moves only its updatedAt.
+  it('keeps a fetched severity edited after the cached copy', async () => {
+    const record = {
+      id: 'status',
+      stateId: MOCK_TASK_DATA[1].id,
+      timestamp: 1,
+      testCaseResolutionStatusType: 'Ack',
+    };
+    (getListTestCaseIncidentByStateId as jest.Mock).mockResolvedValueOnce({
+      data: [{ ...record, updatedAt: 2, severity: Severities.Severity1 }],
+    });
+    const cached = [
+      { ...record, updatedAt: 1, severity: Severities.Severity2 },
+    ];
+    const history = useIncidentHistory as jest.Mock;
+    const original = history.getMockImplementation();
+    history.mockImplementation(() => ({
+      statuses: cached,
+      addStatuses: mockAddStatuses,
+    }));
+
+    const { result } = renderIncidentHeaderHook();
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    history.mockImplementation(original);
+
+    expect(result.current.testCaseStatusData?.severity).toBe(
+      Severities.Severity1
+    );
   });
 
   it('handleSeverityUpdate should patch the incident and update the provider', async () => {
