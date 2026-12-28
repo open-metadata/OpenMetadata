@@ -112,7 +112,7 @@ class UniqueCount(QueryMetric):
                 counter[value] += 1
             except TypeError:
                 # Keep serialized composite values distinct from scalar strings.
-                counter[(type(value), json.dumps(value))] += 1
+                counter[(type(value), json.dumps(value, sort_keys=True))] += 1
         return counter
 
     @staticmethod
