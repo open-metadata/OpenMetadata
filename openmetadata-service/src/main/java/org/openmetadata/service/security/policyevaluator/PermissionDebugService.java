@@ -332,9 +332,9 @@ public class PermissionDebugService {
     result.setResourceId(resourceIdOrFqn);
     result.setOperation(operation);
 
+    final ResourceContext<?> resource = resolveResource(resourceType, resourceIdOrFqn);
     boolean reviewer = false;
     if (!subject.isAdmin()) {
-      final ResourceContext<?> resource = resolveResource(resourceType, resourceIdOrFqn);
       reviewer = subject.isAssignedReviewer(resource);
       traceRules(subject, resource, result);
     }
