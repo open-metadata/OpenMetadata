@@ -2,9 +2,10 @@ from types import SimpleNamespace
 
 import sqlalchemy as sa
 from pyathena.sqlalchemy.base import AthenaDialect
-from sqlalchemy.orm import Query, Session
+from sqlalchemy.orm import DeclarativeBase, Query, Session
 
 from metadata.generated.schema.entity.data.table import Column, DataType, Table
+from metadata.generated.schema.entity.services.databaseService import DatabaseServiceType
 from metadata.profiler.interface.sqlalchemy.athena.profiler_interface import AthenaProfilerInterface
 from metadata.profiler.interface.sqlalchemy.profiler_interface import SQAProfilerInterface
 from metadata.profiler.metrics.composed.iqr import InterQuartileRange
@@ -15,6 +16,9 @@ from metadata.profiler.metrics.static.distinct_count import DistinctCount
 from metadata.profiler.metrics.static.max import Max
 from metadata.profiler.metrics.static.min import Min
 from metadata.profiler.metrics.static.unique_count import UniqueCount
+from metadata.profiler.metrics.window.median import Median
+from metadata.profiler.orm.converter.base import build_orm_col
+from metadata.profiler.processor.runner import QueryRunner
 
 
 def test_flattened_struct_columns_compile_with_quoted_segments():
@@ -105,10 +109,10 @@ def _compile_athena(statement) -> str:
 
 
 def _build_athena_table_and_columns():
-    table = sa.Table("customers", sa.MetaData())
-    interface = AthenaProfilerInterface.__new__(AthenaProfilerInterface)
-    interface._table = SimpleNamespace(__table__=table)
-    interface.table_entity = Table.model_construct(
+    class _Base(DeclarativeBase):
+        pass
+
+    table_entity = Table.model_construct(
         columns=[
             Column(name="a.b", dataType=DataType.STRING),
             Column(name="metric.score", dataType=DataType.INT),
@@ -122,8 +126,22 @@ def _build_athena_table_and_columns():
             ),
         ]
     )
+    orm_cls = type(
+        "CustomersORM",
+        (_Base,),
+        {
+            "__tablename__": "customers",
+            **{
+                col.name.root: build_orm_col(idx, col, DatabaseServiceType.Athena)
+                for idx, col in enumerate(table_entity.columns)
+            },
+        },
+    )
+    interface = AthenaProfilerInterface.__new__(AthenaProfilerInterface)
+    interface._table = orm_cls
+    interface.table_entity = table_entity
     cols = {col.name: col for col in interface.get_columns()}
-    return table, cols
+    return orm_cls, cols
 
 
 def test_unique_count_compiles_athena_struct_and_dotted_columns():
@@ -199,3 +217,35 @@ def test_cardinality_distribution_compiles_athena_struct_and_dotted_columns():
     assert 'WHERE customers."a.b" IS NOT NULL' in dotted_sql
     assert 'GROUP BY customers."a.b"' in dotted_sql
     assert '"a"."b"' not in dotted_sql
+
+
+def test_query_runner_compiles_static_and_window_metrics_for_athena_orm():
+    orm_cls, cols = _build_athena_table_and_columns()
+    mapped_column_names = {col.name for col in sa.inspect(orm_cls).c}
+    assert "home.address.street.name" not in mapped_column_names
+    assert "home.address.zip.code" not in mapped_column_names
+
+    session = _AthenaSession()
+    runner = QueryRunner(session=session, dataset=orm_cls, raw_dataset=orm_cls)
+
+    struct_query = runner._select_from_sample(
+        Count(cols["home.address.street.name"]).fn(),
+        Median(cols["home.address.zip.code"]).fn(),
+    )
+    struct_sql = _compile_athena(struct_query.statement)
+    assert 'count(customers."home.address"."street.name")' in struct_sql
+    assert 'approx_percentile(customers."home.address"."zip.code", 0.50)' in struct_sql
+    assert '"home.address.street.name"' not in struct_sql
+    assert '"home.address.zip.code"' not in struct_sql
+    assert "FROM customers" in struct_sql
+
+    dotted_query = runner._select_from_sample(
+        Count(cols["a.b"]).fn(),
+        Median(cols["metric.score"]).fn(),
+    )
+    dotted_sql = _compile_athena(dotted_query.statement)
+    assert 'count(customers."a.b")' in dotted_sql
+    assert 'approx_percentile(customers."metric.score", 0.50)' in dotted_sql
+    assert '"a"."b"' not in dotted_sql
+    assert '"metric"."score"' not in dotted_sql
+    assert "FROM customers" in dotted_sql
