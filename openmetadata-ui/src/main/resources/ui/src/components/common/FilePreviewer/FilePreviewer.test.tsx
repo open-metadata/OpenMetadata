@@ -15,7 +15,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import { FileType } from '../../../generated/entity/data/contextFile';
 import FilePreviewer from './FilePreviewer';
 
-const createObjectURL = jest.fn(() => 'blob:x');
+const createObjectURL = jest.fn((_blob: Blob) => 'blob:x');
 const revokeObjectURL = jest.fn();
 
 beforeAll(() => {
@@ -61,10 +61,10 @@ describe('FilePreviewer', () => {
 
     expect(await screen.findByRole('img')).toBeInTheDocument();
 
-    const createdBlob = createObjectURL.mock.calls[0]?.[0] as Blob;
+    const createdBlob = createObjectURL.mock.calls[0]?.[0];
 
-    expect(createdBlob.type).toBe('image/svg+xml');
-    expect(await createdBlob.text()).not.toContain('script');
+    expect(createdBlob?.type).toBe('image/svg+xml');
+    expect(await createdBlob?.text()).not.toContain('script');
   });
 
   it('forces application/octet-stream on non-image blob urls to prevent same-origin XSS', async () => {
@@ -85,8 +85,8 @@ describe('FilePreviewer', () => {
 
     expect(await screen.findByText('label.download')).toBeInTheDocument();
 
-    const createdBlob = createObjectURL.mock.calls[0]?.[0] as Blob;
+    const createdBlob = createObjectURL.mock.calls[0]?.[0];
 
-    expect(createdBlob.type).toBe('application/octet-stream');
+    expect(createdBlob?.type).toBe('application/octet-stream');
   });
 });

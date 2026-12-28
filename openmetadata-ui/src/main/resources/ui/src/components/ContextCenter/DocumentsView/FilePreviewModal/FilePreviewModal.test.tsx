@@ -24,7 +24,9 @@ jest.mock('../../../../rest/assetAPI', () => ({
     downloadDriveFile(id, signal),
 }));
 
-const mockFilePreviewer = jest.fn(() => <div>previewer</div>);
+const mockFilePreviewer = jest.fn((_props: Record<string, unknown>) => (
+  <div>previewer</div>
+));
 
 jest.mock('../../../common/FilePreviewer/FilePreviewer', () => ({
   __esModule: true,

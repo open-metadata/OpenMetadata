@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import CsvRenderer from './CsvRenderer';
 import {
   MAX_PREVIEW_CSV_ROWS,
@@ -69,12 +69,18 @@ describe('CsvRenderer', () => {
   });
 
   it('renders nothing for an empty CSV without crashing', async () => {
+    const emptyBlob = new Blob(['']);
+    const textPromise = Promise.resolve('');
+    const textSpy = jest.spyOn(emptyBlob, 'text').mockReturnValue(textPromise);
     const { container } = render(
-      <CsvRenderer content={new Blob([''])} objectUrl="" />
+      <CsvRenderer content={emptyBlob} objectUrl="" />
     );
 
-    await Promise.resolve();
+    await act(async () => {
+      await textPromise;
+    });
 
+    expect(textSpy).toHaveBeenCalledTimes(1);
     expect(container.querySelector('table')).toBeNull();
   });
 
@@ -88,16 +94,21 @@ describe('CsvRenderer', () => {
   });
 
   it('handles blob text read failures gracefully', async () => {
+    const rejected = Promise.reject(new Error('read failed'));
+    const textSpy = jest.fn(() => rejected);
     const badBlob = {
       size: 10,
-      text: () => Promise.reject(new Error('read failed')),
+      text: textSpy,
     } as unknown as Blob;
     const { container } = render(
       <CsvRenderer content={badBlob} objectUrl="" />
     );
 
-    await Promise.resolve();
+    await act(async () => {
+      await rejected.catch(() => undefined);
+    });
 
+    expect(textSpy).toHaveBeenCalledTimes(1);
     expect(container.querySelector('table')).toBeNull();
   });
 });

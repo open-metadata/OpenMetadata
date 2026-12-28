@@ -12,6 +12,7 @@
  */
 
 export const MAX_PREVIEW_TEXT_CHARS = 100000;
+// ADR:2026-12-28-file-previews-never-render-untrusted-html
 // Up to 4 UTF-8 bytes per code point plus one extra character so truncation is still detectable.
 export const MAX_PREVIEW_TEXT_BYTES = MAX_PREVIEW_TEXT_CHARS * 4 + 4;
 // ADR:2026-12-15-csv-previews-cap-at-500-rows-and-the-text-character-limit

@@ -15,7 +15,7 @@ import DOMPurify from 'dompurify';
 import { Marked } from 'marked';
 
 const FRONT_MATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
-const SAFE_LINK_SCHEME = /^(?:https?:|mailto:|#|\.\.?\/|\/[^/])/i;
+const SAFE_LINK_SCHEME = /^(?:https?:|mailto:|#|\.\.?\/|\/[^/\\])/i;
 const HAS_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 const SAFE_IMAGE_SRC =
   /^(?:https?:\/\/|data:image\/(?:png|jpe?g|gif|webp);base64,[a-z0-9+/=\s]+$)/i;
@@ -37,14 +37,14 @@ const TEXT_ATTRIBUTES = [
 
 const isSafeLinkHref = (href: string): boolean => {
   const trimmed = href.trim();
-  if (!trimmed) {
+  if (!trimmed || /^[/\\]{2}/.test(trimmed) || trimmed.startsWith('\\')) {
     return false;
   }
   if (SAFE_LINK_SCHEME.test(trimmed)) {
     return true;
   }
 
-  return !HAS_SCHEME.test(trimmed) && !trimmed.startsWith('//');
+  return !HAS_SCHEME.test(trimmed);
 };
 
 /**

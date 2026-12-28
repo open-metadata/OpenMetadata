@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import {
   MAX_PREVIEW_TEXT_BYTES,
   MAX_PREVIEW_TEXT_CHARS,
@@ -59,14 +59,19 @@ describe('TextRenderer', () => {
   });
 
   it('handles blob text read failures gracefully', async () => {
+    const rejected = Promise.reject(new Error('read failed'));
+    const textSpy = jest.fn(() => rejected);
     const badBlob = {
       size: 10,
-      text: () => Promise.reject(new Error('read failed')),
+      text: textSpy,
     } as unknown as Blob;
     render(<TextRenderer content={badBlob} objectUrl="" />);
 
-    await Promise.resolve();
+    await act(async () => {
+      await rejected.catch(() => undefined);
+    });
 
+    expect(textSpy).toHaveBeenCalledTimes(1);
     expect(document.querySelector('pre')?.textContent).toBe('');
   });
 });

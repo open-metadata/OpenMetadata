@@ -98,6 +98,17 @@ describe('toDocumentHtml', () => {
     expect(link).toHaveAttribute('rel', 'noopener noreferrer');
   });
 
+  it.each(['/\\evil.com', '//evil.com', '\\/evil.com', '\\\\evil.com'])(
+    'strips protocol-relative or backslash-disguised off-origin href %s',
+    (href) => {
+      const link = render(
+        toDocumentHtml(`<a href="${href}">External</a>`)
+      ).querySelector('a');
+
+      expect(link).not.toHaveAttribute('href');
+    }
+  );
+
   it('disables checklist checkboxes so previews stay read-only', () => {
     const input = render(
       toDocumentHtml('<input type="checkbox" checked>')
