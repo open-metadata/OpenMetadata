@@ -102,13 +102,18 @@ class Executable(BaseModel):
 class Query(Executable):
     database: str
     collection: str
+    columns: list[Column] = Field(default_factory=list)
     filter: dict = Field(default_factory=dict)
     limit: int | None = None
 
     def to_executable(self, client: MongoClient) -> Cursor:
         db = client[self.database]
         collection = db[self.collection]
-        query = collection.find(self.filter)
+        projection = None
+        if self.columns:
+            projection = {column.name.root: 1 for column in self.columns}
+            projection.setdefault("_id", 0)
+        query = collection.find(self.filter, projection=projection)
         if self.limit:
             query = query.limit(self.limit)
         return query
@@ -146,6 +151,7 @@ class MongoDB(NoSQLAdaptor):
             Query(
                 database=table.databaseSchema.name,
                 collection=table.name.root,
+                columns=columns,
                 limit=limit,
             )
         )
@@ -160,6 +166,7 @@ class MongoDB(NoSQLAdaptor):
                 database=table.databaseSchema.name,
                 collection=table.name.root,
                 filter=json_query,
+                columns=columns,
                 limit=limit,
             )
         )
