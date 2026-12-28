@@ -123,7 +123,7 @@ def _resolve_referred_table_by_case(
     if not matched_name or matched_name == referred_table_name:
         return None, None
     matched_fqn = next(table_fqn for name, table_fqn in entries if name == matched_name)
-    return metadata.get_by_name(entity=Table, fqn=matched_fqn), matched_fqn
+    return metadata.get_by_name(entity=Table, fqn=matched_fqn, fields=["tableConstraints"]), matched_fqn
 
 
 class ColumnAndReferredColumn(BaseModel):
@@ -713,6 +713,7 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
         columns: list[Column],
         add_to_global: bool = True,
         schema_table_cache: OrderedDict[str, list[tuple[str, str]]] | None = None,
+        table_constraints: list[TableConstraint] | None = None,
     ):
         """
         Method to prepare the foreign constraints
@@ -728,7 +729,7 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
         )
         catalog_table_name = replace_separators(str(referred_table_name))
         referred_table_fqn = f"{schema_fqn}.{fqn.quote_name(catalog_table_name)}"
-        referred_table = self.metadata.get_by_name(entity=Table, fqn=referred_table_fqn)
+        referred_table = self.metadata.get_by_name(entity=Table, fqn=referred_table_fqn, fields=["tableConstraints"])
         if referred_table is None and not add_to_global and referred_table_name:
             resolved_table, resolved_fqn = _resolve_referred_table_by_case(
                 self.metadata,
@@ -776,8 +777,10 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
             referred_column_fqns.append(FullyQualifiedEntityName(f"{referred_table_fqn}.{column_segment}"))
         relationship_type = get_relationship_type(
             {**column, "referred_columns": referred_columns},
-            referred_table.columns,  # referred table columns
-            columns,  # current table om columns
+            referred_table.columns,
+            columns,
+            referred_table_constraints=referred_table.tableConstraints,
+            table_constraints=table_constraints,
         )
         return TableConstraint(
             constraintType=ConstraintType.FOREIGN_KEY,
@@ -793,6 +796,7 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
         db_name,
         foreign_columns: list[dict],
         columns: list[Column],
+        table_constraints: list[TableConstraint] | None = None,
     ) -> list[TableConstraint]:
         """
         Search the referred table for foreign constraints
@@ -803,7 +807,13 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
         foreign_constraints = []
         for column in foreign_columns:
             foreign_constraint = self._prepare_foreign_constraints(
-                supports_database, column, table_name, schema_name, db_name, columns
+                supports_database,
+                column,
+                table_name,
+                schema_name,
+                db_name,
+                columns,
+                table_constraints=table_constraints,
             )
             if foreign_constraint and foreign_constraint not in foreign_constraints:
                 foreign_constraints.append(foreign_constraint)
@@ -824,7 +834,7 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
         process the table constraints of all tables
         """
         foreign_table_constraints = self._get_foreign_constraints(
-            table_name, schema_name, db_name, foreign_columns, columns
+            table_name, schema_name, db_name, foreign_columns, columns, table_constraints=table_constraints
         )
         if foreign_table_constraints:
             if table_constraints:
@@ -942,6 +952,7 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
                         table.columns,
                         False,
                         schema_table_cache=schema_table_cache,
+                        table_constraints=table.tableConstraints,
                     )
                     if foreign_constraint:
                         foreign_constraints.append(foreign_constraint)

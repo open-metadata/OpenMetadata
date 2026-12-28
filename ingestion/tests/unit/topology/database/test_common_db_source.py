@@ -79,6 +79,7 @@ class TestPrepareForeignConstraintsReferredSchema:
         it should be used instead of the current schema."""
         mock_referred_table = MagicMock(spec=Table)
         mock_referred_table.columns = MOCK_COLUMNS
+        mock_referred_table.tableConstraints = []
         source.metadata.get_by_name.return_value = mock_referred_table
 
         with (
@@ -108,6 +109,7 @@ class TestPrepareForeignConstraintsReferredSchema:
         source.metadata.get_by_name.assert_called_once_with(
             entity=Table,
             fqn="test_service.test_db.other_schema.orders",
+            fields=["tableConstraints"],
         )
         assert result is not None
         assert result.constraintType == ConstraintType.FOREIGN_KEY
@@ -117,6 +119,7 @@ class TestPrepareForeignConstraintsReferredSchema:
         it should fall back to schema_name."""
         mock_referred_table = MagicMock(spec=Table)
         mock_referred_table.columns = MOCK_COLUMNS
+        mock_referred_table.tableConstraints = []
         source.metadata.get_by_name.return_value = mock_referred_table
 
         with (
@@ -146,6 +149,7 @@ class TestPrepareForeignConstraintsReferredSchema:
         source.metadata.get_by_name.assert_called_once_with(
             entity=Table,
             fqn="test_service.test_db.public.orders",
+            fields=["tableConstraints"],
         )
         assert result is not None
         assert result.constraintType == ConstraintType.FOREIGN_KEY
@@ -155,6 +159,7 @@ class TestPrepareForeignConstraintsReferredSchema:
         to schema_name."""
         mock_referred_table = MagicMock(spec=Table)
         mock_referred_table.columns = MOCK_COLUMNS
+        mock_referred_table.tableConstraints = []
         source.metadata.get_by_name.return_value = mock_referred_table
 
         with (
@@ -184,6 +189,7 @@ class TestPrepareForeignConstraintsReferredSchema:
         source.metadata.get_by_name.assert_called_once_with(
             entity=Table,
             fqn="test_service.test_db.public.orders",
+            fields=["tableConstraints"],
         )
         assert result is not None
 
@@ -192,6 +198,7 @@ class TestPrepareForeignConstraintsReferredSchema:
         the column dict should be used instead of the context database."""
         mock_referred_table = MagicMock(spec=Table)
         mock_referred_table.columns = MOCK_COLUMNS
+        mock_referred_table.tableConstraints = []
         source.metadata.get_by_name.return_value = mock_referred_table
 
         with (
@@ -222,6 +229,7 @@ class TestPrepareForeignConstraintsReferredSchema:
         source.metadata.get_by_name.assert_called_once_with(
             entity=Table,
             fqn="test_service.other_db.public.orders",
+            fields=["tableConstraints"],
         )
         assert result is not None
 
@@ -231,6 +239,7 @@ class TestPrepareForeignConstraintsReferredSchema:
         must resolve the referred table in the current database, not in `None`."""
         mock_referred_table = MagicMock(spec=Table)
         mock_referred_table.columns = MOCK_COLUMNS
+        mock_referred_table.tableConstraints = []
         source.metadata.get_by_name.return_value = mock_referred_table
 
         with patch(
@@ -252,7 +261,9 @@ class TestPrepareForeignConstraintsReferredSchema:
                 columns=MOCK_COLUMNS,
             )
 
-        source.metadata.get_by_name.assert_called_once_with(entity=Table, fqn="test_service.test_db.public.orders")
+        source.metadata.get_by_name.assert_called_once_with(
+            entity=Table, fqn="test_service.test_db.public.orders", fields=["tableConstraints"]
+        )
         assert [model_str(column) for column in result.referredColumns] == [
             "test_service.test_db.public.orders.order_id"
         ]
@@ -292,6 +303,7 @@ class TestPrepareForeignConstraintsReferredSchema:
         catalog_fqn = f"test_service.test_db.public.{catalog_table_segment}"
         mock_referred_table = MagicMock(spec=Table)
         mock_referred_table.columns = [Column(name="id", dataType=DataType.INT)]
+        mock_referred_table.tableConstraints = []
         catalog = {catalog_fqn: mock_referred_table}
         source.metadata.get_by_name.side_effect = lambda **kwargs: catalog.get(kwargs["fqn"])
 
@@ -1161,3 +1173,140 @@ def test_non_null_unique_foreign_key_is_one_to_one(foreign_constraint, expected)
     target_columns = [Column(name="id", dataType=DataType.INT, constraint=Constraint.PRIMARY_KEY)]
 
     assert get_relationship_type(fk, target_columns, source_columns) == expected
+
+
+def _cols(*specs):
+    return [Column(name=name, dataType=DataType.INT, constraint=constraint) for name, constraint in specs]
+
+
+@pytest.mark.parametrize(
+    "fk, target_columns, source_columns, referred_constraints, source_constraints, expected",
+    [
+        # Composite FK to a composite PK: many-to-one, not many-to-many.
+        (
+            {"constrained_columns": ["tenant_id", "parent_id"], "referred_columns": ["tenant_id", "id"]},
+            _cols(("tenant_id", None), ("id", None)),
+            _cols(("tenant_id", Constraint.NOT_NULL), ("parent_id", Constraint.NOT_NULL)),
+            [TableConstraint(constraintType=ConstraintType.PRIMARY_KEY, columns=["tenant_id", "id"])],
+            None,
+            RelationshipType.MANY_TO_ONE,
+        ),
+        # FK columns are themselves the composite PK: one-to-one.
+        (
+            {"constrained_columns": ["tenant_id", "parent_id"], "referred_columns": ["tenant_id", "id"]},
+            _cols(("tenant_id", None), ("id", None)),
+            _cols(("tenant_id", None), ("parent_id", None)),
+            [TableConstraint(constraintType=ConstraintType.PRIMARY_KEY, columns=["tenant_id", "id"])],
+            [TableConstraint(constraintType=ConstraintType.PRIMARY_KEY, columns=["tenant_id", "parent_id"])],
+            RelationshipType.ONE_TO_ONE,
+        ),
+        # Proper subset of a composite unique key is not unique.
+        (
+            {"constrained_columns": ["tenant_id"], "referred_columns": ["tenant_id"]},
+            _cols(("tenant_id", None), ("id", None)),
+            _cols(("tenant_id", Constraint.NOT_NULL)),
+            [TableConstraint(constraintType=ConstraintType.UNIQUE, columns=["tenant_id", "id"])],
+            None,
+            RelationshipType.MANY_TO_MANY,
+        ),
+        # FK covering a unique key plus an extra column is still unique.
+        (
+            {"constrained_columns": ["tenant_id", "parent_id", "extra"], "referred_columns": ["tenant_id", "id", "x"]},
+            _cols(("tenant_id", None), ("id", None), ("x", None)),
+            _cols(("tenant_id", None), ("parent_id", None), ("extra", None)),
+            [TableConstraint(constraintType=ConstraintType.PRIMARY_KEY, columns=["tenant_id", "id"])],
+            None,
+            RelationshipType.MANY_TO_ONE,
+        ),
+        # Composite PK carried as column-level PRIMARY_KEY markers, fully covered.
+        (
+            {"constrained_columns": ["tenant_id", "parent_id"], "referred_columns": ["tenant_id", "id"]},
+            _cols(("tenant_id", Constraint.PRIMARY_KEY), ("id", Constraint.PRIMARY_KEY)),
+            _cols(("tenant_id", None), ("parent_id", None)),
+            None,
+            None,
+            RelationshipType.MANY_TO_ONE,
+        ),
+        # Proper subset of a column-marker composite PK is not unique.
+        (
+            {"constrained_columns": ["tenant_id"], "referred_columns": ["tenant_id"]},
+            _cols(("tenant_id", Constraint.PRIMARY_KEY), ("id", Constraint.PRIMARY_KEY)),
+            _cols(("tenant_id", None)),
+            None,
+            None,
+            RelationshipType.MANY_TO_MANY,
+        ),
+        # Unique second FK column makes the FK unique.
+        (
+            {"constrained_columns": ["tenant_id", "parent_id"], "referred_columns": ["tenant_id", "id"]},
+            _cols(("tenant_id", Constraint.PRIMARY_KEY), ("id", None)),
+            _cols(("tenant_id", None), ("parent_id", Constraint.NOT_NULL_UNIQUE)),
+            None,
+            None,
+            RelationshipType.ONE_TO_ONE,
+        ),
+        # Case-drifted names still match the stored columns and constraints.
+        (
+            {"constrained_columns": ["TENANT_ID", "Parent_Id"], "referred_columns": ["tenant_id", "id"]},
+            _cols(("tenant_id", None), ("id", None)),
+            _cols(("tenant_id", None), ("parent_id", None)),
+            [TableConstraint(constraintType=ConstraintType.PRIMARY_KEY, columns=["Tenant_Id", "ID"])],
+            [TableConstraint(constraintType=ConstraintType.PRIMARY_KEY, columns=["TENANT_ID", "parent_id"])],
+            RelationshipType.ONE_TO_ONE,
+        ),
+        # Empty constraint columns claim nothing.
+        (
+            {"constrained_columns": ["tenant_id"], "referred_columns": ["tenant_id"]},
+            _cols(("tenant_id", None)),
+            _cols(("tenant_id", None)),
+            [TableConstraint(constraintType=ConstraintType.PRIMARY_KEY, columns=[])],
+            [TableConstraint(constraintType=ConstraintType.UNIQUE, columns=None)],
+            RelationshipType.MANY_TO_MANY,
+        ),
+    ],
+)
+def test_composite_foreign_key_relationship_type(
+    fk, target_columns, source_columns, referred_constraints, source_constraints, expected
+):
+    from metadata.utils.constraints import get_relationship_type
+
+    assert (
+        get_relationship_type(
+            fk,
+            target_columns,
+            source_columns,
+            referred_table_constraints=referred_constraints,
+            table_constraints=source_constraints,
+        )
+        == expected
+    )
+
+
+def test_prepare_foreign_constraints_composite_pk_is_many_to_one(source):
+    """End to end: composite FK to a composite PK referred table is MANY_TO_ONE."""
+    mock_referred_table = MagicMock(spec=Table)
+    mock_referred_table.columns = _cols(("tenant_id", None), ("id", None))
+    mock_referred_table.tableConstraints = [
+        TableConstraint(constraintType=ConstraintType.PRIMARY_KEY, columns=["tenant_id", "id"])
+    ]
+    source.metadata.get_by_name.return_value = mock_referred_table
+
+    result = source._prepare_foreign_constraints(
+        supports_database=False,
+        column={
+            "referred_schema": "public",
+            "referred_table": "parent",
+            "referred_columns": ["tenant_id", "id"],
+            "constrained_columns": ["tenant_id", "parent_id"],
+        },
+        table_name="child",
+        schema_name="public",
+        db_name="test_db",
+        columns=_cols(("tenant_id", Constraint.NOT_NULL), ("parent_id", Constraint.NOT_NULL)),
+        table_constraints=[],
+    )
+
+    source.metadata.get_by_name.assert_called_once_with(
+        entity=Table, fqn="test_service.test_db.public.parent", fields=["tableConstraints"]
+    )
+    assert result.relationshipType == RelationshipType.MANY_TO_ONE

@@ -18,27 +18,11 @@ from collections.abc import Iterable
 from metadata.generated.schema.entity.data.table import (
     Column,
     Constraint,
+    ConstraintType,
     RelationshipType,
+    TableConstraint,
 )
 from metadata.ingestion.ometa.utils import model_str
-
-
-def _is_column_unique(column: dict, columns: list[Column]) -> bool:
-    """
-    Method to check if the column in unique in the table
-    """
-    if column and len(column) > 0:
-        constrained_column = column[0]
-        for col in columns or []:
-            if model_str(col.name) == constrained_column:
-                if col.constraint and col.constraint.value in {
-                    Constraint.UNIQUE.value,
-                    Constraint.NOT_NULL_UNIQUE.value,
-                    Constraint.PRIMARY_KEY.value,
-                }:
-                    return True
-                break
-    return False
 
 
 def resolve_name(name: str, candidates: Iterable[str]) -> str | None:
@@ -74,15 +58,71 @@ def resolve_column_names(column_names: list[str], columns: list[Column]) -> list
     return resolved
 
 
-def get_relationship_type(column: dict, referred_table_columns: list[Column], columns: list[Column]) -> str:
+def _unique_keys(columns: list[Column], table_constraints: list[TableConstraint] | None) -> list[set[str]]:
+    """
+    Unique keys of a table as sets of stored column names.
+
+    Composite keys live only in table-level constraints (their member columns carry no
+    column constraint), while several column-level PRIMARY_KEY markers state one composite
+    key when no table-level PRIMARY_KEY is declared
+    (ADR:2026-11-13-column-uniqueness-means-the-column-alone-is-unique).
+    """
+    stored_names = [model_str(col.name) for col in columns or []]
+    keys: list[set[str]] = []
+    has_table_primary_key = False
+    for table_constraint in table_constraints or []:
+        if table_constraint.constraintType not in {ConstraintType.PRIMARY_KEY, ConstraintType.UNIQUE}:
+            continue
+        if table_constraint.constraintType == ConstraintType.PRIMARY_KEY:
+            has_table_primary_key = True
+        if not table_constraint.columns:
+            continue
+        resolved = [resolve_name(name, stored_names) for name in table_constraint.columns]
+        if all(resolved):
+            keys.append(set(resolved))
+    primary_key_markers = set()
+    for col in columns or []:
+        if col.constraint in {Constraint.UNIQUE, Constraint.NOT_NULL_UNIQUE}:
+            keys.append({model_str(col.name)})
+        elif col.constraint == Constraint.PRIMARY_KEY:
+            primary_key_markers.add(model_str(col.name))
+    if primary_key_markers and not has_table_primary_key:
+        keys.append(primary_key_markers)
+    return keys
+
+
+def _covers_unique_key(
+    column_names: list[str] | None,
+    columns: list[Column],
+    table_constraints: list[TableConstraint] | None,
+) -> bool:
+    """
+    Whether the named columns cover a unique key of the table, so their tuple is unique.
+    A proper subset of a composite key does not cover it.
+    """
+    if not column_names:
+        return False
+    stored_names = [model_str(col.name) for col in columns or []]
+    resolved = {resolve_name(name, stored_names) for name in column_names}
+    resolved.discard(None)
+    return any(key and key <= resolved for key in _unique_keys(columns, table_constraints))
+
+
+def get_relationship_type(
+    column: dict,
+    referred_table_columns: list[Column],
+    columns: list[Column],
+    referred_table_constraints: list[TableConstraint] | None = None,
+    table_constraints: list[TableConstraint] | None = None,
+) -> str:
     """
     Determine the type of relationship (one-to-one, one-to-many, etc.)
     """
-    # Check if the column is unique in the current table
-    is_unique_in_current_table = _is_column_unique(column.get("constrained_columns"), columns)
+    is_unique_in_current_table = _covers_unique_key(column.get("constrained_columns"), columns, table_constraints)
 
-    # Check if the referred column is unique in the referred table
-    is_unique_in_referred_table = _is_column_unique(column.get("referred_columns"), referred_table_columns)
+    is_unique_in_referred_table = _covers_unique_key(
+        column.get("referred_columns"), referred_table_columns, referred_table_constraints
+    )
 
     if is_unique_in_current_table and is_unique_in_referred_table:
         return RelationshipType.ONE_TO_ONE
