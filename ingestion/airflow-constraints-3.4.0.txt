@@ -563,7 +563,7 @@ pexpect==4.9.0
 pgvector==0.5.1
 pillow==13.0.0
 pinecone==10.2.0
-pinotdb==9.2.2
+pinotdb==9.2.3
 platformdirs==4.14.3
 pluggy==1.7.0
 polars-runtime-32==2.1.0
