@@ -19,6 +19,8 @@ import pandas as pd
 import pytest
 from databricks.sqlalchemy.base import DatabricksDialect
 from pyathena.sqlalchemy.base import AthenaDialect
+from snowflake.sqlalchemy.parser.custom_type_parser import parse_type
+from snowflake.sqlalchemy.snowdialect import SnowflakeDialect
 from sqlalchemy import Column as SAColumn
 from sqlalchemy import Integer, MetaData, String, create_engine, select
 from sqlalchemy import Table as SATable
@@ -31,6 +33,7 @@ from metadata.data_quality.builders.validator_builder import SourceType, Validat
 from metadata.data_quality.interface.sqlalchemy.athena.test_suite_interface import AthenaTestSuiteInterface
 from metadata.data_quality.interface.sqlalchemy.bigquery.test_suite_interface import BigQueryTestSuiteInterface
 from metadata.data_quality.interface.sqlalchemy.databricks.test_suite_interface import DatabricksTestSuiteInterface
+from metadata.data_quality.interface.sqlalchemy.snowflake.test_suite_interface import SnowflakeTestSuiteInterface
 from metadata.data_quality.interface.sqlalchemy.unity_catalog.test_suite_interface import UnityCatalogTestSuiteInterface
 from metadata.data_quality.processor.test_case_runner import TestCaseRunner
 from metadata.data_quality.runner.core import DataTestsRunner
@@ -122,6 +125,21 @@ def test_nested_statement_compilation(catalog, interface, dialect, reference, sa
     assert "_om_nested_0" in sql
     assert ("sample." in sql or "`sample`." in sql) if sampled else "users" in sql
     assert catalog.columns[0].children[0].children[0].name.root == "select"
+
+
+@pytest.mark.parametrize("sampled", [False, True])
+def test_snowflake_projects_structured_path(sampled):
+    structured = parse_type('OBJECT("Mixed.Case" OBJECT("select" INTEGER))')
+    physical = SATable("users", MetaData(), SAColumn("Root", structured))
+    source = select(physical).limit(10).cte("subset") if sampled else physical
+    instance = SnowflakeTestSuiteInterface.__new__(SnowflakeTestSuiteInterface)
+    leaf = Column(name='Root."Mixed.Case".select', dataType=DataType.INT)
+    dataset, alias = instance._with_nested_column(source, leaf)
+    sql = str(select(dataset.c[alias]).compile(dialect=SnowflakeDialect()))
+    qualifier = "subset" if sampled else "users"
+    assert f'{qualifier}."Root":"Mixed.Case"."select" AS {alias}' in sql
+    assert isinstance(dataset.c[alias].type, Integer)
+    assert dataset.c[alias].info["om_nested_path"] == leaf.name.root
 
 
 def test_pandas_rejects_nested():

@@ -373,6 +373,7 @@ class TestCaseRunner(Processor):
                 DatabaseServiceType.Databricks,
                 DatabaseServiceType.UnityCatalog,
                 DatabaseServiceType.Athena,
+                DatabaseServiceType.Snowflake,
             }
             if resolved.depth and (not nested_supported or resolved.nested_projection is None):
                 self.status.failed(
