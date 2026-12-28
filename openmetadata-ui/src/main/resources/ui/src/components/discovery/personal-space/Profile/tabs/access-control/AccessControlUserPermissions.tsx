@@ -60,6 +60,12 @@ const effectColor = (effect: string) => {
   }
 };
 
+const effectText = {
+  success: 'tw:text-success-primary',
+  error: 'tw:text-error-primary',
+  warning: 'tw:text-warning-primary',
+};
+
 const renderRule = (rule: RuleInfo, index: number, t: TFunction) => {
   const color = effectColor(rule.effect);
 
@@ -67,11 +73,7 @@ const renderRule = (rule: RuleInfo, index: number, t: TFunction) => {
     <Box className="tw:mb-3" direction="col" gap={2} key={index}>
       <Box align="center" direction="row" gap={2} wrap="wrap">
         <Typography
-          className={
-            color === 'success'
-              ? 'tw:text-success-primary'
-              : 'tw:text-error-primary'
-          }
+          className={effectText[color]}
           size="text-sm"
           weight="semibold">
           {rule.name}
