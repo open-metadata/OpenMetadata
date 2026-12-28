@@ -1,56 +1,14 @@
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
 
-import pytest
 import sqlalchemy as sa
 from pyathena.sqlalchemy.base import AthenaDialect
-from pyathena.sqlalchemy.compiler import AthenaStatementCompiler
 
 from metadata.generated.schema.entity.data.table import Column, DataType, Table
-from metadata.profiler.interface.sqlalchemy.athena.profiler_interface import (
-    AthenaProfilerInterface,
-    _visit_column_with_struct_quoting,
-)
+from metadata.profiler.interface.sqlalchemy.athena.profiler_interface import AthenaProfilerInterface
+from metadata.profiler.interface.sqlalchemy.profiler_interface import SQAProfilerInterface
 
 
-@pytest.fixture
-def compiler():
-    mock = MagicMock()
-    mock.preparer.quote_identifier.side_effect = lambda s: f'"{s}"'
-    return mock
-
-
-class TestVisitColumnWithStructQuoting:
-    @patch("sqlalchemy.sql.compiler.SQLCompiler.visit_column")
-    def test_visit_column_no_nesting(self, mock_visit_column, compiler):
-        column = MagicMock()
-        column.name = "customer_id"
-
-        mock_visit_column.return_value = "customers_with_address.customer_id"
-        assert _visit_column_with_struct_quoting(compiler, column) == "customers_with_address.customer_id"
-
-        mock_visit_column.return_value = "customer_id"
-        assert _visit_column_with_struct_quoting(compiler, column) == "customer_id"
-
-    @patch("sqlalchemy.sql.compiler.SQLCompiler.visit_column")
-    def test_visit_column_nesting(self, mock_visit_column, compiler):
-        column = MagicMock()
-        column.name = "address.street"
-
-        mock_visit_column.return_value = 'customers_with_address."address.street"'
-        assert _visit_column_with_struct_quoting(compiler, column) == 'customers_with_address."address"."street"'
-
-        column.name = "address.geo.lat"
-        mock_visit_column.return_value = 'customers_with_address."address.geo.lat"'
-        assert _visit_column_with_struct_quoting(compiler, column) == 'customers_with_address."address"."geo"."lat"'
-
-        column.name = "address.city"
-        mock_visit_column.return_value = '"address.city"'
-        assert _visit_column_with_struct_quoting(compiler, column) == '"address"."city"'
-
-
-def test_flattened_struct_columns_compile_with_quoted_segments(monkeypatch):
-    monkeypatch.setattr(AthenaStatementCompiler, "visit_column", _visit_column_with_struct_quoting)
+def test_flattened_struct_columns_compile_with_quoted_segments():
     interface = AthenaProfilerInterface.__new__(AthenaProfilerInterface)
     interface._table = SimpleNamespace(__table__=sa.Table("customers", sa.MetaData()))
     interface.table_entity = Table.model_construct(
@@ -83,3 +41,32 @@ def test_flattened_struct_columns_compile_with_quoted_segments(monkeypatch):
         ]
 
     assert interface.table_entity.columns == original_table.columns
+
+
+def test_literal_dots_are_preserved_inside_athena_identifiers(monkeypatch):
+    monkeypatch.setattr(SQAProfilerInterface, "__init__", lambda self, **kwargs: None)
+    interface = AthenaProfilerInterface(service_connection_config=None)
+    interface._table = SimpleNamespace(__table__=sa.Table("customers", sa.MetaData()))
+    interface.table_entity = Table.model_construct(
+        columns=[
+            Column(name="a.b", dataType=DataType.STRING),
+            Column(
+                name="home.address",
+                dataType=DataType.STRUCT,
+                children=[Column(name="street.name", dataType=DataType.STRING)],
+            ),
+        ]
+    )
+
+    ordinary, nested = interface.get_columns()
+    dialect = AthenaDialect()
+    assert str(ordinary.compile(dialect=dialect)) == 'customers."a.b"'
+    assert str(nested.compile(dialect=dialect)) == 'customers."home.address"."street.name"'
+    assert (
+        str(nested.compile(dialect=dialect, compile_kwargs={"include_table": False})) == '"home.address"."street.name"'
+    )
+    query = sa.select(ordinary, nested).compile(dialect=dialect)
+    assert " ".join(str(query).split()) == (
+        'SELECT customers."a.b", customers."home.address"."street.name" FROM customers'
+    )
+    assert str(sa.column("other.name").compile(dialect=dialect)) == '"other.name"'
