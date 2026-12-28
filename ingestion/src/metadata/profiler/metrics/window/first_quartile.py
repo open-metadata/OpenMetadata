@@ -106,7 +106,7 @@ class FirstQuartile(StaticMetric, PercentilMixin):
                 )
                 return None
             # check if nan
-            first_quartile = df.quantile(0.25, interpolation="midpoint")
+            first_quartile = df.quantile(0.25, interpolation="linear")
             return None if pd.isnull(first_quartile) else first_quartile
         logger.debug(f"Don't know how to process type {self.col.type} when computing First Quartile")
         return None
