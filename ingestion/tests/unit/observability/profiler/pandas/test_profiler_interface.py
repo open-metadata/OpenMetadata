@@ -448,6 +448,22 @@ def datalake_profiler_interface():
         )
 
 
+def test_normalizes_new_complex_columns_in_later_frames(datalake_profiler_interface: PandasProfilerInterface):
+    import pandas as pd
+
+    frames = [
+        pd.DataFrame({"user_##name": ["Ada"]}),
+        pd.DataFrame({"user_##name": ["Grace"], "user_##address_##city": ["New York"], "id": [2]}),
+    ]
+    dataset = datalake_profiler_interface._type_casted_dataset(lambda: iter(frames))
+
+    first, second = dataset()
+
+    assert first["name"].tolist() == ["Ada"]
+    assert second.columns.tolist() == ["name", "address.city", "id"]
+    assert second["address.city"].tolist() == ["New York"]
+
+
 class TestPandasObjectStats:
     """Storage level stats are merged into the table metrics"""
 
