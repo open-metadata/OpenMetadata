@@ -15817,6 +15817,156 @@
                   "additionalProperties": false
                 },
                 {
+                  "title": "OdooConnection",
+                  "description": "Odoo Connection Config",
+                  "type": "object",
+                  "javaType": "org.openmetadata.schema.services.connections.database.OdooConnection",
+                  "definitions": {
+                    "odooType": {
+                      "description": "Service type.",
+                      "type": "string",
+                      "enum": [
+                        "Odoo"
+                      ],
+                      "default": "Odoo"
+                    }
+                  },
+                  "properties": {
+                    "type": {
+                      "title": "Service Type",
+                      "description": "Service Type",
+                      "default": "Odoo",
+                      "type": "string",
+                      "enum": [
+                        "Odoo"
+                      ]
+                    },
+                    "hostPort": {
+                      "title": "Host and Port",
+                      "description": "URL of the Odoo server, for example https://mycompany.odoo.com or http://localhost:8069.",
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "odooDatabase": {
+                      "title": "Odoo Database",
+                      "description": "Name of the Odoo database to connect to. A single Odoo server can host several databases, and the external API needs the one to authenticate against. It is also used as the database name in OpenMetadata.",
+                      "type": "string"
+                    },
+                    "username": {
+                      "title": "Username",
+                      "description": "Odoo login of the user used to read metadata. The user needs read access to the Technical > Models settings.",
+                      "type": "string"
+                    },
+                    "password": {
+                      "title": "Password or API Key",
+                      "description": "Password or API key of the Odoo user. An API key is recommended and is required when the user has two-factor authentication enabled.",
+                      "type": "string",
+                      "format": "password"
+                    },
+                    "verifySSL": {
+                      "title": "Verify SSL",
+                      "description": "Client SSL verification. Make sure to configure the SSLConfig if enabled.",
+                      "default": "no-ssl",
+                      "javaType": "org.openmetadata.schema.security.ssl.VerifySSL",
+                      "type": "string",
+                      "enum": [
+                        "no-ssl",
+                        "ignore",
+                        "validate"
+                      ]
+                    },
+                    "sslConfig": {
+                      "title": "SSL Config",
+                      "description": "Client SSL configuration",
+                      "javaType": "org.openmetadata.schema.security.ssl.SSLConfig",
+                      "mask": true,
+                      "oneOf": [
+                        {
+                          "title": "Validate SSL Client Config",
+                          "description": "OpenMetadata Client configured to validate SSL certificates.",
+                          "type": "object",
+                          "javaType": "org.openmetadata.schema.security.ssl.ValidateSSLClientConfig",
+                          "additionalProperties": false,
+                          "properties": {
+                            "caCertificate": {
+                              "title": "CA Certificate",
+                              "description": "The CA certificate used for SSL validation.",
+                              "type": "string",
+                              "format": "password",
+                              "accept": [
+                                ".pem",
+                                ".crt",
+                                ".cer"
+                              ],
+                              "uiFieldType": "fileOrInput"
+                            },
+                            "sslCertificate": {
+                              "title": "SSL Certificate",
+                              "description": "The SSL certificate used for client authentication.",
+                              "type": "string",
+                              "format": "password",
+                              "accept": [
+                                ".pem",
+                                ".crt",
+                                ".cer"
+                              ],
+                              "uiFieldType": "fileOrInput"
+                            },
+                            "sslKey": {
+                              "title": "SSL Key",
+                              "description": "The private key associated with the SSL certificate.",
+                              "type": "string",
+                              "format": "password",
+                              "accept": [
+                                ".pem",
+                                ".crt",
+                                ".cer"
+                              ],
+                              "uiFieldType": "fileOrInput"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    "tableFilterPattern": {
+                      "title": "Default Table Filter Pattern",
+                      "description": "Regex to only include/exclude tables that matches the pattern.",
+                      "type": "object",
+                      "javaType": "org.openmetadata.schema.metadataIngestion.FilterPattern",
+                      "properties": {
+                        "includes": {
+                          "description": "List of strings/regex patterns to match and include only database entities that match.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "excludes": {
+                          "description": "List of strings/regex patterns to match and exclude only database entities that match.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "supportsMetadataExtraction": {
+                      "description": "Supports Metadata Extraction.",
+                      "type": "boolean",
+                      "default": true,
+                      "title": "Supports Metadata Extraction"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "hostPort",
+                    "odooDatabase",
+                    "username",
+                    "password"
+                  ]
+                },
+                {
                   "title": "SapSuccessFactorsConnection",
                   "description": "SAP SuccessFactors Connection Config",
                   "type": "object",
@@ -54349,6 +54499,156 @@
                     }
                   },
                   "additionalProperties": false
+                },
+                {
+                  "title": "OdooConnection",
+                  "description": "Odoo Connection Config",
+                  "type": "object",
+                  "javaType": "org.openmetadata.schema.services.connections.database.OdooConnection",
+                  "definitions": {
+                    "odooType": {
+                      "description": "Service type.",
+                      "type": "string",
+                      "enum": [
+                        "Odoo"
+                      ],
+                      "default": "Odoo"
+                    }
+                  },
+                  "properties": {
+                    "type": {
+                      "title": "Service Type",
+                      "description": "Service Type",
+                      "default": "Odoo",
+                      "type": "string",
+                      "enum": [
+                        "Odoo"
+                      ]
+                    },
+                    "hostPort": {
+                      "title": "Host and Port",
+                      "description": "URL of the Odoo server, for example https://mycompany.odoo.com or http://localhost:8069.",
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "odooDatabase": {
+                      "title": "Odoo Database",
+                      "description": "Name of the Odoo database to connect to. A single Odoo server can host several databases, and the external API needs the one to authenticate against. It is also used as the database name in OpenMetadata.",
+                      "type": "string"
+                    },
+                    "username": {
+                      "title": "Username",
+                      "description": "Odoo login of the user used to read metadata. The user needs read access to the Technical > Models settings.",
+                      "type": "string"
+                    },
+                    "password": {
+                      "title": "Password or API Key",
+                      "description": "Password or API key of the Odoo user. An API key is recommended and is required when the user has two-factor authentication enabled.",
+                      "type": "string",
+                      "format": "password"
+                    },
+                    "verifySSL": {
+                      "title": "Verify SSL",
+                      "description": "Client SSL verification. Make sure to configure the SSLConfig if enabled.",
+                      "default": "no-ssl",
+                      "javaType": "org.openmetadata.schema.security.ssl.VerifySSL",
+                      "type": "string",
+                      "enum": [
+                        "no-ssl",
+                        "ignore",
+                        "validate"
+                      ]
+                    },
+                    "sslConfig": {
+                      "title": "SSL Config",
+                      "description": "Client SSL configuration",
+                      "javaType": "org.openmetadata.schema.security.ssl.SSLConfig",
+                      "mask": true,
+                      "oneOf": [
+                        {
+                          "title": "Validate SSL Client Config",
+                          "description": "OpenMetadata Client configured to validate SSL certificates.",
+                          "type": "object",
+                          "javaType": "org.openmetadata.schema.security.ssl.ValidateSSLClientConfig",
+                          "additionalProperties": false,
+                          "properties": {
+                            "caCertificate": {
+                              "title": "CA Certificate",
+                              "description": "The CA certificate used for SSL validation.",
+                              "type": "string",
+                              "format": "password",
+                              "accept": [
+                                ".pem",
+                                ".crt",
+                                ".cer"
+                              ],
+                              "uiFieldType": "fileOrInput"
+                            },
+                            "sslCertificate": {
+                              "title": "SSL Certificate",
+                              "description": "The SSL certificate used for client authentication.",
+                              "type": "string",
+                              "format": "password",
+                              "accept": [
+                                ".pem",
+                                ".crt",
+                                ".cer"
+                              ],
+                              "uiFieldType": "fileOrInput"
+                            },
+                            "sslKey": {
+                              "title": "SSL Key",
+                              "description": "The private key associated with the SSL certificate.",
+                              "type": "string",
+                              "format": "password",
+                              "accept": [
+                                ".pem",
+                                ".crt",
+                                ".cer"
+                              ],
+                              "uiFieldType": "fileOrInput"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    "tableFilterPattern": {
+                      "title": "Default Table Filter Pattern",
+                      "description": "Regex to only include/exclude tables that matches the pattern.",
+                      "type": "object",
+                      "javaType": "org.openmetadata.schema.metadataIngestion.FilterPattern",
+                      "properties": {
+                        "includes": {
+                          "description": "List of strings/regex patterns to match and include only database entities that match.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "excludes": {
+                          "description": "List of strings/regex patterns to match and exclude only database entities that match.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "supportsMetadataExtraction": {
+                      "description": "Supports Metadata Extraction.",
+                      "type": "boolean",
+                      "default": true,
+                      "title": "Supports Metadata Extraction"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "hostPort",
+                    "odooDatabase",
+                    "username",
+                    "password"
+                  ]
                 },
                 {
                   "title": "SapSuccessFactorsConnection",

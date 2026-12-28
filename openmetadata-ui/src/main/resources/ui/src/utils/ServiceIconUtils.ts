@@ -61,6 +61,7 @@ import mssql from '../assets/img/service-icon-mssql.svg';
 import neo4j from '../assets/img/service-icon-neo4j.svg';
 import oracle from '../assets/img/service-icon-oracle.webp';
 import pinot from '../assets/img/service-icon-pinot.webp';
+import odoo from '../assets/img/service-icon-odoo.svg';
 import postgres from '../assets/img/service-icon-post.webp';
 import presto from '../assets/img/service-icon-presto.webp';
 import bigquery from '../assets/img/service-icon-query.webp';
@@ -174,6 +175,7 @@ const SERVICE_ICON_LOADERS: Record<string, string> = {
   dynamodb: dynamodb,
   singlestore: singlestore,
   salesforce: salesforce,
+  odoo: odoo,
   data360: data360,
   saphana: saphana,
   saperp: saperp,

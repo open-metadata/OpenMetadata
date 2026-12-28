@@ -1,0 +1,75 @@
+{
+  "$id": "https://open-metadata.org/schema/entity/services/connections/database/odooConnection.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OdooConnection",
+  "description": "Odoo Connection Config",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.services.connections.database.OdooConnection",
+  "definitions": {
+    "odooType": {
+      "description": "Service type.",
+      "type": "string",
+      "enum": [
+        "Odoo"
+      ],
+      "default": "Odoo"
+    }
+  },
+  "properties": {
+    "type": {
+      "title": "Service Type",
+      "description": "Service Type",
+      "$ref": "#/definitions/odooType",
+      "default": "Odoo"
+    },
+    "hostPort": {
+      "title": "Host and Port",
+      "description": "URL of the Odoo server, for example https://mycompany.odoo.com or http://localhost:8069.",
+      "type": "string",
+      "format": "uri"
+    },
+    "odooDatabase": {
+      "title": "Odoo Database",
+      "description": "Name of the Odoo database to connect to. A single Odoo server can host several databases, and the external API needs the one to authenticate against. It is also used as the database name in OpenMetadata.",
+      "type": "string"
+    },
+    "username": {
+      "title": "Username",
+      "description": "Odoo login of the user used to read metadata. The user needs read access to the Technical > Models settings.",
+      "type": "string"
+    },
+    "password": {
+      "title": "Password or API Key",
+      "description": "Password or API key of the Odoo user. An API key is recommended and is required when the user has two-factor authentication enabled.",
+      "type": "string",
+      "format": "password"
+    },
+    "verifySSL": {
+      "title": "Verify SSL",
+      "description": "Client SSL verification. Make sure to configure the SSLConfig if enabled.",
+      "$ref": "../../../../security/ssl/verifySSLConfig.json#/definitions/verifySSL",
+      "default": "no-ssl"
+    },
+    "sslConfig": {
+      "title": "SSL Configuration",
+      "description": "SSL Configuration details.",
+      "$ref": "../../../../security/ssl/verifySSLConfig.json#/definitions/sslConfig"
+    },
+    "tableFilterPattern": {
+      "title": "Default Table Filter Pattern",
+      "description": "Regex to only include/exclude tables that matches the pattern.",
+      "$ref": "../../../../type/filterPattern.json#/definitions/filterPattern"
+    },
+    "supportsMetadataExtraction": {
+      "title": "Supports Metadata Extraction",
+      "$ref": "../connectionBasicType.json#/definitions/supportsMetadataExtraction"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "hostPort",
+    "odooDatabase",
+    "username",
+    "password"
+  ]
+}

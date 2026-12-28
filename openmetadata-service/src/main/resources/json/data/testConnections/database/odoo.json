@@ -1,0 +1,26 @@
+{
+    "name": "Odoo",
+    "displayName": "Odoo Test Connection",
+    "description": "This Test Connection validates the access against the Odoo service and basic metadata extraction.",
+    "steps": [
+        {
+            "name": "CheckAccess",
+            "description": "Validate that we can reach the Odoo server and authenticate against the configured database with the given credentials.",
+            "errorMessage": "Failed to connect to Odoo, please validate the host, database name and credentials",
+            "shortCircuit": true,
+            "mandatory": true
+        },
+        {
+            "name": "GetModels",
+            "description": "List the Odoo models (ir.model) the user can read. Each model is ingested as a table.",
+            "errorMessage": "Failed to list the Odoo models. Make sure the user can read ir.model.",
+            "mandatory": true
+        },
+        {
+            "name": "GetFields",
+            "description": "List the fields (ir.model.fields) of a model. Each field is ingested as a column.",
+            "errorMessage": "Failed to list the fields of an Odoo model. Make sure the user can read ir.model.fields.",
+            "mandatory": true
+        }
+    ]
+}
