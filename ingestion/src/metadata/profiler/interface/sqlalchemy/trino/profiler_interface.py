@@ -14,7 +14,9 @@ Interfaces with database for all database engine
 supporting sqlalchemy abstraction layer
 """
 
-from sqlalchemy import func
+from typing import Any
+
+from sqlalchemy import func, inspect
 from sqlalchemy.exc import ProgrammingError
 
 from metadata.ingestion.source.database.trino.profiler.system_tables_profiler import (
@@ -40,6 +42,21 @@ class TrinoProfilerInterface(ProfilerWithStatistics, TrinoStoredStatisticsSource
     sqlalchemy.
     """
 
+    @staticmethod
+    def _resolve_filter_column(runner: QueryRunner, column: Any) -> Any:
+        """Bind a physical column to runner.dataset so filters target the sampled/partitioned CTE."""
+        inspected = inspect(runner.dataset, raiseerr=False)
+        dataset_columns = getattr(inspected, "c", None)
+        if dataset_columns is None:
+            return column
+        columns_by_key = {col.key: col for col in dataset_columns}
+        if (resolved := columns_by_key.get(column.key)) is not None:
+            return resolved
+        columns_by_name = {col.name: col for col in dataset_columns}
+        if (resolved := columns_by_name.get(column.name)) is not None:
+            return resolved
+        return column
+
     def _compute_window_metrics(
         self,
         metrics: list[Metrics],
@@ -61,12 +78,13 @@ class TrinoProfilerInterface(ProfilerWithStatistics, TrinoStoredStatisticsSource
         session = kwargs.get("session")
         column = kwargs.get("column")
 
-        if not metrics:
+        if not metrics or column is None:
             return None
         try:
             runner_kwargs = {}
             if type(column.type) in FLOAT_SET:
-                runner_kwargs = {"query_filter_": {"filters": [(func.is_nan(column), "eq", False)]}}
+                filter_column = self._resolve_filter_column(runner, column)
+                runner_kwargs = {"query_filter_": {"filters": [(func.is_nan(filter_column), "eq", False)]}}
             row = runner.select_first_from_sample(*[metric(column).fn() for metric in metrics], **runner_kwargs)
             if row:
                 return row._asdict()
