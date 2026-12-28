@@ -54,7 +54,7 @@ from metadata.utils.filters import (
     filter_by_topic,
     validate_regex,
 )
-from metadata.utils.fqn import split
+from metadata.utils.fqn import FQN_SEPARATOR, split
 from metadata.utils.logger import profiler_logger
 
 logger = profiler_logger()
@@ -451,7 +451,8 @@ class StorageFetcherStrategy(FetcherStrategy):
 
         fqn_parts = split(container.fullyQualifiedName.root)
         if len(fqn_parts) >= 2:
-            bucket_name = fqn_parts[1]
+            use_fqn_for_filtering = getattr(self.source_config, "useFqnForFiltering", False)
+            bucket_name = FQN_SEPARATOR.join(fqn_parts[:2]) if use_fqn_for_filtering else fqn_parts[1]
         else:
             bucket_name = container.name.root
 
