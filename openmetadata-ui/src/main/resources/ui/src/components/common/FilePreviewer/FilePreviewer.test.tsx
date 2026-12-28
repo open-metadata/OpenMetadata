@@ -41,15 +41,52 @@ describe('FilePreviewer', () => {
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:x');
   });
 
-  it('renders svg through the image renderer (safe via <img> src)', async () => {
+  it('renders svg through the image renderer with sanitized image/svg+xml blob', async () => {
+    createObjectURL.mockClear();
     render(
       <FilePreviewer
-        content={new Blob()}
-        fileType={FileType.Image}
-        mimeType="image/svg+xml"
+        content={
+          new Blob(
+            [
+              '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script><rect width="10" height="10"/></svg>',
+            ],
+            { type: 'application/octet-stream' }
+          )
+        }
+        fileExtension="svg"
+        fileType={FileType.Other}
+        mimeType="application/octet-stream"
       />
     );
 
     expect(await screen.findByRole('img')).toBeInTheDocument();
+
+    const createdBlob = createObjectURL.mock.calls[0]?.[0] as Blob;
+
+    expect(createdBlob.type).toBe('image/svg+xml');
+    expect(await createdBlob.text()).not.toContain('script');
+  });
+
+  it('forces application/octet-stream on non-image blob urls to prevent same-origin XSS', async () => {
+    createObjectURL.mockClear();
+    render(
+      <FilePreviewer
+        content={
+          new Blob(['<html><script>alert(1)</script></html>'], {
+            type: 'application/xhtml+xml',
+          })
+        }
+        fileExtension="bin"
+        fileName="evil.bin"
+        fileType={FileType.Other}
+        mimeType="application/xhtml+xml"
+      />
+    );
+
+    expect(await screen.findByText('label.download')).toBeInTheDocument();
+
+    const createdBlob = createObjectURL.mock.calls[0]?.[0] as Blob;
+
+    expect(createdBlob.type).toBe('application/octet-stream');
   });
 });

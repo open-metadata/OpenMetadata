@@ -11,7 +11,11 @@
  *  limitations under the License.
  */
 
-import { readMarkdownFile, toDocumentHtml } from './htmlDocument.utils';
+import {
+  readMarkdownFile,
+  sanitizeSvg,
+  toDocumentHtml,
+} from './htmlDocument.utils';
 
 const render = (html: string) => {
   const host = document.createElement('div');
@@ -92,5 +96,38 @@ describe('toDocumentHtml', () => {
 
     expect(link).toHaveAttribute('target', '_blank');
     expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  });
+
+  it('disables checklist checkboxes so previews stay read-only', () => {
+    const input = render(
+      toDocumentHtml('<input type="checkbox" checked>')
+    ).querySelector('input');
+
+    expect(input).toBeDisabled();
+  });
+
+  it('blocks same-origin relative and SVG data URI images while allowing safe images with no-referrer', () => {
+    const file = render(
+      toDocumentHtml(
+        '<img src="/api/v1/users"><img src="data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="><img src="https://example.com/a.png">'
+      )
+    );
+    const images = [...file.querySelectorAll('img')];
+
+    expect(images[0]).not.toHaveAttribute('src');
+    expect(images[1]).not.toHaveAttribute('src');
+    expect(images[2]).toHaveAttribute('src', 'https://example.com/a.png');
+    expect(images[2]).toHaveAttribute('referrerpolicy', 'no-referrer');
+  });
+});
+
+describe('sanitizeSvg', () => {
+  it('strips scripts, event handlers, foreignObject and external references', () => {
+    const dirty =
+      '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(1)</script><foreignObject><body>x</body></foreignObject><image href="https://evil.example/track.png"/><rect width="10" height="10" fill="url(#grad)"/></svg>';
+    const clean = sanitizeSvg(dirty);
+
+    expect(clean).not.toMatch(/script|onload|foreignObject|evil\.example/i);
+    expect(clean).toContain('rect');
   });
 });
