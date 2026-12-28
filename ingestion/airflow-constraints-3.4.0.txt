@@ -615,7 +615,7 @@ pyspark-client==4.3.0
 pyspnego==0.12.4
 python-arango==8.3.7
 python-daemon==3.1.2
-python-dateutil==2.9.0.post0
+python-dateutil==3.0.0
 python-discovery==1.9.0
 python-dotenv==1.2.4
 python-http-client==3.3.7
