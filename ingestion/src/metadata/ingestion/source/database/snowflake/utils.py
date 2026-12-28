@@ -905,10 +905,22 @@ def get_columns(self, connection, table_name, schema=None, **kw):
 
     # INFORMATION_SCHEMA.COLUMNS omits field and element types. Use the dialect's
     # DESC parser with our case-preserving normalize_name, once per selected table.
-    manager = _StructuredTypeInfoManager(connection, self, schema)
-    described = manager.get_table_columns_by_full_name(_qualified_identifier(schema, table_name))
+    qualified_name = _qualified_identifier(schema, table_name)
     if columns is None:
-        return described
+        manager = _StructuredTypeInfoManager(connection, self, schema)
+        return manager.get_table_columns_by_full_name(qualified_name)
+
+    try:
+        manager = _StructuredTypeInfoManager(connection, self, schema)
+        described = manager.get_table_columns_by_full_name(qualified_name)
+    except Exception as exc:
+        logger.warning(
+            "Failed to enrich structured column types for %s.%s via DESC; falling back to INFORMATION_SCHEMA: %s",
+            schema,
+            table_name,
+            exc,
+        )
+        return columns
 
     types = {col["name"]: col["type"] for col in described if isinstance(col["type"], (OBJECT, ARRAY))}
     return [{**col, "type": types[col["name"]]} if col["name"] in types else col for col in columns]

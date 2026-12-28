@@ -291,6 +291,43 @@ def test_snowflake_structured_columns(bulk):
     assert not any(col.children for col in (raw, events, variant))
 
 
+def test_snowflake_get_columns_desc_failure_fallback():
+    dialect = SnowflakeDialect()
+    connection = Mock()
+    connection.execute.side_effect = RuntimeError("insufficient privileges")
+    columns = [
+        {
+            "name": "RAW",
+            "type": dialect.ischema_names["OBJECT"](),
+            "nullable": True,
+            "ordinal_position": 1,
+            "comment": "raw object",
+            "system_data_type": "OBJECT",
+        },
+        {
+            "name": "V",
+            "type": dialect.ischema_names["VARIANT"](),
+            "nullable": True,
+            "ordinal_position": 2,
+            "comment": "variant",
+            "system_data_type": "VARIANT",
+        },
+    ]
+
+    dialect._get_schema_columns = Mock(return_value={"T": columns})
+    with patch("metadata.ingestion.source.database.snowflake.utils.logger.warning") as mock_warning:
+        result = dialect.get_columns(connection, "T", "S")
+
+    assert result == columns
+    mock_warning.assert_called_once()
+    assert "S" in mock_warning.call_args.args
+    assert "T" in mock_warning.call_args.args
+
+    dialect._get_schema_columns = Mock(return_value=None)
+    with pytest.raises(RuntimeError, match="insufficient privileges"):
+        dialect.get_columns(connection, "T", "S")
+
+
 class SnowflakeUnitTest(TestCase):
     """
     Unit test for snowflake source
