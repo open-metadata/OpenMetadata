@@ -13,6 +13,7 @@
 Define Count function
 """
 
+from sqlalchemy.dialects.mssql import NTEXT
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.functions import FunctionElement
 from sqlalchemy.sql.sqltypes import NVARCHAR, TEXT
@@ -46,6 +47,8 @@ def _(element, compiler, **kw):
 @compiles(CountFn, Dialects.MSSQL)
 def _(element, compiler, **kw):
     col_type = element.clauses.clauses[0].type
+    if isinstance(col_type, NTEXT):
+        return "cast(%s as NVARCHAR(max))" % compiler.process(element.clauses, **kw)  # noqa: UP031
     if isinstance(col_type, (NVARCHAR, TEXT)):
         return "cast(%s as [nvarchar])" % compiler.process(element.clauses, **kw)  # noqa: UP031
     if isinstance(col_type, CustomImage):
