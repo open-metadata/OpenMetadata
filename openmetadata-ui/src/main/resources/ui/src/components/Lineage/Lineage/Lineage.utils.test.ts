@@ -115,3 +115,41 @@ describe('recenterLineage fitting the whole graph', () => {
     expect(fitView).not.toHaveBeenCalled();
   });
 });
+
+describe('recenterLineage focusing a node', () => {
+  const drawn = [
+    {
+      id: 'a',
+      position: { x: 0, y: 0 },
+      data: { node: { fullyQualifiedName: 'svc.db.a' } },
+    },
+  ] as Node[];
+
+  it("centres on the node while the view is the redraw's own", async () => {
+    const setCenter = jest.fn();
+
+    await recenterLineage(
+      'svc.db.a',
+      drawn,
+      { setCenter } as unknown as ReactFlowInstance,
+      0.65,
+      () => true
+    );
+
+    expect(setCenter).toHaveBeenCalled();
+  });
+
+  it('leaves a view the user moved since the redraw started', async () => {
+    const setCenter = jest.fn();
+
+    await recenterLineage(
+      'svc.db.a',
+      drawn,
+      { setCenter } as unknown as ReactFlowInstance,
+      0.65,
+      () => false
+    );
+
+    expect(setCenter).not.toHaveBeenCalled();
+  });
+});
