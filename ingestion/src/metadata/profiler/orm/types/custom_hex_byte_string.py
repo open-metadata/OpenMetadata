@@ -91,6 +91,9 @@ class HexByteString(TypeDecorator):
             if dialect.name in {"mssql", "azuresql"}:
                 return f"0x{hex_value}"
             if dialect.name == "oracle":
+                # Oracle treats the empty string passed to HEXTORAW as NULL.
+                if not hex_value:
+                    return "empty_blob()"
                 return f"hextoraw('{hex_value}')"
             if dialect.name == "snowflake":
                 return f"to_binary('{hex_value}', 'HEX')"

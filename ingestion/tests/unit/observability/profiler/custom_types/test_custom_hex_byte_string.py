@@ -109,21 +109,24 @@ class TestProcessLiteralParam:
         [(b"test", "74657374"), (b"\x00\xff'\\%", "00ff275c25"), (b"", "")],
     )
     @pytest.mark.parametrize(
-        "dialect, literal_format",
+        "dialect, literal_format, empty_literal",
         [
-            (DefaultDialect(), "X'{hex}'"),
-            (postgresql.dialect(), "decode('{hex}', 'hex')"),
-            (mssql.dialect(), "0x{hex}"),
-            (oracle.dialect(), "hextoraw('{hex}')"),
-            (mysql.dialect(), "X'{hex}'"),
-            (sqlite.dialect(), "X'{hex}'"),
+            (DefaultDialect(), "X'{hex}'", "X''"),
+            (postgresql.dialect(), "decode('{hex}', 'hex')", "decode('', 'hex')"),
+            (mssql.dialect(), "0x{hex}", "0x"),
+            (oracle.dialect(), "hextoraw('{hex}')", "empty_blob()"),
+            (mysql.dialect(), "X'{hex}'", "X''"),
+            (sqlite.dialect(), "X'{hex}'", "X''"),
         ],
     )
-    def test_binary_literal_compiles(self, hex_byte_string, bytes_type, value, expected, dialect, literal_format):
+    def test_binary_literal_compiles(
+        self, hex_byte_string, bytes_type, value, expected, dialect, literal_format, empty_literal
+    ):
         predicate = column("binary_value", hex_byte_string) == bytes_type(value)
 
+        literal = literal_format.format(hex=expected) if value else empty_literal
         assert str(predicate.compile(dialect=dialect, compile_kwargs={"literal_binds": True})) == (
-            f"binary_value = {literal_format.format(hex=expected)}"
+            f"binary_value = {literal}"
         )
 
     def test_literal_processor_rejects_invalid_type(self, hex_byte_string):
