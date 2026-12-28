@@ -79,7 +79,7 @@ def _unique_keys(columns: list[Column], table_constraints: list[TableConstraint]
         if table_constraint.constraintType == ConstraintType.PRIMARY_KEY and any(resolved):
             has_table_primary_key = True
         if all(resolved):
-            keys.append(set(resolved))
+            keys.append({name for name in resolved if name is not None})
     primary_key_markers = set()
     for col in columns or []:
         if col.constraint in {Constraint.UNIQUE, Constraint.NOT_NULL_UNIQUE}:
