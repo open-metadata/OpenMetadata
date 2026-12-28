@@ -1466,7 +1466,8 @@ describe('Access Control › policies', suiteTimeout(150_000), () => {
 
     await expect.element(view).not.toBeChecked();
 
-    await view.click();
+    view.element().focus();
+    await userEvent.keyboard(' ');
     await page.getByTestId('limit-view').click();
     await page.getByTestId('operation-search').fill('basic');
 
