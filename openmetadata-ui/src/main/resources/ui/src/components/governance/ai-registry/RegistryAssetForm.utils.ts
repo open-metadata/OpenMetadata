@@ -13,6 +13,8 @@
 import { compare } from 'fast-json-patch';
 import { t } from 'i18next';
 import { cloneDeep, get, isEqual, kebabCase, maxBy, set, unset } from 'lodash';
+import type { DataAssetRuleValidation } from '../../../context/RuleEnforcementProvider/RuleEnforcementProvider.interface';
+import { EntityType } from '../../../enums/entity.enum';
 import {
   AIComplianceRecord,
   ComplianceFramework,
@@ -24,6 +26,7 @@ import type {
   RegistryAsset,
   RegistryAssetType,
 } from '../../../rest/aiRegistryAPI';
+import { getDomainFqnsWithAncestors } from '../../../utils/DomainFilterUtils';
 import type { DerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import {
   CONFIGURATION_TITLES,
@@ -168,8 +171,8 @@ export function getRegistryFormDefaults(
   return Object.fromEntries(
     allFields(type).map((field) => [
       registryFieldName(field),
-      field.path === 'source.type' && !get(asset, field.path)
-        ? choice('Managed')
+      field.defaultChoice && !get(asset, field.path)
+        ? choice(field.defaultChoice)
         : fieldDefault(field, asset),
     ])
   );
@@ -410,7 +413,79 @@ export const registryIsAgent = (
 export const hasRegistryReviewers = (values: RegistryValues) =>
   Array.isArray(values.reviewers) && values.reviewers.length > 0;
 
+const selectedReferences = (value: unknown): EntityReference[] =>
+  Array.isArray(value)
+    ? value.flatMap((item) =>
+        isOption(item) && item.value ? [item.value as EntityReference] : []
+      )
+    : [];
+
+export const selectedDomainFqns = (values: RegistryValues): string[] =>
+  selectedReferences(values.domains).flatMap(
+    ({ fullyQualifiedName }) => fullyQualifiedName ?? []
+  );
+
+/** A domain's data products also accept assets that move into one of its subdomains. */
+export const keepsDataProducts = (before: string[], after: string[]) => {
+  const reachable = getDomainFqnsWithAncestors(after);
+
+  return before.length > 0 && before.every((fqn) => reachable.includes(fqn));
+};
+
+type AssignmentCheck = (
+  selected: EntityReference[],
+  rules: DataAssetRuleValidation,
+  domainFqns: string[]
+) => string | undefined;
+
+const ASSIGNMENT_CHECKS: Record<string, AssignmentCheck> = {
+  owners: (selected, rules) =>
+    !rules.canAddMultipleTeamOwner &&
+    selected.length > 1 &&
+    selected.some(({ type }) => type === EntityType.TEAM)
+      ? 'message.owner-multiple-users-or-single-team'
+      : undefined,
+  domains: (selected, rules) =>
+    !rules.canAddMultipleDomains && selected.length > 1
+      ? 'message.select-only-one-domain'
+      : undefined,
+  dataProducts: (selected, rules, domainFqns) =>
+    rules.requireDomainForDataProduct && selected.length && !domainFqns.length
+      ? 'message.select-domain-to-add-data-product'
+      : undefined,
+};
+
+/** The message key of the server's assignment rule that a selection breaks. */
+export const brokenAssignmentRule = (
+  field: RegistryField,
+  value: unknown,
+  rules: DataAssetRuleValidation,
+  domainFqns: string[]
+): string | undefined =>
+  ASSIGNMENT_CHECKS[field.path]?.(selectedReferences(value), rules, domainFqns);
+
+/** Whoever may edit some attribute may ask for a review: the reviewers still decide. */
+export const canRequestRegistryReview = (
+  type: RegistryAssetType,
+  permissions: DerivedPermissionFlags
+) => {
+  // EditAll covers the status unless a policy denies it by name.
+  const statusDenied = permissions.canEditAll && !permissions.canEditStatus;
+  const editsSomething =
+    [
+      permissions.canEditStatus,
+      permissions.canEditTags,
+      permissions.canEditGlossaryTerms,
+      permissions.canEditTier,
+      permissions.canEditCustomFields,
+      permissions.can(Operation.EditCertification),
+    ].some(Boolean) || hasRegistryEditAccess(type, permissions);
+
+  return editsSomething && !statusDenied;
+};
+
 export const getRegistryLifecycle = (
+  type: RegistryAssetType,
   asset: RegistryAsset,
   permissions: DerivedPermissionFlags
 ) => {
@@ -424,7 +499,7 @@ export const getRegistryLifecycle = (
     status ?? ''
   );
   const canSubmit =
-    permissions.canEditStatus &&
+    canRequestRegistryReview(type, permissions) &&
     [
       undefined,
       'Draft',

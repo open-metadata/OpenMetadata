@@ -176,11 +176,10 @@ describe('useTestSuitesListPage', () => {
     expect(value.currentPage).toBe(1);
     expect(value.pageSize).toBe(10);
     expect(value.showPagination).toBe(false);
-    // tab/subTab default from useParams (mocked to {}) to the enum defaults;
-    // params reflects the (empty) parsed query string.
+    // tab/subTab default from useParams (mocked to {}) to the enum defaults.
     expect(value.tab).toBe(DataQualityPageTabs.TEST_CASES);
     expect(value.subTab).toBe(DataQualitySubTabs.TABLE_SUITES);
-    expect(value.params).toEqual({});
+    expect(value.hasActiveFilters).toBe(false);
   });
 
   it('should mark the name column as sortable in the column list', async () => {

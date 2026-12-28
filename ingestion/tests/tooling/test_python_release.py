@@ -136,6 +136,7 @@ def test_release_rejects_an_unpinned_backend_requirement(release_projects):
     result = build_managed_apis(release_projects)
 
     assert result.returncode != 0
-    assert "no trusted hash was provided for: `wheel`" in result.stderr, result.stderr
+    # uv wraps long error lines, so the message can span two of them.
+    assert "no trusted hash was provided for: `wheel`" in " ".join(result.stderr.split()), result.stderr
     assert not list((release_projects / "dist").glob("*.tar.gz"))
     assert not list((release_projects / "dist").glob("*.whl"))

@@ -30,13 +30,17 @@ import { showErrorToast } from '../../../utils/ToastUtils';
 export interface CreateFolderModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onCreated: (folder: Folder) => void;
+  /** Receives the new document folder. Not called when `onSubmitName` makes the folder. */
+  onCreated?: (folder: Folder) => void;
+  /** Makes the folder from its name in place of a document folder, for example an article folder. */
+  onSubmitName?: (name: string) => Promise<void>;
 }
 
 const CreateFolderModal: FC<CreateFolderModalProps> = ({
   isOpen,
   onClose,
   onCreated,
+  onSubmitName,
 }) => {
   const { t } = useTranslation();
   const [name, setName] = useState('');
@@ -56,11 +60,15 @@ const CreateFolderModal: FC<CreateFolderModalProps> = ({
 
     try {
       setIsCreating(true);
-      const folder = await createFolder({
-        name: trimmed,
-        displayName: trimmed,
-      });
-      onCreated(folder);
+      if (onSubmitName) {
+        await onSubmitName(trimmed);
+      } else {
+        const folder = await createFolder({
+          name: trimmed,
+          displayName: trimmed,
+        });
+        onCreated?.(folder);
+      }
       handleClose();
     } catch (err) {
       showErrorToast(err as AxiosError);
@@ -80,9 +88,9 @@ const CreateFolderModal: FC<CreateFolderModalProps> = ({
             <div className="tw:bg-brand-primary tw:p-2 tw:mb-2 tw:w-max tw:leading-0 tw:rounded-xl">
               <FolderPlus className="tw:text-fg-brand-primary" size={32} />
             </div>
-            <Typography className="tw:mb-3" size="text-md" weight="semibold">
+            <Dialog.Title className="tw:mb-3">
               {t('label.create-new-folder')}
-            </Typography>
+            </Dialog.Title>
             <div className="tw:flex tw:flex-col tw:gap-1.5">
               <Typography
                 className="tw:text-secondary"

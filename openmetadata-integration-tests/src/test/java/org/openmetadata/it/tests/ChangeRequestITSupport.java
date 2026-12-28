@@ -57,6 +57,7 @@ import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.config.OpenMetadataConfig;
+import org.openmetadata.sdk.exceptions.ConflictException;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.services.classification.ClassificationService;
@@ -65,17 +66,18 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.approval.ChangeRequestService;
 
 /** Shared fixtures for the change request integration tests. */
-final class ChangeRequestITSupport {
+public final class ChangeRequestITSupport {
   private ChangeRequestITSupport() {}
 
   // shortPrefix is deterministic per test; the sequence keeps several fixtures in one test
   // distinct.
   private static final AtomicInteger SEQUENCE = new AtomicInteger();
   private static final HttpClient HTTP = HttpClient.newHttpClient();
+  private static final Duration TASK_PREPARED_TIMEOUT = Duration.ofSeconds(60);
 
   static final String PUBLISHED = "approved baseline description";
   static final String ORIGINAL_DN = "original display name";
-  static final String INCLUDE_DESCRIPTION = "\"description\"";
+  public static final String INCLUDE_DESCRIPTION = "\"description\"";
   static final String EXCLUDE_STATUS = "\"entityStatus\"";
   // Object-form filter whose JsonLogic is always TRUE -> the entity is excluded, nothing is held.
   static final String FILTER_EXCLUDES_ALL =
@@ -98,12 +100,12 @@ final class ChangeRequestITSupport {
     deployWorkflow(ns, Entity.GLOSSARY, include, exclude, filter);
   }
 
-  static void deployHookWorkflowFor(
+  public static void deployHookWorkflowFor(
       TestNamespace ns, String entityType, String include, String exclude, String filter) {
     deployWorkflow(ns, entityType, include, exclude, filter);
   }
 
-  static String filterScopedTo(String entityType, String fqn) {
+  public static String filterScopedTo(String entityType, String fqn) {
     String logic = "{\"!=\":[{\"var\":\"fullyQualifiedName\"},\"%s\"]}".formatted(fqn);
     return JsonUtils.pojoToJson(Map.of(entityType, logic));
   }
@@ -382,7 +384,7 @@ final class ChangeRequestITSupport {
         "limit", "100", "status", TaskEntityStatus.Open.value(), "aboutEntity", glossaryFqn);
   }
 
-  static Task awaitOpenApprovalTask(String glossaryFqn) {
+  public static Task awaitOpenApprovalTask(String glossaryFqn) {
     Map<String, String> filters = openTaskFilters(glossaryFqn);
     Awaitility.await("open approval task for " + glossaryFqn)
         .atMost(Duration.ofSeconds(120))
@@ -468,7 +470,27 @@ final class ChangeRequestITSupport {
             .withTransitionId(transitionId)
             .withResolutionType(resolution)
             .withComment("pending-change IT");
-    reviewer.tasks().resolve(taskId.toString(), resolve);
+    resolveOncePrepared(reviewer, taskId, resolve);
+  }
+
+  // The task row commits before the workflow run behind it, so a resolution sent in between gets a
+  // 409 that asks to retry. Any other conflict is the caller's to see. Remove this retry once the
+  // server saves the task and its run together.
+  private static void resolveOncePrepared(
+      OpenMetadataClient client, UUID taskId, ResolveTask resolve) {
+    Awaitility.await("resolution of task " + taskId)
+        .atMost(TASK_PREPARED_TIMEOUT)
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptionsMatching(
+            e ->
+                e instanceof ConflictException
+                    && e.getMessage().contains("The workflow is still preparing task"))
+        .until(
+            () -> {
+              client.tasks().resolve(taskId.toString(), resolve);
+              return true;
+            });
   }
 
   static void awaitDescription(UUID glossaryId, String expected, String reason) {
@@ -552,7 +574,7 @@ final class ChangeRequestITSupport {
     return ChangeRequestService.get(pending.get(0).getId());
   }
 
-  static void resolveAs(
+  public static void resolveAs(
       OpenMetadataClient client,
       Task task,
       String transition,
@@ -564,7 +586,7 @@ final class ChangeRequestITSupport {
             .withResolutionType(type)
             .withComment("change-request IT")
             .withChangeRequestRevision(revision);
-    client.tasks().resolve(task.getId().toString(), resolve);
+    resolveOncePrepared(client, task.getId(), resolve);
   }
 
   static Task awaitNewOpenApprovalTask(String fqn, UUID notThisTask) {

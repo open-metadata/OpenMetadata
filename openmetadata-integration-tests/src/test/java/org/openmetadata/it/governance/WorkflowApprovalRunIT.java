@@ -279,15 +279,18 @@ class WorkflowApprovalRunIT {
         HttpMethod.POST,
         "%s/%s/redeploy".formatted(BASE_PATH, workflow.path("id").asText()));
 
-    final Task closed =
-        MAPPER.readValue(request(client, HttpMethod.GET, "/v1/tasks/" + task.getId()), Task.class);
-    assertEquals(TaskEntityStatus.Cancelled, closed.getStatus(), "the run's open task");
-    final JsonNode run =
-        StreamSupport.stream(workflowRuns(client, workflowName).spliterator(), false)
-            .filter(candidate -> runId.equals(candidate.path("id").asText()))
-            .findFirst()
-            .orElseThrow();
-    assertEquals(WorkflowStatus.CANCELLED.value(), run.path("status").asText(), run.toString());
+    // The task is visible before its run commits. A run the redeploy keeps from committing is ended
+    // right after the redeploy returns.
+    await("task %s of the ended run is cancelled".formatted(task.getId()))
+        .atMost(SINGLE_TASK_TIMEOUT)
+        .pollInterval(POLL)
+        .until(() -> statusOfTask(client, task.getId()), TaskEntityStatus.Cancelled::equals);
+    await("run %s is cancelled".formatted(runId))
+        .atMost(SINGLE_TASK_TIMEOUT)
+        .pollInterval(POLL)
+        .until(
+            () -> statusOfRun(client, workflowName, runId),
+            WorkflowStatus.CANCELLED.value()::equals);
     final OpenMetadataClient assignee =
         SdkClients.createClient(tagOwner.getName(), tagOwner.getEmail(), new String[] {});
     final OpenMetadataException approveAfterRedeploy =
@@ -306,7 +309,8 @@ class WorkflowApprovalRunIT {
   /**
    * A redeploy that ends the review of a held edit hands the edit back to the workflow, so a new run
    * reviews it, instead of leaving the request pending with no open task (#40983,
-   * ADR:2026-12-18-a-workflow-redeploy-closes-the-tasks-of-the-runs-it-ends).
+   * ADR:2026-12-18-a-workflow-redeploy-closes-the-tasks-of-the-runs-it-ends). A review task is
+   * visible before its run commits, so the redeploy can also land while that run is still starting.
    */
   @Test
   void redeployHandsAHeldEditToANewReview(TestNamespace ns) throws Exception {
@@ -627,6 +631,23 @@ class WorkflowApprovalRunIT {
         .tasks()
         .listWithFilters(Map.of("status", TaskEntityStatus.Open.value(), "aboutEntity", entityFqn))
         .getData();
+  }
+
+  private static TaskEntityStatus statusOfTask(OpenMetadataClient client, UUID taskId)
+      throws Exception {
+    return MAPPER
+        .readValue(request(client, HttpMethod.GET, "/v1/tasks/" + taskId), Task.class)
+        .getStatus();
+  }
+
+  private static String statusOfRun(OpenMetadataClient client, String workflowName, String runId)
+      throws Exception {
+    return StreamSupport.stream(workflowRuns(client, workflowName).spliterator(), false)
+        .filter(run -> runId.equals(run.path("id").asText()))
+        .findFirst()
+        .orElseThrow()
+        .path("status")
+        .asText();
   }
 
   private static Task awaitOpenApprovalTask(OpenMetadataClient client, String entityFqn) {

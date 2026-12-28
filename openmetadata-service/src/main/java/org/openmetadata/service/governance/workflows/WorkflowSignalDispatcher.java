@@ -56,10 +56,27 @@ final class WorkflowSignalDispatcher {
     this.repository = repository;
   }
 
-  void dispatch(final String signal, final Map<String, Object> variables) {
+  /**
+   * As {@link #dispatch}, for a signal its sender records as delivered. A signal that no version
+   * took is a failure here, so the sender keeps it due and sends it again.
+   */
+  void dispatchRequired(final String signal, final Map<String, Object> variables) {
+    if (!dispatch(signal, variables)) {
+      throw new IllegalStateException(
+          "Signal %s was not taken: its workflow has no deployed version, or lost it during the delivery"
+              .formatted(signal));
+    }
+  }
+
+  /**
+   * Returns whether the signal was taken: something listened for it, and no start was left with its
+   * workflow version deleted and no replacement.
+   */
+  boolean dispatch(final String signal, final Map<String, Object> variables) {
     final Set<String> attempted = new HashSet<>();
     RuntimeException failure = null;
     List<EventSubscription> pending = read(signal, attempted, null);
+    boolean taken = !pending.isEmpty();
     // A workflow redeployed while the signal is delivered deletes the version a listed subscription
     // belongs to, after replacing that subscription with one on the new version. Read again for the
     // replacements only: a start event keeps its activity id across versions, and any other
@@ -73,6 +90,7 @@ final class WorkflowSignalDispatcher {
       pending =
           reread < MAX_REREADS ? read(signal, attempted, delivery.replacedStarts()) : List.of();
       if (pending.isEmpty()) {
+        taken = false;
         LOG.warn(
             "Signal {} reached deleted workflow version(s) {} and no replacement; workflows"
                 + " for {} did not start",
@@ -84,6 +102,7 @@ final class WorkflowSignalDispatcher {
     if (failure != null) {
       throw failure;
     }
+    return taken;
   }
 
   /**

@@ -167,7 +167,8 @@ const IncidentManager = ({
           <FilterSelect
             searchable
             data-testid="test-case-select"
-            isLoading={isTestCaseLoading}
+            // Covers the search debounce too, so the previous results are not offered meanwhile.
+            isLoading={isTestCaseLoading || testCaseSearch !== debouncedSearch}
             label={t('label.test-case')}
             options={testCaseOptions}
             resolveMissingLabel={getNameFromFQN}

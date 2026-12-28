@@ -11,14 +11,11 @@
  *  limitations under the License.
  */
 
-import { Role } from '../../../generated/entity/teams/role';
 import { User } from '../../../generated/entity/teams/user';
 
 export interface RolesComponentProps {
-  roles: Array<Role>;
   userData: User;
   updateUserDetails: (data: Partial<User>) => Promise<void>;
   selectedRoles: Array<string>;
   setSelectedRoles: (selectedRoles: string[]) => void;
-  searchRolesOptions: (query?: string) => Promise<void>;
 }

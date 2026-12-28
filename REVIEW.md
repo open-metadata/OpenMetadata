@@ -688,16 +688,8 @@ Ask which assertion goes red if the fix is reverted. The shapes seen in this win
 
 ### A green check must have run the change
 
-<!-- The ITs are out of the merge queue for now. To turn them back on, uncomment this paragraph
-and delete the next one.
 PR CI runs Java unit tests, Jest and the browser tests it selects by impact. The ITs and Playwright
 run in the merge queue, so run them with
-`make java_affected_run` and `make playwright_affected_run`. Also check:
--->
-PR CI runs Java unit tests, Jest and the browser tests it selects by impact. Playwright runs in the
-merge queue; the ITs run nightly and not in the merge queue for now
-(ADR:2026-12-10-java-integration-lanes-are-out-of-the-merge-queue-until-they-fit-their-limit), so
-nothing before merge runs them unless the author does. Run them with
 `make java_affected_run` and `make playwright_affected_run`. Also check:
 
 - that `skip-pr-checks` did not skip the job, nor a fork or Dependabot origin (those PRs skip the jobs that
@@ -705,6 +697,11 @@ nothing before merge runs them unless the author does. Run them with
 - that a path filter did not skip the only relevant suite;
 - that a new spec directory is collected by a Playwright project;
 - that each new IT and source file is owned in the impact maps.
+
+- 🔴 Block a direct merge when a changed source belongs to a `fullSuite` area in
+  `.github/java-tests/impact-map.json` and the exact head lacks passing evidence for the full
+  impacted Java plan on both database profiles. A focused run leaves this requirement open.
+  The merge queue can supply the evidence by running both required profiles on the merge group.
 
 A local Java test report where every test was skipped, or a selected class produced no report,
 exercised nothing.

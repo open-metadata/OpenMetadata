@@ -48,6 +48,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.UnaryOperator;
+import org.openmetadata.schema.api.VoteRequest;
 import org.openmetadata.schema.api.ai.CreateMcpServer;
 import org.openmetadata.schema.api.data.RestoreEntity;
 import org.openmetadata.schema.entity.ai.McpServer;
@@ -438,6 +439,34 @@ public class McpServerResource extends EntityResource<McpServer, McpServerReposi
           UUID userId) {
     return withRedactedEntity(
         deleteFollowerInternal(securityContext, id, userId), McpServerMasker::mask);
+  }
+
+  @PUT
+  @Path("/{id}/vote")
+  @Operation(
+      operationId = "updateVoteForMcpServer",
+      summary = "Update the caller's vote on this MCP server",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content =
+                @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = ChangeEvent.class))),
+        @ApiResponse(
+            responseCode = "404",
+            description = "MCP server for instance {id} is not found")
+      })
+  public Response updateVote(
+      @Context UriInfo uriInfo,
+      @Context SecurityContext securityContext,
+      @Parameter(description = "Id of the MCP server", schema = @Schema(type = "UUID"))
+          @PathParam("id")
+          UUID id,
+      @Valid VoteRequest request) {
+    return withRedactedEntity(
+        updateVoteInternal(securityContext, id, request), McpServerMasker::mask);
   }
 
   @GET

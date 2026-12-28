@@ -13,6 +13,8 @@
 import { AxiosResponse } from 'axios';
 import { Operation } from 'fast-json-patch';
 import { PagingResponse } from 'Models';
+import { SearchIndex } from '../enums/search.enum';
+import { CreateAccessRequest } from '../generated/api/feed/createAccessRequest';
 import { EntityReference } from '../generated/entity/type';
 import { EntityHistory } from '../generated/type/entityHistory';
 import { ListParams } from '../interface/API.interface';
@@ -25,7 +27,13 @@ import {
   PageHierarchy,
   PageType,
 } from '../interface/knowledge-center.interface';
+import {
+  getArticlesScopeFilter,
+  PageLevelScope,
+} from '../utils/ContextCenterMenuUtils';
+import { getEncodedFqn } from '../utils/StringUtils';
 import APIClient from './axiosClient';
+import { searchQuery } from './searchAPI';
 
 const CONTEXT_CENTER_PAGES_PATH = '/contextCenter/pages';
 
@@ -239,17 +247,58 @@ export const getPageHierarchy = async (
   return response.data;
 };
 
-export const getPageHierarchyFromES = async (
+export interface PageTreeLevelParams {
+  /** Fully qualified name of the page whose children are listed. */
+  parent?: string;
+  pageType?: PageType;
+  offset?: number;
+  limit?: number;
+  activeFqn?: string;
+}
+
+/** One level of the page tree: the server returns only pages the caller may read. */
+export const getPageTreeLevel = async ({
+  offset = 0,
+  limit = 100,
+  ...scope
+}: PageTreeLevelParams = {}) => {
+  const response = await APIClient.get<KnowledgePageHierarchyResponse>(
+    `contextCenter/pages/search/hierarchy`,
+    { params: { ...scope, offset, limit } }
+  );
+
+  return response.data;
+};
+
+export const getPageHierarchyFromES = (
   parent?: string,
   pageType?: PageType,
   offset = 0,
   limit = 100,
   activeFqn?: string
-) => {
-  const url = `contextCenter/pages/search/hierarchy`;
-  const response = await APIClient.get<KnowledgePageHierarchyResponse>(url, {
-    params: { parent, pageType, offset, limit, activeFqn },
+) => getPageTreeLevel({ parent, pageType, offset, limit, activeFqn });
+
+/** How many articles and quick links a level of the menu leads to, counting nested ones. */
+export const getArticleCount = async (
+  scope: PageLevelScope
+): Promise<number> => {
+  const { hits } = await searchQuery({
+    query: '',
+    pageNumber: 1,
+    pageSize: 0,
+    queryFilter: getArticlesScopeFilter(scope),
+    searchIndex: SearchIndex.KNOWLEDGE_PAGE_INDEX,
+    trackTotalHits: true,
   });
 
-  return response.data;
+  return hits.total.value;
+};
+
+/** Asks the owners of an article the caller can't open; the answer never says whether it exists. */
+export const requestArticleAccess = async (fqn: string, reason: string) => {
+  const request: CreateAccessRequest = { reason };
+  await APIClient.post(
+    `${CONTEXT_CENTER_PAGES_PATH}/name/${getEncodedFqn(fqn)}/accessRequests`,
+    request
+  );
 };

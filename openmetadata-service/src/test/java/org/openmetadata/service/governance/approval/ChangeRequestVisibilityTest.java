@@ -36,9 +36,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.tasks.Task;
@@ -46,6 +51,7 @@ import org.openmetadata.schema.governance.changeRequest.ChangeRequest;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequestStatus;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.exception.EntityRelationshipNotFoundException;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.GovernanceDAOs.ChangeRequestDAO;
@@ -66,6 +72,7 @@ class ChangeRequestVisibilityTest {
   private static final String BOB = "bob";
   private static final UUID ENTITY_ID = UUID.randomUUID();
   private static final UUID DELETED_ENTITY_ID = UUID.randomUUID();
+  private static final UUID HALF_DELETED_ENTITY_ID = UUID.randomUUID();
   private static final int LIMIT = 50;
 
   private MockedStatic<Entity> entity;
@@ -93,6 +100,9 @@ class ChangeRequestVisibilityTest {
     when(glossaryRepository.get(
             any(), eq(DELETED_ENTITY_ID), any(), any(RelationIncludes.class), anyBoolean()))
         .thenThrow(new EntityNotFoundException("glossary " + DELETED_ENTITY_ID + " not found"));
+    when(glossaryRepository.get(
+            any(), eq(HALF_DELETED_ENTITY_ID), any(), any(RelationIncludes.class), anyBoolean()))
+        .thenThrow(new EntityRelationshipNotFoundException("no glossary contains the term"));
     TaskRepository taskRepository = mock(TaskRepository.class);
 
     entity = mockStatic(Entity.class);
@@ -306,10 +316,18 @@ class ChangeRequestVisibilityTest {
     assertTrue(result.isEmpty());
   }
 
-  @Test
-  void aTaskWhoseEntityWasDeletedIsListedWithoutItsValues() {
+  private static Stream<Arguments> entitiesThatCannotBeRead() {
+    return Stream.of(
+        Arguments.of(Named.of("deleted", DELETED_ENTITY_ID)),
+        Arguments.of(
+            Named.of("deleted before its relationships were read", HALF_DELETED_ENTITY_ID)));
+  }
+
+  @ParameterizedTest
+  @MethodSource("entitiesThatCannotBeRead")
+  void aTaskWhoseEntityCannotBeReadIsListedWithoutItsValues(UUID entityId) {
     asAlice();
-    ChangeRequest gone = onDeletedEntity(request(BOB, ChangeRequestStatus.CANCELLED, 1L));
+    ChangeRequest gone = request(BOB, ChangeRequestStatus.CANCELLED, 1L).withEntityId(entityId);
     Task task = new Task().withId(gone.getTaskId()).withPayload(Map.of("value", "proposed"));
     when(requests.listByTaskIds(List.of(task.getId().toString()))).thenReturn(List.of(gone));
 

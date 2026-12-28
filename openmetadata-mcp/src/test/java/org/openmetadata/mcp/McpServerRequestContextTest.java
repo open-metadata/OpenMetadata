@@ -62,10 +62,9 @@ import org.openmetadata.service.util.PerRequestContextCleaner;
 import org.openmetadata.service.util.RequestEntityCache;
 
 /**
- * The MCP SDK runs each tool and prompt callback on a Reactor bounded-elastic worker that outlives
- * the call. These tests drive successive callbacks through one reused thread to prove that what a
- * call leaves in its thread-local request state cannot reach the next call, whichever way the
- * first one ended.
+ * Each tool and prompt callback runs on a pooled thread that outlives the call. These tests drive
+ * successive callbacks through one reused thread to prove that what a call leaves in its
+ * thread-local request state cannot reach the next call, whichever way the first one ended.
  */
 class McpServerRequestContextTest {
   private static final String BOT = "McpApplicationBot";

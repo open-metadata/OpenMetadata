@@ -18,7 +18,6 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { NO_DATA_PLACEHOLDER } from '../../../constants/constants';
 import { Column } from '../../../generated/entity/data/table';
-import { Field } from '../../../generated/entity/data/topic';
 import { CustomProperty } from '../../../generated/type/customProperty';
 import { buildUpdatedExtension } from '../../../utils/CustomProperty.utils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
@@ -27,22 +26,31 @@ import { isPropertyValueEmpty } from '../../common/CustomPropertyTable/CustomPro
 import { CustomPropertyEditModal } from '../../common/CustomPropertyTable/CustomPropertyCard/CustomPropertyEditModal';
 import { getPropertyRenderer } from '../../common/CustomPropertyTable/CustomPropertyCard/CustomPropertyRenderers';
 
-export interface ColumnCustomPropertyCellProps<
-  T extends Column | Field = Column
-> {
+export type ExtensionUpdateHandler<T extends Pick<Column, 'extension'>> = (
+  record: T,
+  updatedExtension: T['extension']
+) => Promise<void>;
+
+/** Editable only with a handler, so an edit cannot look saved when nothing saves it. */
+export type ColumnCustomPropertyCellProps<
+  T extends Pick<Column, 'extension'> = Column
+> = {
   property: CustomProperty;
   record: T;
-  hasEditPermissions: boolean;
-  onExtensionUpdate: (
-    record: T,
-    updatedExtension: T['extension']
-  ) => Promise<void>;
-}
+} & (
+  | {
+      hasEditPermissions?: boolean;
+      onExtensionUpdate: ExtensionUpdateHandler<T>;
+    }
+  | { hasEditPermissions?: false; onExtensionUpdate?: undefined }
+);
 
-export const ColumnCustomPropertyCell = <T extends Column | Field = Column>({
+export const ColumnCustomPropertyCell = <
+  T extends Pick<Column, 'extension'> = Column
+>({
   property,
   record,
-  hasEditPermissions,
+  hasEditPermissions = false,
   onExtensionUpdate,
 }: ColumnCustomPropertyCellProps<T>) => {
   const { t } = useTranslation();
@@ -59,7 +67,7 @@ export const ColumnCustomPropertyCell = <T extends Column | Field = Column>({
   const handleSave = async (updatedValue: unknown) => {
     setIsSaving(true);
     try {
-      await onExtensionUpdate(
+      await onExtensionUpdate?.(
         record,
         buildUpdatedExtension(
           record.extension as Record<string, unknown> | undefined,

@@ -84,6 +84,7 @@ import org.openmetadata.service.util.RestUtil;
 @Repository
 public class ConversationRepository {
   public static final String COLLECTION_PATH = "/v1/conversations/";
+  public static final int MAX_MESSAGE_LENGTH = 10_000;
   public static final int MAX_ROOT_PAGE_SIZE = 100;
   public static final int MAX_REPLY_PAGE_SIZE = 100;
   public static final int EMBEDDED_REPLY_LIMIT = 3;
@@ -310,9 +311,25 @@ public class ConversationRepository {
       SecurityContext securityContext,
       Authorizer authorizer,
       CreateConversation request) {
+    Conversation conversation = newConversation(request, currentUser(securityContext));
+    authorizeRootCreate(securityContext, authorizer, conversation, conversation.getEntityRef());
+    store(conversation);
+    return withHref(uriInfo, conversation);
+  }
+
+  /**
+   * Starts a conversation about an entity its creator may not be able to view, such as a request for
+   * access to it. It checks no permission, so the caller decides whether the creator may do this.
+   */
+  public Conversation createUnchecked(EntityReference creator, CreateConversation request) {
+    Conversation conversation = newConversation(request, creator);
+    store(conversation);
+    return conversation;
+  }
+
+  private Conversation newConversation(CreateConversation request, EntityReference creator) {
     validateMessage(request.getMessage());
     Target target = resolveTarget(request.getAbout(), NON_DELETED);
-    EntityReference creator = currentUser(securityContext);
     long now = System.currentTimeMillis();
     Conversation conversation =
         new Conversation()
@@ -331,7 +348,10 @@ public class ConversationRepository {
             .withReplies(List.of())
             .withImpersonatedBy(ImpersonationContext.getImpersonatedBy());
     validateSourceInvariants(conversation);
-    authorizeRootCreate(securityContext, authorizer, conversation, target.reference());
+    return conversation;
+  }
+
+  private void store(Conversation conversation) {
     Entity.getJdbi()
         .useTransaction(
             handle -> {
@@ -345,9 +365,8 @@ public class ConversationRepository {
                   ROOT_TARGET,
                   conversation.getId(),
                   conversation.getMessage(),
-                  now);
+                  conversation.getCreatedAt());
             });
-    return withHref(uriInfo, conversation);
   }
 
   public Conversation get(
@@ -359,6 +378,23 @@ public class ConversationRepository {
     authorizeHiddenRead(securityContext, authorizer, conversation);
     hydrate(List.of(conversation), EMBEDDED_REPLY_LIMIT);
     return withHref(uriInfo, conversation);
+  }
+
+  /**
+   * Whether the caller may read the stored conversation, without throwing (e.g. to decide which
+   * conversation change events a caller receives). It applies the domain and view checks {@link
+   * #get} applies, but not its User-source rule: an activity container also holds the activity's
+   * target and domains, so the same checks cover the activity read.
+   */
+  public boolean canRead(
+      SecurityContext securityContext, Authorizer authorizer, Conversation conversation) {
+    boolean readable = true;
+    try {
+      authorizeHiddenRead(securityContext, authorizer, conversation);
+    } catch (EntityNotFoundException e) {
+      readable = false;
+    }
+    return readable;
   }
 
   public boolean exists(UUID conversationId) {
@@ -1468,8 +1504,8 @@ public class ConversationRepository {
     if (message == null || message.isBlank()) {
       throw BadRequestException.of("message must not be blank");
     }
-    if (message.length() > 10_000) {
-      throw BadRequestException.of("message must be at most 10000 characters");
+    if (message.length() > MAX_MESSAGE_LENGTH) {
+      throw BadRequestException.of("message must be at most " + MAX_MESSAGE_LENGTH + " characters");
     }
   }
 

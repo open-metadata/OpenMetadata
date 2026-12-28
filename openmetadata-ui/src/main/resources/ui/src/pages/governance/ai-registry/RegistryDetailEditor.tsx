@@ -38,6 +38,7 @@ import {
   canEditRegistryField,
   getRegistryFormDefaults,
   registryFieldName,
+  selectedDomainFqns,
 } from '../../../components/governance/ai-registry/RegistryAssetForm.utils';
 import RegistryPackageFields from '../../../components/governance/ai-registry/RegistryPackageFields';
 import { REGISTRY_RESOURCES } from '../../../constants/aiRegistryPermissions.constants';
@@ -103,7 +104,7 @@ function FieldEditor({
       }
       onClose();
     } catch (error) {
-      showErrorToast(AxiosError.from(error));
+      showErrorToast(error as AxiosError);
     } finally {
       pending.current = false;
       setBusy(false);
@@ -131,7 +132,12 @@ function FieldEditor({
             name={field.kind}
           />
         ) : (
-          <RegistryAssetField disabled={busy} field={field} />
+          <RegistryAssetField
+            disabled={busy}
+            domainFqns={selectedDomainFqns(form.getValues())}
+            field={field}
+            type={type}
+          />
         )}
       </HookForm>
     </SimpleModal>
@@ -181,7 +187,7 @@ export default function RegistryDetailEditor({
       try {
         onSave(await patchRegistryAsset(type, asset.id, patch, asset.version));
       } catch (error) {
-        showErrorToast(AxiosError.from(error));
+        showErrorToast(error as AxiosError);
 
         throw error;
       }

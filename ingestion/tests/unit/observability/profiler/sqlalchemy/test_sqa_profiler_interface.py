@@ -295,6 +295,40 @@ def test_get_all_metrics(class_sqa_profiler_interface, metrics):
     assert id_column_profile.median == 1.0
 
 
+@pytest.mark.parametrize("is_disconnect", [False, True])
+def test_get_all_metrics_skips_failed_metrics(class_sqa_profiler_interface, monkeypatch, is_disconnect):
+    interface = class_sqa_profiler_interface
+    monkeypatch.setitem(
+        interface._get_metric_fn,
+        MetricTypes.Query.value,
+        Mock(side_effect=DBAPIError("metric failed", None, None)),
+    )
+    monkeypatch.setattr(interface.session.get_bind().dialect, "is_disconnect", Mock(return_value=is_disconnect))
+    monkeypatch.setattr(profiler_interface.time, "sleep", Mock())
+    all_metrics = [
+        ThreadPoolMetrics(
+            metrics=Metrics.uniqueCount.value,
+            metric_type=MetricTypes.Query,
+            column=User.__table__.c.name,
+            table=User,
+        ),
+        ThreadPoolMetrics(metrics=[RowCount], metric_type=MetricTypes.Table, table=User),
+        ThreadPoolMetrics(
+            metrics=[Metrics.valuesCount.value],
+            metric_type=MetricTypes.Static,
+            column=User.__table__.c.id,
+            table=User,
+        ),
+    ]
+
+    profile_results = interface.get_all_metrics(all_metrics)
+
+    assert set(profile_results["columns"]) == {"id"}
+    assert profile_results["columns"]["id"]["valuesCount"] == 2
+    assert profile_results["table"]["rowCount"] == 2
+    assert interface.status.failures
+
+
 @pytest.fixture
 def collect_spy():
     """Count full collections while still running the real gc.collect."""

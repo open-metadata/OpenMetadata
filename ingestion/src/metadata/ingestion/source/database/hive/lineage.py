@@ -19,7 +19,11 @@ from metadata.generated.schema.metadataIngestion.workflow import (
     Source as WorkflowSource,
 )
 from metadata.ingestion.api.steps import InvalidSourceException
+from metadata.ingestion.connections.test_connections import raise_test_connection_exception
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
+from metadata.ingestion.source.database.hive.connection import (
+    HiveConnection as HiveConnectionHandler,
+)
 from metadata.ingestion.source.database.lineage_source import LineageSource
 from metadata.utils.logger import ingestion_logger
 
@@ -30,6 +34,18 @@ class HiveLineageSource(LineageSource):
     """
     Hive lineage source implements view lineage
     """
+
+    def test_connection(self) -> None:
+        # View lineage reads view definitions from OpenMetadata, never from
+        # HiveServer2, so with a metastore configured validate only the
+        # metastore, as metadata ingestion does.
+        handler = HiveConnectionHandler(self.service_connection)
+        with handler:
+            result = handler.test_metastore_connection(self.metadata)
+        if result is None:
+            super().test_connection()
+        else:
+            raise_test_connection_exception(result)
 
     @classmethod
     def create(cls, config_dict, metadata: OpenMetadata, pipeline_name: str | None = None):

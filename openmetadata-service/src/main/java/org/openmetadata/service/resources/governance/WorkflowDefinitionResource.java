@@ -251,8 +251,7 @@ public class WorkflowDefinitionResource
             new EntityUtil.Fields(repository.getAllowedFields()),
             Include.NON_DELETED,
             false);
-    List<UUID> endedTaskIds = WorkflowHandler.getInstance().redeploy(wd);
-    ChangeRequestService.redeliverReviewsEnded(endedTaskIds);
+    WorkflowHandler.getInstance().redeploy(wd);
     ChangeRequestService.redeliverStuck(wd.getId());
     return Response.status(Response.Status.OK).entity("Workflow Redeployed").build();
   }

@@ -33,10 +33,12 @@ import org.openmetadata.schema.entity.ai.PromptTemplate;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.EventType;
+import org.openmetadata.schema.type.ResourcePermission;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.security.AuthorizationException;
+import org.openmetadata.service.security.AuthorizationLogic;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
@@ -88,6 +90,9 @@ class AIGovernanceResourceTest {
       EntityRepository<AIApplication> repository = mock(EntityRepository.class);
       Authorizer authorizer = mock(Authorizer.class);
       SecurityContext securityContext = securityContext("alice");
+      when(authorizer.getPermission(
+              eq(securityContext), any(), any(ResourceContextInterface.class)))
+          .thenReturn(new ResourcePermission().withPermissions(List.of()));
       AIApplication application =
           new AIApplication()
               .withId(id)
@@ -113,10 +118,7 @@ class AIGovernanceResourceTest {
       } else {
         doThrow(new AuthorizationException("Edit permission denied"))
             .when(authorizer)
-            .authorize(
-                eq(securityContext),
-                any(OperationContext.class),
-                any(ResourceContextInterface.class));
+            .authorizeRequests(eq(securityContext), any(), eq(AuthorizationLogic.ANY));
         assertThrows(
             AuthorizationException.class,
             () ->

@@ -88,6 +88,7 @@ import {
   getColumnDisplayName,
   getEntityName,
   getReadableColumnName,
+  hasDistinctDisplayName,
 } from '../../../utils/EntityNameUtils';
 import { getEntityBulkEditPath } from '../../../utils/EntityPureUtils';
 import {
@@ -866,21 +867,22 @@ const SchemaTable = () => {
 
   const renderDisplayName = useCallback(
     (name: Column['name'], record: Column) => {
-      const hasDisplayName = !isEmpty(record.displayName);
+      const readableName = getReadableColumnName(name);
+      const showDisplayName = hasDistinctDisplayName({
+        displayName: record.displayName,
+        name: readableName,
+      });
       const primaryLabelClassName =
         'm-b-0 d-block break-word cursor-pointer text-link-color';
-      // The display name leads when set; the column name stays as a secondary line.
       const nameLabel = (
         <Typography
           className={
-            hasDisplayName ? 'm-b-0 d-block break-word' : primaryLabelClassName
+            showDisplayName ? 'm-b-0 d-block break-word' : primaryLabelClassName
           }
-          color={hasDisplayName ? 'secondary' : undefined}
+          color={showDisplayName ? 'secondary' : undefined}
           data-testid="column-name"
-          size={hasDisplayName ? 'text-xs' : undefined}>
-          {renderHighlightedText(
-            highlightSearchText(getReadableColumnName(name), searchText)
-          )}
+          size={showDisplayName ? 'text-xs' : undefined}>
+          {renderHighlightedText(highlightSearchText(readableName, searchText))}
         </Typography>
       );
 
@@ -893,7 +895,7 @@ const SchemaTable = () => {
                 columnConstraint: record.constraint,
                 tableConstraints,
               })}
-              {hasDisplayName ? (
+              {showDisplayName ? (
                 <Typography
                   className={primaryLabelClassName}
                   data-testid="column-display-name">
@@ -930,7 +932,7 @@ const SchemaTable = () => {
               )}
             </div>
           </div>
-          {hasDisplayName ? nameLabel : null}
+          {showDisplayName ? nameLabel : null}
         </div>
       );
     },
