@@ -198,6 +198,15 @@ class WordDocumentTest {
   }
 
   @Test
+  void preservesHttpsHyperlinksWithSpaces() throws IOException {
+    String url = "https://example.sharepoint.com/sites/Data%20Team/Spec.docx";
+    ImportedArticle article =
+        read(document -> document.createParagraph().createHyperlinkRun(url).setText("Spec"));
+
+    assertEquals("<p><a href=\"" + url + "\">Spec</a></p>", compact(article.getContent()));
+  }
+
+  @Test
   void refusesAFileWithTooManyArchiveEntries() throws IOException {
     ByteArrayOutputStream file = new ByteArrayOutputStream();
     try (ZipOutputStream parts = new ZipOutputStream(file)) {

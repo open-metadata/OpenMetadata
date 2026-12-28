@@ -766,15 +766,7 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
             }
           };
 
-      Response.ResponseBuilder responseBuilder =
-          Response.ok(output, asset.getContentType())
-              .header("Content-Disposition", buildContentDisposition(asset.getFileName()))
-              .header("X-Content-Type-Options", "nosniff")
-              .header("Content-Security-Policy", "sandbox");
-      if (asset.getSize() != null) {
-        responseBuilder.header("Content-Length", asset.getSize().longValue());
-      }
-      return responseBuilder.build();
+      return buildDownloadResponse(output, asset);
     } catch (Exception e) {
       return Response.status(Response.Status.INTERNAL_SERVER_ERROR)
           .entity("{\"message\":\"Failed to download file content\"}")
@@ -1167,7 +1159,19 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
     ContextFileVisibility.enforceVisibility(file, securityContext);
   }
 
-  private Asset resolveAsset(ContextFile file) {
+  static Response buildDownloadResponse(StreamingOutput output, Asset asset) {
+    Response.ResponseBuilder responseBuilder =
+        Response.ok(output, asset.getContentType())
+            .header("Content-Disposition", buildContentDisposition(asset.getFileName()))
+            .header("X-Content-Type-Options", "nosniff")
+            .header("Content-Security-Policy", "sandbox");
+    if (asset.getSize() != null) {
+      responseBuilder.header("Content-Length", asset.getSize().longValue());
+    }
+    return responseBuilder.build();
+  }
+
+  Asset resolveAsset(ContextFile file) {
     Asset resolved = null;
     if (file.getHeadContentId() != null && !file.getHeadContentId().isEmpty()) {
       try {

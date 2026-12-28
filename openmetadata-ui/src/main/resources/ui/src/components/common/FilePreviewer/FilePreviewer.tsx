@@ -58,10 +58,13 @@ const FilePreviewer = ({
   mimeType,
 }: FilePreviewerProps) => {
   // Create and revoke the object URL in one effect so each mount owns the URL
-  // it revokes. A useMemo + separate-cleanup split breaks under React
-  // StrictMode's mount→cleanup→remount (the cleanup revokes the URL the
-  // remount still points at, leaving a broken blob src).
-  const [objectUrl, setObjectUrl] = useState('');
+  // it revokes. Pair the URL with the content blob it came from so switching
+  // files never renders a renderer with a previously revoked URL while async
+  // SVG sanitization is in flight.
+  const [objectUrlState, setObjectUrlState] = useState<{
+    content: Blob;
+    url: string;
+  } | null>(null);
 
   const rendererId = resolveRenderer({
     fileExtension,
@@ -97,12 +100,12 @@ const FilePreviewer = ({
         return;
       }
       url = URL.createObjectURL(safeBlob);
-      setObjectUrl(url);
+      setObjectUrlState({ content, url });
     };
 
     createSafeUrl().catch(() => {
       if (active) {
-        setObjectUrl('');
+        setObjectUrlState(null);
       }
     });
 
@@ -116,7 +119,7 @@ const FilePreviewer = ({
 
   const Renderer = RENDERERS[rendererId];
 
-  if (!objectUrl) {
+  if (!objectUrlState || objectUrlState.content !== content) {
     return null;
   }
 
@@ -126,7 +129,7 @@ const FilePreviewer = ({
       content={content}
       fileId={fileId}
       fileName={fileName}
-      objectUrl={objectUrl}
+      objectUrl={objectUrlState.url}
     />
   );
 };

@@ -17,9 +17,7 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.URI;
 import java.util.Locale;
-import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -51,7 +49,8 @@ public final class WordDocument {
   /** Bounds the number of entries so a zip of empty files cannot exhaust CPU or memory. */
   private static final int MAX_ZIP_ENTRIES = 10_000;
 
-  private static final Set<String> SAFE_LINK_SCHEMES = Set.of("http", "https", "mailto");
+  private static final Pattern SAFE_LINK_SCHEME =
+      Pattern.compile("^(?:https?|mailto):[^\\x00-\\x1F\\x7F]*$", Pattern.CASE_INSENSITIVE);
 
   private static final int DEEPEST_HEADING = 3;
 
@@ -226,16 +225,7 @@ public final class WordDocument {
   }
 
   private static boolean isSafeLinkUrl(String url) {
-    boolean safe = false;
-    if (!nullOrEmpty(url)) {
-      try {
-        String scheme = URI.create(url.trim()).getScheme();
-        safe = scheme != null && SAFE_LINK_SCHEMES.contains(scheme.toLowerCase(Locale.ROOT));
-      } catch (IllegalArgumentException ignored) {
-        safe = false;
-      }
-    }
-    return safe;
+    return !nullOrEmpty(url) && SAFE_LINK_SCHEME.matcher(url.trim()).matches();
   }
 
   private static void addLines(String text, Element target) {
