@@ -619,6 +619,7 @@
       ],
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/security/**",
+        "specs/tla/rbac/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/auth/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/scim/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/fernet/**",

@@ -22,8 +22,16 @@ import org.openmetadata.service.jdbi3.PolicyRepository;
 import org.openmetadata.service.jdbi3.RoleRepository;
 import org.openmetadata.service.jdbi3.TeamRepository;
 import org.openmetadata.service.jdbi3.UserRepository;
-import org.openmetadata.service.security.policyevaluator.PermissionDebugInfo.*;
-import org.openmetadata.service.security.policyevaluator.PermissionEvaluationDebugInfo.*;
+import org.openmetadata.service.security.policyevaluator.PermissionDebugInfo.DirectRolePermission;
+import org.openmetadata.service.security.policyevaluator.PermissionDebugInfo.InheritedPermission;
+import org.openmetadata.service.security.policyevaluator.PermissionDebugInfo.PermissionSummary;
+import org.openmetadata.service.security.policyevaluator.PermissionDebugInfo.PolicyInfo;
+import org.openmetadata.service.security.policyevaluator.PermissionDebugInfo.RolePermission;
+import org.openmetadata.service.security.policyevaluator.PermissionDebugInfo.RuleInfo;
+import org.openmetadata.service.security.policyevaluator.PermissionDebugInfo.TeamPermission;
+import org.openmetadata.service.security.policyevaluator.PermissionEvaluationDebugInfo.ConditionEvaluation;
+import org.openmetadata.service.security.policyevaluator.PermissionEvaluationDebugInfo.EvaluationSummary;
+import org.openmetadata.service.security.policyevaluator.PermissionEvaluationDebugInfo.PolicyEvaluationStep;
 import org.springframework.expression.Expression;
 import org.springframework.expression.spel.support.SimpleEvaluationContext;
 
@@ -315,153 +323,108 @@ public class PermissionDebugService {
 
   public PermissionEvaluationDebugInfo debugPermissionEvaluation(
       String userName, String resourceType, String resourceIdOrFqn, MetadataOperation operation) {
-    long startTime = System.currentTimeMillis();
+    final long startTime = System.currentTimeMillis();
+    final User user = userRepository.getByName(null, userName, userRepository.getFields("*"));
+    final SubjectContext subject = new SubjectContext(user, null);
+    final PermissionEvaluationDebugInfo result = new PermissionEvaluationDebugInfo();
+    result.setUser(user.getEntityReference());
+    result.setResource(resourceType);
+    result.setResourceId(resourceIdOrFqn);
+    result.setOperation(operation);
 
-    User user = userRepository.getByName(null, userName, userRepository.getFields("*"));
-
-    PermissionEvaluationDebugInfo debugInfo = new PermissionEvaluationDebugInfo();
-    debugInfo.setUser(user.getEntityReference());
-    debugInfo.setResource(resourceType);
-    debugInfo.setResourceId(resourceIdOrFqn);
-    debugInfo.setOperation(operation);
-
-    // Get the resource if resourceIdOrFqn is provided
-    EntityInterface<?> resource = null;
-    if (resourceIdOrFqn != null) {
-      try {
-        EntityRepository<?> repository = Entity.getEntityRepository(resourceType);
-        // Try to parse as UUID first
-        try {
-          UUID resourceId = UUID.fromString(resourceIdOrFqn);
-          resource = repository.get(null, resourceId, repository.getFields("*"));
-        } catch (IllegalArgumentException e) {
-          // Not a UUID, try as FQN
-          resource = repository.getByName(null, resourceIdOrFqn, repository.getFields("*"));
-        }
-      } catch (Exception e) {
-        LOG.warn(
-            "Failed to fetch resource {} with id/fqn {}: {}",
-            resourceType,
-            resourceIdOrFqn,
-            e.getMessage());
-      }
+    boolean reviewer = false;
+    if (!subject.isAdmin()) {
+      final ResourceContext<?> resource = resolveResource(resourceType, resourceIdOrFqn);
+      reviewer = subject.isAssignedReviewer(resource);
+      traceRules(subject, resource, result);
     }
-
-    // Create evaluation contexts
-    SubjectContext subjectContext = new SubjectContext(user, null);
-    ResourceContext resourceContext =
-        resource != null
-            ? new ResourceContext(resourceType, resource, Entity.getEntityRepository(resourceType))
-            : new ResourceContext(resourceType);
-    OperationContext operationContext = new OperationContext(resourceType, operation);
-
-    // Track evaluation steps
-    List<PolicyEvaluationStep> evaluationSteps = new ArrayList<>();
-    int stepNumber = 1;
-
-    // Evaluate policies with tracking
-    boolean finalDecision =
-        evaluatePoliciesWithTracking(
-            subjectContext,
-            resourceContext,
-            operationContext,
-            operation,
-            evaluationSteps,
-            stepNumber);
-
-    debugInfo.setAllowed(finalDecision);
-    debugInfo.setFinalDecision(finalDecision ? "ALLOWED" : "DENIED");
-    debugInfo.setEvaluationSteps(evaluationSteps);
-
-    // Generate summary
-    EvaluationSummary summary = new EvaluationSummary();
-    summary.setTotalPoliciesEvaluated(
-        (int) evaluationSteps.stream().map(s -> s.getPolicy().getName()).distinct().count());
-    summary.setTotalRulesEvaluated(evaluationSteps.size());
-    summary.setMatchingRules(
-        (int) evaluationSteps.stream().filter(PolicyEvaluationStep::isMatched).count());
-    summary.setDenyRules(
-        (int)
-            evaluationSteps.stream()
-                .filter(s -> s.isMatched() && isDenyEffect(s.getEffect()))
-                .count());
-    summary.setAllowRules(
-        (int)
-            evaluationSteps.stream()
-                .filter(s -> s.isMatched() && isAllowEffect(s.getEffect()))
-                .count());
-
-    if (!finalDecision) {
-      if (summary.getDenyRules() > 0) {
-        summary.getReasonsForDecision().add("Denied by explicit DENY rule(s)");
-      } else {
-        summary.getReasonsForDecision().add("No matching ALLOW rules found");
-      }
-    } else {
-      summary.getReasonsForDecision().add("Allowed by matching ALLOW rule(s)");
-    }
-
-    summary.setEvaluationTimeMs(System.currentTimeMillis() - startTime);
-    debugInfo.setSummary(summary);
-
-    return debugInfo;
+    summarizeEvaluation(result, subject.isAdmin(), reviewer, startTime);
+    return result;
   }
 
-  private boolean evaluatePoliciesWithTracking(
-      SubjectContext subjectContext,
-      ResourceContext resourceContext,
-      OperationContext operationContext,
-      MetadataOperation operation,
-      List<PolicyEvaluationStep> evaluationSteps,
-      int startStepNumber) {
+  private ResourceContext<?> resolveResource(String resourceType, String identifier) {
+    final ResourceContext<?> context;
+    if (identifier == null || identifier.isBlank()) {
+      context = new ResourceContext<>(resourceType);
+    } else {
+      context = resolveAsset(resourceType, identifier, Entity.getEntityRepository(resourceType));
+    }
+    return context;
+  }
 
-    int stepNumber = startStepNumber;
+  private <T extends EntityInterface<?>> ResourceContext<T> resolveAsset(
+      String resourceType, String identifier, EntityRepository<T> repository) {
+    UUID id = null;
+    try {
+      id = UUID.fromString(identifier);
+    } catch (IllegalArgumentException invalidUuid) {
+      LOG.debug("Resolving {} by fully qualified name", resourceType);
+    }
+    final T asset =
+        id == null
+            ? repository.getByName(null, identifier, repository.getFields("*"))
+            : repository.get(null, id, repository.getFields("*"));
+    return new ResourceContext<>(resourceType, asset, repository);
+  }
 
-    // Get all policies for the user, including owner-team deny-rules-only contexts for the
-    // resource's owners — mirroring PolicyEvaluator so the debug tool reports exactly what
-    // enforcement evaluates (ADR:2026-11-03-an-owning-teams-allow-rules-stay-with-its-members).
-    Iterator<SubjectContext.PolicyContext> policyIterator =
-        subjectContext.getPolicies(resourceContext.getOwners());
-
-    boolean hasDenyMatch = false;
-    boolean hasAllowMatch = false;
-
-    while (policyIterator.hasNext()) {
-      SubjectContext.PolicyContext policyContext = policyIterator.next();
-      List<CompiledRule> rules = policyContext.getRules();
-
-      for (CompiledRule compiledRule : rules) {
-        // For permission debugging, we're checking a single specific operation
-        List<MetadataOperation> operations = operationContext.getOperations(resourceContext);
-
-        // If operations is null or empty, use the single operation from operationContext
-        if (operations == null || operations.isEmpty()) {
-          operations = List.of(operation);
-        }
-
-        for (MetadataOperation op : operations) {
-          PolicyEvaluationStep step =
-              createEvaluationStep(
-                  stepNumber++, policyContext, compiledRule, subjectContext, resourceContext, op);
-          evaluationSteps.add(step);
-
-          if (step.isMatched()) {
-            if (compiledRule.getEffect() == Rule.Effect.DENY) {
-              hasDenyMatch = true;
-            } else if (compiledRule.getEffect() == Rule.Effect.ALLOW) {
-              hasAllowMatch = true;
-            }
-          }
-        }
+  private void traceRules(
+      SubjectContext subject, ResourceContext<?> resource, PermissionEvaluationDebugInfo result) {
+    final List<PolicyEvaluationStep> steps = result.getEvaluationSteps();
+    // SubjectContext includes only denies from owning teams outside the subject's memberships.
+    final Iterator<SubjectContext.PolicyContext> policies =
+        subject.getPolicies(resource.getOwners());
+    while (policies.hasNext()) {
+      final SubjectContext.PolicyContext policy = policies.next();
+      for (CompiledRule rule : policy.getRules()) {
+        steps.add(
+            createEvaluationStep(
+                steps.size() + 1, policy, rule, subject, resource, result.getOperation()));
       }
     }
+  }
 
-    // Deny takes precedence
-    if (hasDenyMatch) {
-      return false;
+  private void summarizeEvaluation(
+      PermissionEvaluationDebugInfo result, boolean admin, boolean reviewer, long startTime) {
+    final EvaluationSummary summary = summarizeRules(result.getEvaluationSteps());
+    final boolean allowed =
+        admin || (summary.getDenyRules() == 0 && (reviewer || summary.getAllowRules() > 0));
+    result.setAllowed(allowed);
+    result.setFinalDecision(allowed ? "ALLOWED" : "DENIED");
+    summary.getReasonsForDecision().add(decisionReason(admin, reviewer, summary));
+    summary.setEvaluationTimeMs(System.currentTimeMillis() - startTime);
+    result.setSummary(summary);
+  }
+
+  private EvaluationSummary summarizeRules(List<PolicyEvaluationStep> steps) {
+    final EvaluationSummary summary = new EvaluationSummary();
+    final List<PolicyEvaluationStep> matches =
+        steps.stream().filter(PolicyEvaluationStep::isMatched).toList();
+    summary.setTotalPoliciesEvaluated(
+        (int) steps.stream().map(s -> s.getPolicy().getName()).distinct().count());
+    summary.setTotalRulesEvaluated(steps.size());
+    summary.setMatchingRules(matches.size());
+    summary.setAppliedPolicies(
+        matches.stream().map(s -> s.getPolicy().getName()).distinct().toList());
+    summary.setDenyRules((int) matches.stream().filter(s -> isDenyEffect(s.getEffect())).count());
+    summary.setAllowRules((int) matches.stream().filter(s -> isAllowEffect(s.getEffect())).count());
+    return summary;
+  }
+
+  private String decisionReason(boolean admin, boolean reviewer, EvaluationSummary summary) {
+    final String reason;
+    if (admin) {
+      reason = "Admins skip every policy";
+    } else if (summary.getDenyRules() > 0) {
+      reason = "Denied by explicit DENY rule(s)";
+    } else if (reviewer) {
+      reason = "Reviewer of this asset";
+    } else {
+      reason =
+          summary.getAllowRules() > 0
+              ? "Allowed by matching ALLOW rule(s)"
+              : "No matching ALLOW rules found";
     }
-
-    return hasAllowMatch;
+    return reason;
   }
 
   private PolicyEvaluationStep createEvaluationStep(
@@ -469,7 +432,7 @@ public class PermissionDebugService {
       SubjectContext.PolicyContext policyContext,
       CompiledRule rule,
       SubjectContext subjectContext,
-      ResourceContext resourceContext,
+      ResourceContext<?> resourceContext,
       MetadataOperation operation) {
 
     PolicyEvaluationStep step = new PolicyEvaluationStep();

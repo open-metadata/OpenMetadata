@@ -27,6 +27,7 @@ import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.SecurityContext;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -331,6 +332,7 @@ public class PermissionsResource {
                 @Content(
                     mediaType = "application/json",
                     schema = @Schema(implementation = PermissionEvaluationDebugInfo.class))),
+        @ApiResponse(responseCode = "400", description = "Unknown resource or operation"),
         @ApiResponse(responseCode = "403", description = "Forbidden - Admin access required")
       })
   public PermissionEvaluationDebugInfo debugPermissionEvaluation(
@@ -349,10 +351,11 @@ public class PermissionsResource {
           @QueryParam("resourceId")
           String resourceId,
       @Parameter(
-              description = "Operation to check (e.g., VIEW_ALL, EDIT_ALL, DELETE)",
+              description = "Operation to check (e.g., ViewAll or VIEW_ALL)",
+              schema = @Schema(implementation = MetadataOperation.class),
               required = true)
           @QueryParam("operation")
-          MetadataOperation operation) {
+          String operation) {
 
     String currentUser = securityContext.getUserPrincipal().getName();
 
@@ -362,6 +365,16 @@ public class PermissionsResource {
       authorizer.authorizeAdmin(securityContext);
     }
 
-    return debugService.debugPermissionEvaluation(userName, resourceType, resourceId, operation);
+    final String resource = ResourceRegistry.getResourceDescriptor(resourceType).getName();
+    return debugService.debugPermissionEvaluation(
+        userName, resource, resourceId, parseOperation(operation));
+  }
+
+  private static MetadataOperation parseOperation(String operation) {
+    // The picker sends the schema value, while existing REST clients use the Java enum name.
+    return Arrays.stream(MetadataOperation.values())
+        .filter(op -> op.value().equals(operation) || op.name().equals(operation))
+        .findFirst()
+        .orElseThrow(() -> new IllegalArgumentException("Unknown operation: " + operation));
   }
 }
