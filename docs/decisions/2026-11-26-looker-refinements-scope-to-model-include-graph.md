@@ -47,7 +47,11 @@ A view's own model also decides what it reads and which parents it extends:
   intermediate views, is read from that model's view definitions in the LookML project, not from the
   views parsed so far, which are keyed by bare view name and hold whichever model came last. Only a
   reference the project cannot resolve (e.g. a view of an imported project not in
-  `additionalRepositories`) still waits for that view to be parsed.
+  `additionalRepositories`) still waits for that view to be parsed. A view the project defines but
+  has nothing to read for (it loops back to a view being expanded, or its own references can't be
+  resolved) is never read from the views parsed so far either. A view waiting on a reference is
+  retried once per model it is used in, with the SQL, project, model and explore of that use, so no
+  model's view is built from another's.
 - The `extends` parents of an `extends`-only parent are emitted for the model as well, so a chain
   `child -> middle -> orders` creates every view that model needs when only another model explores
   `orders`.
