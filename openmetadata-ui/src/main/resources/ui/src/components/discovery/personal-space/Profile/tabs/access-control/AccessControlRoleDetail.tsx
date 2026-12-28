@@ -13,22 +13,20 @@
 import type { SettingsNavigateOptions } from '../../../../../../utils/SettingsHistory.utils';
 
 import {
-  Autocomplete,
   Box,
   Button,
   ButtonUtility,
   Card,
   ConfirmPopover,
+  Dropdown,
   Input,
-  SelectItemType,
   Table,
-  TableCard,
   Tabs,
   Typography,
 } from '@openmetadata/ui-core-components';
 import {
   Edit01 as Edit,
-  Policy as PolicyIcon,
+  Plus,
   Teams,
   Trash01 as Delete,
   User01,
@@ -44,8 +42,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { useFilter } from 'react-aria';
-import type { Key } from 'react-aria-components';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { NO_PERMISSION_FOR_ACTION } from '../../../../../../constants/HelperTextUtil';
 import { usePermissionProvider } from '../../../../../../context/PermissionProvider/PermissionProvider';
@@ -81,11 +78,11 @@ import RichTextEditorPreviewerV1 from '../../../../../common/RichTextEditor/Rich
 import { profileHash } from '../members/profileHash.utils';
 import type { AccessControlView } from './AccessControl.types';
 import { getCountLabel } from './AccessControl.utils';
-import { loadPolicies } from './AccessList.utils';
+import AccessControlAddPolicyForm from './AccessControlAddPolicyForm';
 import { RoleAccess } from './RoleAccess';
 import { RoleAssignment } from './RoleAssignment';
 
-type RoleTab = 'policies' | 'matrix' | 'rules' | 'members';
+type RoleTab = 'matrix' | 'rules' | 'members';
 type DetailColumnId = 'name' | 'description' | 'actions';
 type DetailColumn = { id: DetailColumnId; label: string; className?: string };
 
@@ -159,14 +156,24 @@ const renderEntityCell = (
           entity: getEntityName(item),
         })}
         onConfirm={() => onRemove(item)}>
-        <ButtonUtility
-          data-testid={`remove-${getEntityName(item)}`}
-          icon={Delete}
-          isDisabled={!canEditAll || isLoadingOnSave}
-          size="lg"
-          tooltip={translate('label.remove')}
-          tooltipPlacement="left"
-        />
+        {item.type === EntityType.POLICY ? (
+          <Button
+            color="secondary"
+            data-testid={`remove-${getEntityName(item)}`}
+            isDisabled={!canEditAll || isLoadingOnSave}
+            size="sm">
+            {translate('label.access-remove-from-role')}
+          </Button>
+        ) : (
+          <ButtonUtility
+            data-testid={`remove-${getEntityName(item)}`}
+            icon={Delete}
+            isDisabled={!canEditAll || isLoadingOnSave}
+            size="lg"
+            tooltip={translate('label.remove')}
+            tooltipPlacement="left"
+          />
+        )}
       </ConfirmPopover>
     );
   }
@@ -393,20 +400,51 @@ const RenameHeaderInput: FC<RenameHeaderInputProps> = ({
 
 // ─── Main component ───────────────────────────────────────────────────────────
 
+function recipientsLabel(
+  role: Role,
+  t: ReturnType<typeof useTranslation>['t']
+) {
+  if (role.teams?.some((team) => team.name === 'Organization')) {
+    return t('label.everyone');
+  }
+
+  return (
+    [...(role.teams ?? []), ...(role.users ?? [])]
+      .map(getEntityName)
+      .join(', ') || t('label.access-none')
+  );
+}
 interface AccessControlRoleDetailProps {
   fqn: string;
   onNavigate: (
     view: AccessControlView,
     options?: SettingsNavigateOptions
   ) => void;
+  tabHost?: HTMLDivElement | null;
+  canAddPolicy?: boolean;
+  onDescription?: (value: string) => void;
   onRename?: (newDisplayName: string) => void;
   onSetHeaderActions?: (actions: React.ReactNode) => void;
   onSetHeaderTitleInput?: (titleInput: React.ReactNode) => void;
   onSetHeaderTitleSuffix?: (titleSuffix: React.ReactNode) => void;
 }
 
+function soleOrganization(role: Role) {
+  const organization =
+    role.teams?.length === 1 &&
+    !role.users?.length &&
+    role.teams[0].name === 'Organization'
+      ? role.teams[0]
+      : undefined;
+
+  return organization;
+}
+
 const AccessControlRoleDetail: React.FC<AccessControlRoleDetailProps> = ({
   fqn,
+  tabHost,
+  canAddPolicy,
+  onDescription,
   onNavigate,
   onRename,
   onSetHeaderActions,
@@ -416,12 +454,13 @@ const AccessControlRoleDetail: React.FC<AccessControlRoleDetailProps> = ({
   const { t } = useTranslation();
   const { isAdminUser } = useAuth();
   const { getEntityPermissionByFqn } = usePermissionProvider();
-  const { contains } = useFilter({ sensitivity: 'base' });
   const { goTo } = useSettingsHash();
 
   const [role, setRole] = useState<Role>();
   const [isLoading, setIsLoading] = useState(true);
   const [isLoadingOnSave, setIsLoadingOnSave] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [ruleCount, setRuleCount] = useState<number>();
   const [activeTab, setActiveTab] = useState<RoleTab>('matrix');
   const [rolePermission, setRolePermission] =
     useState<OperationPermission | null>(null);
@@ -434,12 +473,6 @@ const AccessControlRoleDetail: React.FC<AccessControlRoleDetailProps> = ({
   const [isRenameOpen, setIsRenameOpen] = useState(false);
   const [renameValue, setRenameValue] = useState('');
   const [isSavingRename, setIsSavingRename] = useState(false);
-
-  // Add policy state
-  const [isAddingPolicy, setIsAddingPolicy] = useState(false);
-  const [availablePolicies, setAvailablePolicies] = useState<Policy[]>([]);
-  const [selectedNewPolicies, setSelectedNewPolicies] = useState<string[]>([]);
-  const [isLoadingPolicies, setIsLoadingPolicies] = useState(false);
 
   const columns = useMemo<DetailColumn[]>(
     () => [
@@ -475,6 +508,62 @@ const AccessControlRoleDetail: React.FC<AccessControlRoleDetailProps> = ({
     rolePermission ?? DEFAULT_ENTITY_PERMISSION
   );
 
+  useEffect(() => {
+    onDescription?.(role?.description ?? '');
+  }, [role?.description, onDescription]);
+  const renderRuleMenu = useCallback(
+    (role: Role) => (
+      <>
+        {' '}
+        {!isRenameOpen &&
+          !creating &&
+          Boolean(role.policies?.length || (canAddPolicy && canEditAll)) && (
+            <Dropdown.Root>
+              <Button data-testid="role-add-rule" iconLeading={Plus} size="xs">
+                {t('label.ontology-add-rule')}
+              </Button>
+              <Dropdown.Popover className="tw:w-80" placement="bottom end">
+                <Dropdown.Menu
+                  aria-label={t('label.access-which')}
+                  selectionMode="none">
+                  <Dropdown.Section>
+                    <Dropdown.SectionHeader className="tw:px-2.5 tw:py-1.5 tw:text-tertiary tw:text-xs">
+                      {t('label.access-which')}
+                    </Dropdown.SectionHeader>
+                    {(role.policies ?? []).map((item) => (
+                      <Dropdown.Item
+                        id={item.id}
+                        key={item.id}
+                        textValue={getEntityName(item)}
+                        onAction={() =>
+                          onNavigate({
+                            type: 'policies-rule',
+                            fqn: item.fullyQualifiedName ?? item.name ?? '',
+                            name: getEntityName(item),
+                          })
+                        }>
+                        {getEntityName(item)}
+                      </Dropdown.Item>
+                    ))}
+                    {canAddPolicy && canEditAll ? (
+                      <Dropdown.Item
+                        id="new-policy"
+                        textValue={t('label.add-entity', {
+                          entity: t('label.policy'),
+                        })}
+                        onAction={() => setCreating(true)}>
+                        {t('label.add-entity', { entity: t('label.policy') })}
+                      </Dropdown.Item>
+                    ) : null}
+                  </Dropdown.Section>
+                </Dropdown.Menu>
+              </Dropdown.Popover>
+            </Dropdown.Root>
+          )}
+      </>
+    ),
+    [canAddPolicy, canEditAll, creating, isRenameOpen, onNavigate, t]
+  );
   const handleSaveRename = useCallback(async () => {
     if (!role || !renameValue.trim()) {
       return;
@@ -524,7 +613,7 @@ const AccessControlRoleDetail: React.FC<AccessControlRoleDetailProps> = ({
     ) : undefined;
 
     const titleSuffixNode: React.ReactNode = isRenameOpen ? undefined : (
-      <Box align="center" direction="row" gap={1}>
+      <Box align="center" className="tw:h-7" direction="row" gap={1}>
         <ButtonUtility
           data-testid="rename-role-btn"
           icon={Edit}
@@ -570,10 +659,16 @@ const AccessControlRoleDetail: React.FC<AccessControlRoleDetailProps> = ({
     );
 
     onSetHeaderTitleSuffix?.(titleSuffixNode);
-    onSetHeaderActions?.(deleteButtonNode);
+    onSetHeaderActions?.(
+      <>
+        {deleteButtonNode}
+        {renderRuleMenu(role)}
+      </>
+    );
     onSetHeaderTitleInput?.(titleInputNode);
   }, [
     role,
+    renderRuleMenu,
     canEditAll,
     canDelete,
     isRenameOpen,
@@ -618,9 +713,7 @@ const AccessControlRoleDetail: React.FC<AccessControlRoleDetailProps> = ({
 
       const updatedRole = {
         ...role,
-        policies: (role.policies ?? []).filter(
-          (p) => p.fullyQualifiedName !== policyRef.fullyQualifiedName
-        ),
+        policies: (role.policies ?? []).filter((p) => p.id !== policyRef.id),
       };
 
       setIsLoadingOnSave(true);
@@ -729,203 +822,38 @@ const AccessControlRoleDetail: React.FC<AccessControlRoleDetailProps> = ({
     [role, t]
   );
 
-  const handleStartAddPolicy = useCallback(async () => {
-    setIsAddingPolicy(true);
-    setIsLoadingPolicies(true);
-    try {
-      const data = await loadPolicies();
-      const existingFqns = new Set(
-        (role?.policies ?? []).map((p) => p.fullyQualifiedName)
+  const handleAddPolicies = useCallback(
+    async (policies: Policy[]) => {
+      if (!role || !policies.length) {
+        return;
+      }
+      const newRefs = policies.map(
+        ({ id, name, displayName, fullyQualifiedName }) => ({
+          id,
+          type: EntityType.POLICY,
+          name,
+          displayName,
+          fullyQualifiedName,
+        })
       );
-      const available = data.filter(
-        (p) => !existingFqns.has(p.fullyQualifiedName)
-      );
-      setAvailablePolicies(available);
-    } catch (error) {
-      showErrorToast(error as AxiosError);
-    } finally {
-      setIsLoadingPolicies(false);
-    }
-  }, [role]);
-
-  const handleConfirmAddPolicies = useCallback(async () => {
-    if (!role || selectedNewPolicies.length === 0) {
-      return;
-    }
-
-    const newPolicyRefs = selectedNewPolicies
-      .map((selectedFqn) => {
-        const p = availablePolicies.find(
-          (ap) =>
-            ap.fullyQualifiedName === selectedFqn || ap.name === selectedFqn
+      const updatedRole = {
+        ...role,
+        policies: [...(role.policies ?? []), ...newRefs],
+      };
+      setIsLoadingOnSave(true);
+      try {
+        await patchRole(compare(role, updatedRole), role.id);
+        setRole(updatedRole);
+        showSuccessToast(
+          t('server.entity-updated-success', { entity: t('label.role') })
         );
-
-        return p
-          ? ({
-              id: p.id,
-              type: 'policy',
-              fullyQualifiedName: p.fullyQualifiedName,
-              name: p.name,
-            } as EntityReference)
-          : null;
-      })
-      .filter(Boolean) as EntityReference[];
-
-    const updatedRole = {
-      ...role,
-      policies: [...(role.policies ?? []), ...newPolicyRefs],
-    };
-
-    setIsLoadingOnSave(true);
-    try {
-      await patchRole(compare(role, updatedRole), role.id);
-      setRole(updatedRole);
-      setIsAddingPolicy(false);
-      setSelectedNewPolicies([]);
-      showSuccessToast(
-        t('server.entity-updated-success', { entity: t('label.role') })
-      );
-    } catch (error) {
-      showErrorToast(error as AxiosError);
-    } finally {
-      setIsLoadingOnSave(false);
-    }
-  }, [role, selectedNewPolicies, availablePolicies, t]);
-
-  const policyItems = useMemo<SelectItemType[]>(
-    () =>
-      availablePolicies.map((p) => ({
-        id: p.fullyQualifiedName ?? p.name,
-        label: p.displayName || p.name,
-      })),
-    [availablePolicies]
-  );
-
-  const selectedPolicyItems = useMemo<SelectItemType[]>(
-    () =>
-      selectedNewPolicies.map((selectedFqn) => {
-        const match = availablePolicies.find(
-          (p) => p.fullyQualifiedName === selectedFqn || p.name === selectedFqn
-        );
-
-        return {
-          id: selectedFqn,
-          label: match?.displayName || match?.name || selectedFqn,
-        };
-      }),
-    [selectedNewPolicies, availablePolicies]
-  );
-
-  const handlePolicyItemInserted = useCallback((key: Key) => {
-    setSelectedNewPolicies((prev) => [...prev, String(key)]);
-  }, []);
-
-  const handlePolicyItemCleared = useCallback((key: Key) => {
-    setSelectedNewPolicies((prev) => prev.filter((id) => id !== String(key)));
-  }, []);
-
-  const renderPoliciesTab = useCallback(
-    () => (
-      <Box className="tw:w-full" direction="col">
-        {isAddingPolicy && (
-          <Card className="tw:m-4">
-            <Card.Content>
-              <Box direction="col" gap={4}>
-                <Typography
-                  className="tw:text-primary"
-                  size="text-sm"
-                  weight="semibold">
-                  {t('label.add-entity', { entity: t('label.policy') })}
-                </Typography>
-                {isLoadingPolicies ? (
-                  <Loader />
-                ) : (
-                  <Autocomplete
-                    aria-label={t('label.add-entity', {
-                      entity: t('label.policy'),
-                    })}
-                    data-testid="add-policy-select"
-                    filterOption={(item, filterText) =>
-                      contains(item.label || '', filterText) ||
-                      contains(String(item.id), filterText)
-                    }
-                    items={policyItems}
-                    placeholder={t('label.select-a-policy')}
-                    selectedItems={selectedPolicyItems}
-                    onItemCleared={handlePolicyItemCleared}
-                    onItemInserted={handlePolicyItemInserted}>
-                    {(item) => (
-                      <Autocomplete.Item id={item.id} key={item.id}>
-                        {item.label}
-                      </Autocomplete.Item>
-                    )}
-                  </Autocomplete>
-                )}
-                <Box direction="row" gap={3} justify="end">
-                  <Button
-                    color="tertiary"
-                    size="sm"
-                    onPress={() => {
-                      setIsAddingPolicy(false);
-                      setSelectedNewPolicies([]);
-                    }}>
-                    {t('label.cancel')}
-                  </Button>
-                  <Button
-                    color="primary"
-                    isDisabled={selectedNewPolicies.length === 0}
-                    isLoading={isLoadingOnSave}
-                    size="sm"
-                    onPress={handleConfirmAddPolicies}>
-                    {t('label.save')}
-                  </Button>
-                </Box>
-              </Box>
-            </Card.Content>
-          </Card>
-        )}
-
-        <EntityTable
-          ariaLabel={t('label.policy-plural')}
-          canEditAll={canEditAll}
-          columns={columns}
-          emptyIcon={<PolicyIcon />}
-          emptyTitle={t('label.no-entity-found', {
-            entity: t('label.policy-plural'),
-          })}
-          isLoadingOnSave={isLoadingOnSave}
-          items={role?.policies}
-          parentName={getEntityName(role)}
-          showRemove={canEditAll}
-          onNavigateToDetail={(item) =>
-            onNavigate({
-              type: 'policies-detail',
-              fqn: item.fullyQualifiedName ?? item.name ?? '',
-              name: getEntityName(item),
-            })
-          }
-          onRemove={handleRemovePolicy}
-        />
-      </Box>
-    ),
-    [
-      canEditAll,
-      columns,
-      contains,
-      handleConfirmAddPolicies,
-      handlePolicyItemCleared,
-      handleRemovePolicy,
-      handlePolicyItemInserted,
-      isAddingPolicy,
-      isLoadingOnSave,
-      isLoadingPolicies,
-      onNavigate,
-      policyItems,
-      role,
-      selectedNewPolicies,
-      selectedPolicyItems,
-      t,
-    ]
+      } catch (error) {
+        showErrorToast(error as AxiosError);
+      } finally {
+        setIsLoadingOnSave(false);
+      }
+    },
+    [role, t]
   );
 
   const renderTeamsTab = useCallback(
@@ -982,77 +910,175 @@ const AccessControlRoleDetail: React.FC<AccessControlRoleDetailProps> = ({
     return null;
   }
 
-  const tabRenderers: Record<RoleTab, React.ReactNode> = {
-    policies: renderPoliciesTab(),
-    matrix: <RoleAccess matrix role={role} />,
-    rules: <RoleAccess matrix={false} role={role} />,
-    members: (
-      <Box direction="col" gap={3}>
+  if (creating) {
+    return (
+      <AccessControlAddPolicyForm
+        onCreated={async (policy) => {
+          setCreating(false);
+          try {
+            await patchRole(
+              compare(role, {
+                ...role,
+                policies: [
+                  ...(role.policies ?? []),
+                  { id: policy.id, type: EntityType.POLICY },
+                ],
+              }),
+              role.id
+            );
+            await fetchRole();
+            setActiveTab('rules');
+          } catch (err) {
+            showErrorToast(err as AxiosError);
+            setActiveTab('rules');
+          }
+        }}
+        onNavigate={() => setCreating(false)}
+      />
+    );
+  }
+  const given = recipientsLabel(role, t);
+  const audience = (
+    <Typography
+      className="tw:min-w-0 tw:break-words tw:text-secondary"
+      size="text-sm">
+      {t('label.access-given')} {given}
+    </Typography>
+  );
+  const organization = soleOrganization(role);
+  const showDescription = isEditingDesc || activeTab === 'matrix';
+  const renderRecipients = () => (
+    <Box direction="col" gap={2}>
+      <Box align="center" gap={3} justify="between" wrap="wrap">
+        {audience}
         {isAdminUser && <RoleAssignment role={role} onAssigned={fetchRole} />}
-        <Typography className="tw:px-4" size="text-sm" weight="semibold">
-          {getCountLabel(t('label.team-plural'), role.teams)}
-        </Typography>
-        {renderTeamsTab()}
-        <Typography className="tw:px-4" size="text-sm" weight="semibold">
-          {getCountLabel(t('label.user-plural'), role.users)}
-        </Typography>
-        {renderUsersTab()}
       </Box>
+      {organization ? (
+        <Card variant="muted">
+          <Box align="center" className="tw:px-4 tw:py-2" gap={3} wrap="wrap">
+            <Typography className="tw:flex-1" size="text-sm" weight="medium">
+              {t('label.everyone')}
+            </Typography>
+            <Typography className="tw:text-tertiary" size="text-sm">
+              {t('label.default-role')} ·{' '}
+            </Typography>
+            <Button
+              color="link-gray"
+              size="sm"
+              onPress={() =>
+                goTo(
+                  profileHash.team(
+                    organization.fullyQualifiedName ?? 'Organization'
+                  )
+                )
+              }>
+              {getEntityName(organization)}
+            </Button>
+            {renderEntityCell(
+              organization,
+              'actions',
+              Boolean(isAdminUser),
+              Boolean(isAdminUser),
+              isLoadingOnSave,
+              handleRemoveTeam,
+              { parentName: getEntityName(role) }
+            )}
+          </Box>
+        </Card>
+      ) : (
+        <>
+          <Typography className="tw:px-4" size="text-sm" weight="semibold">
+            {getCountLabel(t('label.team-plural'), role.teams)}
+          </Typography>
+          {renderTeamsTab()}
+          <Typography className="tw:px-4" size="text-sm" weight="semibold">
+            {getCountLabel(t('label.user-plural'), role.users)}
+          </Typography>
+          {renderUsersTab()}
+        </>
+      )}
+    </Box>
+  );
+  const policyActions = () =>
+    canEditAll
+      ? {
+          onAdd: handleAddPolicies,
+          onCreate: canAddPolicy ? () => setCreating(true) : undefined,
+        }
+      : {};
+  const tabRenderers: Record<RoleTab, React.ReactNode> = {
+    matrix: (
+      <RoleAccess
+        matrix
+        role={role}
+        onCount={setRuleCount}
+        onNavigate={onNavigate}
+      />
     ),
+    rules: (
+      <RoleAccess
+        matrix={false}
+        renderRemove={(item) =>
+          renderEntityCell(
+            item,
+            'actions',
+            canEditAll,
+            canEditAll,
+            isLoadingOnSave,
+            handleRemovePolicy,
+            { parentName: getEntityName(role) }
+          )
+        }
+        role={role}
+        saving={isLoadingOnSave}
+        {...policyActions()}
+        onCount={setRuleCount}
+        onNavigate={onNavigate}
+      />
+    ),
+    members: renderRecipients(),
   };
+
+  const tabs = (
+    <Tabs
+      selectedKey={activeTab}
+      onSelectionChange={(k) => setActiveTab(k as RoleTab)}>
+      {/* -mb-px lays the tab underline over the row border so the divider
+              also runs under the actions. */}
+      <div className="tw:flex tw:items-center tw:justify-between tw:gap-4 tw:pr-4">
+        <Tabs.List className="tw:-mb-px" size="sm" type="underline">
+          <Tabs.Item id="matrix">{t('label.access-allows')}</Tabs.Item>
+          <Tabs.Item badge={ruleCount} id="rules">
+            {t('label.rule-plural')}
+          </Tabs.Item>
+          <Tabs.Item id="members">{t('label.access-who')}</Tabs.Item>
+        </Tabs.List>
+      </div>
+    </Tabs>
+  );
 
   return (
     <Box
-      className="tw:px-8 tw:pb-8"
+      className="tw:px-8 tw:pb-8 tw:pt-px"
       data-testid="role-detail-container"
       direction="col"
       gap={4}>
-      <InlineDescriptionEditor
-        canEdit={canEditAll}
-        description={role.description}
-        editorRef={descEditorRef}
-        isEditing={isEditingDesc}
-        isSaving={isSavingDesc}
-        t={t}
-        onCancel={() => setIsEditingDesc(false)}
-        onSave={handleSaveDescription}
-        onStartEdit={() => setIsEditingDesc(true)}
-      />
-
-      <TableCard.Root
-        className="tw:rounded-xl tw:shadow-none"
-        size="compact"
-        variant="muted">
-        <Tabs
-          selectedKey={activeTab}
-          onSelectionChange={(k) => setActiveTab(k as RoleTab)}>
-          {/* -mb-px lays the tab underline over the row border so the divider
-              also runs under the actions. */}
-          <div className="tw:flex tw:items-center tw:justify-between tw:gap-4 tw:border-b tw:border-secondary tw:pr-4">
-            <Tabs.List
-              className="tw:-mb-px tw:px-4 tw:pt-3"
-              size="sm"
-              type="underline">
-              <Tabs.Item id="matrix">{t('label.access-allows')}</Tabs.Item>
-              <Tabs.Item id="rules">{t('label.rule-plural')}</Tabs.Item>
-              <Tabs.Item id="members">{t('label.access-who')}</Tabs.Item>
-              <Tabs.Item id="policies">
-                {getCountLabel(t('label.policy-plural'), role.policies)}
-              </Tabs.Item>
-            </Tabs.List>
-            {activeTab === 'policies' && canEditAll && !isAddingPolicy && (
-              <Button
-                color="primary"
-                data-testid="add-policy"
-                size="xs"
-                onPress={handleStartAddPolicy}>
-                {t('label.add-entity', { entity: t('label.policy') })}
-              </Button>
-            )}
-          </div>
-        </Tabs>
-        {tabRenderers[activeTab]}
-      </TableCard.Root>
+      {tabHost ? createPortal(tabs, tabHost) : tabs}
+      {activeTab !== 'members' && audience}
+      {tabRenderers[activeTab]}
+      {showDescription && (
+        <InlineDescriptionEditor
+          canEdit={canEditAll}
+          description={role.description}
+          editorRef={descEditorRef}
+          isEditing={isEditingDesc}
+          isSaving={isSavingDesc}
+          t={t}
+          onCancel={() => setIsEditingDesc(false)}
+          onSave={handleSaveDescription}
+          onStartEdit={() => setIsEditingDesc(true)}
+        />
+      )}
     </Box>
   );
 };

@@ -15,73 +15,129 @@ import {
   Box,
   Button,
   Card,
+  Dropdown,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { AxiosError } from 'axios';
-import { useEffect, useState } from 'react';
+
+import { ChevronDown } from '@openmetadata/ui-core-components/icons';
+import { groupBy } from 'lodash';
 import { useTranslation } from 'react-i18next';
+import { Policy } from '../../../../../../generated/entity/policies/policy';
 import { getEntityName } from '../../../../../../utils/EntityNameUtils';
-import { showErrorToast } from '../../../../../../utils/ToastUtils';
+
 import { AccessControlView } from './AccessControl.types';
-import { findings, loadPolicies, loadRoles } from './AccessList.utils';
+import { findings } from './AccessList.utils';
+
+const descriptions = {
+  'label.access-view-everything': 'message.access-finding-view',
+  'label.access-bot-anyone': 'message.access-finding-bots',
+  'label.access-certify': 'message.access-finding-certify',
+} as const;
 
 export function AccessControlFindings({
+  items,
   onNavigate,
 }: {
+  items: ReturnType<typeof findings>;
   onNavigate: (view: AccessControlView) => void;
 }) {
   const { t } = useTranslation();
-  const [items, setItems] = useState<ReturnType<typeof findings>>([]);
-  useEffect(() => {
-    const controller = new AbortController();
-    Promise.all([loadPolicies(controller.signal), loadRoles(controller.signal)])
-      .then(([policies, roles]) => {
-        if (!controller.signal.aborted) {
-          setItems(findings(policies, roles));
-        }
-      })
-      .catch((err: AxiosError) => {
-        if (!controller.signal.aborted) {
-          showErrorToast(err);
-        }
-      });
-
-    return () => controller.abort();
-  }, []);
   if (!items.length) {
     return null;
   }
 
+  const open = (policy: Policy) =>
+    onNavigate({
+      type: 'policies-detail',
+      fqn: policy.fullyQualifiedName ?? policy.name,
+      name: getEntityName(policy),
+    });
+  const groups = groupBy(items, 'key');
+  const action = t('label.access-open-policy');
+
   return (
-    <Box className="tw:px-8 tw:pb-8" direction="col">
-      <Card size="sm" variant="muted">
-        <Card.Header title={t('label.access-worth-look')} />
-        <Card.Content>
-          <Box direction="col" gap={3}>
-            {items.map(({ policy, key }) => (
-              <Box
-                align="center"
-                gap={2}
-                justify="between"
-                key={key + policy.id}
-                wrap="wrap">
-                <Typography size="text-sm">{t(key)}</Typography>
-                <Button
-                  color="link-color"
-                  size="sm"
-                  onPress={() =>
-                    onNavigate({
-                      type: 'policies-detail',
-                      fqn: policy.fullyQualifiedName ?? policy.name,
-                      name: getEntityName(policy),
-                    })
-                  }>
-                  {getEntityName(policy)}
-                </Button>
+    <Box className="tw:px-8 tw:pb-6" direction="col" gap={3}>
+      <Box direction="col">
+        <h3 className="tw:m-0 tw:flex tw:text-primary">
+          <Typography size="text-md" weight="semibold">
+            {t('label.access-worth-look')}
+          </Typography>
+        </h3>
+        <Typography color="secondary" size="text-sm">
+          {t('message.access-findings')}
+        </Typography>
+      </Box>
+      <Card className="tw:divide-y tw:divide-secondary" variant="muted">
+        {Object.entries(descriptions).map(([key, description]) => {
+          const hits = groups[key];
+          if (!hits?.length) {
+            return null;
+          }
+          const title = t(key);
+          const label = action + ' · ' + title;
+
+          return (
+            <Box
+              align="center"
+              className="tw:px-4 tw:py-3"
+              data-testid={'finding-' + key.slice(6)}
+              gap={4}
+              key={key}
+              wrap="wrap">
+              <Box className="tw:min-w-0 tw:flex-1 tw:basis-72" direction="col">
+                <Typography size="text-sm" weight="semibold">
+                  {title}
+                </Typography>
+                <Box align="center" className="tw:gap-x-3" wrap="wrap">
+                  <Typography color="secondary" size="text-sm">
+                    {t(description)}
+                  </Typography>
+                  {hits.map(({ policy }) => (
+                    <Button
+                      color="link-color"
+                      key={policy.id}
+                      size="xs"
+                      onPress={() => open(policy)}>
+                      {getEntityName(policy)}
+                    </Button>
+                  ))}
+                </Box>
               </Box>
-            ))}
-          </Box>
-        </Card.Content>
+              {hits.length === 1 ? (
+                <Button
+                  aria-label={label}
+                  color="secondary"
+                  size="sm"
+                  onPress={() => open(hits[0].policy)}>
+                  {action}
+                </Button>
+              ) : (
+                <Dropdown.Root>
+                  <Button
+                    aria-label={label}
+                    color="secondary"
+                    iconTrailing={ChevronDown}
+                    size="sm">
+                    {action}
+                  </Button>
+                  <Dropdown.Popover className="tw:w-80" placement="bottom end">
+                    <Dropdown.Menu aria-label={title} selectionMode="none">
+                      {hits.map(({ policy }) => (
+                        <Dropdown.Item
+                          id={policy.id}
+                          key={policy.id}
+                          textValue={getEntityName(policy)}
+                          onAction={() => open(policy)}>
+                          {getEntityName(policy)}
+                        </Dropdown.Item>
+                      ))}
+                    </Dropdown.Menu>
+                  </Dropdown.Popover>
+                </Dropdown.Root>
+              )}
+            </Box>
+          );
+        })}
       </Card>
     </Box>
   );

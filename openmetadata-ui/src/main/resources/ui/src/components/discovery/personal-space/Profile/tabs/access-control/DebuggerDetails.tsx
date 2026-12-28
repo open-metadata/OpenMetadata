@@ -28,6 +28,7 @@ import {
   getTeamPermissionDebug,
 } from '../../../../../../rest/permissionAPI';
 import { DebuggerInheritance } from './DebuggerInheritance';
+import { subjectLabel } from './Debugger.utils';
 import { DebuggerMatrix } from './DebuggerMatrix';
 import { DebuggerMembers } from './DebuggerMembers';
 import type { DebuggerProps } from './DebuggerQuestion';
@@ -38,6 +39,8 @@ import { DebuggerWhatIf } from './DebuggerWhatIf';
 import { DebuggerWhoElse } from './DebuggerWhoElse';
 
 interface DebuggerDetailsProps extends DebuggerProps {
+  displayName?: string;
+  onMember?: (item: AccessPrincipal, label: string) => void;
   principal: AccessPrincipal;
   check: AccessCheck;
   resources: ResourceDescriptor[];
@@ -45,9 +48,11 @@ interface DebuggerDetailsProps extends DebuggerProps {
 
 export function DebuggerDetails({
   principal,
+  displayName = principal.name,
+  onMember,
   check,
   resources,
-  resultActions,
+  resultActions: ResultActions,
 }: DebuggerDetailsProps) {
   const { t } = useTranslation();
   const [whatIf, setWhatIf] = useState<AccessWhatIf>({});
@@ -93,14 +98,20 @@ export function DebuggerDetails({
           <DebuggerStatus query={query} />
           {result && (
             <>
-              <DebuggerVerdict result={result} resultActions={resultActions} />
+              <DebuggerVerdict
+                displayName={displayName}
+                info={debug.data}
+                result={result}
+              />
               {principal.type === Type.Team && (
-                <DebuggerMembers result={result} />
+                <DebuggerMembers result={result} onMember={onMember} />
               )}
+              {ResultActions && <ResultActions result={result} />}
             </>
           )}
         </Box>
         <DebuggerWhatIf
+          displayName={subjectLabel(principal, displayName)}
           principal={principal}
           value={whatIf}
           onChange={setWhatIf}
@@ -112,23 +123,25 @@ export function DebuggerDetails({
             <Tabs.Item id="from">{t('label.debug-from')}</Tabs.Item>
             <Tabs.Item id="why">{t('label.debug-rules')}</Tabs.Item>
             <Tabs.Item id="all">
-              {t('label.debug-all', { name: principal.name })}
+              {t('label.debug-all', {
+                name: subjectLabel(principal, displayName),
+              })}
             </Tabs.Item>
             <Tabs.Item id="who">{t('label.debug-who')}</Tabs.Item>
           </Tabs.List>
-          <Tabs.Panel id="from">
+          <Tabs.Panel className="tw:flex tw:flex-col tw:pt-4" id="from">
             <DebuggerStatus query={debug} />
             <DebuggerInheritance info={debug.data} result={result} />
           </Tabs.Panel>
-          <Tabs.Panel id="why">
+          <Tabs.Panel className="tw:flex tw:flex-col tw:pt-4" id="why">
             <DebuggerStatus query={debug} />
             <DebuggerRulesChecked info={debug.data} result={result} />
           </Tabs.Panel>
-          <Tabs.Panel id="all">
+          <Tabs.Panel className="tw:flex tw:flex-col tw:pt-4" id="all">
             <DebuggerMatrix principal={principal} resources={resources} />
           </Tabs.Panel>
-          <Tabs.Panel id="who">
-            <DebuggerWhoElse result={result} />
+          <Tabs.Panel className="tw:flex tw:flex-col tw:pt-4" id="who">
+            <DebuggerWhoElse result={result} onSelect={onMember} />
           </Tabs.Panel>
         </Tabs>
       )}

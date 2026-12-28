@@ -83,3 +83,15 @@ describe('isAccessControlViewAllowed', () => {
     );
   });
 });
+
+describe('access control extension routes', () => {
+  it('round trips one opaque key without consuming built-in routes', () => {
+    const path = 'section/roles%2Fnew%20%23';
+    const view = hashSubPathToView(path);
+
+    expect(view).toEqual({ type: 'section', key: 'roles/new #' });
+    expect(viewToSubPath(view)).toBe(path);
+    expect(hashSubPathToView('section/roles/new')).toEqual({ type: 'landing' });
+    expect(isAccessControlViewAllowed(view.type, false)).toBe(false);
+  });
+});

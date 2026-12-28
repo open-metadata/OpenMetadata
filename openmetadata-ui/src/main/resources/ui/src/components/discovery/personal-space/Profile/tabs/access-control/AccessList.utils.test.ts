@@ -24,7 +24,7 @@ import {
   findings,
   matchesFilters,
 } from './AccessList.utils';
-import { summary } from './PermissionMatrix.utils';
+import { policySummary, summary } from './PermissionMatrix.utils';
 import { setSpecial, specialMode } from './PolicySpecial.utils';
 import { parseCondition, printCondition } from './RuleCondition.utils';
 
@@ -57,6 +57,13 @@ const role: Role = {
 };
 
 describe('saved access summaries', () => {
+  it('finds a policy by the team receiving it through a role', () => {
+    const [row] = accessRows([policy], [], false, [role]);
+
+    expect(row.teams).toEqual(role.teams);
+    expect(row.haystack).toContain('paris');
+  });
+
   it('searches joined rules, teams and domain terms, matching effect and action on the same rule', () => {
     const [row] = accessRows([role], [policy], true);
 
@@ -87,6 +94,56 @@ describe('saved access summaries', () => {
     expect(
       summary([{ ...view, operations: [Operation.Impersonate] }], 'run')
     ).toBe('none');
+  });
+
+  it('keeps role coverage conservative and explains only the restrictions on broad policy grants', () => {
+    const owner = {
+      ...view,
+      condition: 'isOwner()',
+      operations: [Operation.All],
+    };
+    const deny = {
+      ...view,
+      effect: Effect.Deny,
+      operations: [Operation.EditDisplayName],
+    };
+    const scoped = { ...view, resources: ['table'] };
+    const blocked = { ...view, effect: Effect.Deny };
+
+    expect(policySummary([view, owner], 'view')).toEqual({
+      level: 'full',
+      restrictions: [],
+    });
+    expect(policySummary([owner, deny], 'edit')).toEqual({
+      level: 'full',
+      restrictions: [owner, deny],
+    });
+    expect(summary([owner, deny], 'edit')).toBe('limited');
+    expect(policySummary([owner, blocked], 'view')).toEqual({
+      level: 'blocks',
+      restrictions: [],
+    });
+    expect(policySummary([scoped], 'view').level).toBe('limited');
+    expect(policySummary([deny], 'edit').level).toBe('blocks');
+    expect(policySummary([deny], 'run').level).toBe('none');
+  });
+
+  it('keeps separate permissions out of the Run summary and filter', () => {
+    const rules = [
+      {
+        ...view,
+        operations: [
+          Operation.Impersonate,
+          Operation.ExecuteSparqlQuery,
+          Operation.CollaborateAll,
+        ],
+      },
+    ];
+    const [row] = accessRows([{ ...policy, rules }], [], false);
+
+    expect(summary(row.rules, 'run')).toBe('none');
+    expect(matchesFilters(row, { permission: 'run' })).toBe(false);
+    expect(matchesFilters(row, { search: 'run' })).toBe(false);
   });
 
   it('reads hundreds of entries across cursors and stops at an empty page', async () => {

@@ -11,11 +11,14 @@
  *  limitations under the License.
  */
 
-import { Box, Checkbox, Typography } from '@openmetadata/ui-core-components';
+import { Checkbox, Typography } from '@openmetadata/ui-core-components';
+import { useContext } from 'react';
 import { useTranslation } from 'react-i18next';
+import { AccessControlExtensionsContext } from './AccessControlExtensions.context';
 import { operationLabel } from './PermissionMatrix.utils';
 import { agentOperations, RuleSet, updateSet } from './RuleStorage.utils';
 
+import { RuleSection } from './RulePermissions';
 interface RuleServiceAgentsProps {
   set: RuleSet;
   onChange: (set: RuleSet) => void;
@@ -23,20 +26,45 @@ interface RuleServiceAgentsProps {
 
 export function RuleServiceAgents({ set, onChange }: RuleServiceAgentsProps) {
   const { t } = useTranslation();
+  const agentTypes = useContext(AccessControlExtensionsContext)?.agentTypes;
+  const selected = set.agent?.resources ?? [];
 
   return (
-    <Box direction="col" gap={1}>
+    <RuleSection label={t('label.agent-plural')}>
       <Checkbox
         isSelected={Boolean(set.agent)}
-        label={t('label.agent-plural')}
-        onChange={(value) => onChange(updateSet(set, {}, value))}
+        label={t('label.access-agents')}
+        onChange={(value) =>
+          onChange(
+            updateSet(
+              set,
+              {},
+              value,
+              agentTypes?.map((item) => item.key)
+            )
+          )
+        }
       />
+      {set.agent &&
+        agentTypes?.map(({ key, labelKey }) => (
+          <Checkbox
+            isSelected={selected.includes(key)}
+            key={key}
+            label={t(labelKey)}
+            onChange={(checked) => {
+              const resources = checked
+                ? [...selected, key]
+                : selected.filter((type) => type !== key);
+              onChange(updateSet(set, {}, true, resources));
+            }}
+          />
+        ))}
       <Typography className="tw:text-tertiary" size="text-xs">
         {t('label.ingestion-pipeline')} ·{' '}
         {agentOperations(set.rule)
           .map((op) => operationLabel(op, t))
           .join(', ')}
       </Typography>
-    </Box>
+    </RuleSection>
   );
 }

@@ -227,7 +227,10 @@ export function validRules(rules: Rule[]) {
     new Set(rules.map((rule) => rule.name.trim())).size === rules.length &&
     rules.every(
       (rule) =>
-        rule.name.trim() && rule.resources.length && rule.operations.length
+        rule.name.trim() &&
+        rule.resources.length &&
+        rule.operations.length &&
+        !rule.condition?.includes("matchAnyTag('')")
     )
   );
 }

@@ -42,7 +42,7 @@ export function PolicyImpactCard({ results }: { results: AccessResult[] }) {
 
   return (
     <Card size="sm" variant="muted">
-      <Card.Header title={t('label.impact')} />
+      <Card.Header title={t('label.access-impact')} />
       <Card.Content>
         <Box direction="col" gap={2}>
           <Typography size="text-sm">

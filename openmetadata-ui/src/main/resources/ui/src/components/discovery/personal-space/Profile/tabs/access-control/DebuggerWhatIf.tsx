@@ -20,12 +20,14 @@ import {
 
 interface DebuggerWhatIfProps {
   principal: AccessPrincipal;
+  displayName: string;
   value: AccessWhatIf;
   onChange: (changes: AccessWhatIf) => void;
 }
 
 export function DebuggerWhatIf({
   principal,
+  displayName,
   value,
   onChange,
 }: DebuggerWhatIfProps) {
@@ -44,31 +46,40 @@ export function DebuggerWhatIf({
 
   return (
     <Box
-      className="tw:basis-64"
+      className="tw:w-72 tw:max-w-full tw:shrink-0"
       data-testid="debugger-what-if"
       direction="col"
-      gap={3}>
-      <Typography as="h3" weight="semibold">
-        {t('label.debug-what-if')}
-      </Typography>
-      <Typography className="tw:text-tertiary" size="text-sm">
-        {t('label.debug-transient')}
-      </Typography>
+      gap={4}>
+      <Box direction="col">
+        <h3 className="tw:m-0 tw:flex tw:text-primary">
+          <Typography size="text-md" weight="semibold">
+            {t('label.debug-what-if')}
+          </Typography>
+        </h3>
+        <Typography className="tw:text-tertiary" size="text-sm">
+          {t('label.debug-transient')}
+        </Typography>
+      </Box>
       <Toggle
         isSelected={!!value.owners}
-        label={t('label.debug-owned', { name: principal.name })}
+        label={t('label.debug-owned', { name: displayName })}
+        size="sm"
         onChange={(enabled) => change('owners', enabled)}
       />
       <Toggle
         isSelected={!!value.tags}
         label={t('label.debug-no-tags')}
+        size="sm"
         onChange={(enabled) => change('tags', enabled)}
       />
-      <Toggle
-        isSelected={!!value.domains}
-        label={t('label.debug-no-domains')}
-        onChange={(enabled) => change('domains', enabled)}
-      />
+      {principal.type === 'user' && (
+        <Toggle
+          isSelected={!!value.domains}
+          label={t('label.debug-no-domains')}
+          size="sm"
+          onChange={(enabled) => change('domains', enabled)}
+        />
+      )}
     </Box>
   );
 }

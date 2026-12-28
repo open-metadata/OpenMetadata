@@ -15,6 +15,7 @@ import { FC } from 'react';
 
 export type AccessControlView =
   | { type: 'landing' }
+  | { type: 'section'; key: string }
   | { type: 'roles' }
   | { type: 'roles-add' }
   | { type: 'roles-detail'; fqn: string; name: string }

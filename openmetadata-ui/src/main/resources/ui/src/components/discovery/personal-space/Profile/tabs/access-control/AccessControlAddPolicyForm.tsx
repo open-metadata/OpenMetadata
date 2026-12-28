@@ -14,6 +14,7 @@
 import {
   Box,
   Button,
+  Card,
   FieldProp,
   FieldTypes,
   FormFields,
@@ -50,11 +51,13 @@ interface FormValues {
 }
 
 interface AccessControlAddPolicyFormProps {
+  onCreated?: (policy: { id: string }) => Promise<void>;
   onNavigate: (view: AccessControlView) => void;
 }
 
 const AccessControlAddPolicyForm: React.FC<AccessControlAddPolicyFormProps> = ({
   onNavigate,
+  onCreated,
 }) => {
   const { t } = useTranslation();
   const descEditorRef = useRef<EditorContentRef>(null);
@@ -123,6 +126,11 @@ const AccessControlAddPolicyForm: React.FC<AccessControlAddPolicyFormProps> = ({
         showSuccessToast(
           t('server.create-entity-success', { entity: t('label.policy') })
         );
+        if (onCreated) {
+          await onCreated(policy);
+
+          return;
+        }
         onNavigate({
           type: 'policies-detail',
           fqn: policy.fullyQualifiedName ?? policy.name,
@@ -147,9 +155,9 @@ const AccessControlAddPolicyForm: React.FC<AccessControlAddPolicyFormProps> = ({
   return (
     <Box className="tw:h-full tw:min-h-0" direction="col">
       {/* Scrollable form area */}
-      <div className="tw:overflow-y-auto">
+      <div className="tw:overflow-y-auto tw:flex tw:flex-wrap tw:items-start tw:px-8 tw:pb-8 tw:gap-6">
         <Box
-          className="tw:flex-1 tw:p-6 tw:max-w-3xl tw:w-full tw:pt-0 tw:mx-auto"
+          className="tw:min-w-0 tw:flex-1 tw:basis-96"
           data-testid="add-policy-container"
           direction="col"
           gap={5}>
@@ -185,22 +193,27 @@ const AccessControlAddPolicyForm: React.FC<AccessControlAddPolicyFormProps> = ({
                 {t('label.add-entity', { entity: t('label.rule') })}
               </Typography>
             </Box>
-            <RuleEditor
-              sets={sets}
-              onChange={(next) => {
-                setEdited(true);
-                setSets(next);
-              }}
-            />
-            <PolicyTestCard
-              disabled={!name || !validRules(rules)}
-              draft={{
-                policies: [{ name, rules }],
-                roles: [],
-                assignments: [],
-              }}
-            />
+            <Card variant="muted">
+              <RuleEditor
+                sets={sets}
+                onChange={(next) => {
+                  setEdited(true);
+                  setSets(next);
+                }}
+              />
+            </Card>
           </Box>
+        </Box>
+        <Box className="tw:w-full tw:lg:w-80" direction="col" gap={4}>
+          {' '}
+          <PolicyTestCard
+            disabled={!name || !validRules(rules)}
+            draft={{
+              policies: [{ name, rules }],
+              roles: [],
+              assignments: [],
+            }}
+          />
         </Box>
       </div>
 

@@ -66,10 +66,23 @@ describe('PolicyEnforcementSection', () => {
     expect(input('knowledgeGraph')).not.toBeChecked();
     expect(input('listApis')).not.toBeChecked();
     expect(
-      screen.getByTestId('policy-enforcement-search-status')
-    ).toHaveTextContent('label.enforced');
+      screen.queryByTestId('policy-enforcement-search-status')
+    ).not.toBeInTheDocument();
     expect(screen.getByTestId('policy-enforcement-count')).toHaveTextContent(
       'message.n-of-m-enforced {"count":1,"total":3}'
+    );
+  });
+
+  it('preserves classic status badges and endpoint references', async () => {
+    (useIsAiMode as jest.Mock).mockReturnValue(false);
+    render(<PolicyEnforcementSection />);
+    await waitFor(() => expect(input('search')).toBeChecked());
+
+    expect(
+      screen.getByTestId('policy-enforcement-search-status')
+    ).toHaveTextContent('label.enforced');
+    expect(screen.getByTestId('policy-enforcement-search')).toHaveTextContent(
+      '/api/v1/search/query'
     );
   });
 

@@ -29,8 +29,8 @@ import AccessControlDebuggerPanel from './AccessControlDebuggerPanel';
 
 it('evaluates a team by keyboard, preserves the hash and reports the same evidence in both themes', async () => {
   const evaluations: EvaluateAccess[] = [];
-  const team = { name: 'Growth', entityType: 'team' };
-  const user = { name: 'Ada', entityType: 'user' };
+  const team = { name: 'Growth', entityType: 'team', userCount: 240 };
+  const user = { name: 'Ada', displayName: 'Ada Green', entityType: 'user' };
   const table = {
     entityType: 'table',
     name: 'sales',
@@ -86,11 +86,33 @@ it('evaluates a team by keyboard, preserves the hash and reports the same eviden
       }
 
       return HttpResponse.json(
-        searchPage(index.includes('user') ? [user] : [table], url)
+        index.includes('user')
+          ? searchPage([user], url)
+          : searchPage([table], url)
       );
     }),
+    http.get('/api/v1/teams', () =>
+      HttpResponse.json({
+        data: [{ name: 'Growth', userCount: 240 }],
+        paging: { total: 1 },
+      })
+    ),
     http.get('/api/v1/policies/resources', () =>
       HttpResponse.json({ data: [{ name: 'table', operations: ['Delete'] }] })
+    ),
+    http.get('/api/v1/users', ({ request }) => {
+      const params = new URL(request.url).searchParams;
+      if (params.get('team') !== 'Growth') {
+        return new HttpResponse(null, { status: 400 });
+      }
+
+      return HttpResponse.json({
+        data: [user, { name: 'bob', displayName: 'Bob Smith' }],
+        paging: { total: 2 },
+      });
+    }),
+    http.get('/api/v1/permissions/debug/user/Ada', () =>
+      HttpResponse.json({ teamPermissions: [], directRoles: [] })
     ),
     http.get('/api/v1/permissions/debug/team/Growth', () =>
       HttpResponse.json({
@@ -137,9 +159,9 @@ it('evaluates a team by keyboard, preserves the hash and reports the same eviden
             principal,
             check,
             saved: check.whatIf ? allowed : denied,
-            members: [{ principal: user, saved: allowed }],
-            membersChecked: 200,
-            membersTotal: 240,
+            members: check.whatIf ? [] : [{ principal: user, saved: allowed }],
+            membersChecked: check.whatIf ? 2 : 200,
+            membersTotal: check.whatIf ? 2 : 240,
           }))
         ),
       });
@@ -153,37 +175,73 @@ it('evaluates a team by keyboard, preserves the hash and reports the same eviden
     />,
     { url, path: '/my-data' }
   );
-  const subject = page.getByRole('combobox', { name: 'Team or person' });
-  await openPicker(subject, page.getByRole('option', { name: /Growth/ }));
+  const subject = page.getByRole('combobox', {
+    name: 'Can this team or person',
+  });
+
+  await expect
+    .element(page.getByTestId('debugger-empty'))
+    .toHaveTextContent('Search for a team or person to see what they can do');
+
+  await subject.click();
+
+  await expect.element(page.getByText('Type a name to search.')).toBeVisible();
+
+  await subject.fill('Gr');
+
+  await expect
+    .element(page.getByRole('option', { name: /Growth/ }))
+    .toBeVisible();
 
   await expect.element(page.getByRole('option', { name: /Ada/ })).toBeVisible();
+  await expect
+    .element(page.getByRole('option', { name: /Growth/ }))
+    .toHaveTextContent('Team, 240 members');
 
-  await userEvent.keyboard('{ArrowDown}{ArrowDown}{Enter}');
+  await userEvent.keyboard('{ArrowDown}{Enter}');
 
-  await expect.element(subject).toHaveValue('Growth · Team');
+  await expect.element(subject).toHaveValue('Growth');
+  await expect
+    .element(page.getByTestId('debugger-person-only'))
+    .toHaveTextContent('Everything Growth can do');
+  await expect
+    .poll(() =>
+      evaluations.some((body) => body.checks.some((check) => !check.assetFqn))
+    )
+    .toBe(true);
+
+  const cell = page.getByRole('button', { name: 'Tables, Delete: Blocked' });
+  await cell.click();
+
+  await expect.element(cell).toHaveAttribute('aria-pressed', 'true');
+  await expect
+    .element(page.getByTestId('cell-detail'))
+    .toHaveTextContent(/Delete.*Denied.*Retention/);
 
   await openPicker(
-    page.getByRole('button', { name: /Action/i }),
+    page.getByRole('button', { name: /Do this/i }),
     page.getByRole('option', { name: 'Delete' })
   );
   await userEvent.keyboard('{ArrowDown}{Enter}');
-  await openPicker(
-    page.getByRole('combobox', { name: 'Asset' }),
-    page.getByRole('option', { name: /prod.sales/ })
-  );
+  await page.getByRole('combobox', { name: 'On this asset' }).fill('sales');
+
+  await expect
+    .element(page.getByRole('option', { name: /prod.sales/ }))
+    .toBeVisible();
+
   await userEvent.keyboard('{ArrowDown}{Enter}');
   const verdict = page.getByTestId('debugger-verdict');
 
   await expect.element(verdict).toHaveTextContent('Denied');
   await expect
     .element(verdict)
-    .toHaveTextContent(
-      'Block removal blocks this action. A denial takes precedence.'
-    );
-  await expect.element(verdict).toHaveTextContent('Overruled');
+    .toHaveTextContent('Retention blocks this, and a block always wins.');
+  await expect
+    .element(verdict)
+    .toHaveTextContent('Analyst would have allowed it.');
   await expect
     .element(page.getByTestId('inheritance'))
-    .toHaveTextContent('Organization → Growth');
+    .toHaveTextContent(/Organization.*Allows, but overruled.*Analyst.*Growth/);
   await expect
     .element(page.getByTestId('inheritance'))
     .toHaveTextContent(
@@ -193,9 +251,9 @@ it('evaluates a team by keyboard, preserves the hash and reports the same eviden
     .element(page.getByTestId('debugger-members'))
     .toHaveTextContent('Checked 200 of 240 members');
   await expect
-    .element(verdict.getByText('prod.sales', { exact: true }))
-    .toBeVisible();
-  expect(evaluations).toEqual([
+    .element(page.getByRole('status'))
+    .toHaveTextContent('prod.sales');
+  expect(evaluations.filter((body) => body.includeSteps)).toEqual([
     {
       principals: [{ type: 'team', name: 'Growth' }],
       checks: [
@@ -224,7 +282,7 @@ it('evaluates a team by keyboard, preserves the hash and reports the same eviden
 
   await expect
     .element(page.getByTestId('rules-checked'))
-    .toHaveTextContent(/Manage tables.*Regional access.*Block removal/);
+    .toHaveTextContent(/Block removal.*Manage tables.*Regional access/);
   await expect
     .element(page.getByTestId('rules-checked'))
     .toHaveTextContent(/condition.*false/i);
@@ -232,12 +290,23 @@ it('evaluates a team by keyboard, preserves the hash and reports the same eviden
   await userEvent.click(page.getByRole('tab', { name: /Everything/ }));
 
   await expect
-    .element(page.getByRole('grid', { name: 'Permissions' }))
+    .element(page.getByRole('table', { name: 'Permissions' }))
     .toBeVisible();
 
   await userEvent.click(page.getByRole('tab', { name: /Who else/ }));
 
-  await expect.element(page.getByRole('tabpanel')).toHaveTextContent('Ada');
+  const others = page.getByTestId('who-else');
+
+  await expect
+    .element(others.getByRole('button', { name: 'No Growth Team. Retention' }))
+    .toBeVisible();
+  await expect
+    .element(others.getByRole('button', { name: 'No Ada Green Retention' }))
+    .toBeVisible();
+  await expect.element(others).not.toHaveTextContent('→');
+  await expect
+    .element(page.getByRole('button', { name: 'Next' }))
+    .not.toBeInTheDocument();
   expect(evaluations.at(-1)?.principals).toEqual([
     { type: 'user', name: 'Ada' },
   ]);
@@ -245,7 +314,35 @@ it('evaluates a team by keyboard, preserves the hash and reports the same eviden
   await userEvent.click(page.getByText('It had no tags'));
 
   await expect.element(verdict).toHaveTextContent('Admins skip every policy');
+  await expect
+    .element(page.getByTestId('debugger-members'))
+    .toHaveTextContent(
+      /All 2 members get the same answer.*Ada.*Same as the team.*Bob Smith.*Same as the team/
+    );
   expect(evaluations.at(-1)?.checks[0].whatIf).toEqual({ tags: [] });
+
+  await page.getByRole('tab', { name: 'Where it comes from' }).click();
+
+  await expect
+    .element(page.getByRole('tabpanel'))
+    .toHaveTextContent(
+      'Admins skip every role and policy, so nothing inherited applies.'
+    );
+
+  await page.getByRole('tab', { name: 'Rules checked' }).click();
+
+  await expect
+    .element(page.getByRole('tabpanel'))
+    .toHaveTextContent(
+      'Admins can perform every operation, so no rules were read.'
+    );
+
+  await page.getByRole('tab', { name: 'Who else can' }).click();
+  await others.getByRole('button', { name: 'Yes Ada Green Admin' }).click();
+
+  await expect.element(subject).toHaveValue('Ada Green');
+  await expect.element(verdict).toHaveTextContent('Denied');
+  expect(evaluations.at(-1)?.checks[0].whatIf).toBeUndefined();
   expect(window.location.hash).toContain('#access-control/permission-debugger');
 
   useAppModeStore.setState({ currentMode: DEFAULT_APP_MODE });
@@ -256,7 +353,7 @@ it('evaluates a team by keyboard, preserves the hash and reports the same eviden
     .not.toBeInTheDocument();
 }, 60000);
 
-it('clears a user verdict as soon as the person changes and discards simulations on reselection', async () => {
+it('keeps the current verdict while searching and discards simulations on reselection', async () => {
   const requests: EvaluateAccess[] = [];
   const user = { name: 'Ada', entityType: 'user' };
   const table = {
@@ -296,6 +393,12 @@ it('clears a user verdict as soon as the person changes and discards simulations
         searchPage(index.includes('user') ? [user] : [table], url)
       );
     }),
+    http.get('/api/v1/teams', () =>
+      HttpResponse.json({
+        data: [{ name: 'Growth', userCount: 240 }],
+        paging: { total: 1 },
+      })
+    ),
     http.get('/api/v1/policies/resources', () =>
       HttpResponse.json({ data: [{ name: 'table', operations: ['Delete'] }] })
     ),
@@ -344,26 +447,31 @@ it('clears a user verdict as soon as the person changes and discards simulations
     url: '/my-data#access-control/permission-debugger',
     path: '/my-data',
   });
-  const subject = page.getByRole('combobox', { name: 'Team or person' });
+  const subject = page.getByRole('combobox', {
+    name: 'Can this team or person',
+  });
   const person = page.getByRole('option', { name: /Ada/ });
   const verdict = page.getByTestId('debugger-verdict');
-  await openPicker(subject, person);
+  await subject.fill('Ad');
   await userEvent.click(person);
   await openPicker(
-    page.getByRole('button', { name: /Action/i }),
+    page.getByRole('button', { name: /Do this/i }),
     page.getByRole('option', { name: 'Delete' })
   );
   await userEvent.click(page.getByRole('option', { name: 'Delete' }));
   const asset = page.getByRole('option', { name: /prod.sales/ });
-  await openPicker(page.getByRole('combobox', { name: 'Asset' }), asset);
+  await page.getByRole('combobox', { name: 'On this asset' }).fill('sales');
+
+  await expect.element(asset).toBeVisible();
+
   await userEvent.click(asset);
 
   await expect
     .element(verdict)
-    .toHaveTextContent('Manage assets allows this action');
+    .toHaveTextContent('Team policy allows this action');
   await expect
     .element(page.getByTestId('inheritance'))
-    .toHaveTextContent('Curator → Team policy → Manage assets');
+    .toHaveTextContent(/Curator.*Team policy/);
   await expect
     .element(page.getByTestId('debugger-members'))
     .not.toBeInTheDocument();
@@ -373,7 +481,7 @@ it('clears a user verdict as soon as the person changes and discards simulations
   await expect
     .element(page.getByTestId('rules-checked'))
     .toHaveTextContent(
-      /Organization → Finance → Analysts → Ada.*Finance → Analysts → Ada.*Analysts → Ada.*Ada → Curator → Team policy/
+      /Ada → Curator → Team policy.*Organization → Finance → Analysts → Ada.*Finance → Analysts → Ada.*Analysts → Ada/
     );
 
   await userEvent.click(page.getByText('It had no domains'));
@@ -383,7 +491,7 @@ it('clears a user verdict as soon as the person changes and discards simulations
 
   await userEvent.fill(subject, 'Ad');
 
-  await expect.element(verdict).not.toBeInTheDocument();
+  await expect.element(verdict).toHaveTextContent('No rule grants this access');
   await expect.element(person).toBeVisible();
 
   await userEvent.click(person);

@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { uniqBy, words } from 'lodash';
 import {
   Effect,
   Operation,
@@ -20,7 +21,7 @@ import {
 import { Role } from '../../../../../../generated/entity/teams/role';
 import { Paging } from '../../../../../../generated/type/paging';
 import { getPolicies, getRoles } from '../../../../../../rest/rolesAPIV1';
-import { category, matchesCategory } from './PermissionMatrix.utils';
+import { categories, matchesCategory } from './PermissionMatrix.utils';
 import { anyAsset } from './RuleStorage.utils';
 
 export async function collectPages<T>(
@@ -83,6 +84,9 @@ function collectDomains(
 
 type Links = NonNullable<Role['policies']>;
 
+export const isBotReference = ({ name }: { name?: string }) =>
+  words(name).some((word) => word.toLowerCase() === 'bot');
+
 function accessScope(
   entity: Role | Policy,
   links: Links,
@@ -93,9 +97,7 @@ function accessScope(
   if (teams.some((team) => team.name === 'Organization')) {
     return 'everyone';
   }
-  if (
-    [entity, ...links, ...people].some((ref) => /bot/i.test(ref.name ?? ''))
-  ) {
+  if ([entity, ...links, ...people].some(isBotReference)) {
     return 'bot-plural';
   }
   if (teams.length || (!roles && links.length)) {
@@ -108,8 +110,17 @@ function accessScope(
 export function accessRows(
   entities: (Role | Policy)[],
   policies: Policy[],
-  roles: boolean
+  roles: boolean,
+  assignedRoles: Role[] = []
 ) {
+  const byPolicy = new Map<string, Role[]>();
+  for (const role of assignedRoles) {
+    for (const ref of role.policies ?? []) {
+      const linked = byPolicy.get(ref.id) ?? [];
+      linked.push(role);
+      byPolicy.set(ref.id, linked);
+    }
+  }
   const index = new Map(policies.map((policy) => [policy.id, policy]));
 
   return entities.map((entity) => {
@@ -121,11 +132,20 @@ export function accessRows(
     const rules = included
       .filter((policy) => policy.enabled !== false && !policy.disabled)
       .flatMap((policy) => policy.rules ?? []);
-    const teams = [
-      ...(entity.teams ?? []),
-      ...included.flatMap((policy) => policy.teams ?? []),
-    ];
-    const people = roles ? (entity as Role).users ?? [] : [];
+    const inherited = byPolicy.get(entity.id) ?? [];
+    const teams = uniqBy(
+      [
+        ...(entity.teams ?? []),
+        ...inherited.flatMap((role) => role.teams ?? []),
+      ],
+      'id'
+    );
+    const people = roles
+      ? (entity as Role).users ?? []
+      : uniqBy(
+          inherited.flatMap((role) => role.users ?? []),
+          'id'
+        );
     const domains = collectDomains(entity, included, rules);
     const scope = accessScope(entity, links, teams, people, roles);
     const haystack = [entity, ...links, ...teams, ...people]
@@ -137,14 +157,26 @@ export function accessRows(
           rule.effect,
           rule.condition,
           ...rule.operations,
-          ...rule.operations.map(category),
+          ...categories.filter((id) =>
+            rule.operations.some((op) => matchesCategory(op, id))
+          ),
           ...rule.resources,
         ])
       )
       .join(' ')
       .toLowerCase();
 
-    return { id: entity.id, entity, links, domains, rules, scope, haystack };
+    return {
+      id: entity.id,
+      entity,
+      links,
+      domains,
+      rules,
+      scope,
+      haystack,
+      teams,
+      people,
+    };
   });
 }
 

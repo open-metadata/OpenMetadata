@@ -67,7 +67,7 @@ describe('AI settings landing', () => {
 
       fireEvent.keyDown(cards[0], { key });
 
-      expect(navigate).toHaveBeenCalledWith({ type: 'roles' });
+      expect(navigate).toHaveBeenCalledWith({ type: 'permission-debugger' });
 
       fireEvent.click(await screen.findByText('Global'));
 

@@ -581,7 +581,12 @@ export const serveAccessControl = ({
           { name: 'all', operations: [Operation.All, Operation.ViewAll] },
           {
             name: 'table',
-            operations: [Operation.ViewAll, Operation.EditAll],
+            operations: [
+              Operation.ViewAll,
+              Operation.ViewBasic,
+              Operation.ViewSampleData,
+              Operation.EditAll,
+            ],
           },
           { name: 'rdf', operations: [Operation.ExecuteSparqlQuery] },
           {

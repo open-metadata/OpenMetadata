@@ -24,60 +24,98 @@ import { useSearchPicker } from '../../../../../../hooks/useSearchPicker';
 interface Option<T> {
   id: string;
   label: string;
+  supportingText?: string;
   value: T;
 }
 interface DebuggerSearchProps<T> {
   id: string;
   label: string;
+  compact?: boolean;
   search: (input: string) => Promise<Option<T>[]>;
-  onSelect: (value?: T) => void;
+  scope: number;
+  valueLabel: string;
+  valueId?: string;
+  onSelect: (value: T, label: string) => void;
 }
 
 export function DebuggerSearch<T>({
   id,
   label,
   search,
+  compact = false,
+  scope,
+  valueLabel,
+  valueId,
   onSelect,
 }: DebuggerSearchProps<T>) {
   const { t, i18n } = useTranslation();
-  const [selected, setSelected] = useState<Option<T>>();
-  const [text, setText] = useState('');
-  const picker = useSearchPicker(id, search, {
-    fetchOnMount: true,
-    scope: i18n.language,
-  });
+  const [text, setText] = useState<string | null>(null);
+  const subject = id.endsWith('-subject');
+  const emptyLabel = subject ? 'label.debug-no-person' : 'label.debug-no-asset';
+  const picker = useSearchPicker(
+    id,
+    (input) => (input.trim() ? search(input) : Promise.resolve([])),
+    {
+      scope: i18n.language + ':' + scope,
+    }
+  );
 
   return (
-    <Box className="tw:min-w-0 tw:flex-1 tw:basis-48" direction="col" gap={1}>
+    <Box
+      className={
+        compact ? 'tw:w-full tw:min-w-0' : 'tw:min-w-0 tw:flex-1 tw:basis-48'
+      }
+      direction="col"
+      gap={1}>
       <Select.ComboBox
-        allowClear
-        showSearchIcon
+        allowsEmptyCollection
         aria-label={label}
         data-testid={id}
-        inputValue={text}
+        emptyState={t(text?.trim() ? emptyLabel : 'label.debug-hint')}
+        fontSize="sm"
+        inputValue={text ?? valueLabel}
         isLoading={picker.isFetching}
-        items={picker.options}
+        items={text?.trim() && !picker.isFetching ? picker.options : []}
         label={label}
-        placeholder={t('label.search')}
-        selectedKey={selected?.id ?? null}
+        placeholder={
+          subject
+            ? t('label.debug-search')
+            : t('label.search-entity', {
+                entity: t('label.asset-plural-lowercase'),
+              })
+        }
+        selectedKey={valueId ?? null}
         shortcut={false}
+        showSearchIcon={!compact}
+        onBlur={() => {
+          setText(null);
+          picker.onSearchChange('');
+        }}
+        onFocus={() => {
+          if (valueLabel) {
+            setText('');
+            picker.onSearchChange('');
+          }
+        }}
         onInputChange={(value) => {
           setText(value);
-          if (selected && value !== selected.label) {
-            setSelected(undefined);
-            onSelect(undefined);
-          }
           picker.onSearchChange(value);
         }}
         onSelectionChange={(key) => {
           const item = picker.options.find((option) => option.id === key);
-          setText(item?.label ?? '');
-          setSelected(item);
-          onSelect(item?.value);
+          if (!item) {
+            return;
+          }
+          setText(null);
+          onSelect(item.value, item.label);
           picker.onSearchChange('');
         }}>
         {(item) => (
-          <Select.Item id={item.id} key={item.id} textValue={item.label}>
+          <Select.Item
+            id={item.id}
+            key={item.id}
+            supportingText={item.supportingText}
+            textValue={item.label}>
             {item.label}
           </Select.Item>
         )}

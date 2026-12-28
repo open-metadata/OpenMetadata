@@ -11,6 +11,8 @@
  *  limitations under the License.
  */
 
+import { Box, Typography } from '@openmetadata/ui-core-components';
+import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { AccessPrincipal } from '../../../../../../generated/api/permissions/accessEvaluation';
 import { ResourceDescriptor } from '../../../../../../generated/entity/policies/accessControl/resourceDescriptor';
@@ -25,6 +27,7 @@ export function DebuggerMatrix({
   principal: AccessPrincipal;
   resources: ResourceDescriptor[];
 }) {
+  const { t } = useTranslation();
   const query = useQuery({
     queryKey: ['debugger-matrix', principal, resources],
     retry: false,
@@ -33,7 +36,12 @@ export function DebuggerMatrix({
   });
 
   return query.data && !query.isError ? (
-    <PermissionMatrix rows={query.data} />
+    <Box direction="col" gap={4}>
+      <Typography className="tw:text-tertiary" size="text-sm">
+        {t('label.debug-matrix')}
+      </Typography>
+      <PermissionMatrix rows={query.data} />
+    </Box>
   ) : (
     <DebuggerStatus query={query} />
   );

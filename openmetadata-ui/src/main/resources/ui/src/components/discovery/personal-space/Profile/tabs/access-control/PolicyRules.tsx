@@ -18,10 +18,11 @@ import {
   ConfirmPopover,
   Typography,
 } from '@openmetadata/ui-core-components';
+import { Plus } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import { compare } from 'fast-json-patch';
 import { isEqual } from 'lodash';
-import { useMemo, useState } from 'react';
+import { useContext, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Effect,
@@ -31,11 +32,13 @@ import {
 } from '../../../../../../generated/entity/policies/policy';
 import { useUnsavedChangesPrompt } from '../../../../../../hooks/discovery/personal-space/useUnsavedChangesPrompt';
 import { patchPolicy } from '../../../../../../rest/rolesAPIV1';
+import { getEntityName } from '../../../../../../utils/EntityNameUtils';
 import {
   showErrorToast,
   showSuccessToast,
 } from '../../../../../../utils/ToastUtils';
 import UnsavedChangesPrompt from '../../components/UnsavedChangesPrompt';
+import { AccessControlExtensionsContext } from './AccessControlExtensions.context';
 import { PolicySpecial } from './PolicySpecial';
 import { PolicyTestCard } from './PolicyTestCard';
 import { validateConditions } from './RuleCondition.utils';
@@ -80,8 +83,8 @@ function resolveDraft(
         rule: {
           name: '',
           effect: Effect.Allow,
-          operations: [],
-          resources: ['all'],
+          operations: [Operation.ViewAll],
+          resources: ['table'],
         },
       },
     ];
@@ -117,12 +120,11 @@ interface PolicyRulesProps {
 function RuleActions({
   rules,
   saving,
-  onEdit,
   setDraft,
 }: {
   rules: Rule[];
   saving: boolean;
-  onEdit: PolicyRulesProps['onEdit'];
+
   setDraft: (rules: Rule[]) => void;
 }) {
   const { t } = useTranslation();
@@ -130,14 +132,6 @@ function RuleActions({
   return (
     <>
       <Box gap={2}>
-        <Button
-          color="secondary"
-          data-testid="add-rule"
-          isDisabled={saving}
-          size="sm"
-          onPress={() => onEdit()}>
-          {t('label.add-rule')}
-        </Button>
         {!rules.some(
           (rule) =>
             rule.operations.includes(Operation.ExecuteSparqlQuery) &&
@@ -145,6 +139,7 @@ function RuleActions({
         ) && (
           <Button
             color="tertiary"
+            isDisabled={saving}
             size="sm"
             onPress={() =>
               setDraft([
@@ -182,8 +177,6 @@ function RuleActions({
 }
 
 function RulePreview({ policy, rules }: { policy: Policy; rules: Rule[] }) {
-  const { t } = useTranslation();
-
   return (
     <>
       <PolicyTestCard
@@ -202,13 +195,6 @@ function RulePreview({ policy, rules }: { policy: Policy; rules: Rule[] }) {
         }}
         teams={policy.teams?.flatMap((team) => (team.name ? [team.name] : []))}
       />
-      {!validRules(rules) && (
-        <Typography className="tw:text-error-primary" size="text-sm">
-          {t('message.field-text-is-invalid', {
-            fieldText: t('label.rule'),
-          })}
-        </Typography>
-      )}
     </>
   );
 }
@@ -222,12 +208,18 @@ export function PolicyRules({
   onSaved,
 }: PolicyRulesProps) {
   const { t } = useTranslation();
+  const [collapsed, setCollapsed] = useState(false);
   const [draft, setDraft] = useState<Rule[]>();
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState<RuleSet[]>();
+  const agentTypes = useContext(AccessControlExtensionsContext)?.agentTypes;
   const groups = useMemo(
-    () => groupRules(draft ?? policy.rules),
-    [draft, policy.rules]
+    () =>
+      groupRules(
+        draft ?? policy.rules,
+        agentTypes?.map(({ key }) => key)
+      ),
+    [draft, policy.rules, agentTypes]
   );
   const {
     selected,
@@ -240,7 +232,7 @@ export function PolicyRules({
     disabled,
     showActions,
   } = resolveDraft(groups, canEdit, editName, editing, Boolean(draft), saving);
-  const dirty = Boolean(editing || draft) && !isEqual(rules, policy.rules);
+  const dirty = [editing, draft].some(Boolean) && !isEqual(rules, policy.rules);
   const { runGuarded, promptProps } = useUnsavedChangesPrompt(dirty);
   const cancel = () => {
     setDraft(undefined);
@@ -278,32 +270,95 @@ export function PolicyRules({
       setSaving(false);
     }
   };
-  const editor = <RuleEditor sets={sets} onChange={setEditing} />;
-  const regular = groups.map((group, index) => {
+  const editor = (
+    <RuleEditor
+      reservedNames={storeRules(
+        groups.filter((_, index) => index !== selected)
+      ).map((rule) => rule.name)}
+      sets={sets}
+      onChange={setEditing}
+    />
+  );
+
+  const cardSummary = (open: boolean, group: RuleSet[]) => {
+    const current = sets[0].rule;
+    if (open && !current.operations.length) {
+      return (
+        <Typography size="text-sm" weight="medium">
+          {current.name || t('label.ontology-add-rule')}
+        </Typography>
+      );
+    }
+
+    const preview = open ? sets : group;
+    if (
+      preview.length > 1 &&
+      preview.every(
+        ({ rule, agent }) =>
+          !agent && rule.description === preview[0].rule.description
+      )
+    ) {
+      return (
+        <RuleSentence
+          additionalScopes={preview.slice(1).map((set) => set.rule)}
+          rule={preview[0].rule}
+        />
+      );
+    }
+
+    return storeRules([preview]).map((item) => (
+      <RuleSentence key={item.name} rule={item} />
+    ));
+  };
+  const canToggle = (current: boolean) =>
+    canEdit && (current || (!dirty && !adding));
+  const finish = () => {
+    if (dirty) {
+      setCollapsed(!collapsed);
+    } else {
+      cancel();
+    }
+  };
+  const isClosedSpecial = (rule: Rule, open: boolean) =>
+    rule.operations.length && rule.operations.every(isSpecial) && !open;
+  const card = (group: RuleSet[], index: number) => {
     const { rule } = group[0];
-    const special = rule.operations.every(isSpecial);
-    if (special && selected !== index) {
+    const current = active && selected === index;
+    const open = current && !collapsed;
+    if (isClosedSpecial(rule, open)) {
       return null;
     }
 
     return (
       <Card
+        className="tw:overflow-visible!"
         data-testid={'rule-' + rule.name}
-        key={rule.name}
-        size="sm"
+        key={index === groups.length ? 'new-rule' : rule.name}
         variant="muted">
-        <Card.Header
-          extra={
-            !editingPolicy && (
-              <Box gap={1}>
-                <Button
-                  color="tertiary"
-                  data-testid={'edit-rule-' + rule.name}
-                  isDisabled={disabled}
-                  size="xs"
-                  onPress={() => onEdit(rule.name)}>
-                  {t('label.edit')}
-                </Button>
+        <Box align="start" className="tw:px-4 tw:py-3" gap={3}>
+          <Box
+            className="tw:min-h-7 tw:min-w-0 tw:flex-1"
+            direction="col"
+            gap={1}>
+            {cardSummary(current, group)}
+          </Box>
+          {canToggle(current) && (
+            <Button
+              aria-expanded={open}
+              color="secondary"
+              data-testid={'edit-rule-' + rule.name}
+              isDisabled={disabled}
+              size="xs"
+              onPress={() => (current ? finish() : onEdit(rule.name))}>
+              {t(open ? 'label.done' : 'label.edit')}
+            </Button>
+          )}
+        </Box>
+        {open && (
+          <>
+            {editor}
+            {!adding && (
+              <Box className="tw:px-4 tw:pb-4 tw:pt-1" justify="end">
                 <ConfirmPopover
                   confirmText={t('label.delete')}
                   data-testid="delete-rule-popover"
@@ -320,86 +375,144 @@ export function PolicyRules({
                     save(storeRules(groups.filter((_, i) => index !== i)))
                   }>
                   <Button
-                    color="tertiary-destructive"
+                    color="secondary-destructive"
                     data-testid={'delete-rule-' + rule.name}
                     isDisabled={disabled}
-                    size="xs">
-                    {t('label.delete')}
+                    size="sm">
+                    {t('label.delete-entity', {
+                      entity: t('label.rule-lowercase'),
+                    })}
                   </Button>
                 </ConfirmPopover>
               </Box>
-            )
-          }
-          title={rule.name}
-        />
-        <Card.Content>
-          {active && selected === index ? (
-            editor
-          ) : (
-            <Box direction="col" gap={2}>
-              {storeRules([group]).map((item) => (
-                <Box direction="col" gap={1} key={item.name}>
-                  {item.name !== rule.name && (
-                    <Typography size="text-xs" weight="medium">
-                      {item.name}
-                    </Typography>
-                  )}
-                  <RuleSentence rule={item} />
-                  {item.description && (
-                    <Typography size="text-xs">{item.description}</Typography>
-                  )}
-                </Box>
-              ))}
-            </Box>
-          )}
-        </Card.Content>
+            )}
+          </>
+        )}
       </Card>
     );
-  });
+  };
+  const shared = () => {
+    const roles = policy.roles ?? [];
+    if (roles.length < 2) {
+      return null;
+    }
 
-  return (
-    <Box className="tw:p-4" direction="col" gap={3}>
-      {missing && (
-        <Typography size="text-sm">
-          {t('label.no-entity-found', { entity: t('label.rule') })}
-        </Typography>
-      )}
-      {regular}
-      {adding && editor}
-      <PolicySpecial
-        disabled={disabled || active}
-        rules={rules}
-        onChange={setDraft}
-      />
-      {showActions && (
-        <RuleActions
-          rules={rules}
-          saving={saving}
-          setDraft={setDraft}
-          onEdit={onEdit}
-        />
-      )}
-      {editingPolicy && (
+    return (
+      <details className="tw:text-warning-primary tw:text-sm">
+        <summary className="tw:cursor-pointer">
+          {t('label.access-shared', {
+            names:
+              roles.length + ' ' + t('label.role-plural').toLocaleLowerCase(),
+          })}
+        </summary>
+        {roles.map(getEntityName).join(', ')}
+      </details>
+    );
+  };
+  const showSpecial = () =>
+    !active &&
+    (canEdit || rules.some((rule) => rule.operations.some(isSpecial)));
+  const expandSpecial = () =>
+    Boolean(draft) ||
+    rules.some(
+      (item) =>
+        item.operations.includes(Operation.Impersonate) ||
+        (item.operations.includes(Operation.ExecuteSparqlQuery) &&
+          item.effect === Effect.Deny)
+    );
+  const showChanges = () => editingPolicy && (dirty || adding);
+  const showAdd = () => canEdit && !adding;
+  const missingTypes = () =>
+    active && editing && sets.some(({ rule }) => !rule.resources.length);
+  const canSave = () => !disabled && validRules(rules);
+
+  const actions = () => (
+    <Box align="center" gap={2} wrap="wrap">
+      <Typography
+        className="tw:flex-1 tw:text-primary"
+        size="text-md"
+        weight="semibold">
+        {t('label.rule-plural')}
+      </Typography>
+      {shared()}
+      {showChanges() && (
         <>
-          <RulePreview policy={policy} rules={rules} />
-          <Box gap={2} justify="end">
-            <Button
-              color="tertiary"
-              isDisabled={saving}
-              onPress={() => runGuarded(cancel)}>
-              {t('label.cancel')}
-            </Button>
-            <UnsavedChangesPrompt {...promptProps} />
-            <Button
-              data-testid="save-rule"
-              isDisabled={disabled || !validRules(rules)}
-              isLoading={saving}
-              onPress={() => void save(rules)}>
-              {t('label.save')}
-            </Button>
-          </Box>
+          <Button
+            color="secondary"
+            isDisabled={saving}
+            size="sm"
+            onPress={() => runGuarded(cancel)}>
+            {t(dirty ? 'label.discard' : 'label.cancel')}
+          </Button>
+          <UnsavedChangesPrompt {...promptProps} />
+          <Button
+            data-testid="save-rule"
+            isDisabled={!canSave()}
+            isLoading={saving}
+            size="sm"
+            onPress={() => void save(rules)}>
+            {t('label.save-changes')}
+          </Button>
         </>
       )}
+      {showAdd() && (
+        <Button
+          color="secondary"
+          data-testid="add-rule"
+          iconLeading={Plus}
+          isDisabled={disabled || dirty}
+          size="sm"
+          onPress={() => onEdit()}>
+          {t('label.ontology-add-rule')}
+        </Button>
+      )}
+    </Box>
+  );
+
+  return (
+    <Box align="start" data-testid="policy-detail" gap={6} wrap="wrap">
+      <Box
+        className="tw:min-w-0 tw:flex-1 tw:basis-96"
+        data-testid="policy-rules"
+        direction="col"
+        gap={3}>
+        {actions()}
+        {missingTypes() && (
+          <Typography
+            aria-live="polite"
+            className="tw:text-warning-primary"
+            size="text-sm">
+            {t('label.access-pick-type')}
+          </Typography>
+        )}
+        {missing && (
+          <Typography size="text-sm">
+            {t('label.no-entity-found', { entity: t('label.rule') })}
+          </Typography>
+        )}
+        {adding && card(sets, groups.length)}
+        {groups.map(card)}
+        {showSpecial() && (
+          <details
+            className="tw:text-sm tw:text-secondary"
+            open={expandSpecial()}>
+            <summary className="tw:cursor-pointer tw:py-2 tw:font-medium">
+              {t('label.access-special')}
+            </summary>
+            <PolicySpecial
+              disabled={disabled}
+              rules={rules}
+              onChange={setDraft}
+            />
+            {showActions && (
+              <RuleActions rules={rules} saving={saving} setDraft={setDraft} />
+            )}
+          </details>
+        )}
+      </Box>
+      <Box className="tw:w-full tw:shrink-0 tw:lg:w-80" direction="col" gap={4}>
+        <RulePreview policy={policy} rules={rules} />
+      </Box>
     </Box>
   );
 }
