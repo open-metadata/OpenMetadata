@@ -716,11 +716,13 @@ class DB2TableMetricComputer(BaseTableMetricComputer):
     """DB2 Table Metric Computer"""
 
     def compute(self):
-        """compute table metrics for DB2 using SYSCAT.TABLES"""
+        """Compute DB2 table metrics using the primary tablespace's page size."""
+        tables = Table("TABLES", MetaData(), Column("TBSPACE"), Column("CREATE_TIME"), schema="SYSCAT")
+        tablespaces = Table("TABLESPACES", MetaData(), Column("TBSPACE"), Column("PAGESIZE"), schema="SYSCAT")
         columns = [
             Column("CARD").cast(BigInteger).label(ROW_COUNT),
-            (Column("FPAGES") * 4096).label(SIZE_IN_BYTES),
-            Column("CREATE_TIME").label(CREATE_DATETIME),
+            (Column("FPAGES") * tablespaces.c.PAGESIZE).label(SIZE_IN_BYTES),
+            tables.c.CREATE_TIME.label(CREATE_DATETIME),
             *self._get_col_names_and_count(),
         ]
 
@@ -729,10 +731,8 @@ class DB2TableMetricComputer(BaseTableMetricComputer):
             func.upper(Column("TABNAME")) == self.table_name.upper(),
         ]
 
-        query = self._build_query(
-            columns,
-            self._build_table("TABLES", "SYSCAT"),
-            where_clause,
+        query = self._build_query(columns, tables, where_clause).outerjoin(
+            tablespaces, tables.c.TBSPACE == tablespaces.c.TBSPACE
         )
 
         res = self.runner._session.execute(query).first()
