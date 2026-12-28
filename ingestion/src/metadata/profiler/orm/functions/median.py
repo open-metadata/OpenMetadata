@@ -458,7 +458,7 @@ def _(elements, compiler, **kwargs):  # pylint: disable=unused-argument
 
     return (  # noqa: UP032
         "(SELECT AVG(CASE WHEN rn = {pos1} OR rn = {pos2} "
-        "THEN CAST(_col_val_ AS DECIMAL(32,4)) END) "
+        "THEN _col_val_ END) "
         "FROM (SELECT _col_val_, "
         "ROW_NUMBER() OVER (ORDER BY _col_val_) AS rn, "
         "COUNT(*) OVER () AS cnt "
