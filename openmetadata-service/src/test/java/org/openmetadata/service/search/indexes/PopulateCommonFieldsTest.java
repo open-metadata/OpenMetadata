@@ -17,6 +17,9 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.openmetadata.schema.entity.data.Dashboard;
@@ -405,44 +408,34 @@ class PopulateCommonFieldsTest {
   // ==================== descriptionStatus ====================
 
   @Test
-  void testDescriptionStatus_completeWhenDescriptionPresent() {
-    Dashboard d =
-        new Dashboard()
-            .withId(UUID.randomUUID())
-            .withName("d")
-            .withFullyQualifiedName("s.d")
-            .withDescription("A dashboard for sales metrics");
+  void preservesDescriptionsContainingVisibleText() {
+    Dashboard dashboard = dashboardWithDescription("<p>Sales metrics</p>");
+    Map<String, Object> doc =
+        createIndex(dashboard).buildSearchIndexDoc(DocBuildContext.withUpstreamLineage(List.of()));
 
-    Map<String, Object> doc = new HashMap<>();
-    createIndex(d).populateCommonFields(doc, d, Entity.DASHBOARD);
-
+    assertEquals("<p>Sales metrics</p>", doc.get(Entity.FIELD_DESCRIPTION));
     assertEquals("COMPLETE", doc.get("descriptionStatus"));
   }
 
-  @Test
-  void testDescriptionStatus_incompleteWhenDescriptionNull() {
-    Dashboard d =
-        new Dashboard().withId(UUID.randomUUID()).withName("d").withFullyQualifiedName("s.d");
+  @ParameterizedTest
+  @NullAndEmptySource
+  @ValueSource(strings = {"   ", "<p></p>", "<p>  <br/> </p>"})
+  void blankDescriptionClearsTheIndexedValue(String description) {
+    Dashboard dashboard = dashboardWithDescription(description);
+    Map<String, Object> doc =
+        createIndex(dashboard).buildSearchIndexDoc(DocBuildContext.withUpstreamLineage(List.of()));
 
-    Map<String, Object> doc = new HashMap<>();
-    createIndex(d).populateCommonFields(doc, d, Entity.DASHBOARD);
-
+    assertTrue(doc.containsKey(Entity.FIELD_DESCRIPTION), "An update must clear the old value");
+    assertNull(doc.get(Entity.FIELD_DESCRIPTION));
     assertEquals("INCOMPLETE", doc.get("descriptionStatus"));
   }
 
-  @Test
-  void testDescriptionStatus_incompleteWhenDescriptionEmpty() {
-    Dashboard d =
-        new Dashboard()
-            .withId(UUID.randomUUID())
-            .withName("d")
-            .withFullyQualifiedName("s.d")
-            .withDescription("");
-
-    Map<String, Object> doc = new HashMap<>();
-    createIndex(d).populateCommonFields(doc, d, Entity.DASHBOARD);
-
-    assertEquals("INCOMPLETE", doc.get("descriptionStatus"));
+  private static Dashboard dashboardWithDescription(String description) {
+    return new Dashboard()
+        .withId(UUID.randomUUID())
+        .withName("d")
+        .withFullyQualifiedName("s.d")
+        .withDescription(description);
   }
 
   // ==================== fqnParts ====================

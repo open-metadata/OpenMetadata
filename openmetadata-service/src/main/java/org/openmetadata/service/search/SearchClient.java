@@ -952,6 +952,7 @@ public interface SearchClient
 
   Set<String> FIELDS_TO_REMOVE_WHEN_NULL =
       Set.of(
+          "description",
           "tier",
           "certification",
           "metricGroup",

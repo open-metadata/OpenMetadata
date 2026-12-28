@@ -270,13 +270,18 @@ class CustomIndexTest {
 
   @Test
   void testColumnSearchIndex_descriptionStatusIncomplete() {
-    Column col = new Column().withName("c").withFullyQualifiedName("svc.db.sc.t.c");
+    Column col =
+        new Column()
+            .withName("c")
+            .withFullyQualifiedName("svc.db.sc.t.c")
+            .withDescription("<p></p>");
     Table parent = new Table().withId(UUID.randomUUID()).withName("t").withDeleted(false);
 
     Map<String, Object> doc = new HashMap<>();
     Map<String, Object> result =
         new ColumnSearchIndex(col, parent).buildSearchIndexDocInternal(doc);
 
+    assertNull(result.get("description"));
     assertEquals("INCOMPLETE", result.get("descriptionStatus"));
   }
 

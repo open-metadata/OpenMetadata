@@ -66,6 +66,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.TypeRegistry;
+import org.openmetadata.service.search.vector.VectorDocBuilder;
 import org.openmetadata.service.util.Utilities;
 
 @Slf4j
@@ -81,6 +82,17 @@ public final class SearchIndexUtils {
           "collateaiqualityagentapplicationbot");
 
   private SearchIndexUtils() {}
+
+  /** Keep the original markup for display, but use the same test for visible text as vector chunks. */
+  public static void putDescription(Map<String, Object> doc, String description) {
+    boolean present =
+        description != null
+            && !description.isBlank()
+            && (description.indexOf('<') < 0
+                || !VectorDocBuilder.removeHtml(description).isBlank());
+    doc.put(Entity.FIELD_DESCRIPTION, present ? description : null);
+    doc.put("descriptionStatus", present ? "COMPLETE" : "INCOMPLETE");
+  }
 
   /**
    * Resolve the supplied index alias into the actual Elasticsearch / OpenSearch index name to

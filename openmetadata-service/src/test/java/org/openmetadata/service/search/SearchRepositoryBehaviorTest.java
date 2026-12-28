@@ -7370,8 +7370,28 @@ class SearchRepositoryBehaviorTest {
     assertTrue(script.contains("ctx._source.description = params.description;"));
     assertEquals(99L, params.get("updatedAt"));
     assertEquals("new description", params.get(Entity.FIELD_DESCRIPTION));
+    assertEquals("COMPLETE", params.get("descriptionStatus"));
     assertEquals(Map.of("reviewer", "alice"), params.get("extension"));
     assertNotNull(params.get("customPropertiesTyped"));
+  }
+
+  @Test
+  void partialUpdateClearsAnEmptyHtmlDescription() {
+    Table table =
+        new Table().withId(UUID.randomUUID()).withName("orders").withDescription("<p></p>");
+    Map<String, Object> params = new HashMap<>();
+    ChangeDescription changes =
+        changeDescription(
+            List.of(),
+            List.of(new FieldChange().withName(Entity.FIELD_DESCRIPTION).withNewValue("<p></p>")),
+            List.of());
+
+    String script = repository.getScriptWithParams(table, params, changes);
+
+    assertTrue(script.contains("ctx._source.description = null;"));
+    assertTrue(script.contains("ctx._source.descriptionStatus = params.descriptionStatus;"));
+    assertEquals("INCOMPLETE", params.get("descriptionStatus"));
+    assertNull(params.get(Entity.FIELD_DESCRIPTION));
   }
 
   @Test

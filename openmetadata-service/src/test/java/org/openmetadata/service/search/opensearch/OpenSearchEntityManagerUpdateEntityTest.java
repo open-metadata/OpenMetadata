@@ -90,12 +90,13 @@ class OpenSearchEntityManagerUpdateEntityTest {
     Map<String, Object> doc = new HashMap<>();
     doc.put("name", "folder");
     doc.put("certification", null);
+    doc.put("description", null);
     doc.put("fieldsToRemove", List.of("childrenCount"));
 
     JsonNode removal = serializeRequest(doc).path("script").path("params").path("fieldsToRemove");
 
     assertEquals(
-        Set.of("certification", "childrenCount"),
+        Set.of("certification", "description", "childrenCount"),
         StreamSupport.stream(removal.spliterator(), false)
             .map(JsonNode::asText)
             .collect(Collectors.toSet()));
