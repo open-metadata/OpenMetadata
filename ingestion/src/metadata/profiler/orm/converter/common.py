@@ -126,7 +126,7 @@ class CommonMapTypes:
     def map_types(self, col: Column, table_service_type):
         """returns an ORM type"""
 
-        if col.arrayDataType:
+        if col.dataType == DataType.ARRAY:
             if col.arrayDataType == DataType.ARRAY:
                 item_type, dimensions = self._nested_array_item_type(col)
                 return self._TYPE_MAP[col.dataType](item_type=item_type, dimensions=dimensions)
