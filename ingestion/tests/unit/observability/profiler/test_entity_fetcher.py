@@ -838,14 +838,18 @@ class TestGetTableEntities:
 
         assert list(fetcher._get_table_entities(PROD_DB)) == ([] if filtered else [REVENUE_VIEW])
 
-    def test_unparseable_table_is_skipped_and_recorded_as_failed(self):
+    @pytest.mark.parametrize(
+        ("fqn", "expected_name"),
+        [("my_service.prod.finance.broken", "my_service.prod.finance.broken"), (None, "<unknown table>")],
+    )
+    def test_unparseable_table_is_skipped_and_recorded_as_failed(self, fqn, expected_name):
         """A table the client cannot parse (here, a certification served without the
         expiryDate the model requires) is reported, and the rest are profiled."""
         broken = ORDERS_TABLE.model_dump(mode="json", exclude_none=True)
         broken.update(
             id=str(uuid.uuid4()),
             name="broken",
-            fullyQualifiedName="my_service.prod.finance.broken",
+            fullyQualifiedName=fqn,
             certification={
                 "tagLabel": {
                     "tagFQN": "Certification.Gold",
@@ -860,7 +864,7 @@ class TestGetTableEntities:
         ometa._use_raw_data = False
         ometa.client = MagicMock()
         ometa.client.get.return_value = {
-            "data": [ORDERS_TABLE.model_dump(mode="json", exclude_none=True), broken],
+            "data": [broken, ORDERS_TABLE.model_dump(mode="json", exclude_none=True)],
             "paging": {"total": 2},
         }
         fetcher = _make_fetcher()
@@ -869,7 +873,7 @@ class TestGetTableEntities:
         profiled = [table.fullyQualifiedName.root for table in fetcher._get_table_entities(PROD_DB)]
 
         assert profiled == ["my_service.prod.finance.orders"]
-        assert [failure.name for failure in fetcher.status.failures] == ["my_service.prod.finance.broken"]
+        assert [failure.name for failure in fetcher.status.failures] == [expected_name]
 
 
 class TestFetch:
