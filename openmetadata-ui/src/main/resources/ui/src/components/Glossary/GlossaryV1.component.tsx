@@ -41,7 +41,6 @@ import { DEFAULT_ENTITY_PERMISSION } from '../../utils/PermissionsUtils';
 import { getGlossaryTermDetailsPath } from '../../utils/RouterUtils';
 import { showErrorToast } from '../../utils/ToastUtils';
 import { useRequiredParams } from '../../utils/useRequiredParams';
-import DeleteModal from '../common/DeleteModal/DeleteModal';
 import PermissionPlaceholder from '../common/EmptyPlaceholder/PermissionPlaceholder';
 import Loader from '../common/Loader/Loader';
 import { GenericProvider } from '../Customization/GenericProvider/GenericProvider';
@@ -124,8 +123,6 @@ const GlossaryV1 = ({
   const { setGlossaryFunctionRef } = useGlossaryStore();
   const [isTabExpanded, setIsTabExpanded] = useState(false);
 
-  const [isDelete, setIsDelete] = useState<boolean>(false);
-
   const [glossaryPermission, setGlossaryPermission] =
     useState<OperationPermission>(DEFAULT_ENTITY_PERMISSION);
 
@@ -176,16 +173,6 @@ const GlossaryV1 = ({
 
       throw error;
     }
-  };
-
-  const handleDelete = async () => {
-    const { id } = selectedData;
-    if (isGlossaryActive) {
-      await onGlossaryDelete(id);
-    } else {
-      await onGlossaryTermDelete(id);
-    }
-    setIsDelete(false);
   };
 
   // Refreshes the terms table after an owners edit, an import or a term move.
@@ -508,18 +495,6 @@ const GlossaryV1 = ({
             />
           ))}
       </GenericProvider>
-
-      {selectedData && (
-        <DeleteModal
-          entityTitle={selectedData.name}
-          message={t('message.delete-entity-message', {
-            entity: selectedData.name,
-          })}
-          open={isDelete}
-          onCancel={() => setIsDelete(false)}
-          onDelete={handleDelete}
-        />
-      )}
 
       {isEditModalOpen && (
         <GlossaryTermDrawer
