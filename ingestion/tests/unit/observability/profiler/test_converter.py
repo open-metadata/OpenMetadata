@@ -13,6 +13,7 @@
 Test ometa to orm converter
 """
 
+from datetime import datetime
 from decimal import Decimal
 from unittest.mock import patch
 from uuid import UUID
@@ -1023,3 +1024,33 @@ def test_mysql_time_reads_min_max_seconds_and_driver_timedeltas():
     column = sqlalchemy.Column("time_col", MySQLTime())
     for metric, sql in ((Min, "MIN(TIME_TO_SEC(time_col))"), (Max, "MAX(TIME_TO_SEC(time_col))")):
         assert sql in str(metric(column).fn().compile(dialect=dialect))
+
+
+def test_custom_timestamp_is_scoped_to_mssql_and_azuresql():
+    """CustomTimestamp decodes T-SQL rowversion bytes as int, so non-MSSQL dialects
+    must keep sqlalchemy.TIMESTAMP (python_type == datetime) rather than inheriting it."""
+    ts_col = Column(name="ts", dataType=DataType.TIMESTAMP)
+
+    assert CommonMapTypes._TYPE_MAP[DataType.TIMESTAMP] is sqlalchemy.TIMESTAMP
+    common_reverse_map = CommonMapTypes.map_sqa_to_om_types()
+    assert common_reverse_map[sqlalchemy.TIMESTAMP] == {DataType.TIMESTAMP}
+    assert CustomTypes.TIMESTAMP.value not in common_reverse_map
+
+    for service_type in (
+        DatabaseServiceType.Postgres,
+        DatabaseServiceType.Mysql,
+        DatabaseServiceType.Snowflake,
+        DatabaseServiceType.BigQuery,
+    ):
+        orm_col = build_orm_col(0, ts_col, service_type)
+        assert type(orm_col.type) is sqlalchemy.TIMESTAMP
+        assert orm_col.type.python_type is datetime
+
+    for service_type, mapper in (
+        (DatabaseServiceType.Mssql, MssqlMapTypes),
+        (DatabaseServiceType.AzureSQL, AzureSqlMapTypes),
+    ):
+        orm_col = build_orm_col(0, ts_col, service_type)
+        assert type(orm_col.type) is CustomTypes.TIMESTAMP.value
+        assert orm_col.type.python_type is int
+        assert mapper.map_sqa_to_om_types()[CustomTypes.TIMESTAMP.value] == {DataType.TIMESTAMP}

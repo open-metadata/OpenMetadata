@@ -28,7 +28,7 @@ class CustomTimestamp(TypeDecorator):
 
     @property
     def python_type(self):
-        return str
+        return int
 
     def process_result_value(self, value, dialect):
         """This is executed during result retrieval
@@ -37,7 +37,7 @@ class CustomTimestamp(TypeDecorator):
             value: database record
             dialect: database dialect
         Returns:
-            python rowversion conversion to timestamp
+            Unsigned integer for SQL Server rowversion bytes, otherwise the original value.
         """
         import struct  # pylint: disable=import-outside-toplevel
 
